@@ -12,7 +12,12 @@ import numpy as np
 import pandas as pd
 
 from quantmind.execution.nav_engine import ExecutableNavEngine, NavConfig
-from quantmind.execution.nav_gate import GateThresholds, evaluate_gate, relative_wealth_mdd, research_gate_v2
+from quantmind.execution.nav_gate import (
+    GateThresholds,
+    evaluate_gate,
+    relative_wealth_mdd,
+    research_gate_v2,
+)
 from quantmind.execution.nav_turnover import TurnoverControlledNavEngine
 
 root, out = Path(sys.argv[1]), Path(sys.argv[2])
