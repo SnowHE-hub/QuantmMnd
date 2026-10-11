@@ -552,6 +552,12 @@ class ExecutableNavEngine:
 
         roll_max = nav["nav_net"].cummax()
         maxdd = float(((nav["nav_net"] - roll_max) / roll_max).min())
+        # 相对财富最大回撤（T-029，非负损失幅度；新字段，max_drawdown_net 语义与符号不变）
+        from quantmind.execution.nav_gate import relative_wealth_mdd
+        try:
+            rel_mdd = relative_wealth_mdd(nav["nav_net"], nav["nav_bench"]) if n_days >= 2 else 0.0
+        except ValueError:          # 净值非正 / 非有限等病态路径：记 NaN，闸门比较时必然不通过
+            rel_mdd = float("nan")
 
         # 真实换手：每再平衡窗口 (买+卖成交额)/2 / 决策日 NAV
         turnover = []
@@ -605,6 +611,7 @@ class ExecutableNavEngine:
                     "ann_return_bench": ann_bench,
                     "ann_net_excess": float(ann_net - ann_bench),
                     "information_ratio": ir, "max_drawdown_net": maxdd,
+                    "max_relative_wealth_drawdown": rel_mdd,
                     "cum_return_net": float(nav["cum_return_net"].iloc[-1]),
                     "yearly_net_excess": yearly},
             "costs": {"total_cost_nav_units": float(self.cum_cost),

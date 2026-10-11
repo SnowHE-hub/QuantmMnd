@@ -11,28 +11,81 @@ registry 纪律：
   - **fail → registry 一个字节都不改**（保持 research_candidate_pending_nav）；
   - pass → 仅更新该 model_id 的 metrics（executable_nav 结果 + gate_pass=True）；
     gate_status **不自动升 production**（"签收"是人工决策，见设计 §5/registry 注释）。
+
+研究闸门 v2（T-029，G1 评审 2026-10-12）：
+  - 回撤判据可选 ``drawdown_metric="relative_wealth"``：相对财富最大回撤（非负损失幅度），
+    Q_t = (P_t/P_0)/(B_t/B_0)，d_t = 1 − Q_t / max_{s≤t} Q_s，MDD_rel = max_t d_t，判据 MDD_rel ≤ θ。
+    ``research_gate_v2()`` = 相对财富回撤、各期限统一 12%（暂行研究治理阈值，不是校准过的实盘风险限额）；其余判据不变。
+  - 绝对净值回撤继续报告、不阻断研究筛选；资金部署须另行通过独立的绝对风险审批。
+  - 判定结果分开两种状态：``research_gate_passed``（研究筛选）与 ``capital_gate_status``（资金层，本函数一律 NOT_APPROVED）。
+    ``gate_pass`` 保留为 ``research_gate_passed`` 的旧名，**不表示可部署**。
+  - 默认 ``GateThresholds()`` 仍是 v1（绝对回撤），历史结论与旧报告不变；``max_drawdown_net`` 字段语义与符号不变。
 """
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
+GATE_V1 = "nav_gate_v1_absolute_drawdown"
+RESEARCH_GATE_V2 = "research_gate_v2_relative_wealth_drawdown@2026-10-12"
+CAPITAL_NOT_APPROVED = "NOT_APPROVED"
+
 
 @dataclass(frozen=True)
 class GateThresholds:
-    """formal gate 阈值（默认=设计文档 §5 建议值）。"""
+    """formal gate 阈值（默认=设计文档 §5 建议值，v1 绝对回撤）。``max_drawdown`` 一律是非负损失幅度。"""
     min_ann_net_excess: float = 0.05
     max_drawdown: float = 0.15           # 12d 默认；63d 调 0.12
     min_information_ratio: float = 1.0
     max_ann_twoway_turnover: float | None = None   # 设计未定阈 → None=仅报告
     require_yearly_positive: bool = True
+    drawdown_metric: str = "absolute"    # "absolute"（v1）| "relative_wealth"（研究闸门 v2）
+    version: str = GATE_V1
+
+    def __post_init__(self) -> None:
+        if self.drawdown_metric not in ("absolute", "relative_wealth"):
+            raise ValueError(f"drawdown_metric must be 'absolute' or 'relative_wealth', got {self.drawdown_metric!r}")
+        if not (isinstance(self.max_drawdown, (int, float)) and math.isfinite(self.max_drawdown) and self.max_drawdown >= 0):
+            raise ValueError("max_drawdown is a non-negative loss magnitude")
 
 
-def evaluate_gate(summary: dict, thresholds: GateThresholds) -> dict[str, Any]:
-    """对 NAV summary 应用 gate。返回机器可读判定（含逐项依据）。"""
+def research_gate_v2(**overrides) -> GateThresholds:
+    """研究闸门 v2：相对财富最大回撤 ≤ 12%（各持有期限统一，暂行），其余判据同 v1。"""
+    kw = {"max_drawdown": 0.12, "drawdown_metric": "relative_wealth", "version": RESEARCH_GATE_V2}
+    kw.update(overrides)
+    return GateThresholds(**kw)
+
+
+def relative_wealth_mdd(nav_net: pd.Series, nav_bench: pd.Series) -> float:
+    """相对财富最大回撤（非负损失幅度）：Q_t = (P_t/P_0)/(B_t/B_0)，返回 max_t (1 − Q_t / max_{s≤t} Q_s).
+
+    必须从完整的相对财富路径计算：不等于 MDD(P) − MDD(B)，也不能把日度算术超额复利当成净值比。
+    输入校验（不静默修正）：两条序列日期完全相同、唯一、严格递增；数值有限且为正；至少 2 个点。"""
+    p, b = pd.Series(nav_net, dtype="float64"), pd.Series(nav_bench, dtype="float64")
+    if len(p) < 2:
+        raise ValueError("need at least 2 points")
+    if not p.index.equals(b.index):
+        raise ValueError("strategy and benchmark dates differ (no silent intersection)")
+    if not p.index.is_unique or not p.index.is_monotonic_increasing:
+        raise ValueError("dates must be unique and strictly increasing")
+    for s, name in ((p, "strategy"), (b, "benchmark")):
+        if not (s.notna().all() and (s.abs() < float("inf")).all() and (s > 0).all()):
+            raise ValueError(f"{name} NAV must be finite and positive")
+    q = (p / p.iloc[0]) / (b / b.iloc[0])
+    return float((1.0 - q / q.cummax()).max())
+
+
+def evaluate_gate(summary: dict, thresholds: GateThresholds, nav_daily: pd.DataFrame | None = None) -> dict[str, Any]:
+    """对 NAV summary 应用 gate。返回机器可读判定（含逐项依据）。
+
+    ``drawdown_metric="relative_wealth"`` 时用 ``summary["nav"]["max_relative_wealth_drawdown"]``；summary 里没有时
+    必须给出 ``nav_daily``（含 date / nav_net / nav_bench 列）现算，否则报错（不退回绝对回撤）。"""
     navm = summary["nav"]
     to = summary["turnover"]
     checks: list[dict] = []
@@ -43,8 +96,20 @@ def evaluate_gate(summary: dict, thresholds: GateThresholds) -> dict[str, Any]:
 
     check("ann_net_excess", navm["ann_net_excess"], ">=", thresholds.min_ann_net_excess,
           navm["ann_net_excess"] >= thresholds.min_ann_net_excess)
-    check("max_drawdown_net", navm["max_drawdown_net"], ">=", -thresholds.max_drawdown,
-          navm["max_drawdown_net"] >= -thresholds.max_drawdown)
+    if thresholds.drawdown_metric == "absolute":
+        check("max_drawdown_net", navm["max_drawdown_net"], ">=", -thresholds.max_drawdown,
+              navm["max_drawdown_net"] >= -thresholds.max_drawdown)
+    else:
+        rel = navm.get("max_relative_wealth_drawdown")
+        if rel is None:
+            if nav_daily is None:
+                raise ValueError("relative_wealth gate needs summary['nav']['max_relative_wealth_drawdown'] or nav_daily")
+            nd = nav_daily.set_index("date") if "date" in nav_daily.columns else nav_daily
+            rel = relative_wealth_mdd(nd["nav_net"], nd["nav_bench"])
+        check("max_relative_wealth_drawdown", rel, "<=", thresholds.max_drawdown, rel <= thresholds.max_drawdown,
+              "非负损失幅度；暂行研究治理阈值，不是实盘风险限额")
+        check("max_drawdown_net (report only)", navm["max_drawdown_net"], "report", None, True,
+              "绝对净值回撤只披露、不阻断研究筛选；资金部署须另行审批")
     check("information_ratio", navm["information_ratio"], ">=",
           thresholds.min_information_ratio,
           navm["information_ratio"] >= thresholds.min_information_ratio)
@@ -62,7 +127,11 @@ def evaluate_gate(summary: dict, thresholds: GateThresholds) -> dict[str, Any]:
               f"负年份: {bad}" if bad else "")
 
     passed = all(c["passed"] for c in checks)
-    return {"gate_pass": passed, "checks": checks,
+    return {"research_gate_passed": passed,
+            "capital_gate_status": CAPITAL_NOT_APPROVED,      # 资金层审批不在本函数；研究通过不推出可部署
+            "gate_pass": passed,                              # 旧名，= research_gate_passed，不表示可部署
+            "gate_version": thresholds.version,
+            "checks": checks,
             "thresholds": asdict(thresholds),
             "evaluated_at": datetime.now().isoformat(timespec="seconds")}
 
@@ -82,6 +151,9 @@ def apply_gate_to_registry(model_id: str, gate_result: dict, nav_summary: dict,
     rec = MR.get(model_id)
     rec.metrics = dict(rec.metrics)
     rec.metrics["gate_pass"] = True
+    rec.metrics["research_gate_passed"] = True
+    rec.metrics["capital_gate_status"] = gate_result.get("capital_gate_status", CAPITAL_NOT_APPROVED)
+    rec.metrics["gate_version"] = gate_result.get("gate_version", GATE_V1)
     rec.metrics["executable_nav"] = {
         "ann_net_excess": nav_summary["nav"]["ann_net_excess"],
         "max_drawdown_net": nav_summary["nav"]["max_drawdown_net"],
@@ -106,7 +178,10 @@ def write_gate_reports(out_dir: Path, model_id: str, gate_result: dict,
 
     lines = [f"# Executable NAV Gate 报告 — `{model_id}`", "",
              f"- 判定时间：{gate_result['evaluated_at']}",
-             f"- **gate_pass = {gate_result['gate_pass']}**", "",
+             f"- 闸门版本：{gate_result.get('gate_version', GATE_V1)}",
+             f"- **研究闸门 research_gate_passed = {gate_result.get('research_gate_passed', gate_result['gate_pass'])}**",
+             f"- 资金闸门 capital_gate_status = {gate_result.get('capital_gate_status', CAPITAL_NOT_APPROVED)}"
+             "（研究通过不等于允许部署）", "",
              "## 逐项判定", "",
              "| 指标 | 实际值 | 条件 | 阈值 | 通过 | 备注 |",
              "|---|---|---|---|---|---|"]
@@ -138,4 +213,5 @@ def write_gate_reports(out_dir: Path, model_id: str, gate_result: dict,
     (out_dir / "gate_report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-__all__ = ["GateThresholds", "evaluate_gate", "apply_gate_to_registry", "write_gate_reports"]
+__all__ = ["CAPITAL_NOT_APPROVED", "GATE_V1", "RESEARCH_GATE_V2", "GateThresholds", "apply_gate_to_registry",
+           "evaluate_gate", "relative_wealth_mdd", "research_gate_v2", "write_gate_reports"]
