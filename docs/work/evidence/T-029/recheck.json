@@ -1,0 +1,354 @@
+{
+ "gate_version": "research_gate_v2_relative_wealth_drawdown@2026-10-12",
+ "strategies": {
+  "12d_C": {
+   "full_period": {
+    "start": "2022-02-14",
+    "end": "2026-10-09",
+    "n_days": 1128
+   },
+   "full_engine": {
+    "ann_net_excess": 0.0072495604411340064,
+    "information_ratio": 0.11362346524637136,
+    "max_drawdown_net": -0.5024072844958096,
+    "max_relative_wealth_drawdown": 0.16746418671771524,
+    "yearly_net_excess": {
+     "2022": -0.08670880267365222,
+     "2023": 0.10311038096717162,
+     "2024": -0.0539726986424689,
+     "2025": 0.08753480688400272,
+     "2026": -0.00011074227490781574
+    }
+   },
+   "gate_v1_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_drawdown_net",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "gate_v2_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_relative_wealth_drawdown",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "common_window": {
+    "ann_net_excess": 0.03375771224447377,
+    "information_ratio": 0.37118093800998436,
+    "max_drawdown_net": -0.4133822711736924,
+    "max_relative_wealth_drawdown": 0.16746418671771512,
+    "bench_abs_mdd": -0.4629734070580632,
+    "yearly_net_excess": {
+     "2022": 0.014221530004562721,
+     "2023": 0.10311038096717162,
+     "2024": -0.0539726986424689,
+     "2025": 0.08753480688400272,
+     "2026": -0.00011074227490781574
+    },
+    "period": {
+     "start": "2022-08-09",
+     "end": "2026-10-09",
+     "n_days": 1008
+    },
+    "gate_v2": {
+     "research_gate_passed": false,
+     "capital_gate_status": "NOT_APPROVED",
+     "failed": [
+      "ann_net_excess",
+      "max_relative_wealth_drawdown",
+      "information_ratio",
+      "yearly_net_excess_all_positive"
+     ]
+    }
+   }
+  },
+  "20d_C": {
+   "full_period": {
+    "start": "2022-02-14",
+    "end": "2026-10-09",
+    "n_days": 1128
+   },
+   "full_engine": {
+    "ann_net_excess": 0.034423401880083415,
+    "information_ratio": 0.40550342509165727,
+    "max_drawdown_net": -0.4648796547576033,
+    "max_relative_wealth_drawdown": 0.1544894296496453,
+    "yearly_net_excess": {
+     "2022": -0.005343842729434445,
+     "2023": 0.06999000015749846,
+     "2024": -0.0432086349798636,
+     "2025": -0.05467293356104108,
+     "2026": 0.20642354851792177
+    }
+   },
+   "gate_v1_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_drawdown_net",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "gate_v2_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_relative_wealth_drawdown",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "common_window": {
+    "ann_net_excess": 0.05991783633385117,
+    "information_ratio": 0.6471767380762729,
+    "max_drawdown_net": -0.39180782327268504,
+    "max_relative_wealth_drawdown": 0.1544894296496453,
+    "bench_abs_mdd": -0.44649062521155547,
+    "yearly_net_excess": {
+     "2022": 0.08003928336125621,
+     "2023": 0.06999000015749846,
+     "2024": -0.0432086349798636,
+     "2025": -0.05467293356104108,
+     "2026": 0.20642354851792177
+    },
+    "period": {
+     "start": "2022-08-09",
+     "end": "2026-10-09",
+     "n_days": 1008
+    },
+    "gate_v2": {
+     "research_gate_passed": false,
+     "capital_gate_status": "NOT_APPROVED",
+     "failed": [
+      "max_relative_wealth_drawdown",
+      "information_ratio",
+      "yearly_net_excess_all_positive"
+     ]
+    }
+   }
+  },
+  "40d_C": {
+   "full_period": {
+    "start": "2022-03-14",
+    "end": "2026-10-09",
+    "n_days": 1108
+   },
+   "full_engine": {
+    "ann_net_excess": 0.028170322297694672,
+    "information_ratio": 0.3059647453367856,
+    "max_drawdown_net": -0.40647254612412576,
+    "max_relative_wealth_drawdown": 0.1856156541023638,
+    "yearly_net_excess": {
+     "2022": 0.021838448407670796,
+     "2023": 0.07318679094744174,
+     "2024": -0.07071907317523274,
+     "2025": -0.030996613426712227,
+     "2026": 0.14593415730469572
+    }
+   },
+   "gate_v1_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_drawdown_net",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "gate_v2_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_relative_wealth_drawdown",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "common_window": {
+    "ann_net_excess": 0.04007105764853203,
+    "information_ratio": 0.4319741010746041,
+    "max_drawdown_net": -0.3834786462091979,
+    "max_relative_wealth_drawdown": 0.1856156541023637,
+    "bench_abs_mdd": -0.4314607208546951,
+    "yearly_net_excess": {
+     "2022": 0.05892098007096114,
+     "2023": 0.07318679094744174,
+     "2024": -0.07071907317523274,
+     "2025": -0.030996613426712227,
+     "2026": 0.14593415730469572
+    },
+    "period": {
+     "start": "2022-08-09",
+     "end": "2026-10-09",
+     "n_days": 1008
+    },
+    "gate_v2": {
+     "research_gate_passed": false,
+     "capital_gate_status": "NOT_APPROVED",
+     "failed": [
+      "ann_net_excess",
+      "max_relative_wealth_drawdown",
+      "information_ratio",
+      "yearly_net_excess_all_positive"
+     ]
+    }
+   }
+  },
+  "63d_C": {
+   "full_period": {
+    "start": "2022-08-09",
+    "end": "2026-10-09",
+    "n_days": 1008
+   },
+   "full_engine": {
+    "ann_net_excess": 0.04736604621933327,
+    "information_ratio": 0.6050953364363308,
+    "max_drawdown_net": -0.2883323294882533,
+    "max_relative_wealth_drawdown": 0.13152380878346448,
+    "yearly_net_excess": {
+     "2022": 0.031163539353856518,
+     "2023": 0.08083156605378261,
+     "2024": 0.08339586912096952,
+     "2025": -0.007265023118395275,
+     "2026": 0.005541666253337407
+    }
+   },
+   "gate_v1_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_drawdown_net",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "gate_v2_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_relative_wealth_drawdown",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "common_window": {
+    "ann_net_excess": 0.04736604621933327,
+    "information_ratio": 0.6050953364363308,
+    "max_drawdown_net": -0.28833232948825327,
+    "max_relative_wealth_drawdown": 0.13152380878346448,
+    "bench_abs_mdd": -0.42675092447318896,
+    "yearly_net_excess": {
+     "2022": 0.031163539353856518,
+     "2023": 0.08083156605378261,
+     "2024": 0.08339586912096952,
+     "2025": -0.007265023118395275,
+     "2026": 0.005541666253337407
+    },
+    "period": {
+     "start": "2022-08-09",
+     "end": "2026-10-09",
+     "n_days": 1008
+    },
+    "gate_v2": {
+     "research_gate_passed": false,
+     "capital_gate_status": "NOT_APPROVED",
+     "failed": [
+      "ann_net_excess",
+      "max_relative_wealth_drawdown",
+      "information_ratio",
+      "yearly_net_excess_all_positive"
+     ]
+    }
+   }
+  },
+  "T020_B3": {
+   "full_period": {
+    "start": "2022-02-14",
+    "end": "2026-10-09",
+    "n_days": 1128
+   },
+   "full_engine": {
+    "ann_net_excess": 0.012124863937295283,
+    "information_ratio": 0.14841734729745137,
+    "max_drawdown_net": -0.481820258137579,
+    "max_relative_wealth_drawdown": 0.17138319245339406,
+    "yearly_net_excess": {
+     "2022": -0.05172286489171629,
+     "2023": 0.08712373722454414,
+     "2024": -0.047301047866980195,
+     "2025": 0.106828699450922,
+     "2026": -0.0238098443680117
+    }
+   },
+   "gate_v1_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_drawdown_net",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "gate_v2_full": {
+    "research_gate_passed": false,
+    "capital_gate_status": "NOT_APPROVED",
+    "failed": [
+     "ann_net_excess",
+     "max_relative_wealth_drawdown",
+     "information_ratio",
+     "yearly_net_excess_all_positive"
+    ]
+   },
+   "common_window": {
+    "ann_net_excess": 0.03991822435037895,
+    "information_ratio": 0.41747803517682436,
+    "max_drawdown_net": -0.38619198044722347,
+    "max_relative_wealth_drawdown": 0.17138319245339417,
+    "bench_abs_mdd": -0.4629734070580632,
+    "yearly_net_excess": {
+     "2022": 0.05533047420306625,
+     "2023": 0.08712373722454414,
+     "2024": -0.047301047866980195,
+     "2025": 0.106828699450922,
+     "2026": -0.0238098443680117
+    },
+    "period": {
+     "start": "2022-08-09",
+     "end": "2026-10-09",
+     "n_days": 1008
+    },
+    "gate_v2": {
+     "research_gate_passed": false,
+     "capital_gate_status": "NOT_APPROVED",
+     "failed": [
+      "ann_net_excess",
+      "max_relative_wealth_drawdown",
+      "information_ratio",
+      "yearly_net_excess_all_positive"
+     ]
+    }
+   }
+  }
+ },
+ "common_window": {
+  "start": "2022-08-09",
+  "end": "2026-10-09",
+  "rule": "起点 = 最晚的净值首日，终点 = 最早的净值末日；区间内重新从 1 起算"
+ }
+}
