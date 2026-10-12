@@ -1,0 +1,61 @@
+{
+ "seed": "63d",
+ "base": "/home/lenovo/projects/quantmind/data/bakeoff/preds_v6_1/ridge_63d_v6_1_C_infnan.parquet",
+ "evt": "/home/lenovo/projects/quantmind/data/bakeoff/preds_v6_1_t028/ridge_63d_v6_1_EVT.parquet",
+ "ic": {
+  "n_dates": 189,
+  "ic_base": 0.08030968891433023,
+  "ic_evt": 0.07936743284842464,
+  "mean_diff": -0.0009422560659055702,
+  "ci95": [
+   -0.001962211480219199,
+   0.00026159518506421416
+  ],
+  "ci_bonf_97_5": [
+   -0.002087997700195959,
+   0.0004339330583644592
+  ],
+  "share_dates_evt_better": 0.37037037037037035,
+  "gain": false
+ },
+ "nav_BASE": {
+  "ann_net_excess": 0.05034084981926945,
+  "information_ratio": 0.6364707490874139,
+  "max_relative_wealth_drawdown": 0.1323985881596781,
+  "max_drawdown_net": -0.27688097262138056,
+  "yearly_net_excess": {
+   "2022": 0.03270819564017735,
+   "2023": 0.08743207371004336,
+   "2024": 0.09174811980297126,
+   "2025": -0.006391834436007771,
+   "2026": -3.8969461251592286e-05
+  },
+  "research_gate_v2_pass": false
+ },
+ "nav_EVT": {
+  "ann_net_excess": 0.05150701225467258,
+  "information_ratio": 0.6507540544227137,
+  "max_relative_wealth_drawdown": 0.12985685151034965,
+  "max_drawdown_net": -0.28398846169895264,
+  "yearly_net_excess": {
+   "2022": 0.02877270807715715,
+   "2023": 0.07964564166311794,
+   "2024": 0.10034861775640924,
+   "2025": -0.005568128288589214,
+   "2026": 0.007526463231494862
+  },
+  "research_gate_v2_pass": false
+ },
+ "nav_paired": {
+  "window": [
+   "2022-08-09",
+   "2026-10-09"
+  ],
+  "ann_mean_diff": 0.0011852989293482357,
+  "ci95": [
+   -0.0046982425821191,
+   0.008239076379022972
+  ]
+ },
+ "adopt": false
+}
