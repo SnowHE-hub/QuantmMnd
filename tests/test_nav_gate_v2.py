@@ -118,11 +118,49 @@ def test_relative_gate_without_the_metric_refuses_to_fall_back():
 
 
 def test_nan_metric_fails_and_bad_thresholds_rejected():
-    assert not evaluate_gate(summary(float("nan")), research_gate_v2())["research_gate_passed"]
+    g = evaluate_gate(summary(float("nan")), research_gate_v2())
+    assert not g["research_gate_passed"] and g["capital_gate_status"] == CAPITAL_NOT_APPROVED
     with pytest.raises(ValueError):
         GateThresholds(drawdown_metric="relative")
     with pytest.raises(ValueError):
         GateThresholds(max_drawdown=-0.12)
+
+
+# Codex 第四轮反例：summary 里已有的相对回撤若误写为负数或 −inf，v2 第一版会判通过
+@pytest.mark.parametrize("invalid", [-0.132, float("-inf"), float("inf"), -1e-12, "0.1", True, None])
+def test_invalid_relative_loss_is_rejected_never_passed(invalid):
+    s = summary(0.0)
+    s["nav"]["max_relative_wealth_drawdown"] = invalid
+    if invalid is None:            # 缺字段且没有 nav_daily：拒绝退回绝对回撤
+        with pytest.raises(ValueError):
+            evaluate_gate(s, research_gate_v2())
+        return
+    with pytest.raises(ValueError):
+        evaluate_gate(s, research_gate_v2())
+
+
+@pytest.mark.parametrize("rel,passed", [(0.0, True), (0.12, True), (0.1200001, False), (0.5, False)])
+def test_threshold_boundaries(rel, passed):
+    assert evaluate_gate(summary(rel), research_gate_v2())["research_gate_passed"] is passed
+
+
+def test_registry_records_relative_metric_and_checks(tmp_path, monkeypatch):
+    from quantmind.contracts import model_registry as MR  # noqa: N812
+    from quantmind.execution.nav_gate import apply_gate_to_registry
+    monkeypatch.setattr(MR, "REGISTRY_PATH", tmp_path / "reg.json")
+    MR.register(MR.ModelRecord(model_id="fake_seed", label="forward_return_12d", horizon="short",
+                               feature_set="x", data_version="v6", gate_status="research_candidate_pending_nav",
+                               metrics={"gate_pass": False}))
+    s = summary(0.08)
+    s.update({"costs": {"total_cost_nav_units": 0.01}, "period": {"start": "2022-01-01", "end": "2026-01-01"}})
+    s["nav"]["ann_return_net"] = 0.1
+    g = evaluate_gate(s, research_gate_v2())
+    assert apply_gate_to_registry("fake_seed", g, s)["registry_updated"]
+    m = MR.get("fake_seed").metrics
+    assert m["executable_nav"]["max_relative_wealth_drawdown"] == pytest.approx(0.08)
+    rel = next(c for c in m["gate_checks"] if c["criterion"] == "max_relative_wealth_drawdown")
+    assert rel["threshold"] == 0.12 and rel["passed"] is True
+    assert m["capital_gate_status"] == CAPITAL_NOT_APPROVED and m["gate_version"] == RESEARCH_GATE_V2
 
 
 # ── 引擎 summary 新字段 ───────────────────────────────────────────────────────

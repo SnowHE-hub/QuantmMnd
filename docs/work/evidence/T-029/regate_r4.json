@@ -1,0 +1,62 @@
+{
+ "12d_C": {
+  "full": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  },
+  "common": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  }
+ },
+ "20d_C": {
+  "full": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  },
+  "common": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  }
+ },
+ "40d_C": {
+  "full": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  },
+  "common": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  }
+ },
+ "63d_C": {
+  "full": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  },
+  "common": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  }
+ },
+ "T020_B3": {
+  "full": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  },
+  "common": {
+   "research_gate_passed": false,
+   "capital": "NOT_APPROVED",
+   "same_as_recheck": true
+  }
+ }
+}

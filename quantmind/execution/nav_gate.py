@@ -81,6 +81,19 @@ def relative_wealth_mdd(nav_net: pd.Series, nav_bench: pd.Series) -> float:
     return float((1.0 - q / q.cummax()).max())
 
 
+def _check_loss_magnitude(rel: Any, threshold: float) -> tuple[bool, str]:
+    """相对回撤必须是有限、非负的损失幅度（T-029 第四轮验收）。
+
+    NaN → 不通过（引擎在病态路径上记 NaN）；负数、±inf、非数值 → ValueError（指向数据来源的错误，不取绝对值掩盖）。"""
+    if isinstance(rel, bool) or not isinstance(rel, (int, float)):
+        raise ValueError(f"max_relative_wealth_drawdown must be a number, got {rel!r}")
+    if math.isnan(rel):
+        return False, "指标为 NaN（净值路径病态），不通过"
+    if math.isinf(rel) or rel < 0:
+        raise ValueError(f"max_relative_wealth_drawdown must be a finite non-negative loss magnitude, got {rel!r}")
+    return rel <= threshold, "非负损失幅度；暂行研究治理阈值，不是实盘风险限额"
+
+
 def evaluate_gate(summary: dict, thresholds: GateThresholds, nav_daily: pd.DataFrame | None = None) -> dict[str, Any]:
     """对 NAV summary 应用 gate。返回机器可读判定（含逐项依据）。
 
@@ -106,8 +119,8 @@ def evaluate_gate(summary: dict, thresholds: GateThresholds, nav_daily: pd.DataF
                 raise ValueError("relative_wealth gate needs summary['nav']['max_relative_wealth_drawdown'] or nav_daily")
             nd = nav_daily.set_index("date") if "date" in nav_daily.columns else nav_daily
             rel = relative_wealth_mdd(nd["nav_net"], nd["nav_bench"])
-        check("max_relative_wealth_drawdown", rel, "<=", thresholds.max_drawdown, rel <= thresholds.max_drawdown,
-              "非负损失幅度；暂行研究治理阈值，不是实盘风险限额")
+        ok, note = _check_loss_magnitude(rel, thresholds.max_drawdown)
+        check("max_relative_wealth_drawdown", rel, "<=", thresholds.max_drawdown, ok, note)
         check("max_drawdown_net (report only)", navm["max_drawdown_net"], "report", None, True,
               "绝对净值回撤只披露、不阻断研究筛选；资金部署须另行审批")
     check("information_ratio", navm["information_ratio"], ">=",
@@ -154,9 +167,12 @@ def apply_gate_to_registry(model_id: str, gate_result: dict, nav_summary: dict,
     rec.metrics["research_gate_passed"] = True
     rec.metrics["capital_gate_status"] = gate_result.get("capital_gate_status", CAPITAL_NOT_APPROVED)
     rec.metrics["gate_version"] = gate_result.get("gate_version", GATE_V1)
+    rec.metrics["gate_checks"] = [{k: c[k] for k in ("criterion", "actual", "op", "threshold", "passed")}
+                                  for c in gate_result.get("checks", [])]
     rec.metrics["executable_nav"] = {
         "ann_net_excess": nav_summary["nav"]["ann_net_excess"],
         "max_drawdown_net": nav_summary["nav"]["max_drawdown_net"],
+        "max_relative_wealth_drawdown": nav_summary["nav"].get("max_relative_wealth_drawdown"),
         "information_ratio": nav_summary["nav"]["information_ratio"],
         "ann_return_net": nav_summary["nav"]["ann_return_net"],
         "annualized_twoway_turnover": nav_summary["turnover"]["annualized_twoway"],
