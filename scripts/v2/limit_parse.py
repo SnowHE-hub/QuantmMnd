@@ -70,9 +70,12 @@ def parse(text: str, now: float | None = None) -> tuple[str, int | None]:
         mon = MONTHS.get(m.group(1).lower()[:3])
         hm = _clock(int(m.group(3)), int(m.group(4) or 0), m.group(5))
         if mon and hm:
-            d = nowdt.replace(month=mon, day=int(m.group(2)), hour=hm[0], minute=hm[1], second=0, microsecond=0)
-            if d.timestamp() < now - GRACE_S:
-                d = d.replace(year=d.year + 1)
+            try:
+                d = nowdt.replace(month=mon, day=int(m.group(2)), hour=hm[0], minute=hm[1], second=0, microsecond=0)
+                if d.timestamp() < now - GRACE_S:
+                    d = d.replace(year=d.year + 1)
+            except ValueError:      # "Feb 30"、跨年后的 2 月 29 日之类不存在的日期：忽略这一条（Judge P0.1 r2 低项）
+                continue
             cands.append(d.timestamp())
     for m in re.finditer(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|resets?\s+at\s+(\d{1,2}):(\d{2})\b", tail, re.I):
         if m.group(1):
@@ -92,7 +95,8 @@ def parse(text: str, now: float | None = None) -> tuple[str, int | None]:
 
 
 def main() -> None:
-    text = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+    with open(sys.argv[1], encoding="utf-8", errors="ignore") as f:
+        text = f.read()
     kind, w = parse(text)
     print("NONE" if kind == "none" else f"LIMIT {w if w is not None else '?'}")
 

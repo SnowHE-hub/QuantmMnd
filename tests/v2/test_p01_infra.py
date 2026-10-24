@@ -60,6 +60,10 @@ def test_limit_without_time():
     assert lp.parse("Claude AI usage limit reached", time.time()) == ("limit", None)
 
 
+def test_impossible_month_day_is_ignored_not_raised():
+    assert lp.parse("weekly limit reached · resets Feb 30 at 11pm", time.time()) == ("limit", None)
+
+
 # ---------------------------------------------------------------- 状态机
 def _ck(tmp_path):
     d = {"version": 1, "updated_at": None, "resume_prompt": "x",
@@ -72,15 +76,22 @@ def _ck(tmp_path):
 
 
 def _run(p, *args):
-    env = dict(os.environ, QM_V2_CHECKPOINT=str(p))
+    env = dict(os.environ, QM_V2_CHECKPOINT=str(p), QM_V2_JUDGE_DIR=str(p.parent / "judge"))
     return subprocess.run([sys.executable, str(ROOT / "scripts/v2/checkpoint.py"), *args], env=env, capture_output=True, text=True)
+
+
+def _report(tmp_path, name="r.md"):
+    rep = tmp_path / "judge" / name
+    rep.parent.mkdir(exist_ok=True)
+    rep.write_text("ok")
+    return rep
 
 
 def test_completed_requires_task_level_judge(tmp_path):
     p = _ck(tmp_path)
     assert _run(p, "set", "T0", "completed").returncode != 0           # 没有验收不能完成
-    rep = tmp_path / "judge.md"
-    rep.write_text("ok")
+    rep = _report(tmp_path)
+    assert _run(p, "set", "T0", "verifying").returncode == 0
     assert _run(p, "judge", "T0", "pass", "--report", str(rep)).returncode == 0
     assert _run(p, "set", "T0", "completed").returncode == 0
     assert _run(p, "set", "T1", "completed").returncode != 0           # 同阶段的其他任务不能借用 T0 的结论
@@ -95,8 +106,27 @@ def test_completed_requires_task_level_judge(tmp_path):
 
 def test_judge_rejects_bad_verdict_and_missing_report(tmp_path):
     p = _ck(tmp_path)
+    _run(p, "set", "T0", "verifying")
     assert _run(p, "judge", "T0", "maybe", "--report", "x.md").returncode != 0
-    assert _run(p, "judge", "T0", "pass", "--report", str(tmp_path / "nope.md")).returncode != 0
+    assert _run(p, "judge", "T0", "pass", "--report", str(tmp_path / "judge" / "nope.md")).returncode != 0
+
+
+def test_judge_only_on_verifying_and_only_reports_in_judge_dir(tmp_path):
+    """Judge P0.1 r2 低项：结论只能记在 verifying 任务上；仓库外 / judge 目录外的已有文件不能当报告；verifying 清除旧结论."""
+    p = _ck(tmp_path)
+    rep = _report(tmp_path)
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("x")
+    assert _run(p, "judge", "T0", "pass", "--report", str(rep)).returncode != 0          # pending
+    _run(p, "set", "T0", "verifying")
+    assert _run(p, "judge", "T0", "pass", "--report", str(outside)).returncode != 0      # judge 目录外
+    assert _run(p, "judge", "T0", "pass", "--report", str(tmp_path / "judge" / ".." / "elsewhere.md")).returncode != 0
+    assert _run(p, "judge", "T0,T1", "pass", "--report", str(rep)).returncode != 0       # T1 不是 verifying：整批拒绝
+    assert "judge" not in json.loads(p.read_text())["epics"][0]["phases"][0]["tasks"][0]
+    assert _run(p, "judge", "T0", "pass", "--report", str(rep)).returncode == 0
+    _run(p, "set", "T0", "verifying")                                                     # 重新进入验收：旧结论清除
+    assert "judge" not in json.loads(p.read_text())["epics"][0]["phases"][0]["tasks"][0]
+    assert _run(p, "set", "T0", "completed").returncode != 0
 
 
 def test_validate_cycle_and_missing_id(tmp_path):
