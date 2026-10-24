@@ -136,11 +136,7 @@ def client():
     @r.get("/api/v2/_probe")
     def probe_get() -> dict:
         return {"ok": True}
-    from fastapi import Depends, Request
-
-    def guard(request: Request):
-        v2api.local_write_guard(request)
-    app.include_router(r, dependencies=[Depends(guard)])
+    v2api.include(app, r)          # 和 mount() 同一条注入路径（10-25 之前测试自己注入，漏掉了 mount 里的 422）
     return TestClient(app)
 
 
@@ -159,3 +155,25 @@ def test_evil_origin_rejected(client):
 def test_foreign_host_rejected(client):
     assert client.get("/api/health", headers={"Host": "attacker.example"}).status_code == 400
     assert client.get("/api/v2/health").status_code == 200
+
+
+def test_mount_path_on_fresh_app_get_200_and_guarded_post():
+    """真实的 include()（mount 用的同一个函数），在新建的 app 上：GET 200（不是 422），写请求受防护."""
+    from fastapi import APIRouter, FastAPI
+    from fastapi.testclient import TestClient
+
+    from quantmind.v2 import api as v2api
+    app, r = FastAPI(), APIRouter()
+
+    @r.get("/api/v2/_p2")
+    def g() -> dict:
+        return {"ok": True}
+
+    @r.post("/api/v2/_p2")
+    def p() -> dict:
+        return {"ok": True}
+    v2api.include(app, r)
+    c = TestClient(app)
+    assert c.get("/api/v2/_p2").status_code == 200
+    assert c.post("/api/v2/_p2").status_code == 403
+    assert c.post("/api/v2/_p2", headers={"X-QM-Local": "1"}).status_code == 200

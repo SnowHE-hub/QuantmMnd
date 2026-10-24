@@ -18,6 +18,10 @@ import pkgutil
 import re
 import traceback
 
+# Request 必须在模块顶层导入：本文件用了 `from __future__ import annotations`，注解是字符串，
+# FastAPI 按模块全局变量解析；放在函数里导入会被当成必填查询参数，所有挂载的路由都返回 422（Beta 10-25 发现）。
+from fastapi import Depends, Request
+
 MOUNTED: dict[str, str] = {}
 _DONE = False
 LOCAL_CLIENTS = {"127.0.0.1", "::1", "testclient"}
@@ -38,14 +42,20 @@ def local_write_guard(request) -> None:
         raise HTTPException(403, "local requests only")
 
 
+def _guard(request: Request) -> None:
+    local_write_guard(request)
+
+
+def include(app, router) -> None:
+    """把一个 V2 router 挂到 app 上并注入写请求防护（mount 和测试共用同一条路径）."""
+    app.include_router(router, dependencies=[Depends(_guard)])
+
+
 def mount(app) -> dict[str, str]:
     global _DONE
     if _DONE:
         return MOUNTED
-    from fastapi import APIRouter, Depends, Request
-
-    def guard(request: Request) -> None:
-        local_write_guard(request)
+    from fastapi import APIRouter
 
     for m in pkgutil.iter_modules(__path__):
         if m.name.startswith("_"):
@@ -60,7 +70,7 @@ def mount(app) -> dict[str, str]:
             if bad:
                 MOUNTED[m.name] = f"rejected: routes outside /api/v2/: {bad[:3]}"
                 continue
-            app.include_router(router, dependencies=[Depends(guard)])
+            include(app, router)
             MOUNTED[m.name] = "ok"
         except Exception:  # noqa: BLE001
             MOUNTED[m.name] = "error: " + traceback.format_exc(limit=2)[-400:]
