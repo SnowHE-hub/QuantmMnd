@@ -198,3 +198,5 @@ state/daemon.lock*
 state/session_*.log
 state/daemon.env
 state/refactor_checkpoint.lock
+state/daemon.stdout
+state/daemon.takeover.json

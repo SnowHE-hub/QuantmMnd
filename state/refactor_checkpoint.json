@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T02:13:51+11:00",
+ "updated_at": "2026-10-25T03:23:18+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -38,7 +38,7 @@
    "owner": "orchestrator"
   }
  ],
- "resume_prompt": "请读取 /home/lenovo/projects/qmv2-integration/state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收，通过后更新状态机并提交。",
+ "resume_prompt": "请先读 /home/lenovo/projects/qmv2-integration/state/daemon.takeover.json：如果 active=true 且对应会话还在运行，说明另一个主控正在工作，只读不写、结束本次会话。否则读取 state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收（docs/v2/judge_brief.md），用 checkpoint.py judge 记录结论，通过后才能标 completed 并提交。",
  "epics": [
   {
    "id": "E0",
@@ -47,7 +47,6 @@
     {
      "id": "P0.1",
      "title": "状态中枢与续跑守护",
-     "judge": null,
      "tasks": [
       {
        "id": "T0.1",
@@ -58,14 +57,17 @@
         "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
         "checkpoint.py validate 通过"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "规划与状态机已提交，等 Judge",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "docs/quantmind_v2_master_plan.md",
         "state/",
-        "scripts/v2/checkpoint.py"
+        "scripts/v2/checkpoint.py",
+        ".gitignore",
+        "docs/v2/agent_brief.md",
+        "docs/v2/judge_brief.md"
        ],
        "history": [
         {
@@ -73,8 +75,31 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "规划与状态机已提交，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.2",
@@ -87,14 +112,16 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "干跑测试通过、CLI 冒烟通过，等 Judge",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "scripts/auto_resume_daemon.sh",
         "scripts/auto_resume_daemon.bat",
-        "tests/v2/test_auto_resume.sh"
+        "tests/v2/test_auto_resume.sh",
+        "scripts/v2/limit_parse.py",
+        "tests/v2/test_p01_infra.py"
        ],
        "history": [
         {
@@ -102,8 +129,31 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "干跑测试通过、CLI 冒烟通过，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.3",
@@ -114,14 +164,15 @@
         "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
         "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "骨架与 5 个工作树就绪，等 Judge",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "quantmind/v2/__init__.py",
         "quantmind/v2/api/__init__.py",
-        "quantmind/line_a/api_server.py"
+        "quantmind/line_a/api_server.py",
+        "tests/v2/test_p01_infra.py"
        ],
        "history": [
         {
@@ -129,8 +180,31 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "骨架与 5 个工作树就绪，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.4",
@@ -144,7 +218,7 @@
         "报告 docs/v2/storage_cleanup_plan.md"
        ],
        "git_commit": null,
-       "resume_context": "Housekeeper 子代理已派出（只读盘点）",
+       "resume_context": "重启前停下：Housekeeper 盘点未完成，报告尚未写出；它开的 qm-hk_evf（只读扫描事件表）已停。重启后重新派 Housekeeper，从头盘点。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -156,6 +230,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "Housekeeper 子代理已派出（只读盘点）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       }
@@ -170,29 +250,42 @@
     {
      "id": "P1.1",
      "title": "数据可用性与时点正确的四维特征底座",
-     "judge": null,
      "tasks": [
       {
        "id": "A1",
        "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
         "列出缺口（例如主力资金流）与替代方案"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "重启前停下（WIP 提交 8252f84，未经审查）：已核查数据湖结构与时点规则；发现 moneyflow 在湖里（2019-01 起）；巨潮 publish_ts_bj 多数只有日期；正在查两融覆盖率 2021/2023 只有约 44%（现在 86%）是数据缺口还是真实的两融标的变化。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
         "docs/v2/data_availability.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
+        }
        ]
       },
       {
        "id": "A2",
        "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -203,7 +296,7 @@
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "重启前停下（WIP 8252f84）：公告分类缓存回填（qm-alpha-ann，CPU 6 线程，预筛 pf-v1）被中断，需要从断点续跑或重跑；特征代码在 quantmind/v2/pillars/（未提交审查）。",
        "depends_on": [
         "A1"
        ],
@@ -213,6 +306,20 @@
         "scripts/v2/build_pillars.py",
         "tests/v2/test_pillars_*.py",
         "configs/v2/pillars.yaml"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
+        }
        ]
       }
      ]
@@ -220,12 +327,11 @@
     {
      "id": "P1.2",
      "title": "四维评分、事件否决、市场态势分类与权重",
-     "judge": null,
      "tasks": [
       {
        "id": "A3",
        "title": "四维评分：截面百分位 0–100 + 可解释的子项拆解 + 事件否决标记",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -235,20 +341,29 @@
         "否决规则（立案、审计非标、重大减持 / 解禁、ST 风险）单独输出、带证据编号"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [
         "A2"
        ],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
         "quantmind/v2/pillars/score.py",
-        "tests/v2/test_pillars_score.py"
+        "tests/v2/test_pillars_score.py",
+        "quantmind/v2/api/pillars.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       },
       {
        "id": "A4",
        "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -259,7 +374,7 @@
         "只用当天收盘前的数据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [
         "A1"
        ],
@@ -268,6 +383,14 @@
         "quantmind/v2/regime.py",
         "tests/v2/test_regime.py",
         "configs/v2/regime.yaml"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       },
       {
@@ -306,12 +429,11 @@
     {
      "id": "P2.1",
      "title": "个人持仓账本",
-     "judge": null,
      "tasks": [
       {
        "id": "B1",
        "title": "持仓账本：SQLite（只在本机，不进 git），持仓 / 交易流水 / 买入逻辑 / 风格偏好，增删改查 + CSV 导入导出",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -319,22 +441,37 @@
         "只写新路径，不删除、不覆盖任何已有数据",
         "写接口只接受本机请求，输入校验（代码、股数按申报单位、日期、价格）",
         "隐私：持仓、成本、股数不发给任何外部模型（测试覆盖）",
-        "接口 /api/v2/holdings/*"
+        "接口 /api/v2/holdings/*",
+        "个人持仓库默认放在所有 git 仓库之外（/home/lenovo/.local/share/quantmind/personal/），写请求带 X-QM-Local: 1"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "重启前停下（WIP 2b24a55，未经审查）：holdings/、exits/ 已有代码，进度见 state/agents/beta.json（若有）。重启后先跑 tests/v2 看现状。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
         "quantmind/v2/holdings/",
         "quantmind/v2/api/holdings.py",
         "tests/v2/test_holdings_*.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
+        }
        ]
       },
       {
        "id": "B2",
        "title": "持仓估值：最新收盘价、分红送转调整后的成本与股数、浮盈、持有天数、T+1 可卖",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -343,13 +480,21 @@
         "分红送转按除权日调整（与 ledger 同口径），有测试"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B1"
        ],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
         "quantmind/v2/holdings/valuation.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       }
      ]
@@ -357,12 +502,11 @@
     {
      "id": "P2.2",
      "title": "卖出与调仓诊断引擎",
-     "judge": null,
      "tasks": [
       {
        "id": "B3",
        "title": "卖出规则库：ATR 移动止损 / 止盈、均线破位、高点回撤止盈、乖离过高放量滞涨、时间止损、事件否决、Alpha 衰减换股（扣双边税费的净增益）、态势降仓",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -372,7 +516,7 @@
         "换股只在扣除双边佣金 / 印花税 / 过户费 / 冲击成本后的预期净增益显著为正时建议"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B2"
        ],
@@ -381,12 +525,20 @@
         "quantmind/v2/exits/",
         "configs/v2/exits.yaml",
         "tests/v2/test_exits_*.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       },
       {
        "id": "B4",
        "title": "每只持仓的诊断：动作、触发规则、止损价 / 止盈价 / 建议区间、换股配对、证据编号；接口与日报",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -396,7 +548,7 @@
         "每个动作附触发规则和数值依据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B3",
         "A3"
@@ -405,6 +557,14 @@
        "files_domain": [
         "quantmind/v2/exits/diagnose.py",
         "quantmind/v2/api/holdings.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       }
      ]
@@ -418,12 +578,11 @@
     {
      "id": "P3.1",
      "title": "竞技场引擎与预登记",
-     "judge": null,
      "tasks": [
       {
        "id": "G1",
        "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -433,31 +592,54 @@
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "重启前停下（WIP 8bede6c，未经审查）：arena 引擎已写，正在跑与 T-052 的等价测试（qm-gamma_eqv，已中断），接着要写 API router。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
         "quantmind/v2/arena/",
-        "tests/v2/test_arena_*.py"
+        "tests/v2/test_arena_*.py",
+        "quantmind/v2/api/arena.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
+        }
        ]
       },
       {
        "id": "G2",
        "title": "赛马研究预登记：矩阵、窗口（含市场阶段划分）、指标、区间方法、多重比较说明",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "docs/work/tasks/V2-G2.md 在跑全矩阵之前提交",
         "明确哪些比较是确认性的（每个资金档最多 1 个），其余为描述性"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交",
        "depends_on": [
         "G1"
        ],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
         "docs/work/tasks/V2-G2.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        }
        ]
       }
      ]
@@ -465,7 +647,6 @@
     {
      "id": "P3.2",
      "title": "赛马运行、对比报告与每日排行榜",
-     "judge": null,
      "tasks": [
       {
        "id": "G3",
@@ -504,12 +685,11 @@
     {
      "id": "P4.1",
      "title": "前端 V2 骨架与盘前作战室 v0",
-     "judge": null,
      "tasks": [
       {
        "id": "F1",
        "title": "前端 V2 骨架：导航分区、共享组件、仓库 ↔ Windows 运行副本同步脚本、盘前作战室 v0（用现有真实接口）",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -519,12 +699,32 @@
         "frontend_sync.sh 拒绝覆盖未同步的改动"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
         "frontend/",
         "scripts/v2/frontend_sync.sh"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Delta 子代理在 qmv2-delta 上实施；Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev，端口 5181"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot",
+         "commit": null
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge"
+        }
        ]
       }
      ]
@@ -532,7 +732,6 @@
     {
      "id": "P4.2",
      "title": "盘前作战与盘后复盘生成器",
-     "judge": null,
      "tasks": [
       {
        "id": "D1",
@@ -607,7 +806,6 @@
     {
      "id": "P4.3",
      "title": "前端页面：持仓顾问台、赛马实验室、盘后复盘中心",
-     "judge": null,
      "tasks": [
       {
        "id": "F2",
@@ -684,7 +882,6 @@
     {
      "id": "P5.1",
      "title": "助手后端与对话侧边栏",
-     "judge": null,
      "tasks": [
       {
        "id": "S1",
@@ -735,5 +932,32 @@
     }
    ]
   }
- ]
+ ],
+ "paused": {
+  "at": "2026-10-25T02:43:23+11:00",
+  "reason": "用户重启电脑",
+  "agent_wip_commits": {
+   "alpha": "8252f84",
+   "beta": "2b24a55",
+   "gamma": "8bede6c",
+   "delta": "05a5eeb"
+  },
+  "resume_steps": [
+   "1. 启动 WSL；运行 bash /home/lenovo/c3_scratch/v2_resume_after_reboot.sh（重启显卡队列 qm-t054h5：S5 已完成会直接跳过，VT 训练从检查点 ckpt/ 续训；启动续跑守护 qm-v2daemon）",
+   "2. 主控按各任务 resume_context 重新派出 Housekeeper / Alpha / Beta / Gamma / Delta（新子代理先读自己工作树的 WIP 提交和 state/agents/<名字>.json）",
+   "3. 前端：Delta 先把 frontend_v2dev 同步回仓库（frontend_sync.sh pull），再继续",
+   "4. 每日运行：10-26 是周一（go_live），晚上 21:30 后启动 daily_auto.sh（crontab 未装时手动）",
+   "5. qm-netlog（10-23 起的网络记录）已停，按需重启"
+  ],
+  "stopped_units": [
+   "qm-v2daemon",
+   "qm-alpha-ann",
+   "qm-delta-api",
+   "qm-gamma_eqv",
+   "qm-hk_evf",
+   "qm-netlog",
+   "qm-t054h5"
+  ],
+  "resumed_at": "2026-10-25T02:50+11:00"
+ }
 }
