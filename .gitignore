@@ -200,3 +200,5 @@ state/daemon.env
 state/refactor_checkpoint.lock
 state/daemon.stdout
 state/daemon.takeover.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
