@@ -66,13 +66,15 @@
 | P5.1 | 个人 Agent 助手 | 隐私测试；回答中的数字逐条核对 |
 
 ## 5. 断点续跑
-- `scripts/auto_resume_daemon.sh`（Windows：`scripts/auto_resume_daemon.bat`，D 盘根目录有一份"启动V2续跑守护.bat"）：
+- `scripts/auto_resume_daemon.sh`（Windows 包装：`scripts/auto_resume_daemon.bat`，另有一份 `D:\MCS_26S2课程资料\quantmind\启动V2续跑守护.bat`；本机以 systemd 用户单元 `qm-v2daemon` 运行）：
   - 只要状态机里还有没完成的任务，就用 Claude CLI 起无人值守会话，带上 `resume_prompt`；
-  - 会话因为额度用完停下时，解析重置时间，睡到重置后再起；解析不到就每 15 分钟重试；
-  - 连续 3 个会话没有进展就退避；全部 completed 时退出。
-- 已验证：干跑测试（`tests/v2/test_auto_resume.sh`，用假 CLI 模拟"额度用完 → 恢复"）；WSL 里的 CLI 已登录，冒烟调用成功。
-- **它不能唤醒桌面 App 里停下的这个对话**：起的是一个新的 CLI 会话，靠状态机和这份规划接上进度。
-- **无人值守时的权限由用户决定**：写在 `state/daemon.env` 的 `CLAUDE_PERMISSION_ARGS`，默认不放开，需要确认的操作会停下等人。
+  - **只在交互式主控停下之后接手**：桌面 App 的会话记录（含子代理）60 分钟没有更新才算停下；判断不了（目录不存在）就不接手；
+  - 接手时写 `state/daemon.takeover.json`（active / session_log）。**主控恢复工作时先读它**：active=true 说明无人值守会话还在跑，先等它结束或停掉 `qm-v2daemon`，再接手，避免两个主控同时改状态机、同时合并；
+  - 会话结束后：状态机有变化就算有进展、继续；没变化时才解析额度提示（只认 Claude CLI 的固定措辞，见 `scripts/v2/limit_parse.py`），睡到重置后再起；解析不到时刻就每 15 分钟重试；连续 3 次没进展就退避；全部 completed 时退出；
+  - CLI 找不到时报错退出，不空转；锁不被 claude 子进程继承。
+- 验证：`tests/v2/test_auto_resume.sh`（假 CLI：额度用完 → 恢复 → 完成；Tushare 限流字样不误判；主控活跃时只等待；双守护互斥；CLI 缺失退出）与 `tests/v2/test_p01_infra.py`（额度解析 7 种措辞）。WSL 里的 CLI 已登录，10-25 02:12 冒烟调用 `claude -p "只回复两个字母 OK" --max-turns 1` 返回 OK。
+- **它不能唤醒桌面 App 里停下的对话**：起的是一个新的 CLI 会话，靠状态机和这份规划接上进度。
+- 无人值守权限：用户 10-25 授权跳过权限确认，配置在本机 `state/daemon.env`（不进 git）。
 
 ## 6. 运行中的后台任务（不中断）
 - `qm-t054h5`：T-054 的 VT 适配器训练 → 蒸馏补齐 → D2 训练与评测 → S4 对照 → D2 + render。
