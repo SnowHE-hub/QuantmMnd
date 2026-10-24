@@ -1,0 +1,121 @@
+# 赛马竞技场（Gamma）· 引擎说明
+
+- 代码：`quantmind/v2/arena/`；接口：`quantmind/v2/api/arena.py`；入口：`scripts/v2/run_arena.py`；测试：`tests/v2/test_arena_*.py`。
+- 研究方案（矩阵、窗口、指标、确认性比较）：**预登记卡 `docs/work/tasks/V2-G2.md`**，本文只讲引擎怎么工作。
+- 性质：历史回放的研究工具，不形成交易指令，不改正式日报的规则。结果只写 `data/line_a_v2/v2/arena/`。
+
+## 1. 一句话
+风格选股 × 退出规则 × 资金档 × 持股数，全部跑在 T-052 / 账本用的同一个按股数记账的模拟器上：
+- `ArenaSimulator` 是 `LedgerSimulator` 的子类，`LedgerSimulator` = `AccountSimulator` + 记录钩子；
+- **不改 `sim_account.py` 的交易逻辑**，只挂钩子。
+- 不加退出、风格 = ENS 时，与 T-052 主配置逐日一致：W6 / W3 × 10 万 / 100 万 / 1000 万，总资产、现金最大差 0.000000 元，成交逐笔一致。
+
+## 2. 模块
+| 文件 | 内容 |
+|---|---|
+| `data.py` | `ArenaData`：一次加载、所有模拟共用。包括 `Market`（宽表行情，只建一次）、打分源、滑点分位、分红、ST 区间、指数，以及按时点的风格特征：vol60、beta120、mom60、ATR、20 日换手、ann_date 之前的财报、按成分区间的申万行业。`load()` 复用 T-052 的取数。 |
+| `styles.py` | `StyleSpec`：决策日的打分变换。内置 ENS / DEF 稳健 / BAL 均衡 / AGG 激进 / CON 共识；`blend_style()` 用来接新的打分源。 |
+| `exits.py` | 退出规则（`AtrTrail`、`HardStop`、`Giveback`、`TakeProfit`、`TimeStop`、`SignalDecay`）与 `ExitPolicy`（规则组合 + 冷却 + 空位处理）。登记的 X0–X7。 |
+| `engine.py` | `ArenaSimulator`；`window_start` / `resolve_window`（长窗口起点由数据决定）；`run_config`（一次运行 + `ledger.assemble` 会计核对）。 |
+| `matrix.py` | 登记的矩阵（A / B / C / K 四块，1,272 次）、`ArenaConfig` 与 key 的解析、4 个确认性比较。 |
+| `metrics.py` | 指标、市场阶段分段、确认性比较的配对相位差 + 移动块自助、近 20 日排行榜（描述性）。 |
+| `phases.py` | 市场阶段划分：中证 1000 趋势 / 回撤、沪深 300 趋势，规则固定、按时点。 |
+| `store.py` | 结果读写：`<set>/<批次>/<key>/`，同一批次里已有的 key 不覆盖。 |
+
+## 3. 每个交易日的顺序
+沿用 `AccountSimulator.run` 的顺序，竞技场的钩子用【】标出：
+1. 除权除息（现金红利入账、送转加股数）；
+2. 成交昨天收盘时挂的委托：先卖后买；T+1、涨跌停、停牌、参与率、整数手、最低佣金、印花税、过户费、滑点、红利税都照常。
+   【成交钩子：维护复权成本与高点；给每笔成交打标签：调仓 / `exit:<规则>` / 补位 / 清算；退出卖完后释放空位】
+   【止盈单核对：卖完 → filled；不足一手被终止 → dropped_below_one_lot】
+3. 长期无行情的按末价清算；
+4. 调仓日：【先把基础打分换成风格打分，再去掉冷却中和正在退出的股票】，然后交给原有的 `_decide`：池子、2N 缓冲、等权、委托生成都不变。
+   - 风格当天缺输入 → 不调仓，记进 `skipped`；持仓不动，上一期没成交的买单照常到期作废；
+   - 【调仓撤掉了还没卖完的止盈单 → cancelled_by_rebalance】
+5. 收盘后记总资产。
+   【退出钩子：逐只持仓按复权收盘判断退出规则，触发就撤掉这只股票的其他委托、挂卖单，次日开盘起走第 2 步】
+   - 已经挂着清仓卖单的持仓不判断（调仓跌出目标、或之前没卖掉）；停牌当天不判断；
+   - 信号衰减只在两次调仓之间的决策网格日判断。
+   【补位钩子（只有补位策略）：按最近一个决策日的风格排名下补位买单，到下一调仓日失效】
+- 为什么 X0 + ENS 与 T-052 完全一致：
+  - 没有退出规则时，退出钩子不做任何事；
+  - ENS 风格原样返回基础打分（连顺序都不动）；
+  - 冷却和退出名单都是空的，补位不触发；
+  - 其余全是父类原有的代码路径。
+
+## 4. 风格（`StyleSpec`）
+- `transform(ctx) → pd.Series | None`。`ctx` 里有：
+  - 决策日 `d`、`ArenaData`；
+  - 基础打分；
+  - 与 `_decide` 同样过滤后的候选（近 10 日有成交、账户开通的板块、PIT adv20 前 `universe_size`）。
+- 返回 {股票: 分数}，越大越靠前；返回 None 表示缺输入，当天不调仓。
+- 只能用 d 收盘时已知的数据：
+  - 打分源按 as_of = d；
+  - 行情到 d；
+  - 财报 ann_date < d（当天晚上发的不算）；
+  - 行业按 d 的成分区间。
+- 测试：改动 d 之后的数据，特征不变（`test_arena_styles.py`）。
+- `universe_size` 可以覆盖选股池大小（激进风格是 3000）。
+- **接 Alpha 的四维评分**：`data.add_scores("PILLAR_X", df)`（列 as_of、ticker、score），再 `register_style(blend_style("P1", "四维 + ENS", {"PILLAR_X": 1, "ENS20": 1}))`。不改引擎。
+  - 新风格**不会**自动进入已登记的矩阵，要另写预登记。
+
+## 5. 退出规则（`ExitPolicy`）
+- 判断全部用复权价（除权缺口不会误触发）：
+  - 成本 = 复权平均买入价，不含费用；
+  - 高点 = 买入以来复权收盘最高，含买入价；
+  - 持有天数从第一次买入算起。
+- 规则按顺序判断，第一个"全部卖出"的算原因；止盈阶梯（部分卖出）只在没有全部退出时才看。
+- `cooldown_td`：信号日起若干个交易日内，调仓和补位都不买回。
+- `refill`：卖完后空位从风格排名里补（排除持仓、冷却中、没开权限的板块），否则留现金到下一调仓日。
+- 退出记录（`exits.parquet`）每行一个信号，字段：
+  - 规则、触发时的数值（止损价、ATR、浮盈……）；
+  - 首末成交日、卖出股数与金额；
+  - 被拦的次数与原因（跌停、停牌、T+1、参与率）；
+  - 状态：filled / partial / superseded / cancelled_by_rebalance / dropped_below_one_lot / writeoff。
+
+## 6. 资金档、窗口、输出
+- 资金档、持股数、板块权限、矩阵块、确认性比较：见 `matrix.py` 与 V2-G2 第 3、5 节。
+  - 10 万 / 50 万只开主板 + 创业板，100 万 / 1000 万全部板块。
+- 窗口：
+  - L = 5 种风格的打分源都有分数的第一个决策日 → 行情最后一天（现在是 2022-08-09 ~ 2026-10-23）；
+  - LE = ENS20 的第一个决策日 → 最后一天（2022-02-14 ~ 2026-10-23）；
+  - W6 / W3 = T-052 的窗口，只用于等价性检验和冒烟。
+- 每次运行的输出目录 `data/line_a_v2/v2/arena/<matrix|smoke>/<批次>/<key>/`：
+
+  | 文件 | 内容 |
+  |---|---|
+  | `summary.json` | 配置、风格与退出参数、模拟器参数、窗口、全部指标、会计核对、数据来源信息、代码提交号 |
+  | `nav.parquet` | 逐日总资产、现金、持仓数、前 1500 等权基准、回撤 |
+  | `trades.parquet` | 逐笔成交：佣金、过户费、印花税、滑点、红利税、成交后现金、标签与中文原因、成本与已实现盈亏 |
+  | `daily.parquet` | 账本的逐日盈亏结构 |
+  | `exits.parquet` | 退出记录 |
+  | `rejects.parquet` | 没成交的委托及原因 |
+  | `skipped.parquet` | 跳过的决策日 |
+  | `refills.parquet` | 补位记录 |
+
+## 7. 接口（只读，挂在 `api_server` 上）
+- `GET /api/v2/arena/configs?style=&exit=&aum=&block=&window=`：登记的矩阵、风格与退出参数、确认性比较、市场阶段规则。
+- `GET /api/v2/arena/runs?set=matrix|smoke&batch=latest|<批次>&style=&exit=&aum=&n=`：运行列表与指标。全矩阵（G3）跑之前 matrix 是空的，返回 `empty_reason`。
+- `GET /api/v2/arena/run/{key}?set=&batch=&trades=false&trades_limit=2000`：单次运行的摘要、净值、退出、跳过的决策日、未成交统计；`trades=true` 时附逐笔成交。
+- 参数都校验：key 必须能解析成登记格式，不能含 `.` 和 `/`；批次号格式固定；结果集只有 matrix / smoke。
+
+## 8. 命令
+```
+PYTHONPATH=. python scripts/v2/run_arena.py --list      # 矩阵规模与确认性比较
+PYTHONPATH=. python scripts/v2/run_arena.py --smoke     # W3 窗口 15 次 + 3 档与 T-052 逐日核对（可复现）
+PYTHONPATH=. python scripts/v2/run_arena.py --timing    # L / LE 窗口 3 个组合计时，不算指标、不存
+PYTHONPATH=. python scripts/v2/run_arena.py --matrix --workers 3 [--resume <批次>]   # G3；预登记没提交就拒绝
+python -m pytest -q -p no:cacheprovider --no-cov tests/v2/test_arena_*.py           # 等价性检验约 2 分钟（数据不在就跳过）
+```
+- 重任务用 `bash /home/lenovo/c3_scratch/capped.sh <名字> 4G <命令>` 起，只用 CPU。
+
+## 9. 已知限制
+- 退出按收盘价判断、次日开盘成交：跳空低开时实际卖价可能远低于止损价，这是真实的，没有被美化。
+- 滑点分档沿用 T-052：在"持仓 ∪ 调仓目标"截面内按 Amihud 分位。退出单用"持仓 ∪ 最近一次调仓目标"，与调仓单同一口径。
+- 申万行业来自 2026-10-09 的一份快照，里面带历史成分区间。已退市、快照里没有的股票算"未分类"，按一个行业计上限。
+- 止盈阶梯卖出的部分，下一次调仓会按等权买回（登记的设定）。
+- 补位买单到下一调仓日还没成交，这个空位就留现金到调仓日。
+- 信号衰减只对还在候选池里的持仓有排名；跌出选股池的持仓没有排名，不触发，由下一次调仓卖出。
+- 共识风格在 RIDGE20 缺分数的 2026-09-22、09-30 不调仓。
+- 激进风格的池子基准是前 3000 等权，和其他风格的前 1500 不同。
+- 近 20 日排行榜的函数已经有了（`metrics.leaderboard`），接口和页面在 G3 / F3 做。

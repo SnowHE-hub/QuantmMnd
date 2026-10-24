@@ -1,0 +1,29 @@
+{
+ "agent": "Gamma",
+ "updated_at": "2026-10-25T12:00:00+11:00",
+ "worktree": "/home/lenovo/projects/qmv2-gamma",
+ "branch": "v2/gamma",
+ "tasks": {
+  "G1": {
+   "status": "verifying",
+   "commits": [],
+   "notes": [
+    "重启后从 WIP 8bede6c 接着做（WIP 未经审查，已逐段复核并修正）：调仓已在清仓的持仓不再判断退出（避免把调仓卖出记成退出、加冷却）；信号衰减只在两次调仓之间判断；退出单滑点与调仓单同一截面口径；止盈单状态（参与率分批、不足一手终止、被调仓撤销、被取代）如实记录；长窗口起点与行情 / 滑点分位的加载起点由数据决定，不写死日期；结果 key 校验不允许 '.'。",
+    "等价性（必须）：ENS + 不退出 + T-052 主配置，W6 / W3 × 10 万 / 100 万 / 1000 万，逐日总资产与现金最大绝对差 0.000000 元，持仓数、基准逐日一致，成交逐笔一致；用矩阵同样的加载方式（240 天历史、三个打分源、风格特征）。约 2 分钟，峰值内存约 1.5 GB。",
+    "测试：tests/v2/test_arena_engine.py（等价性 6 + 合成 17）、test_arena_styles.py（10，含时点测试）、test_arena_metrics.py（6）、test_arena_matrix.py（6）、test_arena_api.py（4）。",
+    "接口 quantmind/v2/api/arena.py：/api/v2/arena/configs、/runs（G3 之前 matrix 为空）、/run/{key}；只读、参数校验；TestClient 经 api_server 测试，没有监听任何端口。",
+    "入口 scripts/v2/run_arena.py：--list / --smoke / --timing / --matrix（预登记没提交就拒绝；--resume 续跑不覆盖）。"
+   ],
+   "blockers": []
+  },
+  "G2": {
+   "status": "verifying",
+   "commits": [],
+   "notes": [
+    "预登记 docs/work/tasks/V2-G2.md 在任何矩阵运行之前提交：1,272 次（A 640 / B 520 / C 80 / K 32）；窗口 L（2022-08-09 起，按规则由数据决定）与 LE（2022-02-14 起，只用于确认性）；每档资金 1 个确认性比较（ENS + ATR 跟踪止损 X1 对 ENS + 不退出 X0，主 N，4 个相位配对，年化日净收益差，移动块自助 20 日 / 10,000 次 / 种子 0，95% 下限 > 0 才写检测到，另报 98.75% Bonferroni）；其余全部描述性；近 20 日排行榜只展示、不自动切换规则；失效条件 6 条。",
+    "全矩阵没有运行（G3 不在本批）。冒烟只在 T-052 的 W3 窗口，计时只记耗时，收益数字不看、不报告。"
+   ],
+   "blockers": []
+  }
+ }
+}
