@@ -16,6 +16,7 @@ from pathlib import Path
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import PlainTextResponse
 
 ROOT = Path("/home/lenovo/projects/quantmind")
@@ -26,6 +27,8 @@ app = FastAPI(title="QuantMind 只读接口", version="1.0",
               description="主线 A v2 的每日产物、正式荐股日报、Agent 大脑意见、账本、研究与实验结果。全部只读。")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])   # 写操作只有 V2 的本机个人持仓接口
+# Host 头只接受本机（防 DNS 重绑定；Judge P0.1 S3）。testserver 是 FastAPI 测试客户端
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
 def _jsonable(df: pd.DataFrame) -> list[dict]:
