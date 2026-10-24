@@ -63,10 +63,6 @@ def seed(c):
 
 
 # ---------------------------------------------------------------------------- 防护
-@pytest.mark.xfail(strict=True, reason=(
-    "v2/integration 的 quantmind/v2/api/__init__.py（主控文件，Beta 不改）：mount() 里的 guard(request: Request) 在 "
-    "from __future__ import annotations 下是字符串注解，而 Request 只在 mount() 内部导入，FastAPI 解析不到，把 request "
-    "当成必填查询参数 → 所有挂载的 V2 路由（含 GET）返回 422。修好后这条会 XPASS（strict → 失败），届时删掉 xfail 标记。"))
 def test_real_mount_guard_end_to_end(tmp_path, monkeypatch):
     import quantmind.v2.api as v2api
     monkeypatch.setattr(v2api, "_DONE", False)
