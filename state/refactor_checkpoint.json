@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T06:33:34+11:00",
+ "updated_at": "2026-10-25T06:43:27+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -695,7 +695,7 @@
       {
        "id": "F1",
        "title": "前端 V2 骨架：导航分区、共享组件、仓库 ↔ Windows 运行副本同步脚本、盘前作战室 v0（用现有真实接口）",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -705,7 +705,7 @@
         "frontend_sync.sh 拒绝覆盖未同步的改动"
        ],
        "git_commit": null,
-       "resume_context": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge",
+       "resume_context": "已转给 Delta 修复（见 docs/v2/judge/P4.1-F1.md）",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
@@ -730,6 +730,18 @@
          "status": "verifying",
          "commit": null,
          "note": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge"
+        },
+        {
+         "at": "2026-10-25T06:43:27+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P4.1-F1.md；必修：BrainRadar 工具调用读错字段写死 6；FormalPortfolio 收益颜色反了；另 6 条建议"
+        },
+        {
+         "at": "2026-10-25T06:43:27+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "已转给 Delta 修复（见 docs/v2/judge/P4.1-F1.md）"
         }
        ]
       }
