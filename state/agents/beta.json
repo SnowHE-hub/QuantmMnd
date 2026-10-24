@@ -6,9 +6,9 @@
  "tasks": {
   "B1": {
    "status": "done_awaiting_judge",
-   "commits": ["663c5f2", "90c615f", "35e4967"],
+   "commits": ["663c5f2", "90c615f", "35e4967", "f9c586b"],
    "notes": "SQLite 账本（accounts / lots / transactions / watchlist，版本迁移 v1→v2），默认 ~/.local/share/quantmind/personal/holdings.sqlite（所有 git 仓库之外），QM_V2_HOLDINGS_DB 覆盖；校验：代码格式与代码表、上市期间、交易日 ≤ 今天、价格 > 0、申报单位（sim_account.LOT）、公司行为零股、T+1、超卖整体回滚；CSV 导入导出（整批回滚、行号）；接口 /api/v2/holdings/*（读写都只接受本机客户端；集中写防护 X-QM-Local 由 api/__init__.py 注入，测试已覆盖无头 → 403）。",
-   "blockers": []
+   "blockers": ["v2/integration 的 quantmind/v2/api/__init__.py：mount() 注入的 guard(request: Request) 注解解析失败（from __future__ import annotations + Request 只在 mount() 内局部导入），真实 api_server 里所有挂载的 V2 路由（含 GET）返回 422；需主控修（Beta 不改该文件）。复现：tests/v2/test_holdings_api.py::test_real_mount_guard_end_to_end（strict xfail）"]
   },
   "B2": {
    "status": "done_awaiting_judge",
