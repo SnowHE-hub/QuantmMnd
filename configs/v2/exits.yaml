@@ -1,0 +1,166 @@
+# V2 Beta：卖出 / 调仓规则库参数（quantmind/v2/exits/rules.py 读取）。
+# 这些阈值全部是启发式参数，没有经过前瞻验证；正式评估由 Gamma 的预登记赛马完成（docs/v2/holdings_exits.md）。
+# 改动这里的任何参数都要改 version，诊断输出会带上 version，便于事后对账。
+version: exits-v1-2026-10-25
+
+# 价格口径：规则一律用"按 as_of 复权因子前复权"的日线，价位可以直接和当天报价比较；
+# 建仓参考价 = 摊薄成本（含买入费用、扣掉归属现金红利）。
+data:
+  history_td: 300               # 每只持仓取最近多少个交易日的日线（覆盖 MA60、ATR、建仓以来最高价）
+  market_min_td: 130            # api_analytics.market() 宽表在 as_of 之前至少有这么多交易日才直接用它，否则按日期窗口读价格面板
+  panel_window_days: 420        # 按日期窗口读价格面板时往前取多少个自然日
+
+costs:                          # 与 sim_account.SimConfig 默认值同口径（tests/v2/test_exits_costs.py 核对）
+  commission_rate: 0.00025      # 佣金，双边
+  min_commission: 5.0           # 单笔最低 5 元
+  transfer_rate: 0.00001        # 过户费 0.001%，双边
+  # 卖出印花税按成交日取 quantmind.backtest.wf_costs.stamp_duty_rate（2023-08-28 起 0.05%），不在这里写死
+  slippage:                     # 冲击成本档位 = wf_costs.SlippageTiers 默认值；按 Amihud 截面分位分档，缺失按最贵一档
+    large_bp: 5.0
+    mid_bp: 15.0
+    small_bp: 30.0
+    q_large: 0.3333333333
+    q_small: 0.6666666667
+    amihud_window: 20           # Amihud 代理：近 20 日 |日收益| / 成交额 的均值（成交额 = 成交量 × 收盘价，代理值）
+
+rules:
+  R1_atr_stop:                  # ATR 移动止损（吊灯）+ 硬止损
+    enabled: true
+    atr_window: 14
+    atr_method: wilder          # wilder（RMA）或 sma
+    chandelier_k: 3.0           # 吊灯止损 = 建仓以来最高收盘 − k × ATR(14)
+    hard_stop_atr_m: 2.0        # 硬止损 A = 建仓参考价 − m × 建仓日的 ATR(14)
+    hard_stop_pct: 0.08         # 硬止损 B = 建仓参考价 × (1 − x)
+    hard_stop_combine: tighter  # tighter：A、B 取较高的价位（先触发）；looser：取较低的
+    chandelier_actions:         # 跌破吊灯止损（但没破硬止损）时：浮盈 / 浮亏 分别怎么做
+      profit: {action: 分批止盈, fraction: 0.5, severity: medium}
+      loss: {action: 止损卖出, fraction: 1.0, severity: high}
+  R2_ma_break:                  # 收盘跌破均线（可要求放量确认）
+    enabled: true
+    windows: [20, 60]
+    confirm_days: 1             # 连续几天收盘低于均线
+    mode: break_since_open      # break_since_open：建仓以来收盘曾站上均线、之后跌破才算；state：只看当前是否在均线下方
+    volume_confirm: true
+    volume_ratio_min: 1.2       # 跌破当天成交量 ≥ 之前 20 日均量 × 1.2
+    volume_window: 20
+    actions:
+      "20":
+        severity: medium
+        profit: {action: 分批止盈, fraction: 0.5}
+        loss: {action: 止损卖出, fraction: 0.5}
+      "60":
+        severity: high
+        profit: {action: 止损卖出, fraction: 1.0}
+        loss: {action: 止损卖出, fraction: 1.0}
+  R3_drawdown_tp:               # 从最高浮盈回撤止盈
+    enabled: true
+    min_peak_gain: 0.15         # 建仓以来最高浮盈至少 15% 才启用
+    giveback: 0.40              # 回吐了最高浮盈的 40% 及以上
+    sell_fraction: 0.5
+  R3b_tp_ladder:                # 分批止盈阶梯（某档是否已执行：看建仓以来已卖出的比例，见 rules.r3b_tp_ladder）
+    enabled: true
+    ladder:
+      - {gain: 0.20, fraction: 0.25}
+      - {gain: 0.40, fraction: 0.25}
+  R4_overextension:             # 乖离过高 + 放量滞涨
+    enabled: true
+    ma_window: 20
+    bias_min: 0.15              # 收盘 / MA20 − 1 ≥ 15%
+    volume_ratio_min: 1.5       # 当天成交量 ≥ 前 20 日均量 × 1.5
+    volume_window: 20
+    max_abs_ret: 0.02           # 当天涨跌幅绝对值 ≤ 2%（滞涨）
+    sell_fraction: 0.33
+  R5_time_stop:                 # 时间止损
+    enabled: true
+    max_holding_td: 40          # 持有超过 40 个交易日
+    min_return: 0.05            # 还没达到 +5%
+    benchmark: "000300.SH"      # 对照基准（指数收盘，数据湖 index_daily）
+    condition: both             # both：既没达到 +r% 也没跑赢基准才触发；either：任一即触发；return_only / bench_only
+    actions:
+      profit: {action: 分批止盈, fraction: 0.5, severity: low}
+      loss: {action: 止损卖出, fraction: 1.0, severity: low}
+  R6_event_veto:                # 事件否决（逻辑证伪清仓 / 降仓）
+    enabled: true
+    lookback_td: 20             # 公告日在 [max(建仓日, as_of 往前 20 个交易日), as_of]；建仓之前已公告的不算
+    veto_audit: [保留意见, 无法表示意见, 否定意见, 无保留带持续经营重大不确定性]   # → 逻辑证伪清仓
+    moderate_audit: [带强调事项段的无保留意见]                                 # → 降仓
+    severe_cninfo_types: [investigation, penalty, delisting_risk, st_change]   # 巨潮公告标题分类（ann_types 规则）→ 清仓
+    moderate_cninfo_types: []                                                  # 需要时加；重组 / 控制权变更 / 澄清方向不确定，只提示
+    cninfo_lifted_stages: [lifted, withdrawn, terminated]                      # 解除 / 撤回 / 终止阶段不算负面
+    veto_name_tokens: [ST, 退]                                                 # 简称新增 ST / *ST / 退 → 清仓
+    forecast_moderate_types: [首亏, 预减, 续亏, 略减]                            # 与 event_monitor.NEG_FORECAST 一致
+    express_yoy_max: -50        # 业绩快报净利润同比 ≤ −50%
+    holder_reduction_min_pct: 1.0   # 单个股东减持比例 ≥ 1%
+    unlock_window_td: 20        # 未来 20 个交易日解禁
+    unlock_min_pct: 5.0         # 合计 ≥ 5%
+    brain_moderate: [avoid_new_buy, review_holding]   # Agent 大脑标记（每日运行的 brain_memo，公开数据推理，不含个人持仓）
+    moderate_sell_fraction: 0.5
+    moderate_actions: {profit: 分批止盈, loss: 止损卖出}
+  R7_alpha_swap:                # Alpha 衰减换股（机会成本）
+    enabled: true
+    hold_pct_max: 40.0          # 持仓的评分百分位低于 40 才考虑换
+    min_rank_gap: 30.0          # 候选比持仓至少高 30 个百分点
+    regime_allow_lower_beta: true   # 防御 / 危机态势下，允许候选 beta 三分位更低
+    hurdle_pct: 0.005           # 预期净增益下界（扣双边成本）至少占持仓市值 0.5%
+    hurdle_yuan: 50.0           # 且至少 50 元
+    max_candidates: 3           # 每只持仓最多精算几个候选（按评分从高到低）
+    horizon: "20d"
+    exclude_major_events: true  # 候选有事件否决 / 降仓级别的事件就排除
+    candidate_per_cell: 8       # 候选：每个（波动档, beta 档）格子取评分最高的几只可买股票，再做事件检查与精算
+    min_listed_td: 60           # 候选上市至少 60 个交易日
+  R8_regime_derisk:             # 态势降仓（态势来自 Alpha 的 quantmind.v2.regime；未交付前用 m_market 的临时规则）
+    enabled: true
+    high_beta_min: 1.3          # beta ≥ 1.3 视为高 beta（beta 缺失时看 beta 三分位是否最高档）
+    target_exposure: {defensive: 0.6, crisis: 0.3}    # 目标仓位（持仓市值 / 账户本金）
+    default_sell_fraction: {defensive: 0.3, crisis: 0.5}   # 账户没设本金、算不出仓位时，高 beta 持仓的降仓比例
+    actions: {profit: 分批止盈, loss: 止损卖出}
+    severity: {defensive: medium, crisis: high}
+  R9_weak_to_strong:            # 弱转强加仓（站回 MA20 + 放量 + 评分靠前；只在没有任何卖出信号时考虑）
+    enabled: true
+    ma_window: 20
+    volume_ratio_min: 1.3
+    volume_window: 20
+    min_score_pct: 70.0
+    min_return: -0.05           # 浮亏不超过 5%
+    block_regimes: [defensive, crisis]
+    add_fraction: 0.5           # 加仓不超过现有股数的 50%
+
+regime:                         # 临时态势规则（m_market：四个宽基指数的均线位置 + 沪深 300 波动分位）
+  provider: m_market_fallback
+  min_share_below: 0.75         # 四个宽基指数里 ≥ 75% 同时低于 MA20 和 MA60 → 防御
+  crisis_vol_pct3y: 0.90        # 再加上沪深 300 的 20 日已实现波动处于三年 90% 分位以上 → 危机
+  min_share_above: 0.75         # ≥ 75% 同时高于 MA20 和 MA60 → 进攻
+
+scores:
+  provider: interim_ens20       # interim_ens20（临时：F3 ENS 20 日；≤ 2026-10-09 用 T-030 样本外四族排名平均）；Alpha 四维评分交付后替换
+  max_staleness_td: 5           # 评分最多比 as_of 早 5 个交易日
+  vol_window: 60
+  vol_min_obs: 40
+  beta_window: 250
+  beta_min_obs: 120
+  beta_index: "000300.SH"
+
+expected:                       # 评分百分位 → 历史 20 日超额（quantmind/v2/exits/expected.py）
+  horizon_td: 20
+  step_td: 20                   # 每 20 个交易日取一个样本日（持有期不重叠，标准误按期数算）
+  n_bins: 10
+  z: 1.645                      # 预期超额差取单侧 95% 下界：均值 − z × 标准误
+  min_dates: 12                 # 已到期的样本期少于 12 期就不给估计
+
+diagnose:
+  min_confirming_rules: 1       # 止损 / 止盈类动作至少要几条规则同时触发（硬止损、事件否决不受限）
+
+styles:                         # 账户风格偏好对参数的覆盖（启发式，未验证）
+  稳健:
+    R1_atr_stop: {chandelier_k: 2.5, hard_stop_pct: 0.06}
+    R3_drawdown_tp: {giveback: 0.30}
+    R5_time_stop: {max_holding_td: 30}
+    R8_regime_derisk: {target_exposure: {defensive: 0.5, crisis: 0.2}}
+  均衡: {}
+  激进:
+    R1_atr_stop: {chandelier_k: 3.5, hard_stop_pct: 0.12}
+    R3_drawdown_tp: {giveback: 0.50, min_peak_gain: 0.20}
+    R5_time_stop: {max_holding_td: 60}
+    R8_regime_derisk: {target_exposure: {defensive: 0.8, crisis: 0.5}}
+  共识:                          # 理解为"多条规则一致才动"：止损 / 止盈类动作要求至少两条规则同时触发
+    diagnose: {min_confirming_rules: 2}
