@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T06:47:25+11:00",
+ "updated_at": "2026-10-25T06:56:21+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -51,14 +51,14 @@
       {
        "id": "T0.1",
        "title": "总体规划 + 状态机文件 + checkpoint.py 工具",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
         "checkpoint.py validate 通过"
        ],
        "git_commit": "ff6df80",
-       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
+       "resume_context": "Judge P0.1 r2 pass",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -93,18 +93,30 @@
          "status": "verifying",
          "commit": "ff6df80",
          "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
+        },
+        {
+         "at": "2026-10-25T06:56:20+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P0.1-r2.md；r2: S2/M3/L2-L5 修复独立验证"
+        },
+        {
+         "at": "2026-10-25T06:56:20+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P0.1 r2 pass"
         }
        ],
        "judge": {
-        "verdict": "rework",
-        "report": "docs/v2/judge/P0.1.md",
-        "at": "2026-10-25T03:23:18+11:00"
+        "verdict": "pass",
+        "report": "docs/v2/judge/P0.1-r2.md",
+        "at": "2026-10-25T06:56:20+11:00"
        }
       },
       {
        "id": "T0.2",
        "title": "断点续跑守护 auto_resume_daemon.sh / .bat + 干跑测试",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "用假的 claude 程序模拟“额度用完 → 恢复”，守护进程按重置时间等待后重启，并带上续跑指令",
@@ -113,7 +125,7 @@
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
        "git_commit": "ff6df80",
-       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
+       "resume_context": "主控修：重置后让位宽限、EXIT trap+pid、去自指自检、低项",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -147,25 +159,32 @@
          "status": "verifying",
          "commit": "ff6df80",
          "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
+        },
+        {
+         "at": "2026-10-25T06:56:20+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1-r2.md；M4 交接结构性缺陷：重置时刻与桌面同醒、resume_prompt 自检自指、标记无 EXIT trap / 无 pid"
+        },
+        {
+         "at": "2026-10-25T06:56:21+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "主控修：重置后让位宽限、EXIT trap+pid、去自指自检、低项"
         }
-       ],
-       "judge": {
-        "verdict": "rework",
-        "report": "docs/v2/judge/P0.1.md",
-        "at": "2026-10-25T03:23:18+11:00"
-       }
+       ]
       },
       {
        "id": "T0.3",
        "title": "V2 包骨架、接口挂载点、5 个工作树",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
         "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
        ],
        "git_commit": "ff6df80",
-       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
+       "resume_context": "Judge P0.1 r2 pass",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -198,12 +217,24 @@
          "status": "verifying",
          "commit": "ff6df80",
          "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
+        },
+        {
+         "at": "2026-10-25T06:56:20+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P0.1-r2.md；r2: 以 3441114 为准，挂载 422 修复认可"
+        },
+        {
+         "at": "2026-10-25T06:56:21+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P0.1 r2 pass"
         }
        ],
        "judge": {
-        "verdict": "rework",
-        "report": "docs/v2/judge/P0.1.md",
-        "at": "2026-10-25T03:23:18+11:00"
+        "verdict": "pass",
+        "report": "docs/v2/judge/P0.1-r2.md",
+        "at": "2026-10-25T06:56:20+11:00"
        }
       },
       {
