@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T03:23:18+11:00",
+ "updated_at": "2026-10-25T06:33:34+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -209,7 +209,7 @@
       {
        "id": "T0.4",
        "title": "存储清理盘点（只读）：冗余缓存、过期快照、实验中间产物 → 报告与隔离方案",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Housekeeper",
        "acceptance_criteria": [
         "列出每一类候选（路径、大小、生成者、是否可重算、最后使用时间、依赖它的代码）",
@@ -218,7 +218,7 @@
         "报告 docs/v2/storage_cleanup_plan.md"
        ],
        "git_commit": null,
-       "resume_context": "重启前停下：Housekeeper 盘点未完成，报告尚未写出；它开的 qm-hk_evf（只读扫描事件表）已停。重启后重新派 Housekeeper，从头盘点。",
+       "resume_context": "Housekeeper 报告完成：可回收约 16.9 GB（阶段 1 隔离 5.06 GB 默认 dry-run 脚本 c3_scratch/housekeeper_stage1_quarantine.sh；阶段 2 缓存 2.7 GB + CSV 压缩 1.17 GB；_a158_parts 5.87 GB 需确认；延期 2.13 GB）；无外部备份；等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -236,6 +236,12 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T06:33:34+11:00",
+         "status": "verifying",
+         "commit": "",
+         "note": "Housekeeper 报告完成：可回收约 16.9 GB（阶段 1 隔离 5.06 GB 默认 dry-run 脚本 c3_scratch/housekeeper_stage1_quarantine.sh；阶段 2 缓存 2.7 GB + CSV 压缩 1.17 GB；_a158_parts 5.87 GB 需确认；延期 2.13 GB）；无外部备份；等 Judge"
         }
        ]
       }
