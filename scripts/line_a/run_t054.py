@@ -25,7 +25,8 @@ SETS = {"holdout4": (20261029, ["2023-07-10", "2024-07-10", "2025-03-10", "2026-
         "holdout6": (20261103, ["2023-11-16", "2024-10-17", "2025-08-14", "2026-08-18"])}
 ARMS = {"R": ("deepseek", frozenset()), "S1": ("local", frozenset()), "S2": ("local", frozenset({"compact"})),
         "S3": ("local", frozenset({"compact", "repair"})), "S4": ("local", frozenset({"compact", "repair", "prefill"})),
-        "S5": ("local", frozenset({"compact", "repair", "render"}))}
+        "S5": ("local", frozenset({"compact", "repair", "render"})),
+        "S6": ("local", frozenset({"compact", "repair", "render", "topics"}))}   # S6：+ 按主题检查覆盖面（T-054，10-24 登记）
 
 
 def main() -> None:

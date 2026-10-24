@@ -304,6 +304,57 @@ def _calculate(claims: list[dict], skip: set[str], info: dict) -> None:
         c["value"] = round(val, 6)
 
 
+TOPIC_NOTE = ("\n另外，A1 还要覆盖这几个主题（工具给了记录才要求）：经营现金流与利润的关系、负债与流动性、业绩预告与实际的差异、股权质押。"
+              "每个主题至少一条有证据的声明；数字照样由代码核对，计算只写 formula。\n")
+
+
+def a1_topics_missing(output: dict, evidence: dict[str, dict], as_of: str) -> list[str]:
+    """S6（T-054）：按主题检查覆盖面。工具返回了某个主题的记录、模型却一条都没引用时，列出缺的主题和应该引用的记录编号。
+    只看引用，不看数值（数值由校验器核对）；同一个案例只补一轮（复用完整性补充轮的机制）。"""
+    claims = output.get("claims", [])
+    by = {c.get("local_id"): c for c in claims}
+
+    def cited(c: dict, seen=None) -> set[str]:          # 一条声明直接和通过 inputs 间接引用的证据编号
+        seen = seen or set()
+        if c.get("local_id") in seen:
+            return set()
+        seen.add(c.get("local_id"))
+        ids = {e.get("evidence_id", "") for e in c.get("evidence") or []}
+        for i in c.get("inputs") or []:
+            if i in by:
+                ids |= cited(by[i], seen)
+        return ids
+    per_claim = [(c, cited(c)) for c in claims]
+    all_ids = set().union(*[x for _, x in per_claim]) if per_claim else set()
+    fields = {(e.get("evidence_id", "").split(":")[1] if e.get("evidence_id", "").count(":") >= 2 else "", e.get("field"))
+              for c in claims for e in c.get("evidence") or []}
+
+    def recs(prefix: str) -> list[str]:
+        return sorted(k for k in evidence if k.startswith(prefix))
+    miss = []
+    cf = recs("tushare:cashflow:")
+    if cf and not any(i.startswith("tushare:cashflow:") for i in all_ids):
+        miss.append(f"经营现金流与利润的关系：引用现金流量表 {cf[-1]} 的 n_cashflow_act，并与同期归母净利润比较（computed，formula 写比值）")
+    debt_fields = {"debt_to_assets", "current_ratio", "total_liab", "total_cur_liab", "total_cur_assets", "money_cap"}
+    bs = recs("tushare:balancesheet:") + [k for k in recs("tushare:fina_indicator_full:")]
+    if bs and not any(t in ("balancesheet", "fina_indicator_full") and f in debt_fields for t, f in fields):
+        miss.append(f"负债与流动性：引用 {bs[-1]} 的 debt_to_assets / current_ratio / total_liab 等字段")
+    fc = recs("tushare:forecast:")
+    inc_periods = {k.split(":")[3] for k in recs("tushare:income:") if k.count(":") >= 4}
+    pairs = [k for k in fc if k.count(":") >= 4 and k.split(":")[3] in inc_periods and k.split(":")[4] <= as_of]
+    if pairs:
+        f = pairs[-1]
+        end = f.split(":")[3]
+        both = any(any(i.startswith("tushare:forecast:") and i.split(":")[3:4] == [end] for i in ids) and
+                   any(i.startswith("tushare:income:") and i.split(":")[3:4] == [end] for i in ids) for _, ids in per_claim)
+        if not both:
+            miss.append(f"业绩预告与实际的差异：同一条声明（或它的 inputs）同时引用预告 {f} 和同期利润表 tushare:income:…:{end}:… 的归母净利润")
+    pl = recs("tushare:pledge_stat:")
+    if pl and not any(i.startswith("tushare:pledge_stat:") for i in all_ids):
+        miss.append(f"股权质押：引用 {pl[-1]} 的 pledge_ratio")
+    return miss
+
+
 def score_checks(checks: list[dict]) -> tuple[int, int]:
     """(有问题的条数, 已核实的条数)：修复后用来判断是否更好。"""
     bad = sum(c["status"] in ("mismatch", "missing_evidence", "unverifiable") for c in checks)

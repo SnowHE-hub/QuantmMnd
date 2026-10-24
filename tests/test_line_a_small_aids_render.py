@@ -44,3 +44,25 @@ def test_render_adds_code_facts_and_fixes_yoy():
     assert all(s in ("verified", "minor_mismatch") for s in checks.values()), checks
     loss = next(c for c in new["claims"] if c["claim_type"] == "computed" and "归母净利润" in c["text"])
     assert loss["value"] == -140.0
+
+
+def test_topics_missing_and_covered():
+    from quantmind.line_a.harness.small_aids import a1_topics_missing
+    ev = dict(EV)
+    cf = f"tushare:cashflow:{T}:20240331:20240425"
+    bs = f"tushare:balancesheet:{T}:20240331:20240425"
+    fc = f"tushare:forecast:{T}:20240331:20240410"
+    pl = f"tushare:pledge_stat:{T}:20240329"
+    ev.update({cf: {"evidence_id": cf, "n_cashflow_act": 1e7}, bs: {"evidence_id": bs, "total_liab": 5e8},
+               fc: {"evidence_id": fc, "type": "预减"}, pl: {"evidence_id": pl, "pledge_ratio": 3.2}})
+    out = {"claims": [{"local_id": "c1", "claim_type": "reported_fact", "text": "x", "evidence": [{"evidence_id": E_CUR, "field": "revenue"}]}]}
+    miss = a1_topics_missing(out, ev, "20240430")
+    assert len(miss) == 4 and any("现金流" in m for m in miss) and any("质押" in m for m in miss)
+    out["claims"] += [
+        {"local_id": "c2", "claim_type": "reported_fact", "text": "x", "evidence": [{"evidence_id": cf, "field": "n_cashflow_act"}]},
+        {"local_id": "c3", "claim_type": "reported_fact", "text": "x", "evidence": [{"evidence_id": bs, "field": "total_liab"}]},
+        {"local_id": "c4", "claim_type": "reported_fact", "text": "x", "evidence": [{"evidence_id": fc, "field": "type"}]},
+        {"local_id": "c5", "claim_type": "inference", "text": "x", "inputs": ["c4", "c1"], "evidence": []},   # 经 inputs 同时引用预告与同期利润表
+        {"local_id": "c6", "claim_type": "reported_fact", "text": "x", "evidence": [{"evidence_id": pl, "field": "pledge_ratio"}]},
+    ]
+    assert a1_topics_missing(out, ev, "20240430") == []

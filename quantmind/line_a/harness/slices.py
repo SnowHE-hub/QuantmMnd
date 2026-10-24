@@ -163,7 +163,7 @@ def run_slice(llm: LLM, dt: ResearchTools, ticker: str, role: str, out_root: Pat
               extra: str = "", single: bool | None = None, v3: bool | None = None,
               structured_a1: bool | None = None, aids: frozenset = frozenset(), raw_out: dict | None = None) -> dict:
     """v3：T-051 harness v3；structured_a1：A1 用不带引文的证据 Schema（v3.1）。None 表示按 V3_ROLES / STRUCTURED_ROLES。
-    aids：T-054 的小模型代码辅助，{"compact", "prefill", "repair", "render"} 的子集，只用于 A1 单次调用。"""
+    aids：T-054 的小模型代码辅助，{"compact", "prefill", "repair", "render", "topics"} 的子集，只用于 A1 单次调用。"""
     from quantmind.line_a.harness import small_aids
     v3 = role in V3_ROLES if v3 is None else v3
     structured_a1 = role in STRUCTURED_ROLES if structured_a1 is None else structured_a1
@@ -184,9 +184,13 @@ def run_slice(llm: LLM, dt: ResearchTools, ticker: str, role: str, out_root: Pat
             task += small_aids.PREFILL_NOTE + json.dumps(small_aids.prefill_a1(pre, dt.as_of), ensure_ascii=False)
         if render:
             task += small_aids.RENDER_NOTE + json.dumps(small_aids.code_facts_a1(pre, dt.as_of), ensure_ascii=False)
+        comp = None if render else spec.completeness              # render：必须覆盖的事实由代码写入
+        if "topics" in aids and role == "A1":                     # S6：按主题检查覆盖面，缺了补一轮
+            task += small_aids.TOPIC_NOTE
+            base = comp
+            comp = lambda out, ev: (base(out, ev) if base else []) + small_aids.a1_topics_missing(out, ev, dt.as_of)  # noqa: E731
         spec1 = RoleSpec(spec.name, spec.system, [], spec.output_model, max_steps=4, thinking=spec.thinking,
-                         max_tokens=spec.max_tokens, max_tool_calls=0, defaults=spec.defaults,
-                         completeness=None if render else spec.completeness)   # render：必须覆盖的事实由代码写入
+                         max_tokens=spec.max_tokens, max_tool_calls=0, defaults=spec.defaults, completeness=comp)
         rec = run_role(llm, spec1, task, meta={"ticker": ticker, "as_of": dt.as_of, "mode": "single"}, evidence=pre)
         if render and rec.output and "claims" in rec.output:
             rec.output, render_info = small_aids.render_a1(rec.output, rec.evidence, dt.as_of)
