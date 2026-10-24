@@ -63,6 +63,25 @@ def seed(c):
 
 
 # ---------------------------------------------------------------------------- 防护
+@pytest.mark.xfail(strict=True, reason=(
+    "v2/integration 的 quantmind/v2/api/__init__.py（主控文件，Beta 不改）：mount() 里的 guard(request: Request) 在 "
+    "from __future__ import annotations 下是字符串注解，而 Request 只在 mount() 内部导入，FastAPI 解析不到，把 request "
+    "当成必填查询参数 → 所有挂载的 V2 路由（含 GET）返回 422。修好后这条会 XPASS（strict → 失败），届时删掉 xfail 标记。"))
+def test_real_mount_guard_end_to_end(tmp_path, monkeypatch):
+    import quantmind.v2.api as v2api
+    monkeypatch.setattr(v2api, "_DONE", False)
+    monkeypatch.setattr(v2api, "MOUNTED", {})
+    store = HoldingsStore(tmp_path / "m.sqlite", refdata=make_ref())
+    app = FastAPI()
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    v2api.mount(app)
+    app.dependency_overrides[hapi.get_store] = lambda: store
+    c = TestClient(app)
+    assert c.get("/api/v2/holdings/accounts").status_code == 200
+    assert c.post("/api/v2/holdings/accounts", json={"name": "a", "style_preference": "均衡"}).status_code == 403
+    assert c.post("/api/v2/holdings/accounts", json={"name": "a", "style_preference": "均衡"}, headers=LOCAL).status_code == 201
+
+
 def test_write_without_x_qm_local_header_is_403(client):
     r = client.post("/api/v2/holdings/accounts", json={"name": "a", "style_preference": "均衡"})
     assert r.status_code == 403

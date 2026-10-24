@@ -117,6 +117,7 @@
 7. 经本机反向代理转发、且代理不加转发头的请求会被视为本机。
 8. 风险分档的切点来自候选池截面，持仓不在池里时按同一切点分档；beta 需要至少 120 个观测，次新股没有 beta 就不能参与换股匹配。
 9. 评分百分位按全部有分数的股票（约 5000 只）计算，候选却限于流动性前 1500：池内候选的百分位普遍不高，换股机会因此更少（与 T-052 的选股池一致，是有意的流动性约束）。
+10. **集成问题（不在 Beta 文件域，已报主控）**：v2/integration 的 `quantmind/v2/api/__init__.py` 里 `mount()` 注入的 `guard(request: Request)` 在 `from __future__ import annotations` 下是字符串注解，`Request` 只在 `mount()` 内部导入，FastAPI 解析不到，把 `request` 当成必填查询参数，所有挂载的 V2 路由（包括 GET）在真实 api_server 里返回 422。复现与确认：`tests/v2/test_holdings_api.py::test_real_mount_guard_end_to_end`（strict xfail，修好后会 XPASS 提醒删标记）；把 `Request` 放进该模块全局后 GET → 200、无 `X-QM-Local` 的 POST → 403。本模块的其余接口测试按 mount() 的同样方式手工注入 `local_write_guard`。
 
 ## 8. 测试
 `PYTHONPATH=. python -m pytest -q -p no:cacheprovider --no-cov tests/v2`（全部离线、临时库、合成数据；端口不占用，接口用 TestClient）。覆盖：账本迁移与校验（申报单位、交易日、上市期间、T+1、超卖与回滚、CSV 往返与整批回滚）、估值（除权除息、红利税、与 LedgerSimulator 同口径、会计核对）、接口（无 `X-QM-Local` → 403、外站 Origin、非本机客户端、转发头、Host、非 JSON、未知字段、诊断接口）、隐私、每条规则的触发 / 不触发 / 恰好在阈值 / 缺数据、T+1 当天不可卖、一字跌停卖不出、成本与取整、预期超额映射的时点过滤与配对标准误、事件来源的时点窗口、诊断优先级与共识风格、加入"未来"行情不改变诊断。
