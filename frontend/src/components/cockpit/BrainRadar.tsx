@@ -51,7 +51,7 @@ export const BrainRadar: React.FC<BrainRadarProps> = ({ brain, onSelectTicker })
             <span>大脑今日核心研判 (Summary)</span>
           </div>
           <p className="text-slate-300 leading-relaxed">
-            {memo?.summary || '这一天没有 Agent 大脑的意见（大脑从 2026-10-23 起运行）。'}
+            {memo?.summary || '这一天没有 Agent 大脑的意见（/api/dates 的 brain 列表里没有这一天）。'}
           </p>
         </div>
 

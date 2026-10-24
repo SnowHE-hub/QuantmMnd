@@ -20,6 +20,7 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
   const hs300 = (trend && (trend['沪深300'] || trend['hs300'])) || null;
   const cs500 = (trend && (trend['中证500'] || trend['cs500'])) || null;
 
+  // 缺字段一律显示 “—”（原来的兜底值 '4,105'、'96'、'(极高)'、'(分化)' 是 10-23 的数，任何日期都会显示，已去掉）
   // Real breadth numbers
   const upShare = breadth?.up_share !== undefined ? (breadth.up_share * 100).toFixed(1) : '—';
   const aboveMa20 = breadth?.above_ma20_share !== undefined ? (breadth.above_ma20_share * 100).toFixed(1) : '—';
@@ -34,7 +35,7 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
 
   // Real margin
   const marginChg5d = margin?.chg_5d !== undefined ? (margin.chg_5d * 100).toFixed(2) : '—';
-  const marginBalanceTrillion = margin?.balance_yuan
+  const marginBalanceTrillion = typeof margin?.balance_yuan === 'number'
     ? (margin.balance_yuan / 1e12).toFixed(2)
     : '—';
 
@@ -65,12 +66,12 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>沪深300 趋势</span>
           </div>
           <div className="text-sm font-bold text-white font-mono">
-            {hs300?.close ? hs300.close.toFixed(0) : '4,105'}
+            {typeof hs300?.close === 'number' ? hs300.close.toFixed(0) : '—'}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
             较MA20:{' '}
-            <span className="text-rose-400 font-bold">
-              {hs300?.vs_ma20 !== undefined ? (hs300.vs_ma20 * 100).toFixed(1) : '—'}%
+            <span className={`font-bold ${typeof hs300?.vs_ma20 !== 'number' ? 'text-slate-400' : hs300.vs_ma20 >= 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {typeof hs300?.vs_ma20 === 'number' ? `${(hs300.vs_ma20 * 100).toFixed(1)}%` : '—'}
             </span>
           </div>
         </div>
@@ -82,10 +83,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>小盘相对强弱 (60日)</span>
           </div>
           <div className="text-sm font-bold font-mono text-purple-300 tabular-nums">
-            {rs60}%
+            {rs60 === '—' ? rs60 : `${rs60}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-            三年分位: {style?.rs60_pct3y !== undefined ? (style.rs60_pct3y * 100).toFixed(0) : '96'}% (极高)
+            三年分位: {typeof style?.rs60_pct3y === 'number' ? `${(style.rs60_pct3y * 100).toFixed(0)}%` : '—'}
           </div>
         </div>
 
@@ -96,10 +97,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>20日已实现年化波动</span>
           </div>
           <div className="text-sm font-bold font-mono text-rose-300 tabular-nums">
-            {rv20}%
+            {rv20 === '—' ? rv20 : `${rv20}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-            HAR次日预测: <span className="text-amber-400 font-bold">{nextDayVol}%</span>
+            HAR次日预测: <span className="text-amber-400 font-bold">{nextDayVol === '—' ? nextDayVol : `${nextDayVol}%`}</span>
           </div>
         </div>
 
@@ -110,10 +111,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>市场多空广度</span>
           </div>
           <div className="text-sm font-bold font-mono text-emerald-300 tabular-nums">
-            今日上涨: {upShare}%
+            今日上涨: {upShare === '—' ? upShare : `${upShare}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-            站上MA20: <span className="text-amber-400 font-bold">{aboveMa20}% (分化)</span>
+            站上MA20: <span className="text-amber-400 font-bold">{aboveMa20 === '—' ? aboveMa20 : `${aboveMa20}%`}</span>
           </div>
         </div>
 
@@ -124,10 +125,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>两融余额变动</span>
           </div>
           <div className="text-sm font-bold font-mono text-amber-300 tabular-nums">
-            ¥{marginBalanceTrillion} 万亿
+            {marginBalanceTrillion === '—' ? marginBalanceTrillion : `¥${marginBalanceTrillion} 万亿`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-            5日变动: <span className="text-rose-400 font-bold">{marginChg5d}%</span>
+            5日变动: <span className="text-rose-400 font-bold">{marginChg5d === '—' ? marginChg5d : `${marginChg5d}%`}</span>
           </div>
         </div>
 
@@ -138,10 +139,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <span>北向披露状态</span>
           </div>
           <div className="text-sm font-bold text-slate-300 truncate" title={northbound?.status}>
-            口径调整监测
+            {northbound?.status || '—'}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={northbound?.note}>
-            仅作审计，不干预规则
+            {northbound?.note || '—'}
           </div>
         </div>
       </div>

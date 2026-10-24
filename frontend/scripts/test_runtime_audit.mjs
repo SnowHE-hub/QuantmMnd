@@ -1,7 +1,7 @@
 // 接口契约与数值合理性测试（经 5173 的代理调用 8780）。每项都有断言，任何一项不通过就退出码 1。
 // 原版本只打印状态码和字段，从不判定。
-// 用法：node scripts/test_runtime_audit.mjs
-const API = 'http://localhost:5173/api';
+// 用法：node scripts/test_runtime_audit.mjs（其他端口：QM_E2E_APP=http://127.0.0.1:5181 node scripts/test_runtime_audit.mjs）
+const API = (process.env.QM_E2E_APP || 'http://localhost:5173').replace(/\/$/, '') + '/api';
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push(ok);

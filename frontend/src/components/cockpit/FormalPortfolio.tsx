@@ -23,7 +23,7 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
         </div>
         <div className="text-sm font-bold text-white">此历史截面处于影子研发阶段</div>
         <p className="text-xs text-slate-400 max-w-lg mx-auto">
-          正式荐股日报从 2026-10-23 起生成（10-24 用户批准，go_live 2026-10-26，首次调仓 2026-10-28）；这一天没有正式日报。您可在此截面查阅下方的量化研究候选池（F4）、打分排行及前瞻影子账本（Books）。
+          这一天没有正式日报（/api/dates 的 formal 列表里没有这一天；go_live 与首次调仓日见有正式日报那天的报告）。您可在此截面查阅下方的量化研究候选池（F4）、打分排行及前瞻影子账本（Books）。
         </p>
       </div>
     );
