@@ -154,7 +154,7 @@ def build(cfg: dict, *, out_dir: Path = OUT_DIR, force: bool = False) -> Path:
     ods = set(od)
     have = ods | {d for d in rd if d > FREEZE}
     hist = oos_ens([d for d in grid if d <= FREEZE and d in ods])
-    hist = {d: g for d, g in hist.groupby("as_of")}
+    hist = dict(hist.groupby("as_of"))
     rows = []
     for d in grid:
         if d not in have:

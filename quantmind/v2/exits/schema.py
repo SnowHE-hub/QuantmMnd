@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import math
 from dataclasses import asdict, dataclass, field
 
@@ -28,10 +29,8 @@ def clean(x):
     if isinstance(x, pd.Timestamp):
         return str(x.date()) if x == x.normalize() else x.isoformat()
     if hasattr(x, "item") and not isinstance(x, str):
-        try:
+        with contextlib.suppress(ValueError, AttributeError):
             x = x.item()
-        except (ValueError, AttributeError):
-            pass
     if isinstance(x, float) and not math.isfinite(x):
         return None
     return x

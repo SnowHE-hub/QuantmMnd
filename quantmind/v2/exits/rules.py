@@ -79,7 +79,7 @@ def vol_ratio(bars: pd.DataFrame, i: int, n: int) -> float | None:
         return None
     prev = bars["vol"].iloc[i - n: i]
     v = bars["vol"].iloc[i]
-    if prev.isna().any() or not (v == v) or prev.mean() <= 0:
+    if prev.isna().any() or v != v or prev.mean() <= 0:
         return None
     return float(v / prev.mean())
 
@@ -159,7 +159,7 @@ def r1_atr_stop(ctx: RuleContext, p: dict) -> RuleResult:
     a = atr(b, n, p["atr_method"])
     a_now = float(a.iloc[-1])
     since = _since_open(ctx)
-    if since.empty or not a_now == a_now:
+    if since.empty or a_now != a_now:
         return _insufficient(rid, nm, p, "建仓以来没有日线")
     close = float(b["close"].iloc[-1])
     peak, peak_d = float(since["close"].max()), since["close"].idxmax()
@@ -317,7 +317,7 @@ def r4_overextension(ctx: RuleContext, p: dict) -> RuleResult:
     bias = close / ma - 1
     vr = vol_ratio(b, len(b) - 1, n)
     pc = float(b["pre_close"].iloc[-1])
-    if vr is None or not pc == pc or pc <= 0:
+    if vr is None or pc != pc or pc <= 0:
         return _insufficient(rid, nm, p, "最近成交量或昨收缺失")
     ret = close / pc - 1
     lo = ma * (1 + float(p["bias_min"]))
@@ -436,15 +436,18 @@ def r6_event_veto(ctx: RuleContext, p: dict) -> RuleResult:
             "sources_missing": missing, "events": [{"severity": s, "date": e.date, "source": e.source, "kind": e.kind,
                                                     "summary": e.summary, "evidence_id": e.evidence_id} for s, e in sel]}
     tail = ("（缺失的来源：" + "；".join(f"{k}: {v}" for k, v in missing.items()) + "）") if missing else ""
+
+    def txt(e) -> str:                                 # 解禁是将来的事：先写解禁日，公告日放在括号里
+        return f"{e.summary}（{e.date} 公告）" if e.kind == "unlock" else f"{e.date} {e.summary}"
     if veto:
         ids = [e.evidence_id for e in veto + mod]
-        return _sell(_r(rid, nm, "triggered", p, "买入逻辑被证伪：" + "；".join(f"{e.date} {e.summary}" for e in veto[:3]) + tail,
+        return _sell(_r(rid, nm, "triggered", p, "买入逻辑被证伪：" + "；".join(txt(e) for e in veto[:3]) + tail,
                         numbers=nums, ids=ids, suggested_action=VETO, sell_fraction=1.0, severity="critical",
                         bypass_confirmation=True), ctx)
     g, state = gain_state(ctx)
     if mod:
         a = p["moderate_actions"][state]
-        return _sell(_r(rid, nm, "triggered", p, "重大负面事件，建议降仓：" + "；".join(f"{e.date} {e.summary}" for e in mod[:3]) + tail,
+        return _sell(_r(rid, nm, "triggered", p, "重大负面事件，建议降仓：" + "；".join(txt(e) for e in mod[:3]) + tail,
                         numbers=nums, ids=[e.evidence_id for e in mod], suggested_action=a, severity="medium",
                         sell_fraction=float(p["moderate_sell_fraction"])), ctx)
     return _r(rid, nm, "not_triggered", p, (f"窗口内只有 {len(info)} 条一般事件" if info else "窗口内没有负面事件") + tail,

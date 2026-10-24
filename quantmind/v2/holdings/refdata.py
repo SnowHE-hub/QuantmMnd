@@ -102,7 +102,7 @@ def prepare_dividends(raw: pd.DataFrame) -> pd.DataFrame:
     for c in ("cash_div_tax", "stk_div"):
         dv[c] = pd.to_numeric(dv[c], errors="coerce").fillna(0.0).astype(float)
     end = dv["end_date"].astype(str) if "end_date" in dv else pd.Series("", index=dv.index)
-    dv["evidence_id"] = ["tushare:dividend:%s:%s:%s" % (t, e, x.strftime("%Y%m%d"))
+    dv["evidence_id"] = ["tushare:dividend:{}:{}:{}".format(t, e, x.strftime("%Y%m%d"))
                          for t, e, x in zip(dv["ts_code"], end, dv["ex_date"], strict=True)]
     return dv[["ts_code", "ex_date", "cash_div_tax", "stk_div", "evidence_id"]].reset_index(drop=True)
 

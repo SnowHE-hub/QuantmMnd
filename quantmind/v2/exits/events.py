@@ -141,20 +141,21 @@ class EventSource:
                 add(EventItem(t, str(x.date()), "cninfo", "cninfo", f"cninfo:ann:{aid}", str(title)[:80],
                               {"event_type": c.event_type, "stage": c.stage, "importance": c.importance, "type_rule": c.type_rule}))
 
+    def _day_outputs(self, ds: str) -> dict:
+        """与 api_analytics.day_outputs 同一读法（最后修改的 day_*.json 的 outputs），但以 self.out 为根（测试可注入）。"""
+        runs = sorted((self.out / "runs" / ds).glob("day_*.json"), key=lambda p: p.stat().st_mtime)
+        return json.loads(runs[-1].read_text(encoding="utf-8"))["outputs"] if runs else {}
+
     def _daily(self, tk, start, d, ev, add, src) -> None:
         runs = [r for r in self.runs if pd.Timestamp(start) <= r <= d]
         if not runs:
             src["bypass"] = src["brain"] = "missing: 窗口内没有每日运行（每日运行从 2026-10-12 起）"
             return
-        from quantmind.line_a import api_analytics as aa
         seen = {e.evidence_id for v in ev.values() for e in v}
         n_by, n_br = 0, 0
         for r in runs:
             ds = str(r.date())
-            try:
-                o = aa.day_outputs(ds)
-            except FileNotFoundError:
-                continue
+            o = self._day_outputs(ds)
             if "bypass" in o:
                 n_by += 1
                 b = pd.read_parquet(o["bypass"])

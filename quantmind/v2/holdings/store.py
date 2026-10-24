@@ -23,7 +23,7 @@ import math
 import os
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from pathlib import Path
 
@@ -95,7 +95,7 @@ class ValidationError(ValueError):
         super().__init__("; ".join(f"{e.get('field')}: {e.get('msg')}" for e in errors))
 
 
-class NotFound(KeyError):
+class NotFoundError(KeyError):
     pass
 
 
@@ -298,17 +298,13 @@ class HoldingsStore:
         new = not self.path.exists()
         if new:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            try:
+            with suppress(OSError):
                 os.chmod(self.path.parent, 0o700)
-            except OSError:
-                pass
         with self._conn() as c:
             self.version = migrate(c)
         if new:
-            try:
+            with suppress(OSError):
                 os.chmod(self.path, 0o600)
-            except OSError:
-                pass
 
     @property
     def ref(self) -> RefData:
@@ -350,7 +346,7 @@ class HoldingsStore:
         else:
             r = c.execute("SELECT id FROM accounts WHERE name = ?", (str(account),)).fetchone()
         if r is None:
-            raise NotFound(f"账户不存在：{account}")
+            raise NotFoundError(f"账户不存在：{account}")
         return int(r["id"])
 
     def create_account(self, name, style_preference, capital=None, boards=None, note=None) -> dict:
@@ -504,7 +500,7 @@ class HoldingsStore:
         with self._conn() as c:
             r = c.execute("SELECT * FROM lots WHERE id = ?", (int(lot_id),)).fetchone()
             if r is None:
-                raise NotFound(f"批次不存在：{lot_id}")
+                raise NotFoundError(f"批次不存在：{lot_id}")
             return self._lot_row(r)
 
     def update_lot(self, lot_id: int, **f) -> dict:
@@ -513,7 +509,7 @@ class HoldingsStore:
         with self._tx() as c:
             r = c.execute("SELECT * FROM lots WHERE id = ?", (int(lot_id),)).fetchone()
             if r is None:
-                raise NotFound(f"批次不存在：{lot_id}")
+                raise NotFoundError(f"批次不存在：{lot_id}")
             cur = self._lot_row(r)
             merged = {k: cur[k] for k in ("ticker", "origin", "buy_date", "shares", "price", "fees", "rationale", "tags", "note")}
             unknown = [k for k in f if k not in merged]
@@ -537,7 +533,7 @@ class HoldingsStore:
         with self._tx() as c:
             r = c.execute("SELECT * FROM lots WHERE id = ?", (int(lot_id),)).fetchone()
             if r is None:
-                raise NotFound(f"批次不存在：{lot_id}")
+                raise NotFoundError(f"批次不存在：{lot_id}")
             c.execute("DELETE FROM transactions WHERE lot_id = ?", (int(lot_id),))
             c.execute("DELETE FROM lots WHERE id = ?", (int(lot_id),))
             self._check(c, r["account_id"], r["ticker"])
@@ -558,7 +554,11 @@ class HoldingsStore:
             if f.get("fees") in (None, ""):
                 v.warnings.append("没有填写卖出费用（佣金、印花税等），按 0 记（已实现盈亏会偏高）")
         elif typ == "dividend":
-            if f.get("shares") not in (None, 0, 0.0, "", "0"):
+            try:
+                _sh = float(f.get("shares")) if f.get("shares") not in (None, "") else 0.0
+            except (TypeError, ValueError):
+                _sh = None
+            if _sh != 0.0:
                 v.err("shares", "分红流水的股数填 0；送转股请记 adjust")
             out["shares"] = 0.0
             out["price"] = v.number(f.get("price"), "price", positive=True)      # 每股税前现金红利
@@ -602,7 +602,7 @@ class HoldingsStore:
         with self._tx() as c:
             r = c.execute("SELECT * FROM transactions WHERE id = ?", (int(txn_id),)).fetchone()
             if r is None:
-                raise NotFound(f"流水不存在：{txn_id}")
+                raise NotFoundError(f"流水不存在：{txn_id}")
             if r["lot_id"] is not None:
                 raise ValidationError([{"field": "id", "msg": "这条流水属于持仓批次，请通过批次接口修改"}])
             cur = dict(r)
@@ -622,7 +622,7 @@ class HoldingsStore:
         with self._tx() as c:
             r = c.execute("SELECT * FROM transactions WHERE id = ?", (int(txn_id),)).fetchone()
             if r is None:
-                raise NotFound(f"流水不存在：{txn_id}")
+                raise NotFoundError(f"流水不存在：{txn_id}")
             if r["lot_id"] is not None:
                 c.execute("DELETE FROM lots WHERE id = ?", (r["lot_id"],))       # 级联删除这条流水
             c.execute("DELETE FROM transactions WHERE id = ?", (int(txn_id),))
@@ -682,7 +682,7 @@ class HoldingsStore:
         with self._tx() as c:
             r = c.execute("SELECT * FROM watchlist WHERE id = ?", (int(watch_id),)).fetchone()
             if r is None:
-                raise NotFound(f"关注条目不存在：{watch_id}")
+                raise NotFoundError(f"关注条目不存在：{watch_id}")
             cur = self._watch_row(r)
             bad = [k for k in f if k not in ("sim_shares", "sim_price", "sim_date", "rationale", "tags")]
             if bad:
@@ -699,7 +699,7 @@ class HoldingsStore:
     def delete_watch(self, watch_id: int) -> dict:
         with self._tx() as c:
             if c.execute("DELETE FROM watchlist WHERE id = ?", (int(watch_id),)).rowcount == 0:
-                raise NotFound(f"关注条目不存在：{watch_id}")
+                raise NotFoundError(f"关注条目不存在：{watch_id}")
             return {"deleted_watch": int(watch_id)}
 
     # ------------------------------------------------------------ 持仓与估值
@@ -762,7 +762,7 @@ class HoldingsStore:
                                      {"buy": 4, "sell": 3, "dividend": 1, "adjust": 2}.get(x[1].get("type", "buy"), 5)))
         errors, n = [], 0
 
-        class _Rollback(Exception):
+        class _RollbackError(Exception):
             pass
         try:
             with self._tx() as c:
@@ -788,8 +788,8 @@ class HoldingsStore:
                         c.execute("RELEASE row")
                         errors += [{"line": line} | x for x in e.errors]
                 if errors or dry_run:
-                    raise _Rollback
-        except _Rollback:
+                    raise _RollbackError
+        except _RollbackError:
             pass
         return {"kind": kind, "rows": len(rows), "imported": 0 if (errors or dry_run) else n, "valid_rows": n,
                 "dry_run": dry_run, "errors": errors, "committed": not errors and not dry_run}

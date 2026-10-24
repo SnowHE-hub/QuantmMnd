@@ -7,11 +7,21 @@ import pandas as pd
 import pytest
 
 from quantmind.line_a.sim_account import limit_price
-from quantmind.v2.exits import rules as R
+from quantmind.v2.exits import rules as rl
 from quantmind.v2.exits.config import load_config
 from quantmind.v2.exits.costs import CostModel
 from quantmind.v2.exits.expected import ExpectedMap
-from quantmind.v2.exits.schema import ADD, STOP, SWAP, TAKE_PROFIT, VETO, EventItem, RegimeInfo, RuleContext, ScoreInfo
+from quantmind.v2.exits.schema import (
+    ADD,
+    STOP,
+    SWAP,
+    TAKE_PROFIT,
+    VETO,
+    EventItem,
+    RegimeInfo,
+    RuleContext,
+    ScoreInfo,
+)
 from quantmind.v2.holdings.prices import qfq
 
 CFG = load_config()
@@ -57,7 +67,7 @@ def _volatile(last_close: float) -> pd.DataFrame:
 def test_r1_hard_stop_exactly_at_threshold_triggers():
     entry = 10.0
     hard = entry * (1 - P["R1_atr_stop"]["hard_stop_pct"])      # 与规则同一个式子
-    r = R.r1_atr_stop(mk_ctx(_volatile(hard), entry=entry, open_i=15), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(_volatile(hard), entry=entry, open_i=15), P["R1_atr_stop"])
     n = r.evidence["numbers"]
     assert n["hard_stop"] == pytest.approx(hard) and n["chandelier_stop"] < hard and n["hard_stop_atr"] < hard
     assert r.triggered and r.suggested_action == STOP and r.sell_fraction == 1.0 and r.bypass_confirmation
@@ -66,26 +76,26 @@ def test_r1_hard_stop_exactly_at_threshold_triggers():
 
 
 def test_r1_just_above_hard_stop_not_triggered():
-    r = R.r1_atr_stop(mk_ctx(_volatile(9.21), entry=10.0, open_i=15), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(_volatile(9.21), entry=10.0, open_i=15), P["R1_atr_stop"])
     assert r.status == "not_triggered" and r.price_levels["stop"] == pytest.approx(9.2)
 
 
 def test_r1_chandelier_in_profit_takes_partial_profit():
     up = list(np.linspace(10, 13, 25)) + [13.0] * 5
     raw = raw_frame(up + [12.4], rng=0.05)
-    r = R.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=0), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=0), P["R1_atr_stop"])
     n = r.evidence["numbers"]
-    assert n["chandelier_stop"] > n["hard_stop"] and 12.4 <= n["chandelier_stop"]
+    assert n["chandelier_stop"] > n["hard_stop"] and n["chandelier_stop"] >= 12.4
     assert r.triggered and r.suggested_action == TAKE_PROFIT and r.sell_fraction == 0.5 and not r.bypass_confirmation
 
 
 def test_r1_insufficient_bars():
-    r = R.r1_atr_stop(mk_ctx(raw_frame([10.0] * 10), entry=10.0), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(raw_frame([10.0] * 10), entry=10.0), P["R1_atr_stop"])
     assert r.status == "insufficient_data" and r.explanation.startswith("数据不足") and not r.triggered
 
 
 def test_r1_missing_entry_price():
-    r = R.r1_atr_stop(mk_ctx(_volatile(9.0), entry=None), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(_volatile(9.0), entry=None), P["R1_atr_stop"])
     assert r.status == "insufficient_data"
 
 
@@ -93,7 +103,7 @@ def test_r1_missing_entry_price():
 def test_t_plus_1_bought_today_not_sellable_today():
     raw = _volatile(9.0)
     ctx = mk_ctx(raw, entry=10.0, open_i=15, shares=1000, bought_today=1000)
-    r = R.r1_atr_stop(ctx, P["R1_atr_stop"])
+    r = rl.r1_atr_stop(ctx, P["R1_atr_stop"])
     assert r.triggered and r.execution["sellable_today"] == 0 and not r.execution["fillable_today"]
     assert r.execution["sellable_next_session"] == 1000 and "T+1" in r.explanation
 
@@ -106,7 +116,7 @@ def test_one_line_limit_down_not_fillable_computed_limit():
     raw.iloc[-1, raw.columns.get_loc("high")] = dl
     raw.iloc[-1, raw.columns.get_loc("low")] = dl
     raw.iloc[-1, raw.columns.get_loc("pre_close")] = pre
-    r = R.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15), P["R1_atr_stop"])
     ex = r.execution
     assert r.triggered and ex["one_line_limit_down"] and ex["limit_down_close"] and not ex["fillable_today"]
     assert ex["down_limit"] == pytest.approx(dl) and ex["limit_source"].startswith("computed")
@@ -115,7 +125,7 @@ def test_one_line_limit_down_not_fillable_computed_limit():
 
 def test_limit_down_close_with_exchange_limit():
     raw = _volatile(9.0)
-    r = R.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15, limit_down=9.0), P["R1_atr_stop"])
+    r = rl.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15, limit_down=9.0), P["R1_atr_stop"])
     assert r.execution["limit_down_close"] and not r.execution["fillable_today"]
 
 
@@ -123,7 +133,7 @@ def test_no_bar_today_not_fillable():
     raw = _volatile(9.0)
     ctx = mk_ctx(raw, entry=10.0, open_i=15)
     ctx.as_of = ctx.as_of + pd.offsets.BDay(1)               # as_of 当天没有 K 线（停牌）
-    ex = R.execution(ctx)
+    ex = rl.execution(ctx)
     assert ex["no_bar_today"] and not ex["fillable_today"]
 
 
@@ -135,35 +145,35 @@ def _ma_series(last: float, last_vol: float) -> pd.DataFrame:
 
 
 def test_r2_close_exactly_at_ma20_is_not_a_break():
-    r = R.r2_ma_break(mk_ctx(_ma_series(12.0, 5000.0), entry=9.0), P["R2_ma_break"])
+    r = rl.r2_ma_break(mk_ctx(_ma_series(12.0, 5000.0), entry=9.0), P["R2_ma_break"])
     assert r.status == "not_triggered" and r.evidence["numbers"]["ma20"] == pytest.approx(12.0)
 
 
 def test_r2_break_with_volume_exactly_at_ratio_triggers():
     p = P["R2_ma_break"]
-    r = R.r2_ma_break(mk_ctx(_ma_series(11.99, 1000.0 * p["volume_ratio_min"]), entry=9.0), p)
+    r = rl.r2_ma_break(mk_ctx(_ma_series(11.99, 1000.0 * p["volume_ratio_min"]), entry=9.0), p)
     assert r.triggered and r.extra["windows_hit"] == [20]
     assert r.suggested_action == TAKE_PROFIT and r.sell_fraction == p["actions"]["20"]["profit"]["fraction"]
 
 
 def test_r2_break_without_volume_not_triggered():
-    r = R.r2_ma_break(mk_ctx(_ma_series(11.99, 1100.0), entry=9.0), P["R2_ma_break"])
+    r = rl.r2_ma_break(mk_ctx(_ma_series(11.99, 1100.0), entry=9.0), P["R2_ma_break"])
     assert r.status == "not_triggered" and "未放量" in r.explanation
 
 
 def test_r2_loss_side_action_is_stop():
-    r = R.r2_ma_break(mk_ctx(_ma_series(11.99, 2000.0), entry=12.5), P["R2_ma_break"])
+    r = rl.r2_ma_break(mk_ctx(_ma_series(11.99, 2000.0), entry=12.5), P["R2_ma_break"])
     assert r.triggered and r.suggested_action == STOP
 
 
 def test_r2_never_above_since_open_not_a_break():
     closes = list(np.linspace(14, 10, 61))
-    r = R.r2_ma_break(mk_ctx(raw_frame(closes, vol=[1000.0] * 60 + [3000.0]), entry=10.5, open_i=40), P["R2_ma_break"])
+    r = rl.r2_ma_break(mk_ctx(raw_frame(closes, vol=[1000.0] * 60 + [3000.0]), entry=10.5, open_i=40), P["R2_ma_break"])
     assert r.status == "not_triggered" and "从未站上" in r.explanation
 
 
 def test_r2_insufficient_bars():
-    r = R.r2_ma_break(mk_ctx(raw_frame([10.0] * 15), entry=10.0), P["R2_ma_break"])
+    r = rl.r2_ma_break(mk_ctx(raw_frame([10.0] * 15), entry=10.0), P["R2_ma_break"])
     assert r.status == "insufficient_data"
 
 
@@ -172,42 +182,42 @@ def test_r3_giveback_exactly_at_threshold_triggers():
     p = P["R3_drawdown_tp"]
     entry, peak = 10.0, 12.0
     trig = entry * (1 + (peak / entry - 1) * (1 - p["giveback"]))
-    r = R.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.0, peak, 11.5, trig]), entry=entry), p)
+    r = rl.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.0, peak, 11.5, trig]), entry=entry), p)
     assert r.triggered and r.suggested_action == TAKE_PROFIT and r.price_levels["trailing_take_profit"] == pytest.approx(trig)
 
 
 def test_r3_just_above_trigger_not_triggered():
-    r = R.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 12.0, 11.25]), entry=10.0), P["R3_drawdown_tp"])
+    r = rl.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 12.0, 11.25]), entry=10.0), P["R3_drawdown_tp"])
     assert r.status == "not_triggered"
 
 
 def test_r3_peak_below_activation_not_triggered():
-    r = R.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.4, 10.2]), entry=10.0), P["R3_drawdown_tp"])
+    r = rl.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.4, 10.2]), entry=10.0), P["R3_drawdown_tp"])
     assert r.status == "not_triggered" and "未达到" in r.explanation
 
 
 def test_r3_insufficient():
-    r = R.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.0]), entry=None), P["R3_drawdown_tp"])
+    r = rl.r3_drawdown_tp(mk_ctx(raw_frame([10.0, 11.0]), entry=None), P["R3_drawdown_tp"])
     assert r.status == "insufficient_data"
 
 
 def test_r3b_first_rung_exactly_at_gain():
-    r = R.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 11.0, 12.0]), entry=10.0), P["R3b_tp_ladder"])
+    r = rl.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 11.0, 12.0]), entry=10.0), P["R3b_tp_ladder"])
     assert r.triggered and r.sell_fraction == pytest.approx(0.25) and r.price_levels["take_profit"] == pytest.approx(12.0)
 
 
 def test_r3b_rung_already_done_after_partial_sale():
-    r = R.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 12.5]), entry=10.0, sold=0.25), P["R3b_tp_ladder"])
+    r = rl.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 12.5]), entry=10.0, sold=0.25), P["R3b_tp_ladder"])
     assert r.status == "not_triggered" and r.price_levels["take_profit"] == pytest.approx(14.0)
 
 
 def test_r3b_both_rungs_at_once():
-    r = R.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 14.5]), entry=10.0), P["R3b_tp_ladder"])
+    r = rl.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 14.5]), entry=10.0), P["R3b_tp_ladder"])
     assert r.triggered and r.sell_fraction == pytest.approx(0.5)
 
 
 def test_r3b_below_first_rung():
-    r = R.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 11.9]), entry=10.0), P["R3b_tp_ladder"])
+    r = rl.r3b_tp_ladder(mk_ctx(raw_frame([10.0, 11.9]), entry=10.0), P["R3b_tp_ladder"])
     assert r.status == "not_triggered"
 
 
@@ -218,24 +228,24 @@ def _hot(last_vol: float, last=11.6) -> pd.DataFrame:
 
 def test_r4_volume_ratio_exactly_at_threshold_triggers():
     p = P["R4_overextension"]
-    r = R.r4_overextension(mk_ctx(_hot(1000.0 * p["volume_ratio_min"]), entry=9.0), p)
+    r = rl.r4_overextension(mk_ctx(_hot(1000.0 * p["volume_ratio_min"]), entry=9.0), p)
     n = r.evidence["numbers"]
     assert n["bias"] >= p["bias_min"] and abs(n["day_return"]) <= p["max_abs_ret"]
     assert r.triggered and r.suggested_action == TAKE_PROFIT and r.price_levels["sell_zone_low"] == pytest.approx(n["ma20"] * 1.15)
 
 
 def test_r4_low_volume_not_triggered():
-    r = R.r4_overextension(mk_ctx(_hot(1400.0), entry=9.0), P["R4_overextension"])
+    r = rl.r4_overextension(mk_ctx(_hot(1400.0), entry=9.0), P["R4_overextension"])
     assert r.status == "not_triggered"
 
 
 def test_r4_still_rising_is_not_stagnation():
-    r = R.r4_overextension(mk_ctx(_hot(3000.0, last=12.2), entry=9.0), P["R4_overextension"])
+    r = rl.r4_overextension(mk_ctx(_hot(3000.0, last=12.2), entry=9.0), P["R4_overextension"])
     assert r.status == "not_triggered"
 
 
 def test_r4_insufficient():
-    r = R.r4_overextension(mk_ctx(raw_frame([10.0] * 10), entry=9.0), P["R4_overextension"])
+    r = rl.r4_overextension(mk_ctx(raw_frame([10.0] * 10), entry=9.0), P["R4_overextension"])
     assert r.status == "insufficient_data"
 
 
@@ -250,31 +260,31 @@ def test_r5_exactly_n_days_not_triggered_n_plus_one_triggered():
     raw = raw_frame([10.0, 10.1, 10.3])
     b = _bench(raw, 0.05)
     n = p["max_holding_td"]
-    assert R.r5_time_stop(mk_ctx(raw, entry=10.0, htd=n, benchmark=b), p).status == "not_triggered"
-    r = R.r5_time_stop(mk_ctx(raw, entry=10.0, htd=n + 1, benchmark=b), p)
+    assert rl.r5_time_stop(mk_ctx(raw, entry=10.0, htd=n, benchmark=b), p).status == "not_triggered"
+    r = rl.r5_time_stop(mk_ctx(raw, entry=10.0, htd=n + 1, benchmark=b), p)
     assert r.triggered and r.suggested_action == TAKE_PROFIT and r.evidence["numbers"]["benchmark_return"] == pytest.approx(0.05)
 
 
 def test_r5_reached_target_not_triggered():
     raw = raw_frame([10.0, 10.6])
-    r = R.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=_bench(raw, 0.10)), P["R5_time_stop"])
+    r = rl.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=_bench(raw, 0.10)), P["R5_time_stop"])
     assert r.status == "not_triggered"
 
 
 def test_r5_loss_and_lagging_benchmark_is_stop():
     raw = raw_frame([10.0, 9.5])
-    r = R.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=_bench(raw, 0.0)), P["R5_time_stop"])
+    r = rl.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=_bench(raw, 0.0)), P["R5_time_stop"])
     assert r.triggered and r.suggested_action == STOP
 
 
 def test_r5_missing_benchmark_insufficient():
     raw = raw_frame([10.0, 9.5])
-    r = R.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=None), P["R5_time_stop"])
+    r = rl.r5_time_stop(mk_ctx(raw, entry=10.0, htd=60, benchmark=None), P["R5_time_stop"])
     assert r.status == "insufficient_data"
 
 
 def test_r5_missing_holding_days_insufficient():
-    r = R.r5_time_stop(mk_ctx(raw_frame([10.0, 9.5]), entry=10.0, htd=None), P["R5_time_stop"])
+    r = rl.r5_time_stop(mk_ctx(raw_frame([10.0, 9.5]), entry=10.0, htd=None), P["R5_time_stop"])
     assert r.status == "insufficient_data"
 
 
@@ -286,7 +296,7 @@ def _ev(kind, date, source="x", **attrs):
 def test_r6_nonstandard_audit_vetoes():
     raw = raw_frame([10.0] * 30)
     d = str(raw.index[-3].date())
-    r = R.r6_event_veto(mk_ctx(raw, open_i=5, events=[_ev("audit", d, "fina_audit", audit_result="保留意见")]),
+    r = rl.r6_event_veto(mk_ctx(raw, open_i=5, events=[_ev("audit", d, "fina_audit", audit_result="保留意见")]),
                         P["R6_event_veto"])
     assert r.triggered and r.suggested_action == VETO and r.severity == "critical" and r.bypass_confirmation
     assert r.evidence["evidence_ids"] == [f"fina_audit:audit:{d}"]
@@ -294,7 +304,7 @@ def test_r6_nonstandard_audit_vetoes():
 
 def test_r6_negative_forecast_reduces():
     raw = raw_frame([10.0] * 30)
-    r = R.r6_event_veto(mk_ctx(raw, entry=11.0, open_i=5, events=[_ev("forecast", str(raw.index[-1].date()), type="预减")]),
+    r = rl.r6_event_veto(mk_ctx(raw, entry=11.0, open_i=5, events=[_ev("forecast", str(raw.index[-1].date()), type="预减")]),
                         P["R6_event_veto"])
     assert r.triggered and r.suggested_action == STOP and r.sell_fraction == P["R6_event_veto"]["moderate_sell_fraction"]
 
@@ -303,7 +313,7 @@ def test_r6_events_before_open_or_after_as_of_ignored():
     raw = raw_frame([10.0] * 30)
     before_open = str(raw.index[3].date())
     future = str((raw.index[-1] + pd.Timedelta(days=1)).date())
-    r = R.r6_event_veto(mk_ctx(raw, open_i=10, events=[_ev("audit", before_open, audit_result="否定意见"),
+    r = rl.r6_event_veto(mk_ctx(raw, open_i=10, events=[_ev("audit", before_open, audit_result="否定意见"),
                                                        _ev("audit", future, audit_result="否定意见")]), P["R6_event_veto"])
     assert r.status == "not_triggered"
 
@@ -311,13 +321,14 @@ def test_r6_events_before_open_or_after_as_of_ignored():
 def test_r6_unlock_counts_even_if_announced_before_open():
     raw = raw_frame([10.0] * 30)
     e = _ev("unlock", str(raw.index[2].date()), "share_float", float_ratio_sum=P["R6_event_veto"]["unlock_min_pct"])
-    r = R.r6_event_veto(mk_ctx(raw, open_i=10, events=[e]), P["R6_event_veto"])
+    r = rl.r6_event_veto(mk_ctx(raw, open_i=10, events=[e]), P["R6_event_veto"])
     assert r.triggered and r.severity == "medium"
+    assert f"（{raw.index[2].date()} 公告）" in r.explanation              # 解禁写成将来的事，公告日放括号里
 
 
 def test_r6_brain_caution_is_info_only():
     raw = raw_frame([10.0] * 30)
-    r = R.r6_event_veto(mk_ctx(raw, open_i=5, events=[_ev("brain", str(raw.index[-1].date()), "brain", action="caution")]),
+    r = rl.r6_event_veto(mk_ctx(raw, open_i=5, events=[_ev("brain", str(raw.index[-1].date()), "brain", action="caution")]),
                         P["R6_event_veto"])
     assert r.status == "not_triggered" and r.severity == "info"
 
@@ -325,14 +336,14 @@ def test_r6_brain_caution_is_info_only():
 def test_r6_lifted_st_is_not_negative():
     raw = raw_frame([10.0] * 30)
     e = _ev("cninfo", str(raw.index[-1].date()), "cninfo", event_type="st_change", stage="lifted")
-    assert R.r6_event_veto(mk_ctx(raw, open_i=5, events=[e]), P["R6_event_veto"]).status == "not_triggered"
+    assert rl.r6_event_veto(mk_ctx(raw, open_i=5, events=[e]), P["R6_event_veto"]).status == "not_triggered"
 
 
 def test_r6_all_sources_missing_is_insufficient_and_partial_noted():
     raw = raw_frame([10.0] * 30)
-    r = R.r6_event_veto(mk_ctx(raw, sources={"fina_audit": "missing: x"}), P["R6_event_veto"])
+    r = rl.r6_event_veto(mk_ctx(raw, sources={"fina_audit": "missing: x"}), P["R6_event_veto"])
     assert r.status == "insufficient_data"
-    r = R.r6_event_veto(mk_ctx(raw, sources={"fina_audit": "ok", "bypass": "missing: 窗口内没有每日运行"}), P["R6_event_veto"])
+    r = rl.r6_event_veto(mk_ctx(raw, sources={"fina_audit": "ok", "bypass": "missing: 窗口内没有每日运行"}), P["R6_event_veto"])
     assert r.status == "not_triggered" and "bypass" in r.explanation
 
 
@@ -359,7 +370,7 @@ def _swap_ctx(shares=10000.0, hold_pct=30.0, cand_pct=95.0, cand_bb=1, regime="n
 
 def test_r7_swap_when_net_gain_lower_bound_clears_hurdle():
     p = P["R7_alpha_swap"]
-    r = R.r7_alpha_swap(_swap_ctx(), p)
+    r = rl.r7_alpha_swap(_swap_ctx(), p)
     s = r.extra["swap"]
     est = s["expected"]
     V, B = s["market_value"], s["buy"]["gross"]
@@ -371,34 +382,34 @@ def test_r7_swap_when_net_gain_lower_bound_clears_hurdle():
 
 
 def test_r7_small_position_fails_hurdle_after_costs():
-    r = R.r7_alpha_swap(_swap_ctx(shares=100.0), P["R7_alpha_swap"])
+    r = rl.r7_alpha_swap(_swap_ctx(shares=100.0), P["R7_alpha_swap"])
     assert r.status == "not_triggered" and r.extra["swap"]["net_gain_lower"] < r.extra["swap"]["hurdle"]
 
 
 def test_r7_without_expected_map_never_swaps():
-    r = R.r7_alpha_swap(_swap_ctx(emap=False), P["R7_alpha_swap"])
+    r = rl.r7_alpha_swap(_swap_ctx(emap=False), P["R7_alpha_swap"])
     assert r.status == "insufficient_data" and not r.triggered and "不建议换股" in r.explanation
 
 
 def test_r7_hold_pct_exactly_at_max_not_considered_and_gap_boundary():
     p = P["R7_alpha_swap"]
-    assert R.r7_alpha_swap(_swap_ctx(hold_pct=p["hold_pct_max"]), p).status == "not_triggered"
-    r = R.r7_alpha_swap(_swap_ctx(hold_pct=30.0, cand_pct=30.0 + p["min_rank_gap"]), p)
+    assert rl.r7_alpha_swap(_swap_ctx(hold_pct=p["hold_pct_max"]), p).status == "not_triggered"
+    r = rl.r7_alpha_swap(_swap_ctx(hold_pct=30.0, cand_pct=30.0 + p["min_rank_gap"]), p)
     assert r.evidence["numbers"]["n_candidates_matched"] == 1
 
 
 def test_r7_risk_bucket_mismatch_and_regime_exception():
     p = P["R7_alpha_swap"]
-    r = R.r7_alpha_swap(_swap_ctx(cand_bb=0), p)
+    r = rl.r7_alpha_swap(_swap_ctx(cand_bb=0), p)
     assert r.status == "not_triggered" and r.evidence["numbers"]["n_candidates_matched"] == 0
-    r = R.r7_alpha_swap(_swap_ctx(cand_bb=0, regime="defensive"), p)
+    r = rl.r7_alpha_swap(_swap_ctx(cand_bb=0, regime="defensive"), p)
     assert r.evidence["numbers"]["n_candidates_matched"] == 1
 
 
 def test_r7_no_score_insufficient():
     ctx = _swap_ctx()
     ctx.score = None
-    assert R.r7_alpha_swap(ctx, P["R7_alpha_swap"]).status == "insufficient_data"
+    assert rl.r7_alpha_swap(ctx, P["R7_alpha_swap"]).status == "insufficient_data"
 
 
 # ---------------------------------------------------------------------------- R8
@@ -411,31 +422,31 @@ def _acct(capital):
 def test_r8_defensive_cuts_high_beta_first():
     p = P["R8_regime_derisk"]
     raw = raw_frame([10.0] * 5)
-    r = R.r8_regime_derisk(mk_ctx(raw, entry=9.0, regime=RegimeInfo("defensive", "t", True), account=_acct(100000.0)), p)
+    r = rl.r8_regime_derisk(mk_ctx(raw, entry=9.0, regime=RegimeInfo("defensive", "t", True), account=_acct(100000.0)), p)
     excess = 80000 - 100000 * p["target_exposure"]["defensive"]
     assert r.triggered and r.sell_fraction == pytest.approx(excess / 40000) and r.suggested_action == TAKE_PROFIT
     low = mk_ctx(raw, entry=9.0, regime=RegimeInfo("defensive", "t", True), account=_acct(100000.0), ticker="000001.SZ")
-    assert R.r8_regime_derisk(low, p).status == "not_triggered"
+    assert rl.r8_regime_derisk(low, p).status == "not_triggered"
 
 
 def test_r8_exposure_exactly_at_target_not_triggered():
     p = P["R8_regime_derisk"]
     cap = 80000 / p["target_exposure"]["defensive"]
-    r = R.r8_regime_derisk(mk_ctx(raw_frame([10.0] * 5), regime=RegimeInfo("defensive", "t", True), account=_acct(cap)), p)
+    r = rl.r8_regime_derisk(mk_ctx(raw_frame([10.0] * 5), regime=RegimeInfo("defensive", "t", True), account=_acct(cap)), p)
     assert r.status == "not_triggered"
 
 
 def test_r8_no_capital_uses_default_fraction_for_high_beta():
     p = P["R8_regime_derisk"]
-    r = R.r8_regime_derisk(mk_ctx(raw_frame([10.0] * 5), regime=RegimeInfo("crisis", "t", True), account=_acct(None)), p)
+    r = rl.r8_regime_derisk(mk_ctx(raw_frame([10.0] * 5), regime=RegimeInfo("crisis", "t", True), account=_acct(None)), p)
     assert r.triggered and r.sell_fraction == pytest.approx(p["default_sell_fraction"]["crisis"]) and r.severity == "high"
 
 
 def test_r8_neutral_and_unknown():
     p = P["R8_regime_derisk"]
     raw = raw_frame([10.0] * 5)
-    assert R.r8_regime_derisk(mk_ctx(raw, regime=RegimeInfo("neutral", "t", True), account=_acct(1e5)), p).status == "not_triggered"
-    assert R.r8_regime_derisk(mk_ctx(raw, regime=None), p).status == "insufficient_data"
+    assert rl.r8_regime_derisk(mk_ctx(raw, regime=RegimeInfo("neutral", "t", True), account=_acct(1e5)), p).status == "not_triggered"
+    assert rl.r8_regime_derisk(mk_ctx(raw, regime=None), p).status == "insufficient_data"
 
 
 # ---------------------------------------------------------------------------- R9
@@ -448,37 +459,37 @@ def test_r9_reclaim_with_volume_exactly_at_ratio_adds():
     p = P["R9_weak_to_strong"]
     ctx = mk_ctx(_reclaim(1000.0 * p["volume_ratio_min"]), entry=10.0, score=ScoreInfo(T, 80.0),
                  regime=RegimeInfo("neutral", "t", True))
-    r = R.r9_weak_to_strong(ctx, p)
+    r = rl.r9_weak_to_strong(ctx, p)
     assert r.triggered and r.suggested_action == ADD and r.price_levels["stop"] == pytest.approx(r.evidence["numbers"]["ma20"])
 
 
 def test_r9_blocked_in_defensive_regime_and_low_score():
     p = P["R9_weak_to_strong"]
-    r = R.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), entry=10.0, score=ScoreInfo(T, 80.0),
+    r = rl.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), entry=10.0, score=ScoreInfo(T, 80.0),
                                    regime=RegimeInfo("defensive", "t", True)), p)
     assert r.status == "not_triggered" and "态势允许" in r.explanation
-    r = R.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), entry=10.0, score=ScoreInfo(T, 50.0),
+    r = rl.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), entry=10.0, score=ScoreInfo(T, 50.0),
                                    regime=RegimeInfo("neutral", "t", True)), p)
     assert r.status == "not_triggered" and "评分靠前" in r.explanation
 
 
 def test_r9_missing_score_insufficient():
-    r = R.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), regime=RegimeInfo("neutral", "t", True)), P["R9_weak_to_strong"])
+    r = rl.r9_weak_to_strong(mk_ctx(_reclaim(3000.0), regime=RegimeInfo("neutral", "t", True)), P["R9_weak_to_strong"])
     assert r.status == "insufficient_data"
 
 
 # ---------------------------------------------------------------------------- 通用
 def test_every_rule_has_config_and_disabled_rule_is_reported():
-    assert set(R.RULES) == {k for k in P}
+    assert set(rl.RULES) == set(P)
     p = dict(P["R4_overextension"]) | {"enabled": False}
-    r = R.run_rule("R4_overextension", mk_ctx(_hot(3000.0), entry=9.0), p)
+    r = rl.run_rule("R4_overextension", mk_ctx(_hot(3000.0), entry=9.0), p)
     assert r.status == "disabled" and not r.triggered
 
 
 def test_rules_are_pure_no_mutation_of_context():
     ctx = _swap_ctx()
     before = (ctx.bars.copy(), dict(ctx.position))
-    for rid, fn in R.RULES.items():
+    for rid, fn in rl.RULES.items():
         fn(ctx, P[rid])
     pd.testing.assert_frame_equal(ctx.bars, before[0])
     assert ctx.position == before[1]
@@ -487,7 +498,7 @@ def test_rules_are_pure_no_mutation_of_context():
 def test_atr_wilder_matches_hand_computation():
     raw = raw_frame([10, 11, 10.5, 12, 11.5], rng=0.5)
     b = qfq(raw, raw.index[-1])
-    a = R.atr(b, 3, "wilder")
+    a = rl.atr(b, 3, "wilder")
     tr = [1.0, max(1.0, abs(11.5 - 10), abs(10.5 - 10)), max(1.0, abs(11 - 11), abs(10 - 11)),
           max(1.0, abs(12.5 - 10.5), abs(11.5 - 10.5)), max(1.0, abs(12 - 12), abs(11 - 12))]
     v = np.mean(tr[:3])

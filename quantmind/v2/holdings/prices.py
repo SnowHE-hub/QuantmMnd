@@ -133,10 +133,7 @@ def qfq(h: pd.DataFrame, as_of) -> pd.DataFrame:
         return x
     adj = x["adj"].ffill()
     last = adj.iloc[-1]
-    if not (last == last) or last <= 0:
-        f = pd.Series(1.0, index=x.index)
-    else:
-        f = (adj / last).fillna(1.0)
+    f = pd.Series(1.0, index=x.index) if last != last or last <= 0 else (adj / last).fillna(1.0)
     out = pd.DataFrame(index=x.index)
     for c in ("open", "high", "low", "close", "pre_close"):
         out[f"raw_{c}"] = x[c]

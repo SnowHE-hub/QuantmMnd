@@ -153,7 +153,7 @@ def tercile_cuts(x: pd.Series) -> tuple[float, float] | None:
 
 
 def bucket(v, cuts) -> int | None:
-    if cuts is None or v is None or not v == v:
+    if cuts is None or v is None or v != v:
         return None
     return 0 if v < cuts[0] else (1 if v < cuts[1] else 2)
 

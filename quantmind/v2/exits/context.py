@@ -109,8 +109,8 @@ def build_contexts(valuation: dict, account: dict, as_of, deps: Deps) -> tuple[l
 
     def info(t: str) -> ScoreInfo:
         r = risk.loc[t] if t in risk.index else None
-        vol = None if r is None or not r["vol"] == r["vol"] else float(r["vol"])
-        beta = None if r is None or not r["beta"] == r["beta"] else float(r["beta"])
+        vol = None if r is None or r["vol"] != r["vol"] else float(r["vol"])
+        beta = None if r is None or r["beta"] != r["beta"] else float(r["beta"])
         s = cs.loc[t] if cs is not None and t in cs.index else None
         lc = prices.last_close(t, d)
         ids = [cs.attrs["evidence_id"]] if s is not None else []
@@ -138,7 +138,7 @@ def build_contexts(valuation: dict, account: dict, as_of, deps: Deps) -> tuple[l
             if c.close is None:
                 why.append("as_of 没有 K 线（停牌）")
             ld = ref.stocks.at[t, "list_date"] if t in ref.stocks.index else None
-            if ld is None or not ld == ld or ref.td_between(ld, d) < int(p7["min_listed_td"]):
+            if ld is None or ld != ld or ref.td_between(ld, d) < int(p7["min_listed_td"]):
                 why.append(f"上市不足 {p7['min_listed_td']} 个交易日")
             if c.vol_bucket is None or c.beta_bucket is None:
                 why.append("波动 / beta 分档缺失")

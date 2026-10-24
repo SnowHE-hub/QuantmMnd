@@ -22,7 +22,18 @@ import pandas as pd
 
 from quantmind.v2.exits.costs import round_sell_shares
 from quantmind.v2.exits.rules import RULES, run_rule
-from quantmind.v2.exits.schema import ACTIONS, ADD, HOLD, SELL_ACTIONS, STOP, SWAP, TAKE_PROFIT, VETO, RuleContext, clean
+from quantmind.v2.exits.schema import (
+    ACTIONS,
+    ADD,
+    HOLD,
+    SELL_ACTIONS,
+    STOP,
+    SWAP,
+    TAKE_PROFIT,
+    VETO,
+    RuleContext,
+    clean,
+)
 
 PRECEDENCE = (VETO, STOP, TAKE_PROFIT, SWAP, ADD, HOLD)
 PRECEDENCE_DOC = "逻辑证伪清仓 > 止损卖出 > 分批止盈 > 换股调仓 > 弱转强加仓 > 坚定持有"

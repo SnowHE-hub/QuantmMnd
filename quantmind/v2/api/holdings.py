@@ -1,10 +1,11 @@
 """quantmind.v2.api.holdings — 个人持仓账本与诊断接口（/api/v2/holdings/*，Beta）.
 
-隐私与安全：
-- 全部接口（读和写）只接受本机请求：客户端地址是 127.0.0.1 / ::1（测试客户端 testclient）；带 X-Forwarded-For / X-Real-IP /
-  Forwarded 头的，转发链里也必须全是本机；Origin（如有）和 Host 必须是本机名（防 DNS 重绑定与跨站请求）。
-  注意：经本机反向代理（如 Vite 开发服务器）转发、且代理不加转发头的请求会被视为本机。
-- 写接口只收 JSON（Content-Type: application/json），CSV 导入也放在 JSON 的 csv 字段里（跨站页面发不了这种请求而不经预检）；
+隐私与安全（两层）：
+- 写请求的集中防护由 quantmind/v2/api/__init__.py 的 local_write_guard 统一注入（主控维护，Judge P0.1 S3）：
+  非 GET 必须带 X-QM-Local: 1、Origin 只允许本机前端端口、客户端必须是本机；Host 由 api_server 的 TrustedHostMiddleware 限制。
+- 本模块另加（个人数据的读也要保护，集中防护只管写）：全部接口（含 GET）只接受本机客户端（127.0.0.1 / ::1，测试客户端
+  testclient），带 X-Forwarded-For / X-Real-IP / Forwarded 头的，转发链里也必须全是本机；写接口只收 application/json
+  （CSV 导入放在 JSON 的 csv 字段里）。注意：经本机反向代理转发、且代理不加转发头的请求会被视为本机。
 - 输入校验在 holdings.store（代码格式与代码表、申报单位、交易日、价格、T+1 与超卖），错误一次全部返回（422）；
 - 不写日志、不把请求体或持仓内容打进日志；持仓数据不发给任何外部模型（tests/v2/test_holdings_privacy.py）。
 数据库：环境变量 QM_V2_HOLDINGS_DB，默认 ~/.local/share/quantmind/personal/holdings.sqlite（在所有 git 仓库之外）。
@@ -13,14 +14,19 @@
 from __future__ import annotations
 
 import ipaddress
-from urllib.parse import urlsplit
 
 import pandas as pd
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from quantmind.v2.exits.schema import clean
-from quantmind.v2.holdings.store import CSV_KINDS, SCHEMA_VERSION, STYLES, NotFound, ValidationError
+from quantmind.v2.holdings.store import (
+    CSV_KINDS,
+    SCHEMA_VERSION,
+    STYLES,
+    NotFoundError,
+    ValidationError,
+)
 
 DATE = r"^\d{4}-\d{2}-\d{2}$"
 LOCAL_NAMES = {"localhost", "testclient", "testserver"}
@@ -47,6 +53,7 @@ def _host_of(v: str) -> str:
 
 
 def require_local(request: Request) -> None:
+    """读写都要求本机客户端（个人数据）；X-QM-Local / Origin / Host 由集中防护与 TrustedHost 负责。"""
     if not _is_local(request.client.host if request.client else None):
         raise HTTPException(403, "个人持仓接口只接受本机请求")
     for k in ("x-forwarded-for", "x-real-ip"):
@@ -58,12 +65,6 @@ def require_local(request: Request) -> None:
         hops = [p.split("=", 1)[1] for part in fw.split(",") for p in part.split(";") if p.strip().lower().startswith("for=")]
         if not all(_is_local(_host_of(h)) for h in hops):
             raise HTTPException(403, "转发链里有非本机地址")
-    origin = request.headers.get("origin")
-    if origin and origin != "null" and not _is_local(urlsplit(origin).hostname):
-        raise HTTPException(403, "跨站请求被拒绝")
-    host = request.headers.get("host")
-    if host and not _is_local(_host_of(host)):
-        raise HTTPException(403, "Host 不是本机")
 
 
 def require_json(request: Request) -> None:
@@ -78,8 +79,9 @@ W = [Depends(require_json)]
 
 # ---------------------------------------------------------------------------- 依赖（测试里用 dependency_overrides 替换）
 def get_store():
+    """带行情的账本：录入的买卖价格不在当天最低～最高价之间时给出提示（例如填了含费成本或别的日期的价格）。"""
     from quantmind.v2.holdings.store import HoldingsStore
-    return HoldingsStore()
+    return HoldingsStore(prices=get_prices())
 
 
 def get_prices():
@@ -97,7 +99,7 @@ def _call(fn, *a, **k):
         return clean(fn(*a, **k))
     except ValidationError as e:
         raise HTTPException(422, {"errors": e.errors}) from None
-    except NotFound as e:
+    except NotFoundError as e:
         raise HTTPException(404, str(e.args[0] if e.args else e)) from None
 
 
