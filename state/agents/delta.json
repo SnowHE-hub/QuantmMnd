@@ -1,18 +1,17 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-25T03:25:00+11:00",
+ "updated_at": "2026-10-25T07:05:00+11:00",
  "tasks": {
   "F1": {
    "status": "verifying",
-   "commits": ["60d4931", "8078242"],
-   "replaced_wip": "05a5eeb（重启前的 WIP，已用 soft reset 换成上面两个提交，未推送）",
+   "commits": ["60d4931", "8078242", "48d4e9a (rework)", "116341d (merge v2/integration)", "6a04db2 (mode 644)"],
+   "replaced_wip": "05a5eeb（重启前的 WIP，已用 soft reset 换成 60d4931 / 8078242，未推送）",
+   "judge": "P4.1-F1 第一次：rework（轻度）；返工已完成，等复验",
    "notes": [
-    "重启后续跑：运行副本 frontend_v2dev 里有重启前做到一半的变异测试留下的 3 处故意改坏（RegimeBanner 上涨占比写死 0.5、委托股数 +100、占位页“示例 3 条”），已全部改回",
-    "8780 正在服务的后端（qm-t035 代码）没有 /api/v2/health：侧栏、占位页、盘前作战室都不再请求它，只用现有接口（单元测试 U8/U9 静态检查、E2E V13b 运行时检查无 404）",
-    "修复 App.tsx 快速切换日期时旧请求覆盖新日期数据的竞态（E2E 2 号断言因此失败过一次，修复后通过）",
-    "frontend_sync.sh 复查后修了 4 个问题：目标端删除的文件会被静默恢复、新文件带着 777 权限进 git、没有并发锁、清单损坏时直接崩溃；测试 29 → 42 项，新增项中 8 项在旧 WIP 版本上失败",
-    "验证：npm run build 0 错误；E2E 56/56（5181 / 9225）；接口契约 39/39；离线单元 / 静态检查 11/11；同步脚本测试 42/42；变异测试 11 个改坏版本全部被 V 系列抓到（M5 第一次因 E2E 非断言错误未计入，单独重跑后抓到）",
-    "已用 frontend_sync.sh pull 同步回仓库，同步后两边 87 个文件 sha256 一致；用户的运行副本 quantmind/frontend 未改动"
+    "返工（Judge P4.1-F1）：BrainRadar 改读 run.n_tool_calls（原来 run?.tool_calls ?? 6，任何日期都显示 6，接口 29）；FormalPortfolio 收益率改 toneCls（原来 ≥0 绿）、档位文字由接口 aum / top_n / boards 生成、去掉 '主板' 与 '100.0' 兜底；MarketBarometer 今日上涨 / 两融 5 日按正负着色；ForwardIcPanel 未加载时模型名 “—”；TierOrdersPanel 参考价缺失标“无参考价”；types.ts 的 brain run 字段改成接口真实字段",
+    "新增断言：E2E V3b / V7b / V9（工具调用）/ V16 / V17 / V18；静态 U12 / U13 / U14；返工变异 11 个全部抓到（M19 第一次因 node 崩溃 0xC0000409 未计入、S2 第一次因 U12 正则只认 “:” 漏掉，修正则后重跑都抓到）",
+    "验证：npm run build 0 错误；E2E 63/63（5181 / 9225）；test:unit 14/14；Judge 独立脚本 15/16（C5 转 PASS；C3b 是 Judge 自认过严的断言：10-12 的 bypass / risk_cards 404 如实存在）；同步脚本测试 42/42",
+    "已 git merge v2/integration（只带来 frontend 权限规范化和其他模块，frontend 内容无变化）；Delta 强制加入的 tsconfig.json / package-lock.json 权限 755 → 644；最后一次提交后用 frontend_sync.sh push 刷新了运行副本清单的 repo_git_head"
    ],
    "blockers": [],
    "how_to_run": {
