@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T06:43:27+11:00",
+ "updated_at": "2026-10-25T06:47:25+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -439,7 +439,7 @@
       {
        "id": "B1",
        "title": "持仓账本：SQLite（只在本机，不进 git），持仓 / 交易流水 / 买入逻辑 / 风格偏好，增删改查 + CSV 导入导出",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -451,7 +451,7 @@
         "个人持仓库默认放在所有 git 仓库之外（/home/lenovo/.local/share/quantmind/personal/），写请求带 X-QM-Local: 1"
        ],
        "git_commit": null,
-       "resume_context": "重启前停下（WIP 2b24a55，未经审查）：holdings/、exits/ 已有代码，进度见 state/agents/beta.json（若有）。重启后先跑 tests/v2 看现状。",
+       "resume_context": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
@@ -471,13 +471,19 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T06:47:25+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2"
         }
        ]
       },
       {
        "id": "B2",
        "title": "持仓估值：最新收盘价、分红送转调整后的成本与股数、浮盈、持有天数、T+1 可卖",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -486,7 +492,7 @@
         "分红送转按除权日调整（与 ledger 同口径），有测试"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
+       "resume_context": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2",
        "depends_on": [
         "B1"
        ],
@@ -500,6 +506,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        },
+        {
+         "at": "2026-10-25T06:47:25+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2"
         }
        ]
       }
@@ -512,7 +524,7 @@
       {
        "id": "B3",
        "title": "卖出规则库：ATR 移动止损 / 止盈、均线破位、高点回撤止盈、乖离过高放量滞涨、时间止损、事件否决、Alpha 衰减换股（扣双边税费的净增益）、态势降仓",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -522,7 +534,7 @@
         "换股只在扣除双边佣金 / 印花税 / 过户费 / 冲击成本后的预期净增益显著为正时建议"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
+       "resume_context": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2",
        "depends_on": [
         "B2"
        ],
@@ -538,13 +550,19 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        },
+        {
+         "at": "2026-10-25T06:47:25+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2"
         }
        ]
       },
       {
        "id": "B4",
        "title": "每只持仓的诊断：动作、触发规则、止损价 / 止盈价 / 建议区间、换股配对、证据编号；接口与日报",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -554,7 +572,7 @@
         "每个动作附触发规则和数值依据"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
+       "resume_context": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2",
        "depends_on": [
         "B3",
         "A3"
@@ -570,6 +588,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        },
+        {
+         "at": "2026-10-25T06:47:25+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Beta 交付已合并到 v2/integration（tests/v2 219 passed）；等 Judge P2"
         }
        ]
       }
