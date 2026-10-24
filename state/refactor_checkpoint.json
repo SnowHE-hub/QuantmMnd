@@ -878,6 +878,7 @@
    "qm-hk_evf",
    "qm-netlog",
    "qm-t054h5"
-  ]
+  ],
+  "resumed_at": "2026-10-25T02:5x（重启后恢复：qm-t054h5 与 qm-v2daemon 已重启，5 个子代理从 WIP 提交重新派出）"
  }
 }
