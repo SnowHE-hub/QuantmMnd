@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T02:17:26+11:00",
+ "updated_at": "2026-10-25T02:43:23+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -144,7 +144,7 @@
         "报告 docs/v2/storage_cleanup_plan.md"
        ],
        "git_commit": null,
-       "resume_context": "Housekeeper 子代理已派出（只读盘点）",
+       "resume_context": "重启前停下：Housekeeper 盘点未完成，报告尚未写出；它开的 qm-hk_evf（只读扫描事件表）已停。重启后重新派 Housekeeper，从头盘点。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -156,6 +156,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "Housekeeper 子代理已派出（只读盘点）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       }
@@ -182,7 +187,7 @@
         "列出缺口（例如主力资金流）与替代方案"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
+       "resume_context": "重启前停下（WIP 提交 8252f84，未经审查）：已核查数据湖结构与时点规则；发现 moneyflow 在湖里（2019-01 起）；巨潮 publish_ts_bj 多数只有日期；正在查两融覆盖率 2021/2023 只有约 44%（现在 86%）是数据缺口还是真实的两融标的变化。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
@@ -194,6 +199,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       },
@@ -211,7 +221,7 @@
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
+       "resume_context": "重启前停下（WIP 8252f84）：公告分类缓存回填（qm-alpha-ann，CPU 6 线程，预筛 pf-v1）被中断，需要从断点续跑或重跑；特征代码在 quantmind/v2/pillars/（未提交审查）。",
        "depends_on": [
         "A1"
        ],
@@ -228,6 +238,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       }
@@ -354,7 +369,7 @@
         "接口 /api/v2/holdings/*"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
+       "resume_context": "重启前停下（WIP 2b24a55，未经审查）：holdings/、exits/ 已有代码，进度见 state/agents/beta.json（若有）。重启后先跑 tests/v2 看现状。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
@@ -368,6 +383,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       },
@@ -497,7 +517,7 @@
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交",
+       "resume_context": "重启前停下（WIP 8bede6c，未经审查）：arena 引擎已写，正在跑与 T-052 的等价测试（qm-gamma_eqv，已中断），接着要写 API router。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
@@ -510,6 +530,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       },
@@ -599,7 +624,7 @@
         "frontend_sync.sh 拒绝覆盖未同步的改动"
        ],
        "git_commit": null,
-       "resume_context": "第一批：Delta 子代理在 qmv2-delta 上实施；Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev，端口 5181",
+       "resume_context": "重启前停下（WIP 05a5eeb）：frontend_sync.sh 与测试已写；盘前作战室 v0 在 Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev 里已能用真实数据渲染，**还没同步回仓库**；下一步是给 E2E 加盘前作战室的断言（APP / CDP 端口参数化）。它开的测试后端 qm-delta-api 已停。",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
@@ -612,6 +637,11 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Delta 子代理在 qmv2-delta 上实施；Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev，端口 5181"
+        },
+        {
+         "at": "2026-10-25T02:43:23+11:00",
+         "status": "in_progress",
+         "note": "paused for reboot"
         }
        ]
       }
@@ -823,5 +853,31 @@
     }
    ]
   }
- ]
+ ],
+ "paused": {
+  "at": "2026-10-25T02:43:23+11:00",
+  "reason": "用户重启电脑",
+  "agent_wip_commits": {
+   "alpha": "8252f84",
+   "beta": "2b24a55",
+   "gamma": "8bede6c",
+   "delta": "05a5eeb"
+  },
+  "resume_steps": [
+   "1. 启动 WSL；运行 bash /home/lenovo/c3_scratch/v2_resume_after_reboot.sh（重启显卡队列 qm-t054h5：S5 已完成会直接跳过，VT 训练从检查点 ckpt/ 续训；启动续跑守护 qm-v2daemon）",
+   "2. 主控按各任务 resume_context 重新派出 Housekeeper / Alpha / Beta / Gamma / Delta（新子代理先读自己工作树的 WIP 提交和 state/agents/<名字>.json）",
+   "3. 前端：Delta 先把 frontend_v2dev 同步回仓库（frontend_sync.sh pull），再继续",
+   "4. 每日运行：10-26 是周一（go_live），晚上 21:30 后启动 daily_auto.sh（crontab 未装时手动）",
+   "5. qm-netlog（10-23 起的网络记录）已停，按需重启"
+  ],
+  "stopped_units": [
+   "qm-v2daemon",
+   "qm-alpha-ann",
+   "qm-delta-api",
+   "qm-gamma_eqv",
+   "qm-hk_evf",
+   "qm-netlog",
+   "qm-t054h5"
+  ]
+ }
 }
