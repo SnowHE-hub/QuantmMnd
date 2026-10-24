@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T06:56:21+11:00",
+ "updated_at": "2026-10-25T07:10:40+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -38,7 +38,7 @@
    "owner": "orchestrator"
   }
  ],
- "resume_prompt": "请先读 /home/lenovo/projects/qmv2-integration/state/daemon.takeover.json：如果 active=true 且对应会话还在运行，说明另一个主控正在工作，只读不写、结束本次会话。否则读取 state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收（docs/v2/judge_brief.md），用 checkpoint.py judge 记录结论，通过后才能标 completed 并提交。",
+ "resume_prompt": "读取 state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复。动手前先核对各工作树（~/projects/qmv2-*）的 git status / git log 和 state/agents/*.json，接上已有进度，不要重做。需要并行时拉起对应子代理（工作树与文件域见 checkpoint）；每个阶段完成后先把任务 set 为 verifying，再拉起新的 Judge 子代理验收（docs/v2/judge_brief.md），用 checkpoint.py judge 记录结论（报告放 docs/v2/judge/），通过后才能标 completed 并提交。提交信息不写 AI 署名；不推送；数据只隔离不删除。",
  "epics": [
   {
    "id": "E0",
@@ -116,7 +116,7 @@
       {
        "id": "T0.2",
        "title": "断点续跑守护 auto_resume_daemon.sh / .bat + 干跑测试",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "用假的 claude 程序模拟“额度用完 → 恢复”，守护进程按重置时间等待后重启，并带上续跑指令",
@@ -124,8 +124,8 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "ff6df80",
-       "resume_context": "主控修：重置后让位宽限、EXIT trap+pid、去自指自检、低项",
+       "git_commit": "c0dd691",
+       "resume_context": "Judge P0.1 r2 必修 1-4 已修；test_auto_resume A-I 通过，tests/v2 221 passed；06:21 会话无残留改动（alpha 06:24+ 的改动来自真 Alpha）",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -171,6 +171,12 @@
          "status": "rework",
          "commit": null,
          "note": "主控修：重置后让位宽限、EXIT trap+pid、去自指自检、低项"
+        },
+        {
+         "at": "2026-10-25T07:10:40+11:00",
+         "status": "verifying",
+         "commit": "c0dd691",
+         "note": "Judge P0.1 r2 必修 1-4 已修；test_auto_resume A-I 通过，tests/v2 221 passed；06:21 会话无残留改动（alpha 06:24+ 的改动来自真 Alpha）"
         }
        ]
       },
