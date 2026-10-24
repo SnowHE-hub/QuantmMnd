@@ -38,7 +38,7 @@
    "owner": "orchestrator"
   }
  ],
- "resume_prompt": "请读取 /home/lenovo/projects/qmv2-integration/state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收，通过后更新状态机并提交。",
+ "resume_prompt": "请先读 /home/lenovo/projects/qmv2-integration/state/daemon.takeover.json：如果 active=true 且对应会话还在运行，说明另一个主控正在工作，只读不写、结束本次会话。否则读取 state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收（docs/v2/judge_brief.md），用 checkpoint.py judge 记录结论，通过后才能标 completed 并提交。",
  "epics": [
   {
    "id": "E0",
@@ -47,7 +47,6 @@
     {
      "id": "P0.1",
      "title": "状态中枢与续跑守护",
-     "judge": null,
      "tasks": [
       {
        "id": "T0.1",
@@ -65,7 +64,10 @@
        "files_domain": [
         "docs/quantmind_v2_master_plan.md",
         "state/",
-        "scripts/v2/checkpoint.py"
+        "scripts/v2/checkpoint.py",
+        ".gitignore",
+        "docs/v2/agent_brief.md",
+        "docs/v2/judge_brief.md"
        ],
        "history": [
         {
@@ -94,7 +96,9 @@
        "files_domain": [
         "scripts/auto_resume_daemon.sh",
         "scripts/auto_resume_daemon.bat",
-        "tests/v2/test_auto_resume.sh"
+        "tests/v2/test_auto_resume.sh",
+        "scripts/v2/limit_parse.py",
+        "tests/v2/test_p01_infra.py"
        ],
        "history": [
         {
@@ -121,7 +125,8 @@
        "files_domain": [
         "quantmind/v2/__init__.py",
         "quantmind/v2/api/__init__.py",
-        "quantmind/line_a/api_server.py"
+        "quantmind/line_a/api_server.py",
+        "tests/v2/test_p01_infra.py"
        ],
        "history": [
         {
@@ -160,7 +165,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       }
@@ -175,7 +181,6 @@
     {
      "id": "P1.1",
      "title": "数据可用性与时点正确的四维特征底座",
-     "judge": null,
      "tasks": [
       {
        "id": "A1",
@@ -203,7 +208,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       },
@@ -242,7 +248,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       }
@@ -251,7 +258,6 @@
     {
      "id": "P1.2",
      "title": "四维评分、事件否决、市场态势分类与权重",
-     "judge": null,
      "tasks": [
       {
        "id": "A3",
@@ -273,7 +279,8 @@
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
         "quantmind/v2/pillars/score.py",
-        "tests/v2/test_pillars_score.py"
+        "tests/v2/test_pillars_score.py",
+        "quantmind/v2/api/pillars.py"
        ],
        "history": [
         {
@@ -353,7 +360,6 @@
     {
      "id": "P2.1",
      "title": "个人持仓账本",
-     "judge": null,
      "tasks": [
       {
        "id": "B1",
@@ -366,7 +372,8 @@
         "只写新路径，不删除、不覆盖任何已有数据",
         "写接口只接受本机请求，输入校验（代码、股数按申报单位、日期、价格）",
         "隐私：持仓、成本、股数不发给任何外部模型（测试覆盖）",
-        "接口 /api/v2/holdings/*"
+        "接口 /api/v2/holdings/*",
+        "个人持仓库默认放在所有 git 仓库之外（/home/lenovo/.local/share/quantmind/personal/），写请求带 X-QM-Local: 1"
        ],
        "git_commit": null,
        "resume_context": "重启前停下（WIP 2b24a55，未经审查）：holdings/、exits/ 已有代码，进度见 state/agents/beta.json（若有）。重启后先跑 tests/v2 看现状。",
@@ -387,7 +394,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       },
@@ -425,7 +433,6 @@
     {
      "id": "P2.2",
      "title": "卖出与调仓诊断引擎",
-     "judge": null,
      "tasks": [
       {
        "id": "B3",
@@ -502,7 +509,6 @@
     {
      "id": "P3.1",
      "title": "竞技场引擎与预登记",
-     "judge": null,
      "tasks": [
       {
        "id": "G1",
@@ -522,7 +528,8 @@
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
         "quantmind/v2/arena/",
-        "tests/v2/test_arena_*.py"
+        "tests/v2/test_arena_*.py",
+        "quantmind/v2/api/arena.py"
        ],
        "history": [
         {
@@ -534,7 +541,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       },
@@ -570,7 +578,6 @@
     {
      "id": "P3.2",
      "title": "赛马运行、对比报告与每日排行榜",
-     "judge": null,
      "tasks": [
       {
        "id": "G3",
@@ -609,7 +616,6 @@
     {
      "id": "P4.1",
      "title": "前端 V2 骨架与盘前作战室 v0",
-     "judge": null,
      "tasks": [
       {
        "id": "F1",
@@ -641,7 +647,8 @@
         {
          "at": "2026-10-25T02:43:23+11:00",
          "status": "in_progress",
-         "note": "paused for reboot"
+         "note": "paused for reboot",
+         "commit": null
         }
        ]
       }
@@ -650,7 +657,6 @@
     {
      "id": "P4.2",
      "title": "盘前作战与盘后复盘生成器",
-     "judge": null,
      "tasks": [
       {
        "id": "D1",
@@ -725,7 +731,6 @@
     {
      "id": "P4.3",
      "title": "前端页面：持仓顾问台、赛马实验室、盘后复盘中心",
-     "judge": null,
      "tasks": [
       {
        "id": "F2",
@@ -802,7 +807,6 @@
     {
      "id": "P5.1",
      "title": "助手后端与对话侧边栏",
-     "judge": null,
      "tasks": [
       {
        "id": "S1",
@@ -879,6 +883,6 @@
    "qm-netlog",
    "qm-t054h5"
   ],
-  "resumed_at": "2026-10-25T02:5x（重启后恢复：qm-t054h5 与 qm-v2daemon 已重启，5 个子代理从 WIP 提交重新派出）"
+  "resumed_at": "2026-10-25T02:50+11:00"
  }
 }
