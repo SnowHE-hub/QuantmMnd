@@ -94,11 +94,25 @@ sleep_until() {   # 分段睡，期间如果状态机已经全部完成就提前
   done
 }
 
+# 交互式主控（桌面 App 里的对话及其子代理）还在工作时不接手，避免两个主控同时改状态机、同时合并分支。
+# 判断依据：这些会话的记录文件最近 ACTIVE_STALE_MIN 分钟内有没有被写过（额度用完时它们会一起停下）。
+ACTIVE_GLOB="${ACTIVE_GLOB:-/mnt/c/Users/lenovo/.claude/projects/D--MCS-26S2----}"
+ACTIVE_STALE_MIN="${ACTIVE_STALE_MIN:-30}"
+interactive_active() {
+  [ -d "$ACTIVE_GLOB" ] || return 1
+  [ -n "$(find "$ACTIVE_GLOB" -name '*.jsonl' -mmin "-$ACTIVE_STALE_MIN" -print -quit 2>/dev/null)" ]
+}
+
 [ -z "$CLAUDE_PERMISSION_ARGS" ] && log "提示：CLAUDE_PERMISSION_ARGS 为空，无人值守会话遇到需要确认的操作会停下（由用户决定是否放开）"
 no_progress=0
 while true; do
   "$PY" "$TOOL" validate >/dev/null || { log "状态机结构检查不通过，停止：$("$PY" "$TOOL" validate | head -3)"; exit 3; }
   if done_all; then log "全部任务已完成，守护进程退出"; break; fi
+  if [ "${SKIP_ACTIVE_CHECK:-0}" != "1" ] && interactive_active; then
+    log "交互式主控仍在工作（${ACTIVE_STALE_MIN} 分钟内有会话记录更新），等待 ${ACTIVE_WAIT:-300}s"
+    sleep_until "${ACTIVE_WAIT:-300}"
+    continue
+  fi
   before="$(updated_at)"
   out="$STATE_DIR/session_$(date +%Y%m%d_%H%M%S).log"
   log "启动续跑会话 → $out"
