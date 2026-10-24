@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": null,
+ "updated_at": "2026-10-25T02:13:51+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -52,26 +52,34 @@
       {
        "id": "T0.1",
        "title": "总体规划 + 状态机文件 + checkpoint.py 工具",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
         "checkpoint.py validate 通过"
        ],
-       "git_commit": null,
-       "resume_context": "未开始",
+       "git_commit": "80f47a5",
+       "resume_context": "规划与状态机已提交，等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "docs/quantmind_v2_master_plan.md",
         "state/",
         "scripts/v2/checkpoint.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:13:51+11:00",
+         "status": "verifying",
+         "commit": "80f47a5",
+         "note": "规划与状态机已提交，等 Judge"
+        }
        ]
       },
       {
        "id": "T0.2",
        "title": "断点续跑守护 auto_resume_daemon.sh / .bat + 干跑测试",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "用假的 claude 程序模拟“额度用完 → 恢复”，守护进程按重置时间等待后重启，并带上续跑指令",
@@ -79,39 +87,55 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": null,
-       "resume_context": "未开始",
+       "git_commit": "80f47a5",
+       "resume_context": "干跑测试通过、CLI 冒烟通过，等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "scripts/auto_resume_daemon.sh",
         "scripts/auto_resume_daemon.bat",
         "tests/v2/test_auto_resume.sh"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:13:51+11:00",
+         "status": "verifying",
+         "commit": "80f47a5",
+         "note": "干跑测试通过、CLI 冒烟通过，等 Judge"
+        }
        ]
       },
       {
        "id": "T0.3",
        "title": "V2 包骨架、接口挂载点、5 个工作树",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
         "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
        ],
-       "git_commit": null,
-       "resume_context": "未开始",
+       "git_commit": "80f47a5",
+       "resume_context": "骨架与 5 个工作树就绪，等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "quantmind/v2/__init__.py",
         "quantmind/v2/api/__init__.py",
         "quantmind/line_a/api_server.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:13:51+11:00",
+         "status": "verifying",
+         "commit": "80f47a5",
+         "note": "骨架与 5 个工作树就绪，等 Judge"
+        }
        ]
       },
       {
        "id": "T0.4",
        "title": "存储清理盘点（只读）：冗余缓存、过期快照、实验中间产物 → 报告与隔离方案",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Housekeeper",
        "acceptance_criteria": [
         "列出每一类候选（路径、大小、生成者、是否可重算、最后使用时间、依赖它的代码）",
@@ -120,11 +144,19 @@
         "报告 docs/v2/storage_cleanup_plan.md"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "Housekeeper 子代理已派出（只读盘点）",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "docs/v2/storage_cleanup_plan.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:13:51+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "Housekeeper 子代理已派出（只读盘点）"
+        }
        ]
       }
      ]
