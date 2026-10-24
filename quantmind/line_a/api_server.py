@@ -1,6 +1,7 @@
 """quantmind.line_a.api_server — 给个人展示前端用的只读 REST 接口（FastAPI，只监听 127.0.0.1）.
 
-只读：所有接口都是 GET，只读文件，不触发任何计算、下载或模型调用；不返回密钥和账户信息。
+只读：主线 A 的接口都是 GET，只读文件，不触发任何计算、下载或模型调用；不返回密钥和账户信息。
+V2 模块的接口挂在 quantmind/v2/api/（个人持仓的写接口只接受本机请求，数据只存本机）。
 启动：PYTHONPATH=. python -m quantmind.line_a.api_server --port 8780   （文档：http://127.0.0.1:8780/docs）
 接口与数据的说明见 docs/handoff/frontend_handoff.md。
 """
@@ -24,7 +25,7 @@ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 app = FastAPI(title="QuantMind 只读接口", version="1.0",
               description="主线 A v2 的每日产物、正式荐股日报、Agent 大脑意见、账本、研究与实验结果。全部只读。")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["GET"], allow_headers=["*"])
+                   allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])   # 写操作只有 V2 的本机个人持仓接口
 
 
 def _jsonable(df: pd.DataFrame) -> list[dict]:
@@ -413,6 +414,12 @@ def ledger_ticker(account: str, ticker: str) -> dict:
 def rules_execution() -> dict:
     from quantmind.line_a import api_analytics as A
     return _an(A.execution_rules)
+
+
+# V2 模块接口（quantmind/v2/api/*.py，各自暴露 router）
+from quantmind.v2.api import mount as _mount_v2  # noqa: E402
+
+_mount_v2(app)
 
 
 def main() -> None:

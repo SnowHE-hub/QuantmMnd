@@ -190,3 +190,11 @@ scripts/**/_commit_msg*.txt
 # 展示前端（React + Vite，运行副本在 D:\MCS_26S2课程资料\quantmindrontend）
 frontend/tsconfig.tsbuildinfo
 frontend/.claude/
+
+# V2：个人持仓（只在本机）、守护进程的运行状态
+data/line_a_v2/v2/personal/
+state/daemon.log
+state/daemon.lock*
+state/session_*.log
+state/daemon.env
+state/refactor_checkpoint.lock

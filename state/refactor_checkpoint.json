@@ -1,0 +1,707 @@
+{
+ "version": 1,
+ "project": "QuantMind V2 个人 AI 量化助手",
+ "created_at": "2026-10-25T02:06:59+11:00",
+ "updated_at": null,
+ "orchestrator_only_writes_this_file": true,
+ "paths": {
+  "integration_worktree": "/home/lenovo/projects/qmv2-integration",
+  "agent_worktrees": {
+   "alpha": "/home/lenovo/projects/qmv2-alpha",
+   "beta": "/home/lenovo/projects/qmv2-beta",
+   "gamma": "/home/lenovo/projects/qmv2-gamma",
+   "delta": "/home/lenovo/projects/qmv2-delta"
+  },
+  "production_runtime": "/home/lenovo/projects/qm-t035（每日运行，不在这里开发）",
+  "data_root": "/home/lenovo/projects/quantmind/data（只读；新产物写 data/line_a_v2/v2/）",
+  "frontend_run_copy": "D:\\MCS_26S2课程资料\\quantmind\\frontend（Windows 上运行；源码以仓库 frontend/ 为准）",
+  "agent_progress": "state/agents/<子代理>.json"
+ },
+ "rules": [
+  "绕开没有解决的问题不算完成；失败要分析原因并继续，直到结果合格（用户 10-24 的工作规范）",
+  "开发子代理不能自己宣布完成：每个阶段由新的 Judge 子代理验收，verdict = pass 才能标 completed",
+  "预登记在看结果之前提交；事后改动如实披露；冻结的 T-030 构建器、nav_engine、wf_costs 不改",
+  "数据只写新路径；不删除数据（清理只出方案，删除由用户执行）；不碰 ~/projects/quantmind 主检出",
+  "提交不写 AI 署名；只 git add 明确的路径；推送和合入 main 前先问用户（10-25 用户已授权一次合入）",
+  "个人持仓、成本、股数、账户规模不发给任何外部模型；DeepSeek 只收公开材料；不关闭 TLS 校验",
+  "不停后台显卡任务（qm-t054h5 等），子代理只用 CPU；占用端口：8780 / 5173 归主控，子代理测试用 8790–8799 / 5180–5189"
+ ],
+ "background_jobs": [
+  {
+   "unit": "qm-t054h5",
+   "what": "T-054：VT 适配器训练 → 蒸馏补齐 → D2 训练与评测 → S4h5 → D2R",
+   "owner": "orchestrator"
+  },
+  {
+   "unit": "daily_shadow",
+   "what": "每日运行（crontab 待用户安装；未安装时主控手动启动）",
+   "owner": "orchestrator"
+  }
+ ],
+ "resume_prompt": "请读取 /home/lenovo/projects/qmv2-integration/state/refactor_checkpoint.json 和 docs/quantmind_v2_master_plan.md，用 python scripts/v2/checkpoint.py next 找到未完成的原子任务，按各任务的 resume_context 恢复；需要并行时拉起对应子代理（工作树与文件域见 checkpoint），每个阶段完成后拉起新的 Judge 子代理验收，通过后更新状态机并提交。",
+ "epics": [
+  {
+   "id": "E0",
+   "title": "基础设施：状态中枢、断点续跑、工作树、存储盘点",
+   "phases": [
+    {
+     "id": "P0.1",
+     "title": "状态中枢与续跑守护",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "T0.1",
+       "title": "总体规划 + 状态机文件 + checkpoint.py 工具",
+       "status": "pending",
+       "assigned_subagent": "orchestrator",
+       "acceptance_criteria": [
+        "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
+        "checkpoint.py validate 通过"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "docs/quantmind_v2_master_plan.md",
+        "state/",
+        "scripts/v2/checkpoint.py"
+       ]
+      },
+      {
+       "id": "T0.2",
+       "title": "断点续跑守护 auto_resume_daemon.sh / .bat + 干跑测试",
+       "status": "pending",
+       "assigned_subagent": "orchestrator",
+       "acceptance_criteria": [
+        "用假的 claude 程序模拟“额度用完 → 恢复”，守护进程按重置时间等待后重启，并带上续跑指令",
+        "同一时间只运行一个续跑会话（pid 锁）",
+        "全部任务 completed 时自动停止",
+        "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "scripts/auto_resume_daemon.sh",
+        "scripts/auto_resume_daemon.bat",
+        "tests/v2/test_auto_resume.sh"
+       ]
+      },
+      {
+       "id": "T0.3",
+       "title": "V2 包骨架、接口挂载点、5 个工作树",
+       "status": "pending",
+       "assigned_subagent": "orchestrator",
+       "acceptance_criteria": [
+        "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
+        "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "quantmind/v2/__init__.py",
+        "quantmind/v2/api/__init__.py",
+        "quantmind/line_a/api_server.py"
+       ]
+      },
+      {
+       "id": "T0.4",
+       "title": "存储清理盘点（只读）：冗余缓存、过期快照、实验中间产物 → 报告与隔离方案",
+       "status": "pending",
+       "assigned_subagent": "Housekeeper",
+       "acceptance_criteria": [
+        "列出每一类候选（路径、大小、生成者、是否可重算、最后使用时间、依赖它的代码）",
+        "不可重算的核心表（data/lake/*.parquet 当前版本等）标为保留",
+        "给出可直接执行的隔离 / 删除命令，但不执行删除（删除由用户确认后执行）",
+        "报告 docs/v2/storage_cleanup_plan.md"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "docs/v2/storage_cleanup_plan.md"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "E1",
+   "title": "四维投研体系与市场态势路由（Alpha）",
+   "phases": [
+    {
+     "id": "P1.1",
+     "title": "数据可用性与时点正确的四维特征底座",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "A1",
+       "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
+        "列出缺口（例如主力资金流）与替代方案"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "docs/v2/data_availability.md"
+       ]
+      },
+      {
+       "id": "A2",
+       "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "每个特征有定义、单位、PIT 规则（测试：任何特征只用 as_of 当天收盘前可得的数据）",
+        "历史回填 2021-01 起（周频网格 + 最近 60 个交易日日频），每日增量命令",
+        "覆盖率报告：研究池里每个特征的非空比例"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A1"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "quantmind/v2/pillars/",
+        "scripts/v2/build_pillars.py",
+        "tests/v2/test_pillars_*.py",
+        "configs/v2/pillars.yaml"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "P1.2",
+     "title": "四维评分、事件否决、市场态势分类与权重",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "A3",
+       "title": "四维评分：截面百分位 0–100 + 可解释的子项拆解 + 事件否决标记",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "每只股票每一维给出分数和前 3 个驱动子项",
+        "否决规则（立案、审计非标、重大减持 / 解禁、ST 风险）单独输出、带证据编号"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A2"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "quantmind/v2/pillars/score.py",
+        "tests/v2/test_pillars_score.py"
+       ]
+      },
+      {
+       "id": "A4",
+       "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "规则透明、阈值写在配置里",
+        "历史标注的状态持续天数与切换频率报告（避免每天来回切）",
+        "只用当天收盘前的数据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A1"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "quantmind/v2/regime.py",
+        "tests/v2/test_regime.py",
+        "configs/v2/regime.yaml"
+       ]
+      },
+      {
+       "id": "A5",
+       "title": "态势 → 四维权重：先预登记，再用 2019–2023 定权重、2024–2026 评估",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "预登记任务卡在看结果之前提交（docs/work/tasks/V2-A5.md）",
+        "权重向等权收缩；报告各态势下各维的 RankIC 与区间",
+        "评估期的结论按“检测到 / 未检测到”措辞"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A3",
+        "A4"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "quantmind/v2/pillars/weights.py",
+        "docs/work/tasks/V2-A5.md"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "E2",
+   "title": "个人持仓管家与卖出 / 调仓诊断（Beta）",
+   "phases": [
+    {
+     "id": "P2.1",
+     "title": "个人持仓账本",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "B1",
+       "title": "持仓账本：SQLite（只在本机，不进 git），持仓 / 交易流水 / 买入逻辑 / 风格偏好，增删改查 + CSV 导入导出",
+       "status": "pending",
+       "assigned_subagent": "Beta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "写接口只接受本机请求，输入校验（代码、股数按申报单位、日期、价格）",
+        "隐私：持仓、成本、股数不发给任何外部模型（测试覆盖）",
+        "接口 /api/v2/holdings/*"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-beta",
+       "files_domain": [
+        "quantmind/v2/holdings/",
+        "quantmind/v2/api/holdings.py",
+        "tests/v2/test_holdings_*.py"
+       ]
+      },
+      {
+       "id": "B2",
+       "title": "持仓估值：最新收盘价、分红送转调整后的成本与股数、浮盈、持有天数、T+1 可卖",
+       "status": "pending",
+       "assigned_subagent": "Beta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "分红送转按除权日调整（与 ledger 同口径），有测试"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "B1"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-beta",
+       "files_domain": [
+        "quantmind/v2/holdings/valuation.py"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "P2.2",
+     "title": "卖出与调仓诊断引擎",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "B3",
+       "title": "卖出规则库：ATR 移动止损 / 止盈、均线破位、高点回撤止盈、乖离过高放量滞涨、时间止损、事件否决、Alpha 衰减换股（扣双边税费的净增益）、态势降仓",
+       "status": "pending",
+       "assigned_subagent": "Beta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "每条规则独立、参数在配置里、有单元测试（含边界）",
+        "换股只在扣除双边佣金 / 印花税 / 过户费 / 冲击成本后的预期净增益显著为正时建议"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "B2"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-beta",
+       "files_domain": [
+        "quantmind/v2/exits/",
+        "configs/v2/exits.yaml",
+        "tests/v2/test_exits_*.py"
+       ]
+      },
+      {
+       "id": "B4",
+       "title": "每只持仓的诊断：动作、触发规则、止损价 / 止盈价 / 建议区间、换股配对、证据编号；接口与日报",
+       "status": "pending",
+       "assigned_subagent": "Beta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "动作取值固定：坚定持有 / 分批止盈 / 止损卖出 / 逻辑证伪清仓 / 弱转强加仓 / 换股调仓",
+        "每个动作附触发规则和数值依据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "B3",
+        "A3"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-beta",
+       "files_domain": [
+        "quantmind/v2/exits/diagnose.py",
+        "quantmind/v2/api/holdings.py"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "E3",
+   "title": "多策略、多风格、多规模赛马竞技场（Gamma）",
+   "phases": [
+    {
+     "id": "P3.1",
+     "title": "竞技场引擎与预登记",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "G1",
+       "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
+       "status": "pending",
+       "assigned_subagent": "Gamma",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "复用 ledger 的会计核对（总资产 = 现金 + 市值；盈亏分解）",
+        "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-gamma",
+       "files_domain": [
+        "quantmind/v2/arena/",
+        "tests/v2/test_arena_*.py"
+       ]
+      },
+      {
+       "id": "G2",
+       "title": "赛马研究预登记：矩阵、窗口（含市场阶段划分）、指标、区间方法、多重比较说明",
+       "status": "pending",
+       "assigned_subagent": "Gamma",
+       "acceptance_criteria": [
+        "docs/work/tasks/V2-G2.md 在跑全矩阵之前提交",
+        "明确哪些比较是确认性的（每个资金档最多 1 个），其余为描述性"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "G1"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-gamma",
+       "files_domain": [
+        "docs/work/tasks/V2-G2.md"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "P3.2",
+     "title": "赛马运行、对比报告与每日排行榜",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "G3",
+       "title": "全矩阵运行（CPU 后台）+ 报告 + 接口 /api/v2/arena/* + 近 20 日排行榜",
+       "status": "pending",
+       "assigned_subagent": "Gamma",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "每个组合的净值、回撤、夏普、卡玛、月胜率、换手、成本；按市场态势分段",
+        "确认性比较给 95% 区间；描述性结果标明"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "G2",
+        "A3",
+        "A4"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-gamma",
+       "files_domain": [
+        "quantmind/v2/arena/",
+        "quantmind/v2/api/arena.py",
+        "scripts/v2/run_arena.py"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "E4",
+   "title": "每日作战闭环：盘前推荐、盘后复盘、前端（Delta）",
+   "phases": [
+    {
+     "id": "P4.1",
+     "title": "前端 V2 骨架与盘前作战室 v0",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "F1",
+       "title": "前端 V2 骨架：导航分区、共享组件、仓库 ↔ Windows 运行副本同步脚本、盘前作战室 v0（用现有真实接口）",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "npm run build 零错误；E2E 新增断言（页面数字 = 接口数字）",
+        "frontend_sync.sh 拒绝覆盖未同步的改动"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "frontend/",
+        "scripts/v2/frontend_sync.sh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "P4.2",
+     "title": "盘前作战与盘后复盘生成器",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "D1",
+       "title": "盘前作战：态势定调、推荐风格、持仓操作清单、精选候选（四维拆解、买入逻辑、风险、建议仓位与挂单区间）",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "仓位来自波动目标 / 凯利上限的显式公式；挂单区间来自 ATR / 支撑位",
+        "每条建议附证据编号"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A3",
+        "A4",
+        "B4"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "quantmind/v2/daily/premarket.py",
+        "quantmind/v2/api/daily.py"
+       ]
+      },
+      {
+       "id": "D2",
+       "title": "盘后复盘：市场回顾、持仓盈亏归因、昨日建议对错、赛马当日排名、各维 / 各 Agent 命中率、明日观察",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "昨日建议的事后评价用 T+1 开盘复权口径，与 /api/forward 一致"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "D1",
+        "G3"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "quantmind/v2/daily/postmarket.py"
+       ]
+      },
+      {
+       "id": "D3",
+       "title": "接入每日流程（软步骤）与早盘公告增量刷新",
+       "status": "pending",
+       "assigned_subagent": "orchestrator",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "D1",
+        "D2"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "scripts/line_a/daily_shadow.sh"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "P4.3",
+     "title": "前端页面：持仓顾问台、赛马实验室、盘后复盘中心",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "F2",
+       "title": "我的持仓顾问台（录入 / 修改持仓、每只诊断与价位、换股配对）",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "E2E：录入一笔持仓 → 诊断出现 → 删除"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "F1",
+        "B4"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "frontend/"
+       ]
+      },
+      {
+       "id": "F3",
+       "title": "多策略赛马实验室（同屏净值、指标表、态势分段、近 20 日排行榜）",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "F1",
+        "G3"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "frontend/"
+       ]
+      },
+      {
+       "id": "F4",
+       "title": "盘后复盘中心",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "F1",
+        "D2"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "frontend/"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "E5",
+   "title": "个人 Agent 助手",
+   "phases": [
+    {
+     "id": "P5.1",
+     "title": "助手后端与对话侧边栏",
+     "judge": null,
+     "tasks": [
+      {
+       "id": "S1",
+       "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
+       "status": "pending",
+       "assigned_subagent": "Alpha",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "隐私：发给模型的只有股票代码和公开数据，持仓成本 / 股数 / 账户规模不出本机（测试覆盖）",
+        "回答里的数字逐条核对，不通过的标出来"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "A3",
+        "B4"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "files_domain": [
+        "quantmind/v2/assistant/",
+        "quantmind/v2/api/assistant.py"
+       ]
+      },
+      {
+       "id": "S2",
+       "title": "前端对话侧边栏（工具调用轨迹、核验徽章）",
+       "status": "pending",
+       "assigned_subagent": "Delta",
+       "acceptance_criteria": [
+        "单元测试全部通过（pytest，离线）",
+        "没有硬编码的假数据、写死的日期或兜底数字",
+        "只写新路径，不删除、不覆盖任何已有数据"
+       ],
+       "git_commit": null,
+       "resume_context": "未开始",
+       "depends_on": [
+        "S1",
+        "F1"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "files_domain": [
+        "frontend/"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
