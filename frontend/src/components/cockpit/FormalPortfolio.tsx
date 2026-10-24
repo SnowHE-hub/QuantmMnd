@@ -1,6 +1,8 @@
 import React from 'react';
 import { DollarSign, Wallet, ArrowUpRight, TrendingUp, ShieldCheck, AlertCircle, PieChart, Layers, BarChart3 } from 'lucide-react';
 import { FormalReport, TierData } from '../../api/types';
+import { BOARD_CN, DASH, fmtAum, fmtInt, fmtPct, fmtYuan, isNum, toneCls } from '../v2/format';
+import { sortedTiers } from '../premarket/TierOrdersPanel';
 
 interface FormalPortfolioProps {
   formal: FormalReport | null;
@@ -32,28 +34,34 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
   const tiers = formal.tiers || {};
   const currentTier: TierData | undefined = tiers[selectedTierKey];
 
-  const tierOptions = [
-    { key: 'aum_1e5', label: '10 万元档', aumStr: '100k RMB', desc: '小资金池 (主板+创业板精选 10 只)' },
-    { key: 'aum_1e6', label: '100 万元档', aumStr: '1M RMB', desc: '中资金池 (30 只配置)' },
-    { key: 'aum_1e7', label: '1000 万元档', aumStr: '10M RMB', desc: '机构资金池 (100 只分散)' },
-  ];
+  // 资金档按钮与说明全部由接口的 tiers[k].aum / top_n / boards 生成（原来写死 “精选 10 只 / 30 只 / 100 只”）
+  const boardList = (t?: TierData): string[] =>
+    Array.isArray(t?.boards) ? (t!.boards as unknown as string[]) : t?.boards ? [String(t.boards)] : [];
+  const boardText = (t?: TierData): string => boardList(t).map((b) => BOARD_CN[b] ?? b).join(' + ') || DASH;
+  const tierOptions = sortedTiers(formal).map(([key, t]) => ({
+    key,
+    label: `${fmtAum(t.aum)}档`,
+    desc: `目标 ${fmtInt(t.top_n)} 只 · ${boardText(t)}`,
+  }));
 
-  // Calculate board distribution
+  // 板块分布：只数来自持仓；缺板块字段的记为 “—”（原来兜底成 “主板”）
   const holdings = currentTier?.holdings || [];
   const boardCounts: Record<string, number> = {};
   holdings.forEach((h) => {
-    const b = h.board || '主板';
+    const b = h.board ? BOARD_CN[h.board] ?? h.board : DASH;
     boardCounts[b] = (boardCounts[b] || 0) + 1;
   });
 
-  // Calculate cash ratio
-  const totalEquity = currentTier?.equity || currentTier?.aum || 0;
-  const cashAmount = currentTier?.cash || 0;
-  const cashPct = totalEquity > 0 ? ((cashAmount / totalEquity) * 100).toFixed(1) : '100.0';
-  const investedPct = (100 - Number(cashPct)).toFixed(1);
+  // 现金占比 = 现金 / 总资产；任何一项缺失就显示 “—”（原来兜底成 '100.0'，并且总资产缺失时拿 aum 顶替）
+  const eq = currentTier?.equity;
+  const cash = currentTier?.cash;
+  const cashShare = isNum(eq) && eq > 0 && isNum(cash) ? cash / eq : null;
+  const cashPct = cashShare === null ? DASH : fmtPct(cashShare, 1, false);
+  const investedPct = cashShare === null ? DASH : fmtPct(1 - cashShare, 1, false);
 
-  // Max holding weight
-  const maxWeight = holdings.length > 0 ? Math.max(...holdings.map((h) => h.weight || 0)) * 100 : 0;
+  // 单票最大权重：没有持仓时没有这个数
+  const weights = holdings.map((h) => h.weight).filter(isNum);
+  const maxWeight = weights.length > 0 ? Math.max(...weights) : null;
 
   return (
     <div className="bg-[#0c1220]/90 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
@@ -80,6 +88,8 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
           {tierOptions.map((opt) => (
             <button
               key={opt.key}
+              data-testid={`fp-tier-btn-${opt.key}`}
+              title={opt.desc}
               onClick={() => onSelectTierKey(opt.key)}
               className={`px-3 py-1.5 rounded text-xs font-medium transition ${
                 selectedTierKey === opt.key
@@ -99,45 +109,42 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[11px] text-slate-400 font-medium mb-1">总资产 (Equity)</div>
-              <div className="text-base font-bold font-mono text-white tabular-nums">
-                ¥{Number(currentTier.equity || currentTier.aum).toLocaleString()}
+              <div className="text-base font-bold font-mono text-white tabular-nums" data-testid="fp-equity">
+                {fmtYuan(currentTier.equity)}
               </div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                基准规模: ¥{Number(currentTier.aum).toLocaleString()}
+                基准规模: {fmtYuan(currentTier.aum)}
               </div>
             </div>
 
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[11px] text-slate-400 font-medium mb-1">现金留存 (Cash)</div>
-              <div className="text-base font-bold font-mono text-cyan-300 tabular-nums">
-                ¥{Number(currentTier.cash || 0).toLocaleString()}
+              <div className="text-base font-bold font-mono text-cyan-300 tabular-nums" data-testid="fp-cash">
+                {fmtYuan(currentTier.cash)}
               </div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                占比: {cashPct}% (留存防御)
+                占比: <span data-testid="fp-cash-pct">{cashPct}</span>
               </div>
             </div>
 
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[11px] text-slate-400 font-medium mb-1">成立以来收益率</div>
-              <div
-                className={`text-base font-bold font-mono tabular-nums ${
-                  (currentTier.return_since_start || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {((currentTier.return_since_start || 0) * 100).toFixed(2)}%
+              {/* A 股配色：盈利红、亏损绿、0 与缺数据中性（原来写反了：≥ 0 显示绿色） */}
+              <div className={`text-base font-bold font-mono tabular-nums ${toneCls(currentTier.return_since_start)}`} data-testid="fp-return">
+                {fmtPct(currentTier.return_since_start)}
               </div>
               <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                等权基准: {((currentTier.pool_ew_since_start || 0) * 100).toFixed(2)}%
+                等权基准: <span className={toneCls(currentTier.pool_ew_since_start)} data-testid="fp-pool-ew">{fmtPct(currentTier.pool_ew_since_start)}</span>
               </div>
             </div>
 
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[11px] text-slate-400 font-medium mb-1">持仓标的 / 板块权限</div>
               <div className="text-base font-bold font-mono text-white">
-                {currentTier.holdings?.length || 0} / {currentTier.top_n} 只
+                {fmtInt(currentTier.holdings?.length ?? 0)} / {fmtInt(currentTier.top_n)} 只
               </div>
-              <div className="text-[10px] text-slate-400 font-mono mt-0.5 truncate" title={Array.isArray(currentTier.boards) ? currentTier.boards.join(', ') : currentTier.boards}>
-                权限: {Array.isArray(currentTier.boards) ? currentTier.boards.join(' + ') : currentTier.boards || '全市场'}
+              <div className="text-[10px] text-slate-400 font-mono mt-0.5 truncate" title={boardList(currentTier).join(', ')}>
+                权限: {boardText(currentTier)}
               </div>
             </div>
           </div>
@@ -150,7 +157,7 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
                 <span>组合多维暴露与健康度诊断 (Portfolio Exposure Health)</span>
               </span>
               <span className="font-mono text-[11px] text-slate-400">
-                单票最大权重: {maxWeight.toFixed(1)}% {maxWeight > 20 ? '(高集中)' : '(分散合理)'}
+                单票最大权重: {maxWeight === null ? DASH : fmtPct(maxWeight, 1, false)}
               </span>
             </div>
 
@@ -159,11 +166,15 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
               <div>
                 <div className="flex justify-between text-[11px] mb-1 font-mono">
                   <span className="text-slate-400">资产仓位配置:</span>
-                  <span className="text-cyan-300">股票仓位 {investedPct}% | 现金 {cashPct}%</span>
+                  <span className="text-cyan-300">股票仓位 {investedPct} | 现金 {cashPct}</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-slate-800 overflow-hidden flex">
-                  <div style={{ width: `${investedPct}%` }} className="bg-blue-600 h-full" />
-                  <div style={{ width: `${cashPct}%` }} className="bg-cyan-500/80 h-full" />
+                  {cashShare !== null && (
+                    <>
+                      <div style={{ width: `${Math.max(0, Math.min(1, 1 - cashShare)) * 100}%` }} className="bg-blue-600 h-full" />
+                      <div style={{ width: `${Math.max(0, Math.min(1, cashShare)) * 100}%` }} className="bg-cyan-500/80 h-full" />
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -222,18 +233,18 @@ export const FormalPortfolio: React.FC<FormalPortfolioProps> = ({
                           </div>
                           <div className="text-[10px] text-cyan-400">{h.ticker}</div>
                         </td>
-                        <td className="px-3 py-2 text-slate-400 text-[11px]">{h.board}</td>
+                        <td className="px-3 py-2 text-slate-400 text-[11px]">{h.board ? BOARD_CN[h.board] ?? h.board : DASH}</td>
                         <td className="px-3 py-2 text-right text-slate-200 tabular-nums">
-                          {Number(h.shares).toLocaleString()}
+                          {fmtInt(h.shares)}
                         </td>
                         <td className="px-3 py-2 text-right text-slate-200 tabular-nums">
-                          ¥{Number(h.price).toFixed(2)}
+                          {fmtYuan(h.price, 2)}
                         </td>
                         <td className="px-3 py-2 text-right font-medium text-slate-100 tabular-nums">
-                          ¥{Number(h.value).toLocaleString()}
+                          {fmtYuan(h.value)}
                         </td>
                         <td className="px-3 py-2 text-right text-cyan-300 font-bold tabular-nums">
-                          {(h.weight * 100).toFixed(1)}%
+                          {fmtPct(h.weight, 1, false)}
                         </td>
                       </tr>
                     ))

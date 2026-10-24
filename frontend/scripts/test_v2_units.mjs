@@ -39,6 +39,8 @@ const files = [
   ...fs.readdirSync(path.join(src, 'components', 'premarket')).map((f) => path.join(src, 'components', 'premarket', f)),
   ...fs.readdirSync(path.join(src, 'components', 'v2')).map((f) => path.join(src, 'components', 'v2', f)),
   path.join(src, 'components', 'common', 'Sidebar.tsx'),
+  // 工作台里 F1 改过的三个组件（验收返工：BrainRadar 的 “?? 6”、FormalPortfolio 的写死档位与现金占比兜底）
+  ...['BrainRadar.tsx', 'FormalPortfolio.tsx', 'MarketBarometer.tsx'].map((f) => path.join(src, 'components', 'cockpit', f)),
 ];
 const code = Object.fromEntries(files.map((f) => [path.relative(src, f).replace(/\\/g, '/'), fs.readFileSync(f, 'utf8')]));
 // 去掉注释后再查（注释里允许举例）
@@ -61,6 +63,13 @@ const dated = Object.entries(code).filter(([, s]) => /\b20\d\d-\d\d-\d\d\b/.test
 check('U10. 代码里（注释除外）没有写死的日期', dated.length === 0, dated.join(' '));
 const fallback = Object.entries(code).filter(([, s]) => /\?\?\s*-?\d+(\.\d+)?\s*[)}]|\|\|\s*-?\d*\.\d+/.test(strip(s).replace(/\?\?\s*0\b/g, ''))).map(([f]) => f);
 check('U11. 没有 “?? 数字” / “|| 小数” 这类兜底数字（“?? 0” 只用于计数与求和）', fallback.length === 0, fallback.join(' '));
+// 三元两个分支（? / :）、?? 和 || 后面直接跟字符串数字都算（原来的现金占比是 “: '100.0'”）
+const strFallback = Object.entries(code).filter(([, s]) => /(\?\?|\|\||[?:])\s*['"`]\d+(\.\d+)?%?['"`]/.test(strip(s))).map(([f]) => f);
+check('U12. 没有用字符串写死的兜底数字（例如原来的现金占比 “: \'100.0\'”）', strFallback.length === 0, strFallback.join(' '));
+const fakeFields = Object.entries(code).filter(([, s]) => /run\??\.(tool_calls|cost_usd|total_tokens|flags_dropped)\b/.test(strip(s))).map(([f]) => f);
+check('U13. 不读 /api/brain run 里不存在的字段（tool_calls / cost_usd / total_tokens / flags_dropped）', fakeFields.length === 0, fakeFields.join(' '));
+const tierWords = Object.entries(code).filter(([, s]) => /精选\s*\d+\s*只|\d+\s*只(配置|分散)/.test(strip(s))).map(([f]) => f);
+check('U14. 资金档描述不写死只数（由接口 top_n 生成）', tierWords.length === 0, tierWords.join(' '));
 
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

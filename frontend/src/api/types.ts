@@ -103,12 +103,14 @@ export interface BrainMemo {
 
 export interface BrainResponse {
   memo: BrainMemo;
+  // /api/brain 的 run 实际返回的字段（2026-10 核对）：status、cost_rmb、n_tool_calls、dropped_flags、errors、as_of、memo。
+  // 原来这里写的 cost_usd / total_tokens / tool_calls / flags_dropped 接口都没有，读它们只会落到兜底值。
   run: {
     status?: string;
-    cost_usd?: number;
-    total_tokens?: number;
-    tool_calls?: number;
-    flags_dropped?: any[];
+    cost_rmb?: number;
+    n_tool_calls?: number;
+    dropped_flags?: unknown[];
+    errors?: unknown[];
     [key: string]: any;
   };
 }

@@ -2,6 +2,7 @@ import React from 'react';
 import { Cpu, ShieldAlert, Sparkles, HelpCircle, ArrowRight, ExternalLink, HelpCircle as QuestionIcon } from 'lucide-react';
 import { BrainResponse } from '../../api/types';
 import { BrainActionBadge } from '../common/Badge';
+import { fmtInt } from '../v2/format';
 
 interface BrainRadarProps {
   brain: BrainResponse | null;
@@ -37,7 +38,10 @@ export const BrainRadar: React.FC<BrainRadarProps> = ({ brain, onSelectTicker })
           </div>
         </div>
         <div className="flex items-center gap-3 text-xs font-mono text-slate-400">
-          <span>工具调用: {run?.tool_calls ?? 6} 次</span>
+          {/* 接口字段是 run.n_tool_calls（原来读不存在的 tool_calls，再兜底成 6，任何日期都显示 6 次）；缺数据显示 “—” */}
+          <span>
+            工具调用: <span data-testid="brain-tool-calls">{fmtInt(run?.n_tool_calls)}</span> 次
+          </span>
           <span className="text-slate-600">|</span>
           <span className="text-emerald-400">代码核验入库: {flags.length} 条标记</span>
         </div>

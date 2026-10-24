@@ -1,6 +1,7 @@
 import React from 'react';
 import { Gauge, TrendingUp, TrendingDown, Activity, DollarSign, Compass, BarChart2 } from 'lucide-react';
 import { MarketState } from '../../api/types';
+import { isNum, toneCls } from '../v2/format';
 
 interface MarketBarometerProps {
   market: MarketState | null;
@@ -20,29 +21,23 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
   const hs300 = (trend && (trend['沪深300'] || trend['hs300'])) || null;
   const cs500 = (trend && (trend['中证500'] || trend['cs500'])) || null;
 
-  // 缺字段一律显示 “—”（原来的兜底值 '4,105'、'96'、'(极高)'、'(分化)' 是 10-23 的数，任何日期都会显示，已去掉）
-  // Real breadth numbers
-  const upShare = breadth?.up_share !== undefined ? (breadth.up_share * 100).toFixed(1) : '—';
-  const aboveMa20 = breadth?.above_ma20_share !== undefined ? (breadth.above_ma20_share * 100).toFixed(1) : '—';
+  // 缺字段一律显示 “—”（原来的兜底值 '4,105'、'96'、'(极高)'、'(分化)' 是 10-23 的数，任何日期都会显示，已去掉）。
+  // 只认有限数字：null / NaN 也显示 “—”，不会被乘成 “0.0”。
+  const pct = (v: unknown, digits: number) => (isNum(v) ? (v * 100).toFixed(digits) : '—');
+  const upShare = pct(breadth?.up_share, 1);
+  const aboveMa20 = pct(breadth?.above_ma20_share, 1);
 
-  // Real volatility numbers
-  const rv20 = volatility_hs300?.realized_vol_20d_ann !== undefined
-    ? (volatility_hs300.realized_vol_20d_ann * 100).toFixed(1)
-    : '—';
-  const nextDayVol = volatility_hs300?.next_day_vol_ann !== undefined
-    ? (volatility_hs300.next_day_vol_ann * 100).toFixed(1)
-    : '—';
+  const rv20 = pct(volatility_hs300?.realized_vol_20d_ann, 1);
+  const nextDayVol = pct(volatility_hs300?.next_day_vol_ann, 1);
 
-  // Real margin
-  const marginChg5d = margin?.chg_5d !== undefined ? (margin.chg_5d * 100).toFixed(2) : '—';
-  const marginBalanceTrillion = typeof margin?.balance_yuan === 'number'
-    ? (margin.balance_yuan / 1e12).toFixed(2)
-    : '—';
+  const marginChg5d = pct(margin?.chg_5d, 2);
+  const marginBalanceTrillion = isNum(margin?.balance_yuan) ? (margin!.balance_yuan! / 1e12).toFixed(2) : '—';
 
-  // Style
-  const rs60 = style?.csi2000_vs_hs300_rs60 !== undefined
-    ? (style.csi2000_vs_hs300_rs60 * 100).toFixed(1)
-    : '—';
+  const rs60 = pct(style?.csi2000_vs_hs300_rs60, 1);
+
+  // A 股配色：上涨家数过半为红、过半下跌为绿（按 up_share − 0.5 的正负）；两融 5 日变动按正负着色；缺数据中性
+  const upTone = isNum(breadth?.up_share) ? toneCls(breadth!.up_share! - 0.5) : toneCls(null);
+  const marginTone = toneCls(margin?.chg_5d);
 
   return (
     <div className="bg-[#0c1220]/90 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
@@ -110,8 +105,8 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
             <span>市场多空广度</span>
           </div>
-          <div className="text-sm font-bold font-mono text-emerald-300 tabular-nums">
-            今日上涨: {upShare === '—' ? upShare : `${upShare}%`}
+          <div className="text-sm font-bold font-mono tabular-nums" title="breadth.up_share；过半上涨为红、过半下跌为绿">
+            今日上涨: <span className={upTone} data-testid="mb-up-share">{upShare === '—' ? upShare : `${upShare}%`}</span>
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
             站上MA20: <span className="text-amber-400 font-bold">{aboveMa20 === '—' ? aboveMa20 : `${aboveMa20}%`}</span>
@@ -128,7 +123,7 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             {marginBalanceTrillion === '—' ? marginBalanceTrillion : `¥${marginBalanceTrillion} 万亿`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-            5日变动: <span className="text-rose-400 font-bold">{marginChg5d === '—' ? marginChg5d : `${marginChg5d}%`}</span>
+            5日变动: <span className={`${marginTone} font-bold`} data-testid="mb-margin-5d">{marginChg5d === '—' ? marginChg5d : `${marginChg5d}%`}</span>
           </div>
         </div>
 

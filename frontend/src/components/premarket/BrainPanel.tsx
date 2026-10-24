@@ -18,7 +18,7 @@ export const BrainPanel: React.FC<{ brain: ApiState<BrainResponse>; names: Recor
   const flags = memo?.flags ?? [];
   const reqs = memo?.research_requests ?? [];
   const qs = memo?.questions_for_user ?? [];
-  const dropped = Array.isArray(run.dropped_flags) ? run.dropped_flags.length : Array.isArray(run.flags_dropped) ? (run.flags_dropped as unknown[]).length : null;
+  const dropped = Array.isArray(run.dropped_flags) ? run.dropped_flags.length : null;
   return (
     <Panel
       testid="pm-brain"
@@ -36,10 +36,10 @@ export const BrainPanel: React.FC<{ brain: ApiState<BrainResponse>; names: Recor
               运行状态 <span className="text-slate-200">{String(run.status ?? DASH)}</span>
             </span>
             <span>
-              工具调用 <span className="text-slate-200">{fmtInt(run.n_tool_calls ?? run.tool_calls)}</span> 次
+              工具调用 <span className="text-slate-200" data-testid="pm-brain-tool-calls">{fmtInt(run.n_tool_calls)}</span> 次
             </span>
             <span>
-              费用 <span className="text-slate-200">{isNum(run.cost_rmb) ? `¥${fmtNum(run.cost_rmb, 4)}` : isNum(run.cost_usd) ? `$${fmtNum(run.cost_usd, 4)}` : DASH}</span>
+              费用 <span className="text-slate-200">{isNum(run.cost_rmb) ? `¥${fmtNum(run.cost_rmb, 4)}` : DASH}</span>
             </span>
             <span>
               被代码核对剔除的标记 <span className="text-slate-200">{dropped === null ? DASH : fmtInt(dropped)}</span> 条

@@ -2,7 +2,7 @@
 // 原版本只记录“按钮点到了没有、页面有没有报错”，功能结果从不断言。
 // 用法：先启动后端（8780）和前端（5173），再 node scripts/test_e2e_browser.mjs
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
-// QM_E2E_ONLY=premarket 只跑 V 系列（V2 导航、盘前作战室 v0、占位页），供变异测试用；验收跑全套。
+// QM_E2E_ONLY=premarket 只跑 V 系列（V2 导航、盘前作战室 v0、占位页、工作台里 F1 改过的组件 V16–V18），供变异测试用；验收跑全套。
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -34,6 +34,9 @@ const near = (s, v, scale = 1) => {
   return Number.isFinite(numOf(s)) && Math.abs(numOf(s) - v * scale) <= 0.5 * 10 ** -decimals(s) + 1e-9;
 };
 const signOk = (s, v) => !(Number.isFinite(v) && v > 0) || String(s).trim().startsWith('+'); // 正数带 +
+// 配色：class 里有 rose = 红（涨 / 盈利 / 买入），emerald = 绿（跌 / 亏损 / 卖出），都没有 = 中性
+const toneOf = (cls) => (/\brose-/.test(String(cls)) ? 1 : /\bemerald-/.test(String(cls)) ? -1 : 0);
+const sgn = (v) => (!Number.isFinite(v) || v === 0 ? 0 : v > 0 ? 1 : -1);
 const ACTION_CN = { avoid_new_buy: '不建议新开仓', caution: '谨慎', review_holding: '复核持仓' };
 
 async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiResponses }) {
@@ -67,7 +70,9 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   const names = Object.keys(market.trend || {});
   await waitFor(`document.querySelector('[data-testid="regime-close-${names[0]}"]')`);
   const reg = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]')?.innerText ?? null; const o = { idx: {} };
-    for (const n of ${JSON.stringify(names)}) o.idx[n] = { close: q('regime-close-' + n), ma20: q('regime-ma20-' + n), ma60: q('regime-ma60-' + n) };
+    const k = (id) => document.querySelector('[data-testid="' + id + '"]')?.className ?? '';
+    for (const n of ${JSON.stringify(names)}) o.idx[n] = { close: q('regime-close-' + n), ma20: q('regime-ma20-' + n), ma60: q('regime-ma60-' + n), ma20Cls: k('regime-ma20-' + n), ma60Cls: k('regime-ma60-' + n) };
+    o.cls = { rs20: k('regime-rs20'), rs60: k('regime-rs60'), margin5d: k('regime-margin-5d') };
     for (const k of ['har', 'rv20', 'rv20-pct3y', 'up-share', 'above-ma20', 'above-ma60', 'hi-lo', 'rs20', 'rs60', 'rs60-pct3y', 'amount-ratio', 'margin', 'margin-5d', 'ma-count']) o[k] = q('regime-' + k);
     return o; })()`);
   const badIdx = names.filter((n) => {
@@ -77,6 +82,13 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   });
   check('V3. 态势横幅：每个指数的收盘、相对 MA20 / MA60 = /api/market 的 trend', names.length > 0 && badIdx.length === 0,
     `${names.length} 个指数${badIdx.length ? '，不符：' + badIdx.join('、') + ' ' + JSON.stringify(reg.idx[badIdx[0]]) : ''}；例 ${names[0]} 收盘 ${reg.idx[names[0]]?.close}、MA20 ${reg.idx[names[0]]?.ma20}`);
+  // V3b 配色：相对 MA20 / MA60、风格强弱、两融 5 日变化按正负红绿（A 股红涨绿跌），0 与缺数据中性
+  const toneBad = names.filter((n) => toneOf(reg.idx[n].ma20Cls) !== sgn(market.trend[n].vs_ma20) || toneOf(reg.idx[n].ma60Cls) !== sgn(market.trend[n].vs_ma60));
+  const st0 = market.style || {};
+  const mg0 = market.margin || {};
+  const toneBad2 = [['rs20', st0.csi2000_vs_hs300_rs20], ['rs60', st0.csi2000_vs_hs300_rs60], ['margin5d', mg0.chg_5d]].filter(([key, val]) => toneOf(reg.cls[key]) !== sgn(val)).map(([key]) => key);
+  check('V3b. 态势横幅配色：相对 MA20 / MA60、风格强弱、两融 5 日变化按正负红涨绿跌', names.length > 0 && toneBad.length === 0 && toneBad2.length === 0,
+    toneBad.length || toneBad2.length ? `不符：${[...toneBad, ...toneBad2].join('、')}` : `${names[0]} 相对 MA20 ${reg.idx[names[0]].ma20}（${toneOf(reg.idx[names[0]].ma20Cls) < 0 ? '绿' : toneOf(reg.idx[names[0]].ma20Cls) > 0 ? '红' : '中性'}）`);
   const v = market.volatility_hs300 || {};
   const b = market.breadth || {};
   const st = market.style || {};
@@ -121,19 +133,27 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
     await waitFor(`document.querySelectorAll('[data-testid="pm-orders-table-${k}"] [data-testid="pm-order-row"]').length === ${want.length} && document.querySelector('[data-testid="pm-orders-table-${k}"] [data-testid="pm-order-row"] [data-rules]')`, 8000);
     const dom = await ev(`(() => { const q = (s) => document.querySelector(s)?.innerText ?? null;
       const rows = [...document.querySelectorAll('[data-testid="pm-orders-table-${k}"] [data-testid="pm-order-row"]')].map(r => { const t = r.dataset.ticker; const c = (p) => r.querySelector('[data-testid="' + p + t + '"]');
-        return { t, shares: c('pm-shares-').innerText, ref: c('pm-ref-').innerText, value: c('pm-value-').innerText, skip: c('pm-skip-').innerText, brain: c('pm-brain-').innerText, rules: c('pm-rt-').dataset.rules, bypass: c('pm-bypass-').innerText }; });
+        return { t, side: c('pm-side-').innerText, sideCls: c('pm-side-').className, shares: c('pm-shares-').innerText, ref: c('pm-ref-').innerText, value: c('pm-value-').innerText, skip: c('pm-skip-').innerText, brain: c('pm-brain-').innerText, rules: c('pm-rt-').dataset.rules, bypass: c('pm-bypass-').innerText }; });
       return { tab: q('[data-testid="pm-tier-count-${k}"]'), rows, unaff: q('[data-testid="pm-unaffordable-${k}"]'), buySum: q('[data-testid="pm-buy-sum-${k}"]'), cash: q('[data-testid="pm-cash-${k}"]'), hold: q('[data-testid="pm-holdings-count-${k}"]') }; })()`);
     const byT = Object.fromEntries(want.map((o) => [o.ticker, o]));
     const badRows = dom.rows.filter((r) => {
       const o = byT[r.t];
-      return !o || Number(r.shares.replace(/,/g, '')) !== o.est_shares || !near(r.ref, o.ref_close) || !near(r.value, o.est_value) || r.skip.includes('跳过') !== (o.est_shares === 0);
+      // 可执行性：参考价缺失 → “无参考价”；有参考价但 est_shares = 0 → “买不起”；否则 “可执行”
+      const label = !Number.isFinite(o?.ref_close) ? '无参考价' : o?.est_shares === 0 ? '买不起' : '可执行';
+      return !o || Number(r.shares.replace(/,/g, '')) !== o.est_shares || !near(r.ref, o.ref_close) || !near(r.value, o.est_value) || !r.skip.includes(label);
     });
-    const nz = want.filter((o) => o.est_shares === 0).length;
+    const nz = want.filter((o) => o.est_shares === 0 && Number.isFinite(o.ref_close)).length;
     const buySum = want.filter((o) => o.side === 'buy').reduce((s, o) => s + o.est_value, 0);
     check(`V6 ${k}. 委托笔数 = /api/formal（标签与表格）`, Number(dom.tab) === want.length && dom.rows.length === want.length, `${dom.tab} / ${dom.rows.length} vs ${want.length}`);
     check(`V6 ${k}. 每笔股数、参考价、金额、“买不起”标记 = 接口`, badRows.length === 0 && dom.rows.length === want.length, badRows.length ? JSON.stringify(badRows[0]) : `${want.length} 笔逐一核对`);
     check(`V6 ${k}. 买不起只数、计划买入金额合计、现金、持仓只数 = 接口`, numOf(dom.unaff) === nz && near(dom.buySum, buySum) && near(dom.cash, t.cash) && numOf(dom.hold) === t.holdings.length,
       `买不起 ${dom.unaff}（接口 ${nz}）· 合计 ${dom.buySum}（接口 ${buySum.toFixed(0)}）· 现金 ${dom.cash}`);
+    const badSide = dom.rows.filter((r) => {
+      const o = byT[r.t];
+      return o.side === 'buy' ? !(r.side.includes('买入') && toneOf(r.sideCls) === 1) : !(r.side.includes('卖出') && toneOf(r.sideCls) === -1);
+    });
+    check(`V7b ${k}. 委托方向与配色：买入红、卖出绿（与 /api/formal 的 side 一致）`, badSide.length === 0 && dom.rows.length === want.length,
+      badSide.length ? JSON.stringify(badSide[0]) : `买 ${want.filter((o) => o.side === 'buy').length} 笔红、卖 ${want.filter((o) => o.side === 'sell').length} 笔绿`);
     const badRt = dom.rows.filter((r) => r.rules !== (rtBy[r.t] ?? ''));
     const badBrain = dom.rows.filter((r) => (flagBy[r.t] ? !r.brain.includes(ACTION_CN[flagBy[r.t]] ?? flagBy[r.t]) : !/无标记|—/.test(r.brain)));
     const badBy = dom.rows.filter((r) => r.bypass.includes('重大') !== majorSet.has(r.t));
@@ -151,10 +171,13 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   // V9 大脑：标记条数、标记的股票与动作、研究请求条数 = /api/brain
   if (brain) {
     const bd = await ev(`({ n: document.querySelector('[data-testid="pm-brain-flag-count"]')?.innerText, items: [...document.querySelectorAll('[data-testid="pm-brain-flag"]')].map(x => x.dataset.ticker + ':' + x.dataset.action),
-      rr: document.querySelector('[data-testid="pm-brain-rr-count"]')?.innerText, rrItems: document.querySelectorAll('[data-testid="pm-brain-rr"]').length })`);
+      rr: document.querySelector('[data-testid="pm-brain-rr-count"]')?.innerText, rrItems: document.querySelectorAll('[data-testid="pm-brain-rr"]').length,
+      tools: document.querySelector('[data-testid="pm-brain-tool-calls"]')?.innerText ?? null })`);
     const fw = brain.memo.flags.map((f) => `${f.ticker}:${f.action}`);
-    check('V9. 大脑标记条数与内容、研究请求条数 = /api/brain', Number(bd.n) === fw.length && JSON.stringify(bd.items) === JSON.stringify(fw) && Number(bd.rr) === brain.memo.research_requests.length && bd.rrItems === brain.memo.research_requests.length,
-      `标记 ${bd.n}（接口 ${fw.length}）· 研究请求 ${bd.rr}（接口 ${brain.memo.research_requests.length}）`);
+    const nTools = brain.run?.n_tool_calls;
+    const toolsOk = Number.isFinite(nTools) ? numOf(bd.tools) === nTools : String(bd.tools).trim() === '—';
+    check('V9. 大脑标记条数与内容、研究请求条数、工具调用次数 = /api/brain', Number(bd.n) === fw.length && JSON.stringify(bd.items) === JSON.stringify(fw) && Number(bd.rr) === brain.memo.research_requests.length && bd.rrItems === brain.memo.research_requests.length && toolsOk,
+      `标记 ${bd.n}（接口 ${fw.length}）· 研究请求 ${bd.rr}（接口 ${brain.memo.research_requests.length}）· 工具调用 ${bd.tools}（接口 ${nTools}）`);
   }
 
   // V10 重大事件：全市场只数、涉及持仓 / 委托的股票 = /api/bypass 与 /api/formal 的交集
@@ -221,6 +244,53 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
     await setDate(d);
     await waitFor(`document.querySelector('[data-testid="pm-date"]')?.innerText === ${JSON.stringify(d)}`, 10000);
   }
+}
+
+// ================================================================ V16–V18：工作台里 F1 改过的三个组件（验收返工：读错字段的兜底值、红绿颠倒）
+async function cockpitV2Checks({ d, dates, formal, ev, waitFor }) {
+  const brain = !dates.brain || dates.brain.includes(d) ? await api(`/brain/${d}`) : null;
+  const market = await api(`/market/${d}`);
+  await ev(`document.querySelector('[data-testid="nav-cockpit"]').click(), true`);
+
+  // V16 大脑雷达的工具调用 = /api/brain 的 run.n_tool_calls（原来读不存在的 tool_calls 再兜底 6）
+  if (brain) {
+    await waitFor(`document.querySelector('[data-testid="brain-tool-calls"]')`, 15000);
+    const t = await ev(`document.querySelector('[data-testid="brain-tool-calls"]')?.innerText ?? null`);
+    const n = brain.run?.n_tool_calls;
+    check('V16. 工作台大脑雷达：工具调用次数 = /api/brain run.n_tool_calls（缺失显示 —）', Number.isFinite(n) ? numOf(t) === n : String(t).trim() === '—', `页面 ${t} · 接口 ${n}`);
+  }
+
+  // V17 正式账户各档：总资产、现金、现金占比、成立以来收益率与等权基准 = /api/formal；收益率红涨绿跌、0 中性
+  const tierKeys = Object.entries(formal.tiers).sort((x, y) => x[1].aum - y[1].aum).map(([k]) => k);
+  const bad = [];
+  let sample = '';
+  for (const k of tierKeys) {
+    const t = formal.tiers[k];
+    const okBtn = await waitFor(`document.querySelector('[data-testid="fp-tier-btn-${k}"]')`, 10000);
+    if (!okBtn) { bad.push(`${k}: 没有档位按钮`); continue; }
+    await ev(`document.querySelector('[data-testid="fp-tier-btn-${k}"]').click(), true`);
+    await waitFor(`document.querySelector('[data-testid="fp-tier-btn-${k}"]')?.className.includes('bg-blue-600')`, 5000);
+    const g = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]'); return { eq: q('fp-equity')?.innerText, cash: q('fp-cash')?.innerText, pct: q('fp-cash-pct')?.innerText,
+      ret: q('fp-return')?.innerText, retCls: q('fp-return')?.className, pool: q('fp-pool-ew')?.innerText, poolCls: q('fp-pool-ew')?.className, btn: q('fp-tier-btn-${k}')?.title }; })()`);
+    const share = Number.isFinite(t.equity) && t.equity > 0 && Number.isFinite(t.cash) ? t.cash / t.equity : null;
+    const ok = near(g.eq, t.equity) && near(g.cash, t.cash) && near(g.pct, share, 100) && near(g.ret, t.return_since_start, 100) && toneOf(g.retCls) === sgn(t.return_since_start)
+      && near(g.pool, t.pool_ew_since_start, 100) && toneOf(g.poolCls) === sgn(t.pool_ew_since_start) && String(g.btn).includes(`目标 ${t.top_n.toLocaleString('zh-CN')} 只`);
+    if (!ok) bad.push(`${k}: ${JSON.stringify(g)} vs equity ${t.equity} cash ${t.cash} ret ${t.return_since_start} pool ${t.pool_ew_since_start} top_n ${t.top_n}`);
+    if (!sample) sample = `${k} 总资产 ${g.eq} · 现金 ${g.cash}（${g.pct}）· 收益 ${g.ret}（${toneOf(g.retCls) > 0 ? '红' : toneOf(g.retCls) < 0 ? '绿' : '中性'}）· ${g.btn}`;
+  }
+  check('V17. 工作台正式账户：各档总资产 / 现金 / 现金占比 / 收益率 / 等权基准 / 目标只数 = /api/formal，收益率红涨绿跌、0 为中性', tierKeys.length > 0 && bad.length === 0, bad[0] ?? sample);
+  // 恢复默认档位（后面的 2 号断言按 10 万档核对委托表）
+  await ev(`document.querySelector('[data-testid="fp-tier-btn-${tierKeys[0]}"]')?.click(), true`);
+
+  // V18 晴雨表：今日上涨占比（过半上涨红、过半下跌绿）与两融 5 日变动（正红负绿）的数值与配色
+  const br = market.breadth || {};
+  const mg = market.margin || {};
+  await waitFor(`document.querySelector('[data-testid="mb-up-share"]')`, 10000);
+  const mb = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]'); return { up: q('mb-up-share')?.innerText, upCls: q('mb-up-share')?.className, m5: q('mb-margin-5d')?.innerText, m5Cls: q('mb-margin-5d')?.className }; })()`);
+  const upOk = near(mb.up, br.up_share, 100) && toneOf(mb.upCls) === (Number.isFinite(br.up_share) ? sgn(br.up_share - 0.5) : 0);
+  const m5Ok = near(mb.m5, mg.chg_5d, 100) && toneOf(mb.m5Cls) === sgn(mg.chg_5d);
+  check('V18. 工作台晴雨表：今日上涨占比与两融 5 日变动的数值 = /api/market，配色按正负（不再固定绿 / 固定红）', upOk && m5Ok,
+    `上涨 ${mb.up}（${toneOf(mb.upCls) > 0 ? '红' : toneOf(mb.upCls) < 0 ? '绿' : '中性'}，接口 ${br.up_share}）· 两融 5 日 ${mb.m5}（${toneOf(mb.m5Cls) > 0 ? '红' : toneOf(mb.m5Cls) < 0 ? '绿' : '中性'}，接口 ${mg.chg_5d}）`);
 }
 
 async function main() {
@@ -302,6 +372,7 @@ async function main() {
 
   // ---------------------------------------------------------------- V2：导航分区、盘前作战室 v0、占位页、缺数据日期
   await premarketChecks({ d, dates, formal, ev, waitFor, text, apiResponses });
+  await cockpitV2Checks({ d, dates, formal, ev, waitFor });
   if (process.env.QM_E2E_ONLY === 'premarket') {
     // 只跑 V 系列（用于变异测试：改坏页面后确认这些断言会失败）；正式验收必须跑全套
     const unexpected = consoleErrors.filter((x) => !/Failed to load resource|404/.test(x));

@@ -9,7 +9,7 @@ import type { ApiState } from '../v2/useApi';
 const UP = '#e11d48';
 const DOWN = '#059669';
 
-// 前瞻验证：ENS 20 日模型每个运行日的事后 Rank IC（研究池）与前 10% 相对研究池的超额，后端按 T+1 开盘复权入场计算。
+// 前瞻验证：模型（名称取接口返回的 model，默认是后端的 ens_20d）每个运行日的事后 Rank IC（研究池）与前 10% 相对研究池的超额，后端按 T+1 开盘复权入场计算。
 export const ForwardIcPanel: React.FC<{ ic: ApiState<ForwardIcResponse>; horizon: number; onHorizon: (h: number) => void }> = ({ ic, horizon, onHorizon }) => {
   const r = ic.data;
   const done = useMemo(() => (r?.rows ?? []).filter((x) => isNum(x.ic)), [r]);
@@ -35,7 +35,7 @@ export const ForwardIcPanel: React.FC<{ ic: ApiState<ForwardIcResponse>; horizon
     <Panel
       testid="pm-forward-ic"
       icon={<FlaskConical className="w-4 h-4 text-emerald-400" />}
-      title={`前瞻验证：模型事后 IC（${r?.model ?? 'ens_20d'}，${horizon} 日）`}
+      title={`前瞻验证：模型事后 IC（${r?.model ?? DASH}，${horizon} 日）`}
       subtitle="T 日信号 → T+1 开盘复权入场 → 持有 h 个交易日；研究池内的 Rank IC 与前 10% 相对研究池等权的超额。"
       actions={
         <div className="flex gap-1 text-[11px]">

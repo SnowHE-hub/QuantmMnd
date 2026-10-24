@@ -4,7 +4,7 @@ import type { BrainResponse, BypassEvent, FormalReport, TierData } from '../../a
 import type { RedTeamResponse } from '../../api/analytics';
 import { Panel, PanelState } from '../v2/Panel';
 import { PriceLevelBadge } from '../v2/PriceLevelBadge';
-import { BOARD_CN, DASH, fmtAum, fmtInt, fmtPct, fmtYuan, toneCls } from '../v2/format';
+import { BOARD_CN, DASH, fmtAum, fmtInt, fmtPct, fmtYuan, isNum, toneCls } from '../v2/format';
 import type { ApiState } from '../v2/useApi';
 
 export const BRAIN_ACTION_CN: Record<string, string> = {
@@ -58,7 +58,9 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
   const orders = tier?.orders_next_open ?? [];
   const buys = orders.filter((o) => o.side === 'buy');
   const sells = orders.filter((o) => o.side === 'sell');
-  const skipped = orders.filter((o) => (o.est_shares ?? 0) === 0);
+  // est_shares = 0 有两种原因（formal.py）：参考价缺失（ref_close 为 NaN，est_value 为空）或买不起一个最小申报单位；分开标
+  const noRef = orders.filter((o) => !isNum(o.ref_close));
+  const skipped = orders.filter((o) => isNum(o.ref_close) && (o.est_shares ?? 0) === 0);
   const buySum = buys.reduce((s, o) => s + (o.est_value ?? 0), 0);
   const boards = Array.isArray(tier?.boards) ? (tier!.boards as unknown as string[]) : tier?.boards ? [String(tier.boards)] : [];
 
@@ -74,7 +76,7 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
         { endpoint: bypass.endpoint, asOf: date, asOfNote: '接口不返回 as_of，按请求日期', status: bypass.status, error: bypass.error },
         { endpoint: redteam.endpoint, asOf: redteam.data?.meta?.as_of, status: redteam.status, error: redteam.error },
       ]}
-      note="A 股配色：买入红、卖出绿。“买不起”= est_shares 为 0：按当前资金买不起一个最小申报单位，正式规则跳过、现金保留。"
+      note="A 股配色：买入红、卖出绿。“买不起”= 有参考价但 est_shares 为 0：按当前资金买不起一个最小申报单位，正式规则跳过、现金保留；“无参考价”= ref_close 缺失，无法估算。"
     >
       <PanelState status={formal.status} error={formal.error} what="正式日报" />
       {formal.data && (
@@ -103,7 +105,12 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                 <Stat label="现金" value={fmtYuan(tier.cash)} testid={`pm-cash-${sel}`} />
                 <Stat label="持仓" value={`${fmtInt(tier.holdings?.length ?? 0)} 只`} testid={`pm-holdings-count-${sel}`} />
                 <Stat label="委托（买 / 卖）" value={`${fmtInt(buys.length)} / ${fmtInt(sells.length)}`} testid={`pm-buy-sell-${sel}`} />
-                <Stat label="买不起，跳过" value={`${fmtInt(skipped.length)} 只`} cls={skipped.length ? 'text-amber-300' : undefined} testid={`pm-unaffordable-${sel}`} />
+                <Stat
+                  label={noRef.length ? '买不起 / 无参考价，跳过' : '买不起，跳过'}
+                  value={`${fmtInt(skipped.length)} 只${noRef.length ? ` / ${fmtInt(noRef.length)} 只` : ''}`}
+                  cls={skipped.length || noRef.length ? 'text-amber-300' : undefined}
+                  testid={`pm-unaffordable-${sel}`}
+                />
                 <Stat label="计划买入金额（参考价，未含费用）" value={fmtYuan(buySum)} testid={`pm-buy-sum-${sel}`} />
                 <Stat
                   label="目标只数 · 可选板块"
@@ -178,6 +185,7 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                     )}
                     {orders.map((o) => {
                       const skip = (o.est_shares ?? 0) === 0;
+                      const missingRef = !isNum(o.ref_close);
                       const flag = flagBy[o.ticker];
                       const ev = majorBy[o.ticker];
                       const rules = rtBy[o.ticker];
@@ -191,12 +199,12 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                         >
                           <td className="px-2 py-1 font-sans">
                             {o.side === 'buy' ? (
-                              <span className="inline-flex items-center gap-1 text-rose-400">
+                              <span className="inline-flex items-center gap-1 text-rose-400" data-testid={`pm-side-${o.ticker}`}>
                                 <ArrowUpCircle className="w-3 h-3" />
                                 买入
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-emerald-400">
+                              <span className="inline-flex items-center gap-1 text-emerald-400" data-testid={`pm-side-${o.ticker}`}>
                                 <ArrowDownCircle className="w-3 h-3" />
                                 卖出
                               </span>
@@ -217,7 +225,11 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                           </td>
                           <td className="px-2 text-right text-slate-400">{fmtInt(o.rank_in_target)}</td>
                           <td className="px-2 font-sans" data-testid={`pm-skip-${o.ticker}`}>
-                            {skip ? (
+                            {missingRef ? (
+                              <span className="text-amber-300" title="ref_close 缺失：没有参考价，无法估算股数（est_shares = 0、est_value 为空），这一笔不会下单">
+                                无参考价，跳过
+                              </span>
+                            ) : skip ? (
                               <span className="text-amber-300" title="est_shares = 0：按当前资金买不起一个最小申报单位，正式规则跳过、现金保留">
                                 买不起，跳过
                               </span>
