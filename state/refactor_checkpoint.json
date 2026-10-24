@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T02:13:51+11:00",
+ "updated_at": "2026-10-25T02:17:26+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -175,24 +175,32 @@
       {
        "id": "A1",
        "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
         "列出缺口（例如主力资金流）与替代方案"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
         "docs/v2/data_availability.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       },
       {
        "id": "A2",
        "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -203,7 +211,7 @@
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [
         "A1"
        ],
@@ -213,6 +221,14 @@
         "scripts/v2/build_pillars.py",
         "tests/v2/test_pillars_*.py",
         "configs/v2/pillars.yaml"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       }
      ]
@@ -225,7 +241,7 @@
       {
        "id": "A3",
        "title": "四维评分：截面百分位 0–100 + 可解释的子项拆解 + 事件否决标记",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -235,7 +251,7 @@
         "否决规则（立案、审计非标、重大减持 / 解禁、ST 风险）单独输出、带证据编号"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [
         "A2"
        ],
@@ -243,12 +259,20 @@
        "files_domain": [
         "quantmind/v2/pillars/score.py",
         "tests/v2/test_pillars_score.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       },
       {
        "id": "A4",
        "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -259,7 +283,7 @@
         "只用当天收盘前的数据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
        "depends_on": [
         "A1"
        ],
@@ -268,6 +292,14 @@
         "quantmind/v2/regime.py",
         "tests/v2/test_regime.py",
         "configs/v2/regime.yaml"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        }
        ]
       },
       {
@@ -311,7 +343,7 @@
       {
        "id": "B1",
        "title": "持仓账本：SQLite（只在本机，不进 git），持仓 / 交易流水 / 买入逻辑 / 风格偏好，增删改查 + CSV 导入导出",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -322,19 +354,27 @@
         "接口 /api/v2/holdings/*"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
         "quantmind/v2/holdings/",
         "quantmind/v2/api/holdings.py",
         "tests/v2/test_holdings_*.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       },
       {
        "id": "B2",
        "title": "持仓估值：最新收盘价、分红送转调整后的成本与股数、浮盈、持有天数、T+1 可卖",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -343,13 +383,21 @@
         "分红送转按除权日调整（与 ledger 同口径），有测试"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B1"
        ],
        "worktree": "/home/lenovo/projects/qmv2-beta",
        "files_domain": [
         "quantmind/v2/holdings/valuation.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       }
      ]
@@ -362,7 +410,7 @@
       {
        "id": "B3",
        "title": "卖出规则库：ATR 移动止损 / 止盈、均线破位、高点回撤止盈、乖离过高放量滞涨、时间止损、事件否决、Alpha 衰减换股（扣双边税费的净增益）、态势降仓",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -372,7 +420,7 @@
         "换股只在扣除双边佣金 / 印花税 / 过户费 / 冲击成本后的预期净增益显著为正时建议"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B2"
        ],
@@ -381,12 +429,20 @@
         "quantmind/v2/exits/",
         "configs/v2/exits.yaml",
         "tests/v2/test_exits_*.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       },
       {
        "id": "B4",
        "title": "每只持仓的诊断：动作、触发规则、止损价 / 止盈价 / 建议区间、换股配对、证据编号；接口与日报",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -396,7 +452,7 @@
         "每个动作附触发规则和数值依据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换",
        "depends_on": [
         "B3",
         "A3"
@@ -405,6 +461,14 @@
        "files_domain": [
         "quantmind/v2/exits/diagnose.py",
         "quantmind/v2/api/holdings.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Beta 子代理在 qmv2-beta 上实施；B4 暂用 ENS 百分位作打分提供者，四维评分到位后替换"
+        }
        ]
       }
      ]
@@ -423,7 +487,7 @@
       {
        "id": "G1",
        "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -433,31 +497,47 @@
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
         "quantmind/v2/arena/",
         "tests/v2/test_arena_*.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        }
        ]
       },
       {
        "id": "G2",
        "title": "赛马研究预登记：矩阵、窗口（含市场阶段划分）、指标、区间方法、多重比较说明",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "docs/work/tasks/V2-G2.md 在跑全矩阵之前提交",
         "明确哪些比较是确认性的（每个资金档最多 1 个），其余为描述性"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交",
        "depends_on": [
         "G1"
        ],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
         "docs/work/tasks/V2-G2.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        }
        ]
       }
      ]
@@ -509,7 +589,7 @@
       {
        "id": "F1",
        "title": "前端 V2 骨架：导航分区、共享组件、仓库 ↔ Windows 运行副本同步脚本、盘前作战室 v0（用现有真实接口）",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -519,12 +599,20 @@
         "frontend_sync.sh 拒绝覆盖未同步的改动"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "第一批：Delta 子代理在 qmv2-delta 上实施；Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev，端口 5181",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
         "frontend/",
         "scripts/v2/frontend_sync.sh"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T02:17:26+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "第一批：Delta 子代理在 qmv2-delta 上实施；Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev，端口 5181"
+        }
        ]
       }
      ]
