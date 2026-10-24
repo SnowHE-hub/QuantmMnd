@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T02:43:23+11:00",
+ "updated_at": "2026-10-25T03:23:02+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -57,8 +57,8 @@
         "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
         "checkpoint.py validate 通过"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "规划与状态机已提交，等 Judge",
+       "git_commit": "b25cb1e",
+       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -75,6 +75,12 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "规划与状态机已提交，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
         }
        ]
       },
@@ -89,8 +95,8 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "干跑测试通过、CLI 冒烟通过，等 Judge",
+       "git_commit": "b25cb1e",
+       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -106,6 +112,12 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "干跑测试通过、CLI 冒烟通过，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
         }
        ]
       },
@@ -118,8 +130,8 @@
         "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
         "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
        ],
-       "git_commit": "80f47a5",
-       "resume_context": "骨架与 5 个工作树就绪，等 Judge",
+       "git_commit": "b25cb1e",
+       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -134,6 +146,12 @@
          "status": "verifying",
          "commit": "80f47a5",
          "note": "骨架与 5 个工作树就绪，等 Judge"
+        },
+        {
+         "at": "2026-10-25T03:23:02+11:00",
+         "status": "verifying",
+         "commit": "b25cb1e",
+         "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
         }
        ]
       },
