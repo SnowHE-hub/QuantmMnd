@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T03:23:02+11:00",
+ "updated_at": "2026-10-25T03:23:18+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -57,8 +57,8 @@
         "docs/quantmind_v2_master_plan.md 与 state/refactor_checkpoint.json 存在",
         "checkpoint.py validate 通过"
        ],
-       "git_commit": "b25cb1e",
-       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -81,8 +81,25 @@
          "status": "verifying",
          "commit": "b25cb1e",
          "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.2",
@@ -95,8 +112,8 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "b25cb1e",
-       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -118,8 +135,25 @@
          "status": "verifying",
          "commit": "b25cb1e",
          "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.3",
@@ -130,8 +164,8 @@
         "quantmind/v2/api/__init__.py 自动挂载各模块 router，/api/v2/health 列出挂载结果",
         "5 个 git 工作树（integration / alpha / beta / gamma / delta）"
        ],
-       "git_commit": "b25cb1e",
-       "resume_context": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验",
+       "git_commit": "ff6df80",
+       "resume_context": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -152,8 +186,25 @@
          "status": "verifying",
          "commit": "b25cb1e",
          "note": "按 Judge P0.1 的 S1–S3、M1–M5 与低项返工，等复验"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P0.1.md；第一次验收：S1–S3 必修、M1–M5、低项若干"
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": "ff6df80",
+         "note": "已按 docs/v2/judge/P0.1.md 返工（提交 b25cb1e），等复验"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "rework",
+        "report": "docs/v2/judge/P0.1.md",
+        "at": "2026-10-25T03:23:18+11:00"
+       }
       },
       {
        "id": "T0.4",
@@ -638,7 +689,7 @@
       {
        "id": "F1",
        "title": "前端 V2 骨架：导航分区、共享组件、仓库 ↔ Windows 运行副本同步脚本、盘前作战室 v0（用现有真实接口）",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -648,7 +699,7 @@
         "frontend_sync.sh 拒绝覆盖未同步的改动"
        ],
        "git_commit": null,
-       "resume_context": "重启前停下（WIP 05a5eeb）：frontend_sync.sh 与测试已写；盘前作战室 v0 在 Windows 运行副本 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev 里已能用真实数据渲染，**还没同步回仓库**；下一步是给 E2E 加盘前作战室的断言（APP / CDP 端口参数化）。它开的测试后端 qm-delta-api 已停。",
+       "resume_context": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
@@ -667,6 +718,12 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T03:23:18+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Delta 交付：v2/delta 60d4931 / 8078242 / d694705；E2E 56/56、契约 39/39、单元 11/11、同步 42/42、变异 11/11；等 Judge"
         }
        ]
       }
