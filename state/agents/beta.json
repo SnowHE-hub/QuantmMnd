@@ -6,25 +6,25 @@
  "tasks": {
   "B1": {
    "status": "completed",
-   "commits": ["663c5f2", "90c615f", "35e4967", "f9c586b", "see git log: Judge P2 follow-ups"],
+   "commits": ["663c5f2", "90c615f", "35e4967", "f9c586b", "e56d0be"],
    "notes": "Judge P2.1+P2.2 pass（docs/v2/judge/P2.1-P2.2.md）。跟进：S1 非法日期 → 422；S9 行情进程内缓存、只读请求不建库（GET / PUT / DELETE 只打开已有库，库不存在时列表返回空 + X-QM-Holdings-DB: absent、具体记录 404 并说明）、/meta 不打开账本；S8 uvicorn.access 脱敏过滤器（查询参数、账户名、/diagnosis/<代码> → ***，不改 api_server.py）。",
    "blockers": []
   },
   "B2": {
    "status": "completed",
-   "commits": ["663c5f2", "35e4967", "see git log: Judge P2 follow-ups"],
+   "commits": ["663c5f2", "35e4967", "e56d0be"],
    "notes": "Judge pass。跟进 S6：补除权日当天卖出送转后股数（现金红利按除权前股数）的测试。",
    "blockers": []
   },
   "B3": {
    "status": "completed",
-   "commits": ["b8b29bb", "35e4967", "see git log: Judge P2 follow-ups"],
+   "commits": ["b8b29bb", "35e4967", "e56d0be"],
    "notes": "Judge pass。跟进：S2 yaml 新增 R1.hard_stop_min_pct 参数位（默认 null = 现行为，启用前须 Gamma 预登记评估；version → exits-v1.1）；S3 缺失说明按运行日生成；S4 去掉 FREEZE+14 天魔法数（改由 scores.max_staleness_td 推导）、period_stats 改调 sim_account.limit_pct；S6 买入印花税为 0 的断言。",
    "blockers": []
   },
   "B4": {
    "status": "completed",
-   "commits": ["90c615f", "35e4967", "see git log: Judge P2 follow-ups"],
+   "commits": ["90c615f", "35e4967", "e56d0be"],
    "notes": "Judge pass（依赖 A3 未交付，评分 / 态势为 interim 提供者）。跟进 S5：冒烟输出写到 sanity_t052/<时间戳>/，不覆盖；S7 测试共用数据搬进 tests/v2/conftest.py。",
    "blockers": ["A3 四维评分未交付：B4 用临时 ScoreProvider（已在输出里标注 interim）"]
   }
