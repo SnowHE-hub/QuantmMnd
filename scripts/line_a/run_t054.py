@@ -59,9 +59,12 @@ def main() -> None:
     if a.aids is not None:
         aids = frozenset(x for x in a.aids.split(",") if x)
     if backend == "local":
-        import os
+        from quantmind.line_a.harness import llm as llm_mod
         if a.url:
-            os.environ["QM_LOCAL_LLM_URL"] = a.url
+            # llm.LOCAL_URL 是导入时从环境变量读的常量，这里已经导入过，改环境变量不起作用（10-25 D2 评测因此连到
+            # 默认的 8091 端口、ConnectError 退出，一个案例都没跑）；直接改模块里的地址
+            llm_mod.LOCAL_URL = a.url
+        print(f"local backend: {llm_mod.LOCAL_URL}", flush=True)
         llm = LLM(model=a.model, local=True, timeout_s=1800, ledger=a.out / "llm_ledger.jsonl", cache_dir=a.out / "_llm_cache")
         base_spec = slices.role_spec
 
