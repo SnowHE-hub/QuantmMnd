@@ -2,11 +2,14 @@
 
 目录：<OUT>/<set>/<batch>/<key>/{summary.json, nav.parquet, trades.parquet, exits.parquet, rejects.parquet,
 skipped.parquet, refills.parquet, daily.parquet}。set ∈ {matrix, smoke}；batch = 一次运行的批次号（开始时间），
-同一个批次里同一个 key 已经存在就报错，不覆盖。
+同一个批次里同一个 key 已经存在（有 summary.json）就报错，不覆盖。
+写入是原子的：先写到同批次下的临时目录 .tmp_<key>_<pid>，写完 summary.json 再改名成 <key>。旧版本中途被杀留下的
+没有 summary.json 的 <key> 目录不算完成：改名成 <key>.incomplete-<时间> 保留（不删），再重写（Judge P3.1 S2）。
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -47,9 +50,12 @@ def _reason(tag: str, old: str) -> str:
 
 def save(set_: str, batch: str, out: dict, metrics: dict, extra: dict | None = None) -> Path:
     key = out["config"]["key"]
-    d = _dir(set_, batch, key)
-    if d.exists():
-        raise FileExistsError(f"{d} exists; results are never overwritten")
+    final = _dir(set_, batch, key)
+    if (final / "summary.json").exists():
+        raise FileExistsError(f"{final} exists; results are never overwritten")
+    if final.exists():                                        # 半写的目录：保留改名，不删
+        final.rename(final.parent / f"{key}.incomplete-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}")
+    d = final.parent / f".tmp_{key}_{os.getpid()}"
     d.mkdir(parents=True)
     r, sim = out["result"], out["sim"]
     nav = r["nav"].copy()
@@ -75,7 +81,8 @@ def save(set_: str, batch: str, out: dict, metrics: dict, extra: dict | None = N
             "metrics": metrics, "checks": out.get("checks"), "secs_sim": out.get("secs_sim"),
             "secs_audit": out.get("secs_audit"), "pending_orders_at_end": len(sim.pending)} | (extra or {})
     (d / "summary.json").write_text(json.dumps(summ, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    return d
+    d.rename(final)                                           # 同一文件系统里的改名是原子的（上面已确认 final 不存在）
+    return final
 
 
 # ------------------------------------------------------------------ 读（接口用）

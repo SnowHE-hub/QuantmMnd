@@ -16,6 +16,7 @@ from __future__ import annotations
 import bisect
 import dataclasses
 import json
+import math
 import sys
 import time
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from quantmind.line_a.ledger import LedgerSimulator, assemble
-from quantmind.line_a.sim_account import SimConfig, board_of
+from quantmind.line_a.sim_account import LOT, SimConfig, board_of
 from quantmind.v2.arena.data import T052_DIR, ArenaData
 from quantmind.v2.arena.exits import EXITS, AtrTrail, ExitPolicy, ExitView, SignalDecay
 from quantmind.v2.arena.matrix import BOARDS, MATRIX_STYLES, SIM_FIXED, ArenaConfig
@@ -117,13 +118,18 @@ class ArenaSimulator(LedgerSimulator):
         self.scores[d] = sc
         self.free_slots = 0
         self._refill_open.clear()
+        # 还没卖完的止盈单先撤掉、再交给父类决定（Judge P3.1 阻塞 1）：父类对"已有同向委托"的股票不再下单
+        # （sim_account._decide 的 pend 检查），不撤的话，跌出目标的持仓只卖掉止盈单剩下的部分，其余要拿到下一次调仓。
+        # 撤掉之后：还在目标里 → 回到等权；不在 → 清仓。只动止盈单，其他委托不碰（X0 没有止盈单，等价性不受影响）。
+        tp_orders = {(t, row["signal_date"]) for t, row in self._tp_open.items()}
+        if tp_orders:
+            self.pending = [o for o in self.pending
+                            if not (o["side"] == "sell" and (o["ticker"], o["decided"]) in tp_orders)]
+        for row in self._tp_open.values():
+            if row["status"] in ("pending", "partial"):
+                row["status"] = "cancelled_by_rebalance" if row["status"] == "pending" else "partial_then_rebalanced"
+        self._tp_open.clear()
         super()._decide(d)
-        live = {(o["ticker"], o["decided"]) for o in self.pending if o["side"] == "sell"}
-        for t, row in list(self._tp_open.items()):          # 调仓撤掉了还没卖完的止盈单（回到等权的调仓单取代它）
-            if (t, row["signal_date"]) not in live:
-                if row["status"] in ("pending", "partial"):
-                    row["status"] = "cancelled_by_rebalance" if row["status"] == "pending" else "partial_then_rebalanced"
-                del self._tp_open[t]
 
     # ------------------------------------------------------------------ 每日收盘后：退出、补位
     def _on_day(self, row: dict) -> None:
@@ -177,12 +183,21 @@ class ArenaSimulator(LedgerSimulator):
         # 滑点分档与调仓单同一口径：在"持仓 ∪ 最近一次调仓目标"这个截面里按 d 的 amihud 分位
         last_target = self.targets[-1]["targets"] if self.targets else []
         slip = self._slip(d, sorted(set(self.pos) | set(last_target))).get(t, self.cfg.tiers.small_bp)
-        self.pending.append({"side": "sell", "ticker": t, "decided": d, "value": p.shares * px * (1.0 if full else sig.fraction),
-                             "sell_all": full, "slip_bp": slip, "expiry": None, "rank": -1})
+        order = {"side": "sell", "ticker": t, "decided": d, "value": p.shares * px, "sell_all": full, "slip_bp": slip,
+                 "expiry": None, "rank": -1}
+        target = None
+        if not full:
+            # 止盈阶梯按股数（登记卡 §3.2"卖当前股数的 1/3"，Judge P3.1 阻塞 2）：信号日收盘时的股数 × 比例，向下取整到
+            # 该板块的卖出申报单位（主板 / 创业板 100 股，科创板 / 北交所 1 股）；不足一个单位 → 0，父类按"不足一手"终止。
+            # 父类的部分卖单按金额委托，所以每个成交日开盘前在 _execute 里把金额换成"剩余股数 × 当天成交价"。
+            step = LOT.get(board_of(t), (100, 100))[1]
+            target = float((math.floor(p.shares * sig.fraction + 1e-9) // step) * step)
+            order.update(value=target * px, tp_shares=target)
+        self.pending.append(order)
         row = {"signal_date": d, "ticker": t, "board": board_of(t), "rule": sig.reason, "full": full,
                "fraction": sig.fraction, "detail": json.dumps({k: float(v) for k, v in sig.detail.items()}),
-               "shares_at_signal": float(p.shares), "close_at_signal": px, "first_fill": None, "last_fill": None,
-               "shares_sold": 0.0, "gross": 0.0, "status": "pending"}
+               "shares_at_signal": float(p.shares), "target_shares": target, "close_at_signal": px, "first_fill": None,
+               "last_fill": None, "shares_sold": 0.0, "gross": 0.0, "status": "pending"}
         self.exit_log.append(row)
         if full:
             self._exit_open[t] = row
@@ -256,6 +271,16 @@ class ArenaSimulator(LedgerSimulator):
         row["tag"] = tag
 
     def _execute(self, d) -> None:
+        for o in self.pending:                               # 止盈单：剩余股数 × 当天成交价 → 父类按金额算出的股数 = 剩余股数
+            if "tp_shares" in o and o["side"] == "sell":
+                row = self._tp_open.get(o["ticker"])
+                done = row["shares_sold"] if row is not None and row["signal_date"] == o["decided"] else 0.0
+                left = max(o["tp_shares"] - done, 0.0)
+                t = o["ticker"]
+                if t in self.has_bar.columns and bool(self.has_bar.at[d, t]):
+                    price = self._px(self.cfg.exec_price, d, t)
+                    if price > 0:
+                        o["value"] = left * price * (1 + 1e-9)   # 1e-9：避免浮点把 3300 股算成 3299.999… 再取整成 3200
         super()._execute(d)
         if self._tp_open:                                    # 止盈单：这天之后不在委托里了 = 卖完，或者不足一手被终止
             live = {(o["ticker"], o["decided"]) for o in self.pending if o["side"] == "sell"}

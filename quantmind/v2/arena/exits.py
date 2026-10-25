@@ -75,7 +75,8 @@ class Giveback:
 
 @dataclass(frozen=True)
 class TakeProfit:
-    """止盈阶梯：浮盈达到 levels[j][0] 时卖出当前股数的 levels[j][1]，每档每个持仓回合只触发一次。"""
+    """止盈阶梯：浮盈达到 levels[j][0] 时卖出当前股数的 levels[j][1]，每档每个持仓回合只触发一次。
+    股数 = 信号日收盘时的股数 × 比例，向下取整到卖出申报单位（engine._place_exit；次日跳空不改变股数）。"""
     levels: tuple = ((0.20, 1 / 3), (0.40, 1 / 3))
     kind: str = "take_profit"
 

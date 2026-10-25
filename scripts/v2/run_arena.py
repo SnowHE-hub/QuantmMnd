@@ -88,9 +88,13 @@ def _one(row: dict) -> dict:
                 "secs": round(time.time() - t0, 1)}
 
 
+CODE_PATHS = ("quantmind/v2/arena", "scripts/v2/run_arena.py", "quantmind/line_a/sim_account.py", "quantmind/line_a/ledger.py",
+              "docs/work/evidence/T-052/sim_data.py", "docs/work/evidence/T-039/build_fnd_pit.py")   # 一次运行用到的全部代码
+
+
 def _commit() -> str:
     r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True)
-    dirty = subprocess.run(["git", "status", "--porcelain", "--", "quantmind/v2/arena", "scripts/v2/run_arena.py"],
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", *CODE_PATHS],
                            cwd=REPO, capture_output=True, text=True).stdout.strip()
     return r.stdout.strip() + ("-dirty" if dirty else "")
 
@@ -181,6 +185,10 @@ def matrix(workers: int, blocks: set[str], resume: str | None, shard: tuple[int,
     if h is None:
         print(f"refuse: {PREREG} must be committed (and clean) before any matrix run", flush=True)
         return 2
+    code = _commit()
+    if code.endswith("-dirty"):                            # run_info.json 必须记一个干净的提交号（Judge P3.1 S7）
+        print(f"refuse: uncommitted changes in {', '.join(CODE_PATHS)} ({code})", flush=True)
+        return 2
     batch = resume or store.new_batch()
     k, n = shard
     rows = shard_rows(blocks, shard)
@@ -217,8 +225,9 @@ def matrix(workers: int, blocks: set[str], resume: str | None, shard: tuple[int,
                     report(i, r, fh)
     have = {p.parent.name for p in bd.glob("*/summary.json")}
     missing = [r["key"] for r in rows if r["key"] not in have]
-    runs = store.list_runs("matrix", batch)                 # 整个批次（各分片）的索引，最后结束的分片写出完整的一份
-    pd.DataFrame([{"key": x["key"], "checks_passed": x["checks_passed"]} for x in runs]).to_parquet(bd / "index.parquet")
+    runs = store.list_runs("matrix", batch)                 # 整个批次（各分片）已有运行的索引；每个分片每次结束各写一份新文件
+    pd.DataFrame([{"key": x["key"], "checks_passed": x["checks_passed"]} for x in runs]).to_parquet(
+        bd / f"index_s{k}of{n}_{time.strftime('%Y%m%dT%H%M%S')}.parquet")       # 带分片与时间：不覆盖（Judge P3.1 S4）
     print(f"DONE shard {k}/{n}: {len(rows) - len(missing)} of {len(rows)} runs present ({len(missing)} missing / failed); "
           f"batch {batch} has {len(runs)} runs; {time.time() - t0:.0f}s", flush=True)
     return 0 if not missing else 1
