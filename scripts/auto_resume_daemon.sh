@@ -52,16 +52,24 @@ log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 # sleep 子进程不继承锁（Judge P0.1 r2 低项：崩溃后锁最多多持 300 s）；放后台再 wait，收到 TERM 时立即处理而不是睡完再说
 nap() { sleep "$1" 9>&- & wait $!; }
 
-starttime() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }   # 进程启动时刻（开机后的时钟滴答），pid 被复用时会不同
+# 进程启动时刻（开机后的时钟滴答，/proc/pid/stat 第 22 字段），pid 被复用时会不同。
+# 先去掉 "pid (进程名) "：进程名里可能有空格，直接按空格数第 22 列会错位
+starttime() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $20}'; }
 
 takeover_mark() {   # active <会话日志> <claude pid> | ended <会话日志> <结束原因> | stopped "" <谁停的>
   "$PY" - "$TAKEOVER" "$1" "$2" "$3" "$$" "$( [ "$1" = active ] && starttime "$3")" <<'PY'
-import json, os, sys, time
+import fcntl, json, os, shutil, sys, tempfile, time
 p, state, out, extra, daemon_pid, st = sys.argv[1:7]
+# 读改写全程持锁，写临时文件再原子替换（Judge T0.2 r3 N5：守护写 ended 与 --stop-session 写 stopped 并发时，
+# 一方读到写了一半的文件、按 {} 处理再覆盖，标记被抹空）
+lk = open(p + ".lock", "w")
+fcntl.flock(lk, fcntl.LOCK_EX)
 d = {}
 if os.path.exists(p):
-    try: d = json.load(open(p))
-    except Exception: d = {}
+    try:
+        d = json.load(open(p))
+    except Exception:  # 真的损坏了：留一份原样备份，不悄悄丢掉
+        shutil.copy2(p, p + ".corrupt-" + time.strftime("%Y%m%dT%H%M%S"))
 now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 if state == "active":
     d = {"active": True, "started_at": now, "session_log": out, "daemon_pid": int(daemon_pid), "claude_pid": int(extra),
@@ -73,7 +81,10 @@ elif state == "stopped":
         d.update({"active": False, "ended_at": now, "stopped_by": extra})
 elif d.get("active"):
     d.update({"active": False, "ended_at": now, "ended_by": extra})
-json.dump(d, open(p, "w"), ensure_ascii=False, indent=1)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p) or ".", prefix=".takeover_", suffix=".json")
+with os.fdopen(fd, "w") as f:
+    json.dump(d, f, ensure_ascii=False, indent=1)
+os.replace(tmp, p)
 PY
 }
 
@@ -95,11 +106,12 @@ if [ "${1:-}" = "--stop-session" ]; then
   # 发信号前核对身份：pid 的启动时刻与标记里记录的相同、并且它是自己进程组的组长（setsid 启动）；否则说明 pid 已被复用，
   # 只关闭标记，不发任何信号（Judge T0.2 r3：守护被强杀后标记停在 active，pid 复用时曾误杀无关进程）。
   if [ "$(marker_field active)" != "True" ]; then echo "没有正在运行的无人值守会话（标记不是 active）"; exit 0; fi
-  pid=$(marker_field claude_pid); want=$(marker_field claude_starttime)
+  pid=$(marker_field claude_pid); want=$(marker_field claude_starttime); since=$(marker_field started_at); marked=0
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     pg=$(ps -o pgid= -p "$pid" | tr -d ' ')
     if [ -n "$want" ] && [ "$(starttime "$pid")" = "$want" ] && [ "$pg" = "$pid" ]; then
       takeover_mark stopped "" "交互式主控 --stop-session"   # 先写标记：会话一停守护就会写“会话结束”，晚写会丢
+      marked=1
       kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid"
       for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
       kill -0 "$pid" 2>/dev/null && { kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid"; }
@@ -110,9 +122,8 @@ if [ "${1:-}" = "--stop-session" ]; then
   else
     echo "标记里的会话进程已经不在了，只关闭标记"
   fi
-  takeover_mark stopped "" "交互式主控 --stop-session"
+  [ "$marked" = 1 ] || takeover_mark stopped "" "交互式主控 --stop-session"
   # 会话里的子代理用 capped.sh 起的 systemd 单元不在守护的 cgroup 里，停会话停不掉它们：列出来，由主控逐个判断
-  since=$(marker_field started_at)
   echo "会话开始（$since）之后启动、仍在运行的 qm-* 单元（停会话不会停它们，请逐个核对）："
   systemctl --user list-units 'qm-*' --type=service --state=running --no-legend 2>/dev/null | awk '{print $1}' | while read -r u; do
     t=$(systemctl --user show -p ActiveEnterTimestamp --value "$u" 2>/dev/null)

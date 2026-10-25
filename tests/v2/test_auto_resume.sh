@@ -173,5 +173,17 @@ grep -q "不发信号" "$T/outJ2.txt" "$T/state/daemon.log" || { echo "FAIL J: n
 [ "$(marker active)" = "False" ] || { echo "FAIL J: stale marker not closed"; fail=1; }
 kill "$other" 2>/dev/null
 
-[ $fail -eq 0 ] && echo "PASS auto_resume_daemon: A limit→resume→done, B no false limit, C waits while active, D lock, E missing CLI, F yield after reset, G take over after grace, H stop-session, I TERM closes marker, J stale marker / pid reuse"
+# K：守护写 ended 与 --stop-session 写 stopped 并发 100 次，标记不能被抹空（Judge T0.2 r3 N5：修复前 300 次里 14 次变成 {}）
+sed -n "/^takeover_mark()/,/^}/p" "$T/scripts/auto_resume_daemon.sh" | sed -n "/<<'PY'/,/^PY$/p" | sed '1d;$d' > "$T/tm.py"
+M="$T/state/daemon.takeover.json"; wiped=0
+for _ in $(seq 100); do
+  printf '%s' '{"active": true, "started_at": "2026-10-25T12:00:00+1100", "session_log": "/x/s.log", "daemon_pid": 1, "claude_pid": 2, "claude_starttime": "3"}' > "$M"
+  python3 "$T/tm.py" "$M" ended "/x/s.log" "会话结束 rc=143" 1 "" &
+  python3 "$T/tm.py" "$M" stopped "" "交互式主控 --stop-session" 1 "" &
+  wait
+  grep -q '"session_log"' "$M" || wiped=$((wiped+1))
+done
+[ "$wiped" -eq 0 ] || { echo "FAIL K: marker wiped $wiped/100 times under concurrent writers"; fail=1; }
+
+[ $fail -eq 0 ] && echo "PASS auto_resume_daemon: A limit→resume→done, B no false limit, C waits while active, D lock, E missing CLI, F yield after reset, G take over after grace, H stop-session, I TERM closes marker, J stale marker / pid reuse, K concurrent marker writes"
 exit $fail
