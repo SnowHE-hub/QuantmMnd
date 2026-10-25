@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T16:56:47+11:00",
+ "updated_at": "2026-10-25T21:44:20+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -362,14 +362,14 @@
       {
        "id": "A1",
        "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
         "列出缺口（例如主力资金流）与替代方案"
        ],
        "git_commit": "56774a2",
-       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
+       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
@@ -393,13 +393,25 @@
          "status": "verifying",
          "commit": "56774a2",
          "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P1.1-P1.2.md；A2 阻塞：财报读 lake ann_date 有前视（更正值挂原始公告日），改读 lake_pit f_ann_date 并重建；A1 文档更正；A4 测试超时"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
         }
        ]
       },
       {
        "id": "A2",
        "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -410,7 +422,7 @@
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
        "git_commit": "56774a2",
-       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
+       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
        "depends_on": [
         "A1"
        ],
@@ -439,6 +451,18 @@
          "status": "verifying",
          "commit": "56774a2",
          "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P1.1-P1.2.md；A2 阻塞：财报读 lake ann_date 有前视（更正值挂原始公告日），改读 lake_pit f_ann_date 并重建；A1 文档更正；A4 测试超时"
+        },
+        {
+         "at": "2026-10-25T21:44:20+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
         }
        ]
       }
@@ -451,7 +475,7 @@
       {
        "id": "A3",
        "title": "四维评分：截面百分位 0–100 + 可解释的子项拆解 + 事件否决标记",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -461,7 +485,7 @@
         "否决规则（立案、审计非标、重大减持 / 解禁、ST 风险）单独输出、带证据编号"
        ],
        "git_commit": "56774a2",
-       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
+       "resume_context": "Judge P1 pass（评分产物待 A2 返工后重建）",
        "depends_on": [
         "A2"
        ],
@@ -483,13 +507,30 @@
          "status": "verifying",
          "commit": "56774a2",
          "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P1.1-P1.2.md；代码与逻辑通过；评分产物随 A2 返工用同一命令重建"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P1 pass（评分产物待 A2 返工后重建）"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P1.1-P1.2.md",
+        "at": "2026-10-25T21:44:19+11:00"
+       }
       },
       {
        "id": "A4",
        "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -500,7 +541,7 @@
         "只用当天收盘前的数据"
        ],
        "git_commit": "56774a2",
-       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
+       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
        "depends_on": [
         "A1"
        ],
@@ -522,6 +563,18 @@
          "status": "verifying",
          "commit": "56774a2",
          "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
+        },
+        {
+         "at": "2026-10-25T21:44:19+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P1.1-P1.2.md；A2 阻塞：财报读 lake ann_date 有前视（更正值挂原始公告日），改读 lake_pit f_ann_date 并重建；A1 文档更正；A4 测试超时"
+        },
+        {
+         "at": "2026-10-25T21:44:20+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
         }
        ]
       },
