@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T21:45:29+11:00",
+ "updated_at": "2026-10-25T22:04:08+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -876,7 +876,7 @@
       {
        "id": "G1",
        "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -885,8 +885,8 @@
         "复用 ledger 的会计核对（总资产 = 现金 + 市值；盈亏分解）",
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
-       "git_commit": "a18fe3b",
-       "resume_context": "见 docs/v2/judge/P3.1.md；已转 Gamma",
+       "git_commit": "c82a10e",
+       "resume_context": "P3.1 阻塞 1/2 与 S1-S8 已修（eaaab82 等），已合并 3ce3272，tests/v2 330 passed，等价性 0.000000；等 Judge 复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
@@ -924,6 +924,12 @@
          "status": "rework",
          "commit": null,
          "note": "见 docs/v2/judge/P3.1.md；已转 Gamma"
+        },
+        {
+         "at": "2026-10-25T22:04:08+11:00",
+         "status": "verifying",
+         "commit": "c82a10e",
+         "note": "P3.1 阻塞 1/2 与 S1-S8 已修（eaaab82 等），已合并 3ce3272，tests/v2 330 passed，等价性 0.000000；等 Judge 复验"
         }
        ]
       },
