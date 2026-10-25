@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T21:45:19+11:00",
+ "updated_at": "2026-10-25T21:45:29+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -116,7 +116,7 @@
       {
        "id": "T0.2",
        "title": "断点续跑守护 auto_resume_daemon.sh / .bat + 干跑测试",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "用假的 claude 程序模拟“额度用完 → 恢复”，守护进程按重置时间等待后重启，并带上续跑指令",
@@ -125,7 +125,7 @@
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
        "git_commit": "cf61773",
-       "resume_context": "N5 已修：flock + os.replace，损坏时备份不清空，身份相符分支只写一次 stopped；judge_t02r3_race2.sh 300 对 0 次抹空；test K + 变异",
+       "resume_context": "Judge T0.2 r3 复核二 pass",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -213,8 +213,25 @@
          "status": "verifying",
          "commit": "cf61773",
          "note": "N5 已修：flock + os.replace，损坏时备份不清空，身份相符分支只写一次 stopped；judge_t02r3_race2.sh 300 对 0 次抹空；test K + 变异"
+        },
+        {
+         "at": "2026-10-25T21:45:29+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/T0.2-r3.md；复核二：N5 已修，300 对并发 0 次抹空；生产 21:22 让位准时"
+        },
+        {
+         "at": "2026-10-25T21:45:29+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge T0.2 r3 复核二 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/T0.2-r3.md",
+        "at": "2026-10-25T21:45:29+11:00"
+       }
       },
       {
        "id": "T0.3",
