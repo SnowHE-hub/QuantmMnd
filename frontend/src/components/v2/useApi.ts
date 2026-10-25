@@ -1,0 +1,49 @@
+import { useEffect, useState } from 'react';
+
+// 带“出处”的取数钩子：每个面板都知道自己读的是哪个接口、什么状态。
+// 404 记为 missing（某一天没有这一步的产物），其他错误记为 error；都不给兜底值。
+export type ApiStatus = 'idle' | 'loading' | 'ok' | 'missing' | 'error';
+
+export interface ApiState<T> {
+  endpoint: string | null; // 完整路径，例如 /api/market/2026-10-23
+  status: ApiStatus;
+  data: T | null;
+  error: string | null;
+}
+
+export function useApi<T>(path: string | null): ApiState<T> {
+  const endpoint = path ? `/api${path}` : null;
+  const [state, setState] = useState<ApiState<T>>({ endpoint, status: path ? 'loading' : 'idle', data: null, error: null });
+
+  useEffect(() => {
+    if (!endpoint) {
+      setState({ endpoint: null, status: 'idle', data: null, error: null });
+      return;
+    }
+    let alive = true;
+    setState({ endpoint, status: 'loading', data: null, error: null });
+    fetch(endpoint)
+      .then(async (r) => {
+        if (!alive) return;
+        if (r.ok) {
+          const data = (await r.json()) as T;
+          if (alive) setState({ endpoint, status: 'ok', data, error: null });
+          return;
+        }
+        let detail = `${r.status} ${r.statusText}`;
+        try {
+          const j = await r.json();
+          if (j?.detail) detail = `${r.status}：${typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)}`;
+        } catch {
+          /* 不是 JSON，用状态行 */
+        }
+        if (alive) setState({ endpoint, status: r.status === 404 ? 'missing' : 'error', data: null, error: detail });
+      })
+      .catch((e) => alive && setState({ endpoint, status: 'error', data: null, error: String(e?.message || e) }));
+    return () => {
+      alive = false;
+    };
+  }, [endpoint]);
+
+  return state;
+}

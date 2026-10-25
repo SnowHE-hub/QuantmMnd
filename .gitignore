@@ -202,3 +202,4 @@ state/daemon.stdout
 state/daemon.takeover.json
 !frontend/package-lock.json
 !frontend/tsconfig.json
+state/.daemon_woke

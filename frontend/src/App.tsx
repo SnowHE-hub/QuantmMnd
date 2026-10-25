@@ -16,6 +16,8 @@ import { StockTerminalView } from './components/stock_terminal/StockTerminalView
 import { ResearchReaderView } from './components/research_reader/ResearchReaderView';
 import { RunbookView } from './components/runbook/RunbookView';
 import { BrokerageView } from './components/brokerage/BrokerageView';
+import { PremarketView } from './components/premarket/PremarketView';
+import { PlaceholderView } from './components/v2/Placeholders';
 import { Swords, X } from 'lucide-react';
 import {
   HealthInfo,
@@ -34,7 +36,7 @@ import {
 import { quantmindApi } from './api/client';
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<TabKey>('cockpit');
+  const [activeTab, setActiveTab] = useState<TabKey>('premarket');  // V2：默认进入“今日作战 · 盘前作战室”
   const [selectedDate, setSelectedDate] = useState<string>('');  // 从 /api/health 的 latest_run 取，不写死日期
   const [selectedTicker, setSelectedTicker] = useState<string>('688383.SH');
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
@@ -66,6 +68,8 @@ export const App: React.FC = () => {
   const [booksOverview, setBooksOverview] = useState<BooksOverview | null>(null);
   const [experiments, setExperiments] = useState<ExperimentSummary[]>([]);
   const datesRef = useRef<AvailableDates | null>(null);   // 只请求这一天确实存在的产物（正式日报、大脑、账本不是每天都有）
+  // 每次按日期取数编一个序号：快速切换日期时，先发出、后返回的旧请求不能覆盖新日期的数据（原来会出现“选中 10-23、显示 10-12 的数据”）
+  const loadSeq = useRef(0);
 
   // Load global metadata (Health, Dates, Catalog, Experiments, T052)
   const loadGlobalMeta = useCallback(async () => {
@@ -97,6 +101,7 @@ export const App: React.FC = () => {
 
   // Load date-specific data
   const loadDateData = useCallback(async (d: string, h: '20d' | '63d') => {
+    const seq = ++loadSeq.current;
     setIsLoading(true);
     try {
       const av = datesRef.current;
@@ -112,6 +117,7 @@ export const App: React.FC = () => {
         has('books') ? quantmindApi.getBooks(d) : skip,
         quantmindApi.getRiskCards(d),
       ]);
+      if (seq !== loadSeq.current) return; // 期间又换了日期或期限：这批结果已过期，丢弃
 
       setFormal(f.status === 'fulfilled' ? f.value : null);
       setBrain(b.status === 'fulfilled' ? b.value : null);
@@ -123,7 +129,7 @@ export const App: React.FC = () => {
     } catch (e) {
       console.warn('Error loading date data:', e);
     } finally {
-      setIsLoading(false);
+      if (seq === loadSeq.current) setIsLoading(false);
     }
   }, []);
 
@@ -195,12 +201,21 @@ export const App: React.FC = () => {
           onTabChange={setActiveTab}
           catalogCount={catalog?.entries?.length || catalog?.totals?.n_catalog_entries || 0}
           taskCardsCount={experiments.length}
+          health={health}
+          dates={dates}
         />
 
         {/* Central Display Pane */}
         <main className="flex-1 p-5 overflow-y-auto bg-[#070b14]">
           <div className="max-w-[1700px] mx-auto">
             <ErrorBoundary fallbackTitle="当前页面加载遇到异常，请点击重置">
+              {activeTab === 'premarket' && (
+                <PremarketView selectedDate={selectedDate} latestDate={latestDate} dates={dates} onSelectTicker={handleInspectTicker} />
+              )}
+              {activeTab === 'postmarket' && <PlaceholderView kind="postmarket" />}
+              {activeTab === 'holdings' && <PlaceholderView kind="holdings" />}
+              {activeTab === 'arena' && <PlaceholderView kind="arena" />}
+
               {activeTab === 'topology' && <TopologyView selectedDate={selectedDate} />}
 
               {activeTab === 'data_observatory' && (

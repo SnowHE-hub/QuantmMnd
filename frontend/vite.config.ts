@@ -3,6 +3,10 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { liveRunnerPlugin } from './live_runner';
 
+// 后端地址默认 8780（主控的只读接口）；子代理的测试服务用 QM_API_TARGET 指到 8790–8799，例如
+//   QM_API_TARGET=http://127.0.0.1:8791 npx vite --port 5181 --strictPort --host 127.0.0.1
+const API_TARGET = process.env.QM_API_TARGET || 'http://127.0.0.1:8780';
+
 export default defineConfig({
   plugins: [react(), liveRunnerPlugin()],
   resolve: {
@@ -16,7 +20,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8780',
+        target: API_TARGET,
         changeOrigin: true,
       },
     },

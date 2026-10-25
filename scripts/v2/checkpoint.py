@@ -14,7 +14,9 @@
 验收闸门（Judge P0.1 S2）：
 - 验收结论记在**每个任务**上（task.judge = {verdict, report, at}），不是阶段级，没有豁免；
 - 标 completed 需要该任务最近一次 Judge 结论为 pass，且报告文件存在；
-- 任务回到 pending / in_progress / rework 时清除它的验收结论（改过的代码要重新验收）。
+- 只能给 verifying 状态的任务记结论，报告必须在 docs/v2/judge/ 下（Judge P0.1 r2 低项）；
+- 任务进入 completed 以外的任何状态（pending / in_progress / verifying / rework / blocked）时清除它的验收结论
+  （改过的代码要重新验收；rework 结论本身记在历史里）。
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +38,7 @@ VERDICTS = ("pass", "rework")
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return datetime.now(UTC).astimezone().isoformat(timespec="seconds")
 
 
 def load() -> dict:
@@ -66,6 +68,9 @@ def tasks(d: dict):
                 yield e, p, t
 
 
+JUDGE_DIR = Path(os.environ.get("QM_V2_JUDGE_DIR", ROOT / "docs" / "v2" / "judge"))     # 测试时可指向临时目录
+
+
 def _report_ok(path: str | None) -> bool:
     if not path:
         return False
@@ -73,12 +78,20 @@ def _report_ok(path: str | None) -> bool:
     return (p if p.is_absolute() else ROOT / p).is_file()
 
 
+def _report_in_judge_dir(path: str | None) -> bool:
+    if not _report_ok(path):
+        return False
+    p = Path(path)
+    p = (p if p.is_absolute() else ROOT / p).resolve()
+    return p.is_relative_to(JUDGE_DIR.resolve())
+
+
 def validate(d: dict) -> list[str]:
     errs, seen = [], set()
     if not d.get("resume_prompt"):
         errs.append("missing resume_prompt")
     all_ids = {t.get("id") for _, _, t in tasks(d)}
-    for e, p, t in tasks(d):
+    for _, p, t in tasks(d):
         tid = t.get("id")
         if not tid:
             errs.append(f"task without id in phase {p.get('id', '?')}")
@@ -176,7 +189,7 @@ def main() -> None:
                 j = t.get("judge") or {}
                 if j.get("verdict") != "pass" or not _report_ok(j.get("report")):
                     sys.exit(f"{a.task}: cannot mark completed without a task-level Judge pass with an existing report")
-            if a.status in ("pending", "in_progress", "rework"):
+            if a.status != "completed":
                 t.pop("judge", None)
             t["status"] = a.status
             if a.commit:
@@ -189,10 +202,14 @@ def main() -> None:
         verdict = a.status
         if verdict not in VERDICTS:
             sys.exit(f"verdict must be one of {VERDICTS}")
-        if not _report_ok(a.report):
-            sys.exit(f"Judge report not found: {a.report}")
+        if not _report_in_judge_dir(a.report):
+            sys.exit(f"Judge report not found under {JUDGE_DIR}: {a.report}")
         with locked() as d:
-            for tid in a.task.split(","):
+            ids = a.task.split(",")
+            bad = [f"{tid}({_find(d, tid)['status']})" for tid in ids if _find(d, tid)["status"] != "verifying"]
+            if bad:
+                sys.exit(f"Judge verdicts can only be recorded on verifying tasks: {', '.join(bad)}")
+            for tid in ids:
                 t = _find(d, tid)
                 t["judge"] = {"verdict": verdict, "report": a.report, "at": _now()}
                 if verdict == "rework":
