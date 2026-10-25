@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import sys
 from pathlib import Path
@@ -25,7 +26,7 @@ D = Path("/home/lenovo/projects/quantmind/data/line_a_v2/p4/t054_d2")
 CFG = {"lr": 1e-4, "r": 16, "alpha": 32, "dropout": 0.05, "epochs": 2, "accum": 8, "max_len": 14000, "seed": 20261033,
        # 10-25 加（不改训练超参）：只在回答 token 上分块算损失（整段 1.2 万 token × 24.8 万词表的 fp32 logits 约 12 GB，
        # 超出 8 GB 显存后 WSL 挪到系统内存、内核超时，报 "CUDA driver error: device not ready"）；显存占比上限让超出时直接报 OOM
-       "loss_chunk": 1024, "mem_frac": 0.92}
+       "loss_chunk": 256, "mem_frac": 0.92, "amp": "bf16", "embed_dtype": "bf16"}
 OK = ("verified", "minor_mismatch")
 
 
@@ -116,6 +117,9 @@ def train(preflight: bool = False) -> None:
     xc.MODELS["q35-2b"] = BASE
     model, tok = xc.load_model("q35-2b", load_in_4bit=True)
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    # 冻结的嵌入层（与 lm_head 共享）降回 bf16：prepare_model_for_kbit_training 把它升成 fp32（1.9 GiB），残差流随之是 fp32，
+    # 1.2 万 token 时各层保存的输入就有 2.3 GiB（10-25 预检的显存分解）。autocast 下 LayerNorm 仍按 fp32 计算。
+    model.get_input_embeddings().to(torch.bfloat16)
     model = get_peft_model(model, LoraConfig(r=CFG["r"], lora_alpha=CFG["alpha"], lora_dropout=CFG["dropout"],
                                              target_modules=xc._lora_targets(model), bias="none", task_type="CAUSAL_LM"))
     model.config.use_cache = False
@@ -135,13 +139,21 @@ def train(preflight: bool = False) -> None:
 
     core = model.get_base_model()           # LoRA 已注入的底座；lm_head 不在 LoRA 目标里
 
+    # bf16 自动混合精度（10-25 预检发现）：prepare_model_for_kbit_training 把嵌入 / LayerNorm 升成 fp32，激活随之是 fp32，
+    # SDPA 的 flash 内核不收 fp32、省显存内核不收 GQA，只能退到 math 内核把 8 头 × L² 的注意力矩阵整个建出来（1.2 万 token 时 4.26 GiB）。
+    # LoRA 权重与优化器状态仍是 fp32；损失在 fp32 下算。
+    amp = {"device_type": "cuda", "dtype": torch.bfloat16}
+
     def _ce(h, y):
-        return cross_entropy(core.lm_head(h).float(), y, reduction="sum")
+        with torch.autocast(**amp):
+            z = core.lm_head(h)
+        return cross_entropy(z.float(), y, reduction="sum")
 
     def loss_of(ids, n_prompt):
         """与 model(input_ids, labels=提示部分 -100).loss 相同（回答 token 的平均交叉熵），但只对回答位置、分块算 logits."""
         x = torch.tensor([ids], device=model.device)
-        h = core.model(input_ids=x).last_hidden_state[0, n_prompt - 1:-1]       # 第 t 个位置预测第 t+1 个 token
+        with torch.autocast(**amp):
+            h = core.model(input_ids=x).last_hidden_state[0, n_prompt - 1:-1]   # 第 t 个位置预测第 t+1 个 token
         y = x[0, n_prompt:]
         k = CFG["loss_chunk"]
         return sum(checkpoint(_ce, h[s:s + k], y[s:s + k], use_reentrant=False) for s in range(0, len(y), k)) / len(y)
@@ -150,18 +162,47 @@ def train(preflight: bool = False) -> None:
         x = torch.tensor([ids], device=model.device)
         labels = x.clone()
         labels[0, :n_prompt] = -100
-        return model(input_ids=x, labels=labels).loss
+        with torch.autocast(**amp):
+            return model(input_ids=x, labels=labels).loss.float()
 
     if preflight:
         # 1) 短序列上与 HF 自带损失对拍；2) 最长样本一次完整前向 + 反向的显存峰值与耗时
+        by_mod: dict[str, float] = {}
+        for name, p in core.named_parameters():
+            key = ".".join(name.split(".")[:2])
+            by_mod[key] = by_mod.get(key, 0.0) + p.numel() * p.element_size() / 2**30
+        emb = core.get_input_embeddings().weight
+        print("MEM " + json.dumps({"allocated_gib": round(torch.cuda.memory_allocated() / 2**30, 2),
+                                    "params_gib_by_module": {k: round(v, 3) for k, v in sorted(by_mod.items(), key=lambda kv: -kv[1])[:8]},
+                                    "embed_dtype": str(emb.dtype), "lm_head_tied": core.lm_head.weight.data_ptr() == emb.data_ptr()}), flush=True)
         model.eval()
         ids, n = enc[0]
         short, n_s = ids[-1536:], 1536 - min(512, len(ids) - n)
         with torch.no_grad():
             a, b = float(loss_of(short, n_s)), float(loss_ref(short, n_s))
         model.train()
-        torch.cuda.reset_peak_memory_stats()
         longest = max(enc, key=lambda e: len(e[0]))
+        # 长度扫描：最长样本取末尾 L 个 token（回答部分照原长度，超出就截到 L 的一半），逐级做一次前向 + 反向
+        for L in [int(x) for x in os.environ.get("D2_PROBE_LENS", "").split(",") if x]:
+            ids_l, n_l = longest[0][-L:], L - min(len(longest[0]) - longest[1], L // 2)
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+            t1 = time.time()
+            try:
+                loss_of(ids_l, n_l).backward()
+                torch.cuda.synchronize()
+                ok = "ok"
+            except Exception as e:  # noqa: BLE001
+                ok = f"{type(e).__name__}: {str(e).splitlines()[0][:120]}"
+            opt.zero_grad()
+            free, total_mem = torch.cuda.mem_get_info()
+            print("PROBE " + json.dumps({"tokens": L, "result": ok, "secs": round(time.time() - t1, 1),
+                                          "peak_alloc_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                                          "peak_reserved_gib": round(torch.cuda.max_memory_reserved() / 2**30, 2),
+                                          "driver_free_gib": round(free / 2**30, 2), "driver_total_gib": round(total_mem / 2**30, 2)}), flush=True)
+            if ok != "ok":
+                sys.exit("preflight: probe failed")
+        torch.cuda.reset_peak_memory_stats()
         t0 = time.time()
         loss_of(*longest).backward()
         torch.cuda.synchronize()
