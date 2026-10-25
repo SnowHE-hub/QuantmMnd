@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T12:02:21+11:00",
+ "updated_at": "2026-10-25T12:06:09+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -344,14 +344,14 @@
       {
        "id": "A1",
        "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
         "列出缺口（例如主力资金流）与替代方案"
        ],
-       "git_commit": null,
-       "resume_context": "重启前停下（WIP 提交 8252f84，未经审查）：已核查数据湖结构与时点规则；发现 moneyflow 在湖里（2019-01 起）；巨潮 publish_ts_bj 多数只有日期；正在查两融覆盖率 2021/2023 只有约 44%（现在 86%）是数据缺口还是真实的两融标的变化。",
+       "git_commit": "56774a2",
+       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
@@ -369,13 +369,19 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T12:06:09+11:00",
+         "status": "verifying",
+         "commit": "56774a2",
+         "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
         }
        ]
       },
       {
        "id": "A2",
        "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -385,8 +391,8 @@
         "历史回填 2021-01 起（周频网格 + 最近 60 个交易日日频），每日增量命令",
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
-       "git_commit": null,
-       "resume_context": "重启前停下（WIP 8252f84）：公告分类缓存回填（qm-alpha-ann，CPU 6 线程，预筛 pf-v1）被中断，需要从断点续跑或重跑；特征代码在 quantmind/v2/pillars/（未提交审查）。",
+       "git_commit": "56774a2",
+       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
        "depends_on": [
         "A1"
        ],
@@ -409,6 +415,12 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T12:06:09+11:00",
+         "status": "verifying",
+         "commit": "56774a2",
+         "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
         }
        ]
       }
@@ -421,7 +433,7 @@
       {
        "id": "A3",
        "title": "四维评分：截面百分位 0–100 + 可解释的子项拆解 + 事件否决标记",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -430,8 +442,8 @@
         "每只股票每一维给出分数和前 3 个驱动子项",
         "否决规则（立案、审计非标、重大减持 / 解禁、ST 风险）单独输出、带证据编号"
        ],
-       "git_commit": null,
-       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
+       "git_commit": "56774a2",
+       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
        "depends_on": [
         "A2"
        ],
@@ -447,13 +459,19 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T12:06:09+11:00",
+         "status": "verifying",
+         "commit": "56774a2",
+         "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
         }
        ]
       },
       {
        "id": "A4",
        "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -463,8 +481,8 @@
         "历史标注的状态持续天数与切换频率报告（避免每天来回切）",
         "只用当天收盘前的数据"
        ],
-       "git_commit": null,
-       "resume_context": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）",
+       "git_commit": "56774a2",
+       "resume_context": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2",
        "depends_on": [
         "A1"
        ],
@@ -480,6 +498,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Alpha 子代理在 qmv2-alpha 上实施（A1→A2→A4→A3）"
+        },
+        {
+         "at": "2026-10-25T12:06:09+11:00",
+         "status": "verifying",
+         "commit": "56774a2",
+         "note": "Alpha 交付（含 ruff 修复）已合并（7e7863b），tests/v2 320 passed，ruff 通过；等 Judge P1.1+P1.2"
         }
        ]
       },
