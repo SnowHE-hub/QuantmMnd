@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T07:54:46+11:00",
+ "updated_at": "2026-10-26T07:55:08+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1429,7 +1429,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1439,7 +1439,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": "d4ae6aa",
-       "resume_context": "Beta 交付（53 条助手测试、隐私拦截测试）已合并；真实 DeepSeek 冒烟因校园网 TLS 解密未跑，等网络（beta_job_s1smoke.sh）",
+       "resume_context": "已转 Beta；真实 DeepSeek 冒烟仍待网络",
        "depends_on": [
         "A3",
         "B4"
@@ -1467,6 +1467,18 @@
          "status": "verifying",
          "commit": "d4ae6aa",
          "note": "Beta 交付（53 条助手测试、隐私拦截测试）已合并；真实 DeepSeek 冒烟因校园网 TLS 解密未跑，等网络（beta_job_s1smoke.sh）"
+        },
+        {
+         "at": "2026-10-26T07:55:08+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P5.1-S1.md；阻塞：privacy.py:21/37 把任何 6 位数当股票代码剥掉，'我的本金 500000 元' 原文外发"
+        },
+        {
+         "at": "2026-10-26T07:55:08+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "已转 Beta；真实 DeepSeek 冒烟仍待网络"
         }
        ]
       },
