@@ -78,19 +78,71 @@ def test_holdings_section_is_built_after_all_model_calls(tmp_path, make_ref, ass
     assert order == ["model", "local"]
 
 
+NAMES = [ACCOUNT, "Zhang San Retire"]
+
+
 @pytest.mark.parametrize("q,blocked", [
     ("我持有宁德时代 1200 股，成本 56.78 元，要不要卖？", True),
     ("我的持仓里宁德时代怎么样", True),                        # harness 的私密标记
     ("仓位 30% 还要不要加", True),
     ("本金 20 万怎么配置", True),
-    (f"{ACCOUNT}的情况", True),                                # 本机账户名
+    # Judge P5.1 B1：6 位数金额不再被当成股票代码剥掉
+    ("我的本金 500000 元怎么配置", True), ("我持有 100000 元的宁德时代", True), ("本金 200000 怎么配置", True),
+    ("我的仓位 500000", True), ("总仓位 345678 元", True), ("我买了 1234567 元", True),
+    # §2.2 其余漏网
+    ("宁德时代 1200 股 56.78 要不要卖", True),               # 没有第一人称：数字 + 股
+    ("买了 1200 股 300750.SZ，56.78 进的", True),
+    ("宁德时代 56.78 元进的，亏了 12%", True),
+    ("Bought 1200 shares of 300750.SZ at 56.78, sell?", True),
+    ("my position in 300750.SZ is 50000 yuan", True),
+    ("我持有一千二百股宁德时代，成本五十六块七毛八", True),   # 中文数字
+    ("我持有１２００股宁德时代", True),                        # 全角数字
+    (f"{ACCOUNT}的情况", True), ("隐私 账户甲的情况", True), ("隐私-账户甲", True), ("隱私賬戶甲", True),   # 账户名归一
+    ("zhang san retire 怎么样", True), ("ZhangSanRetire 的持仓", True),
+    # 公开问法：不误拦
     ("600519.SH 2025 年营收多少？", False),
     ("贵州茅台最近 20 天涨了多少", False),
-    ("宁德时代营业成本同比增长 10% 是什么原因", False),          # 公开财务用语里的"成本"
+    ("宁德时代营业成本同比增长 10% 是什么原因", False),
     ("300750.SZ 总市值 1 万亿元左右吗", False),
-    ("宁德时代最近有没有减持公告", False)])
-def test_question_screening(q, blocked):
-    assert bool(screen_question(q, [ACCOUNT])) is blocked, screen_question(q, [ACCOUNT])
+    ("市值 2 万亿的公司有哪些", False),
+    ("宁德时代最近有没有减持公告", False),
+    ("宁德时代机构持仓比例最近变化大吗", False),
+    ("宁德时代回购了 500 万股吗", False),                     # 公司口径的万股
+    ("我想比较这 2 只股票", False),                           # 小整数计数
+    ("宁德时代一季报怎么样", False), ("万科最近有什么公告", False),
+    ("600000 最近 20 天走势", False),                          # 代码表里的 6 位代码
+    ("贵州茅台 ROE 是多少", False)])
+def test_question_screening(q, blocked, make_ref):
+    ref = make_ref()
+    why = screen_question(q, NAMES, is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")))
+    assert bool(why) is blocked, why
+
+
+@pytest.mark.parametrize("q,blocked", [
+    ("345678 元买宁德时代合适吗", True),                      # 本金完全相同（无任何用语）
+    ("34.57 万能买多少宁德时代", True),                        # 万换算后在 0.5% 以内
+    ("56.78 这个价位怎么样", True),                           # 成交价
+    ("宁德时代 1200 和别的有什么关系", True),                  # 股数
+    ("68143.89 是多少", True),                               # 成本金额
+    ("宁德时代 2025 年三季报营收多少", False),
+    ("55.0 这个价位怎么样", False)])                          # 相差超过 0.5% 的不算（56.5 与 56.78 只差 0.49%，会拦）
+def test_local_reconciliation_against_holdings_db(q, blocked, private_store):
+    from quantmind.v2.assistant.privacy import private_values_of
+    pv = private_values_of(private_store)
+    assert {float(SHARES), PRICE, 7.89, float(CAPITAL)} <= set(pv)
+    assert bool(screen_question(q, [], private_values=pv)) is blocked, screen_question(q, [], private_values=pv)
+
+
+def test_engine_uses_reconciliation_and_code_table(tmp_path, make_ref, assistant_sources, scripted, private_store):
+    tr = scripted([{"content": json.dumps({"as_of": "2026-10-23", "answer": "数据里没有。", "claims": []}, ensure_ascii=False)}])
+    deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr,
+                      store_fn=lambda: private_store, base_dir=tmp_path / "a")
+    for q in ("345678 元买宁德时代合适吗", "我的本金 500000 元怎么配置"):
+        with pytest.raises(en.AskRefusedError) as e:
+            en.ask(q, deps)
+        assert e.value.code == 422
+    assert tr.bodies == []
+    assert en.ask("600000 最近怎么样", deps)["tickers"] == ["600000.SH"] and len(tr.bodies) == 1
 
 
 def test_private_question_is_refused_before_any_call(tmp_path, make_ref, assistant_sources, scripted, private_store):

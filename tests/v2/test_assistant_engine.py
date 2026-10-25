@@ -108,6 +108,32 @@ def test_per_request_budget_stops_the_loop_and_reports_cost(deps, scripted, make
     assert res["cost_rmb"] >= 1.0 and res["budget"]["spent_rmb"] >= 1.0 and res["answer"] == ""
 
 
+def test_config_rejects_model_without_price(tmp_path):
+    import yaml
+    cfg = en.load_cfg()
+    cfg["llm"]["model"] = "deepseek-unknown"
+    p = tmp_path / "a.yaml"
+    p.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ValueError, match="没有价格"):
+        en.load_cfg(p)
+
+
+def test_daily_cap_reserves_one_worst_case_call(deps, scripted, tmp_path):
+    cfg = en.load_cfg()
+    w = en.worst_call_rmb(cfg)
+    assert 0 < w < cfg["budget"]["per_request_rmb"] * 2
+    d = tmp_path / "assistant" / "ledger"
+    d.mkdir(parents=True)
+    (d / f"{en.bj_today()}.jsonl").write_text(json.dumps({"cost_rmb": cfg["budget"]["daily_rmb"] - w * 0.5}) + "\n",
+                                              encoding="utf-8")
+    tr = scripted([final("x", [])])
+    with pytest.raises(en.AskRefusedError) as e:              # 剩余不够预留一次最坏调用：不调用
+        en.ask("600000.SH 怎么样", deps(tr))
+    assert e.value.code == 429 and tr.bodies == []
+    b = en.budget_status(cfg, tmp_path / "assistant")
+    assert b["per_request_max_rmb"] == pytest.approx(cfg["budget"]["per_request_rmb"] + w, abs=1e-6)
+
+
 @pytest.mark.parametrize("q,code", [("", 422), ("x" * 501, 422)])
 def test_input_validation(deps, scripted, q, code):
     with pytest.raises(en.AskRefusedError) as e:

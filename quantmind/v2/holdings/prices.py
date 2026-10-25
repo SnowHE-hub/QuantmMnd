@@ -117,7 +117,8 @@ class WidePrices:
                 parts.append(older)
         if t in self.m["close"].columns:
             parts.append(pd.DataFrame({c: self.m[c][t] for c in COLS} | {"adj": self.m["adj"][t]}))
-        h = pd.concat(parts) if parts else pd.DataFrame(columns=[*COLS, "adj"])
+        # 没有这只股票时返回带 DatetimeIndex 的空表（否则按日期过滤会抛 TypeError，Judge P5.1 §7）
+        h = pd.concat(parts) if parts else pd.DataFrame(columns=[*COLS, "adj"], index=pd.DatetimeIndex([], name="trade_date"))
         h = h[~h.index.duplicated(keep="last")].sort_index()
         if start is not None:
             h = h[h.index >= pd.Timestamp(start)]
