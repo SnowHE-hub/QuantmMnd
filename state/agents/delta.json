@@ -1,26 +1,32 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-25T07:05:00+11:00",
+ "updated_at": "2026-10-25T22:40:00+11:00",
  "tasks": {
   "F1": {
-   "status": "verifying",
+   "status": "completed",
    "commits": ["60d4931", "8078242", "48d4e9a (rework)", "116341d (merge v2/integration)", "6a04db2 (mode 644)"],
-   "replaced_wip": "05a5eeb（重启前的 WIP，已用 soft reset 换成 60d4931 / 8078242，未推送）",
-   "judge": "P4.1-F1 第一次：rework（轻度）；返工已完成，等复验",
+   "judge": "P4.1-F1-r2：pass（主控已标 completed）；r2 的非阻塞遗留 1–8 在 F2 里修了",
+   "notes": [],
+   "blockers": []
+  },
+  "F2": {
+   "status": "verifying",
+   "commits": ["1e68778 (前端：持仓顾问台 + F1 遗留 + 测试)", "f8c9d45 (formal.py NaN → null + 测试)", "2df4fb1 (merge v2/integration)"],
    "notes": [
-    "返工（Judge P4.1-F1）：BrainRadar 改读 run.n_tool_calls（原来 run?.tool_calls ?? 6，任何日期都显示 6，接口 29）；FormalPortfolio 收益率改 toneCls（原来 ≥0 绿）、档位文字由接口 aum / top_n / boards 生成、去掉 '主板' 与 '100.0' 兜底；MarketBarometer 今日上涨 / 两融 5 日按正负着色；ForwardIcPanel 未加载时模型名 “—”；TierOrdersPanel 参考价缺失标“无参考价”；types.ts 的 brain run 字段改成接口真实字段",
-    "新增断言：E2E V3b / V7b / V9（工具调用）/ V16 / V17 / V18；静态 U12 / U13 / U14；返工变异 11 个全部抓到（M19 第一次因 node 崩溃 0xC0000409 未计入、S2 第一次因 U12 正则只认 “:” 漏掉，修正则后重跑都抓到）",
-    "验证：npm run build 0 错误；E2E 63/63（5181 / 9225）；test:unit 14/14；Judge 独立脚本 15/16（C5 转 PASS；C3b 是 Judge 自认过严的断言：10-12 的 bypass / risk_cards 404 如实存在）；同步脚本测试 42/42",
-    "已 git merge v2/integration（只带来 frontend 权限规范化和其他模块，frontend 内容无变化）；Delta 强制加入的 tsconfig.json / package-lock.json 权限 755 → 644；最后一次提交后用 frontend_sync.sh push 刷新了运行副本清单的 repo_git_head"
+    "持仓顾问台 frontend/src/components/holdings/ + api/holdings.ts：账户（风格偏好 / 本金 / 板块，新建 / 修改 / 两步删除）→ 持仓表（/valuation：批次、平均 / 摊薄成本、T+1 可卖、收盘价日期、浮盈红涨绿跌、会计核对）→ 录入 / 修改 / 删除批次、记录卖出（422 错误一次全部列出、后端提示照实显示）→ CSV 预览（dry_run，预览无错且文本没改才可确认导入）与导出 → 每只诊断（六个动作之一、触发规则与说明、价位、建议股数、预计到手与每项费用、可执行性、临时提供者说明、证据编号）→ 规则明细与换股配对（/diagnosis/{代码}：R7 状态、候选测算、下界 vs 门槛、为什么不换）",
+    "写请求带 X-QM-Local: 1；URL 里用账户 id 不用账户名；后端没有 V2 持仓接口时（8780 生产服务）页面如实说明、不显示任何数据",
+    "F1 Judge r2 遗留 1–8：ShadowBooks 读 nav.* / config.top_n（原 n_positions ?? 30）；DailyBriefingExporter 档位与数字全读接口；卖单不足一手标“不足一手，不卖出”（TierOrdersPanel / OrdersNextOpen / 导出，v2/orders.ts）；MarketBarometer 较 MA20 用 toneCls、上涨占比着色规则与 RegimeBanner 统一并写在页面上；App 只在没选日期时设默认日期；删掉无人引用的 adaptTierData / adaptFormalReport；K 线窗口由所选截面决定；页头显示实际代理的后端地址",
+    "后端（主控指派）：quantmind/line_a/formal.py 写 report.json 前 NaN / inf → null（只改序列化），tests/v2/test_formal_report_json.py 4 项；要等 V2 合进 main 并部署后 8780 才生效，已有的 report.json 不会被改写",
+    "验证（dev 栈 5181 → 8790，测试库 /home/lenovo/c3_scratch/delta_dev/holdings.sqlite）：npm run build 0 错误；E2E 85/85；test:unit 21/21；契约 39/39；pytest tests/v2 324 passed；同步脚本 42/42；F2 变异 11 个全部抓到（F6 第一次漏、加 H4b 构造用例后抓到）；默认个人库未碰；测试库里没有遗留账户；dev 后端与 vite 已停"
    ],
    "blockers": [],
    "how_to_run": {
-    "dev": "cd D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev && npx vite --port 5181 --strictPort --host 127.0.0.1",
-    "e2e": "QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs",
-    "contract": "QM_E2E_APP=http://127.0.0.1:5181 node scripts/test_runtime_audit.mjs",
+    "backend": "cd /home/lenovo/projects/qmv2-delta && QM_V2_HOLDINGS_DB=<测试库> PYTHONPATH=. python -m quantmind.line_a.api_server --port 8790（或 bash /home/lenovo/c3_scratch/delta_devapi_ctl.sh start）",
+    "dev": "cd D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev && set QM_API_TARGET=http://127.0.0.1:8790 && npx vite --port 5181 --strictPort --host 127.0.0.1",
+    "e2e": "QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 QM_E2E_HOLDINGS_WRITE=1 node scripts/test_e2e_browser.mjs（QM_E2E_ONLY=v,w,h,legacy 可只跑几组）",
     "unit": "npm run test:unit",
-    "sync_test": "bash frontend/scripts/test_frontend_sync.sh（WSL）",
-    "sync": "bash scripts/v2/frontend_sync.sh status|pull|push /mnt/d/MCS_26S2课程资料/quantmind/frontend_v2dev"
+    "contract": "QM_E2E_APP=http://127.0.0.1:5181 node scripts/test_runtime_audit.mjs",
+    "pytest": "PYTHONPATH=. python -m pytest -q -p no:cacheprovider --no-cov tests/v2"
    }
   }
  }
