@@ -31,3 +31,83 @@ def _make_ref(dividends: pd.DataFrame | None = None) -> RefData:
 def make_ref():
     """返回构造函数（测试里可以传 dividends 造除权事件）。"""
     return _make_ref
+
+
+# ---------------------------------------------------------------------------- 助手（S1）：替身 LLM 与合成数据源
+class ScriptedTransport:
+    """harness.llm.LLM 的 transport 替身：按顺序返回预先写好的回复，记下每次请求体（隐私测试检查它）。不访问网络。"""
+
+    def __init__(self, replies, usage=None):
+        self.replies, self.bodies, self.urls = list(replies), [], []
+        self.usage = usage or {"prompt_tokens": 1000, "completion_tokens": 200}
+
+    def __call__(self, url, headers, body):
+        import copy
+        self.urls.append(url)
+        self.bodies.append(copy.deepcopy(body))
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        msg = {"role": "assistant", "content": r.get("content", ""), "tool_calls": r.get("tool_calls")}
+        return 200, {"choices": [{"message": msg, "finish_reason": "tool_calls" if r.get("tool_calls") else "stop"}],
+                     "usage": r.get("usage", self.usage), "model": "scripted"}
+
+
+def tool_call(name, i=1, **args):
+    import json
+    return {"id": f"call_{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+class FakeDataTools:
+    """DataTools 的替身：一条合成利润表记录（只是测试输入）。"""
+
+    def financial_snapshot(self, ticker, periods=4):
+        return {"ticker": ticker, "tables": {"income": [
+            {"evidence_id": f"tushare:income:{ticker}:20250930:20251030", "end_date": "20250930", "ann_date": "20251030",
+             "n_income_attr_p": 12340000000.0, "total_revenue": 45670000000.0,
+             "_units": {"n_income_attr_p": "元", "total_revenue": "元"}}]}}
+
+    def forecasts_and_express(self, ticker):
+        return {"ticker": ticker, "forecasts": [], "express": []}
+
+    def audit_and_pledge(self, ticker):
+        return {"ticker": ticker, "audit": [], "pledge": []}
+
+    def list_announcements(self, ticker, **kw):
+        return {"ticker": ticker, "announcements": [], "total": 0}
+
+    def event_chains(self, ticker):
+        return {"ticker": ticker, "chains": []}
+
+
+def _synthetic_prices():
+    from quantmind.v2.holdings.prices import WidePrices
+    days = pd.bdate_range("2025-09-01", "2026-10-23")
+    rows = [{"ts_code": t, "trade_date": d, "open": 10.0 + 0.01 * i, "high": 10.1 + 0.01 * i, "low": 9.9 + 0.01 * i,
+             "close": 10.0 + 0.01 * i, "pre_close": 10.0 + 0.01 * (i - 1), "vol": 1000.0, "adj_factor": 1.0}
+            for t in ("600000.SH", "300750.SZ") for i, d in enumerate(days)]
+    return WidePrices.from_long(pd.DataFrame(rows))
+
+
+@pytest.fixture
+def scripted():
+    """ScriptedTransport 类：scripted([回复…]) → transport。"""
+    return ScriptedTransport
+
+
+@pytest.fixture
+def make_tool_call():
+    return tool_call
+
+
+@pytest.fixture
+def assistant_sources():
+    """sources_fn(as_of) → 全部用合成数据的 Sources（不读数据湖）。"""
+    from quantmind.v2.assistant.tools import Sources
+    px = _synthetic_prices()
+    cards = pd.DataFrame({"evidence_id": ["calc:risk_card:600000.SH:2026-10-23"], "beta_252": [0.8], "vol_60_ann": [0.25],
+                          "mom_20": [0.05], "adv20_yuan": [5e8]}, index=pd.Index(["600000.SH"], name="ticker"))
+    return lambda as_of: Sources(as_of=as_of, data_tools=FakeDataTools(), prices_fn=lambda: px,
+                                 risk_cards_fn=lambda d: cards,
+                                 pillars_fn=lambda t, d: {"ticker": t, "error": "测试里没有四维评分"},
+                                 regime_fn=lambda d: {"as_of": d, "error": "测试里没有态势"})

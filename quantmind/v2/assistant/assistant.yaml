@@ -1,0 +1,25 @@
+# V2 个人 Agent 助手（S1）参数。quantmind/v2/assistant/ 读取。改动后改 version。
+version: assistant-v1-2026-10-26
+
+llm:
+  model: deepseek-flash          # quantmind.line_a.harness.llm.PRICES 里有价格的模型（费用按它估算）
+  thinking: null                 # null = 关闭思考（便宜、快）；low / high 开启
+  max_tokens: 4096
+  timeout_s: 120                 # 单次 HTTP 请求超时
+  wall_clock_s: 300              # 一次提问的总墙钟上限（工具循环）
+  max_steps: 8                   # 工具循环最多几轮
+  max_tool_calls: 10
+  max_same_call: 2
+
+budget:                          # 估算费用（元，按 harness.llm.estimate_cost），超了就拒绝并说明
+  per_request_rmb: 0.30          # 单次提问上限（循环里每次调用前检查，最后一次调用可能略超）
+  daily_rmb: 3.00                # 北京时间自然日上限（读当天账本累计）
+
+input:
+  max_question_chars: 500
+  max_tickers: 3
+
+holdings:
+  # 个人持仓绝不发给外部模型。include_holdings = true 时，持仓诊断只在本机运行，由本机代码把结论拼进回答
+  # （local_sections），模型既看不到持仓工具，也看不到持仓代码。没有开关可以把持仓交给模型。
+  local_only: true
