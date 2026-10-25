@@ -32,4 +32,17 @@ export const fmtAum = (aum: unknown): string => {
 /** 涨跌配色（红涨绿跌）；缺数据或为 0 用中性色。 */
 export const toneCls = (v: unknown): string => (!isNum(v) || v === 0 ? 'text-slate-200' : v > 0 ? 'text-rose-400' : 'text-emerald-400');
 
+/** 上涨家数占比的配色规则（盘前横幅与工作台晴雨表共用）：占比本身不是涨跌幅，按“是否过半”着色。 */
+export const BREADTH_RULE = '过半上涨为红、过半下跌为绿、恰好一半为中性';
+export const breadthTone = (upShare: unknown): string => (isNum(upShare) ? toneCls(upShare - 0.5) : toneCls(null));
+
 export const BOARD_CN: Record<string, string> = { MAIN: '主板', CHINEXT: '创业板', STAR: '科创板', BSE: '北交所' };
+
+/** YYYY-MM-DD 加减 n 个自然日（按 UTC 算，不受本地时区影响）；输入不合法返回空串。用于由所选截面推出 K 线窗口。 */
+export const shiftDays = (d: string, n: number): string => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return '';
+  const t = new Date(`${d}T00:00:00Z`);
+  if (Number.isNaN(t.getTime())) return '';
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};

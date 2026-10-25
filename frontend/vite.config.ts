@@ -9,6 +9,8 @@ const API_TARGET = process.env.QM_API_TARGET || 'http://127.0.0.1:8780';
 
 export default defineConfig({
   plugins: [react(), liveRunnerPlugin()],
+  // 页头显示“后端在线（地址）”用：告诉页面 /api 实际代理到哪个后端（不再写死“WSL 8780 在线”）
+  define: { __QM_API_TARGET__: JSON.stringify(API_TARGET) },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

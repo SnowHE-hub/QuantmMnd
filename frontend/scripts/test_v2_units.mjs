@@ -1,7 +1,9 @@
 // V2 前端的离线单元测试（不需要后端、不需要浏览器）。任何一项失败 → 退出码 1。
 // 用法：node scripts/test_v2_units.mjs   （Node ≥ 23.6 直接导入 .ts；更老的版本加 --experimental-strip-types）
 //   1) format.ts：缺数据一律 “—”、不做兜底数字；正负号与 A 股配色（红涨绿跌）；资金档名由 aum 生成。
-//   2) 静态检查：盘前作战室、V2 共享组件、占位页、侧栏只请求现有接口（本批不请求任何 /api/v2/*），不写死日期或兜底数字。
+//   2) 静态检查：盘前作战室、V2 共享组件、占位页、侧栏只请求现有接口（不请求任何 /api/v2/*），不写死日期或兜底数字；
+//   3) F2 持仓页与 F1 遗留修复涉及的文件：同样不写死日期与兜底数字；
+//   4) orders.ts（委托可执行性）、format.ts 新增函数；5) api/holdings.ts 的请求头与错误处理（用替身 fetch，不连后端）。
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -70,6 +72,78 @@ const fakeFields = Object.entries(code).filter(([, s]) => /run\??\.(tool_calls|c
 check('U13. 不读 /api/brain run 里不存在的字段（tool_calls / cost_usd / total_tokens / flags_dropped）', fakeFields.length === 0, fakeFields.join(' '));
 const tierWords = Object.entries(code).filter(([, s]) => /精选\s*\d+\s*只|\d+\s*只(配置|分散)/.test(strip(s))).map(([f]) => f);
 check('U14. 资金档描述不写死只数（由接口 top_n 生成）', tierWords.length === 0, tierWords.join(' '));
+
+// ---------------------------------------------------------------- 3. F2 持仓顾问台与 F1 遗留修复涉及的文件：同样的静态检查（U10–U13 的规则）
+const more = [
+  ...fs.readdirSync(path.join(src, 'components', 'holdings')).map((f) => path.join(src, 'components', 'holdings', f)),
+  path.join(src, 'api', 'holdings.ts'),
+  path.join(src, 'api', 'client.ts'),
+  path.join(src, 'App.tsx'),
+  path.join(src, 'components', 'v2', 'orders.ts'),
+  path.join(src, 'components', 'research_reader', 'ShadowBooks.tsx'),
+  path.join(src, 'components', 'common', 'DailyBriefingExporter.tsx'),
+  path.join(src, 'components', 'cockpit', 'OrdersNextOpen.tsx'),
+  path.join(src, 'components', 'stock_terminal', 'StockTerminalView.tsx'),
+  path.join(src, 'components', 'common', 'StockCompareModal.tsx'),
+];
+const code2 = Object.fromEntries(more.map((f) => [path.relative(src, f).replace(/\\/g, '/'), fs.readFileSync(f, 'utf8')]));
+const lint = (re, pre = (s) => s) => Object.entries(code2).filter(([, s]) => re.test(pre(strip(s)))).map(([f]) => f);
+const d2 = lint(/\b20\d\d-\d\d-\d\d\b/);
+const f2 = lint(/\?\?\s*-?\d+(\.\d+)?\s*[)}]|\|\|\s*-?\d*\.\d+/, (s) => s.replace(/\?\?\s*0\b/g, ''));
+// 字符串数字兜底：排除图表 / 样式的布局尺寸（width、grid 边距、radius 之类）和请求头的 '1'，只看数据显示
+const LAYOUT = /style=|width|height|grid:|radius:|left:|right:|top:|bottom:|X-QM-Local/;
+const s2 = lint(/(\?\?|\|\||[?:])\s*['"`]\d+(\.\d+)?%?['"`]/, (s) => s.split('\n').filter((l) => !LAYOUT.test(l)).join('\n'));
+const n2 = lint(/n_positions\s*\?\?\s*\d|run\??\.(tool_calls|cost_usd|total_tokens|flags_dropped)\b|['"]2026-0\d-01['"]/);
+check(`U15. 持仓页、持仓接口封装、F1 遗留修复的 ${more.length} 个文件：没有写死日期（含原来的 K 线起始日）、没有数字兜底（含原来的 “?? 30”“|| 100000”）`,
+  d2.length === 0 && f2.length === 0 && s2.length === 0 && n2.length === 0, JSON.stringify({ d2, f2, s2, n2 }));
+
+// ---------------------------------------------------------------- 4. orders.ts：委托可执行性分类（与 formal.py 同语义）
+const { execKind, EXEC_LABEL } = await import('../src/components/v2/orders.ts');
+const cases = [
+  [{ side: 'buy', est_shares: 300, ref_close: 10 }, 'ok'],
+  [{ side: 'buy', est_shares: 0, ref_close: 10 }, 'unaffordable'],
+  [{ side: 'sell', est_shares: 0, ref_close: 10 }, 'below_lot'],
+  [{ side: 'buy', est_shares: 0, ref_close: null }, 'no_ref_skip'],
+  [{ side: 'sell', est_shares: 1200, ref_close: NaN }, 'no_ref'],
+  [{ side: 'sell', est_shares: 500, ref_close: 9.5 }, 'ok'],
+];
+const badK = cases.filter(([o, k]) => execKind(o) !== k);
+check('U16. execKind：买不起只算有参考价的买单；卖单 est_shares = 0 是“不足一手”；参考价缺失单列（股数为 0 时跳过）',
+  badK.length === 0 && EXEC_LABEL.below_lot.text.includes('不足一手') && EXEC_LABEL.unaffordable.text.includes('买不起'), badK.length ? JSON.stringify(badK) : cases.map(([, k]) => k).join(' '));
+
+// ---------------------------------------------------------------- 5. format.ts 新增：上涨占比配色、日期平移
+const { breadthTone, BREADTH_RULE, shiftDays } = await import('../src/components/v2/format.ts');
+check('U17. breadthTone：上涨占比过半红、不到一半绿、恰好一半与缺失中性；规则文字可见', breadthTone(0.8) === 'text-rose-400' && breadthTone(0.3) === 'text-emerald-400' && breadthTone(0.5) === 'text-slate-200' && breadthTone(null) === 'text-slate-200' && /过半上涨为红/.test(BREADTH_RULE));
+check('U18. shiftDays：按 UTC 平移自然日、跨月跨年正确，非法输入返回空串', shiftDays('2026-10-23', -240) === '2026-02-25' && shiftDays('2026-01-05', -10) === '2025-12-26' && shiftDays('2024-03-01', -1) === '2024-02-29' && shiftDays('', -1) === '' && shiftDays('2026-13-45', 1) === '',
+  [shiftDays('2026-10-23', -240), shiftDays('2026-01-05', -10), shiftDays('2024-03-01', -1)].join(' '));
+
+// ---------------------------------------------------------------- 6. api/holdings.ts：写请求带 X-QM-Local、读请求不带；账户用 id；导入的 422 照样返回结果
+const seen = [];
+globalThis.fetch = async (url, init = {}) => {
+  seen.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers ?? {}, body: init.body ?? null });
+  const u = String(url);
+  const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+  if (u.includes('/import')) return json({ kind: 'lots', rows: 2, imported: 0, valid_rows: 1, dry_run: true, errors: [{ line: 3, field: 'shares', msg: 'x' }], committed: false }, 422);
+  if (u.includes('/lots') && init.method === 'POST') return json({ detail: { errors: [{ field: 'ticker', msg: 'a' }, { field: 'price', msg: 'b' }] } }, 422);
+  return json([]);
+};
+const H = await import('../src/api/holdings.ts');
+await H.holdingsApi.accounts();
+await H.holdingsApi.createAccount({ name: 'x', style_preference: '均衡' });
+await H.holdingsApi.deleteAccount(7);
+let caught = null;
+try { await H.holdingsApi.addLot(7, { ticker: '600000' }); } catch (e) { caught = e; }
+const imp = await H.holdingsApi.importCsv(7, 'lots', 'ticker\n', true);
+const [g, post, del] = seen;
+const okHdr = !('X-QM-Local' in g.headers) && post.method === 'POST' && post.headers['X-QM-Local'] === '1' && post.headers['Content-Type'] === 'application/json'
+  && del.method === 'DELETE' && del.headers['X-QM-Local'] === '1' && del.url.endsWith('/api/v2/holdings/accounts/7?confirm=true');
+const lotCall = seen[3];
+check('U19. 持仓接口封装：读请求不带 X-QM-Local，写请求带 X-QM-Local: 1 与 JSON；删除账户带 confirm=true；URL 里用账户 id', okHdr && lotCall.url.endsWith('/api/v2/holdings/lots?account=7'),
+  seen.map((s) => `${s.method} ${s.url.replace('/api/v2/holdings', '')} ${s.headers['X-QM-Local'] ?? '-'}`).join(' | '));
+check('U20. 422：校验错误整组交给页面（一次全部显示）；CSV 导入的 422 仍返回逐行结果', caught instanceof H.HoldingsError && caught.status === 422 && caught.errors.length === 2 && imp.status === 422 && imp.result?.errors?.[0]?.line === 3,
+  `${caught?.errors?.map((e) => e.field).join(',')} · 导入 ${imp.status} ${imp.result?.valid_rows}/${imp.result?.rows}`);
+const directFetch = Object.entries(code2).filter(([f, s]) => f.startsWith('components/holdings/') && /\bfetch\(|['"`]\/api\//.test(strip(s))).map(([f]) => f);
+check('U21. 持仓页组件不直接 fetch、不手写 /api 路径（全部经 api/holdings.ts）', directFetch.length === 0, directFetch.join(' '));
 
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

@@ -17,6 +17,10 @@ import { quantmindApi } from '../../api/client';
 import { adaptRiskCard, adaptClaimItem, safeNumber } from '../../api/adapters';
 import { analyticsApi, ConsensusResponse } from '../../api/analytics';
 import { RiskCardItem, ClaimItem, StockPriceRow } from '../../api/types';
+import { shiftDays } from '../v2/format';
+
+// 对比页 K 线窗口（自然日），以所选截面为终点往前取；是显示参数，不是数据
+const COMPARE_LOOKBACK_DAYS = 90;
 
 interface StockCompareModalProps {
   isOpen: boolean;
@@ -72,7 +76,8 @@ export const StockCompareModal: React.FC<StockCompareModalProps> = ({
           quantmindApi.getRiskCards(selectedDate, ticker).then((res) => (res && res.length > 0 ? adaptRiskCard(res[0]) : null)),
           quantmindApi.getResearchTicker(selectedDate, ticker).then((res) => (res.claims || []).map(adaptClaimItem)),
           analyticsApi.consensus(selectedDate, ticker),
-          quantmindApi.getStockPrices(ticker, '2026-08-01', selectedDate),
+          // K 线窗口以所选截面为终点往前 COMPARE_LOOKBACK_DAYS 个自然日（原来写死从 '2026-08-01' 起）
+          quantmindApi.getStockPrices(ticker, shiftDays(selectedDate, -COMPARE_LOOKBACK_DAYS) || undefined, selectedDate || undefined),
         ]);
 
         setProfile({
@@ -106,11 +111,12 @@ export const StockCompareModal: React.FC<StockCompareModalProps> = ({
   // Claim verified percentages
   const claimsA = profileA.claims;
   const verifiedA = claimsA.filter((c) => c.check === 'verified').length;
-  const pctA = claimsA.length > 0 ? ((verifiedA / claimsA.length) * 100).toFixed(0) : '0';
+  // 没有声明时核验通过率无从谈起，显示 “—”（原来显示 0%）
+  const pctA = claimsA.length > 0 ? ((verifiedA / claimsA.length) * 100).toFixed(0) : '—';
 
   const claimsB = profileB.claims;
   const verifiedB = claimsB.filter((c) => c.check === 'verified').length;
-  const pctB = claimsB.length > 0 ? ((verifiedB / claimsB.length) * 100).toFixed(0) : '0';
+  const pctB = claimsB.length > 0 ? ((verifiedB / claimsB.length) * 100).toFixed(0) : '—';
 
   // Model Radar Option
   const modelLabels = ['XGBoost', 'CatBoost', 'TabM', 'SeqFusion', 'ENS综合'];
@@ -174,7 +180,7 @@ export const StockCompareModal: React.FC<StockCompareModalProps> = ({
     verdictDetail = `${tickerA} ENS 研究池百分位更高 (${ensA.toFixed(1)} vs ${ensB.toFixed(1)})，但 ${tickerB} 波动率 (${(volB * 100).toFixed(1)}% vs ${(volA * 100).toFixed(1)}%) 显著更低。`;
   } else {
     verdictHeadline = `标的 ${tickerB} 在本期模型打分中处于优势`;
-    verdictDetail = `${tickerB} ENS 研究池百分位领先 (${ensB.toFixed(1)} vs ${ensA.toFixed(1)})，F7 声明核验通过率为 ${pctB}%。`;
+    verdictDetail = `${tickerB} ENS 研究池百分位领先 (${ensB.toFixed(1)} vs ${ensA.toFixed(1)})，F7 声明核验通过率为 ${pctB === '—' ? '—（没有声明）' : `${pctB}%`}。`;
   }
 
   return (
@@ -270,10 +276,10 @@ export const StockCompareModal: React.FC<StockCompareModalProps> = ({
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-slate-400">F7 代码核验通过率:</span>
-                  <span className="text-emerald-400 font-bold font-mono">{pctA}% ({verifiedA}/{claimsA.length} 条)</span>
+                  <span className="text-emerald-400 font-bold font-mono">{pctA === '—' ? pctA : `${pctA}%`} ({verifiedA}/{claimsA.length} 条)</span>
                 </div>
                 <div className="h-2 rounded-full bg-slate-800 overflow-hidden flex">
-                  <div style={{ width: `${pctA}%` }} className="bg-emerald-500 h-full" />
+                  <div style={{ width: pctA === '—' ? '0%' : `${pctA}%` }} className="bg-emerald-500 h-full" />
                 </div>
               </div>
             </div>
@@ -333,10 +339,10 @@ export const StockCompareModal: React.FC<StockCompareModalProps> = ({
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
                       <span className="text-slate-400">F7 代码核验通过率:</span>
-                      <span className="text-emerald-400 font-bold font-mono">{pctB}% ({verifiedB}/{claimsB.length} 条)</span>
+                      <span className="text-emerald-400 font-bold font-mono">{pctB === '—' ? pctB : `${pctB}%`} ({verifiedB}/{claimsB.length} 条)</span>
                     </div>
                     <div className="h-2 rounded-full bg-slate-800 overflow-hidden flex">
-                      <div style={{ width: `${pctB}%` }} className="bg-emerald-500 h-full" />
+                      <div style={{ width: pctB === '—' ? '0%' : `${pctB}%` }} className="bg-emerald-500 h-full" />
                     </div>
                   </div>
                 </>

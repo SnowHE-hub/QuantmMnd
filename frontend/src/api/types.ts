@@ -269,14 +269,23 @@ export interface ResearchTickerResponse {
   risk_flags: any[];
 }
 
+// /api/books/{d} 的 books[*] 实际结构（2026-10 核对）：config / period / nav / costs / turnover / execution / coverage。
+// 原来这里写的顶层 nav_net / excess_net / cum_return_net / n_positions 接口都没有（页面因此显示 “— / — / — / 30 只”）。
 export interface BookSummaryItem {
-  nav_net: number;
-  nav_gross?: number;
-  excess_net: number;
-  cum_return_net: number;
-  turnover_daily?: number;
-  n_positions?: number;
-  cash?: number;
+  config?: { horizon_td?: number; rebalance_step?: number; top_n?: number; universe_size?: number; [key: string]: any };
+  period?: { start?: string; end?: string; n_trading_days?: number; n_rebalances?: number };
+  nav?: {
+    final_net?: number;
+    final_gross?: number;
+    final_bench?: number;
+    cum_return_net?: number;
+    ann_net_excess?: number;
+    information_ratio?: number;
+    max_drawdown_net?: number;
+    yearly_net_excess?: Record<string, number>;
+    [key: string]: any;
+  };
+  turnover?: { avg_oneway_per_rebalance?: number; [key: string]: any };
   [key: string]: any;
 }
 

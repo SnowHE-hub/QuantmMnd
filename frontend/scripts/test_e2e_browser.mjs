@@ -2,7 +2,11 @@
 // 原版本只记录“按钮点到了没有、页面有没有报错”，功能结果从不断言。
 // 用法：先启动后端（8780）和前端（5173），再 node scripts/test_e2e_browser.mjs
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
-// QM_E2E_ONLY=premarket 只跑 V 系列（V2 导航、盘前作战室 v0、占位页、工作台里 F1 改过的组件 V16–V18），供变异测试用；验收跑全套。
+// QM_E2E_ONLY=v,w,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 占位页 / 工作台 V16–V18；w：接口改写构造的情形；
+//   h：我的持仓顾问台；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
+// 我的持仓（H 系列）会在后端的持仓库里新建、修改、删除一个测试账户：只能对测试库跑，必须显式设 QM_E2E_HOLDINGS_WRITE=1；
+//   后端没有 /api/v2/holdings（例如 8780 的生产服务）时只检查页面如实说明“没有接口”，写入项记为失败并说明原因。
+//   开发用法：后端 QM_V2_HOLDINGS_DB=<测试库> 起在 8790，前端 QM_API_TARGET=http://127.0.0.1:8790 npx vite --port 5181。
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -38,6 +42,14 @@ const signOk = (s, v) => !(Number.isFinite(v) && v > 0) || String(s).trim().star
 const toneOf = (cls) => (/\brose-/.test(String(cls)) ? 1 : /\bemerald-/.test(String(cls)) ? -1 : 0);
 const sgn = (v) => (!Number.isFinite(v) || v === 0 ? 0 : v > 0 ? 1 : -1);
 const ACTION_CN = { avoid_new_buy: '不建议新开仓', caution: '谨慎', review_holding: '复核持仓' };
+// 委托的可执行性标签（按后端 formal.py 的语义独立写的期望，不引用前端代码）：参考价缺失 → 无参考价；
+// 有参考价、est_shares = 0：买单 → 买不起，卖单 → 不足一手（不卖出）；否则可执行
+const expectExec = (o) => {
+  const zero = !Number.isFinite(o?.est_shares) || o.est_shares === 0;
+  if (!Number.isFinite(o?.ref_close)) return zero ? '无参考价，跳过' : '无参考价';
+  if (zero) return o.side === 'sell' ? '不足一手' : '买不起';
+  return '可执行';
+};
 
 async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiResponses }) {
   const market = await api(`/market/${d}`);
@@ -72,7 +84,8 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   const reg = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]')?.innerText ?? null; const o = { idx: {} };
     const k = (id) => document.querySelector('[data-testid="' + id + '"]')?.className ?? '';
     for (const n of ${JSON.stringify(names)}) o.idx[n] = { close: q('regime-close-' + n), ma20: q('regime-ma20-' + n), ma60: q('regime-ma60-' + n), ma20Cls: k('regime-ma20-' + n), ma60Cls: k('regime-ma60-' + n) };
-    o.cls = { rs20: k('regime-rs20'), rs60: k('regime-rs60'), margin5d: k('regime-margin-5d') };
+    o.cls = { rs20: k('regime-rs20'), rs60: k('regime-rs60'), margin5d: k('regime-margin-5d'), upShare: k('regime-up-share') };
+    o.breadthRule = q('regime-breadth-rule');
     for (const k of ['har', 'rv20', 'rv20-pct3y', 'up-share', 'above-ma20', 'above-ma60', 'hi-lo', 'rs20', 'rs60', 'rs60-pct3y', 'amount-ratio', 'margin', 'margin-5d', 'ma-count']) o[k] = q('regime-' + k);
     return o; })()`);
   const badIdx = names.filter((n) => {
@@ -86,9 +99,12 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   const toneBad = names.filter((n) => toneOf(reg.idx[n].ma20Cls) !== sgn(market.trend[n].vs_ma20) || toneOf(reg.idx[n].ma60Cls) !== sgn(market.trend[n].vs_ma60));
   const st0 = market.style || {};
   const mg0 = market.margin || {};
-  const toneBad2 = [['rs20', st0.csi2000_vs_hs300_rs20], ['rs60', st0.csi2000_vs_hs300_rs60], ['margin5d', mg0.chg_5d]].filter(([key, val]) => toneOf(reg.cls[key]) !== sgn(val)).map(([key]) => key);
-  check('V3b. 态势横幅配色：相对 MA20 / MA60、风格强弱、两融 5 日变化按正负红涨绿跌', names.length > 0 && toneBad.length === 0 && toneBad2.length === 0,
-    toneBad.length || toneBad2.length ? `不符：${[...toneBad, ...toneBad2].join('、')}` : `${names[0]} 相对 MA20 ${reg.idx[names[0]].ma20}（${toneOf(reg.idx[names[0]].ma20Cls) < 0 ? '绿' : toneOf(reg.idx[names[0]].ma20Cls) > 0 ? '红' : '中性'}）`);
+  const up0 = (market.breadth || {}).up_share;
+  const toneBad2 = [['rs20', st0.csi2000_vs_hs300_rs20], ['rs60', st0.csi2000_vs_hs300_rs60], ['margin5d', mg0.chg_5d], ['upShare', Number.isFinite(up0) ? up0 - 0.5 : null]]
+    .filter(([key, val]) => toneOf(reg.cls[key]) !== sgn(val)).map(([key]) => key);
+  const ruleShown = /过半上涨为红/.test(reg.breadthRule ?? '');
+  check('V3b. 态势横幅配色：相对 MA20 / MA60、风格强弱、两融 5 日变化按正负红涨绿跌；上涨占比按是否过半着色，规则写在页面上', names.length > 0 && toneBad.length === 0 && toneBad2.length === 0 && ruleShown,
+    toneBad.length || toneBad2.length || !ruleShown ? `不符：${[...toneBad, ...toneBad2].join('、')}${ruleShown ? '' : ' 没有可见的着色规则'}` : `${names[0]} 相对 MA20 ${reg.idx[names[0]].ma20}（${toneOf(reg.idx[names[0]].ma20Cls) < 0 ? '绿' : toneOf(reg.idx[names[0]].ma20Cls) > 0 ? '红' : '中性'}）· 上涨 ${reg['up-share']}（${toneOf(reg.cls.upShare) > 0 ? '红' : toneOf(reg.cls.upShare) < 0 ? '绿' : '中性'}）`);
   const v = market.volatility_hs300 || {};
   const b = market.breadth || {};
   const st = market.style || {};
@@ -138,12 +154,10 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
     const byT = Object.fromEntries(want.map((o) => [o.ticker, o]));
     const badRows = dom.rows.filter((r) => {
       const o = byT[r.t];
-      // 可执行性：参考价缺失 → “无参考价”；有参考价但 est_shares = 0 → “买不起”；否则 “可执行”
-      const label = !Number.isFinite(o?.ref_close) ? '无参考价' : o?.est_shares === 0 ? '买不起' : '可执行';
-      return !o || Number(r.shares.replace(/,/g, '')) !== o.est_shares || !near(r.ref, o.ref_close) || !near(r.value, o.est_value) || !r.skip.includes(label);
+      return !o || Number(r.shares.replace(/,/g, '')) !== o.est_shares || !near(r.ref, o.ref_close) || !near(r.value, o.est_value) || !r.skip.includes(expectExec(o));
     });
-    const nz = want.filter((o) => o.est_shares === 0 && Number.isFinite(o.ref_close)).length;
-    const buySum = want.filter((o) => o.side === 'buy').reduce((s, o) => s + o.est_value, 0);
+    const nz = want.filter((o) => o.side === 'buy' && o.est_shares === 0 && Number.isFinite(o.ref_close)).length;
+    const buySum = want.filter((o) => o.side === 'buy').reduce((s, o) => s + (o.est_value ?? 0), 0);
     check(`V6 ${k}. 委托笔数 = /api/formal（标签与表格）`, Number(dom.tab) === want.length && dom.rows.length === want.length, `${dom.tab} / ${dom.rows.length} vs ${want.length}`);
     check(`V6 ${k}. 每笔股数、参考价、金额、“买不起”标记 = 接口`, badRows.length === 0 && dom.rows.length === want.length, badRows.length ? JSON.stringify(badRows[0]) : `${want.length} 笔逐一核对`);
     check(`V6 ${k}. 买不起只数、计划买入金额合计、现金、持仓只数 = 接口`, numOf(dom.unaff) === nz && near(dom.buySum, buySum) && near(dom.cash, t.cash) && numOf(dom.hold) === t.holdings.length,
@@ -214,7 +228,8 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
     miss.length ? `404：${miss.slice(0, 4).join('、')}` : `${apiResponses.length} 个请求，接口：${premarketEps.join(' ')}`);
 
   // V14 占位页：如实写明在等什么；除日期、任务编号（如 D2）和路径里的 “v2” 外不出现任何数字；没有表格或图
-  for (const [k, must] of [['postmarket', '待后端 D2 完成'], ['holdings', '待后端持仓接口完成'], ['arena', '待赛马竞技场接口完成']]) {
+  // （“我的持仓”已由 F2 接入真实接口，见 H 系列；剩下的占位页只有盘后复盘与策略实验室）
+  for (const [k, must] of [['postmarket', '待后端 D2 完成'], ['arena', '待赛马竞技场接口完成']]) {
     await ev(`document.querySelector('[data-testid="nav-${k}"]').click(), true`);
     await waitFor(`document.querySelector('[data-testid="placeholder-${k}"]')`, 8000);
     const ph = await ev(`(() => { const el = document.querySelector('[data-testid="placeholder-${k}"]'); return { t: el.innerText, tables: el.querySelectorAll('table, canvas').length }; })()`);
@@ -286,11 +301,390 @@ async function cockpitV2Checks({ d, dates, formal, ev, waitFor }) {
   const br = market.breadth || {};
   const mg = market.margin || {};
   await waitFor(`document.querySelector('[data-testid="mb-up-share"]')`, 10000);
-  const mb = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]'); return { up: q('mb-up-share')?.innerText, upCls: q('mb-up-share')?.className, m5: q('mb-margin-5d')?.innerText, m5Cls: q('mb-margin-5d')?.className }; })()`);
-  const upOk = near(mb.up, br.up_share, 100) && toneOf(mb.upCls) === (Number.isFinite(br.up_share) ? sgn(br.up_share - 0.5) : 0);
+  const mb = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]'); return { up: q('mb-up-share')?.innerText, upCls: q('mb-up-share')?.className, m5: q('mb-margin-5d')?.innerText, m5Cls: q('mb-margin-5d')?.className,
+    ma20: q('mb-hs300-ma20')?.innerText, ma20Cls: q('mb-hs300-ma20')?.className, rule: q('mb-breadth-rule')?.innerText ?? '' }; })()`);
+  const hs = (market.trend || {})['沪深300'] || {};
+  const upOk = near(mb.up, br.up_share, 100) && toneOf(mb.upCls) === (Number.isFinite(br.up_share) ? sgn(br.up_share - 0.5) : 0) && /过半上涨为红/.test(mb.rule);
   const m5Ok = near(mb.m5, mg.chg_5d, 100) && toneOf(mb.m5Cls) === sgn(mg.chg_5d);
-  check('V18. 工作台晴雨表：今日上涨占比与两融 5 日变动的数值 = /api/market，配色按正负（不再固定绿 / 固定红）', upOk && m5Ok,
-    `上涨 ${mb.up}（${toneOf(mb.upCls) > 0 ? '红' : toneOf(mb.upCls) < 0 ? '绿' : '中性'}，接口 ${br.up_share}）· 两融 5 日 ${mb.m5}（${toneOf(mb.m5Cls) > 0 ? '红' : toneOf(mb.m5Cls) < 0 ? '绿' : '中性'}，接口 ${mg.chg_5d}）`);
+  const maOk = near(mb.ma20, hs.vs_ma20, 100) && toneOf(mb.ma20Cls) === sgn(hs.vs_ma20);
+  check('V18. 工作台晴雨表：今日上涨占比、两融 5 日变动、沪深300 较 MA20 的数值 = /api/market，配色按正负（0 中性），上涨占比的着色规则写在页面上', upOk && m5Ok && maOk,
+    `上涨 ${mb.up}（${toneOf(mb.upCls) > 0 ? '红' : toneOf(mb.upCls) < 0 ? '绿' : '中性'}，接口 ${br.up_share}）· 两融 5 日 ${mb.m5}（${toneOf(mb.m5Cls) > 0 ? '红' : toneOf(mb.m5Cls) < 0 ? '绿' : '中性'}，接口 ${mg.chg_5d}）· 较 MA20 ${mb.ma20}（接口 ${hs.vs_ma20}）`);
+}
+
+// ================================================================ W 系列：接口改写（CDP Fetch 在响应阶段改字段），构造真实数据里今天没有的情形
+// 卖单（可执行 / 不足一手）、参考价缺失、正负收益、缺 n_tool_calls、上涨占比不到一半、较 MA20 恰为 0、两融为正、HAR 缺失。
+// 页面以为是接口原样返回；断言的期望值按改写后的数据算。改写只在这一段生效，结束后关闭拦截并重新载入页面。
+async function rewriteChecks({ d, formal, ev, waitFor, send, setRewrite }) {
+  const tierKeys = Object.entries(formal.tiers).sort((x, y) => x[1].aum - y[1].aum).map(([k]) => k);
+  const [k0, k1] = tierKeys;
+  const f = JSON.parse(JSON.stringify(formal));
+  const o0 = f.tiers[k0].orders_next_open;
+  if (o0.length < 3) {
+    check('W0. 接口改写需要最小资金档至少 3 笔委托', false, `${k0} 只有 ${o0.length} 笔`);
+    return;
+  }
+  Object.assign(o0[0], { side: 'sell', est_shares: 500, est_value: 500 * o0[0].ref_close });   // 卖单，可执行
+  Object.assign(o0[1], { side: 'sell', est_shares: 0, est_value: 0 });                          // 卖单不足一手
+  Object.assign(o0[2], { side: 'buy', est_shares: 0, ref_close: null, est_value: null });       // 买单无参考价
+  Object.assign(f.tiers[k0], { return_since_start: -0.0234, pool_ew_since_start: 0.0123 });
+  if (k1) Object.assign(f.tiers[k1], { return_since_start: 0.0456, pool_ew_since_start: -0.0078 });
+  const changedOrders = o0.slice(0, 3);
+  setRewrite((url, j) => {
+    if (url.includes(`/api/formal/${d}`)) return f;
+    if (url.includes(`/api/brain/${d}`)) { const b = JSON.parse(JSON.stringify(j)); delete b.run.n_tool_calls; return b; }
+    if (url.includes(`/api/market/${d}`)) {
+      const m = JSON.parse(JSON.stringify(j));
+      m.breadth.up_share = 0.3;
+      m.trend['沪深300'].vs_ma20 = 0;
+      m.margin.chg_5d = 0.012;
+      m.volatility_hs300.next_day_vol_ann = null;
+      return m;
+    }
+    return undefined;
+  });
+  await send('Fetch.enable', { patterns: ['*/api/formal/*', '*/api/brain/*', '*/api/market/*'].map((u) => ({ urlPattern: u, requestStage: 'Response' })) });
+  try {
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="pm-orders-table-${k0}"] [data-testid="pm-order-row"]')`, 30000);
+    await ev(`document.querySelector('[data-testid="pm-tier-tab-${k0}"]').click(), true`);
+    await waitFor(`document.querySelectorAll('[data-testid="pm-orders-table-${k0}"] [data-testid="pm-order-row"]').length === ${o0.length}`, 10000);
+    const rows = await ev(`[...document.querySelectorAll('[data-testid="pm-orders-table-${k0}"] [data-testid="pm-order-row"]')].map(r => { const t = r.dataset.ticker; const c = (p) => r.querySelector('[data-testid="' + p + t + '"]');
+      return { t, side: c('pm-side-')?.innerText, sideCls: c('pm-side-')?.className, skip: c('pm-skip-')?.innerText, ref: c('pm-ref-')?.innerText, value: c('pm-value-')?.innerText }; })`);
+    const byT = Object.fromEntries(rows.map((r) => [r.t, r]));
+    const bad = changedOrders.filter((o) => {
+      const r = byT[o.ticker];
+      const sideOk = o.side === 'buy' ? r?.side?.includes('买入') && toneOf(r.sideCls) === 1 : r?.side?.includes('卖出') && toneOf(r.sideCls) === -1;
+      return !r || !sideOk || !r.skip.includes(expectExec(o)) || !near(r.ref, o.ref_close) || !near(r.value, o.est_value);
+    });
+    check('W1. 改写委托：卖单显示绿色“卖出”，不足一手的卖单标“不足一手，不卖出”，参考价缺失标“无参考价，跳过”、参考价与金额显示 —', bad.length === 0,
+      bad.length ? JSON.stringify(bad.map((o) => [o.ticker, byT[o.ticker]])) : changedOrders.map((o) => `${o.ticker}:${byT[o.ticker].side}/${byT[o.ticker].skip}`).join(' · '));
+    const nUnaff = o0.filter((o) => o.side === 'buy' && Number.isFinite(o.ref_close) && o.est_shares === 0).length;
+    const cnt = await ev(`({ unaff: document.querySelector('[data-testid="pm-unaffordable-${k0}"]')?.innerText, below: document.querySelector('[data-testid="pm-belowlot-${k0}"]')?.innerText,
+      noref: document.querySelector('[data-testid="pm-noref-${k0}"]')?.innerText, bs: document.querySelector('[data-testid="pm-buy-sell-${k0}"]')?.innerText,
+      ret: document.querySelector('[data-testid="pm-return-${k0}"]')?.innerText, retCls: document.querySelector('[data-testid="pm-return-${k0}"]')?.className,
+      pool: document.querySelector('[data-testid="pm-pool-${k0}"]')?.innerText, poolCls: document.querySelector('[data-testid="pm-pool-${k0}"]')?.className })`);
+    const nb = o0.filter((o) => o.side === 'buy').length;
+    check('W2. 改写委托的汇总：买不起只算买单、卖单不足一手与无参考价分开计数、买 / 卖笔数', numOf(cnt.unaff) === nUnaff && numOf(cnt.below) === 1 && numOf(cnt.noref) === 1 && cnt.bs?.replace(/\s/g, '') === `${nb}/${o0.length - nb}`,
+      `买不起 ${cnt.unaff}（期望 ${nUnaff}）· 不足一手 ${cnt.below} · 无参考价 ${cnt.noref} · 买/卖 ${cnt.bs}`);
+    check('W3. 盘前：开始以来收益 −2.34% 为绿、同期等权 +1.23% 为红', near(cnt.ret, -0.0234, 100) && toneOf(cnt.retCls) === -1 && near(cnt.pool, 0.0123, 100) && toneOf(cnt.poolCls) === 1,
+      `${cnt.ret}（${cnt.retCls?.match(/text-\w+-\d+/)?.[0]}）· ${cnt.pool}（${cnt.poolCls?.match(/text-\w+-\d+/)?.[0]}）`);
+    await waitFor(`document.querySelector('[data-testid="pm-brain-tool-calls"]') && document.querySelector('[data-testid="regime-up-share"]') && document.querySelector('[data-testid="regime-ma20-沪深300"]')`, 15000);
+    const tools = await ev(`document.querySelector('[data-testid="pm-brain-tool-calls"]')?.innerText`);
+    const reg = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]');
+      return { up: q('regime-up-share')?.innerText, upCls: q('regime-up-share')?.className, ma: q('regime-ma20-沪深300')?.innerText, maCls: q('regime-ma20-沪深300')?.className,
+        m5: q('regime-margin-5d')?.innerText, m5Cls: q('regime-margin-5d')?.className, har: q('regime-har')?.innerText ?? '' }; })()`);
+    check('W4. 盘前：缺 n_tool_calls → 工具调用 —；上涨 30% 为绿、较 MA20 恰为 0 中性、两融 +1.2% 为红、HAR 缺失 —',
+      String(tools).trim() === '—' && near(reg.up, 0.3, 100) && toneOf(reg.upCls) === -1 && near(reg.ma, 0, 100) && toneOf(reg.maCls) === 0 && near(reg.m5, 0.012, 100) && toneOf(reg.m5Cls) === 1 && reg.har.trim() === '—',
+      `工具调用 ${tools} · 上涨 ${reg.up} · 较MA20 ${reg.ma}（${reg.maCls.match(/text-\w+-\d+/)?.[0]}）· 两融 ${reg.m5} · HAR ${reg.har}`);
+
+    // 工作台：同样的改写
+    await ev(`document.querySelector('[data-testid="nav-cockpit"]').click(), true`);
+    await waitFor(`document.querySelector('[data-testid="fp-return"]') && document.querySelector('[data-testid="mb-up-share"]') && document.querySelector('[data-testid="brain-tool-calls"]')`, 20000);
+    const ck = await ev(`(() => { const q = (id) => document.querySelector('[data-testid="' + id + '"]'); return { ret: q('fp-return')?.innerText, retCls: q('fp-return')?.className, pool: q('fp-pool-ew')?.innerText, poolCls: q('fp-pool-ew')?.className,
+      tools: q('brain-tool-calls')?.innerText, up: q('mb-up-share')?.innerText, upCls: q('mb-up-share')?.className, ma: q('mb-hs300-ma20')?.innerText, maCls: q('mb-hs300-ma20')?.className,
+      m5: q('mb-margin-5d')?.innerText, m5Cls: q('mb-margin-5d')?.className, other: q('orders-other-skips')?.innerText ?? '' }; })()`);
+    let ck1 = null;
+    if (k1) {
+      await ev(`document.querySelector('[data-testid="fp-tier-btn-${k1}"]')?.click(), true`);
+      await waitFor(`document.querySelector('[data-testid="fp-tier-btn-${k1}"]')?.className.includes('bg-blue-600')`, 5000);
+      ck1 = await ev(`({ ret: document.querySelector('[data-testid="fp-return"]')?.innerText, retCls: document.querySelector('[data-testid="fp-return"]')?.className })`);
+      await ev(`document.querySelector('[data-testid="fp-tier-btn-${k0}"]')?.click(), true`);
+    }
+    check('W5. 工作台正式账户：−2.34% 绿 / +1.23% 红；另一档 +4.56% 红',
+      near(ck.ret, -0.0234, 100) && toneOf(ck.retCls) === -1 && near(ck.pool, 0.0123, 100) && toneOf(ck.poolCls) === 1 && (!k1 || (near(ck1.ret, 0.0456, 100) && toneOf(ck1.retCls) === 1)),
+      `${ck.ret} / ${ck.pool} / ${ck1?.ret ?? '—'}`);
+    check('W6. 工作台：缺 n_tool_calls → —；晴雨表上涨 30% 绿、较 MA20 为 0 中性、两融 +1.20% 红；委托表单列“不足一手”与“无参考价”',
+      String(ck.tools).trim() === '—' && near(ck.up, 0.3, 100) && toneOf(ck.upCls) === -1 && toneOf(ck.maCls) === 0 && near(ck.m5, 0.012, 100) && toneOf(ck.m5Cls) === 1 && /1 只卖单/.test(ck.other) && /1 只没有参考价/.test(ck.other),
+      `工具调用 ${ck.tools} · 上涨 ${ck.up} · 较MA20 ${ck.ma} · 两融 ${ck.m5} · ${ck.other.replace(/\n/g, ' ')}`);
+  } finally {
+    setRewrite(null);
+    await send('Fetch.disable');
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
+  }
+}
+
+// ================================================================ H 系列：我的持仓顾问台（F2）——录入一笔持仓 → 诊断出现 → 删除，页面数字 = /api/v2/holdings/*
+// 只写测试库：必须显式设 QM_E2E_HOLDINGS_WRITE=1（确认后端的 QM_V2_HOLDINGS_DB 指向测试库）；测试只新建、修改、删除它自己建的账户。
+const apiw = async (method, p, body) => {
+  const r = await fetch(`${APP}/api${p}`, { method, headers: { 'X-QM-Local': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  let j = null;
+  try { j = await r.json(); } catch {}
+  return { status: r.status, body: j };
+};
+const satBefore = (d) => { const t = new Date(`${d}T00:00:00Z`); do { t.setUTCDate(t.getUTCDate() - 1); } while (t.getUTCDay() !== 6); return t.toISOString().slice(0, 10); };
+
+async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
+  const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
+    const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(v))});
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const click = (tid) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false; el.click(); return true; })()`);
+  const tx = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.innerText ?? null`);
+  const cls = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.className ?? ''`);
+
+  const metaR = await fetch(`${APP}/api/v2/holdings/meta`);
+  if (metaR.status !== 404) {
+    // H00 构造“后端没有 V2 持仓接口”（8780 上的生产服务就是这样）：/meta 改成 404 → 页面如实说明，不显示任何持仓面板或示意数据，也不再请求账户
+    setRewrite((url) => (/\/api\/v2\/holdings\//.test(url) ? { __status: 404, body: { detail: 'Not Found' } } : undefined));
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/holdings/*', requestStage: 'Response' }] });
+    let u = null;
+    try {
+      await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+      await waitFor(`document.querySelector('[data-testid="hv-unavailable"]')`, 10000);
+      u = await ev(`({ txt: document.querySelector('[data-testid="hv-unavailable"]')?.innerText ?? '', panels: ['hv-accounts', 'hv-positions', 'hv-diag', 'hv-csv'].filter(t => document.querySelector('[data-testid="' + t + '"]')),
+        digits: (document.querySelector('[data-testid="holdings-view"]')?.innerText ?? '').replace(/\\d{4}-\\d{2}-\\d{2}/g, '').replace(/\\b(404|v2|8780|5173|518\\d|879\\d)\\b/gi, '').match(/.{0,6}\\d.{0,6}/g) ?? [] })`);
+    } finally {
+      setRewrite(null);
+      await send('Fetch.disable');
+    }
+    check('H00. 构造后端没有 V2 持仓接口（/meta 404）：持仓页如实说明“没有接口”，不显示账户 / 持仓 / 诊断 / CSV 面板，页面上除日期与端口号外没有数字',
+      !!u && u.txt.includes('没有 V2 个人持仓接口') && u.panels.length === 0 && u.digits.length === 0, u ? `面板 ${u.panels.join(',') || '无'} · 其他数字 ${u.digits.length} 处${u.digits.length ? '：' + u.digits.slice(0, 3).join(' | ') : ''}` : '没有出现说明');
+    // 关闭改写后重新载入页面，后面的检查读真实接口
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
+  }
+  await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+  await waitFor(`document.querySelector('[data-testid="holdings-view"]')`, 10000);
+  if (metaR.status === 404) {
+    const ok = await waitFor(`document.querySelector('[data-testid="hv-unavailable"]')?.innerText.includes('没有 V2 个人持仓接口')`, 10000);
+    check('H0. 后端没有挂载 V2 持仓接口：持仓页如实说明、不显示任何示意数据', ok && !(await ev(`!!document.querySelector('[data-testid="hv-positions"]')`)), '（这个后端没有 /api/v2/holdings，H 系列其余项无法执行）');
+    check('H*. 持仓页的写入测试需要挂载了 V2 持仓接口、且用测试库的后端（例如 8790）', false, '在 V2 后端上重跑：QM_API_TARGET=http://127.0.0.1:8790 起 vite，并设 QM_E2E_HOLDINGS_WRITE=1');
+    return;
+  }
+  const meta = await metaR.json();
+  await waitFor(`document.querySelector('[data-testid="hv-meta"]')`, 20000);
+  const privacy = await tx('hv-privacy');
+  const metaTxt = (await tx('hv-meta')) ?? '';
+  const h0ok = privacy === meta.privacy && metaTxt.includes(meta.rules_version) && meta.styles.every((s) => metaTxt.includes(s)) && metaTxt.includes(meta.db_exists ? '已建' : '尚未创建');
+  check('H0. 持仓页：隐私说明、库状态、规则版本、可选风格 = /api/v2/holdings/meta', h0ok,
+    h0ok ? `${meta.rules_version} · ${meta.styles.join('/')} · 库${meta.db_exists ? '已建' : '未建'}` : `页面：${String(privacy).slice(0, 30)} | ${metaTxt.slice(0, 80)} | ${(await tx('hv-unavailable')) ?? ''}`.slice(0, 220));
+  if (process.env.QM_E2E_HOLDINGS_WRITE !== '1') {
+    check('H*. 录入 → 诊断 → 删除需要 QM_E2E_HOLDINGS_WRITE=1（确认后端用的是测试库，不是个人持仓库）', false, '未设置，H 系列写入项没有执行');
+    return;
+  }
+
+  const name = `E2E-F2-${Date.now()}`;
+  const style = meta.styles.includes('均衡') ? '均衡' : meta.styles[0];
+  let id = null;
+  try {
+    // H1 新建账户（页面表单）
+    if (!(await ev(`!!document.querySelector('[data-testid="hv-account-form"]')`))) await click('hv-account-new');
+    await waitFor(`document.querySelector('[data-testid="hv-acc-name"]')`, 5000);
+    await setVal('hv-acc-name', name);
+    await setVal('hv-acc-style', style);
+    await setVal('hv-acc-capital', '200000');
+    for (const b of ['MAIN', 'CHINEXT']) await ev(`(() => { const el = document.querySelector('[data-testid="hv-acc-board-${b}"]'); if (el && !el.checked) el.click(); return true; })()`);
+    await click('hv-acc-submit');
+    await waitFor(`document.querySelector('[data-testid="hv-account-msg-ok"]')?.innerText.includes(${JSON.stringify(name)})`, 15000);
+    const accs = (await apiw('GET', '/v2/holdings/accounts')).body || [];
+    const acc = accs.find((a) => a.name === name);
+    id = acc?.id ?? null;
+    await waitFor(`document.querySelector('[data-testid="hv-account-select"]')?.value === ${JSON.stringify(String(id))} && document.querySelector('[data-testid="hv-account-style"]')`, 10000);
+    const info = { style: await tx('hv-account-style'), cap: await tx('hv-account-capital'), boards: await tx('hv-account-boards'), sel: await ev(`document.querySelector('[data-testid="hv-account-select"]')?.value`) };
+    check('H1. 页面新建账户 → /api/v2/holdings/accounts 里有它，页面显示的风格 / 本金 / 板块 = 接口', !!acc && info.sel === String(id) && info.style === acc.style_preference && near(info.cap, acc.capital) && acc.boards.every((b) => info.boards.includes({ MAIN: '主板', CHINEXT: '创业板', STAR: '科创板', BSE: '北交所' }[b])),
+      acc ? `#${id} ${acc.style_preference} · ${info.cap} · ${info.boards}` : '接口里没有这个账户');
+    if (!id) return;
+
+    // H2 校验错误一次全部显示 = 接口（同一请求体直接 POST 到接口对照；校验不通过，不写入）
+    const sat = satBefore(d);
+    const badBody = { ticker: '600000', buy_date: sat, shares: 150, price: -1, fees: -3 };
+    await setVal('hv-lot-ticker', badBody.ticker);
+    await setVal('hv-lot-date', badBody.buy_date);
+    await setVal('hv-lot-shares', badBody.shares);
+    await setVal('hv-lot-price', badBody.price);
+    await setVal('hv-lot-fees', badBody.fees);
+    await click('hv-lot-submit');
+    await waitFor(`document.querySelectorAll('[data-testid="hv-lot-msg-error"]').length > 0`, 10000);
+    const pageErr = await ev(`[...document.querySelectorAll('[data-testid="hv-lot-msg-error"]')].map(x => x.dataset.field + '|' + x.innerText)`);
+    const apiErr = await apiw('POST', `/v2/holdings/lots?account=${id}`, badBody);
+    const want = (apiErr.body?.detail?.errors || []).map((e) => `${e.field}|${e.msg}`);
+    const pageSet = pageErr.map((s) => { const [f, t] = s.split('|'); return `${f}|${t.split('：').slice(1).join('：')}`; });
+    check('H2. 录入校验：错误一次全部列出，字段与说明 = 接口的 422 返回（且没有写入）', apiErr.status === 422 && want.length >= 3 && want.length === pageSet.length && want.every((w) => pageSet.includes(w)),
+      `${pageSet.length} 处：${pageSet.map((s) => s.split('|')[0]).join('、')}（接口 ${want.length} 处）`);
+
+    // H3 录入两笔有效持仓：A 成本低于 as_of 收盘（浮盈），B 成本高于 as_of 收盘（浮亏）
+    const buyDate = dates.runs[0];
+    const pick = async (t) => (await api(`/stock/${t}/prices?start=${d}&end=${d}`)).slice(-1)[0]?.close;
+    const A = '600000.SH';
+    const B = '300750.SZ';
+    const cA = await pick(A);
+    const cB = await pick(B);
+    const pA = Math.round(cA * 0.9 * 100) / 100;
+    const pB = Math.round(cB * 1.1 * 100) / 100;
+    for (const [t, p, n] of [[A, pA, 1000], [B, pB, 100]]) {
+      await setVal('hv-lot-ticker', t);
+      await setVal('hv-lot-date', buyDate);
+      await setVal('hv-lot-shares', n);
+      await setVal('hv-lot-price', p);
+      await setVal('hv-lot-fees', 5);
+      await setVal('hv-lot-rationale', 'E2E 测试批次');
+      await click('hv-lot-submit');
+      await waitFor(`document.querySelector('[data-testid="hv-lot-msg-ok"]')?.innerText.includes(${JSON.stringify(t)})`, 15000);
+    }
+    await waitFor(`document.querySelectorAll('[data-testid="hv-pos-row"]').length === 2`, 20000);
+    const val = (await apiw('GET', `/v2/holdings/valuation?account=${id}&date=${d}`)).body;
+    const rows = await ev(`[...document.querySelectorAll('[data-testid="hv-pos-row"]')].map(r => { const t = r.dataset.ticker; const q = (p) => document.querySelector('[data-testid="' + p + t + '"]');
+      return { t, shares: q('hv-pos-shares-').innerText, sell: q('hv-pos-sellable-').innerText, cost: q('hv-pos-cost-').innerText, close: q('hv-pos-close-').innerText, mv: q('hv-pos-mv-').innerText,
+        pnl: q('hv-pos-pnl-').innerText, pnlCls: q('hv-pos-pnl-').className, pct: q('hv-pos-pnlpct-').innerText, pctCls: q('hv-pos-pnlpct-').className }; })`);
+    const badPos = (val?.positions || []).filter((p) => {
+      const r = rows.find((x) => x.t === p.ticker);
+      const [s1, s2] = String(r?.sell ?? '').split('/').map((x) => numOf(x));
+      return !r || numOf(r.shares) !== p.shares || s1 !== p.sellable_today || s2 !== p.sellable_next_session || !near(r.cost, p.avg_cost) || !near(r.close.split('（')[0], p.close)
+        || !near(r.mv, p.market_value) || !near(r.pnl, p.unrealized_pnl) || toneOf(r.pnlCls) !== sgn(p.unrealized_pnl) || !near(r.pct, p.unrealized_pct, 100) || toneOf(r.pctCls) !== sgn(p.unrealized_pct);
+    });
+    const signs = (val?.positions || []).map((p) => sgn(p.unrealized_pnl)).sort().join(',');
+    check('H3. 录入两笔 → 持仓表的股数 / 可卖 / 平均成本 / 收盘价 / 市值 / 浮盈（元、%）= /valuation，浮盈红、浮亏绿（两种符号都出现）',
+      val?.positions?.length === 2 && badPos.length === 0 && signs === '-1,1', badPos.length ? JSON.stringify(rows) : rows.map((r) => `${r.t} ${r.shares} 股 浮盈 ${r.pnl}`).join(' · '));
+    const sum = { mv: await tx('hv-sum-mv'), pnl: await tx('hv-sum-pnl'), check: await tx('hv-check') };
+    check('H3b. 持仓汇总：市值、浮动盈亏、会计核对 = /valuation summary / checks', near(sum.mv, val.summary.market_value) && near(sum.pnl, val.summary.unrealized_pnl) && sum.check.includes(val.checks.passed ? '通过' : '未通过'),
+      `市值 ${sum.mv} · 浮盈 ${sum.pnl} · ${sum.check}`);
+
+    // H4 诊断出现：每只持仓的动作（六选一）、触发规则、止损价、建议股数、预计到手 = /diagnosis
+    await waitFor(`document.querySelectorAll('[data-testid="hv-diag-row"]').length === 2`, 60000);
+    const dg = (await apiw('GET', `/v2/holdings/diagnosis?account=${id}&date=${d}`)).body;
+    const drows = await ev(`[...document.querySelectorAll('[data-testid="hv-diag-row"]')].map(r => { const t = r.dataset.ticker; const q = (p) => document.querySelector('[data-testid="' + p + t + '"]');
+      return { t, action: q('hv-diag-action-').innerText, rules: q('hv-diag-rules-').dataset.rules, stop: q('hv-diag-stop-')?.innerText ?? null, shares: q('hv-diag-shares-').innerText, net: q('hv-diag-net-').innerText }; })`);
+    const ACTIONS = dg?.actions || [];
+    const badDg = (dg?.holdings || []).filter((h) => {
+      const r = drows.find((x) => x.t === h.ticker);
+      return !r || r.action !== h.action || !ACTIONS.includes(r.action) || r.rules !== h.triggered_rules.join(',') || !near(r.stop, h.price_levels.stop)
+        || (Number.isFinite(h.suggested_shares) ? numOf(r.shares.split('股')[0]) !== h.suggested_shares : !r.shares.startsWith('—')) || !near(r.net, h.estimated_sell?.net);
+    });
+    const interim = await tx('hv-diag-interim');
+    const sumOk = ACTIONS.length === 6 && await ev(`${JSON.stringify(ACTIONS)}.every(a => Number(document.querySelector('[data-testid="hv-diag-summary-' + a + '"]')?.dataset.n) === ${JSON.stringify(dg?.summary || {})}[a])`);
+    check('H4. 诊断出现：每只持仓的动作（六个动作之一）、触发规则、止损价、建议股数、预计到手金额 = /diagnosis；汇总与临时提供者说明照实显示',
+      dg?.holdings?.length === 2 && badDg.length === 0 && sumOk && interim === dg.interim_notice, badDg.length ? JSON.stringify(drows) : drows.map((r) => `${r.t} ${r.action}（${r.rules || '无'}）止损 ${r.stop}`).join(' · '));
+
+    // H4b 页面显示的是接口给的最终动作，不是自己从触发规则推出来的：把 /diagnosis 的响应改写成“最终动作 ≠ 第一条触发规则的建议”
+    //     （真实情形：止损 / 止盈不够两条规则确认、被降级；今天的真实数据里两者恰好相同，所以要构造）
+    const hx = dg.holdings[0];
+    const alt = ACTIONS.find((a) => a !== hx.action && a !== hx.all_triggered?.[0]?.action);
+    const why = 'E2E 构造：只有一条规则建议、要求至少两条，降级';
+    setRewrite((url, j) => (/\/api\/v2\/holdings\/diagnosis\?/.test(url)
+      ? { ...j, holdings: j.holdings.map((h) => (h.ticker === hx.ticker ? { ...h, action: alt, skipped: [...(h.skipped || []), { action: h.action, rules: h.triggered_rules, why }] } : h)) }
+      : undefined));
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/holdings/diagnosis*', requestStage: 'Response' }] });
+    let shown = null;
+    let skippedShown = false;
+    try {
+      await ev(`document.querySelector('[data-testid="nav-premarket"]').click(), true`);
+      await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 10000);
+      await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+      await waitFor(`document.querySelector('[data-testid="hv-account-select"]')`, 15000);
+      await setVal('hv-account-select', id);
+      await waitFor(`document.querySelector('[data-testid="hv-diag-action-${hx.ticker}"]')?.innerText === ${JSON.stringify(alt)}`, 60000);
+      shown = await tx(`hv-diag-action-${hx.ticker}`);
+      skippedShown = await ev(`document.querySelector('[data-testid="hv-diag-row"][data-ticker="${hx.ticker}"]')?.innerText.includes(${JSON.stringify(why)}) ?? false`);
+    } finally {
+      setRewrite(null);
+      await send('Fetch.disable');
+    }
+    check('H4b. 构造“最终动作 ≠ 第一条触发规则的建议”：页面显示接口给的最终动作，并列出没采用的动作和原因', shown === alt && skippedShown, `${hx.ticker}：页面 ${shown}（构造的最终动作 ${alt}，第一条触发规则建议 ${hx.all_triggered?.[0]?.action ?? '无'}）`);
+    // 恢复成真实数据（重新进入页面、选回测试账户）
+    await ev(`document.querySelector('[data-testid="nav-premarket"]').click(), true`);
+    await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 10000);
+    await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+    await waitFor(`document.querySelector('[data-testid="hv-account-select"]')`, 15000);
+    await setVal('hv-account-select', id);
+    await waitFor(`document.querySelector('[data-testid="hv-diag-action-${hx.ticker}"]')?.innerText === ${JSON.stringify(hx.action)}`, 60000);
+
+    // H5 规则明细与换股配对 = /diagnosis/{ticker}
+    await click(`hv-diag-detail-btn-${A}`);
+    const det = (await apiw('GET', `/v2/holdings/diagnosis/${A}?account=${id}&date=${d}`)).body;
+    const r7 = det?.holding?.rules?.find((r) => r.rule_id === 'R7_alpha_swap');
+    await waitFor(`document.querySelectorAll('[data-testid="hv-rule-row"]').length === ${det?.holding?.rules?.length ?? -1}`, 60000);
+    const sw = await ev(`({ status: document.querySelector('[data-testid="hv-swap"]')?.dataset.status, expl: document.querySelector('[data-testid="hv-swap-explanation"]')?.innerText ?? null,
+      n: document.querySelectorAll('[data-testid="hv-swap-row"]').length, rules: [...document.querySelectorAll('[data-testid="hv-rule-row"]')].map(x => x.dataset.rule + ':' + x.dataset.status) })`);
+    const nEval = Array.isArray(r7?.evidence?.numbers?.evaluated) ? r7.evidence.numbers.evaluated.length : 0;
+    check('H5. 规则明细（每条规则的状态）与换股配对（R7 状态、说明、候选测算行数）= /diagnosis/{代码}',
+      !!r7 && sw.status === r7.status && sw.expl === r7.explanation && sw.n === nEval && JSON.stringify(sw.rules) === JSON.stringify(det.holding.rules.map((r) => `${r.rule_id}:${r.status}`)),
+      `R7 ${sw.status}（候选 ${sw.n} 行）：${String(sw.expl).slice(0, 60)}…`);
+
+    // H6 修改批次：A 的股数 1000 → 1100
+    const lots = (await apiw('GET', `/v2/holdings/lots?account=${id}`)).body || [];
+    const lotA = lots.find((l) => l.ticker === A);
+    const lotB = lots.find((l) => l.ticker === B);
+    await click(`hv-pos-lots-btn-${A}`);
+    await waitFor(`document.querySelector('[data-testid="hv-lot-edit-${lotA.id}"]')`, 5000);
+    await click(`hv-lot-edit-${lotA.id}`);
+    await waitFor(`document.querySelector('[data-testid="hv-lot-form"]')?.dataset.mode === 'edit'`, 5000);
+    await setVal('hv-lot-shares', 1100);
+    await click('hv-lot-submit');
+    await waitFor(`document.querySelector('[data-testid="hv-pos-shares-${A}"]')?.innerText.replace(/,/g, '') === '1100'`, 20000);
+    const lotA2 = (await apiw('GET', `/v2/holdings/lots/${lotA.id}`)).body;
+    check('H6. 修改批次（股数 1000 → 1100）→ 接口里的批次与页面持仓股数都变成 1100', lotA2?.shares === 1100 && (await tx(`hv-pos-shares-${A}`)).replace(/,/g, '') === '1100', `批次 #${lotA.id} ${lotA2?.shares} 股`);
+
+    // H7 记录一笔卖出：A 卖 100 股（as_of 当天，按收盘价）→ 持仓 1000 股、出现卖出流水、已实现盈亏 = 接口
+    await setVal('hv-sell-ticker', A);
+    await setVal('hv-sell-date', d);
+    await setVal('hv-sell-shares', 100);
+    await setVal('hv-sell-price', cA);
+    await setVal('hv-sell-fees', 5);
+    await click('hv-sell-submit');
+    await waitFor(`document.querySelector('[data-testid="hv-sell-msg-ok"]') && document.querySelector('[data-testid="hv-pos-shares-${A}"]')?.innerText.replace(/,/g, '') === '1000'`, 20000);
+    const val2 = (await apiw('GET', `/v2/holdings/valuation?account=${id}&date=${d}`)).body;
+    const txns = (await apiw('GET', `/v2/holdings/transactions?account=${id}`)).body || [];
+    const sellTx = txns.find((x) => x.type === 'sell' && x.ticker === A);
+    const pageTx = await ev(`[...document.querySelectorAll('[data-testid="hv-txn-row"]')].map(x => x.dataset.txnId + ':' + x.dataset.type)`);
+    const realized = await tx('hv-sum-realized');
+    check('H7. 记录卖出 100 股 → 持仓 1000 股、流水表出现这笔卖出、已实现盈亏 = /valuation', !!sellTx && pageTx.includes(`${sellTx.id}:sell`) && val2.positions.find((p) => p.ticker === A)?.shares === 1000 && near(realized, val2.summary.realized_pnl),
+      `卖出流水 #${sellTx?.id} · 已实现 ${realized}（接口 ${val2.summary.realized_pnl?.toFixed(2)}）`);
+
+    // H8 CSV 导入预览（dry_run）：行数 / 通过 / 错误与行号 = 接口；不写入，“确认导入”不可点
+    const csv = `ticker,buy_date,shares,price,fees\n000001.SZ,${buyDate},100,10,5\n000002.SZ,${sat},150,8,5\n`;
+    await setVal('hv-csv-kind', 'lots');
+    await setVal('hv-csv-text', csv);
+    await click('hv-csv-dryrun');
+    await waitFor(`document.querySelector('[data-testid="hv-csv-result"]')?.dataset.dry === 'true'`, 15000);
+    const apiDry = (await apiw('POST', `/v2/holdings/import?account=${id}&kind=lots&dry_run=true`, { csv })).body;
+    const csvPage = await ev(`({ rows: document.querySelector('[data-testid="hv-csv-rows"]')?.innerText, valid: document.querySelector('[data-testid="hv-csv-valid"]')?.innerText, nerr: document.querySelector('[data-testid="hv-csv-nerr"]')?.innerText,
+      lines: [...document.querySelectorAll('[data-testid="hv-csv-msg-error"]')].map(x => x.dataset.line + ':' + x.dataset.field), commitDisabled: document.querySelector('[data-testid="hv-csv-commit"]')?.disabled })`);
+    const lotsAfter = (await apiw('GET', `/v2/holdings/lots?account=${id}`)).body || [];
+    check('H8. CSV 预览校验：行数、通过行数、错误（行号与字段）= 接口 dry_run；预览不写入、“确认导入”不可点',
+      numOf(csvPage.rows) === apiDry.rows && numOf(csvPage.valid) === apiDry.valid_rows && numOf(csvPage.nerr) === apiDry.errors.length && apiDry.errors.length > 0
+        && JSON.stringify(csvPage.lines) === JSON.stringify(apiDry.errors.map((e) => `${e.line}:${e.field}`)) && csvPage.commitDisabled === true && lotsAfter.length === 2,
+      `${csvPage.rows} 行 / 通过 ${csvPage.valid} / 错误 ${csvPage.nerr}：${csvPage.lines.join(' ')} · 批次仍是 ${lotsAfter.length} 笔`);
+
+    // H8b CSV 确认导入：只留合法的一行 → 预览无错误 → “确认导入”可点 → 写入 1 行，接口里多一笔批次，持仓表多一只
+    const csvOk = `ticker,buy_date,shares,price,fees\n000001.SZ,${buyDate},100,10,5\n`;
+    await setVal('hv-csv-text', csvOk);
+    await click('hv-csv-dryrun');
+    await waitFor(`document.querySelector('[data-testid="hv-csv-result"]')?.dataset.dry === 'true' && document.querySelector('[data-testid="hv-csv-nerr"]')?.innerText === '0' && document.querySelector('[data-testid="hv-csv-commit"]')?.disabled === false`, 15000);
+    await click('hv-csv-commit');
+    await waitFor(`document.querySelector('[data-testid="hv-csv-result"]')?.dataset.committed === 'true' && document.querySelector('[data-testid="hv-pos-row"][data-ticker="000001.SZ"]')`, 30000);
+    const lotsImp = (await apiw('GET', `/v2/holdings/lots?account=${id}`)).body || [];
+    const impTxt = await tx('hv-csv-imported');
+    check('H8b. CSV 确认导入：预览无错后才可确认，写入行数 = 1，接口里多一笔 000001.SZ 批次、持仓表出现这只股票',
+      numOf(impTxt) === 1 && lotsImp.length === 3 && lotsImp.some((l) => l.ticker === '000001.SZ' && l.shares === 100) && (await ev(`!!document.querySelector('[data-testid="hv-pos-row"][data-ticker="000001.SZ"]')`)),
+      `写入 ${impTxt} 行 · 批次 ${lotsImp.length} 笔`);
+
+    // H9 删除批次 B → 持仓里没有 B（= /valuation），诊断只剩一只
+    await click(`hv-pos-lots-btn-${B}`);
+    await waitFor(`document.querySelector('[data-testid="hv-lot-delete-${lotB.id}"]')`, 5000);
+    await click(`hv-lot-delete-${lotB.id}`);
+    await waitFor(`document.querySelector('[data-testid="hv-lot-delete-confirm-${lotB.id}"]')`, 5000);
+    await click(`hv-lot-delete-confirm-${lotB.id}`);
+    await waitFor(`!document.querySelector('[data-testid="hv-pos-row"][data-ticker="${B}"]') && document.querySelectorAll('[data-testid="hv-diag-row"]').length === 2`, 60000);
+    const val3 = (await apiw('GET', `/v2/holdings/valuation?account=${id}&date=${d}`)).body;
+    const nDiag = await ev(`document.querySelectorAll('[data-testid="hv-diag-row"]').length`);
+    check('H9. 删除批次 → 接口与页面持仓里都没有这只股票，诊断只数 = 剩下的持仓只数', !val3.positions.some((p) => p.ticker === B) && (await ev(`document.querySelectorAll('[data-testid="hv-pos-row"]').length`)) === val3.positions.length && nDiag === val3.positions.length,
+      `剩 ${val3.positions.map((p) => p.ticker).join('、')}（诊断 ${nDiag} 只）`);
+
+    // H10 删除账户（两步确认）→ 接口里没有这个账户
+    await click('hv-account-delete');
+    await waitFor(`document.querySelector('[data-testid="hv-account-delete-confirm"]')`, 5000);
+    await click('hv-account-delete-confirm');
+    await waitFor(`document.querySelector('[data-testid="hv-account-msg-ok"]')?.innerText.includes('已删除账户')`, 15000);
+    const accs2 = (await apiw('GET', '/v2/holdings/accounts')).body || [];
+    check('H10. 页面删除账户（两步确认）→ 接口里没有这个账户', !accs2.some((a) => a.id === id), `账户 #${id} 已删除`);
+    if (!accs2.some((a) => a.id === id)) id = null;
+  } finally {
+    if (id !== null) {
+      const r = await apiw('DELETE', `/v2/holdings/accounts/${id}?confirm=true`);
+      console.log(`  （清理：删除测试账户 #${id} → ${r.status}）`);
+    }
+  }
 }
 
 async function main() {
@@ -324,8 +718,30 @@ async function main() {
   const consoleErrors = [];
   const badResponses = [];
   const apiResponses = []; // 每个 /api 响应的状态码（V13b 用）
+  // W 系列的接口改写：rewriteFn(url, json) 返回改写后的 JSON，返回 undefined 表示原样放行
+  let rewriteFn = null;
+  const setRewrite = (fn) => { rewriteFn = fn; };
+  const onPaused = async (p) => {
+    const rid = p.requestId;
+    try {
+      if (!rewriteFn || p.responseErrorReason || p.responseStatusCode !== 200) { await send('Fetch.continueRequest', { requestId: rid }); return; }
+      const b = await send('Fetch.getResponseBody', { requestId: rid });
+      const txt = b.base64Encoded ? Buffer.from(b.body, 'base64').toString('utf8') : b.body;
+      const out = rewriteFn(p.request.url, JSON.parse(txt));
+      if (out === undefined) { await send('Fetch.continueRequest', { requestId: rid }); return; }
+      // 返回 { __status, body } 时按指定状态码交回（构造 404 等）；否则按 200 交回改写后的 JSON
+      const status = out && typeof out === 'object' && '__status' in out ? out.__status : 200;
+      const payload = status === 200 ? out : out.body;
+      // no-store：构造的响应不能被浏览器缓存，否则关闭改写之后页面还可能读到它
+      await send('Fetch.fulfillRequest', { requestId: rid, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(JSON.stringify(payload)).toString('base64') });
+    } catch (err) {
+      console.error('rewrite error', p.request?.url, String(err).slice(0, 160));
+      try { await send('Fetch.continueRequest', { requestId: rid }); } catch {}
+    }
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (m.method === 'Fetch.requestPaused') { onPaused(m.params); return; }
     if (m.id && pending.has(m.id)) {
       const { res, rej } = pending.get(m.id);
       pending.delete(m.id);
@@ -370,20 +786,31 @@ async function main() {
   await send('Page.navigate', { url: APP + '/' });
   check('1. 页面挂载并选中最新运行日', await waitFor(`document.body.innerText.includes(${JSON.stringify(d)})`));
 
-  // ---------------------------------------------------------------- V2：导航分区、盘前作战室 v0、占位页、缺数据日期
-  await premarketChecks({ d, dates, formal, ev, waitFor, text, apiResponses });
-  await cockpitV2Checks({ d, dates, formal, ev, waitFor });
-  if (process.env.QM_E2E_ONLY === 'premarket') {
-    // 只跑 V 系列（用于变异测试：改坏页面后确认这些断言会失败）；正式验收必须跑全套
+  // 分组：v = V2 导航 / 盘前作战室 / 占位页 / 工作台 V16–V18；w = 接口改写；h = 我的持仓（写测试库）；legacy = 原有 2–11。
+  // QM_E2E_ONLY=v,h 之类只跑其中几组（变异测试用；premarket 是 v 的旧名）；不设就跑全套。1 号和 9 号总是跑。
+  const ONLY = (process.env.QM_E2E_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean).map((s) => (s === 'premarket' ? 'v' : s));
+  const inGroup = (g) => ONLY.length === 0 || ONLY.includes(g);
+  const finish = () => {
     const unexpected = consoleErrors.filter((x) => !/Failed to load resource|404/.test(x));
     check('9. 无未捕获异常、无 5xx、无非 404 的控制台错误', exceptions.length === 0 && badResponses.length === 0 && unexpected.length === 0,
       JSON.stringify({ exceptions: exceptions.slice(0, 2), badResponses: badResponses.slice(0, 3), unexpected: unexpected.slice(0, 2) }));
     ws.close();
     cleanup();
-    const failedOnly = results.filter((r) => !r.ok);
-    console.log(`\n[只跑 V 系列] ${results.length - failedOnly.length}/${results.length} passed`);
-    process.exit(failedOnly.length ? 1 : 0);
+    const failed = results.filter((r) => !r.ok);
+    console.log(`\n${ONLY.length ? `[只跑 ${ONLY.join(',')}] ` : ''}${results.length - failed.length}/${results.length} passed`);
+    process.exit(failed.length ? 1 : 0);
+  };
+
+  // ---------------------------------------------------------------- V2：导航分区、盘前作战室 v0、占位页、缺数据日期、工作台里 F1 改过的组件
+  if (inGroup('v')) {
+    await premarketChecks({ d, dates, formal, ev, waitFor, text, apiResponses });
+    await cockpitV2Checks({ d, dates, formal, ev, waitFor });
   }
+  // ---------------------------------------------------------------- 接口改写：卖单、无参考价、正负收益、缺字段、上涨不到一半
+  if (inGroup('w')) await rewriteChecks({ d, formal, ev, waitFor, send, setRewrite });
+  // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
+  if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite });
+  if (!inGroup('legacy')) finish();
 
   // 2. 委托表行数 = 正式日报 10 万档委托数（V2 默认进入盘前作战室，这里先切到工作台）
   await ev(`document.querySelector('[data-testid="nav-cockpit"]').click(), true`);
@@ -489,6 +916,8 @@ async function main() {
   await ev(`document.querySelector('[data-testid="cal-${pd}"]').click(), true`);
   await waitFor(`document.querySelector('[data-testid="positions-date"]')?.innerText.startsWith(${JSON.stringify(pd)})`);
   const posApi = await api(`/ledger/${acc}/positions?date=${pd}`);
+  // 日期标签先于持仓行更新：等行数稳定再数（原来立刻数，偶尔数到 0 行；断言本身不变）
+  await waitFor(`document.querySelectorAll('[data-testid^="hold-"]').length === ${posApi.positions.length}`, 8000);
   const nRows = await ev(`document.querySelectorAll('[data-testid^="hold-"]').length`);
   check('10e. 日历格子的当日盈亏 = 接口 daily_pnl', Math.abs(cellPnl - pick.daily_pnl) < 1e-6, `${pd}: ${cellPnl.toFixed(2)}`);
   check('10f. 点击日历后持仓表回放到那一天（行数与接口一致）', nRows === posApi.positions.length, `${nRows} 行`);
@@ -516,6 +945,7 @@ async function main() {
     await ev(`document.querySelector('[data-testid="hold-${held}"]')?.click(), true`);
     const sameDay = await waitFor(`document.querySelector('[data-testid="replay-trades"]')`, 8000);
     const tk = await api(`/ledger/${acc}/ticker/${held}`);
+    await waitFor(`document.querySelector('[data-testid="replay-trades"]')?.innerText.includes('成交（${tk.trades.length} 笔）')`, 8000);   // 等成交列表渲染完（原来偶尔读到半成品）
     const rtText = await text('[data-testid="replay-trades"]');
     check('10i. K 线复盘列出这只股票的全部 B / S 成交', sameDay && rtText.includes(`成交（${tk.trades.length} 笔）`) && /B 买入/.test(rtText), `${held} ${tk.trades.length} 笔`);
     await ev(`document.querySelector('[data-testid="replay-modal"]').parentElement.click(), true`);
@@ -541,6 +971,46 @@ async function main() {
     const px = (await ev(painted)) || [];
     check(`11. ${name}：图表已绘制`, px.length > 0 && px.every((n) => n > 50), `${px.length} 张画布，像素 ${px.join('/')}`);
   }
+
+  // 12. 研报页影子账本表 = /api/books（原来读不存在的顶层字段并兜底 “30 只”）。7 号把截面切到了最早的运行日，先切回最新运行日
+  await ev(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(d)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await waitFor(`document.querySelector('select')?.value === ${JSON.stringify(d)}`, 10000);
+  await sleep(1500);
+  const booksApi = await api(`/books/${d}`);
+  const bk = Object.keys(booksApi.books || {});
+  await ev(`document.querySelector('[data-testid="nav-research_reader"]').click(), true`);
+  await sleep(500);
+  await clickText('前瞻影子账本');
+  await waitFor(`document.querySelector('[data-testid="book-nav-${bk[0]}"]') && document.querySelector('[data-testid="book-last-positions"]')?.innerText.match(/\\d/)`, 20000);
+  const bt = await ev(`Object.fromEntries(${JSON.stringify(bk)}.map(k => { const q = (p) => document.querySelector('[data-testid="' + p + k + '"]')?.innerText ?? null; return [k, { nav: q('book-nav-'), bench: q('book-bench-'), cum: q('book-cum-'), ex: q('book-excess-'), topn: q('book-topn-') }]; }))`);
+  const badBooks = bk.filter((k) => { const b = booksApi.books[k]; const r = bt[k]; return !r || !near(r.nav, b.nav?.final_net) || !near(r.bench, b.nav?.final_bench) || !near(r.cum, b.nav?.cum_return_net, 100) || !near(r.ex, b.nav?.ann_net_excess, 100) || !near(r.topn, b.config?.top_n); });
+  const nav0 = await api(`/books/${d}/${encodeURIComponent(bk[0])}/nav`);
+  const lastPos = await ev(`document.querySelector('[data-testid="book-last-positions"]')?.innerText ?? ''`);
+  check('12. 研报页影子账本表：净值 / 基准 / 累计收益 / 年化超额 / 目标只数 = /api/books，选中账本的最新持仓 = nav 最后一行 n_positions', bk.length > 0 && badBooks.length === 0 && lastPos.includes(`最新持仓 ${nav0.slice(-1)[0]?.n_positions?.toLocaleString('zh-CN')} 只`),
+    badBooks.length ? `不符：${badBooks.slice(0, 2).map((k) => `${k} ${JSON.stringify(bt[k])}`).join(' | ')}` : `${bk.length} 本 · ${bk[0]} 目标 ${bt[bk[0]].topn} · ${lastPos.split('（')[0]}`);
+
+  // 13. 个股 K 线的窗口由所选截面决定：start = 截面 − 240 个自然日，end = 截面（原来写死从 2026-06-01 起、到最新一天）。
+  //     这一轮里个股页在最新运行日（6 号）和最早运行日（7 号切换之后的 11 号）都打开过，两种截面都要对得上
+  const shift = (x, n) => { const t = new Date(`${x}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+  const kUrls = apiResponses.filter((r) => /\/api\/stock\/[^/]+\/prices/.test(r.url)).map((r) => decodeURIComponent(r.url.replace(/^https?:\/\/[^/]+/, '')));
+  const kBad = kUrls.filter((u) => { const e = (u.match(/end=(\d{4}-\d{2}-\d{2})/) || [])[1]; const s = (u.match(/start=(\d{4}-\d{2}-\d{2})/) || [])[1]; return !e || !dates.runs.includes(e) || s !== shift(e, -240); });
+  const ends = [...new Set(kUrls.map((u) => (u.match(/end=(\d{4}-\d{2}-\d{2})/) || [])[1]))];
+  check('13. 个股 K 线请求的起止日期 = 所选截面往前 240 天 ～ 截面（不再写死起始日；换截面窗口跟着变）', kUrls.length > 0 && kBad.length === 0 && ends.includes(d),
+    kBad.length ? `不符：${kBad.slice(0, 2).join(' | ')}` : `${kUrls.length} 次请求，截面 ${ends.join('、')}：例 ${kUrls[0]}`);
+
+  // 14. 导出的执行单：各资金档的现金 / 目标只数来自接口，委托行 = 最小资金档里会下单的委托；不再出现写死的引擎版本、滑点、“一手（100股）”和档位说明
+  await ev(`document.querySelector('[data-testid="hdr-export-briefing"]')?.click(), true`);
+  await waitFor(`document.querySelector('[data-testid="br-markdown"]')?.textContent.includes('资金档位')`, 10000);
+  const md = await ev(`document.querySelector('[data-testid="br-markdown"]')?.textContent ?? ''`);
+  const brRows = await ev(`document.querySelectorAll('[data-testid="br-order-row"]').length`);
+  const tiersSorted = Object.entries(formal.tiers).sort((x, y) => x[1].aum - y[1].aum);
+  const t0 = tiersSorted[0][1];
+  const nValid = t0.orders_next_open.filter((o) => ['可执行', '无参考价'].includes(expectExec(o))).length;
+  const tierOk = tiersSorted.every(([, t]) => md.split('\n').some((l) => l.includes(`¥${Math.round(t.cash).toLocaleString('zh-CN')}`) && l.includes(`/ ${t.top_n.toLocaleString('zh-CN')} 只`)));
+  check('14. 导出执行单：各档现金与目标只数 = /api/formal，委托行数 = 最小资金档会下单的委托数，没有写死的引擎版本 / 滑点 / 一手 100 股 / 档位说明',
+    tierOk && brRows === nValid && !/v3\.5|滑点预估|一手（100股）|全市场配置|机构级分散|100000/.test(md),
+    `委托行 ${brRows}（期望 ${nValid}）· 档位行 ${tierOk ? '一致' : '不符'}`);
+  await ev(`document.querySelector('[data-testid="br-close"]')?.click(), true`);
 
   // 9. 运行时健康：没有未捕获异常、没有 5xx；控制台错误只允许“资源 404”（某些日期没有某类产物）
   const unexpected = consoleErrors.filter((x) => !/Failed to load resource|404/.test(x));

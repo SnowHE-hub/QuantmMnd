@@ -1,7 +1,7 @@
 import React from 'react';
 import { Gauge, TrendingUp, TrendingDown, Activity, DollarSign, Compass, BarChart2 } from 'lucide-react';
 import { MarketState } from '../../api/types';
-import { isNum, toneCls } from '../v2/format';
+import { BREADTH_RULE, breadthTone, isNum, toneCls } from '../v2/format';
 
 interface MarketBarometerProps {
   market: MarketState | null;
@@ -36,7 +36,7 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
   const rs60 = pct(style?.csi2000_vs_hs300_rs60, 1);
 
   // A 股配色：上涨家数过半为红、过半下跌为绿（按 up_share − 0.5 的正负）；两融 5 日变动按正负着色；缺数据中性
-  const upTone = isNum(breadth?.up_share) ? toneCls(breadth!.up_share! - 0.5) : toneCls(null);
+  const upTone = breadthTone(breadth?.up_share);
   const marginTone = toneCls(margin?.chg_5d);
 
   return (
@@ -65,7 +65,7 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
             较MA20:{' '}
-            <span className={`font-bold ${typeof hs300?.vs_ma20 !== 'number' ? 'text-slate-400' : hs300.vs_ma20 >= 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+            <span className={`font-bold ${toneCls(hs300?.vs_ma20)}`} data-testid="mb-hs300-ma20">
               {typeof hs300?.vs_ma20 === 'number' ? `${(hs300.vs_ma20 * 100).toFixed(1)}%` : '—'}
             </span>
           </div>
@@ -105,9 +105,10 @@ export const MarketBarometer: React.FC<MarketBarometerProps> = ({ market }) => {
             <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
             <span>市场多空广度</span>
           </div>
-          <div className="text-sm font-bold font-mono tabular-nums" title="breadth.up_share；过半上涨为红、过半下跌为绿">
+          <div className="text-sm font-bold font-mono tabular-nums" title={`breadth.up_share；${BREADTH_RULE}`}>
             今日上涨: <span className={upTone} data-testid="mb-up-share">{upShare === '—' ? upShare : `${upShare}%`}</span>
           </div>
+          <div className="text-[9px] text-slate-500" data-testid="mb-breadth-rule">（{BREADTH_RULE}）</div>
           <div className="text-[10px] text-slate-400 font-mono mt-0.5">
             站上MA20: <span className="text-amber-400 font-bold">{aboveMa20 === '—' ? aboveMa20 : `${aboveMa20}%`}</span>
           </div>

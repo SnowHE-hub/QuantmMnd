@@ -4,7 +4,8 @@ import type { BrainResponse, BypassEvent, FormalReport, TierData } from '../../a
 import type { RedTeamResponse } from '../../api/analytics';
 import { Panel, PanelState } from '../v2/Panel';
 import { PriceLevelBadge } from '../v2/PriceLevelBadge';
-import { BOARD_CN, DASH, fmtAum, fmtInt, fmtPct, fmtYuan, isNum, toneCls } from '../v2/format';
+import { BOARD_CN, DASH, fmtAum, fmtInt, fmtPct, fmtYuan, toneCls } from '../v2/format';
+import { EXEC_LABEL, execKind } from '../v2/orders';
 import type { ApiState } from '../v2/useApi';
 
 export const BRAIN_ACTION_CN: Record<string, string> = {
@@ -58,9 +59,11 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
   const orders = tier?.orders_next_open ?? [];
   const buys = orders.filter((o) => o.side === 'buy');
   const sells = orders.filter((o) => o.side === 'sell');
-  // est_shares = 0 有两种原因（formal.py）：参考价缺失（ref_close 为 NaN，est_value 为空）或买不起一个最小申报单位；分开标
-  const noRef = orders.filter((o) => !isNum(o.ref_close));
-  const skipped = orders.filter((o) => isNum(o.ref_close) && (o.est_shares ?? 0) === 0);
+  // 可执行性分类见 v2/orders.ts（与 formal.py 同语义）：买不起只算买单；卖单不足一手不卖出；参考价缺失单列
+  const kinds = orders.map((o) => execKind(o));
+  const skipped = orders.filter((_, i) => kinds[i] === 'unaffordable');
+  const belowLot = orders.filter((_, i) => kinds[i] === 'below_lot');
+  const noRef = orders.filter((_, i) => kinds[i] === 'no_ref' || kinds[i] === 'no_ref_skip');
   const buySum = buys.reduce((s, o) => s + (o.est_value ?? 0), 0);
   const boards = Array.isArray(tier?.boards) ? (tier!.boards as unknown as string[]) : tier?.boards ? [String(tier.boards)] : [];
 
@@ -76,7 +79,7 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
         { endpoint: bypass.endpoint, asOf: date, asOfNote: '接口不返回 as_of，按请求日期', status: bypass.status, error: bypass.error },
         { endpoint: redteam.endpoint, asOf: redteam.data?.meta?.as_of, status: redteam.status, error: redteam.error },
       ]}
-      note="A 股配色：买入红、卖出绿。“买不起”= 有参考价但 est_shares 为 0：按当前资金买不起一个最小申报单位，正式规则跳过、现金保留；“无参考价”= ref_close 缺失，无法估算。"
+      note="A 股配色：买入红、卖出绿。“买不起”= 有参考价的买单 est_shares 为 0：买不起一个最小申报单位，正式规则跳过、现金保留；“不足一手”= 卖单要减的金额不足一个申报单位，不卖出；“无参考价”= ref_close 缺失，无法估算。"
     >
       <PanelState status={formal.status} error={formal.error} what="正式日报" />
       {formal.data && (
@@ -105,11 +108,15 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                 <Stat label="现金" value={fmtYuan(tier.cash)} testid={`pm-cash-${sel}`} />
                 <Stat label="持仓" value={`${fmtInt(tier.holdings?.length ?? 0)} 只`} testid={`pm-holdings-count-${sel}`} />
                 <Stat label="委托（买 / 卖）" value={`${fmtInt(buys.length)} / ${fmtInt(sells.length)}`} testid={`pm-buy-sell-${sel}`} />
+                <Stat label="买单买不起，跳过" value={`${fmtInt(skipped.length)} 只`} cls={skipped.length ? 'text-amber-300' : undefined} testid={`pm-unaffordable-${sel}`} />
                 <Stat
-                  label={noRef.length ? '买不起 / 无参考价，跳过' : '买不起，跳过'}
-                  value={`${fmtInt(skipped.length)} 只${noRef.length ? ` / ${fmtInt(noRef.length)} 只` : ''}`}
-                  cls={skipped.length || noRef.length ? 'text-amber-300' : undefined}
-                  testid={`pm-unaffordable-${sel}`}
+                  label="卖单不足一手 / 无参考价"
+                  value={
+                    <>
+                      <span data-testid={`pm-belowlot-${sel}`}>{fmtInt(belowLot.length)}</span> 只 / <span data-testid={`pm-noref-${sel}`}>{fmtInt(noRef.length)}</span> 只
+                    </>
+                  }
+                  cls={belowLot.length || noRef.length ? 'text-amber-300' : undefined}
                 />
                 <Stat label="计划买入金额（参考价，未含费用）" value={fmtYuan(buySum)} testid={`pm-buy-sum-${sel}`} />
                 <Stat
@@ -119,10 +126,10 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
               </div>
               <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-4">
                 <span>
-                  开始以来收益 <span className={`font-mono ${toneCls(tier.return_since_start)}`}>{fmtPct(tier.return_since_start)}</span>
+                  开始以来收益 <span className={`font-mono ${toneCls(tier.return_since_start)}`} data-testid={`pm-return-${sel}`}>{fmtPct(tier.return_since_start)}</span>
                 </span>
                 <span>
-                  同期研究池等权 <span className={`font-mono ${toneCls(tier.pool_ew_since_start)}`}>{fmtPct(tier.pool_ew_since_start)}</span>
+                  同期研究池等权 <span className={`font-mono ${toneCls(tier.pool_ew_since_start)}`} data-testid={`pm-pool-${sel}`}>{fmtPct(tier.pool_ew_since_start)}</span>
                 </span>
                 {(tier.holdings?.length ?? 0) === 0 && <span className="text-slate-500">该档当前没有持仓（接口 holdings 为空）。</span>}
               </div>
@@ -183,9 +190,9 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                         </td>
                       </tr>
                     )}
-                    {orders.map((o) => {
-                      const skip = (o.est_shares ?? 0) === 0;
-                      const missingRef = !isNum(o.ref_close);
+                    {orders.map((o, i) => {
+                      const lab = EXEC_LABEL[kinds[i]];
+                      const skip = lab.warn;
                       const flag = flagBy[o.ticker];
                       const ev = majorBy[o.ticker];
                       const rules = rtBy[o.ticker];
@@ -224,18 +231,10 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
                             {fmtYuan(o.est_value)}
                           </td>
                           <td className="px-2 text-right text-slate-400">{fmtInt(o.rank_in_target)}</td>
-                          <td className="px-2 font-sans" data-testid={`pm-skip-${o.ticker}`}>
-                            {missingRef ? (
-                              <span className="text-amber-300" title="ref_close 缺失：没有参考价，无法估算股数（est_shares = 0、est_value 为空），这一笔不会下单">
-                                无参考价，跳过
-                              </span>
-                            ) : skip ? (
-                              <span className="text-amber-300" title="est_shares = 0：按当前资金买不起一个最小申报单位，正式规则跳过、现金保留">
-                                买不起，跳过
-                              </span>
-                            ) : (
-                              <span className="text-slate-500">可执行</span>
-                            )}
+                          <td className="px-2 font-sans" data-testid={`pm-skip-${o.ticker}`} data-exec={kinds[i]}>
+                            <span className={lab.warn ? 'text-amber-300' : 'text-slate-500'} title={lab.title}>
+                              {lab.text}
+                            </span>
                           </td>
                           <td className="px-2 font-sans" data-testid={`pm-brain-${o.ticker}`}>
                             {flag ? (
@@ -276,7 +275,7 @@ export const TierOrdersPanel: React.FC<Props> = ({ date, formal, brain, bypass, 
   );
 };
 
-const Stat: React.FC<{ label: string; value: string; cls?: string; testid?: string }> = ({ label, value, cls, testid }) => (
+const Stat: React.FC<{ label: string; value: React.ReactNode; cls?: string; testid?: string }> = ({ label, value, cls, testid }) => (
   <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
     <div className="text-[10px] text-slate-400">{label}</div>
     <div className={`font-mono font-bold mt-0.5 ${cls ?? 'text-white'}`} data-testid={testid}>

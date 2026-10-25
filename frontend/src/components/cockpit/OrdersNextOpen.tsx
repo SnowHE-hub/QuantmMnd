@@ -25,6 +25,7 @@ import {
   stepShares,
   tradeCost,
 } from '../../api/analytics';
+import { EXEC_LABEL, execKind, type OrderLike } from '../v2/orders';
 
 interface OrdersNextOpenProps {
   orders: OrderItem[];
@@ -113,14 +114,16 @@ export const OrdersNextOpen: React.FC<OrdersNextOpenProps> = ({
     return m;
   }, [riskCards]);
 
-  const severityOf = (ticker: string, shares: number) => {
+  // 可执行性按 v2/orders.ts 分类（与 formal.py 同语义）：原来 est_shares = 0 一律算“买不起”，卖单不足一手、参考价缺失也被算进去
+  const severityOf = (ticker: string, o: OrderLike) => {
     const hit = rtRules[ticker] || [];
     const flag = brainFlags.find((f) => f.ticker === ticker);
     const issues: string[] = hit.map((r) => redteam?.meta.rules[r] || r);
     if (flag?.reason) issues.push(`大脑理由：${flag.reason}`);
-    if (shares === 0) issues.push('按当前资金买不起一个最小申报单位，正式规则跳过，现金保留');
+    const k = execKind(o);
+    if (k !== 'ok') issues.push(EXEC_LABEL[k].title);
     const danger = hit.includes('brain_avoid_new_buy');
-    return { severity: danger ? 'danger' : hit.length || shares === 0 ? 'caution' : 'safe', issues } as const;
+    return { severity: danger ? 'danger' : hit.length || k !== 'ok' ? 'caution' : 'safe', issues } as const;
   };
 
   // ------------------------------------------------------------ 推演沙盒（按 T-052 模拟器同一套执行规则）
@@ -188,7 +191,9 @@ export const OrdersNextOpen: React.FC<OrdersNextOpenProps> = ({
   }, [rules, orders]);
 
   const g = redteam?.by_group?.excess_pool;
-  const skipped = orders.filter((o) => (o.est_shares || 0) === 0);
+  const skipped = orders.filter((o) => execKind(o) === 'unaffordable');
+  const belowLot = orders.filter((o) => execKind(o) === 'below_lot');
+  const noRef = orders.filter((o) => ['no_ref', 'no_ref_skip'].includes(execKind(o)));
 
   return (
     <div className="bg-[#0c1220]/90 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4" data-testid="orders-next-open">
@@ -298,9 +303,15 @@ export const OrdersNextOpen: React.FC<OrdersNextOpenProps> = ({
         <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-800/60 text-xs text-amber-200 flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div>
-            <div className="font-semibold text-amber-300">{skipped.length} 只买不起一个最小申报单位，正式规则跳过（est_shares = 0）</div>
+            <div className="font-semibold text-amber-300">{skipped.length} 只买单买不起一个最小申报单位，正式规则跳过（有参考价、est_shares = 0）</div>
             <p className="text-[11px] text-amber-400/90 mt-0.5">主板、创业板 100 股起；科创板 200 股起、1 股递增；北交所 100 股起、1 股递增。T-052b 验证过的替代规则都没有更好，所以保留跳过。</p>
           </div>
+        </div>
+      )}
+      {(belowLot.length > 0 || noRef.length > 0) && (
+        <div className="p-3 rounded-lg bg-amber-950/20 border border-amber-800/40 text-[11px] text-amber-200" data-testid="orders-other-skips">
+          {belowLot.length > 0 && <div>{belowLot.length} 只卖单要减的金额不足一个申报单位，不卖出（{EXEC_LABEL.below_lot.text}）。</div>}
+          {noRef.length > 0 && <div>{noRef.length} 只没有参考价（ref_close 缺失），股数 / 金额无法估算。</div>}
         </div>
       )}
 
@@ -336,7 +347,7 @@ export const OrdersNextOpen: React.FC<OrdersNextOpenProps> = ({
             )}
             {(sandbox?.lines ?? orders.map((o) => ({ ...o, board: boardOf(o.ticker), base: o.est_shares, shares: o.est_shares, gross: o.est_value }))).map(
               (o) => {
-                const audit = severityOf(o.ticker, o.base || 0);
+                const audit = severityOf(o.ticker, { side: o.side, est_shares: o.base, ref_close: o.ref_close });
                 const f = fwdBy[o.ticker];
                 const isExcluded = excluded.has(o.ticker);
                 return (
