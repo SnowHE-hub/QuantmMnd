@@ -6,7 +6,7 @@
  "tasks": {
   "G1": {
    "status": "verifying",
-   "commits": ["db1ca5c", "957a608 (merge v2/integration)", "38fd6ef", "Judge P3.1 rework：见本次提交"],
+   "commits": ["db1ca5c", "957a608 (merge v2/integration)", "38fd6ef", "eaaab82（Judge P3.1 rework）"],
    "notes": [
     "Judge P3.1（docs/v2/judge/P3.1.md）判 G1 rework，两处阻塞都已修，均只影响 X4：",
     "阻塞 1：调仓日在父类决定之前先撤掉还没卖完的止盈单（cancelled_by_rebalance / partial_then_rebalanced），跌出目标的持仓次日清仓；测试 test_pending_take_profit_does_not_block_rebalance_liquidation（Judge case F），修复前失败、修复后通过。",
@@ -22,7 +22,7 @@
   },
   "G2": {
    "status": "completed",
-   "commits": ["ddf0945（登记，矩阵运行之前）", "8303a5c（登记后改动 1–3 与计时）", "Judge P3.1 rework：改动 4 与 S5 / S6 / S8 补充，见本次提交"],
+   "commits": ["ddf0945（登记，矩阵运行之前）", "8303a5c（登记后改动 1–3 与计时）", "88011bf（登记后改动 4 与 Judge S5 / S6 / S8 补充，矩阵运行之前）"],
    "notes": [
     "Judge P3.1：G2 pass，主控已标 completed。",
     "本次在卡尾补了登记后改动 4（X4 两处实现修正，K 块不受影响），以及 Judge S5 / S6 / S8 的说明；仍在任何矩阵运行之前。"
