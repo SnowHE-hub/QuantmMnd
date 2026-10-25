@@ -192,8 +192,9 @@ def run_slice(llm: LLM, dt: ResearchTools, ticker: str, role: str, out_root: Pat
         spec1 = RoleSpec(spec.name, spec.system, [], spec.output_model, max_steps=4, thinking=spec.thinking,
                          max_tokens=spec.max_tokens, max_tool_calls=0, defaults=spec.defaults, completeness=comp)
         rec = run_role(llm, spec1, task, meta={"ticker": ticker, "as_of": dt.as_of, "mode": "single"}, evidence=pre)
+        ratio = "ratio" in aids                                   # D2R2：计算器也改写“X 倍”
         if render and rec.output and "claims" in rec.output:
-            rec.output, render_info = small_aids.render_a1(rec.output, rec.evidence, dt.as_of)
+            rec.output, render_info = small_aids.render_a1(rec.output, rec.evidence, dt.as_of, ratio=ratio)
         if "repair" in aids and rec.output and "claims" in rec.output:
             first = [asdict(c) for c in verify(rec.output, rec.evidence)]
             t2 = small_aids.repair_task(task, rec.output, first)
@@ -201,7 +202,7 @@ def run_slice(llm: LLM, dt: ResearchTools, ticker: str, role: str, out_root: Pat
                 rec2 = run_role(llm, spec1, t2, meta={"ticker": ticker, "as_of": dt.as_of, "mode": "repair"}, evidence=pre)
                 rec.cost_rmb += rec2.cost_rmb
                 if render and rec2.output and "claims" in rec2.output:
-                    rec2.output, info2 = small_aids.render_a1(rec2.output, rec2.evidence, dt.as_of)
+                    rec2.output, info2 = small_aids.render_a1(rec2.output, rec2.evidence, dt.as_of, ratio=ratio)
                 second = [asdict(c) for c in verify(rec2.output, rec2.evidence)] if rec2.output else []
                 s1, s2 = small_aids.score_checks(first), small_aids.score_checks(second)
                 better = rec2.status == "ok" and (s2[0] < s1[0] or (s2[0] == s1[0] and s2[1] > s1[1]))

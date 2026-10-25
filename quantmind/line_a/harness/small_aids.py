@@ -165,7 +165,7 @@ def code_facts_a1(evidence: dict[str, dict], as_of: str) -> list[dict]:
     return facts
 
 
-def render_a1(output: dict, evidence: dict[str, dict], as_of: str) -> tuple[dict, dict]:
+def render_a1(output: dict, evidence: dict[str, dict], as_of: str, ratio: bool = False) -> tuple[dict, dict]:
     """S5（T-054）：数字归代码。
     1. 模型的 reported_fact：value 改成所引记录的原值，正文里的金额按记录重写（只改相差 0.5% 以内或正好差 10^k 的写法）；
     2. 必须覆盖的事实和同比增速由代码写入（k1…），模型写了同一个事实（同一证据编号 + 字段）就保留模型那条；
@@ -235,13 +235,16 @@ def render_a1(output: dict, evidence: dict[str, dict], as_of: str) -> tuple[dict
         claims.append(k)
         info["code_added"].append(k["local_id"])
         info["code_owned"].append(k["local_id"])
-    _calculate(claims, set(info["code_owned"]), info)
+    _calculate(claims, set(info["code_owned"]), info, ratio=ratio)
     out["claims"] = claims
     return out, info
 
 
 _PCT = re.compile(r"(增长|增加|上升|提升|下降|减少|降低|下滑)?(约|了)?\s*(-?\d+(?:\.\d+)?)\s*%")
 _UP, _DOWN = ("增长", "增加", "上升", "提升"), ("下降", "减少", "降低", "下滑")
+# 倍数（T-054 D2R2，10-26 登记）：例如“经营现金流净额约为归母净利润的 2.92 倍”。D2R 在留出集 5 上 19 条模型声明问题里
+# 15 条是这类比值算错，而计算器原来只改写百分数和金额。只有 aids 含 ratio 时启用，S5 / S6 / D2R 的行为不变
+_BEI = re.compile(r"(-?\d+(?:\.\d+)?)\s*倍")
 
 
 def _period(c: dict) -> tuple[str, str] | None:
@@ -253,7 +256,7 @@ def _period(c: dict) -> tuple[str, str] | None:
     return (refs[0].get("field"), parts[3]) if len(parts) >= 5 and refs[0].get("field") else None
 
 
-def _calculate(claims: list[dict], skip: set[str], info: dict) -> None:
+def _calculate(claims: list[dict], skip: set[str], info: dict, ratio: bool = False) -> None:
     """计算器：模型写公式，代码求值并把结果写回正文（只在正文里恰好有一个同类数字时改写；有几个就不动，照常校验）。
     同比：单位 %、两个输入是同一字段相隔一年的两期 → 公式统一成 (新-旧)/abs(旧)*100，防止把比值当增速。"""
     from quantmind.line_a.harness.verifier import UNIT, _clean_formula, _eval
@@ -268,6 +271,9 @@ def _calculate(claims: list[dict], skip: set[str], info: dict) -> None:
         unit = c.get("unit") or ""
         if unit in ("", "百分比", "pct") and len(_PCT.findall(c.get("text", ""))) == 1 and not _AMT.search(c.get("text", "")):
             unit = c["unit"] = "%"                        # 没写单位，但正文里只有一个百分数
+        elif ratio and unit in ("", "倍", "x", "X", "ratio") and len(_BEI.findall(c.get("text", ""))) == 1 \
+                and not _PCT.search(c.get("text", "")) and not _AMT.search(c.get("text", "")):
+            unit = c["unit"] = "倍"                       # 正文里只有一个“X 倍”、没有百分数和金额
         if unit == "%" and len(ins) == 2:
             p = [_period(x) for x in ins]
             if None not in p and p[0][0] == p[1][0] and p[0][1][4:] == p[1][1][4:] and \
@@ -296,6 +302,11 @@ def _calculate(claims: list[dict], skip: set[str], info: dict) -> None:
             if len(toks) != 1:
                 continue
             m, rep = toks[0], _fmt_amount(val * UNIT[unit])
+        elif ratio and unit == "倍":
+            toks = list(_BEI.finditer(text))
+            if len(toks) != 1:
+                continue
+            m, rep = toks[0], f"{val:.2f}倍"
         else:
             continue
         if c.get("value") is None or abs(float(c["value"]) - val) > 1e-9 * max(1.0, abs(val)) or rep != m.group(0):
@@ -336,7 +347,7 @@ def a1_topics_missing(output: dict, evidence: dict[str, dict], as_of: str) -> li
     if cf and not any(i.startswith("tushare:cashflow:") for i in all_ids):
         miss.append(f"经营现金流与利润的关系：引用现金流量表 {cf[-1]} 的 n_cashflow_act，并与同期归母净利润比较（computed，formula 写比值）")
     debt_fields = {"debt_to_assets", "current_ratio", "total_liab", "total_cur_liab", "total_cur_assets", "money_cap"}
-    bs = recs("tushare:balancesheet:") + [k for k in recs("tushare:fina_indicator_full:")]
+    bs = recs("tushare:balancesheet:") + list(recs("tushare:fina_indicator_full:"))
     if bs and not any(t in ("balancesheet", "fina_indicator_full") and f in debt_fields for t, f in fields):
         miss.append(f"负债与流动性：引用 {bs[-1]} 的 debt_to_assets / current_ratio / total_liab 等字段")
     fc = recs("tushare:forecast:")
