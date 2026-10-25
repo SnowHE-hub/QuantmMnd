@@ -65,6 +65,19 @@ def test_pct_grouped_min_peers():
     assert p[list("abcde")].notna().all() and p[["f", "g"]].isna().all()
 
 
+def test_strict_fina_avail_requires_both_statements(tmp_path, monkeypatch):
+    """混合行：净利率对上原始利润表、资产负债率只对上事后更正的资产负债表 → 可用日推到更正公布日（T-039 v1a 会取最早日）。"""
+    from quantmind.v2.pillars import sources as srcmod
+    base = {"ts_code": ["A", "A"], "end_date": ["20201231"] * 2, "ann_date": ["20210420"] * 2, "f_ann_date": ["20210420", "20220301"]}
+    pd.DataFrame(base | {"n_income": [10.0, 10.0], "revenue": [100.0, 100.0]}).to_parquet(tmp_path / "income.parquet")
+    pd.DataFrame(base | {"total_liab": [40.0, 60.0], "total_assets": [100.0, 100.0]}).to_parquet(tmp_path / "balancesheet.parquet")
+    monkeypatch.setattr(srcmod, "LAKE_PIT", tmp_path)
+    fi = pd.DataFrame({"ts_code": ["A", "A", "A"], "end_date": ["20201231"] * 3, "ann_date": ["20210420"] * 3,
+                       "avail_date": ["20210420"] * 3, "netprofit_margin": [10.0, 10.0, 99.0], "debt_to_assets": [40.0, 60.0, 99.0]})
+    out, n = srcmod.strict_fina_avail(fi)
+    assert list(out) == ["20210420", "20220301", "20210420"] and n == 1     # 第三行对不上任何报表：保留原可用日
+
+
 def test_registry_complete():
     from quantmind.v2.pillars.features import REGISTRY, SPECS
     assert len(REGISTRY) == len(SPECS)
@@ -98,11 +111,20 @@ def pool():
 
 
 def _make_sources(mode: str, tick: list[str]):
-    """mode = future：注入 as_of 之后才可得的记录；mode = past：同样的记录但在 as_of 之前已可得（正对照）。"""
+    """mode = future：注入 as_of 之后才可得的记录；past：同样的记录但在 as_of 之前几天已可得（正对照）；
+    edge：可用日恰好等于 as_of（边界：`avail <= as_of` 写成 `<` 的变异会被抓住，Judge P1.1-P1.2 §2.3 M5）。"""
     from quantmind.v2.pillars.sources import Sources
+    assert mode in ("future", "past", "edge")
     fut = mode == "future"
     t0 = tick[0]
-    d1, dm1, dm5 = _next(D, 1), _next(D, -1), _next(D, -5)
+    d1, dm1, dm2, dm5 = _next(D, 1), _next(D, -1), _next(D, -2), _next(D, -5)
+    ann = {"future": D, "past": dm5, "edge": dm1}[mode]                     # 只有日期的公告日（可用日 = 次一交易日）
+    fin_ann = {"future": D, "past": D - pd.Timedelta(days=10), "edge": dm1}[mode]
+    pledge_end = {"future": dm1, "past": dm5, "edge": dm2}[mode]            # 质押可用日 = end_date 之后第 2 个交易日
+    st_start = {"future": d1, "past": dm5, "edge": D}[mode]
+    margin_day = {"future": D, "past": dm1, "edge": dm1}[mode]              # 两融可用日 = trade_date 之后第 1 个交易日
+    cninfo_ts = {"future": [f"{D.date()}T00:00:00+08:00", f"{D.date()}T16:30:00+08:00"],
+                 "past": [f"{D.date()}T10:00:00+08:00"], "edge": [f"{dm1.date()}T00:00:00+08:00"]}[mode]
 
     def last_rows(df, key="ts_code"):
         return df.sort_index().groupby(key, as_index=False).tail(1).copy()
@@ -140,7 +162,7 @@ def _make_sources(mode: str, tick: list[str]):
         def margin(self, lo, hi, tickers):
             df = super().margin(lo, hi, tickers)
             x = df[df["ts_code"] == t0].tail(1).copy()
-            x["trade_date"] = D if fut else dm1      # D 的两融要到 D+1 才公布
+            x["trade_date"] = margin_day             # D 的两融要到 D+1 才公布
             x["rzye"] *= 100
             x["rzmre"] = 1e12
             df = df[~((df["ts_code"] == t0) & (df["trade_date"] == x["trade_date"].iloc[0]))]
@@ -149,7 +171,7 @@ def _make_sources(mode: str, tick: list[str]):
         def fin(self, table, cols, tickers, hi):
             df = super().fin(table, cols, tickers, hi)
             x = df[df["ts_code"] == t0].sort_values(["end", "ann"]).tail(1).copy()
-            x["ann_date"] = _ymd(D) if fut else _ymd(D - pd.Timedelta(days=10))
+            x["ann_date"] = _ymd(fin_ann)
             x["ann"] = to_ts(x["ann_date"])
             x["end"] = x["end"] + pd.DateOffset(months=3) + pd.offsets.MonthEnd(0)
             x["end_date"] = x["end"].dt.strftime("%Y%m%d")
@@ -162,10 +184,10 @@ def _make_sources(mode: str, tick: list[str]):
             x = df.tail(1).copy() if len(df) else pd.DataFrame([dict.fromkeys(df.columns)])
             x["ts_code"] = t0
             if api == "pledge_stat":
-                x["end_date"] = _ymd(dm1) if fut else _ymd(dm5)
+                x["end_date"] = _ymd(pledge_end)
                 x["pledge_ratio"] = 88.0
             else:
-                x[date_col] = _ymd(D) if fut else _ymd(dm5)
+                x[date_col] = _ymd(ann)
                 if "end_date" in x and api != "stk_holdernumber":
                     x["end_date"] = "20240630" if api != "fina_audit" else "20231231"
                 fill = {"type": "首亏", "p_change_min": -500.0, "p_change_max": -400.0, "n_income": -1e9, "yoy_net_profit": 1e9,
@@ -180,22 +202,21 @@ def _make_sources(mode: str, tick: list[str]):
 
         def share_float_agg(self, tickers, float_lo, ann_hi):
             df = super().share_float_agg(tickers, float_lo, ann_hi)
-            x = pd.DataFrame([{"ts_code": t0, "float_date": _ymd(_next(D, 5)), "ann_date": _ymd(D) if fut else _ymd(dm5),
+            x = pd.DataFrame([{"ts_code": t0, "float_date": _ymd(_next(D, 5)), "ann_date": _ymd(ann),
                                "share_type": "注入", "float_share": 1e12}])
             return pd.concat([df, x], ignore_index=True)
 
         def ann_events(self, lo, hi, tickers):
             df, cov = super().ann_events(lo, hi, tickers)
-            ts = [f"{D.date()}T00:00:00+08:00", f"{D.date()}T16:30:00+08:00"] if fut else [f"{D.date()}T10:00:00+08:00"]
             x = pd.DataFrame([{"announcementId": f"inj{k}", "ticker": t0, "title": "关于公司收到中国证监会立案告知书的公告",
                                "publish_ts_bj": t, "event_type": "investigation", "types": "investigation", "stage": "single",
-                               "importance": "major", "is_summary_or_meta": False} for k, t in enumerate(ts)])
+                               "importance": "major", "is_summary_or_meta": False} for k, t in enumerate(cninfo_ts)])
             return pd.concat([df, x], ignore_index=True), cov
 
         def st_intervals(self):
             df = super().st_intervals()
-            x = pd.DataFrame([{"ts_code": t0, "name": "*ST注入", "start_date": _ymd(d1 if fut else dm5),
-                               "s": d1 if fut else dm5, "e": pd.Timestamp("2100-01-01")}])
+            x = pd.DataFrame([{"ts_code": t0, "name": "*ST注入", "start_date": _ymd(st_start),
+                               "s": st_start, "e": pd.Timestamp("2100-01-01")}])
             return pd.concat([df, x], ignore_index=True)
 
     return Inj()
@@ -215,20 +236,56 @@ def test_future_rows_do_not_change_features(base, pool):
     pd.testing.assert_frame_equal(base, inj, check_exact=False, rtol=1e-12, atol=0)
 
 
+MUST_CHANGE = ("s_margin_chg_5d", "s_margin_buy_ratio_5d", "e_investigation_365d", "e_holder_net_pct_90d", "e_unlock_pct_20td",
+               "e_pledge_ratio", "e_audit_nonstd", "e_st", "veto_investigation", "veto_holder_reduction", "veto_unlock",
+               "veto_st", "veto_audit_nonstd", "s_holder_num_chg", "f_report_end")
+
+
+def _assert_injection_used(base, pool, mode):
+    from quantmind.v2.pillars.features import compute_batch
+    t0 = pool[0]
+    inj = compute_batch([D], (), _make_sources(mode, pool), pools={D: pool})[D][0]
+    a, b = base.loc[t0], inj.loc[t0]
+    changed = {c for c in base.columns if not (pd.isna(a[c]) and pd.isna(b[c])) and a[c] != b[c]}
+    for c in MUST_CHANGE:
+        assert c in changed, f"{mode}: {c} did not change: {a[c]!r} vs {b[c]!r}"
+    others = [t for t in pool if t != t0]
+    pd.testing.assert_frame_equal(base.loc[others], inj.loc[others], check_exact=False, rtol=1e-12)
+
+
 @need_data
 def test_past_rows_do_change_features(base, pool):
     """正对照：同样的注入、但在 as_of 之前已可得 → 相应特征必须变化（否则上面的测试可能是"注入没生效"）。"""
+    _assert_injection_used(base, pool, "past")
+
+
+@need_data
+def test_rows_available_exactly_on_as_of_are_used(base, pool):
+    """边界：可用日恰好等于 as_of 的记录（公告日 = 前一交易日、质押截止日 = 前两个交易日、ST 当天生效、
+    前一交易日只有日期的立案公告、前一交易日的两融）必须用上。"""
+    _assert_injection_used(base, pool, "edge")
+
+
+@need_data
+def test_restated_financials_not_backdated_300182():
+    """真实例子（Judge P1.1-P1.2 §3.4）：300182.SZ 2020 年报。数据湖 lake/income 把 2022-03-01 才公布的更正值
+    （归母净利润 −12.4 亿）挂在原始公告日 2021-04-28 下；lake_pit 里这一期的版本都是 2022-03-01 才可得。
+    2021-04-29 的特征必须只用当时可得的数据：最新报告期是 2020 三季报，指标等于 lake_pit 里 2020 三季报最早公告的一版。"""
+    from quantmind.v2.pillars.common import DATA
     from quantmind.v2.pillars.features import compute_batch
-    t0 = pool[0]
-    inj = compute_batch([D], (), _make_sources("past", pool), pools={D: pool})[D][0]
-    a, b = base.loc[t0], inj.loc[t0]
-    changed = {c for c in base.columns if not (pd.isna(a[c]) and pd.isna(b[c])) and a[c] != b[c]}
-    for c in ("s_margin_chg_5d", "s_margin_buy_ratio_5d", "e_investigation_365d", "e_holder_net_pct_90d", "e_unlock_pct_20td",
-              "e_pledge_ratio", "e_audit_nonstd", "e_st", "veto_investigation", "veto_holder_reduction", "veto_unlock",
-              "veto_st", "veto_audit_nonstd", "s_holder_num_chg", "f_report_end"):
-        assert c in changed, f"{c} did not change: {a[c]!r} vs {b[c]!r}"
-    others = [t for t in pool if t != t0]
-    pd.testing.assert_frame_equal(base.loc[others], inj.loc[others], check_exact=False, rtol=1e-12)
+    from quantmind.v2.pillars.sources import Sources, read
+    t, d = "300182.SZ", pd.Timestamp("2021-04-29")
+    lake = read(LAKE / "income.parquet", ["ts_code", "ann_date", "end_date", "n_income_attr_p"], tickers=[t])
+    row = lake[lake["end_date"].astype(str) == "20201231"]
+    assert len(row) == 1 and str(row["ann_date"].iloc[0]) == "20210428" and row["n_income_attr_p"].iloc[0] < -1e9   # 前视的来源
+    pit = read(DATA / "lake_pit/income.parquet", ["ts_code", "f_ann_date", "end_date"], tickers=[t])
+    assert pit.loc[pit["end_date"].astype(str) == "20201231", "f_ann_date"].astype(str).min() == "20220301"
+    f = compute_batch([d], (), Sources(), pools={d: [t]})[d][0].loc[t]
+    assert f["f_report_end"] == "20200930"
+    fi = read(DATA / "lake_pit/fina_indicator.parquet", ["ts_code", "ann_date", "end_date", "netprofit_yoy", "debt_to_assets"],
+              tickers=[t])
+    q3 = fi[fi["end_date"].astype(str) == "20200930"].sort_values("ann_date", kind="mergesort").iloc[0]
+    assert f["f_np_yoy"] == pytest.approx(float(q3["netprofit_yoy"])) and f["f_debt_to_assets"] == pytest.approx(float(q3["debt_to_assets"]))
 
 
 @need_data

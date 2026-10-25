@@ -5,7 +5,15 @@
 # - v1（2026-10-25 06:31 回填，未提交、未被下游使用）：HAR 一批调用一次 har_sigma，单日重算与回填差 1e-11 量级（只有 p_har_vol20_ann）。
 # - v2：HAR 改为逐决策日调用（窗口起点只取决于 as_of），每日增量与回填逐位相同；公告缓存向前补到 2019-12-01，
 #   2021-01 初的两个决策日不再因"回看 365 天缺 1–2 天"而把公告特征记为空。其余规则与 v1 相同。v1 目录保留、不删除（清理由用户决定）。
-rule_version: pillars-v2-2026-10-25
+# - v3（Judge P1.1-P1.2 返工）：财报改读带版本的 data/lake_pit——三大报表按 f_ann_date 定可用日、同一期取当时最新一版；
+#   财务指标用 quantmind.v2.pit_fundamentals（T-039 PIT 规则 v1a，与 arena 同一实现）定可用日、同一期取最早公告的一版；
+#   lake_pit 覆盖末日（2026-10-22）之后的新报告从 lake 补（首次披露版）。原因：lake/<表> 把更正后的数值挂在原始公告日下，
+#   2021-04-29 研究池 17 / 1377 只、2023-08-25 有 8 / 1401 只用到了事后才公布的更正值（前视）。
+#   另外把资金维的最少观测数（原来写在代码里的 3 与 0.6）移进 flow 段，数值不变。v1 / v2 目录保留。
+# - v4（同一次返工，v3 构建后的核对发现）：T-039 v1a 取"净利率或资产负债率任一对上的最早报表日期"，混合行（净利率对上原始利润表、
+#   资产负债率只对上事后更正的资产负债表）会在原始日可用——v3 在 2021-04-29 有 4 只、2023-08-25 有 1 只用到这种行。
+#   v4 在 v1a 之上要求两张表各自对上的版本都已公布（sources.strict_fina_avail；arena 不受影响，共享模块不变）。v3 目录保留。
+rule_version: pillars-v4-2026-10-25
 
 # ---------------------------------------------------------------- 时点规则（PIT）
 # 决策时刻 = as_of 当日收盘后（T 日收盘出信号，T+1 开盘执行，与 T-052 / api_analytics.forward 同一口径）。
@@ -34,11 +42,11 @@ panel:
 
 # ---------------------------------------------------------------- 基本面
 fundamental:
-  tables:                           # 财报表与列（全部按 ann_date，版本按 as_of 可得的最新一次）
-    fina_indicator_full: [roe, grossprofit_margin, debt_to_assets, or_yoy, netprofit_yoy]
+  statements:                       # 三大报表（data/lake_pit，可用日依据 f_ann_date；同一期取 as_of 时可得的最新一版）
     income: [n_income_attr_p]
     balancesheet: [total_hldr_eqy_exc_min_int]
     cashflow: [n_cashflow_act]
+  indicators: [roe, grossprofit_margin, debt_to_assets, or_yoy, netprofit_yoy]   # fina_indicator：T-039 v1a 对账可用日，同一期取最早公告版
   val_window_td: 750                # 自身估值分位的窗口（约 3 年）
   val_min_obs: 250                  # 至少 250 个有效交易日才算分位
   industry_min_peers: 5             # 研究池里同一申万一级行业少于 5 只（有有效值）不算行业分位
@@ -66,6 +74,8 @@ flow:
   own_pct_min_obs: 120              # 自身历史分位至少 120 个有效日
   holder_num_max_gap_days: 200      # 两期股东户数间隔超过 200 天不算变化；最新一期也须在 200 天内
   industry_min_members: 5           # 行业热度：研究池里行业成员少于 5 只不算
+  short_window_min_obs: 3           # 5 日窗口（两融买入额、换手 5 日均值）至少 3 个有效日
+  sum_min_share: 0.6                # 5 / 20 日资金流、成交额合计至少要有窗口 60% 的有效日（20 日 → 12 天）
 
 # ---------------------------------------------------------------- 量价波动
 price:

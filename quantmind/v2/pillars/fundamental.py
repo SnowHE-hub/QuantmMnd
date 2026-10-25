@@ -3,8 +3,9 @@
 为什么这样取：
 1. 估值看分位而不看绝对值：不同行业的 PE / PB 水平差异很大，自身三年分位回答"现在比自己过去贵还是便宜"，
    行业内分位回答"在同行里贵还是便宜"（申万一级、按时点成员，研究池内同行少于 industry_min_peers 只不算）；
-2. 财报一律按 as_of 当时可得的最新版本（同一报告期多次披露 = 更正 / 补充，取 avail <= as_of 里最晚的一次），
-   报告期超过 fresh_months 个月的视为过期（例如长期停牌未披露），特征为空；
+2. 财报来自带版本的 data/lake_pit（不用 lake/<表>：数据湖把更正后的数值挂在原始公告日下，是前视，Judge P1.1-P1.2 §3.4）：
+   三大报表按 f_ann_date 定可用日、同一期取 as_of 时可得的最新一版；财务指标按 T-039 PIT 规则 v1a（与 arena 共用
+   quantmind.v2.pit_fundamentals）定可用日、同一期取原始公告最早的一版。报告期超过 fresh_months 个月的视为过期，特征为空；
 3. TTM = 最新累计值 + 上年年报 − 上年同期累计值（三者都要在 as_of 可得）；ROE_TTM = 归母净利润 TTM / 期初期末归母权益均值；
 4. 业绩预告 / 快报：只取"尚未出正式财报的报告期"（end_date 晚于最新已披露利润表）的最新一条，快报优先于预告（同一期取最晚公告），
    没有一致预期数据，所以这里是"预告的增速水平"，不是"超预期幅度"（文档里如实写明）。
@@ -31,17 +32,17 @@ SPECS = [
          DB + " + lake/events/index_member_all", -1),
     Spec("f_pb_ind_pct", "fundamental", "PB 在研究池同行业里的分位", "0–1", PIT_BAR, DB + " + index_member_all", -1),
     Spec("f_ps_ind_pct", "fundamental", "PS_TTM 在研究池同行业里的分位", "0–1", PIT_BAR, DB + " + index_member_all", -1),
-    Spec("f_report_end", "fundamental", "最新已披露财务指标的报告期", "YYYYMMDD", PIT_FIN, "lake/fina_indicator_full"),
+    Spec("f_report_end", "fundamental", "最新已披露财务指标的报告期", "YYYYMMDD", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）"),
     Spec("f_roe_ttm", "fundamental", "归母净利润 TTM / 归母权益（本期末与上年同期末均值）", "%", PIT_FIN,
-         "lake/income + lake/balancesheet", +1),
-    Spec("f_roe_chg_yoy", "fundamental", "ROE（累计，fina_indicator.roe）本期 − 上年同期", "百分点", PIT_FIN, "lake/fina_indicator_full", +1),
-    Spec("f_gross_margin", "fundamental", "毛利率（累计）", "%", PIT_FIN, "lake/fina_indicator_full", +1, "industry"),
-    Spec("f_gm_chg_yoy", "fundamental", "毛利率本期 − 上年同期", "百分点", PIT_FIN, "lake/fina_indicator_full", +1),
+         "lake_pit/income + lake_pit/balancesheet", +1),
+    Spec("f_roe_chg_yoy", "fundamental", "ROE（累计，fina_indicator.roe）本期 − 上年同期", "百分点", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", +1),
+    Spec("f_gross_margin", "fundamental", "毛利率（累计）", "%", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", +1, "industry"),
+    Spec("f_gm_chg_yoy", "fundamental", "毛利率本期 − 上年同期", "百分点", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", +1),
     Spec("f_ocf_to_np_ttm", "fundamental", "经营现金流净额 TTM / 归母净利润 TTM（净利润 <= 0 时为空）", "倍", PIT_FIN,
-         "lake/cashflow + lake/income", +1),
-    Spec("f_debt_to_assets", "fundamental", "资产负债率", "%", PIT_FIN, "lake/fina_indicator_full", -1, "industry"),
-    Spec("f_rev_yoy", "fundamental", "营业收入同比（累计，or_yoy）", "%", PIT_FIN, "lake/fina_indicator_full", +1),
-    Spec("f_np_yoy", "fundamental", "归母净利润同比（累计，netprofit_yoy）", "%", PIT_FIN, "lake/fina_indicator_full", +1),
+         "lake_pit/cashflow + lake_pit/income", +1),
+    Spec("f_debt_to_assets", "fundamental", "资产负债率", "%", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", -1, "industry"),
+    Spec("f_rev_yoy", "fundamental", "营业收入同比（累计，or_yoy）", "%", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", +1),
+    Spec("f_np_yoy", "fundamental", "归母净利润同比（累计，netprofit_yoy）", "%", PIT_FIN, "lake_pit/fina_indicator（T-039 v1a 对账可用日）", +1),
     Spec("f_preann_np_yoy", "fundamental", "未出正式财报的报告期：快报净利润同比，或业绩预告变动幅度中值", "%", PIT_EVT,
          "lake/events/express + lake/events/forecast", +1),
     Spec("f_preann_source", "fundamental", "f_preann_np_yoy 的来源（express / forecast）与报告期", "文本", PIT_EVT, "同上"),
@@ -58,7 +59,8 @@ def own_pct(a: np.ndarray, i: int, w: int, min_n: int, cols: list[int]) -> np.nd
 
 
 def versions_at(df: pd.DataFrame, d: pd.Timestamp) -> pd.DataFrame:
-    """df 已按 (ts_code, end, avail) 排序：as_of 时每个报告期可得的最新版本。"""
+    """df 已按版本规则排好序（panel._load_events）：avail <= as_of 的行里，每个报告期取最后一行 =
+    三大报表取 as_of 时可得的最新一版，财务指标取原始公告最早的一版（T-039 v1a，与 arena 相同）。"""
     return df[df["avail"] <= d].drop_duplicates(["ts_code", "end"], keep="last")
 
 
@@ -126,7 +128,7 @@ def compute(ctx, d: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
         out[f"f_{k.split('_')[0]}_ind_pct"] = pct_vs_ref_grouped(v, ind, in_pool, int(cfg["industry_min_peers"]))
     # 财报
     fm = int(cfg["fresh_months"])
-    fi = versions_at(ctx.fin["fina_indicator_full"], d)
+    fi = versions_at(ctx.fin["fina_indicator"], d)
     fl = _latest(fi, d, fm)
     pkeys = pd.MultiIndex.from_arrays([fl.index, fl["end"] - pd.DateOffset(years=1)])
     roe_p, gm_p = _lookup(fi, pkeys, "roe"), _lookup(fi, pkeys, "grossprofit_margin")

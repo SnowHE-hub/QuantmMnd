@@ -90,6 +90,9 @@ def compute(ctx, d: pd.Timestamp) -> pd.DataFrame:
         return ctx.win(a, at, w)[:, cols]
 
     amt_yuan = ctx.amount_yuan
+    # 窗口长度（5 / 20 / 250 日）是特征定义的一部分（写在特征名里），不放配置；最少观测数在配置 flow 段
+    share = float(cfg["sum_min_share"])
+    short_min = int(cfg["short_window_min_obs"])
     # 两融：用 j = i − margin_lag 行（as_of 前一交易日）
     j = i - ctx.margin_lag
     if j >= 20:
@@ -97,24 +100,24 @@ def compute(ctx, d: pd.Timestamp) -> pd.DataFrame:
         for k in (5, 20):
             rk = ctx.rzye[j - k, cols]
             out[f"s_margin_chg_{k}d"] = np.where((r0 > 0) & (rk > 0), r0 / rk - 1, np.nan)
-        buy = _sum_min(wnd(ctx.rzmre, 5, j), 3)
-        am = _sum_min(wnd(amt_yuan, 5, j), 3)
+        buy = _sum_min(wnd(ctx.rzmre, 5, j), short_min)
+        am = _sum_min(wnd(amt_yuan, 5, j), short_min)
         out["s_margin_buy_ratio_5d"] = np.where(am > 0, buy / am, np.nan)
     else:
         for c in ("s_margin_chg_5d", "s_margin_chg_20d", "s_margin_buy_ratio_5d"):
             out[c] = np.nan
     for k in (5, 20):
-        mf = _sum_min(wnd(ctx.mf_main, k), int(np.ceil(k * 0.6))) * 1e4
-        am = _sum_min(wnd(amt_yuan, k), int(np.ceil(k * 0.6)))
+        mf = _sum_min(wnd(ctx.mf_main, k), int(np.ceil(k * share))) * 1e4
+        am = _sum_min(wnd(amt_yuan, k), int(np.ceil(k * share)))
         out[f"s_mf_main_{k}d"] = np.where(am > 0, mf / am, np.nan)
-    am20 = _sum_min(wnd(amt_yuan, 20), 12)
+    am20 = _sum_min(wnd(amt_yuan, 20), int(np.ceil(20 * share)))
     tl = wnd(ctx.toplist_net, 20)
     out["s_toplist_net_20d"] = np.where(am20 > 0, np.nansum(tl, axis=0) / am20, np.nan)
     out["s_inst_net_20d"] = np.where(am20 > 0, np.nansum(wnd(ctx.inst_net, 20), axis=0) / am20, np.nan)
     out["s_toplist_days_20d"] = np.isfinite(tl).sum(0).astype(float)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        tf5 = _rolling_mean_rows(ctx.db["turnover_rate_f"], i, 250, 5, 3)[:, cols]
+        tf5 = _rolling_mean_rows(ctx.db["turnover_rate_f"], i, 250, 5, short_min)[:, cols]
         out["s_turnover_f_pct1y"] = _own_pct(tf5, int(cfg["own_pct_min_obs"]))
         out["s_volume_ratio"] = ctx.db["volume_ratio"][i, cols]
         out["s_volume_ratio_pct1y"] = _own_pct(wnd(ctx.db["volume_ratio"], 250), int(cfg["own_pct_min_obs"]))

@@ -65,6 +65,8 @@ def main(argv=None) -> int:
     p.add_argument("--end", required=True)
     p = sub.add_parser("audit")
     p.add_argument("--as-of", action="append", required=True)
+    p = sub.add_parser("restatement-check")                    # 财报前视核对（Judge P1.1-P1.2 §3.4 同类口径）
+    p.add_argument("--as-of", action="append", required=True)
     p = sub.add_parser("features")
     p.add_argument("--as-of", required=True)
     p.add_argument("--tickers", default="")
@@ -90,6 +92,9 @@ def main(argv=None) -> int:
     elif a.cmd == "audit":
         from quantmind.v2.pillars.audit import run_audit
         run_audit(a.as_of, log=_log)
+    elif a.cmd == "restatement-check":
+        from quantmind.v2.pillars.audit import restatement_check
+        restatement_check(a.as_of, log=_log)
     elif a.cmd == "features":
         from quantmind.v2.pillars.features import build_one
         tk = [t for t in a.tickers.split(",") if t]
