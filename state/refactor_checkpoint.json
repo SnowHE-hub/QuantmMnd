@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T07:50:29+11:00",
+ "updated_at": "2026-10-26T07:54:46+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -666,8 +666,8 @@
       },
       {
        "id": "A5",
-       "title": "态势 → 四维权重：先预登记，再用 2019–2023 定权重、2024–2026 评估",
-       "status": "verifying",
+       "title": "态势 → 四维权重：先预登记，再用 2021–2023（四维评分只从 2021 起） 定权重、2024–2026 评估",
+       "status": "completed",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -678,7 +678,7 @@
         "评估期的结论按“检测到 / 未检测到”措辞"
        ],
        "git_commit": "32963f2",
-       "resume_context": "Alpha 交付：预登记 5c6dfa1 在拟合前；H1 检测到、H2 未检测到；增益来自重新加权而非态势；等 Judge",
+       "resume_context": "Judge P1.2-A5 pass",
        "depends_on": [
         "A3",
         "A4"
@@ -686,7 +686,10 @@
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
         "quantmind/v2/pillars/weights.py",
-        "docs/work/tasks/V2-A5.md"
+        "docs/work/tasks/V2-A5.md",
+        "configs/v2/pillars.yaml",
+        "scripts/v2/build_pillars.py",
+        "tests/v2/test_pillars_weights.py"
        ],
        "history": [
         {
@@ -700,8 +703,25 @@
          "status": "verifying",
          "commit": "32963f2",
          "note": "Alpha 交付：预登记 5c6dfa1 在拟合前；H1 检测到、H2 未检测到；增益来自重新加权而非态势；等 Judge"
+        },
+        {
+         "at": "2026-10-26T07:54:46+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P1.2-A5.md；时间线四源重建、复现逐字节相同、独立重算差 1e-16、反事实通过；H1 检测到 / H2 未检测到，增益来自重新加权而非态势"
+        },
+        {
+         "at": "2026-10-26T07:54:46+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P1.2-A5 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P1.2-A5.md",
+        "at": "2026-10-26T07:54:46+11:00"
+       }
       }
      ]
     }
