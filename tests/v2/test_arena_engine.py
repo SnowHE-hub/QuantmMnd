@@ -2,12 +2,14 @@
 1. 等价性（必须）：不加退出、风格 = ENS、T-052 主配置参数时，逐日总资产、现金、持仓数、基准与 T-052 存档一致
    （总资产最大绝对差 < 0.01 元），成交逐笔一致；数据用矩阵同样的加载方式（240 日历史、三个打分源、风格特征）；数据不在就跳过；
 2. 退出规则（合成价格路径）：触发后次日开盘成交、跌停卖不出第二天接着卖、停牌第二天接着卖、参与率分两天卖完、T+1、冷却、
-   ATR 与独立计算一致、时间止损、信号衰减（只在两次调仓之间）、止盈阶梯（不足一手终止）、浮盈回撤、补位（不补冷却中、
-   没开权限的板块）；调仓已经在清仓的持仓不再记成退出；退出卖单照常付佣金 / 印花税；
+   ATR 与独立计算一致、时间止损、信号衰减（只在两次调仓之间）、止盈阶梯（按股数 1/3、跳空和分两天成交都不变、不足一手终止、
+   没卖完时遇到调仓先撤再按目标决定）、浮盈回撤、补位（不补冷却中、没开权限的板块）、冷却边界 ±1 天、成本不含费用、
+   退出单滑点档位；调仓已经在清仓的持仓不再记成退出；退出卖单照常付佣金 / 印花税；
 3. 合成数据上 X0 + ENS 与原 AccountSimulator 完全相同；每次运行的 ledger 会计核对通过。
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -349,6 +351,97 @@ def test_refill_skips_cooldown_and_unpermitted_board():
     rf = r["trade_log"][r["trade_log"]["tag"] == "refill"]
     assert list(rf["ticker"]) == ["600003.SH"]
     assert not (r["trade_log"]["ticker"] == "688001.SH").any()
+
+
+def _tp_path(move=0.05):
+    c = _path(10.0, [0, 0, move, move, move, move] + [0] * (len(DAYS) - 6))
+    return c, next(i for i in range(len(c)) if c[i] / 10.0 - 1 >= 0.20)
+
+
+TP1 = ExitPolicy("T_TP3", "tp", (TakeProfit(((0.20, 1 / 3),)),))
+
+
+def test_take_profit_sells_one_third_of_shares_even_after_gap():
+    # Judge P3.1 阻塞 2：按股数（登记"卖当前股数的 1/3"），不是按信号日市值换算——次日跳空高开 5% 时仍卖 3300 股
+    c, k = _tp_path()
+    gap = round(c[k] * 1.05, 2)
+    px = _px({"600001.SH": {"close": c, "override": {k + 1: {"open": gap, "high": round(gap * 1.01, 2)}}}})
+    r = _sim(px, _scores(["600001.SH"]), TP1).run()
+    tr = r["trade_log"]
+    buy = tr[tr["side"] == "buy"]["shares"].iloc[0]
+    sell = tr[tr["side"] == "sell"].iloc[0]
+    assert buy == 9900 and sell["date"] == DAYS[k + 1] and sell["price"] == gap
+    assert sell["shares"] == 3300                                                  # 市值口径会是 ⌊9900 / 3 / 1.05⌋ → 3100
+    ex = r["exits"].iloc[0]
+    assert ex["target_shares"] == 3300 and ex["status"] == "filled"
+
+
+def test_take_profit_split_by_participation_keeps_share_target():
+    c, k = _tp_path()
+    px = _px({"600001.SH": {"close": c, "override": {k + 1: {"vol": 100.0}}}})       # 第 k+1 天上限 500 股
+    sim = _sim(px, _scores(["600001.SH"]), TP1, cfg=_cfg(participation=0.05))
+    r = sim.run()
+    sells = r["trade_log"][r["trade_log"]["side"] == "sell"]
+    assert list(sells["date"]) == [DAYS[k + 1], DAYS[k + 2]] and list(sells["shares"]) == [500, 2800]
+    assert (sells["tag"] == "exit:take_profit").all() and r["exits"]["status"].iloc[0] == "filled"
+    assert sim.pos["600001.SH"].shares == 9900 - 3300
+    assert audit(sim, r, {"account": "t"})["meta"]["checks"]["passed"]
+
+
+def test_pending_take_profit_does_not_block_rebalance_liquidation():
+    # Judge P3.1 阻塞 1（case F）：止盈单被参与率拦下一部分，当天收盘调仓、这只股票跌出目标 → 次日必须清仓
+    c = _path(10.0, [0, 0, 0.07, 0.07, 0.07] + [0] * (len(DAYS) - 5))               # 第 4 天收盘 +22.5% → 止盈信号
+    assert c[4] / 10 - 1 >= 0.20 > c[3] / 10 - 1
+    a, b = "600001.SH", "600002.SH"
+    px = _px({a: {"close": c, "override": {5: {"vol": 400.0}}}, b: {"close": 10.0}})  # 第 5 天上限 2000 股
+    sc = _scores([a, b], day_idx=(0, 5), vals={(5, a): 0.5})                         # 第 5 天调仓：b 排第一
+    cfg = _cfg(rebalance_step=1, participation=0.05)
+    sim = _sim(px, sc, TP1, cfg=cfg)
+    r = sim.run()
+    s = r["trade_log"][(r["trade_log"]["ticker"] == a) & (r["trade_log"]["side"] == "sell")]
+    assert list(s["date"]) == [DAYS[5], DAYS[6]] and list(s["shares"]) == [2000, 7900]
+    assert list(s["tag"]) == ["exit:take_profit", "rebalance"]
+    assert a not in sim.pos and r["exits"]["status"].iloc[0] == "partial_then_rebalanced"
+    assert audit(sim, r, {"account": "t"})["meta"]["checks"]["passed"]
+    ctrl = _sim(px, sc, ExitPolicy("T_X0", "none"), cfg=cfg)                       # 对照：没有止盈，调仓次日清仓
+    ctrl.run()
+    assert a not in ctrl.pos
+
+
+@pytest.mark.parametrize("cooldown,first_rebuy", [(1, 6), (2, 8), (3, 8), (4, 10)])
+def test_cooldown_boundary(cooldown, first_rebuy):
+    # 冷却 = 决策日序号 ≤ 信号日序号 + cooldown 都不买回；2 日一格的网格能分辨 ±1 天（Judge P3.1 S1）
+    c, names = _path(10.0, [0, 0, -0.05, -0.05, -0.04]), ["600001.SH", "600002.SH"]
+    px = _px({names[0]: {"close": c}, names[1]: {"close": 10.0}})
+    sc = _scores(names, day_idx=range(0, len(DAYS), 2))
+    pol = ExitPolicy("T_CDB", "cooldown", (HardStop(0.12),), cooldown_td=cooldown)
+    r = _sim(px, sc, pol, cfg=_cfg(rebalance_step=1)).run()
+    assert r["exits"]["signal_date"].iloc[0] == DAYS[4]
+    tr = r["trade_log"]
+    rebuy = tr[(tr["ticker"] == names[0]) & (tr["side"] == "buy") & (tr["decided"] > DAYS[4])]
+    assert rebuy["decided"].min() == DAYS[first_rebuy]
+
+
+def test_exit_cost_basis_excludes_fees():
+    c, k = _stop_path()
+    r = _sim(_px({"600001.SH": {"close": c}}), _scores(["600001.SH"]), STOP).run()
+    buy = r["trade_log"][r["trade_log"]["side"] == "buy"].iloc[0]
+    assert buy["commission"] + buy["slippage"] > 0
+    assert json.loads(r["exits"]["detail"].iloc[0])["entry"] == buy["price"] == 10.0      # 复权平均买入价，不含费用
+
+
+def test_exit_order_slippage_tier_uses_rebalance_cross_section():
+    # 4 只持仓；600001 的 Amihud 在"持仓 ∪ 最近一次调仓目标"里排第 2（分位 0.5）→ 中盘档 15 bp（不是默认的 30 bp，也不是 5 bp）
+    names = ["600001.SH", "600002.SH", "600003.SH", "600004.SH"]
+    c, k = _stop_path()
+    px = _px({names[0]: {"close": c}} | {t: {"close": 10.0} for t in names[1:]})
+    level = {names[0]: 2.0, names[1]: 1.0, names[2]: 3.0, names[3]: 4.0}
+    idx = pd.MultiIndex.from_product([DAYS, names], names=["as_of", "ticker"])
+    ami = pd.DataFrame({"amihud_illiquidity": [level[t] for _, t in idx]}, index=idx)
+    r = _sim(px, _scores(names), STOP, cfg=_cfg(top_n=4), amihud=ami).run()
+    sell = r["trade_log"][(r["trade_log"]["side"] == "sell") & (r["trade_log"]["ticker"] == names[0])].iloc[0]
+    assert sell["tag"] == "exit:hard_stop"
+    assert sell["slippage"] == pytest.approx(sell["gross"] * 15 / 1e4)
 
 
 def test_none_equals_account_simulator_on_synthetic():

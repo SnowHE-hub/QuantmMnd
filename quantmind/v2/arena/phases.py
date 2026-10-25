@@ -1,4 +1,4 @@
-"""quantmind.v2.arena.phases — 市场阶段划分（规则在看任何赛马结果之前固定，见 docs/work/tasks/V2-G2.md §2.2）.
+"""quantmind.v2.arena.phases — 市场阶段划分（规则在看任何赛马结果之前固定，见 docs/work/tasks/V2-G2.md §1.3）.
 
 全部按时点：第 t 天的标签只用到 t 及之前的指数收盘；把第 t 天的收益归到第 t − 1 天收盘时已知的标签（label_for_returns）。
 1. 趋势（主划分，中证 1000）：MA120 = 近 120 日收盘均值，斜率 = MA120 / 20 日前的 MA120 − 1；

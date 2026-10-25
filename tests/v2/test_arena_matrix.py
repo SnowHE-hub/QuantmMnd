@@ -116,6 +116,11 @@ def test_matrix_runner_refuses_without_committed_prereg(monkeypatch):
     monkeypatch.setattr(run_arena, "_setup", lambda *a, **k: pytest.fail("must not load data"))
     assert run_arena.matrix(1, {"A"}, None) == 2
     assert run_arena.matrix(1, {"A"}, None, (2, 2)) == 2
+    # 预登记已提交、但代码有未提交的改动：同样拒绝（run_info.json 必须记干净的提交号，Judge P3.1 S7）
+    monkeypatch.setattr(run_arena, "prereg_commit", lambda: "0" * 40)
+    monkeypatch.setattr(run_arena, "_commit", lambda: "abc1234-dirty")
+    assert run_arena.matrix(1, {"A"}, None) == 2
+    assert "quantmind/v2/arena" in run_arena.CODE_PATHS and "quantmind/line_a/sim_account.py" in run_arena.CODE_PATHS
     assert len(run_arena.smoke_configs()) == 15
     assert {c.window for c in run_arena.smoke_configs()} == {"W3"}             # 冒烟不碰矩阵窗口
 
