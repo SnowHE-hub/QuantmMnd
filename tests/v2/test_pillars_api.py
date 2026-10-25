@@ -42,6 +42,9 @@ def test_input_validation(client):
     assert client.get("/api/v2/pillars/2024-06-28/abc").status_code == 400
     assert client.get("/api/v2/regime/2024-6-1").status_code == 400
     assert client.get("/api/v2/regime/history?start=bad").status_code == 400
+    assert client.get("/api/v2/regime/2024-13-45").status_code == 400            # 正则放过的非法月日（Judge：原来 500）
+    assert client.get("/api/v2/regime/history?start=2024-13-45").status_code == 400
+    assert client.get("/api/v2/regime/history?end=2024-02-30").status_code == 400
 
 
 def test_missing_returns_404(client):
