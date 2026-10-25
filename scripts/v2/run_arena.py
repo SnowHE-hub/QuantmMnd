@@ -249,6 +249,23 @@ def robust(batch: str) -> int:
     if not todo:
         return 0
     _setup("robust", batch)
+    # 代码核对：稳健性运行用的代码晚于矩阵；先用缺省设定重跑两个 K 块的 X1 组合，净值必须与矩阵里的逐日相同
+    chk = {}
+    for row in [r for r in rows if r["exit"] == "X1" and r["phase"] == 0][:: max(1, len(TIERS) - 1)]:
+        c = config_of(row)
+        e = run_config(c, G["data"], check=False)["result"]["nav"]["equity"]
+        m = pd.read_parquet(store.OUT / "matrix" / batch / c.key / "nav.parquet")["equity"]
+        m.index = pd.to_datetime(m.index)
+        same = list(e.index) == list(m.index)
+        chk[c.key] = {"same_dates": same, "max_abs_diff": float((e - m).abs().max()) if same else None}
+    d = store.OUT / "robust" / batch
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"code_check_{time.strftime('%Y%m%dT%H%M%S')}.json").write_text(
+        json.dumps({"code_commit": code, "checks": chk}, indent=1), encoding="utf-8")
+    print("code check vs matrix:", json.dumps(chk), flush=True)
+    if not all(v["same_dates"] and v["max_abs_diff"] < 0.01 for v in chk.values()):
+        print("refuse: default-option rerun does not reproduce the matrix runs", flush=True)
+        return 2
     t0, bad = time.time(), 0
     for i, (s, row) in enumerate(todo):
         c = config_of(row)
