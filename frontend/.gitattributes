@@ -1,0 +1,9 @@
+# 前端源码一律 LF（Windows 运行副本 frontend_v2dev 里的编辑器可能写回 CRLF，提交时按这里归一）
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
