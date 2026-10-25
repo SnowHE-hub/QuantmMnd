@@ -1,13 +1,17 @@
 """quantmind.v2.arena.data — 赛马竞技场的输入：一次加载、所有模拟共用（Market 只建一次）.
 
-取数复用 T-052（docs/work/evidence/T-052/sim_data.py，不重写）：
+取数复用 T-052（docs/work/evidence/T-052/sim_data.py）：
 - 打分 ENS20 / ENS63：≤ 2026-10-09 用 T-030 各折样本外预测的四族等权排名平均，之后用每日 F3（冻结模型包）；
+  与 sim_data.ens_scores 逐行相同，只是先收窄到决策网格日再平均（ens_scores 的说明；全历史加载快得多、内存小得多）；
 - 打分 RIDGE20：≤ 10-09 用 T-030 的基线 Ridge 历史预测（只到 2026-09-15，9-16 ~ 10-09 没有），之后用每日 f3_ridge_20d；
 - 价格面板（未复权 OHLC + adj_factor）、Amihud 滑点分位、分红、ST 区间、指数日线。
 风格要用的特征都按时点计算，只用决策日 d 收盘时已经知道的数据：
 - 价格面板：近 60 日波动、近 120 日 beta（对全市场等权日收益）、近 60 日动量、ATR（复权价，行情只到 d）；
 - daily_basic：自由流通换手率近 20 日平均（trade_date ≤ d）；
-- fina_indicator_full：公告日 ann_date **严格早于** d 的最新一期（d 当天晚上才发的财报不算）；
+- 财务指标（年化 ROE）：**不用 lake 的 fina_indicator_full**。T-039 查明 lake 拉取时没要 f_ann_date、按
+  (ts_code, end_date, ann_date) 去重，同一期的更正 / 追溯调整版挂在原始 ann_date 下（前视）。这里用 data/lake_pit/
+  的带版本表与 T-039「PIT 规则 v1a」：每行的可用日由 build_fnd_pit.fina_avail 与同期报表对账得出（复用，不重写），
+  决策日 d 只用可用日 **严格早于** d 的行（d 当天晚上才发的不算），同一期按 (ann_date, 整行内容) 取第一行，再取最新一期；
 - 申万一级行业：index_member_all 的 in_date ≤ d 且（out_date 为空或 > d）。
 另外可以用 add_scores 注册别的打分源（例如 Alpha 的四维评分），风格直接引用，不改引擎。
 缺数据就是缺：没有分数的日期返回 None，没有特征的股票是 NaN，不补默认值。
@@ -27,8 +31,11 @@ ROOT = Path("/home/lenovo/projects/quantmind")
 LAKE = ROOT / "data/lake"
 REPO = Path(__file__).resolve().parents[3]
 T052_DIR = REPO / "docs/work/evidence/T-052"
+T039_DIR = REPO / "docs/work/evidence/T-039"
+LAKE_PIT = ROOT / "data/lake_pit"
 RIDGE_HIST = {"20d": ROOT / "data/bakeoff/preds_v6_1_t028/ridge_20d_v6_1_BASE.parquet"}
 SOURCES = ("ENS20", "ENS63", "RIDGE20")
+FUND_COLS = ("roe_yearly",)
 
 
 def sim_data():
@@ -37,6 +44,37 @@ def sim_data():
         sys.path.insert(0, str(T052_DIR))
     import sim_data as sd  # noqa: E402
     return sd
+
+
+def _family_on_dates(fam: str, h: str, dates: pd.DatetimeIndex) -> pd.Series | None:
+    """与 eval_primary.load_family 同一取法（各折 parquet 拼接，index = (as_of, ticker)），但每个折文件读进来就只留 dates。"""
+    files = sorted((ROOT / "data/gpu_v1/preds" / f"{fam}_{h}").glob("fold_*.parquet"))
+    if not files:
+        return None
+    parts = []
+    for f in files:
+        x = pd.read_parquet(f, columns=["as_of", "ticker", "score"])
+        x["as_of"] = pd.to_datetime(x["as_of"])
+        parts.append(x[x["as_of"].isin(dates)])
+    return pd.concat(parts, ignore_index=True).set_index(["as_of", "ticker"])["score"].sort_index()
+
+
+def ens_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
+    """结果与 T-052 的 sim_data.ens_scores(h, start) 逐行相同（测试核对），只是先把各族的逐日预测收窄到决策网格日再做
+    rank_average_frames：它的 dropna 按行、gauss-rank 按日分组，所以先筛日期不改变网格日上的分数。
+    全历史时各族是 1,131 个交易日的逐日预测、网格只有约 230 天，这样快得多、内存小得多。"""
+    sd = sim_data()
+    g = [d for d in sd.grid() if d >= start]
+    hist_dates = pd.DatetimeIndex([d for d in g if d <= sd.FREEZE])
+    fams = {m: _family_on_dates(m, h, hist_dates) for m in sd.ENS_MEMBERS}
+    hist = sd.rank_average_frames(fams).reset_index()
+    fwd, missing = sd._forward(f"f3_ens_{h}", [d for d in g if d > sd.FREEZE])
+    df = pd.concat([hist[["as_of", "ticker", "score"]], fwd], ignore_index=True)
+    have = set(pd.DatetimeIndex(df["as_of"].unique()))    # 只建一次（sim_data 里在循环里每个网格日重建一次，全历史时要 20 分钟）
+    info = {"grid": [str(d.date()) for d in g], "hist_dates": int(hist["as_of"].nunique()),
+            "forward_dates": int(fwd["as_of"].nunique()), "forward_missing": missing,
+            "dates_without_scores": [str(d.date()) for d in g if d not in have]}
+    return df, info
 
 
 def ridge_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
@@ -49,11 +87,55 @@ def ridge_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
     hist = hist[hist["as_of"].isin([d for d in g if d <= FREEZE])]
     fwd, missing = sd._forward(f"f3_ridge_{h}", [d for d in g if d > FREEZE])
     df = pd.concat([hist[["as_of", "ticker", "score"]], fwd], ignore_index=True)
-    have = set(df["as_of"])
+    have = set(pd.DatetimeIndex(df["as_of"].unique()))
     info = {"grid": [str(d.date()) for d in g], "hist_dates": int(hist["as_of"].nunique()),
             "forward_dates": int(fwd["as_of"].nunique()), "forward_missing": missing,
             "dates_without_scores": [str(d.date()) for d in g if d not in have]}
     return df, info
+
+
+def t039():
+    """T-039 的时点版构建模块（docs/work/evidence/T-039/build_fnd_pit.py）：只借用它的 content_key / fina_avail。"""
+    for p in (str(REPO), str(T039_DIR)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import build_fnd_pit as b  # noqa: E402
+    return b
+
+
+def pit_fundamentals(root: Path = ROOT, cols=FUND_COLS) -> tuple[pd.DataFrame, dict]:
+    """T-039「PIT 规则 v1a」的 fina_indicator（与 build_fnd_pit.setup 的 pit / v1a 分支同一套取法）：
+    - 输入：data/lake_pit/fina_indicator.parquet（接口返回的全部行）+ 冻结 lake（_backup_20261019）里
+      (ts_code, end_date, ann_date) 在新表找不到的行（6 月还在、之后被 Tushare 换成带新 ann_date 的行）；
+    - 每行可用日 avail_date = fina_avail：与同期 income / balancesheet 对账（debt_to_assets、netprofit_margin，容差 0.01）
+      对上的报表行里最早的 f_ann_date（不早于本行 ann_date），对不上用 ann_date；
+    - 按 (ts_code, end_date, ann_date, 整行内容) 排好序返回；"同一期取第一行"在 ArenaData.fundamentals 里做。"""
+    b = t039()
+    st = {}
+    for name, c in (("income", ["n_income", "revenue"]), ("balancesheet", ["total_liab", "total_assets"])):
+        d = pd.read_parquet(root / "data/lake_pit" / f"{name}.parquet",
+                            columns=["ts_code", "end_date", "ann_date", "f_ann_date", *c])
+        d["f_ann_date"] = d["f_ann_date"].where(d["f_ann_date"].notna(), d["ann_date"])
+        st[name] = d
+    fi = pd.read_parquet(root / "data/lake_pit/fina_indicator.parquet")
+    lk = pd.read_parquet(root / b.FROZEN_FIN / "fina_indicator_full.parquet")
+    lk = lk[lk["ann_date"].notna()]
+    have = set(zip(fi.ts_code, fi.end_date, fi.ann_date, strict=True))
+    add = lk[[k not in have for k in zip(lk.ts_code, lk.end_date, lk.ann_date, strict=True)]].copy()
+    add["update_flag"], add["_row"], add["_fetched_at"] = None, -1, "lake_backup_20261019"
+    fi = pd.concat([fi, add[fi.columns]], ignore_index=True)
+    fi = fi[fi["ann_date"].notna()].reset_index(drop=True)
+    fi["_key"] = b.content_key(fi, b._fields(fi))
+    fi["avail_date"] = b.fina_avail(fi, st["income"], st["balancesheet"])
+    fi = fi.sort_values(["ts_code", "end_date", "ann_date", "_key"], kind="mergesort").reset_index(drop=True)
+    later = fi["avail_date"] > fi["ann_date"]
+    info = {"source": "data/lake_pit + T-039 PIT 规则 v1a（build_fnd_pit.fina_avail）", "rows": int(len(fi)),
+            "v1a_supplement_rows": int(len(add)), "rows_available_after_ann_date": int(later.sum())}
+    man = root / "data/lake_pit/manifest.json"
+    if man.exists():
+        import hashlib
+        info["lake_pit_manifest_sha256"] = hashlib.sha256(man.read_bytes()).hexdigest()
+    return fi[["ts_code", "ann_date", "end_date", "avail_date", *cols]], info
 
 
 def _as_date(s: pd.Series) -> pd.Series:
@@ -86,10 +168,15 @@ class ArenaData:
                       if turnover is not None else None)
         self._fund = None
         if fundamentals is not None:
+            # 列：ts_code、ann_date、end_date、[avail_date]、指标。没有 avail_date 时可用日 = ann_date（只用于测试 /
+            # 没有版本信息的数据）。按 (ts_code, end_date, ann_date) 稳定排序：pit_fundamentals 已按整行内容排好的并列保持原序
             f = fundamentals.copy()
-            for c in ("ann_date", "end_date"):
+            if "avail_date" not in f:
+                f["avail_date"] = f["ann_date"]
+            for c in ("ann_date", "end_date", "avail_date"):
                 f[c] = _as_date(f[c])
-            self._fund = f[f["ann_date"].notna() & f["end_date"].notna()].sort_values(["ann_date", "ts_code"])
+            f = f[f["avail_date"].notna() & f["end_date"].notna() & f["ann_date"].notna()]
+            self._fund = f.sort_values(["ts_code", "end_date", "ann_date"], kind="mergesort").reset_index(drop=True)
         self._ind = None
         if industry is not None:
             x = industry.copy()
@@ -168,13 +255,14 @@ class ArenaData:
         return self._cache[key]
 
     def fundamentals(self, d) -> pd.DataFrame:
-        """ann_date < d 的最新一期（按报告期 end_date，其次公告日）。index = ts_code。"""
+        """决策日 d 可用的财务指标，index = ts_code：只看可用日 avail_date **严格早于** d 的行；
+        同一报告期按 (ann_date, 整行内容) 取第一行（T-039 PIT 规则 v1a 第 3 条）；每只股票取最新的报告期。"""
         if self._fund is None:
             return pd.DataFrame()
         key = ("fund", pd.Timestamp(d))
         if key not in self._cache:
-            f = self._fund[self._fund["ann_date"] < pd.Timestamp(d)]
-            f = f.sort_values(["ts_code", "end_date", "ann_date"]).groupby("ts_code").tail(1)
+            f = self._fund[self._fund["avail_date"] < pd.Timestamp(d)]
+            f = f.drop_duplicates(["ts_code", "end_date"], keep="first").drop_duplicates("ts_code", keep="last")
             self._cache[key] = f.set_index("ts_code")
         return self._cache[key]
 
@@ -210,18 +298,28 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
     """加载 [start, end] 的输入。
     start 缺省 = 决策网格的第一天，即"有多少历史打分就用多少"；行情与滑点分位从第一个有打分的决策日往前留 history_days
     个自然日（特征回看用；0 = 与 T-052 sim_grid.load 完全相同的构建方式）。end 缺省 = 价格面板的最后一个交易日。"""
+    import resource
+    import time
+    secs: dict[str, list] = {}                     # 每一步：[秒, 到这一步为止的内存峰值 GB]
+    t0 = [time.time()]
+
+    def lap(name: str) -> None:
+        secs[name] = [round(time.time() - t0[0], 1),
+                      round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024, 2)]
+        t0[0] = time.time()
     sd = sim_data()
     s_req = pd.Timestamp(start) if start is not None else pd.Timestamp(sd.grid()[0])
-    scores, info = {}, {}
+    scores, info = {}, {"load_secs": secs}
     for k in sources:
         if k == "ENS20":
-            scores[k], info[k] = sd.ens_scores("20d", s_req)
+            scores[k], info[k] = ens_scores("20d", s_req)
         elif k == "ENS63":
-            scores[k], info[k] = sd.ens_scores("63d", s_req)
+            scores[k], info[k] = ens_scores("63d", s_req)
         elif k == "RIDGE20":
             scores[k], info[k] = ridge_scores("20d", s_req)
         else:
             raise ValueError(f"unknown score source {k}; register others with ArenaData.add_scores")
+        lap(f"scores_{k}")
         info[k] = {kk: v for kk, v in info[k].items() if kk != "grid"} | {
             "first": str(scores[k]["as_of"].min().date()) if len(scores[k]) else None,
             "last": str(scores[k]["as_of"].max().date()) if len(scores[k]) else None}
@@ -234,6 +332,7 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
     end = pd.Timestamp(end) if end is not None else pd.Timestamp(px["trade_date"].max()).normalize()
     market = Market(px, m0, end)
     del px
+    lap("prices_market")
     turnover = fund = ind = None
     if features:
         import pyarrow.dataset as pds
@@ -244,13 +343,17 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
         turnover = t.drop_duplicates(["trade_date", "ts_code"], keep="last").pivot(
             index="trade_date", columns="ts_code", values="turnover_rate_f")
         del t
-        fund = pd.read_parquet(LAKE / "fina_indicator_full.parquet",
-                               columns=["ts_code", "ann_date", "end_date", "roe_yearly", "ocfps", "debt_to_assets"])
+        lap("turnover")
+        fund, info["fundamentals"] = pit_fundamentals()
+        lap("fundamentals_pit")
         f_ind = sorted((LAKE / "events").glob("index_member_all_2*.parquet"))
         ind = pd.read_parquet(f_ind[-1], columns=["ts_code", "l1_name", "in_date", "out_date"]) if f_ind else None
         info["industry_snapshot"] = f_ind[-1].name if f_ind else None
-    data = ArenaData(market, scores, amihud=sd.amihud(start), dividends=sd.dividends(), st=sd.st_intervals(),
-                     index=sd.indexes(start - pd.Timedelta(days=400), end), turnover=turnover, fundamentals=fund,
+    ami, dv, st = sd.amihud(start), sd.dividends(), sd.st_intervals()
+    ix = sd.indexes(start - pd.Timedelta(days=400), end)
+    lap("amihud_dividends_st_index")
+    data = ArenaData(market, scores, amihud=ami, dividends=dv, st=st, index=ix, turnover=turnover, fundamentals=fund,
                      industry=ind, info=info | {"start": str(start.date()), "end": str(end.date()),
                                                 "history_days": history_days, "market_first": str(market.cal[0].date())})
+    lap("arena_data")
     return data

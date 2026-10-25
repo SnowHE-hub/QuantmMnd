@@ -6,8 +6,10 @@
                                                # 3 档与 T-052 存档净值逐日核对，结果写 smoke/<批次>/；只打印耗时与核对，不打印收益
   python scripts/v2/run_arena.py --timing      # 计时：L / LE 窗口上 3 个有代表性的组合各跑一次，只记耗时、内存与会计核对，
                                                # 不算指标、不存结果（用来估计全矩阵的耗时）
-  python scripts/v2/run_arena.py --matrix [--workers 3] [--blocks A,B,C,K] [--resume <批次>]
-                                               # G3：全矩阵。要求预登记 docs/work/tasks/V2-G2.md 已提交且没有未提交的改动
+  python scripts/v2/run_arena.py --matrix [--shard 1/2] [--workers 1] [--blocks A,B,C,K] [--resume <批次>]
+                                               # G3：全矩阵。要求预登记 docs/work/tasks/V2-G2.md 已提交且没有未提交的改动。
+                                               # 单进程加载的内存峰值约 3.7 GB（建 Market 时），所以不在一个 4 GB 单元里 fork：
+                                               # 用两个单元各跑一半（--shard 1/2、2/2，同一个 --resume 批次号），每个 1 个进程
 """
 from __future__ import annotations
 
@@ -116,6 +118,7 @@ def _setup(set_: str, batch: str, start=None, end=None) -> None:
     G["info"] = data.info | {"window_starts": win}
     print(f"loaded in {time.time() - t0:.0f}s; market {data.cal[0].date()}..{data.cal[-1].date()}, "
           f"{len(data.cols)} tickers; windows {json.dumps(win)}", flush=True)
+    print("load stages [secs, peak RSS GB]:", json.dumps(data.info.get("load_secs"), ensure_ascii=False), flush=True)
 
 
 def _rss_gb() -> float:
@@ -167,19 +170,28 @@ def timing() -> int:
     return 0 if all(x["checks_passed"] for x in out) else 1
 
 
-def matrix(workers: int, blocks: set[str], resume: str | None) -> int:
+def shard_rows(blocks: set[str], shard: tuple[int, int]) -> list[dict]:
+    """登记顺序里属于这个分片的组合（分片只按登记顺序切，与已完成多少无关，续跑时不变）。"""
+    k, n = shard
+    return [r for i, r in enumerate(r for r in registered() if set(r["blocks"]) & blocks) if i % n == k - 1]
+
+
+def matrix(workers: int, blocks: set[str], resume: str | None, shard: tuple[int, int] = (1, 1)) -> int:
     h = prereg_commit()
     if h is None:
         print(f"refuse: {PREREG} must be committed (and clean) before any matrix run", flush=True)
         return 2
     batch = resume or store.new_batch()
-    _setup("matrix", batch)
-    G["info"]["prereg_commit"] = h
-    rows = [r for r in registered() if set(r["blocks"]) & blocks]
+    k, n = shard
+    rows = shard_rows(blocks, shard)
     done = {p.parent.name for p in (store.OUT / "matrix" / batch).glob("*/summary.json")}
     todo = [r for r in rows if r["key"] not in done]
-    print(f"matrix batch {batch}: {len(rows)} configs in blocks {sorted(blocks)}, {len(done)} done, {len(todo)} to run; "
-          f"prereg {h[:10]}", flush=True)
+    print(f"matrix batch {batch} shard {k}/{n}: {len(rows)} configs in blocks {sorted(blocks)}, "
+          f"{len(rows) - len(todo)} done, {len(todo)} to run; prereg {h[:10]}", flush=True)
+    if not todo:
+        return 0
+    _setup("matrix", batch)
+    G["info"]["prereg_commit"] = h
     bd = store.OUT / "matrix" / batch
     bd.mkdir(parents=True, exist_ok=True)
     info = bd / "run_info.json"
@@ -188,19 +200,28 @@ def matrix(workers: int, blocks: set[str], resume: str | None) -> int:
                                     "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "n_registered": len(rows)},
                                    ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     t0 = time.time()
-    log = bd / f"progress_{time.strftime('%Y%m%dT%H%M%S')}.jsonl"
-    with get_context("fork").Pool(workers) as pool, log.open("w", encoding="utf-8") as fh:
-        for i, r in enumerate(pool.imap_unordered(_one, todo, chunksize=1)):
-            fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
-            fh.flush()
-            if i % 20 == 0 or not r["ok"]:
-                print(i + 1, len(todo), r["key"], r["ok"], r.get("error"), r["secs"], f"{time.time() - t0:.0f}s", flush=True)
-    runs = store.list_runs("matrix", batch)
+    log = bd / f"progress_s{k}of{n}_{time.strftime('%Y%m%dT%H%M%S')}.jsonl"
+
+    def report(i, r, fh):
+        fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+        fh.flush()
+        if i % 20 == 0 or not r["ok"]:
+            print(i + 1, len(todo), r["key"], r["ok"], r.get("error"), r["secs"], f"{time.time() - t0:.0f}s", flush=True)
+    with log.open("w", encoding="utf-8") as fh:
+        if workers <= 1:                                   # 单进程：不 fork，内存就是加载后的那一份
+            for i, row in enumerate(todo):
+                report(i, _one(row), fh)
+        else:
+            with get_context("fork").Pool(workers) as pool:
+                for i, r in enumerate(pool.imap_unordered(_one, todo, chunksize=1)):
+                    report(i, r, fh)
+    have = {p.parent.name for p in bd.glob("*/summary.json")}
+    missing = [r["key"] for r in rows if r["key"] not in have]
+    runs = store.list_runs("matrix", batch)                 # 整个批次（各分片）的索引，最后结束的分片写出完整的一份
     pd.DataFrame([{"key": x["key"], "checks_passed": x["checks_passed"]} for x in runs]).to_parquet(bd / "index.parquet")
-    failed = len(rows) - len(runs)
-    print(f"DONE {len(runs)} of {len(rows)} runs in batch {batch} ({failed} missing / failed), {time.time() - t0:.0f}s",
-          flush=True)
-    return 0 if failed == 0 else 1
+    print(f"DONE shard {k}/{n}: {len(rows) - len(missing)} of {len(rows)} runs present ({len(missing)} missing / failed); "
+          f"batch {batch} has {len(runs)} runs; {time.time() - t0:.0f}s", flush=True)
+    return 0 if not missing else 1
 
 
 def main() -> int:
@@ -210,9 +231,10 @@ def main() -> int:
     g.add_argument("--smoke", action="store_true")
     g.add_argument("--timing", action="store_true")
     g.add_argument("--matrix", action="store_true")
-    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--shard", default="1/1", help="k/n：只跑登记顺序里第 i 个满足 i %% n == k − 1 的组合")
     ap.add_argument("--blocks", default="A,B,C,K")
-    ap.add_argument("--resume", default=None)
+    ap.add_argument("--resume", default=None, help="批次号（YYYYMMDDTHHMMSS）：不存在就新建；已有的 key 跳过")
     a = ap.parse_args()
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
     if a.list:
@@ -226,7 +248,13 @@ def main() -> int:
         return timing()
     if a.resume is not None and not store.BATCH_RE.match(a.resume):
         ap.error("bad --resume batch id")
-    return matrix(a.workers, set(a.blocks.split(",")), a.resume)
+    try:
+        k, n = (int(x) for x in a.shard.split("/"))
+    except ValueError:
+        ap.error("--shard must be k/n")
+    if not 1 <= k <= n:
+        ap.error("--shard needs 1 <= k <= n")
+    return matrix(a.workers, set(a.blocks.split(",")), a.resume, (k, n))
 
 
 if __name__ == "__main__":

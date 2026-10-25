@@ -1,17 +1,22 @@
-"""赛马接口（quantmind/v2/api/arena.py）：通过 api_server 的 app（TestClient，不监听端口）。
-- 挂载成功（/api/v2/health）；/configs 返回登记的矩阵并能筛选；
-- 结果目录为空时 /runs 返回空列表并说明原因；
+"""赛马接口（quantmind/v2/api/arena.py），TestClient，不监听端口：
+- 主要的测试走 `quantmind.v2.api.include(app, router)`：与 mount 同一条注入路径（含写请求防护），挂到带
+  TrustedHostMiddleware 的新 app 上；
+- 另外在真实的 api_server.app 上（经过 mount）端到端核对：挂载成功（/api/v2/health）、GET 正常（不是 422）、写请求被拒；
+- /configs 返回登记的矩阵并能筛选；结果目录为空时 /runs 返回空列表并说明原因；
 - 用合成数据真跑一次引擎、写进临时结果目录后，/runs 和 /run/{key} 能读到（净值、退出、成交的各项费用与原因）；
-- 参数校验：结果集、批次号、key 的格式；不存在 → 404；只读（POST → 405）；结果不覆盖。
+- 参数校验：结果集、批次号、key 的格式；不存在 → 404；只读；结果不覆盖。
 """
 from __future__ import annotations
 
 import pytest
+from fastapi import FastAPI
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.testclient import TestClient
 from test_arena_engine import DAYS, _cfg, _path, _px, _scores
 
-from quantmind.line_a.api_server import app
 from quantmind.line_a.sim_account import Market
+from quantmind.v2.api import arena as arena_api
+from quantmind.v2.api import include
 from quantmind.v2.arena import store
 from quantmind.v2.arena.data import ArenaData
 from quantmind.v2.arena.engine import ArenaSimulator, audit
@@ -20,7 +25,15 @@ from quantmind.v2.arena.matrix import ArenaConfig
 from quantmind.v2.arena.metrics import run_metrics
 from quantmind.v2.arena.styles import STYLES
 
-C = TestClient(app)
+
+def _client() -> TestClient:
+    app = FastAPI()
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    include(app, arena_api.router)
+    return TestClient(app)
+
+
+C = _client()
 CFG = ArenaConfig("W3", "ENS", "X2", 100000, 1, 100, 0, "main+chinext")
 
 
@@ -44,9 +57,18 @@ def _real_synthetic_run():
     return out
 
 
-def test_mounted_and_configs():
-    h = C.get("/api/v2/health").json()
-    assert h["mounted"].get("arena") == "ok"
+def test_real_api_server_mount_end_to_end(out_dir):
+    from quantmind.line_a.api_server import app
+    real = TestClient(app)
+    assert real.get("/api/v2/health").json()["mounted"].get("arena") == "ok"
+    r = real.get("/api/v2/arena/configs", params={"style": "ENS", "exit": "X0", "block": "K"})
+    assert r.status_code == 200, r.text                                          # 挂载后的防护注入不会让 GET 变成 422
+    assert r.json()["n_selected"] == 16
+    assert real.get("/api/v2/arena/runs").json()["runs"] == []
+    assert real.post("/api/v2/arena/configs").status_code in (403, 405)          # 只读：没有写接口
+
+
+def test_configs():
     j = C.get("/api/v2/arena/configs").json()
     assert j["n_configs"] == 1272 and j["n_selected"] == 1272 and len(j["configs"]) == 1272
     assert len(j["confirmatory"]) == 4 and j["market_phase_rules"]["primary"] == "trend_csi1000"

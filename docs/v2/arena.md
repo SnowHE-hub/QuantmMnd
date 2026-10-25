@@ -13,7 +13,7 @@
 ## 2. 模块
 | 文件 | 内容 |
 |---|---|
-| `data.py` | `ArenaData`：一次加载、所有模拟共用。包括 `Market`（宽表行情，只建一次）、打分源、滑点分位、分红、ST 区间、指数，以及按时点的风格特征：vol60、beta120、mom60、ATR、20 日换手、ann_date 之前的财报、按成分区间的申万行业。`load()` 复用 T-052 的取数。 |
+| `data.py` | `ArenaData`：一次加载、所有模拟共用。包括 `Market`（宽表行情，只建一次）、打分源、滑点分位、分红、ST 区间、指数，以及按时点的风格特征：vol60、beta120、mom60、ATR、20 日换手、时点版财报（`pit_fundamentals`，T-039 PIT 规则 v1a）、按成分区间的申万行业。`load()` 复用 T-052 的取数；`ens_scores` 与 T-052 的 `sim_data.ens_scores` 逐行相同，只是先收窄到决策网格日。`info["load_secs"]` 记每一步的耗时和内存峰值。 |
 | `styles.py` | `StyleSpec`：决策日的打分变换。内置 ENS / DEF 稳健 / BAL 均衡 / AGG 激进 / CON 共识；`blend_style()` 用来接新的打分源。 |
 | `exits.py` | 退出规则（`AtrTrail`、`HardStop`、`Giveback`、`TakeProfit`、`TimeStop`、`SignalDecay`）与 `ExitPolicy`（规则组合 + 冷却 + 空位处理）。登记的 X0–X7。 |
 | `engine.py` | `ArenaSimulator`；`window_start` / `resolve_window`（长窗口起点由数据决定）；`run_config`（一次运行 + `ledger.assemble` 会计核对）。 |
@@ -52,8 +52,15 @@
 - 只能用 d 收盘时已知的数据：
   - 打分源按 as_of = d；
   - 行情到 d；
-  - 财报 ann_date < d（当天晚上发的不算）；
+  - 财报按**可用日** < d（当天晚上发的不算）。可用日不是 ann_date，见下面"财报的时点"；
   - 行业按 d 的成分区间。
+- **财报的时点**（2026-10-25 查清，V2-G2 登记后改动 1）：
+  - lake 的 `fina_indicator_full` 不能直接按 ann_date 用。T-039 查明，Tushare 把同一报告期的原始、更正、追溯调整版都挂在原始 ann_date 下，只用 f_ann_date 区分；lake 拉取时没要 f_ann_date，按 (ts_code, end_date, ann_date) 去重，多版本的期里常留下后来的版本。所以按 ann_date 过滤，会提前用上更正后的数。
+  - 这里用 `data/lake_pit/` 的带版本表和 T-039 PIT 规则 v1a（`data.pit_fundamentals`，复用 `build_fnd_pit.content_key` / `fina_avail`）：
+    - fina 每行的可用日 = 与同期利润表、资产负债表对账对上的报表行里最早的 f_ann_date（不早于本行 ann_date）；对不上的用 ann_date；
+    - 同一期按 (ann_date, 整行内容) 取第一行；再取最新一期。
+  - 在 228 个决策日上与 lake 比：年化 ROE 不同的占 2.68%；稳健风格用到的"ROE > 0"判断不同的占 0.098%。
+  - 例子：002657.SZ 2025 年三季报 2026-04-29 被追溯调整，lake 在 2025-12-01 就有调整后的值；时点版在 04-29 之前回退到 2025 年中报。
 - 测试：改动 d 之后的数据，特征不变（`test_arena_styles.py`）。
 - `universe_size` 可以覆盖选股池大小（激进风格是 3000）。
 - **接 Alpha 的四维评分**：`data.add_scores("PILLAR_X", df)`（列 as_of、ticker、score），再 `register_style(blend_style("P1", "四维 + ENS", {"PILLAR_X": 1, "ENS20": 1}))`。不改引擎。
@@ -104,15 +111,25 @@
 PYTHONPATH=. python scripts/v2/run_arena.py --list      # 矩阵规模与确认性比较
 PYTHONPATH=. python scripts/v2/run_arena.py --smoke     # W3 窗口 15 次 + 3 档与 T-052 逐日核对（可复现）
 PYTHONPATH=. python scripts/v2/run_arena.py --timing    # L / LE 窗口 3 个组合计时，不算指标、不存
-PYTHONPATH=. python scripts/v2/run_arena.py --matrix --workers 3 [--resume <批次>]   # G3；预登记没提交就拒绝
+PYTHONPATH=. python scripts/v2/run_arena.py --matrix --shard 1/2 --resume <批次>    # G3；预登记没提交就拒绝
+PYTHONPATH=. python scripts/v2/run_arena.py --matrix --shard 2/2 --resume <批次>    # 另一个单元，同一个批次号
 python -m pytest -q -p no:cacheprovider --no-cov tests/v2/test_arena_*.py           # 等价性检验约 2 分钟（数据不在就跳过）
 ```
 - 重任务用 `bash /home/lenovo/c3_scratch/capped.sh <名字> 4G <命令>` 起，只用 CPU。
+- 资源（2026-10-25 实测）：
+  - 全历史加载的每一步耗时与内存峰值记在 `info["load_secs"]`；
+  - 单进程内存峰值约 3.7 GB，出现在建长窗口的 Market（宽表行情）时，离单元 4 GB 上限很近；
+  - 所以 G3 不在一个单元里 fork 多个进程，而是两个单元各跑一个分片，每个 1 个进程；
+  - 每次运行（模拟 + 会计核对）约 5–13 秒，全矩阵约 3 个 CPU 小时，两个单元约 1.5 小时。
 
 ## 9. 已知限制
 - 退出按收盘价判断、次日开盘成交：跳空低开时实际卖价可能远低于止损价，这是真实的，没有被美化。
 - 滑点分档沿用 T-052：在"持仓 ∪ 调仓目标"截面内按 Amihud 分位。退出单用"持仓 ∪ 最近一次调仓目标"，与调仓单同一口径。
 - 申万行业来自 2026-10-09 的一份快照，里面带历史成分区间。已退市、快照里没有的股票算"未分类"，按一个行业计上限。
+- 财报时点规则（T-039 v1a）有两个剩余的不确定：
+  - fina 行与报表对账对不上的，按它自己的 ann_date 算可用日（T-039 抽样里约 0.3% 的版本）；
+  - 同一期几个版本都可用时，按 (ann_date, 整行内容) 排序取第一行。这只为确定，不代表哪个版本更早。
+  - 稳健风格只用"ROE > 0"的符号，受这两条的影响很小。
 - 止盈阶梯卖出的部分，下一次调仓会按等权买回（登记的设定）。
 - 补位买单到下一调仓日还没成交，这个空位就留现金到调仓日。
 - 信号衰减只对还在候选池里的持仓有排名；跌出选股池的持仓没有排名，不触发，由下一次调仓卖出。

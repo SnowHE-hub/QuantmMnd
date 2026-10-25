@@ -115,5 +115,18 @@ def test_matrix_runner_refuses_without_committed_prereg(monkeypatch):
     monkeypatch.setattr(run_arena, "prereg_commit", lambda: None)
     monkeypatch.setattr(run_arena, "_setup", lambda *a, **k: pytest.fail("must not load data"))
     assert run_arena.matrix(1, {"A"}, None) == 2
+    assert run_arena.matrix(1, {"A"}, None, (2, 2)) == 2
     assert len(run_arena.smoke_configs()) == 15
     assert {c.window for c in run_arena.smoke_configs()} == {"W3"}             # 冒烟不碰矩阵窗口
+
+
+def test_matrix_shards_partition_the_registered_configs():
+    sys.path.insert(0, str(REPO / "scripts/v2"))
+    import run_arena
+    blocks = {"A", "B", "C", "K"}
+    allk = [r["key"] for r in registered()]
+    for n in (1, 2, 3):
+        parts = [[r["key"] for r in run_arena.shard_rows(blocks, (k, n))] for k in range(1, n + 1)]
+        assert sorted(sum(parts, [])) == sorted(allk)                          # 不重不漏
+        assert max(map(len, parts)) - min(map(len, parts)) <= 1
+    assert {r["blocks"][0] for r in run_arena.shard_rows({"K"}, (1, 2))} == {"K"}

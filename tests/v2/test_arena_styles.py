@@ -1,11 +1,14 @@
-"""赛马风格与按时点特征（quantmind/v2/arena/styles.py、data.py），全部离线、合成数据：
+"""赛马风格与按时点特征（quantmind/v2/arena/styles.py、data.py），离线；除最后一个真实数据测试外都是合成数据：
 1. 时点正确：决策日 d 的 vol60 / beta120 / mom60 / ATR / 换手只用到 d 及之前（改动 d 之后的数据，结果不变）；
-   财报只用 ann_date 严格早于 d 的（d 当天公告的不算）；行业按 d 的成分区间；
+   财报只用可用日严格早于 d 的（d 当天公告的不算；挂在原公告日下的更正版到它真正公布的日子才可用，T-039 PIT 规则 v1a；
+   真实数据上用 T-039 记录的 002657.SZ 追溯调整核对 lake 的前视被挡住）；行业按 d 的成分区间；
 2. 每种风格的变换：稳健（ROE 过滤 + 低风险留一半 + ENS 排序）、均衡（行业上限）、激进（打分公式、选股池 3000）、
    共识（三个源都在前 30%；缺源当天不调仓并记录）；
 3. 可插拔：注册一个新的打分源（模拟 Alpha 的四维评分）+ blend_style，不改引擎就能跑。
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -86,6 +89,47 @@ def test_fundamentals_strictly_before_announcement_day():
     assert at_d.loc[NAMES[0], "roe_yearly"] == 8.0 and NAMES[1] not in at_d.index
     nxt = data.fundamentals(LONG[131])
     assert nxt.loc[NAMES[0], "roe_yearly"] == -3.0
+
+
+def test_fundamentals_use_availability_date_not_ann_date():
+    # 同一期两行：原始版（ann_date 当天可用）与更正版（挂在同一 ann_date 下，但到 avail_date 才公布）
+    f = pd.DataFrame([
+        {"ts_code": NAMES[0], "ann_date": "20260105", "end_date": "20250930", "avail_date": "20260105", "roe_yearly": 4.0},
+        {"ts_code": NAMES[0], "ann_date": "20260105", "end_date": "20250930", "avail_date": "20260420", "roe_yearly": -2.0},
+        {"ts_code": NAMES[1], "ann_date": "20260105", "end_date": "20250930", "avail_date": "20260420", "roe_yearly": 7.0},
+        {"ts_code": NAMES[1], "ann_date": "20250801", "end_date": "20250630", "avail_date": "20250801", "roe_yearly": 1.0},
+    ])
+    data = _data(_long_px(), fundamentals=f)
+    early = data.fundamentals(pd.Timestamp("2026-02-02"))
+    assert early.loc[NAMES[0], "roe_yearly"] == 4.0                       # 更正版还没公布
+    assert early.loc[NAMES[1], "end_date"] == pd.Timestamp("2025-06-30")  # 原始版已不在的期：到可用日之前回退到上一期
+    late = data.fundamentals(pd.Timestamp("2026-04-21"))
+    assert late.loc[NAMES[0], "roe_yearly"] == 4.0                        # 同一期按 (ann_date, 内容) 取第一行（T-039 规则 v1a）
+    assert late.loc[NAMES[1], "roe_yearly"] == 7.0
+    assert data.fundamentals(pd.Timestamp("2026-04-20")).loc[NAMES[1], "roe_yearly"] == 1.0   # 可用日当天还不算
+
+
+PIT_DIR = Path("/home/lenovo/projects/quantmind/data/lake_pit")
+
+
+@pytest.mark.timeout(300)
+def test_pit_fundamentals_block_restated_values_on_real_data():
+    """T-039 的例子：002657.SZ 在 2026-04-29 追溯调整了 2024 年报、2025 中报和三季报；lake 的 fina 是调整后的值（前视）。
+    时点版在 2026-04-29 之前看不到调整后的 2025 三季报（原始版在 Tushare 已经没有了，回退到 2025 中报的原始值）。"""
+    if not (PIT_DIR / "fina_indicator.parquet").exists():
+        pytest.skip("data/lake_pit not available")
+    from quantmind.v2.arena.data import LAKE, pit_fundamentals
+    pit, info = pit_fundamentals()
+    assert info["v1a_supplement_rows"] >= 0 and info["rows_available_after_ann_date"] > 0
+    lake = pd.read_parquet(LAKE / "fina_indicator_full.parquet", columns=["ts_code", "ann_date", "end_date", "roe_yearly"])
+    a, b = _data(_long_px(), fundamentals=pit), _data(_long_px(), fundamentals=lake)
+    t = "002657.SZ"
+    before = a.fundamentals(pd.Timestamp("2025-12-01")).loc[t]
+    leak = b.fundamentals(pd.Timestamp("2025-12-01")).loc[t]
+    assert leak["end_date"] == pd.Timestamp("2025-09-30")                 # lake：调整后的三季报挂在原公告日 2025-10-28 下
+    assert before["end_date"] == pd.Timestamp("2025-06-30") and before["roe_yearly"] != leak["roe_yearly"]
+    after = a.fundamentals(pd.Timestamp("2026-04-30")).loc[t]
+    assert after["end_date"] == pd.Timestamp("2026-03-31")
 
 
 def test_industry_by_membership_interval():

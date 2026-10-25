@@ -74,7 +74,8 @@ DEF_MIN_ROE = 0.0
 
 
 def _defensive(ctx: StyleContext) -> pd.Series | None:
-    """1. 质量过滤：最新一期已公告财报（ann_date < d）的年化 ROE > 0，没有财报的不通过；
+    """1. 质量过滤：d 之前已可用的最新一期财报（可用日 < d，T-039 PIT 规则 v1a，见 data.pit_fundamentals）的年化 ROE > 0，
+       没有财报的不通过；
     2. 低风险：通过过滤的候选里，vol60、beta120 两项"越低越好"的百分位平均，留前 50%；3. 按 ENS20 排。"""
     e = ctx.score("ENS20")
     if e is None or e.empty:
@@ -179,8 +180,8 @@ def register_style(spec: StyleSpec) -> StyleSpec:
 
 register_style(StyleSpec("ENS", "ENS 基准", ("ENS20",), _ens, description="ENS20 原样（T-052 主配置的选股）"))
 register_style(StyleSpec("DEF", "稳健", ("ENS20",), _defensive, params={"keep": DEF_KEEP, "min_roe_yearly": DEF_MIN_ROE},
-                         description="质量过滤（最新已公告财报年化 ROE > 0）→ 低波动（60 日）与低 beta（120 日，对全市场等权）"
-                                     "百分位平均留前 50% → 按 ENS20 排"))
+                         description="质量过滤（决策日之前已可用的最新一期财报年化 ROE > 0；财报按 T-039 PIT 规则 v1a，"
+                                     "data/lake_pit）→ 低波动（60 日）与低 beta（120 日，对全市场等权）百分位平均留前 50% → 按 ENS20 排"))
 register_style(StyleSpec("BAL", "均衡", ("ENS20",), _balanced, params={"industry_share": BAL_SHARE},
                          description="ENS20，同一申万一级行业最多 max(1, ⌊0.2N⌋) 只"))
 register_style(StyleSpec("AGG", "激进", ("ENS20",), _aggressive, universe_size=AGG_UNIVERSE,
