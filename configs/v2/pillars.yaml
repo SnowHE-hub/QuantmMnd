@@ -1,0 +1,123 @@
+# V2 · 四维特征底座与评分（Alpha，A2 / A3）
+# 所有阈值、窗口、时点规则都在这里；代码里不写死数字。改动请同时改 rule_version 并在 docs/v2/pillars.md 记录。
+# 产物按 rule_version 分目录（data/line_a_v2/v2/pillars/features/<rule_version>/），已有文件不重写。
+# 变更记录
+# - v1（2026-10-25 06:31 回填，未提交、未被下游使用）：HAR 一批调用一次 har_sigma，单日重算与回填差 1e-11 量级（只有 p_har_vol20_ann）。
+# - v2：HAR 改为逐决策日调用（窗口起点只取决于 as_of），每日增量与回填逐位相同；公告缓存向前补到 2019-12-01，
+#   2021-01 初的两个决策日不再因"回看 365 天缺 1–2 天"而把公告特征记为空。其余规则与 v1 相同。v1 目录保留、不删除（清理由用户决定）。
+rule_version: pillars-v2-2026-10-25
+
+# ---------------------------------------------------------------- 时点规则（PIT）
+# 决策时刻 = as_of 当日收盘后（T 日收盘出信号，T+1 开盘执行，与 T-052 / api_analytics.forward 同一口径）。
+pit:
+  # 只有日期、没有时分的来源（财报、业绩预告 / 快报、审计、增减持、解禁公告、回购、股东户数）：
+  # 公告日当天不用，公告日之后第一个交易日起可用（availability.available_at_date_only 的同一原则）。
+  date_only: next_trading_day
+  # 巨潮公告：publish_ts_bj 大多只有日期（时分为 00:00:00，约 85%），按"只有日期"处理；
+  # 带时分的，发布时刻 <= 当日 intraday_cutoff 且当日是交易日，才算当日收盘前可得，否则同 date_only。
+  # （比旁路 event_monitor 保守：旁路把 as_of 当天日期的公告当天就用。）
+  cninfo_intraday_cutoff: "15:00:00"
+  # 两融：交易所 T+1 日才公布 T 日数据（数据湖里两融总比行情晚一天），trade_date 之后第一个交易日起可用。
+  margin_lag_trading_days: 1
+  # 质押统计（pledge_stat，周度，只有统计截止日 end_date）：end_date 之后第 2 个交易日起可用（保守推定，见 data_availability.md）。
+  pledge_lag_trading_days: 2
+  # 行情类（daily / daily_basic / stk_limit / moneyflow / top_list / top_inst）：trade_date 当日收盘后可用。
+  bar_lag_trading_days: 0
+
+# ---------------------------------------------------------------- 面板与回填
+panel:
+  lookback_trading_days: 800        # 3 年估值分位（750 日）+ 余量
+  suspension_ffill_td: 10           # 停牌时收盘价最多沿用 10 个交易日（再久的视为没有价格）
+  backfill_start: "2021-01-01"      # 周频网格（v6_1 相位，f8_books.extended_grid）从这里开始
+  daily_tail_trading_days: 60       # 另外回填最近 60 个交易日的日频
+  chunk_dates: 60                   # 每批最多 60 个决策日（控制内存：一批的宽表约 1050 交易日 × 2500 股票）
+
+# ---------------------------------------------------------------- 基本面
+fundamental:
+  tables:                           # 财报表与列（全部按 ann_date，版本按 as_of 可得的最新一次）
+    fina_indicator_full: [roe, grossprofit_margin, debt_to_assets, or_yoy, netprofit_yoy]
+    income: [n_income_attr_p]
+    balancesheet: [total_hldr_eqy_exc_min_int]
+    cashflow: [n_cashflow_act]
+  val_window_td: 750                # 自身估值分位的窗口（约 3 年）
+  val_min_obs: 250                  # 至少 250 个有效交易日才算分位
+  industry_min_peers: 5             # 研究池里同一申万一级行业少于 5 只（有有效值）不算行业分位
+  fresh_months: 15                  # 最新报告期距 as_of 超过 15 个月视为过期
+  preann_days: 120                  # 业绩预告 / 快报的有效期（按可用日的自然日）
+
+# ---------------------------------------------------------------- 消息事件
+events:
+  ann_lookback_days: 380            # 读取公告缓存的回看（立案看 365 天 + 余量）
+  ann_short_days: 30
+  ann_pos_days: 90
+  ann_neg_days: 180
+  ann_recency_cap_days: 365
+  holdertrade_days: 90
+  unlock_short_td: 20               # 未来解禁（交易日）
+  unlock_long_td: 60
+  pledge_fresh_days: 35             # 质押周度统计：35 天内没有新记录就视为没有数据
+  repurchase_days: 365
+  repurchase_active_proc: [预案, 股东大会通过, 实施]
+  audit_fresh_months: 27            # 最近一份年报审计意见（年报 4 月底前披露，27 个月覆盖一个完整年度 + 余量）
+
+# ---------------------------------------------------------------- 资金情绪
+flow:
+  margin_ffill_td: 3                # 两融个股某天缺记录时最多沿用 3 个交易日（2026-10-09 等单日缺口）
+  own_pct_min_obs: 120              # 自身历史分位至少 120 个有效日
+  holder_num_max_gap_days: 200      # 两期股东户数间隔超过 200 天不算变化；最新一期也须在 200 天内
+  industry_min_members: 5           # 行业热度：研究池里行业成员少于 5 只不算
+
+# ---------------------------------------------------------------- 量价波动
+price:
+  beta_index: "000300.SH"
+  har_calendar_lookback_days: 200   # 传给 obs_arms.har_sigma 的价格回看（它需要 60 日窗口）
+  ma_min_share: 0.8                 # 均线至少要有窗口 80% 的有效收盘
+  atr_min_obs: 10
+  vol_min_obs: 40
+  long_min_obs: 120                 # 52 周位置 / 跳空分位至少 120 个有效日
+  beta_min_obs: 120
+
+# ---------------------------------------------------------------- 公告分类（MacBERT v2.2 + 高召回关键词预筛）
+# CPU 上 MacBERT 约 40 条 / 秒；2020 年以来约 190 万个不同标题，全量要十几个小时。
+# 预筛：标题不含下面任何一个词，就视为模型的 14 类全部为否（标题规则仍照常给出 14 类以外的类型与阶段）。
+# 预筛的召回实测（scripts/v2/build_pillars.py prefilter-check，结果 data/line_a_v2/v2/pillars/ann_prefilter_check.json）：
+# X4 金标准 gold_v2 正例 294/294、gold_hard 正例 112/112 被保留；抽样 2000 条被预筛排除的标题，完整模型判为正例的 10 条（0.5%）。
+ann:
+  start: "2019-12-01"               # 留一年回看（立案否决看 365 天 + 7 天余量；2021-01 初的决策日需要 2019-12-30 起的公告）
+  torch_threads: 6
+  batch: 64
+  prefilter_version: pf-v1-2026-10-25
+  prefilter:
+    performance_forecast: "业绩预告|业绩预计|预增|预减|预亏|预盈|扭亏|首亏|续亏|业绩.{0,4}(修正|预测|变动|下滑|大幅)|盈利|亏损|净利润"
+    performance_express: "快报"
+    repurchase: "回购"
+    holder_reduction: "减持|权益变动|持股.{0,6}(变动|减少|降至|低于|比例)|股份变动|协议转让|询价转让|出售.{0,8}股"
+    holder_increase: "增持"
+    unlock: "解禁|限售|上市流通|流通上市|锁定期|解锁"
+    dividend: "分红|分派|利润.{0,4}分配|权益分配|派息|送股|转增|股利|股息|红利"
+    st_change: "ST|风险警示|退市|特别处理|终止上市"
+    investigation: "立案|调查|侦查|留置|刑事|强制措施|公安|检察|拘留|逮捕"
+    penalty: "处罚|处分|谴责|禁入|罚款|罚没|没收|通报批评|纪律|监管措施|责令|警示|行政监管|认定"
+    regulatory_letter: "问询|关注函|监管函|警示函|工作函|督促|监管谈话|监管措施|监管意见|审核意见|反馈意见|意见函"
+    litigation: "诉讼|仲裁|起诉|判决|裁定|裁决|被告|原告|涉诉|法院|案件|纠纷|冻结"
+    restructuring: "重组|购买资产|发行股份|吸收合并|重大资产|并购|置换|出售资产|借壳|合并|重大事项|收购"
+    control_change: "控制权|控股股东|实际控制人|表决权|一致行动|股权转让|收购报告书|要约|股东.{0,4}变更|权益变动"
+
+# ---------------------------------------------------------------- 否决（A3 单独输出，不进维度平均）
+veto:
+  investigation_days: 365           # 立案（模型类型 investigation 或标题含"立案"）
+  investigation_exclude: "结案|撤销立案|不予立案|终止调查|解除.{0,6}措施"
+  delisting_risk_days: 180          # 退市风险类公告（类型 delisting_risk，不含"解除"阶段）
+  delisting_exclude: "不触及|不存在|撤销|解除|消除"
+  holder_reduction_pct_float: 1.0   # 90 日内单个股东单次减持 >= 1% 流通股（与旁路 E09 同阈值）
+  unlock_pct_float_20td: 5.0        # 未来 20 个交易日解禁 >= 5% 当前流通股（旁路 E13 用 float_ratio 合计，这里改为占流通股）
+  # 审计非标：最近一份年报审计意见不是"标准无保留意见"；ST：简称含 ST / *ST / 退。这两条没有阈值。
+
+# ---------------------------------------------------------------- 评分（A3）
+score:
+  winsor_pct: 0.01                  # 截面百分位之前，按研究池的 1% / 99% 分位双侧缩尾（只让极端 1% 打平，主要稳健性来自秩）
+  min_coverage: 0.5                 # 一只股票某维可用子项的权重和 < 50% 时该维分数记为空
+  top_drivers: 3
+  weights: {}                       # 子项权重，缺省全部 1（等权）；A5 之前不按历史表现调权重
+  composite: equal_weight_placeholder   # 四维合成 = 可用维度的等权平均，明确标注为占位（A5 预登记后替换）
+  composite_min_pillars: 3          # 至少 3 个维度有分数才给合成分
