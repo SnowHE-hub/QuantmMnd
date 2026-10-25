@@ -115,6 +115,10 @@
 - `GET /api/v2/arena/configs?style=&exit=&aum=&block=&window=`：登记的矩阵、风格与退出参数、确认性比较、市场阶段规则。
 - `GET /api/v2/arena/runs?set=matrix|smoke&batch=latest|<批次>&style=&exit=&aum=&n=`：运行列表与指标。全矩阵（G3）跑之前 matrix 是空的，返回 `empty_reason`。
 - `GET /api/v2/arena/run/{key}?set=&batch=&trades=false&trades_limit=2000`：单次运行的摘要、净值、退出、跳过的决策日、未成交统计；`trades=true` 时附逐笔成交。
+- `GET /api/v2/arena/confirmatory?batch=latest`：矩阵批次最新一份报告里的 C1–C4（结论、θ、95% / 98.75% 区间、各相位数字、失效核对）。
+- `GET /api/v2/arena/leaderboard?batch=latest&aum=`：近 20 日排行榜（每档主 N、A 块 40 个组合，4 个相位平均；只作展示，不自动切换任何规则）。
+- `GET /api/v2/arena/report?batch=latest&table=agg|style_effect|exit_effect|n_effect|step_effect|segments&aum=&style=&exit=`：描述性报告的表，带多重比较提醒和标注。
+  - 报告由 `run_arena.py --analyze <批次>` 生成（`quantmind/v2/arena/report.py`），写 `matrix/<批次>/report_<时间>/`，每次新目录；接口只读最新一份。没有批次或报告时返回空和 `empty_reason`。
 - 参数都校验：key 必须能解析成登记格式，不能含 `.` 和 `/`；批次号格式固定；结果集只有 matrix / smoke。
 
 ## 8. 命令
@@ -124,6 +128,7 @@ PYTHONPATH=. python scripts/v2/run_arena.py --smoke     # W3 窗口 15 次 + 3 �
 PYTHONPATH=. python scripts/v2/run_arena.py --timing    # L / LE 窗口 3 个组合计时，不算指标、不存
 PYTHONPATH=. python scripts/v2/run_arena.py --matrix --shard 1/2 --resume <批次>    # G3；预登记没提交就拒绝
 PYTHONPATH=. python scripts/v2/run_arena.py --matrix --shard 2/2 --resume <批次>    # 另一个单元，同一个批次号
+PYTHONPATH=. python scripts/v2/run_arena.py --analyze <批次>    # 确认性比较 + 描述性报告 + 近 20 日排行榜
 python -m pytest -q -p no:cacheprovider --no-cov tests/v2/test_arena_*.py           # 等价性检验约 2 分钟（数据不在就跳过）
 ```
 - 重任务用 `bash /home/lenovo/c3_scratch/capped.sh <名字> 4G <命令>` 起，只用 CPU。

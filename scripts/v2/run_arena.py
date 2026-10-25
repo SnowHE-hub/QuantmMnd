@@ -10,6 +10,7 @@
                                                # G3：全矩阵。要求预登记 docs/work/tasks/V2-G2.md 已提交且没有未提交的改动。
                                                # 单进程加载的内存峰值约 3.7 GB（建 Market 时），所以不在一个 4 GB 单元里 fork：
                                                # 用两个单元各跑一半（--shard 1/2、2/2，同一个 --resume 批次号），每个 1 个进程
+  python scripts/v2/run_arena.py --analyze <批次>  # G3：确认性比较 C1–C4、描述性报告、近 20 日排行榜（arena/report.py）
 """
 from __future__ import annotations
 
@@ -93,7 +94,8 @@ CODE_PATHS = ("quantmind/v2/arena", "scripts/v2/run_arena.py", "quantmind/line_a
 
 
 def _commit() -> str:
-    r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True)
+    """用到的代码最后一次提交的哈希（不是 HEAD：之后只提交文档 / 进度文件，不会让两个分片记出不同的代码提交号）。"""
+    r = subprocess.run(["git", "log", "-1", "--format=%h", "--", *CODE_PATHS], cwd=REPO, capture_output=True, text=True)
     dirty = subprocess.run(["git", "status", "--porcelain", "--", *CODE_PATHS],
                            cwd=REPO, capture_output=True, text=True).stdout.strip()
     return r.stdout.strip() + ("-dirty" if dirty else "")
@@ -233,6 +235,18 @@ def matrix(workers: int, blocks: set[str], resume: str | None, shard: tuple[int,
     return 0 if not missing else 1
 
 
+def analyze(batch: str) -> int:
+    """按预登记 §5 出报告。只打印确认性比较的结论与区间（登记里下结论的部分）和报告路径。"""
+    from quantmind.v2.arena.report import build_report
+    d = build_report(batch)
+    for r in json.loads((d / "confirmatory.json").read_text(encoding="utf-8")):
+        st = r.get("stats") or {}
+        print(r["id"], r["tier"], r["status"], "|", r["conclusion"], "| theta", st.get("ann_mean_diff"), "ci95", st.get("ci95"),
+              "ci98.75", st.get("ci98.75"), "n_days", st.get("n_days"), flush=True)
+    print(f"report: {d}", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group(required=True)
@@ -240,6 +254,7 @@ def main() -> int:
     g.add_argument("--smoke", action="store_true")
     g.add_argument("--timing", action="store_true")
     g.add_argument("--matrix", action="store_true")
+    g.add_argument("--analyze", metavar="BATCH", default=None, help="G3：确认性比较 + 描述性报告 + 近 20 日排行榜，写 <批次>/report_<时间>/")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--shard", default="1/1", help="k/n：只跑登记顺序里第 i 个满足 i %% n == k − 1 的组合")
     ap.add_argument("--blocks", default="A,B,C,K")
@@ -255,6 +270,10 @@ def main() -> int:
         return smoke()
     if a.timing:
         return timing()
+    if a.analyze is not None:
+        if not store.BATCH_RE.match(a.analyze):
+            ap.error("bad batch id")
+        return analyze(a.analyze)
     if a.resume is not None and not store.BATCH_RE.match(a.resume):
         ap.error("bad --resume batch id")
     try:
