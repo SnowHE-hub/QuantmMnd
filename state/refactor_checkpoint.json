@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T12:06:09+11:00",
+ "updated_at": "2026-10-25T16:56:47+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -124,8 +124,8 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "ec1760c",
-       "resume_context": "T0.2 r3 阻塞 1 已修（身份核对 + 陈旧标记提示 + 列出 qm-* 单元，test J + 变异）；阻塞 2 记录已更正（见上一条历史与 agent_brief §4）；非阻塞：sleep_until 绝对截止、header 分隔、无会话时不改 stopped_by",
+       "git_commit": "cf61773",
+       "resume_context": "N5 已修：flock + os.replace，损坏时备份不清空，身份相符分支只写一次 stopped；judge_t02r3_race2.sh 300 对 0 次抹空；test K + 变异",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -195,6 +195,24 @@
          "status": "verifying",
          "commit": "ec1760c",
          "note": "T0.2 r3 阻塞 1 已修（身份核对 + 陈旧标记提示 + 列出 qm-* 单元，test J + 变异）；阻塞 2 记录已更正（见上一条历史与 agent_brief §4）；非阻塞：sleep_until 绝对截止、header 分隔、无会话时不改 stopped_by"
+        },
+        {
+         "at": "2026-10-25T16:56:47+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/T0.2-r3.md；复核：阻塞 1、2 已修；新阻塞 N5：takeover_mark 读改写非原子，并发时标记被抹成 {}（300 次 14 次）"
+        },
+        {
+         "at": "2026-10-25T16:56:47+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "N5 修复中"
+        },
+        {
+         "at": "2026-10-25T16:56:47+11:00",
+         "status": "verifying",
+         "commit": "cf61773",
+         "note": "N5 已修：flock + os.replace，损坏时备份不清空，身份相符分支只写一次 stopped；judge_t02r3_race2.sh 300 对 0 次抹空；test K + 变异"
         }
        ]
       },
