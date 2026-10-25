@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T22:16:52+11:00",
+ "updated_at": "2026-10-26T02:21:38+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1211,7 +1211,7 @@
       {
        "id": "F2",
        "title": "我的持仓顾问台（录入 / 修改持仓、每只诊断与价位、换股配对）",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1219,8 +1219,8 @@
         "只写新路径，不删除、不覆盖任何已有数据",
         "E2E：录入一笔持仓 → 诊断出现 → 删除"
        ],
-       "git_commit": null,
-       "resume_context": "未开始",
+       "git_commit": "4670626",
+       "resume_context": "Delta 交付（E2E 86/86、unit 21/21、变异 11/11），已合并；等 Judge（额度 02:20 恢复后）",
        "depends_on": [
         "F1",
         "B4"
@@ -1228,6 +1228,14 @@
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
         "frontend/"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T02:21:38+11:00",
+         "status": "verifying",
+         "commit": "4670626",
+         "note": "Delta 交付（E2E 86/86、unit 21/21、变异 11/11），已合并；等 Judge（额度 02:20 恢复后）"
+        }
        ]
       },
       {
