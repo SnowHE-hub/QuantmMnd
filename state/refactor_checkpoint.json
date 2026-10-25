@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T07:32:20+11:00",
+ "updated_at": "2026-10-26T07:50:29+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1092,7 +1092,7 @@
       {
        "id": "G3",
        "title": "全矩阵运行（CPU 后台）+ 报告 + 接口 /api/v2/arena/* + 近 20 日排行榜",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1101,8 +1101,8 @@
         "每个组合的净值、回撤、夏普、卡玛、月胜率、换手、成本；按市场态势分段",
         "确认性比较给 95% 区间；描述性结果标明"
        ],
-       "git_commit": null,
-       "resume_context": "已派 Gamma：先按卡 §8 第 3 步复跑等价性并记提交号，再 --shard 1/2，可用内存 ≥ 5 GB 时 --shard 2/2；arena 切到共享时点财报模块推迟到 G3 完成之后",
+       "git_commit": "03bd6db",
+       "resume_context": "Gamma 交付：1272/1272，K 块四档未检测到（Holm），揭盲 07:46 在改动 5 之后；报告 arena/matrix/20261025T222720/report_20261026T074629；等 Judge",
        "depends_on": [
         "G2",
         "A3",
@@ -1120,6 +1120,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "已派 Gamma：先按卡 §8 第 3 步复跑等价性并记提交号，再 --shard 1/2，可用内存 ≥ 5 GB 时 --shard 2/2；arena 切到共享时点财报模块推迟到 G3 完成之后"
+        },
+        {
+         "at": "2026-10-26T07:50:29+11:00",
+         "status": "verifying",
+         "commit": "03bd6db",
+         "note": "Gamma 交付：1272/1272，K 块四档未检测到（Holm），揭盲 07:46 在改动 5 之后；报告 arena/matrix/20261025T222720/report_20261026T074629；等 Judge"
         }
        ]
       }
