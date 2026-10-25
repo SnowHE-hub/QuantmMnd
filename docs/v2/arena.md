@@ -3,6 +3,8 @@
 - 代码：`quantmind/v2/arena/`；接口：`quantmind/v2/api/arena.py`；入口：`scripts/v2/run_arena.py`；测试：`tests/v2/test_arena_*.py`。
 - 研究方案（矩阵、窗口、指标、确认性比较）：**预登记卡 `docs/work/tasks/V2-G2.md`**，本文只讲引擎怎么工作。
 - 性质：历史回放的研究工具，不形成交易指令，不改正式日报的规则。结果只写 `data/line_a_v2/v2/arena/`。
+- G3 结果（批次 `20261025T222720`）：卡尾"结果"一节，报告目录 `matrix/20261025T222720/report_20261026T074629/`。
+  - K 块确认性检验按登记后改动 5（单侧 + Holm）：`kblock.py` / `inference.py`；执行稳健性另跑在 `robust/20261025T222720/`（`run_arena.py --robust`，`ArenaSimulator(exec_opts=…)` 的钩子，缺省关闭）。
 
 ## 1. 一句话
 风格选股 × 退出规则 × 资金档 × 持股数，全部跑在 T-052 / 账本用的同一个按股数记账的模拟器上：
