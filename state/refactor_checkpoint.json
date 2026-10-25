@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T02:53:08+11:00",
+ "updated_at": "2026-10-26T02:53:51+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -667,7 +667,7 @@
       {
        "id": "A5",
        "title": "态势 → 四维权重：先预登记，再用 2019–2023 定权重、2024–2026 评估",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -678,7 +678,7 @@
         "评估期的结论按“检测到 / 未检测到”措辞"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "10-26 02:5x 派发",
        "depends_on": [
         "A3",
         "A4"
@@ -687,6 +687,14 @@
        "files_domain": [
         "quantmind/v2/pillars/weights.py",
         "docs/work/tasks/V2-A5.md"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T02:53:51+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "10-26 02:5x 派发"
+        }
        ]
       }
      ]
@@ -1206,7 +1214,7 @@
       {
        "id": "D1",
        "title": "盘前作战：态势定调、推荐风格、持仓操作清单、精选候选（四维拆解、买入逻辑、风险、建议仓位与挂单区间）",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1216,7 +1224,7 @@
         "每条建议附证据编号"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "10-26 02:5x 派发",
        "depends_on": [
         "A3",
         "A4",
@@ -1226,6 +1234,14 @@
        "files_domain": [
         "quantmind/v2/daily/premarket.py",
         "quantmind/v2/api/daily.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T02:53:51+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "10-26 02:5x 派发"
+        }
        ]
       },
       {
@@ -1364,8 +1380,8 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "pending",
-       "assigned_subagent": "Alpha",
+       "status": "in_progress",
+       "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
@@ -1374,7 +1390,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "10-26 02:5x 派发",
        "depends_on": [
         "A3",
         "B4"
@@ -1383,6 +1399,20 @@
        "files_domain": [
         "quantmind/v2/assistant/",
         "quantmind/v2/api/assistant.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T02:53:51+11:00",
+         "status": "pending",
+         "commit": null,
+         "note": "改派 Beta（Alpha 做 A5）"
+        },
+        {
+         "at": "2026-10-26T02:53:51+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "10-26 02:5x 派发"
+        }
        ]
       },
       {
