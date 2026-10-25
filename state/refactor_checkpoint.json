@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T11:57:09+11:00",
+ "updated_at": "2026-10-25T11:57:45+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -747,7 +747,7 @@
       {
        "id": "G1",
        "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -756,8 +756,8 @@
         "复用 ledger 的会计核对（总资产 = 现金 + 市值；盈亏分解）",
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
-       "git_commit": null,
-       "resume_context": "重启前停下（WIP 8bede6c，未经审查）：arena 引擎已写，正在跑与 T-052 的等价测试（qm-gamma_eqv，已中断），接着要写 API router。",
+       "git_commit": "a18fe3b",
+       "resume_context": "Gamma 交付已合并（c77fac4），tests/v2 311 passed；等 Judge P3.1",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
@@ -777,20 +777,26 @@
          "status": "in_progress",
          "note": "paused for reboot",
          "commit": null
+        },
+        {
+         "at": "2026-10-25T11:57:45+11:00",
+         "status": "verifying",
+         "commit": "a18fe3b",
+         "note": "Gamma 交付已合并（c77fac4），tests/v2 311 passed；等 Judge P3.1"
         }
        ]
       },
       {
        "id": "G2",
        "title": "赛马研究预登记：矩阵、窗口（含市场阶段划分）、指标、区间方法、多重比较说明",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "docs/work/tasks/V2-G2.md 在跑全矩阵之前提交",
         "明确哪些比较是确认性的（每个资金档最多 1 个），其余为描述性"
        ],
-       "git_commit": null,
-       "resume_context": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交",
+       "git_commit": "a18fe3b",
+       "resume_context": "Gamma 交付已合并（c77fac4），tests/v2 311 passed；等 Judge P3.1",
        "depends_on": [
         "G1"
        ],
@@ -804,6 +810,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "第一批：Gamma 子代理在 qmv2-gamma 上实施；G2 预登记要在看任何矩阵结果之前提交"
+        },
+        {
+         "at": "2026-10-25T11:57:45+11:00",
+         "status": "verifying",
+         "commit": "a18fe3b",
+         "note": "Gamma 交付已合并（c77fac4），tests/v2 311 passed；等 Judge P3.1"
         }
        ]
       }
