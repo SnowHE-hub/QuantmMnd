@@ -124,10 +124,19 @@ class Ctx:
     def _load_events(self, hi) -> None:
         src, cal, T, cfg = self.src, self.cal, self.tickers, self.cfg
         fin = {}
-        for t, cols in cfg["fundamental"]["tables"].items():
+        F = cfg["fundamental"]
+        for t, cols in [*F["statements"].items(), ("fina_indicator", F["indicators"])]:
             x = src.fin(t, cols, T, hi)
-            x["avail"] = avail_date_only(x["ann_date"], cal)
-            fin[t] = x.dropna(subset=["avail", "end"]).sort_values(["ts_code", "end", "avail"]).reset_index(drop=True)
+            rule = "first" if t == "fina_indicator" else "latest"      # 与 Sources.fin 的说明一致（不依赖 attrs，测试注入后也成立）
+            x["avail"] = cal.next_after(x["ann"], lag=1)        # 可用日依据之后第一个交易日（规则 1）
+            x = x.dropna(subset=["avail", "end"])
+            # 排序后"同一期在 avail <= as_of 里取最后一行"就是该表的版本规则（fundamental.versions_at）：
+            # latest：可用日依据最晚的一版，并列取 _tie 最小；first：原始 ann_date 最早的一版，并列取 _tie 最小（与 arena 相同）
+            if rule == "latest":
+                x = x.sort_values(["ts_code", "end", "ann", "_tie"], ascending=[True, True, True, False], kind="mergesort")
+            else:
+                x = x.sort_values(["ts_code", "end", "ann_date", "_tie"], ascending=[True, True, False, False], kind="mergesort")
+            fin[t] = x.reset_index(drop=True)
         self.fin = fin
         ev = {}
         for api, cols in (("forecast", ["end_date", "type", "p_change_min", "p_change_max"]),

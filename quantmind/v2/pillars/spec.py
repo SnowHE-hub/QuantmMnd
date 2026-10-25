@@ -29,7 +29,8 @@ class Spec:
 
 # 常用的时点规则描述（与 common.py 的规则编号一致）
 PIT_BAR = "trade_date 当日收盘后（规则 4），窗口只含 as_of 及以前的交易日"
-PIT_FIN = "ann_date 之后第一个交易日起（规则 1）；同一报告期多次披露取 as_of 时最新的版本"
+PIT_FIN = ("lake_pit 带版本表：报表按 f_ann_date、财务指标按 T-039 v1a 对账可用日，之后第一个交易日起（规则 1）；"
+           "同一期：报表取 as_of 时可得的最新版、财务指标取最早公告版")
 PIT_EVT = "ann_date 之后第一个交易日起（规则 1）"
 PIT_ANN = "巨潮发布时刻：只有日期 → 次一交易日；带时分且 ≤15:00 且当日交易 → 当日（规则 2）"
 PIT_MARGIN = "trade_date 之后第 1 个交易日起（规则 3：as_of 用前一交易日的两融）"

@@ -176,13 +176,22 @@ def _regime() -> tuple[pd.DataFrame, str]:
     return _read(str(p), p.stat().st_mtime), p.name
 
 
+def _parse_date(v: str, what: str = "date") -> pd.Timestamp:
+    """YYYY-MM-DD 且是合法日期，否则 400（正则放过的 2024-13-45 之类不能变成 500）。"""
+    if not DATE.match(v):
+        raise HTTPException(400, f"{what} must be YYYY-MM-DD")
+    try:
+        return pd.Timestamp(v)
+    except ValueError as e:
+        raise HTTPException(400, f"bad {what}: {v}") from e
+
+
 @router.get("/api/v2/regime/history")
 def regime_history(start: str | None = None, end: str | None = None) -> dict:
+    s = _parse_date(start, "start") if start is not None else None
+    e = _parse_date(end, "end") if end is not None else None
     lab, name = _regime()
-    for v in (start, end):
-        if v is not None and not DATE.match(v):
-            raise HTTPException(400, "start / end must be YYYY-MM-DD")
-    x = lab.loc[pd.Timestamp(start) if start else lab.index[0]: pd.Timestamp(end) if end else lab.index[-1]]
+    x = lab.loc[s if s is not None else lab.index[0]: e if e is not None else lab.index[-1]]
     if x.empty:
         raise HTTPException(404, "no labels in range")
     from quantmind.v2.regime import spells
@@ -196,13 +205,11 @@ def regime_history(start: str | None = None, end: str | None = None) -> dict:
 
 @router.get("/api/v2/regime/{date}")
 def regime_day(date: str) -> dict:
+    d = None if date == "latest" else _parse_date(date)
     lab, name = _regime()
-    if date == "latest":
+    if d is None:
         d = lab.index[-1]
     else:
-        if not DATE.match(date):
-            raise HTTPException(400, "date must be YYYY-MM-DD or latest")
-        d = pd.Timestamp(date)
         if d not in lab.index:
             raise HTTPException(404, f"no regime label for {date} (not a trading day, or after {lab.index[-1].date()})")
     r = lab.loc[d]

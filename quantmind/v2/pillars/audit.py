@@ -312,6 +312,107 @@ def event_quarterly_counts() -> dict:
     return out
 
 
+def fin_versions() -> dict:
+    """财报版本：lake/<表> 与 data/lake_pit/<表>（带 f_ann_date / update_flag）的对比（Judge P1.1-P1.2 §3.4）。
+    lake 的 ann_date 不是"所存数值的首次公布日"：更正过的报告期多数只剩一行，数值是更正后的，日期是原始的。"""
+    out = {}
+    for t, v in (("income", "n_income_attr_p"), ("balancesheet", "total_assets"), ("cashflow", "n_cashflow_act")):
+        lk = pd.read_parquet(LAKE / f"{t}.parquet", columns=["ts_code", "ann_date", "end_date", v])
+        pt = pd.read_parquet(LAKE.parent / "lake_pit" / f"{t}.parquet", columns=["ts_code", "ann_date", "f_ann_date", "end_date", v])
+        pt["f_ann_date"] = pt["f_ann_date"].where(pt["f_ann_date"].notna(), pt["ann_date"])
+        k = ["ts_code", "end_date"]
+        lk_n = lk.groupby(k).size()
+        nv = pt.groupby(k)["f_ann_date"].nunique()
+        multi = nv[nv > 1].index
+        single_in_lake = [x for x in multi if lk_n.get(x, 0) == 1]
+        last = pt.sort_values([*k, "f_ann_date"], kind="mergesort").drop_duplicates(k, keep="last").set_index(k)
+        first_day = pt.groupby(k)["f_ann_date"].min()
+        lk1 = lk.drop_duplicates(k).set_index(k)
+        n_backdated = 0                                   # lake 唯一一行 = 最新版本的数值、日期 = 第一次公告日
+        for x in single_in_lake:
+            row = lk1.loc[x]
+            if str(row["ann_date"]) == str(first_day[x]) and np.isclose(float(row[v]), float(last.at[x, v]), rtol=0, atol=0.5):
+                n_backdated += 1
+        out[t] = {"lake_rows": int(len(lk)), "lake_pit_rows": int(len(pt)),
+                  "lake_keys_with_multiple_rows": int((lk_n > 1).sum()),
+                  "lake_pit_keys_with_multiple_versions": int(len(multi)),
+                  "of_which_lake_has_one_row": len(single_in_lake),
+                  "of_which_lake_row_is_latest_value_with_first_date": n_backdated,
+                  "lake_pit_max_ann_date": str(pt["ann_date"].max())}
+    fi = pd.read_parquet(LAKE.parent / "lake_pit" / "fina_indicator.parquet", columns=["ts_code", "ann_date", "end_date"])
+    out["fina_indicator"] = {"lake_pit_rows": int(len(fi)), "has_f_ann_date": False,
+                             "note": "Tushare fina_indicator 没有 f_ann_date：用 T-039 PIT 规则 v1a（quantmind.v2.pit_fundamentals）与同期报表对账定可用日",
+                             "lake_pit_max_ann_date": str(fi["ann_date"].max())}
+    return out
+
+
+def restatement_check(as_ofs: list[str], log=print) -> dict:
+    """财报前视核对（Judge P1.1-P1.2 §3.4 同类口径）：as_of 研究池每只股票最新报告期（15 个月内）的归母净利润，
+    所用数值在 lake_pit 里"首次公布"（同一 代码 / 报告期 / 数值 最早的 f_ann_date 之后第一个交易日）晚于 as_of、或在 lake_pit 里找不到的股票数。
+    old = 旧来源 lake/income（按 ann_date）；current = 当前规则版本实际选用的版本（同一套 Ctx / versions_at）。"""
+    from quantmind.v2.pillars import fundamental as fd
+    from quantmind.v2.pillars.features import load_features
+    from quantmind.v2.pillars.panel import Ctx
+    from quantmind.v2.pillars.sources import Sources, read
+    cal, cfg = Calendar.load(), load_cfg()
+    res = {"rule_version": cfg["rule_version"], "dates": {}}
+    for a in as_ofs:
+        d = pd.Timestamp(a)
+        feat = load_features(a, cfg["rule_version"])
+        pool = sorted(feat.index[feat["in_pool"]])
+        pit = read(LAKE.parent / "lake_pit/income.parquet", ["ts_code", "ann_date", "f_ann_date", "end_date", "n_income_attr_p"],
+                   tickers=pool)
+        pit["f_ann_date"] = pit["f_ann_date"].where(pit["f_ann_date"].notna(), pit["ann_date"])
+        pit["avail"] = cal.next_after(to_ts(pit["f_ann_date"]), 1)
+        pit["end"] = to_ts(pit["end_date"])
+
+        def first_pub(df, pit=pit):
+            k = df[["ts_code", "end", "n_income_attr_p"]].merge(pit[["ts_code", "end", "n_income_attr_p", "avail"]],
+                                                                on=["ts_code", "end"], how="left", suffixes=("", "_p"))
+            k = k[np.isclose(k["n_income_attr_p"], k["n_income_attr_p_p"], rtol=0, atol=0.5)]
+            return k.groupby("ts_code")["avail"].min().reindex(df["ts_code"]).to_numpy()
+
+        lk = read(LAKE / "income.parquet", ["ts_code", "ann_date", "end_date", "n_income_attr_p"], tickers=pool)
+        lk["avail"] = cal.next_after(to_ts(lk["ann_date"]), 1)
+        lk["end"] = to_ts(lk["end_date"])
+        lk = lk[(lk["avail"] <= d) & (lk["end"] >= d - pd.DateOffset(months=15))].sort_values(["ts_code", "end", "avail"])
+        old = lk.drop_duplicates("ts_code", keep="last").reset_index(drop=True)
+        fo = pd.Series(first_pub(old))
+        ctx = Ctx(Sources(), [d], (), cfg, pools={d: pool})
+        v = fd.versions_at(ctx.fin["income"], d)
+        cur = v[v["end"] >= d - pd.DateOffset(months=15)].drop_duplicates("ts_code", keep="last").reset_index(drop=True)
+        fc = pd.Series(first_pub(cur))
+        fi = fd.versions_at(ctx.fin["fina_indicator"], d)
+        # 财务指标的残余风险：所选行的资产负债率只和 as_of 之后才公布的资产负债表版本对得上（与当时可得的版本都对不上）
+        bs = read(LAKE.parent / "lake_pit/balancesheet.parquet", ["ts_code", "ann_date", "f_ann_date", "end_date", "total_liab",
+                                                                  "total_assets"], tickers=pool)
+        bs["f_ann_date"] = bs["f_ann_date"].where(bs["f_ann_date"].notna(), bs["ann_date"])
+        bs["avail"] = cal.next_after(to_ts(bs["f_ann_date"]), 1)
+        bs["end"] = to_ts(bs["end_date"])
+        bs["dta"] = 100 * bs["total_liab"] / bs["total_assets"]
+        latest_fi = fi[fi["end"] >= d - pd.DateOffset(months=15)].drop_duplicates("ts_code", keep="last")
+        m = latest_fi[["ts_code", "end", "debt_to_assets"]].merge(bs[["ts_code", "end", "dta", "avail"]], on=["ts_code", "end"])
+        hit = (m["dta"] - m["debt_to_assets"]).abs() < 0.01
+        m["now"], m["later"] = hit & (m["avail"] <= d), hit & (m["avail"] > d)
+        g = m.groupby("ts_code")[["now", "later"]].any()
+        fina_only_later = int((g["later"] & ~g["now"]).sum())
+        bad_old = fo.isna() | (fo > d)
+        res["dates"][a] = {"pool": len(pool),
+                           "old_lake_value_first_published_after_as_of_or_missing": int(bad_old.sum()),
+                           "old_lake_value_first_published_after_as_of": int((fo > d).sum()),
+                           "current_value_first_published_after_as_of_or_missing": int((fc.isna() | (fc > d)).sum()),
+                           "current_fina_rows_available_after_as_of": int((fi["avail"] > d).sum()),
+                           "current_fina_debt_to_assets_matches_only_later_balancesheet": fina_only_later,
+                           "current_fina_checked": int(len(g)),
+                           "old_examples": [{"ticker": t, "end": str(e.date())} for t, e, b in
+                                            zip(old["ts_code"], old["end"], bad_old, strict=True) if b][:8]}
+        log(f"[restatement] {a}: {res['dates'][a]}")
+    out = PILLARS_OUT / "audit" / f"restatement_check_{cfg['rule_version']}_{'_'.join(pd.Timestamp(x).strftime('%Y%m%d') for x in as_ofs)}.json"
+    write_json(out, res)
+    log(f"[restatement] -> {out}")
+    return res
+
+
 def north_break() -> dict:
     nb = pd.read_parquet(LAKE / "north_bound.parquet", columns=["trade_date", "north_money"])
     nb["trade_date"] = pd.to_datetime(nb["trade_date"])
@@ -328,7 +429,8 @@ def run_audit(as_ofs: list[str], log=print) -> dict:
     res = {"per_as_of": [audit_one(a) for a in as_ofs], "tables": table_ranges(), "bypass": bypass_summary(),
            "gaps": {"margin": margin_gap(), "sw_industry": sw_coverage(as_ofs), "cninfo_time_of_day": cninfo_time_share(),
                     "ann_cache": ann_cache_summary(), "express_yoy_net_profit": express_semantics(),
-                    "event_quarterly_counts": event_quarterly_counts(), "northbound": north_break()}}
+                    "event_quarterly_counts": event_quarterly_counts(), "northbound": north_break(),
+                    "fin_versions": fin_versions()}}
     out = PILLARS_OUT / "audit" / f"audit_{'_'.join(pd.Timestamp(a).strftime('%Y%m%d') for a in as_ofs)}.json"
     write_json(out, res)
     log(f"[audit] -> {out}")

@@ -49,21 +49,24 @@ def load_cfg(path: Path = CFG_PATH) -> dict:
 
 # ---------------------------------------------------------------- 数据
 class MarketSource:
-    """全市场日频数据的读取（测试可以继承、截断或注入记录）。end 是硬截止。"""
+    """全市场日频数据的读取（测试可以继承、截断或注入记录）。end 是硬截止；start 是读取起点
+    （缺省由 market_metrics 设为配置 data.start；测试可以设得更晚，两次运行用同一个起点比较）。"""
 
-    def __init__(self, lake: Path = LAKE):
+    def __init__(self, lake: Path = LAKE, start=None):
         self.lake = Path(lake)
+        self.start = pd.Timestamp(start) if start is not None else None
         self.used: dict[str, str] = {}
 
     def index_daily(self, codes, end) -> pd.DataFrame:
         out = []
+        lo = self.start if self.start is not None else pd.Timestamp.min
         for f in ("index_daily.parquet", "index_daily_extra.parquet"):
             p = self.lake / f
             if p.exists():
                 self.used[f] = str(p)
                 x = pd.read_parquet(p, columns=["ts_code", "trade_date", "close", "amount"])
                 x["trade_date"] = to_ts(x["trade_date"])
-                out.append(x[x["ts_code"].isin(codes) & (x["trade_date"] <= pd.Timestamp(end))])
+                out.append(x[x["ts_code"].isin(codes) & (x["trade_date"] <= pd.Timestamp(end)) & (x["trade_date"] >= lo)])
         return pd.concat(out, ignore_index=True).drop_duplicates(["ts_code", "trade_date"], keep="last")
 
     def _by_year(self, path: Path, cols: list[str], end, key: str) -> list[pd.DataFrame]:
@@ -71,9 +74,10 @@ class MarketSource:
         dset = ds.dataset(str(path), format="parquet")
         typ = str(dset.schema.field("trade_date").type)
         end = pd.Timestamp(end)
+        start = self.start if self.start is not None else pd.Timestamp(end.year, 1, 1)
         out = []
-        for y in range(2019, end.year + 1):
-            lo, hi = pd.Timestamp(f"{y}-01-01"), min(pd.Timestamp(f"{y}-12-31"), end)
+        for y in range(start.year, end.year + 1):
+            lo, hi = max(pd.Timestamp(f"{y}-01-01"), start), min(pd.Timestamp(f"{y}-12-31"), end)
             if typ.startswith(("timestamp", "date")):
                 f = (ds.field("trade_date") >= lo) & (ds.field("trade_date") <= hi)
             else:
@@ -93,7 +97,10 @@ class MarketSource:
     def margin(self, end) -> pd.DataFrame:
         p = self.lake / "margin.parquet"
         self.used["margin"] = str(p)
-        m = pd.read_parquet(p, columns=["ts_code", "trade_date", "rzye"], filters=[("trade_date", "<=", pd.Timestamp(end))])
+        flt = [("trade_date", "<=", pd.Timestamp(end))]
+        if self.start is not None:
+            flt.append(("trade_date", ">=", self.start))
+        m = pd.read_parquet(p, columns=["ts_code", "trade_date", "rzye"], filters=flt)
         m["trade_date"] = to_ts(m["trade_date"])
         return m
 
@@ -109,9 +116,11 @@ def _wide(parts: list[pd.DataFrame], col: str, dates: pd.DatetimeIndex, tickers:
 
 
 def market_metrics(end, src: MarketSource | None = None, cfg: dict | None = None) -> pd.DataFrame:
-    """2019-01 起到 end 的逐日市场指标（行 = 交易日）。"""
+    """配置 data.start 起到 end 的逐日市场指标（行 = 交易日）。"""
     cfg = cfg or load_cfg()
     src = src or MarketSource()
+    if src.start is None:
+        src.start = pd.Timestamp(cfg["data"]["start"])
     W = cfg["windows"]
     cal = Calendar.load(src.lake)
     end = pd.Timestamp(end)
@@ -188,7 +197,7 @@ def market_metrics(end, src: MarketSource | None = None, cfg: dict | None = None
     den_m = mw.shift(1).where(both).sum(1)
     link = (num / den_m).where(both.sum(1) > 0)
     idx_m = link.fillna(1.0).cumprod().where(mw.notna().any(axis=1).cummax())
-    lag = 1
+    lag = int(cfg["data"]["margin_lag_trading_days"])
     m["margin_link_n"] = both.sum(1).shift(lag)
     m["margin_chg_20d"] = (idx_m / idx_m.shift(int(W["margin_chg"])) - 1).shift(lag)
     m["margin_last_date"] = pd.Series(dates, index=dates).where(mw.notna().any(axis=1)).ffill().shift(lag)

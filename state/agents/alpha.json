@@ -1,23 +1,24 @@
 {
  "agent": "Alpha",
- "updated_at": "2026-10-25T11:35:00+11:00",
+ "updated_at": "2026-10-26T02:40:00+11:00",
  "tasks": {
-  "A1": {"status": "done_awaiting_judge", "commits": ["6ec6c7a"],
-         "notes": "docs/v2/data_availability.md；审计 JSON data/line_a_v2/v2/pillars/audit/audit_20261023_20240628_20230630_20210630.json。两融 2019-12→2026-05 覆盖低是下载缺口（固定约 1100 只的子集，2025 年约 300 只），不是标的变化；express.yoy_net_profit 是去年同期净利润（元）。",
+  "A1": {"status": "rework_done_awaiting_judge", "commits": ["6ec6c7a"],
+         "notes": "Judge P1.1-P1.2 返工：§2 '数据湖保留了版本' 更正；新增 §5.6 财报版本（lake vs lake_pit，gaps.fin_versions）；巨潮时分来源 = 接口 announcementTime（不是抓取时刻 fetched_at）；§6 加 lake_pit 每日增量。",
          "blockers": []},
-  "A2": {"status": "done_awaiting_judge", "commits": ["a19a89a"],
-         "notes": "82 个特征（a19a89a 提交说明里写成 76，以注册表为准）；pillars-v2-2026-10-25 回填 329 个决策日；每日增量与回填逐位相同；tests/v2/test_pillars_features.py 10 项通过。v1 目录被 v2 取代、保留未删。公告缓存 2019-12-02→2026-10-23（2,094 天）。",
+  "A2": {"status": "rework_done_awaiting_judge", "commits": ["a19a89a"],
+         "notes": "pillars-v4-2026-10-25：财报改读 data/lake_pit（报表按 f_ann_date；财务指标用共享模块 quantmind/v2/pit_fundamentals.py = arena 的 T-039 v1a，外加 strict_fina_avail）。restatement-check：2021-04-29 旧来源 21 → 0、2023-08-25 9 → 0；混合行 4/1 → 0。v1/v2/v3 目录保留未删（v2、v3 有前视，勿用）。a19a89a 说明里 '76 个特征' 是笔误（82）。",
          "blockers": []},
-  "A3": {"status": "done_awaiting_judge", "commits": ["52178aa"],
-         "notes": "score.py + api/pillars.py；合成分为等权占位；否决单独输出带证据编号；tests score 10 项、api 7 项通过（经 v2/integration 的真实挂载 + 写防护）。开放问题：'重大减持'否决命中 3–10% 研究池，阈值待主控确认。",
+  "A3": {"status": "completed", "commits": ["52178aa"],
+         "notes": "Judge pass；评分随 A2 重建到 pillars-v4；接口非法日期 500 → 400。'重大减持'否决只写文档和候选方案，规则未改。",
          "blockers": []},
-  "A4": {"status": "done_awaiting_judge", "commits": ["ef38f81", "15306a9", "c5fb024"],
-         "notes": "regime-v2-2026-10-25：2019-01-02→2026-10-23 逐日 1,892 天，108 次切换（原始态势 306 次）；v1 预先提交，v2 只依据 2019–2023 诊断修改（2024 核对因此不是严格样本外）；tests/v2/test_regime.py 8 项通过。",
+  "A4": {"status": "rework_done_awaiting_judge", "commits": ["ef38f81", "15306a9", "c5fb024"],
+         "notes": "真实数据测试改为模块夹具一次算三次运行 + timeout(300)（写明原因），起点 2023-07-01；regime-v3（常数移进配置 data 段）与 v2 逐位相同；热身期 139 天 A5 须排除（文档注明）。",
          "blockers": []}
  },
  "reported_outside_domain": [
   "quantmind/line_a/event_monitor.py E03 把 express.yoy_net_profit（去年同期净利润，元）当成同比百分比",
   "quantmind/line_a/m_market.py::_margin 对两融明细直接求和，2025-01-02 / 2026-01-22 / 2026-06-01 / 2026-10-09 的成分跳变污染 5/20 日变化与三年分位",
-  "quantmind/line_a/obs_arms.py::har_sigma 在价格不变的窗口里 log(0) → σ̂ 为 0 或无穷"
+  "quantmind/line_a/obs_arms.py::har_sigma 在价格不变的窗口里 log(0) → σ̂ 为 0 或无穷",
+  "T-039 v1a（arena 使用）：fina_avail 取净利率或资产负债率任一对上的最早日期，混合行会在原始日可用（pillars v4 另加 strict_fina_avail；arena 是否采用由 Gamma / 主控决定）"
  ]
 }

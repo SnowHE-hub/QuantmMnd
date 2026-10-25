@@ -109,25 +109,19 @@ def test_ebb_recovery_needs_recent_stress():
 
 
 # ---------------------------------------------------------------- 真实数据：只用当日收盘前的数据
-class Since2023(regime.MarketSource):
-    """只读 2023 年起的数据（测试更快、更省内存）；两次运行用同一个起点，比较结果。"""
-    START = pd.Timestamp("2023-01-01")
-
-    def index_daily(self, codes, end):
-        x = super().index_daily(codes, end)
-        return x[x["trade_date"] >= self.START]
-
-    def _by_year(self, path, cols, end, key):
-        return [t for t in super()._by_year(path, cols, end, key) if len(t) and t["trade_date"].min() >= self.START]
-
-    def margin(self, end):
-        x = super().margin(end)
-        return x[x["trade_date"] >= self.START]
+START = "2023-07-01"          # 只读这天以后的数据（测试更快、更省内存）；比较的几次运行用同一个起点
 
 
-class InjectFuture(Since2023):
-    """注入：as_of 当天的两融（次日才公布）+ as_of 之后的指数、行情、涨跌停记录。"""
+def Since2023():  # noqa: N802  （保留旧名字：真实数据测试的数据源，起点固定）
+    return regime.MarketSource(start=START)
+
+
+class InjectFuture(regime.MarketSource):
+    """注入：as_of 当天的两融（次日才公布）+ as_of 之后的指数记录。"""
     D = pd.Timestamp("2024-02-08")
+
+    def __init__(self):
+        super().__init__(start=START)
 
     def index_daily(self, codes, end):
         x = super().index_daily(codes, end)
@@ -145,28 +139,34 @@ class InjectFuture(Since2023):
 
 
 @pytest.fixture(scope="module")
-def short_run():
+def runs():
+    """三次真实数据运行在模块里只算一次：截到 as_of、多给 35 个交易日、注入未来记录。
+    （Judge P1.1-P1.2 §2.1：原来两次运行分散在两个测试里，负载高时撞 60 秒超时。）"""
     if not HAVE_DATA:
         pytest.skip("no data lake")
-    m = regime.market_metrics("2024-02-08", Since2023(), CFG)
-    return m, regime.classify(m, CFG)
-
-
-@pytest.mark.skipif(not HAVE_DATA, reason="no data lake")
-def test_labels_do_not_depend_on_later_data(short_run):
-    m1, l1 = short_run
+    m1 = regime.market_metrics("2024-02-08", Since2023(), CFG)
     m2 = regime.market_metrics("2024-03-29", Since2023(), CFG)
-    l2 = regime.classify(m2, CFG)
+    m3 = regime.market_metrics("2024-02-08", InjectFuture(), CFG)
+    return {"short": (m1, regime.classify(m1, CFG)), "long": (m2, regime.classify(m2, CFG)), "inject": m3}
+
+
+# 夹具在第一个用到它的测试里算三次全市场指标（空闲机器约 25 秒），显卡训练占用 CPU 时会慢一倍以上，所以放宽到 300 秒
+@pytest.mark.timeout(300)
+@pytest.mark.skipif(not HAVE_DATA, reason="no data lake")
+def test_labels_do_not_depend_on_later_data(runs):
+    m1, l1 = runs["short"]
+    m2, l2 = runs["long"]
     cut = m1.index
     pd.testing.assert_frame_equal(m1, m2.loc[cut], check_exact=False, rtol=1e-6)
     pd.testing.assert_frame_equal(l1, l2.loc[cut], check_exact=False, rtol=1e-6)
     assert set(_metrics_used(CFG) - {"recent_stress"}) <= set(m1.columns)
 
 
+@pytest.mark.timeout(300)
 @pytest.mark.skipif(not HAVE_DATA, reason="no data lake")
-def test_margin_of_as_of_day_not_used(short_run):
-    m1, _ = short_run
-    m3 = regime.market_metrics("2024-02-08", InjectFuture(), CFG)
+def test_margin_of_as_of_day_not_used(runs):
+    m1, _ = runs["short"]
+    m3 = runs["inject"]
     d = pd.Timestamp("2024-02-08")
     assert m3.loc[d, "margin_chg_20d"] == pytest.approx(m1.loc[d, "margin_chg_20d"], rel=1e-9)
     assert m3.index[-1] == d                                     # 未来的指数行不进入
