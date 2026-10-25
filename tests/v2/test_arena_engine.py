@@ -444,6 +444,31 @@ def test_exit_order_slippage_tier_uses_rebalance_cross_section():
     assert sell["slippage"] == pytest.approx(sell["gross"] * 15 / 1e4)
 
 
+def test_exec_opts_robustness_hooks():
+    # V2-G2 改动 5.8 的执行稳健性钩子：缺省关闭；滑点倍数、退出卖单延迟、前一日成交量限额各自按定义生效
+    c, k = _stop_path()
+    px = _px({"600001.SH": {"close": c, "override": {k + 1: {"vol": 1e6}, k: {"vol": 1000.0}}}})
+    data = ArenaData(Market(px, DAYS[0], DAYS[-1]), {"ENS20": _scores(["600001.SH"])})
+
+    def mk(**o):
+        return ArenaSimulator(data, _cfg(participation=0.05), style=STYLES["ENS"], exit_policy=STOP, start=DAYS[0],
+                              end=DAYS[-1], exec_opts=o).run()["trade_log"]
+    base = mk()
+    s0 = base[base["side"] == "sell"]
+    assert list(s0["date"]) == [DAYS[k + 1]] and s0["shares"].iloc[0] == 9900          # 当天全天量 1 亿股，不受限
+    sl = mk(slip_mult=2.0)
+    assert sl[sl["side"] == "buy"]["slippage"].iloc[0] == pytest.approx(2 * base[base["side"] == "buy"]["slippage"].iloc[0])
+    dl = mk(exit_sell_delay=1)
+    assert list(dl[dl["side"] == "sell"]["date"]) == [DAYS[k + 2]]                    # 退出卖单晚 1 个交易日
+    pv = mk(prev_day_volume=True)
+    s = pv[pv["side"] == "sell"]
+    assert s["date"].iloc[0] == DAYS[k + 1] and s["shares"].iloc[0] == 5000            # 前一日只有 10 万股 → 5% = 5000 股
+    assert s["shares"].sum() == 9900
+    with pytest.raises(ValueError):
+        ArenaSimulator(data, _cfg(), style=STYLES["ENS"], exit_policy=STOP, start=DAYS[0], end=DAYS[-1],
+                       exec_opts={"bogus": 1})
+
+
 def test_none_equals_account_simulator_on_synthetic():
     rng = np.random.default_rng(1)
     names = [f"6000{k:02d}.SH" for k in range(8)]

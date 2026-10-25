@@ -81,7 +81,7 @@ def run(key: str, set: str = SET_Q, batch: str = BATCH_Q, trades: bool = False, 
 
 
 # ------------------------------------------------------------------ G3 报告（run_arena.py --analyze 生成；这里只读）
-TABLES = ("agg", "style_effect", "exit_effect", "n_effect", "step_effect", "segments")
+TABLES = ("agg", "style_effect", "exit_effect", "n_effect", "step_effect", "segments", "segment_conditions", "k_segments")
 
 
 def _report(batch: str):
@@ -102,8 +102,11 @@ def confirmatory(batch: str = BATCH_Q) -> dict:
     if d is None:
         return {"batch": b, "report": None, "results": [], "empty_reason": why, "note": NOTE}
     meta = json.loads((d / "report_meta.json").read_text(encoding="utf-8"))
-    return {"batch": b, "report": d.name, "meta": meta, "note": "唯一下结论的部分（V2-G2 §5.1）：95% 区间下限 > 0 才写“检测到”",
-            "results": json.loads((d / "confirmatory.json").read_text(encoding="utf-8"))}
+    conf = json.loads((d / "confirmatory.json").read_text(encoding="utf-8"))
+    return {"batch": b, "report": d.name, "meta": meta, "results": conf["tiers"],
+            "joint": {k: conf.get(k) for k in ("holm", "holm_by_block", "romano_wolf", "robustness")},
+            "rules": conf.get("rules"), "positioning": conf.get("positioning"),
+            "note": "唯一下结论的部分（V2-G2 登记后改动 5）：单侧检验 + Holm（4 档 FWER ≤ 5%）；双侧区间只作展示"}
 
 
 @router.get("/leaderboard")

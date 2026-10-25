@@ -44,11 +44,24 @@ class _XState:
         return self.cost / self.u if self.u > 0 else float("nan")
 
 
+EXEC_DEFAULT = {"slip_mult": 1.0, "exit_sell_delay": 0, "prev_day_volume": False}
+
+
 class ArenaSimulator(LedgerSimulator):
+    """exec_opts（V2-G2 登记后改动 5.8 的执行稳健性，只用于 K 块另跑；缺省全部关闭，结果与原来逐位相同）：
+    - slip_mult：滑点档位乘以这个倍数（1.5、2）；
+    - exit_sell_delay：退出卖单晚 k 个交易日才开始成交（调仓卖单不变）；
+    - prev_day_volume：参与率上限用前一个交易日的成交量，而不是成交当天的全天量（冻结的 sim_account._cap 用当天全天量，
+      开盘时还不知道，是已知的执行时点问题）。"""
+
     def __init__(self, data: ArenaData, cfg: SimConfig, *, style: StyleSpec, exit_policy: ExitPolicy,
-                 start: pd.Timestamp, end: pd.Timestamp, base: str = "ENS20"):
+                 start: pd.Timestamp, end: pd.Timestamp, base: str = "ENS20", exec_opts: dict | None = None):
         if cfg.quota_ext is not None:
             raise ValueError("arena does not support quota_ext")
+        bad = set(exec_opts or {}) - set(EXEC_DEFAULT)
+        if bad:
+            raise ValueError(f"unknown exec_opts {sorted(bad)}")
+        self.exec_opts = EXEC_DEFAULT | (exec_opts or {})
         super().__init__(data.score_frames[base], data.market, cfg, start=start, end=end, amihud=data.amihud,
                          dividends=data.dividends, st_intervals=data.st)
         self.data, self.style, self.policy = data, style, exit_policy
@@ -184,7 +197,7 @@ class ArenaSimulator(LedgerSimulator):
         last_target = self.targets[-1]["targets"] if self.targets else []
         slip = self._slip(d, sorted(set(self.pos) | set(last_target))).get(t, self.cfg.tiers.small_bp)
         order = {"side": "sell", "ticker": t, "decided": d, "value": p.shares * px, "sell_all": full, "slip_bp": slip,
-                 "expiry": None, "rank": -1}
+                 "expiry": None, "rank": -1, "exit": True}
         target = None
         if not full:
             # 止盈阶梯按股数（登记卡 §3.2"卖当前股数的 1/3"，Judge P3.1 阻塞 2）：信号日收盘时的股数 × 比例，向下取整到
@@ -270,7 +283,38 @@ class ArenaSimulator(LedgerSimulator):
                         self.free_slots += 1
         row["tag"] = tag
 
+    # ------------------------------------------------------------------ 执行稳健性钩子（缺省关闭）
+    def _slip(self, d, names):
+        s = super()._slip(d, names)
+        m = self.exec_opts["slip_mult"]
+        return s if m == 1.0 else {t: v * m for t, v in s.items()}
+
+    def _cap(self, d, t, shares: float) -> float:
+        if not self.exec_opts["prev_day_volume"]:
+            return super()._cap(d, t, shares)
+        p = self.cfg.participation
+        if p is None or self.cfg.mode == "adj":
+            return shares
+        i = self._ci[d]
+        v = self.vol.iat[i - 1, self._col[t]] if i > 0 else np.nan     # 前一个交易日的成交量（停牌 = 没有量 → 当天不成交）
+        return min(shares, math.floor(p * float(v))) if pd.notna(v) else 0.0
+
     def _execute(self, d) -> None:
+        k = self.exec_opts["exit_sell_delay"]
+        held = []
+        if k:                                                # 退出卖单晚 k 个交易日才开始成交
+            i = self._ci[d]
+            held = [o for o in self.pending if o.get("exit") and i - self._ci[o["decided"]] <= k]
+            if held:
+                ids = {id(o) for o in held}
+                self.pending = [o for o in self.pending if id(o) not in ids]
+        self._held = held
+        self._execute_inner(d)
+        self._held = []
+        if held:
+            self.pending = held + self.pending
+
+    def _execute_inner(self, d) -> None:
         for o in self.pending:                               # 止盈单：剩余股数 × 当天成交价 → 父类按金额算出的股数 = 剩余股数
             if "tp_shares" in o and o["side"] == "sell":
                 row = self._tp_open.get(o["ticker"])
@@ -283,7 +327,7 @@ class ArenaSimulator(LedgerSimulator):
                         o["value"] = left * price * (1 + 1e-9)   # 1e-9：避免浮点把 3300 股算成 3299.999… 再取整成 3200
         super()._execute(d)
         if self._tp_open:                                    # 止盈单：这天之后不在委托里了 = 卖完，或者不足一手被终止
-            live = {(o["ticker"], o["decided"]) for o in self.pending if o["side"] == "sell"}
+            live = {(o["ticker"], o["decided"]) for o in self.pending + getattr(self, "_held", []) if o["side"] == "sell"}
             for t, row in self._tp_open.items():
                 if (t, row["signal_date"]) in live:
                     continue
@@ -367,10 +411,15 @@ def sim_config(cfg: ArenaConfig) -> SimConfig:
     return c
 
 
-def build(cfg: ArenaConfig, data: ArenaData) -> ArenaSimulator:
+def build(cfg: ArenaConfig, data: ArenaData, *, exec_opts: dict | None = None,
+          sim_overrides: dict | None = None) -> ArenaSimulator:
+    """sim_overrides：只用于执行稳健性另跑（例如 participation = 0.025）；矩阵本身不传。"""
     start, end = resolve_window(cfg, data)
-    return ArenaSimulator(data, sim_config(cfg), style=STYLES[cfg.style], exit_policy=EXITS[cfg.exit],
-                          start=start, end=end)
+    sc = sim_config(cfg)
+    if sim_overrides:
+        sc = dataclasses.replace(sc, **sim_overrides)
+    return ArenaSimulator(data, sc, style=STYLES[cfg.style], exit_policy=EXITS[cfg.exit], start=start, end=end,
+                          exec_opts=exec_opts)
 
 
 def audit(sim: ArenaSimulator, r: dict, meta: dict) -> dict:
@@ -385,9 +434,10 @@ def audit(sim: ArenaSimulator, r: dict, meta: dict) -> dict:
         sim.pre = full_pre
 
 
-def run_config(cfg: ArenaConfig, data: ArenaData, *, check: bool = True) -> dict:
+def run_config(cfg: ArenaConfig, data: ArenaData, *, check: bool = True, exec_opts: dict | None = None,
+               sim_overrides: dict | None = None) -> dict:
     t0 = time.time()
-    sim = build(cfg, data)
+    sim = build(cfg, data, exec_opts=exec_opts, sim_overrides=sim_overrides)
     r = sim.run()
     out = {"config": cfg.to_json(), "sim": sim, "result": r, "secs_sim": round(time.time() - t0, 2)}
     if check:

@@ -235,14 +235,48 @@ def matrix(workers: int, blocks: set[str], resume: str | None, shard: tuple[int,
     return 0 if not missing else 1
 
 
+def robust(batch: str) -> int:
+    """K 块 32 次运行在 5 种执行情形下另跑（V2-G2 登记后改动 5.8），写 robust/<批次>/<情形>__<key>/；已有的 key 跳过。"""
+    from quantmind.v2.arena.kblock import ROBUST
+    h, code = prereg_commit(), _commit()
+    if h is None or code.endswith("-dirty"):
+        print(f"refuse: prereg committed={h is not None}, code={code}", flush=True)
+        return 2
+    rows = [r for r in registered() if r["blocks"] == ["K"]]
+    done = {p.parent.name for p in (store.OUT / "robust" / batch).glob("*/summary.json")}
+    todo = [(s, r) for s in ROBUST for r in rows if f"{s}__{r['key']}" not in done]
+    print(f"robust batch {batch}: {len(ROBUST)} scenarios x {len(rows)} K configs, {len(todo)} to run; code {code}", flush=True)
+    if not todo:
+        return 0
+    _setup("robust", batch)
+    t0, bad = time.time(), 0
+    for i, (s, row) in enumerate(todo):
+        c = config_of(row)
+        try:
+            out = run_config(c, G["data"], exec_opts=ROBUST[s].get("exec_opts"), sim_overrides=ROBUST[s].get("sim_overrides"))
+            m = run_metrics(out, G["data"].index, G["labels"])
+            out["config"] = c.to_json() | {"key": f"{s}__{c.key}", "registered_key": c.key, "scenario": s,
+                                           "scenario_spec": {k: v for k, v in ROBUST[s].items() if k != "label"}}
+            store.save("robust", batch, out, m, {"data_info": G["info"], "code_commit": G["commit"], "prereg_commit": h})
+            ok = out["checks"]["passed"]
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print("ERROR", s, c.key, f"{type(e).__name__}: {e}", flush=True)
+        bad += not ok
+        if i % 10 == 0 or not ok:
+            print(i + 1, len(todo), s, c.key, ok, f"{time.time() - t0:.0f}s", flush=True)
+    print(f"DONE robust: {len(todo) - bad} ok, {bad} failed / not passing checks, {time.time() - t0:.0f}s", flush=True)
+    return 0 if not bad else 1
+
+
 def analyze(batch: str) -> int:
-    """按预登记 §5 出报告。只打印确认性比较的结论与区间（登记里下结论的部分）和报告路径。"""
+    """按预登记出报告（确认性按登记后改动 5）。只打印 K 块各档的结论、θ、单侧 p、Holm 阈值和报告路径。"""
     from quantmind.v2.arena.report import build_report
     d = build_report(batch)
-    for r in json.loads((d / "confirmatory.json").read_text(encoding="utf-8")):
-        st = r.get("stats") or {}
-        print(r["id"], r["tier"], r["status"], "|", r["conclusion"], "| theta", st.get("ann_mean_diff"), "ci95", st.get("ci95"),
-              "ci98.75", st.get("ci98.75"), "n_days", st.get("n_days"), flush=True)
+    for r in json.loads((d / "confirmatory.json").read_text(encoding="utf-8"))["tiers"]:
+        m = r.get("main") or {}
+        print(r["id"], r["tier"], r["status"], "|", r["conclusion"], "| theta", m.get("theta"), "p", m.get("p_one_sided"),
+              "holm_threshold", (r.get("holm") or {}).get("threshold"), flush=True)
     print(f"report: {d}", flush=True)
     return 0
 
@@ -255,6 +289,7 @@ def main() -> int:
     g.add_argument("--timing", action="store_true")
     g.add_argument("--matrix", action="store_true")
     g.add_argument("--analyze", metavar="BATCH", default=None, help="G3：确认性比较 + 描述性报告 + 近 20 日排行榜，写 <批次>/report_<时间>/")
+    g.add_argument("--robust", metavar="BATCH", default=None, help="G3：K 块 32 次运行的 5 种执行稳健性情形（改动 5.8）")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--shard", default="1/1", help="k/n：只跑登记顺序里第 i 个满足 i %% n == k − 1 的组合")
     ap.add_argument("--blocks", default="A,B,C,K")
@@ -274,6 +309,10 @@ def main() -> int:
         if not store.BATCH_RE.match(a.analyze):
             ap.error("bad batch id")
         return analyze(a.analyze)
+    if a.robust is not None:
+        if not store.BATCH_RE.match(a.robust):
+            ap.error("bad batch id")
+        return robust(a.robust)
     if a.resume is not None and not store.BATCH_RE.match(a.resume):
         ap.error("bad --resume batch id")
     try:

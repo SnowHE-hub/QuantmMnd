@@ -68,24 +68,59 @@ def batch(tmp_path, monkeypatch):
     return b
 
 
-def test_confirmatory_rules(batch, monkeypatch):
+FAST = {"n_boot": 999, "power_reps": 10}
+MKT = pd.Series(np.random.default_rng(9).normal(0, 0.01, len(DAYS)), index=DAYS)
+BUILD = {"mkt_returns": MKT, "phase_labels": LABELS, "conf_kw": FAST, "snapshot": False}
+
+
+def test_confirmatory_rules(batch):
     runs = report.load_runs(batch)
-    res = {r["id"]: r for r in report.confirmatory(batch, runs)}
-    assert res["C1"]["status"] == "未能检验" and "750" in res["C1"]["reason"]          # 40 个交易日，样本不足
+    res = report.confirmatory(batch, runs, mkt=MKT, freeze=DAYS[30], **FAST)
+    t = {r["id"]: r for r in res["tiers"]}
+    assert t["C1"]["status"] == "无法进行可靠确认性推断" and "750" in str(t["C1"]["invalid_reason"])   # 覆盖完整性门槛
     for cid in ("C2", "C3", "C4"):
-        assert res[cid]["status"] == "未能检验" and len(res[cid]["reason"]["missing_runs"]) == 8
-    monkeypatch.setattr(report, "MIN_COMMON_DAYS", 10)
-    c1 = {r["id"]: r for r in report.confirmatory(batch, runs)}["C1"]
+        assert t[cid]["status"] == "无法进行可靠确认性推断" and len(t[cid]["invalid_reason"]["missing_runs"]) == 8
+    assert all(res["holm"][c]["p"] == 1.0 and not res["holm"][c]["reject"] for c in t)
+    res2 = report.confirmatory(batch, runs, mkt=MKT, freeze=DAYS[30], min_days=10, **FAST)
+    c1 = {r["id"]: r for r in res2["tiers"]}["C1"]
     keys = c1["keys"]
     direct = paired_phase_diff([report.nav(batch, k) for k in keys["X1"]], [report.nav(batch, k) for k in keys["X0"]], 1e5)
-    assert c1["stats"] == direct
-    assert c1["status"] == ("检测到" if direct["ci95"][0] > 0 else "未检测到")
-    assert c1["conclusion"].startswith(c1["status"]) and "10 万" in c1["conclusion"]
-    assert len(c1["arms"]["X1"]["total_return_by_phase"]) == 4
+    assert c1["main"]["theta"] == pytest.approx(direct["ann_mean_diff"]) and c1["main"]["n_days"] == direct["n_days"]
+    assert c1["holm"]["threshold"] == 0.0125 and c1["holm"]["rank"] == 1               # 其余三档 p 记 1
+    assert c1["status"] in ("检测到正向差异（执行稳健性未完成）", "未检测到正向差异")
+    e = c1["estimands"]
+    assert e["avg_stock_position_diff"] == pytest.approx(-e["avg_cash_diff"]) and len(e["cagr_diff_by_phase"]) == 4
+    dg = c1["diagnostics"]
+    assert dg["n_days"] == direct["n_days"] and dg["excluded_initial_days"] == 3 and "beta_csi1000" in dg
+    assert dg["score_source_switch"]["n_before"] + dg["score_source_switch"]["n_after"] == dg["n_days"]
+    assert set(c1["block_sensitivity"]) == {"10", "40", "60", "politis_white"}
+    assert res2["robustness"]["C1"]["prevvol"]["status"] == "未运行"
+    assert "预先锁定分析方案的历史增量检验" in res2["positioning"]
+
+
+def test_decision_wording_rules():
+    from quantmind.v2.arena.kblock import decide
+    base = {"id": "C1", "tier": "10 万", "valid": True, "main": {"theta": 0.03, "ci95": [0.01, 0.05]},
+            "estimands": {"cagr_diff": 0.028}}
+    H = {"C1": {"reject": True}}
+    hb_ok = {b: {"C1": {"reject": True}} for b in ("10", "40", "60", "politis_white")}
+    ok = {"status": "ok", "test": {"p_one_sided": 0.01}}
+    rob = dict.fromkeys(("slipx15", "slipx20", "exitdelay1", "part25", "prevvol"), ok)
+    assert decide(base, H, hb_ok, rob)["status"] == "检测到正向差异"
+    weak = rob | {"prevvol": {"status": "ok", "test": {"p_one_sided": 0.2}}}
+    assert decide(base, H, hb_ok, weak)["status"] == "无法进行可靠确认性推断"          # 依赖已知的执行时点问题
+    cost = rob | {"slipx20": {"status": "ok", "test": {"p_one_sided": 0.3}}}
+    hb = hb_ok | {"60": {"C1": {"reject": False}}}
+    c = decide(base, H, hb, cost)["conclusion"]
+    assert "对成本 / 执行假设敏感（滑点 × 2）" in c and "对块长敏感（60" in c
+    no = decide(base | {"main": {"theta": -0.004, "ci95": [-0.03, 0.02]}}, {"C1": {"reject": False}}, hb_ok, rob)
+    assert no["status"] == "未检测到正向差异" and "仍包含有经济意义的正效应" in no["conclusion"] and "不做负向判定" in no["conclusion"]
+    no2 = decide(base | {"main": {"theta": 0.001, "ci95": [-0.003, 0.005]}}, {"C1": {"reject": False}}, hb_ok, rob)
+    assert "区间不包含年化 1pp 以上的正效应" in no2["conclusion"]
 
 
 def test_report_files_flags_and_leaderboard(batch):
-    d = report.build_report(batch)
+    d = report.build_report(batch, **BUILD)
     assert d.name.startswith("report_") and report.latest_report(batch) == d
     meta = json.loads((d / "report_meta.json").read_text(encoding="utf-8"))
     bad = ArenaConfig("L", "DEF", "X0", 100_000, 10, 4, 3, "main+chinext").key
@@ -111,8 +146,12 @@ def test_report_files_flags_and_leaderboard(batch):
                       for k in a[a["exit"] == "X0"].sort_values("phase").index])
     assert ens0["ret_mean"] == pytest.approx(manual) and ens0["n_phases"] == 4
     md = (d / "report.md").read_text(encoding="utf-8")
-    assert "描述性，未校正多重比较" in md and "C1" in md and "未能检验" in md
-    d2 = report.build_report(batch)                                                   # 再出一次：新目录，不覆盖
+    assert "描述性，未校正多重比较" in md and "C1" in md and "无法进行可靠确认性推断" in md and "Holm" in md
+    sc = pd.read_parquet(d / "segment_conditions.parquet")
+    assert {"avg_stock_position", "avg_cash", "beta_csi1000", "exit_signals", "cost_share_of_avg_equity"} <= set(sc.columns)
+    ks = pd.read_parquet(d / "k_segments.parquet")
+    assert set(ks["id"]) == {"C1"} and {"d_avg_cash", "d_beta_csi1000", "d_exit_signals"} <= set(ks.columns)
+    d2 = report.build_report(batch, **BUILD)                                          # 再出一次：新目录，不覆盖
     assert d2 != d and d.exists()
 
 
@@ -123,9 +162,10 @@ def test_report_api(batch):
     c = TestClient(app)
     j = c.get("/api/v2/arena/confirmatory").json()
     assert j["results"] == [] and j["empty_reason"] and j["batch"] == batch            # 还没有报告
-    d = report.build_report(batch)
+    d = report.build_report(batch, **BUILD)
     j = c.get("/api/v2/arena/confirmatory").json()
     assert j["report"] == d.name and [r["id"] for r in j["results"]] == ["C1", "C2", "C3", "C4"]
+    assert set(j["joint"]) == {"holm", "holm_by_block", "romano_wolf", "robustness"} and "Holm" in j["note"]
     lb = c.get("/api/v2/arena/leaderboard", params={"aum": 100000}).json()
     assert list(lb["tiers"]) == ["100000"] and lb["tiers"]["100000"]["rows"]
     assert c.get("/api/v2/arena/leaderboard", params={"aum": 123}).status_code == 404

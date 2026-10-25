@@ -24,10 +24,8 @@ from quantmind.v2.arena.matrix import (
     CORE_STEP,
     PHASES,
     TIERS,
-    ArenaConfig,
     registered,
 )
-from quantmind.v2.arena.metrics import paired_phase_diff
 
 METRICS = ("total_return", "ann_return", "max_drawdown", "vol_ann", "sharpe", "calmar", "monthly_win_rate",
            "monthly_beat_pool_rate", "turnover_ann", "cost_share_of_aum", "cost_ann_share_of_equity", "avg_cash_share",
@@ -96,41 +94,52 @@ def _segments(batch: str, keys) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# ------------------------------------------------------------------ 确认性（§5.1）
-def confirmatory(batch: str, runs: pd.DataFrame) -> list[dict]:
-    out = []
-    for c in CONFIRMATORY:
-        keys = {arm: [ArenaConfig(c["window"], c["style"], arm, c["aum"], c["n"], c["step"], p, c["boards"]).key
-                      for p in c["phases"]] for arm in (c["treatment"], c["control"])}
-        allk = [k for ks in keys.values() for k in ks]
-        res = {"id": c["id"], "tier": c["tier"], "aum": c["aum"], "spec": c, "keys": keys}
-        missing = [k for k in allk if k not in runs.index]
-        failed = [k for k in allk if k in runs.index and not runs.loc[k, "checks_passed"]]
-        if missing or failed:                                  # §7 第 2 条
-            out.append(res | {"status": "未能检验", "reason": {"missing_runs": missing, "accounting_failed": failed},
-                              "conclusion": f"未能检验（{c['tier']}）：K 块运行缺失或会计核对不通过"})
-            continue
-        treat = [nav(batch, k) for k in keys[c["treatment"]]]
-        ctrl = [nav(batch, k) for k in keys[c["control"]]]
-        st = paired_phase_diff(treat, ctrl, float(c["aum"]))
-        res["stats"] = st
-        res["arms"] = {arm: {"total_return_by_phase": [float(runs.loc[k, "total_return"]) for k in keys[arm]],
-                             "ann_return_by_phase": [float(runs.loc[k, "ann_return"]) for k in keys[arm]],
-                             "exit_signals_by_phase": [int(runs.loc[k, "exit_signals"] or 0) for k in keys[arm]],
-                             "exit_blocked_by_phase": [int(runs.loc[k, "exit_blocked"] or 0) for k in keys[arm]]}
-                       for arm in keys}
-        lo, hi = st["ci95"]
-        if st["n_days"] < MIN_COMMON_DAYS:                     # §7 第 5 条
-            res |= {"status": "未能检验", "reason": f"4 个相位共同的日子只有 {st['n_days']} 个（< {MIN_COMMON_DAYS}）",
-                    "conclusion": f"样本不足，未能检验（{c['tier']}）"}
-        elif lo > 0:
-            bon = "在 98.75%（4 档 Bonferroni）下仍成立" if st["ci98.75"][0] > 0 else "在 98.75%（4 档 Bonferroni）下不成立"
-            res |= {"status": "检测到", "conclusion": f"检测到 ATR 跟踪止损的净收益增益（{c['tier']}）；{bon}"}
-        else:
-            note = "；点估计为负、区间不含 0" if hi < 0 else ""
-            res |= {"status": "未检测到", "conclusion": f"未检测到 ATR 跟踪止损的净收益增益（{c['tier']}）{note}"}
-        out.append(res)
-    return out
+# ------------------------------------------------------------------ 确认性（登记后改动 5：Holm 单侧，见 kblock.py）
+def market_returns(start, end) -> pd.Series | None:
+    """中证 1000 日收益（诊断用：beta 差、d_t 对市场收益的回归）。"""
+    from quantmind.v2.arena.data import sim_data
+    ix = sim_data().indexes(pd.Timestamp(start) - pd.Timedelta(days=10), pd.Timestamp(end))
+    return ix["中证1000"].pct_change() if "中证1000" in ix else None
+
+
+def confirmatory(batch: str, runs: pd.DataFrame, *, mkt: pd.Series | None = None, freeze=None, **kw) -> dict:
+    from quantmind.v2.arena import kblock
+    if freeze is None:
+        from quantmind.line_a.f8_books import FREEZE
+        freeze = pd.Timestamp(FREEZE)
+    return kblock.analyze(batch, runs, mkt=mkt, freeze=freeze, **kw)
+
+
+def k_snapshot(batch: str) -> dict:
+    """K 块不可变快照（改动 5.9）：首次登记的卡、本次分析用的卡与统计脚本、代码提交、关键输入数据的哈希。"""
+    import hashlib
+    import subprocess
+    repo = Path(__file__).resolve().parents[3]
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True).stdout.strip()
+
+    def sha(p: Path):
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for blk in iter(lambda: f.read(1 << 20), b""):
+                h.update(blk)
+        return h.hexdigest()
+    from quantmind.v2.arena.data import ROOT
+    preds = sorted((ROOT / "data/gpu_v1/preds").glob("*_*d/fold_*.parquet"))
+    ph = hashlib.sha256("".join(f"{p.relative_to(ROOT)}:{sha(p)}" for p in preds
+                                if p.parent.name.split("_")[0] in ("xgb", "cat", "tabm", "seqfusion")).encode()).hexdigest()
+    info_f = batch_dir(batch) / "run_info.json"
+    info = json.loads(info_f.read_text(encoding="utf-8")) if info_f.exists() else {}
+    here = Path(__file__).resolve().parent
+    return {"prereg_first_blob": git("rev-parse", "ddf0945:docs/work/tasks/V2-G2.md"),
+            "prereg_now_commit": git("log", "-1", "--format=%H", "--", "docs/work/tasks/V2-G2.md"),
+            "run_prereg_commit": info.get("prereg_commit"), "run_code_commit": info.get("code_commit"),
+            "analysis_head": git("rev-parse", "HEAD"),
+            "stats_scripts_sha256": {f: sha(here / f) for f in ("kblock.py", "inference.py", "report.py", "metrics.py")},
+            "data_sha256": {"price_panel": sha(ROOT / "data/raw/alpha_prices_panel_v6_20261023.parquet"),
+                            "ens_fold_preds_combined": ph,
+                            "lake_pit_manifest": sha(ROOT / "data/lake_pit/manifest.json")}}
 
 
 # ------------------------------------------------------------------ 描述性（§5.2）
@@ -201,6 +210,68 @@ def segment_table(batch: str, runs: pd.DataFrame) -> pd.DataFrame:
                  mean_daily_excess_ann_median=("mean_daily_excess_ann", "median"), n_phases=("key", "size")).reset_index()
 
 
+def _seg_rows(batch: str, key: str, labels: pd.DataFrame, mkt: pd.Series | None, aum: float, base: Path | None = None) -> list[dict]:
+    """一次运行在各市场阶段下的条件统计（改动 5.9：只作历史条件关联）：天数、年化（算术 × 252）、平均股票仓位 / 现金、
+    对中证 1000 的 beta、退出信号数、成本占平均总资产。第 t 天归到 t − 1 收盘时的标签。"""
+    from quantmind.v2.arena.phases import label_for_returns
+    d = (base or batch_dir(batch)) / key
+    nav_ = pd.read_parquet(d / "nav.parquet")
+    nav_.index = pd.to_datetime(nav_.index)
+    eq = nav_["equity"].astype(float)
+    r = eq / eq.shift().fillna(aum) - 1
+    cash = nav_["cash"] / eq
+    ex = pd.read_parquet(d / "exits.parquet") if (d / "exits.parquet").exists() else pd.DataFrame(columns=["signal_date"])
+    tr = pd.read_parquet(d / "trades.parquet") if (d / "trades.parquet").exists() else pd.DataFrame(columns=["date"])
+    fee = (tr.assign(date=pd.to_datetime(tr["date"])).groupby("date")[["commission", "transfer", "stamp", "slippage",
+                                                                       "dividend_tax"]].sum().sum(axis=1)
+           if len(tr) else pd.Series(dtype=float))
+    sig = pd.to_datetime(ex["signal_date"]).value_counts() if len(ex) else pd.Series(dtype=float)
+    m = mkt.reindex(r.index) if mkt is not None else None
+    rows = []
+    for col in labels.columns:
+        lab = label_for_returns(labels[col]).reindex(r.index)
+        for v in sorted(x for x in lab.dropna().unique()):
+            mask = lab == v
+            n = int(mask.sum())
+            row = {"key": key, "segmentation": col, "label": v, "days": n, "ann_return": float(r[mask].mean() * 252),
+                   "avg_cash": float(cash[mask].mean()), "avg_stock_position": float(1 - cash[mask].mean()),
+                   "exit_signals": int(sig.reindex(r.index[mask]).fillna(0).sum()),
+                   "cost_share_of_avg_equity": float(fee.reindex(r.index[mask]).fillna(0).sum() / eq[mask].mean())}
+            if m is not None:
+                ok = mask & m.notna()
+                row["beta_csi1000"] = float(np.polyfit(m[ok], r[ok], 1)[0]) if ok.sum() > 10 else np.nan
+            rows.append(row)
+    return rows
+
+
+def segment_conditions(batch: str, runs: pd.DataFrame, labels: pd.DataFrame, mkt: pd.Series | None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """⑤ 的补充（改动 5.9）：A 块各组合在各阶段的仓位、现金、beta、退出次数、成本（跨相位中位数）；
+    以及 K 块每档 X1 − X0 在各阶段的差（同相位配对后 4 个相位平均）。只作历史条件下的关联。"""
+    a = runs[runs["block"] == "A"]
+    rows = []
+    for k, rr in a.iterrows():
+        rows += _seg_rows(batch, k, labels, mkt, float(rr["aum"]))
+    A = pd.DataFrame(rows)
+    if len(A):
+        A = A.join(a[GROUP], on="key").groupby(GROUP + ["segmentation", "label"]).median(numeric_only=True).reset_index()
+    from quantmind.v2.arena.kblock import k_keys
+    krows = []
+    for c in CONFIRMATORY:
+        keys = k_keys(c)
+        if not all(k in runs.index and runs.loc[k, "checks_passed"] for ks in keys.values() for k in ks):
+            continue
+        per = []
+        for kt, kc in zip(keys["X1"], keys["X0"], strict=True):
+            t = pd.DataFrame(_seg_rows(batch, kt, labels, mkt, float(c["aum"]))).set_index(["segmentation", "label"])
+            b = pd.DataFrame(_seg_rows(batch, kc, labels, mkt, float(c["aum"]))).set_index(["segmentation", "label"])
+            cols = [x for x in t.columns if x not in ("key", "days")]
+            per.append(t[cols] - b[cols])
+        diff = pd.concat(per).groupby(level=[0, 1]).mean().add_prefix("d_").reset_index()
+        krows.append(diff.assign(id=c["id"], aum=c["aum"]))
+    K = pd.concat(krows, ignore_index=True) if krows else pd.DataFrame()
+    return A, K
+
+
 # ------------------------------------------------------------------ 近 20 日排行榜
 def leaderboard(batch: str, runs: pd.DataFrame, days: int = LB_DAYS) -> dict:
     out = {"note": LB_NOTE, "days": days, "tiers": {}}
@@ -234,19 +305,28 @@ def _num(x, fmt=".2f") -> str:
     return "—" if x is None or pd.isna(x) else format(float(x), fmt)
 
 
-def _md(meta: dict, conf: list[dict], runs: pd.DataFrame, sty: pd.DataFrame, exe: pd.DataFrame, flags: dict) -> str:
+def _md(meta: dict, conf: dict, runs: pd.DataFrame, sty: pd.DataFrame, exe: pd.DataFrame, flags: dict) -> str:
     L = [f"# 赛马矩阵报告 · 批次 {meta['batch']}", "",
-         f"- 预登记：`docs/work/tasks/V2-G2.md`（提交 {meta.get('prereg_commit')}）；代码提交 {meta.get('code_commits')}。",
+         f"- 预登记：`docs/work/tasks/V2-G2.md`（运行时的提交 {meta.get('prereg_commit')}；登记后改动 5 = 揭盲前的确认性方案修订）；"
+         f"代码提交 {meta.get('code_commits')}。",
          f"- 运行：{meta['n_runs']} / {meta['n_registered']} 次；会计核对不通过 {len(flags['accounting_failed'])} 次（单列，不进统计）；"
          f"跳过决策日 > {SKIP_FLAG:.0%} 的组合 {len(flags['skipped_over_10pct'])} 个。",
-         f"- 市场阶段划分：{meta['segmentations']}。", "", "## 确认性比较（§5.1，唯一下结论的部分）", "",
-         "| 编号 | 资金 | 结论 | θ（年化日净收益差） | 95% 区间 | 98.75% 区间 | 共同日 |", "|---|---|---|---|---|---|---|"]
-    for r in conf:
-        st = r.get("stats") or {}
-        ci = st.get("ci95") or [None, None]
-        cb = st.get("ci98.75") or [None, None]
-        L.append(f"| {r['id']} | {r['tier']} | {r['conclusion']} | {_pct(st.get('ann_mean_diff'))} | "
-                 f"[{_pct(ci[0])}, {_pct(ci[1])}] | [{_pct(cb[0])}, {_pct(cb[1])}] | {st.get('n_days', '—')} |")
+         f"- 市场阶段划分：{meta['segmentations']}。", "", "## K 块：预先锁定分析方案的历史增量检验（C1–C4）", "",
+         f"> {conf['positioning']}", "",
+         "判定：单侧 H0: θ ≤ 0，Holm step-down（4 档，FWER ≤ 5%），块长 20、B = 50,000 的中心化移动块自助。双侧区间只作展示。", "",
+         "| 编号 | 配置 | 结论 | θ（年化简单日收益差） | 单侧 p（MC 误差） | Holm 阈值 | 年化复利差 | 终值差 | 最大回撤差 | 现金差 | 双侧 95% | 98.75% |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in conf["tiers"]:
+        m, e, h = r.get("main") or {}, r.get("estimands") or {}, r.get("holm") or {}
+        ci, cb = m.get("ci95") or [None, None], m.get("ci98.75") or [None, None]
+        cfg = f"{r['tier']} / N = {r['spec']['n']} / {r['spec']['boards']}"
+        L.append(f"| {r['id']} | {cfg} | {r['conclusion']} | {_pct(m.get('theta'))} | {_num(m.get('p_one_sided'), '.5f')} "
+                 f"（{_num(m.get('p_mc_se'), '.5f')}） | {_num(h.get('threshold'), '.4f')} | {_pct(e.get('cagr_diff'))} | "
+                 f"{_num(e.get('terminal_wealth_diff'), '+.4f')} | {_pct(e.get('max_drawdown_diff'))} | {_pct(e.get('avg_cash_diff'))} | "
+                 f"[{_pct(ci[0])}, {_pct(ci[1])}] | [{_pct(cb[0])}, {_pct(cb[1])}] |")
+    rw = conf.get("romano_wolf") or {}
+    L += ["", f"- Romano–Wolf / max-T step-down（辅助，同一组块索引）：拒绝 {rw.get('rejected', '—')}。",
+          "- 块长敏感性、执行稳健性、诊断（共同样本、仓位 / beta 差、自相关、分年度、打分来源切换前后、MDE 与功效）见 `confirmatory.json`。"]
     L += ["", "## 描述性结果（§5.2）", "", f"> {WARN}", "", "### ① 风格效应（A 块，主 N，跨 4 个相位的中位数）", "",
           "| 资金 | 退出 | 风格 | 年化收益 | 最大回撤 | 夏普 | 换手（年化） | 成本占本金 | 平均现金 |", "|---|---|---|---|---|---|---|---|---|"]
     for r in sty.itertuples():
@@ -264,7 +344,15 @@ def _md(meta: dict, conf: list[dict], runs: pd.DataFrame, sty: pd.DataFrame, exe
     return "\n".join(L) + "\n"
 
 
-def build_report(batch: str, *, segmentations_note: str | None = None) -> Path:
+def _phase_labels(start, end) -> pd.DataFrame | None:
+    """与矩阵运行时相同的三种划分（phases.market_phases，指数从 start 往前 400 天）。"""
+    from quantmind.v2.arena.data import sim_data
+    from quantmind.v2.arena.phases import market_phases
+    return market_phases(sim_data().indexes(pd.Timestamp(start) - pd.Timedelta(days=400), pd.Timestamp(end)))
+
+
+def build_report(batch: str, *, segmentations_note: str | None = None, mkt_returns: pd.Series | None = None,
+                 conf_kw: dict | None = None, snapshot: bool = True, phase_labels: pd.DataFrame | None = None) -> Path:
     runs = load_runs(batch)
     if not len(runs):
         raise FileNotFoundError(f"no runs in matrix batch {batch}")
@@ -272,10 +360,14 @@ def build_report(batch: str, *, segmentations_note: str | None = None) -> Path:
     flags = {"accounting_failed": sorted(runs.index[~runs["checks_passed"]]),
              "skipped_over_10pct": sorted({",".join(map(str, k)) for k, v in
                                            ok.groupby(GROUP)["skipped_share"].max().items() if v is not None and v > SKIP_FLAG})}
-    conf = confirmatory(batch, runs)
+    mkt = market_returns(min(runs["start"].dropna()), max(runs["end"].dropna())) if mkt_returns is None else mkt_returns
+    conf = confirmatory(batch, runs, mkt=mkt, **(conf_kw or {}))
     agg = aggregate(ok)
     tabs = {"runs": runs.reset_index(), "agg": agg, "style_effect": style_effect(agg), "exit_effect": exit_effect(ok),
             "n_effect": n_effect(agg), "step_effect": step_effect(agg), "segments": segment_table(batch, ok)}
+    labels = phase_labels if phase_labels is not None else _phase_labels(min(runs["start"].dropna()), max(runs["end"].dropna()))
+    if labels is not None and len(labels.columns):
+        tabs["segment_conditions"], tabs["k_segments"] = segment_conditions(batch, ok, labels, mkt)
     lb = leaderboard(batch, runs)
     info_f = batch_dir(batch) / "run_info.json"
     info = json.loads(info_f.read_text(encoding="utf-8")) if info_f.exists() else {}
@@ -292,6 +384,11 @@ def build_report(batch: str, *, segmentations_note: str | None = None) -> Path:
     d.mkdir(parents=False, exist_ok=False)
     for k, v in tabs.items():
         v.to_parquet(d / f"{k}.parquet")
+    cum = {t["id"]: t.pop("cum_diff") for t in conf["tiers"] if "cum_diff" in t}
+    if cum:
+        pd.DataFrame(cum).to_parquet(d / "k_cum_diff.parquet")          # 累计差曲线（d_t 的累加），每档一列
+    if snapshot:
+        (d / "k_snapshot.json").write_text(json.dumps(k_snapshot(batch), ensure_ascii=False, indent=1), encoding="utf-8")
     (d / "confirmatory.json").write_text(json.dumps(conf, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (d / "leaderboard.json").write_text(json.dumps(lb, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (d / "report_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
