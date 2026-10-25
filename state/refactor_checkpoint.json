@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T11:25:33+11:00",
+ "updated_at": "2026-10-25T11:32:50+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -246,7 +246,7 @@
       {
        "id": "T0.4",
        "title": "存储清理盘点（只读）：冗余缓存、过期快照、实验中间产物 → 报告与隔离方案",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Housekeeper",
        "acceptance_criteria": [
         "列出每一类候选（路径、大小、生成者、是否可重算、最后使用时间、依赖它的代码）",
@@ -254,8 +254,8 @@
         "给出可直接执行的隔离 / 删除命令，但不执行删除（删除由用户确认后执行）",
         "报告 docs/v2/storage_cleanup_plan.md"
        ],
-       "git_commit": null,
-       "resume_context": "Housekeeper 报告完成：可回收约 16.9 GB（阶段 1 隔离 5.06 GB 默认 dry-run 脚本 c3_scratch/housekeeper_stage1_quarantine.sh；阶段 2 缓存 2.7 GB + CSV 压缩 1.17 GB；_a158_parts 5.87 GB 需确认；延期 2.13 GB）；无外部备份；等 Judge",
+       "git_commit": "a335b9a",
+       "resume_context": "Judge T0.4 必修 1/2 与脚本清单已修；dry-run 35 项 4.089 GB，与批准清单逐段一致；未 --apply",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -285,13 +285,14 @@
          "status": "rework",
          "commit": null,
          "note": "Judge rework: docs/v2/judge/T0.4.md；阻断：_20261009 事件快照被每日运行与冻结构建器按文件名读取，不能隔离；linked() 漏扫 t030_scratch/evcf_* 的 48 个链接"
+        },
+        {
+         "at": "2026-10-25T11:32:50+11:00",
+         "status": "verifying",
+         "commit": "a335b9a",
+         "note": "Judge T0.4 必修 1/2 与脚本清单已修；dry-run 35 项 4.089 GB，与批准清单逐段一致；未 --apply"
         }
-       ],
-       "judge": {
-        "verdict": "rework",
-        "report": "docs/v2/judge/T0.4.md",
-        "at": "2026-10-25T07:11:20+11:00"
-       }
+       ]
       }
      ]
     }
