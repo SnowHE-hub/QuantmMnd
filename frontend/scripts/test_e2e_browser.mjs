@@ -440,8 +440,9 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
     }
     check('H00. 构造后端没有 V2 持仓接口（/meta 404）：持仓页如实说明“没有接口”，不显示账户 / 持仓 / 诊断 / CSV 面板，页面上除日期与端口号外没有数字',
       !!u && u.txt.includes('没有 V2 个人持仓接口') && u.panels.length === 0 && u.digits.length === 0, u ? `面板 ${u.panels.join(',') || '无'} · 其他数字 ${u.digits.length} 处${u.digits.length ? '：' + u.digits.slice(0, 3).join(' | ') : ''}` : '没有出现说明');
-    await ev(`document.querySelector('[data-testid="nav-premarket"]').click(), true`);
-    await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 10000);
+    // 关闭改写后重新载入页面，后面的检查读真实接口
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
   }
   await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
   await waitFor(`document.querySelector('[data-testid="holdings-view"]')`, 10000);
@@ -452,11 +453,12 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
     return;
   }
   const meta = await metaR.json();
-  await waitFor(`document.querySelector('[data-testid="hv-meta"]')`, 10000);
+  await waitFor(`document.querySelector('[data-testid="hv-meta"]')`, 20000);
   const privacy = await tx('hv-privacy');
-  const metaTxt = await tx('hv-meta');
-  check('H0. 持仓页：隐私说明、库状态、规则版本、可选风格 = /api/v2/holdings/meta', privacy === meta.privacy && metaTxt.includes(meta.rules_version) && meta.styles.every((s) => metaTxt.includes(s)) && metaTxt.includes(meta.db_exists ? '已建' : '尚未创建'),
-    `${meta.rules_version} · ${meta.styles.join('/')} · 库${meta.db_exists ? '已建' : '未建'}`);
+  const metaTxt = (await tx('hv-meta')) ?? '';
+  const h0ok = privacy === meta.privacy && metaTxt.includes(meta.rules_version) && meta.styles.every((s) => metaTxt.includes(s)) && metaTxt.includes(meta.db_exists ? '已建' : '尚未创建');
+  check('H0. 持仓页：隐私说明、库状态、规则版本、可选风格 = /api/v2/holdings/meta', h0ok,
+    h0ok ? `${meta.rules_version} · ${meta.styles.join('/')} · 库${meta.db_exists ? '已建' : '未建'}` : `页面：${String(privacy).slice(0, 30)} | ${metaTxt.slice(0, 80)} | ${(await tx('hv-unavailable')) ?? ''}`.slice(0, 220));
   if (process.env.QM_E2E_HOLDINGS_WRITE !== '1') {
     check('H*. 录入 → 诊断 → 删除需要 QM_E2E_HOLDINGS_WRITE=1（确认后端用的是测试库，不是个人持仓库）', false, '未设置，H 系列写入项没有执行');
     return;
@@ -644,16 +646,30 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
         && JSON.stringify(csvPage.lines) === JSON.stringify(apiDry.errors.map((e) => `${e.line}:${e.field}`)) && csvPage.commitDisabled === true && lotsAfter.length === 2,
       `${csvPage.rows} 行 / 通过 ${csvPage.valid} / 错误 ${csvPage.nerr}：${csvPage.lines.join(' ')} · 批次仍是 ${lotsAfter.length} 笔`);
 
+    // H8b CSV 确认导入：只留合法的一行 → 预览无错误 → “确认导入”可点 → 写入 1 行，接口里多一笔批次，持仓表多一只
+    const csvOk = `ticker,buy_date,shares,price,fees\n000001.SZ,${buyDate},100,10,5\n`;
+    await setVal('hv-csv-text', csvOk);
+    await click('hv-csv-dryrun');
+    await waitFor(`document.querySelector('[data-testid="hv-csv-result"]')?.dataset.dry === 'true' && document.querySelector('[data-testid="hv-csv-nerr"]')?.innerText === '0' && document.querySelector('[data-testid="hv-csv-commit"]')?.disabled === false`, 15000);
+    await click('hv-csv-commit');
+    await waitFor(`document.querySelector('[data-testid="hv-csv-result"]')?.dataset.committed === 'true' && document.querySelector('[data-testid="hv-pos-row"][data-ticker="000001.SZ"]')`, 30000);
+    const lotsImp = (await apiw('GET', `/v2/holdings/lots?account=${id}`)).body || [];
+    const impTxt = await tx('hv-csv-imported');
+    check('H8b. CSV 确认导入：预览无错后才可确认，写入行数 = 1，接口里多一笔 000001.SZ 批次、持仓表出现这只股票',
+      numOf(impTxt) === 1 && lotsImp.length === 3 && lotsImp.some((l) => l.ticker === '000001.SZ' && l.shares === 100) && (await ev(`!!document.querySelector('[data-testid="hv-pos-row"][data-ticker="000001.SZ"]')`)),
+      `写入 ${impTxt} 行 · 批次 ${lotsImp.length} 笔`);
+
     // H9 删除批次 B → 持仓里没有 B（= /valuation），诊断只剩一只
     await click(`hv-pos-lots-btn-${B}`);
     await waitFor(`document.querySelector('[data-testid="hv-lot-delete-${lotB.id}"]')`, 5000);
     await click(`hv-lot-delete-${lotB.id}`);
     await waitFor(`document.querySelector('[data-testid="hv-lot-delete-confirm-${lotB.id}"]')`, 5000);
     await click(`hv-lot-delete-confirm-${lotB.id}`);
-    await waitFor(`!document.querySelector('[data-testid="hv-pos-row"][data-ticker="${B}"]') && document.querySelectorAll('[data-testid="hv-diag-row"]').length === 1`, 60000);
+    await waitFor(`!document.querySelector('[data-testid="hv-pos-row"][data-ticker="${B}"]') && document.querySelectorAll('[data-testid="hv-diag-row"]').length === 2`, 60000);
     const val3 = (await apiw('GET', `/v2/holdings/valuation?account=${id}&date=${d}`)).body;
-    check('H9. 删除批次 → 接口与页面持仓里都没有这只股票，诊断只剩剩下的一只', !val3.positions.some((p) => p.ticker === B) && (await ev(`document.querySelectorAll('[data-testid="hv-pos-row"]').length`)) === val3.positions.length,
-      `剩 ${val3.positions.map((p) => p.ticker).join('、')}`);
+    const nDiag = await ev(`document.querySelectorAll('[data-testid="hv-diag-row"]').length`);
+    check('H9. 删除批次 → 接口与页面持仓里都没有这只股票，诊断只数 = 剩下的持仓只数', !val3.positions.some((p) => p.ticker === B) && (await ev(`document.querySelectorAll('[data-testid="hv-pos-row"]').length`)) === val3.positions.length && nDiag === val3.positions.length,
+      `剩 ${val3.positions.map((p) => p.ticker).join('、')}（诊断 ${nDiag} 只）`);
 
     // H10 删除账户（两步确认）→ 接口里没有这个账户
     await click('hv-account-delete');
@@ -716,7 +732,8 @@ async function main() {
       // 返回 { __status, body } 时按指定状态码交回（构造 404 等）；否则按 200 交回改写后的 JSON
       const status = out && typeof out === 'object' && '__status' in out ? out.__status : 200;
       const payload = status === 200 ? out : out.body;
-      await send('Fetch.fulfillRequest', { requestId: rid, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(payload)).toString('base64') });
+      // no-store：构造的响应不能被浏览器缓存，否则关闭改写之后页面还可能读到它
+      await send('Fetch.fulfillRequest', { requestId: rid, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(JSON.stringify(payload)).toString('base64') });
     } catch (err) {
       console.error('rewrite error', p.request?.url, String(err).slice(0, 160));
       try { await send('Fetch.continueRequest', { requestId: rid }); } catch {}
