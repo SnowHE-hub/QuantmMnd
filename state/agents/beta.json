@@ -27,6 +27,12 @@
    "commits": ["90c615f", "35e4967", "e56d0be"],
    "notes": "Judge pass（依赖 A3 未交付，评分 / 态势为 interim 提供者）。跟进 S5：冒烟输出写到 sanity_t052/<时间戳>/，不覆盖；S7 测试共用数据搬进 tests/v2/conftest.py。",
    "blockers": ["A3 四维评分未交付：B4 用临时 ScoreProvider（已在输出里标注 interim）"]
+  },
+  "S1": {
+   "status": "done_awaiting_judge",
+   "commits": ["e915b55"],
+   "notes": "助手后端 POST /api/v2/assistant/ask + GET /budget（quantmind/v2/assistant/、api/assistant.py）。模型只拿公开数据工具（财报、预告、审计质押、公告、事件链、风险卡、行情、四维、态势）；持仓诊断只在本机、在全部模型调用之后生成 local_sections；问题文本本机隐私检查；DeepSeek 只经 harness.llm；单次 0.30 元 / 每日 3.00 元预算，费用记 data/line_a_v2/v2/assistant/ledger/<日>.jsonl；F7 校验不过的声明和带无出处数字的句子删掉并列出。测试 53 条（替身 LLM）。真实工具 + 替身模型在 600519.SH 真实数据上跑通。",
+   "blockers": ["真实 DeepSeek 冒烟未完成：本机网络对 api.deepseek.com 做 HTTPS 解密（TLS 证书校验失败，密钥没有发出，按规则不关闭校验）；需要换一个不拦截 HTTPS 的网络再跑一次"]
   }
  }
 }
