@@ -78,8 +78,14 @@ def main(argv=None) -> int:
     p.add_argument("--as-of", default=None)
     p.add_argument("--all", action="store_true")
     sub.add_parser("coverage")
+    p = sub.add_parser("weights")                               # A5：态势 → 四维权重（预登记 docs/work/tasks/V2-A5.md）
+    p.add_argument("--allow-dirty", action="store_true", help="只用于开发冒烟；正式运行要求代码已提交")
     a = ap.parse_args(argv)
 
+    if a.cmd == "weights":
+        from quantmind.v2.pillars.weights import run
+        run(allow_dirty=a.allow_dirty, log=_log)
+        return 0
     if a.cmd == "prefilter-check":
         from quantmind.v2.pillars.ann_events import prefilter_check
         from quantmind.v2.pillars.common import PILLARS_OUT, write_json

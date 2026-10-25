@@ -131,3 +131,24 @@ score:
   weights: {}                       # 子项权重，缺省全部 1（等权）；A5 之前不按历史表现调权重
   composite: equal_weight_placeholder   # 四维合成 = 可用维度的等权平均，明确标注为占位（A5 预登记后替换）
   composite_min_pillars: 3          # 至少 3 个维度有分数才给合成分
+
+# ---------------------------------------------------------------- 态势 → 四维权重（A5，预登记 docs/work/tasks/V2-A5.md，与卡一致，改动须写"登记后改动"）
+weights:
+  weights_version: weights-v1-2026-10-26
+  scores_rule_version: pillars-v4-2026-10-25
+  regime_file: regime/regime-v3-2026-10-25/regime_2026-10-23.parquet
+  train: ["2021-01-06", "2023-12-29"]
+  eval: ["2024-01-02", "2026-10-23"]
+  horizon_td: 20                    # T+1 开盘入场，持有 20 个交易日按收盘计
+  shrink_n0: 52                     # 向等权收缩：w = n_s/(n_s+n0)·w_raw + n0/(n_s+n0)·等权
+  top_share: 0.2                    # H2：合成分前 20%
+  block: 8                          # 移动块自助法的主块长（决策日数）
+  block_sensitivity: [4, 13, 26]    # 另加 Politis–White
+  n_boot: 50000
+  seed: 0
+  alpha: 0.05                       # Holm（m = 2）的族错误率
+  econ_ic: 0.01                     # 有经济意义的效应（H1，RankIC）
+  econ_top_ret: 0.002               # 有经济意义的效应（H2，每 20 日）
+  cost_roundtrip: [0.003, 0.006]    # H2 的成本敏感性（双边成本 × 换手差）
+  min_eval_dates: 60
+  min_names: 300

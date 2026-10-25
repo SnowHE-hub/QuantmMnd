@@ -19,7 +19,10 @@ from quantmind.v2.pillars.common import (
 from quantmind.v2.pillars.spec import PILLARS
 
 HAVE_DATA = (LAKE / "daily_basic.parquet").exists()
-need_data = pytest.mark.skipif(not HAVE_DATA, reason="no data lake")
+# 真实数据测试：第一个用到夹具的测试要建一次上下文并跑 pit_fundamentals 对账（空闲机器约 20–35 秒），
+# 显卡训练、赛马与 Judge 同时占 CPU 时会翻倍，撞项目默认的 60 秒超时（Judge P1.1-P1.2 非阻塞 ①），所以放宽到 300 秒
+def need_data(f):
+    return pytest.mark.timeout(300)(pytest.mark.skipif(not HAVE_DATA, reason="no data lake")(f))
 D = pd.Timestamp("2024-06-28")
 
 

@@ -1,18 +1,14 @@
 {
  "agent": "Alpha",
- "updated_at": "2026-10-26T02:40:00+11:00",
+ "updated_at": "2026-10-26T07:35:00+11:00",
  "tasks": {
-  "A1": {"status": "rework_done_awaiting_judge", "commits": ["6ec6c7a"],
-         "notes": "Judge P1.1-P1.2 返工：§2 '数据湖保留了版本' 更正；新增 §5.6 财报版本（lake vs lake_pit，gaps.fin_versions）；巨潮时分来源 = 接口 announcementTime（不是抓取时刻 fetched_at）；§6 加 lake_pit 每日增量。",
-         "blockers": []},
-  "A2": {"status": "rework_done_awaiting_judge", "commits": ["a19a89a"],
-         "notes": "pillars-v4-2026-10-25：财报改读 data/lake_pit（报表按 f_ann_date；财务指标用共享模块 quantmind/v2/pit_fundamentals.py = arena 的 T-039 v1a，外加 strict_fina_avail）。restatement-check：2021-04-29 旧来源 21 → 0、2023-08-25 9 → 0；混合行 4/1 → 0。v1/v2/v3 目录保留未删（v2、v3 有前视，勿用）。a19a89a 说明里 '76 个特征' 是笔误（82）。",
-         "blockers": []},
-  "A3": {"status": "completed", "commits": ["52178aa"],
-         "notes": "Judge pass；评分随 A2 重建到 pillars-v4；接口非法日期 500 → 400。'重大减持'否决只写文档和候选方案，规则未改。",
-         "blockers": []},
-  "A4": {"status": "rework_done_awaiting_judge", "commits": ["ef38f81", "15306a9", "c5fb024"],
-         "notes": "真实数据测试改为模块夹具一次算三次运行 + timeout(300)（写明原因），起点 2023-07-01；regime-v3（常数移进配置 data 段）与 v2 逐位相同；热身期 139 天 A5 须排除（文档注明）。",
+  "A1": {"status": "completed", "commits": ["6ec6c7a", "bace7b8"], "notes": "Judge 复核 pass；A5 期间补了外部查证引用（data_availability.md §7）。", "blockers": []},
+  "A2": {"status": "completed", "commits": ["a19a89a", "bace7b8"], "notes": "Judge 复核 pass；pillars-v4-2026-10-25。a19a89a 说明里 '76 个特征' 是笔误（82）。真实数据测试加 timeout(300)。", "blockers": []},
+  "A3": {"status": "completed", "commits": ["52178aa", "0556b66"], "notes": "Judge pass。", "blockers": []},
+  "A4": {"status": "completed", "commits": ["ef38f81", "15306a9", "c5fb024", "b0da950"], "notes": "Judge 复核 pass；regime-v3-2026-10-25。", "blockers": []},
+  "A5": {"status": "done_awaiting_judge",
+         "commits": ["5c6dfa1（预登记卡，02:56，任何拟合之前）", "bb98f66", "c2d2f25", "5779376", "213e498", "45382f5"],
+         "notes": "weights-v1-2026-10-26：H1（RankIC 态势权重 − 等权）θ = +0.040，单侧 p = 0.00056，Holm 通过 → 检测到；H2（前 20% 超额之差）θ = +0.14 pp，p = 0.34 → 未检测到（区间上沿 ≥ 经济阈值）。不分态势的对照权重改进更大（+0.065），增益来自降低资金 / 量价两维，不支持'按态势调权优于固定权重'。登记后改动 1、2 都是看结果之前的工程修复（网格、OOM、JSON 序列化）。",
          "blockers": []}
  },
  "reported_outside_domain": [
