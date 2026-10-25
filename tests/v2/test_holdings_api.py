@@ -9,7 +9,6 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.testclient import TestClient
-from test_holdings_store import make_ref
 
 from quantmind.v2.api import holdings as hapi
 from quantmind.v2.api import local_write_guard
@@ -30,7 +29,7 @@ def _prices() -> WidePrices:
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, make_ref):
     ref = make_ref()
     store = HoldingsStore(tmp_path / "api.sqlite", refdata=ref)
     px = _prices()
@@ -48,6 +47,7 @@ def client(tmp_path):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.include_router(hapi.router, dependencies=[Depends(guard)])
     app.dependency_overrides[hapi.get_store] = lambda: store
+    app.dependency_overrides[hapi.get_store_ro] = lambda: store
     app.dependency_overrides[hapi.get_prices] = lambda: px
     app.dependency_overrides[hapi.get_deps_factory] = lambda: factory
     return TestClient(app)
@@ -63,7 +63,7 @@ def seed(c):
 
 
 # ---------------------------------------------------------------------------- 防护
-def test_real_mount_guard_end_to_end(tmp_path, monkeypatch):
+def test_real_mount_guard_end_to_end(tmp_path, monkeypatch, make_ref):
     import quantmind.v2.api as v2api
     monkeypatch.setattr(v2api, "_DONE", False)
     monkeypatch.setattr(v2api, "MOUNTED", {})
@@ -72,6 +72,7 @@ def test_real_mount_guard_end_to_end(tmp_path, monkeypatch):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     v2api.mount(app)
     app.dependency_overrides[hapi.get_store] = lambda: store
+    app.dependency_overrides[hapi.get_store_ro] = lambda: store
     c = TestClient(app)
     assert c.get("/api/v2/holdings/accounts").status_code == 200
     assert c.post("/api/v2/holdings/accounts", json={"name": "a", "style_preference": "均衡"}).status_code == 403
@@ -171,3 +172,63 @@ def test_requests_do_not_log_holdings(client, caplog):
     client.get("/api/v2/holdings/valuation", params={"account": "主账户"})
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "11.0" not in text and "测试" not in text and "1000" not in text
+
+
+def test_invalid_date_that_passes_the_pattern_is_422_not_500(client):
+    seed(client)
+    for path in ("/api/v2/holdings/valuation", "/api/v2/holdings/diagnosis", f"/api/v2/holdings/diagnosis/{T}"):
+        for bad in ("2026-13-45", "2026-02-30"):
+            r = client.get(path, params={"account": "主账户", "date": bad})
+            assert r.status_code == 422, (path, bad, r.text)
+            assert r.json()["detail"]["errors"][0]["field"] == "date"
+
+
+# ---------------------------------------------------------------------------- 只读请求不建库
+@pytest.fixture
+def bare(tmp_path, monkeypatch):
+    """不替换账本依赖：用真实的 get_store / get_store_ro，库路径指向一个还不存在的临时文件。"""
+    db = tmp_path / "nodir" / "h.sqlite"
+    monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(db))
+
+    def no_prices():
+        raise AssertionError("库不存在时不应加载行情")
+    monkeypatch.setattr(hapi, "get_prices", no_prices)
+    app = FastAPI()
+    app.include_router(hapi.router)
+    return TestClient(app), db
+
+
+def test_get_requests_never_create_the_database(bare):
+    c, db = bare
+    m = c.get("/api/v2/holdings/meta").json()
+    assert m["db_exists"] is False and m["db_version"] is None and "尚未创建" in m["note"]
+    r = c.get("/api/v2/holdings/accounts")
+    assert r.status_code == 200 and r.json() == [] and r.headers["X-QM-Holdings-DB"] == "absent"
+    for path in ("/lots", "/transactions", "/watchlist", "/valuation", "/export", "/diagnosis", f"/diagnosis/{T}",
+                 "/accounts/主账户", "/lots/1"):
+        r = c.get("/api/v2/holdings" + path, params={"account": "主账户"})
+        assert r.status_code == 404 and "尚未创建" in r.json()["detail"], (path, r.text)
+    assert c.put("/api/v2/holdings/lots/1", json={"rationale": "x"}, headers=LOCAL).status_code == 404
+    assert c.delete("/api/v2/holdings/accounts/主账户", params={"confirm": True}, headers=LOCAL).status_code == 404
+    assert not db.exists() and not db.parent.exists()
+
+
+def test_meta_reads_existing_db_version_without_opening_the_ledger(bare, make_ref):
+    c, db = bare
+    HoldingsStore(db, refdata=make_ref())
+    m = c.get("/api/v2/holdings/meta").json()
+    assert m["db_exists"] is True and m["db_version"] == m["schema_version"] and m["note"] is None
+
+
+# ---------------------------------------------------------------------------- 访问日志脱敏
+def test_access_log_redaction():
+    assert hapi.redact_path("/api/v2/holdings/lots?account=%E4%B8%BB") == "/api/v2/holdings/lots?***"
+    assert hapi.redact_path(f"/api/v2/holdings/diagnosis/{T}?account=a&date=2026-10-23") == "/api/v2/holdings/diagnosis/***?***"
+    assert hapi.redact_path("/api/v2/holdings/accounts/%E4%B8%BB") == "/api/v2/holdings/accounts/***"
+    assert hapi.redact_path("/api/v2/holdings/meta") == "/api/v2/holdings/meta"
+    assert hapi.redact_path("/api/runs/latest?x=1") == "/api/runs/latest?x=1"
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                            ("127.0.0.1:5555", "GET", f"/api/v2/holdings/diagnosis/{T}?account=%E4%B8%BB", "1.1", 200), None)
+    assert logging.getLogger("uvicorn.access").filter(rec)
+    msg = rec.getMessage()
+    assert T not in msg and "account=" not in msg and msg.endswith('"GET /api/v2/holdings/diagnosis/***?*** HTTP/1.1" 200')

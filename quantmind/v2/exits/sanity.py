@@ -5,7 +5,7 @@
    T+1 可卖股数，和 trades 的已实现盈亏比较；
 2. 在几个日期上跑全部规则与诊断，统计动作分布、触发的规则、数据不足的规则，并列出每只持仓的动作与理由。
 只是描述规则在真实持仓上的表现，不评估效果（效果评估属于 Gamma 的预登记赛马，不在这里看事后收益）。
-结果写到 data/line_a_v2/v2/exits/sanity_t052/（只写这个新目录）。
+结果写到 data/line_a_v2/v2/exits/sanity_t052/<运行时间戳>/（每次一个新子目录，不覆盖以前的结果）。
 用法：PYTHONPATH=. python -m quantmind.v2.exits.sanity --dates 2026-07-28,2026-09-22,2026-10-23
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -89,8 +90,10 @@ def run(dates: list[str]) -> dict:
     deps = Deps.default(cfg, ref=ref)
     rec = reconcile(ref, WidePrices.from_market(), txns, positions, trades)
     print("reconcile", json.dumps(rec, ensure_ascii=False), flush=True)
-    OUT.mkdir(parents=True, exist_ok=True)
-    out = {"ledger": str(LEDGER), "ledger_checks": meta.get("checks"), "reconcile": rec, "dates": {}}
+    od = out_dir()
+    print("out", od, flush=True)
+    out = {"ledger": str(LEDGER), "ledger_checks": meta.get("checks"), "reconcile": rec, "config_version": cfg.get("version"),
+           "dates": {}}
     for ds in dates:
         d = pd.Timestamp(ds)
         prices = deps.prices_fn(d)
@@ -99,7 +102,7 @@ def run(dates: list[str]) -> dict:
         acct = {"name": meta["account"], "style_preference": "均衡", "boards": ["MAIN", "CHINEXT"],
                 "capital": float(eq.iloc[0]) if len(eq) else None}
         res = diagnose_valuation(v, acct, d, cfg, deps)
-        (OUT / f"{ds}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        (od / f"{ds}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         trig = Counter(r for h in res["holdings"] for r in (x["rule_id"] for x in h["all_triggered"]))
         insuf = Counter(x["rule_id"] for h in res["holdings"] for x in h["rules"] if x["status"] == "insufficient_data")
         out["dates"][ds] = {"n_positions": len(res["holdings"]), "actions": res["summary"], "rules_triggered": dict(trig),
@@ -113,8 +116,18 @@ def run(dates: list[str]) -> dict:
                                       "score_pct": (h.get("score") or {}).get("pct"), "rules": h["triggered_rules"],
                                       "reason": h["reason"][:200]} for h in res["holdings"]]}
         print(ds, json.dumps(out["dates"][ds]["actions"], ensure_ascii=False), dict(trig), flush=True)
-    (OUT / "summary.json").write_text(json.dumps(clean(out), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    return out
+    (od / "summary.json").write_text(json.dumps(clean(out), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return out | {"out_dir": str(od)}
+
+
+def out_dir(base: Path = OUT) -> Path:
+    """每次运行一个新的时间戳子目录（sanity_t052/<YYYYmmdd-HHMMSS>/），不覆盖以前的结果；同一秒重复运行加序号。"""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    d, k = base / stamp, 1
+    while d.exists():
+        d, k = base / f"{stamp}-{k}", k + 1
+    d.mkdir(parents=True)
+    return d
 
 
 def main() -> None:

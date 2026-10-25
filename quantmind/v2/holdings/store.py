@@ -306,6 +306,11 @@ class HoldingsStore:
             with suppress(OSError):
                 os.chmod(self.path, 0o600)
 
+    @classmethod
+    def open_existing(cls, path: str | Path | None = None, **kw) -> HoldingsStore | None:
+        """只读场景用：库文件不存在就返回 None，不创建文件（只读接口不应在默认路径建库）。"""
+        return cls(path, **kw) if db_path(path).exists() else None
+
     @property
     def ref(self) -> RefData:
         if self._ref is None:

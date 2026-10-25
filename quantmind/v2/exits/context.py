@@ -22,14 +22,14 @@ from quantmind.v2.exits import providers as pv
 from quantmind.v2.exits.costs import CostModel, slippage_bp
 from quantmind.v2.exits.rules import classify_event
 from quantmind.v2.exits.schema import RuleContext, ScoreInfo
-from quantmind.v2.holdings.prices import WidePrices, qfq
+from quantmind.v2.holdings.prices import WidePrices, market_prices, qfq
 
 _PANEL_CACHE: dict = {}
 
 
 def default_prices(as_of, cfg: dict) -> WidePrices:
     d = pd.Timestamp(as_of)
-    m = WidePrices.from_market()
+    m = market_prices()
     if int((m.dates <= d).sum()) >= int(cfg["data"]["market_min_td"]):
         return m
     key = (d, int(cfg["data"]["panel_window_days"]))

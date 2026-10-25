@@ -45,6 +45,16 @@ def test_period_stats_returns_excess_and_excludes_untradeable_entries():
     assert 0 not in st2.index and 9 not in st2.index and int(st2["n_total"].iloc[0]) == 8
 
 
+def test_period_stats_limit_up_uses_sim_account_rules_by_date():
+    """创业板 2020-08-24 之前涨跌幅 10%、之后 20%（sim_account.limit_pct）：开盘 +15% 之前算涨停买不进，之后可以买。"""
+    tick = ["300001.SZ", "600000.SH"]
+    scores = pd.Series([1.0, 0.0], index=tick)
+    for e, x, counted in ((pd.Timestamp("2020-06-01"), pd.Timestamp("2020-06-29"), 1),
+                          (pd.Timestamp("2020-09-01"), pd.Timestamp("2020-09-28"), 2)):
+        px = _panel(e, x, {tick[0]: 11.5, tick[1]: 10.0}, {tick[0]: 12.0, tick[1]: 10.5}, pre={tick[0]: 10.0, tick[1]: 10.0})
+        assert int(ex.period_stats(scores, px, e, x, 10)["n_total"].iloc[0]) == counted
+
+
 def _table(diff_by_date: list[float], start="2023-01-02"):
     rows = []
     for k, d in enumerate(pd.bdate_range(start, periods=len(diff_by_date), freq="20B")):

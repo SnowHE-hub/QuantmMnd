@@ -149,7 +149,9 @@ class EventSource:
     def _daily(self, tk, start, d, ev, add, src) -> None:
         runs = [r for r in self.runs if pd.Timestamp(start) <= r <= d]
         if not runs:
-            src["bypass"] = src["brain"] = "missing: 窗口内没有每日运行（每日运行从 2026-10-12 起）"
+            have = sorted(self.runs)
+            span = f"已有的每日运行是 {have[0].date()} ～ {have[-1].date()}" if have else "还没有任何每日运行"
+            src["bypass"] = src["brain"] = f"missing: 窗口内没有每日运行（{span}）"
             return
         seen = {e.evidence_id for v in ev.values() for e in v}
         n_by, n_br = 0, 0

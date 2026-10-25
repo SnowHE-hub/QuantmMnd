@@ -93,7 +93,7 @@ def _window_prices(entry: pd.Timestamp, exit_: pd.Timestamp) -> pd.DataFrame:
 
 def period_stats(scores: pd.Series, px: pd.DataFrame, entry: pd.Timestamp, exit_: pd.Timestamp, n_bins: int) -> pd.DataFrame:
     """一期：分数（index = ticker）+ 持有期行情长表 → 每个十分位的平均超额。纯计算（测试直接调用）。"""
-    from quantmind.line_a.sim_account import board_of, limit_price
+    from quantmind.line_a.sim_account import limit_pct, limit_price
     p = px.copy()
     p["trade_date"] = pd.to_datetime(p["trade_date"]).dt.normalize()
     p = p.drop_duplicates(["trade_date", "ts_code"], keep="last")
@@ -105,8 +105,8 @@ def period_stats(scores: pd.Series, px: pd.DataFrame, entry: pd.Timestamp, exit_
     pct = scores.rank(pct=True) * 100
     names = [t for t in scores.index if t in e.index and t in adjc.columns]
     e = e.loc[names]
-    lim = {"MAIN": 0.10, "CHINEXT": 0.20, "STAR": 0.20, "BSE": 0.30}
-    up = np.array([limit_price(float(pc), lim[board_of(t)], True) if pc == pc else np.inf
+    # 涨停价与 T-052 同一套规则（sim_account.limit_pct：板块 × 日期，创业板 2020-08-24 起 20%）；ST 状态没有按时点接入，按非 ST
+    up = np.array([limit_price(float(pc), limit_pct(t, entry, False), True) if pc == pc else np.inf
                    for t, pc in zip(e.index, e["pre_close"], strict=True)])
     ok = (e["open"] > 0) & (e["vol"] > 0) & (e["open"].to_numpy() < up - 1e-9)
     names = list(e.index[ok.to_numpy()])

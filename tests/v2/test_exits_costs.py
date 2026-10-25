@@ -45,6 +45,8 @@ def test_sell_dividend_tax_by_holding_period():
 def test_buy_lot_rounding_and_leftover_cash_covers_min_commission():
     b = cm().buy(10000.0, 33.0, "600000.SH", D, 15.0)
     assert b["shares"] == 300 and b["leftover_cash"] == pytest.approx(10000 - 9900 - b["cost"]) and b["leftover_cash"] >= 0
+    assert b["stamp"] == 0.0                                   # 印花税只在卖出时收
+    assert b["cost"] == pytest.approx(5.0 + 9900 * 1e-5 + 9900 * 15e-4)
     b = cm().buy(3304.0, 33.0, "600000.SH", D, 0.0)            # 100 股要 3300 + 最低佣金 5 元，买不起
     assert b["shares"] == 0 and b["leftover_cash"] == pytest.approx(3304.0)
     b = cm().buy(10000.0, 40.0, "688981.SH", D, 0.0)            # 科创板：至少 200 股，1 股递增

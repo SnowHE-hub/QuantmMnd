@@ -4,7 +4,8 @@ ScoreProvider.cross_section(as_of) → DataFrame | None：index = ticker，列 s
   attrs：score_date / source / interim / evidence_id。
   临时实现 InterimEns20Provider：
   - as_of 当天或之前最近一个运行日（最多早 max_staleness_td 个交易日）的 F3 ENS 20 日（api_analytics.day_outputs(d)['ens_20d']）；
-  - 没有运行日时（每日运行从 2026-10-12 起），≤ 2026-10-09 的日期用 T-030 样本外四族排名平均（与 T-052 的 ENS20 相同）；
+  - 没有可用运行日时，研究期冻结日（FREEZE）及之前的日期用 T-030 样本外四族排名平均（与 T-052 的 ENS20 相同），
+    as_of 离冻结日不超过 max_staleness_td 个交易日也可以用冻结日的分数；
   - 风险分档用本地按时点计算的 60 日波动 / 250 日 beta（见 risk_cross_section）；f5c 风险卡有这只股票时把它的
     beta_252 / vol_60_ann 和证据编号附上（R8 的高 beta 判断优先用风险卡的 beta）。
   Alpha 的四维评分交付后实现同一个接口替换（configs/v2/exits.yaml 的 scores.provider）。
@@ -27,7 +28,8 @@ from quantmind.v2.exits.schema import RegimeInfo
 ROOT = Path("/home/lenovo/projects/quantmind")
 OUT = ROOT / "data/line_a_v2"
 LAKE = ROOT / "data/lake"
-FREEZE = pd.Timestamp("2026-10-09")
+FREEZE = pd.Timestamp("2026-10-09")     # = quantmind.line_a.f8_books.FREEZE（T-030 / T-034 研究期冻结日；不导入 f8_books 以免
+                                        # 连带导入 nav_engine）；tests/v2/test_exits_expected.py 核对两者相等
 
 
 class ScoreProvider(Protocol):
@@ -83,7 +85,8 @@ class InterimEns20Provider:
                 s = pd.read_parquet(o["ens_20d"], columns=["ticker", "ENS"]).set_index("ticker")["ENS"].dropna()
                 out = self._frame(s, prev[-1], "F3 ENS 20 日（每日运行，冻结模型包）", f"f3:ens_20d:{prev[-1].date()}",
                                   Path(o["ens_20d"]).name)
-        if out is None and d <= FREEZE + pd.Timedelta(days=14):
+        # 样本外分数只到研究期冻结日 FREEZE：as_of 离 FREEZE 不超过 scores.max_staleness_td 个交易日才用（不另设天数）
+        if out is None and self._stale(min(d, FREEZE), d) <= self.max_stale:
             from quantmind.v2.exits.expected import oos_ens
             i = self.td.searchsorted(min(d, FREEZE), side="right") - 1
             for k in range(self.max_stale + 1):
