@@ -53,6 +53,9 @@
 - **无人值守会话**：续跑指令开头会写明“你是守护进程拉起的无人值守会话”和会话输出路径。`state/daemon.takeover.json` 里 active=true 的记录就是它自己，不要因此退出。每完成一步就提交并更新状态机。
 - **交互式主控恢复时，先做这四步，再改任何东西**：
   1. `bash scripts/auto_resume_daemon.sh --status`，看接管标记；
-  2. active=true 且 `claude_pid` 还在运行 → `bash scripts/auto_resume_daemon.sh --stop-session`，只停会话（连同它的子进程）、不停守护单元，再确认那个 pid 已经退出；
-  3. 核对每个工作树（`~/projects/qmv2-*`）的 `git status` 和 `git log`、`state/agents/*.json`，看无人值守会话留下了什么、有没有写了一半的改动；
+  2. active=true → `bash scripts/auto_resume_daemon.sh --stop-session`：只停会话（连同它的进程组）、不停守护单元。它先核对进程身份（启动时刻 + 进程组），pid 已被复用就只关闭标记、不发信号；`--status` 会提示守护被强杀后留下的陈旧标记；
+  3. 核对无人值守会话留下了什么：
+     - `--stop-session` 最后列出会话开始之后启动、仍在运行的 `qm-*` 单元——子代理用 `capped.sh` 起的单元不在守护的 cgroup 里，停会话停不掉它们，要逐个判断留还是停（10-25 06:21 的会话被停后，它起的 `qm-gamma_eqv`、`qm-alpha-mg` 还继续跑完，覆盖了真 Gamma 的日志）；
+     - 每个工作树（`~/projects/qmv2-*`）的 `git status`、`git log`、`state/agents/*.json`；
+     - **不要只用文件修改时间窗口判断**：之后又被改写的文件看不出来（10-25 主控就这样误判过“没有残留”，实际无人值守 Beta 改过 `store.py` 等三个文件）。要读会话记录（WSL 的 `~/.claude/projects/-home-lenovo-projects-qmv2-integration/*.jsonl`）里的 Edit / Write / Bash 调用；
   4. 读会话输出（标记里的 `session_log`）的末尾，弄清它停在哪一步，再接着做。

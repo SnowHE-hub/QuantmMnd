@@ -154,5 +154,24 @@ else
   echo "FAIL I: session never became active"; fail=1
 fi
 
-[ $fail -eq 0 ] && echo "PASS auto_resume_daemon: A limit→resume→done, B no false limit, C waits while active, D lock, E missing CLI, F yield after reset, G take over after grace, H stop-session, I TERM closes marker"
+# J：守护被强杀后留下 active 的陈旧标记、pid 已被无关进程复用 → --status 提示陈旧，--stop-session 不发信号、只关闭标记
+mkck
+setsid sleep 300 & other=$!
+sleep 0.3
+python3 - "$T/state/daemon.takeover.json" "$other" <<'PY'
+import json, sys
+json.dump({"active": True, "started_at": "2026-10-25T06:21:05+1100", "session_log": "x", "daemon_pid": 1,
+           "claude_pid": int(sys.argv[2]), "claude_starttime": "1"}, open(sys.argv[1], "w"))
+PY
+rm -f "$T/state/daemon.lock.pid"
+QM_V2_PROJECT="$T" QM_V2_CHECKPOINT="$T/state/refactor_checkpoint.json" bash "$T/scripts/auto_resume_daemon.sh" --status > "$T/outJ1.txt" 2>&1
+grep -q "陈旧标记" "$T/outJ1.txt" || { echo "FAIL J: --status did not flag the stale marker"; fail=1; }
+QM_V2_PROJECT="$T" QM_V2_CHECKPOINT="$T/state/refactor_checkpoint.json" bash "$T/scripts/auto_resume_daemon.sh" --stop-session > "$T/outJ2.txt" 2>&1
+sleep 0.3
+kill -0 "$other" 2>/dev/null || { echo "FAIL J: --stop-session killed an unrelated process that reused the pid"; fail=1; }
+grep -q "不发信号" "$T/outJ2.txt" "$T/state/daemon.log" || { echo "FAIL J: no pid-reuse message"; fail=1; }
+[ "$(marker active)" = "False" ] || { echo "FAIL J: stale marker not closed"; fail=1; }
+kill "$other" 2>/dev/null
+
+[ $fail -eq 0 ] && echo "PASS auto_resume_daemon: A limit→resume→done, B no false limit, C waits while active, D lock, E missing CLI, F yield after reset, G take over after grace, H stop-session, I TERM closes marker, J stale marker / pid reuse"
 exit $fail
