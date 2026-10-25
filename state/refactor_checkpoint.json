@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T07:31:23+11:00",
+ "updated_at": "2026-10-26T07:32:20+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -667,7 +667,7 @@
       {
        "id": "A5",
        "title": "态势 → 四维权重：先预登记，再用 2019–2023 定权重、2024–2026 评估",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -677,8 +677,8 @@
         "权重向等权收缩；报告各态势下各维的 RankIC 与区间",
         "评估期的结论按“检测到 / 未检测到”措辞"
        ],
-       "git_commit": null,
-       "resume_context": "10-26 02:5x 派发",
+       "git_commit": "32963f2",
+       "resume_context": "Alpha 交付：预登记 5c6dfa1 在拟合前；H1 检测到、H2 未检测到；增益来自重新加权而非态势；等 Judge",
        "depends_on": [
         "A3",
         "A4"
@@ -694,6 +694,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "10-26 02:5x 派发"
+        },
+        {
+         "at": "2026-10-26T07:32:20+11:00",
+         "status": "verifying",
+         "commit": "32963f2",
+         "note": "Alpha 交付：预登记 5c6dfa1 在拟合前；H1 检测到、H2 未检测到；增益来自重新加权而非态势；等 Judge"
         }
        ]
       }
