@@ -28,7 +28,7 @@ export const ClaimsInspector: React.FC<ClaimsInspectorProps> = ({ claims, ticker
   };
 
   const filtered = claims.filter((c) => {
-    const role = c.ref?.split(':')[0] || 'A1';
+    const role = c.ref?.split(':')[0] || ''; // 没有编号的声明不归到任何角色（原来默认算 A1）
     const matchRole = filterRole === 'ALL' || role === filterRole;
     const matchCheck = filterCheck === 'ALL' || c.check === filterCheck;
     const matchSearch =
@@ -131,7 +131,7 @@ export const ClaimsInspector: React.FC<ClaimsInspectorProps> = ({ claims, ticker
       <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
         {filtered.length > 0 ? (
           filtered.map((claim, idx) => {
-            const role = claim.ref?.split(':')[0] || 'A1';
+            const role = claim.ref?.split(':')[0] || '';
             const isSelected = inspectedClaim?.ref === claim.ref;
 
             return (

@@ -414,7 +414,7 @@ const apiw = async (method, p, body) => {
 };
 const satBefore = (d) => { const t = new Date(`${d}T00:00:00Z`); do { t.setUTCDate(t.getUTCDate() - 1); } while (t.getUTCDay() !== 6); return t.toISOString().slice(0, 10); };
 
-async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
+async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses }) {
   const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
     const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(v))});
@@ -426,20 +426,29 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
   const metaR = await fetch(`${APP}/api/v2/holdings/meta`);
   if (metaR.status !== 404) {
     // H00 构造“后端没有 V2 持仓接口”（8780 上的生产服务就是这样）：/meta 改成 404 → 页面如实说明，不显示任何持仓面板或示意数据，也不再请求账户
-    setRewrite((url) => (/\/api\/v2\/holdings\//.test(url) ? { __status: 404, body: { detail: 'Not Found' } } : undefined));
-    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/holdings/*', requestStage: 'Response' }] });
-    let u = null;
-    try {
-      await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
-      await waitFor(`document.querySelector('[data-testid="hv-unavailable"]')`, 10000);
-      u = await ev(`({ txt: document.querySelector('[data-testid="hv-unavailable"]')?.innerText ?? '', panels: ['hv-accounts', 'hv-positions', 'hv-diag', 'hv-csv'].filter(t => document.querySelector('[data-testid="' + t + '"]')),
-        digits: (document.querySelector('[data-testid="holdings-view"]')?.innerText ?? '').replace(/\\d{4}-\\d{2}-\\d{2}/g, '').replace(/\\b(404|v2|8780|5173|518\\d|879\\d)\\b/gi, '').match(/.{0,6}\\d.{0,6}/g) ?? [] })`);
-    } finally {
-      setRewrite(null);
-      await send('Fetch.disable');
+    // H00b 构造“接口在但出错”（/meta 500）：页面要说“接口出错”，不能写成“没有接口”（F2 Judge S2）
+    for (const [code, tid, must, mustNot, name] of [
+      [404, 'hv-unavailable', '没有 V2 个人持仓接口', 'hv-meta-error', 'H00. 构造后端没有 V2 持仓接口（/meta 404）：持仓页如实说明“没有接口”'],
+      [500, 'hv-meta-error', '接口出错', 'hv-unavailable', 'H00b. 构造持仓接口出错（/meta 500）：持仓页说明“接口出错”，不写成“没有接口”']]) {
+      setRewrite((url) => (/\/api\/v2\/holdings\//.test(url) ? { __status: code, body: { detail: code === 404 ? 'Not Found' : '测试构造的内部错误' } } : undefined));
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/holdings/*', requestStage: 'Response' }] });
+      let u = null;
+      try {
+        await send('Page.navigate', { url: APP + '/' });
+        await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
+        await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+        await waitFor(`document.querySelector('[data-testid="${tid}"]')`, 10000);
+        u = await ev(`({ txt: document.querySelector('[data-testid="${tid}"]')?.innerText ?? '', other: !!document.querySelector('[data-testid="${mustNot}"]'),
+          panels: ['hv-accounts', 'hv-positions', 'hv-diag', 'hv-csv'].filter(t => document.querySelector('[data-testid="' + t + '"]')),
+          digits: (document.querySelector('[data-testid="holdings-view"]')?.innerText ?? '').replace(/\\d{4}-\\d{2}-\\d{2}/g, '').replace(/\\b(404|500|v2|8780|5173|518\\d|879\\d)\\b/gi, '').match(/.{0,6}\\d.{0,6}/g) ?? [] })`);
+      } finally {
+        setRewrite(null);
+        await send('Fetch.disable');
+      }
+      check(`${name}，不显示账户 / 持仓 / 诊断 / CSV 面板，页面上除日期、状态码与端口号外没有数字`,
+        !!u && u.txt.includes(must) && !u.other && u.panels.length === 0 && u.digits.length === 0,
+        u ? `${u.txt.slice(0, 40)}… · 面板 ${u.panels.join(',') || '无'} · 另一种说明 ${u.other ? '也出现了' : '没有'} · 其他数字 ${u.digits.length} 处${u.digits.length ? '：' + u.digits.slice(0, 3).join(' | ') : ''}` : '没有出现说明');
     }
-    check('H00. 构造后端没有 V2 持仓接口（/meta 404）：持仓页如实说明“没有接口”，不显示账户 / 持仓 / 诊断 / CSV 面板，页面上除日期与端口号外没有数字',
-      !!u && u.txt.includes('没有 V2 个人持仓接口') && u.panels.length === 0 && u.digits.length === 0, u ? `面板 ${u.panels.join(',') || '无'} · 其他数字 ${u.digits.length} 处${u.digits.length ? '：' + u.digits.slice(0, 3).join(' | ') : ''}` : '没有出现说明');
     // 关闭改写后重新载入页面，后面的检查读真实接口
     await send('Page.navigate', { url: APP + '/' });
     await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
@@ -555,6 +564,18 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
     const sumOk = ACTIONS.length === 6 && await ev(`${JSON.stringify(ACTIONS)}.every(a => Number(document.querySelector('[data-testid="hv-diag-summary-' + a + '"]')?.dataset.n) === ${JSON.stringify(dg?.summary || {})}[a])`);
     check('H4. 诊断出现：每只持仓的动作（六个动作之一）、触发规则、止损价、建议股数、预计到手金额 = /diagnosis；汇总与临时提供者说明照实显示',
       dg?.holdings?.length === 2 && badDg.length === 0 && sumOk && interim === dg.interim_notice, badDg.length ? JSON.stringify(drows) : drows.map((r) => `${r.t} ${r.action}（${r.rules || '无'}）止损 ${r.stop}`).join(' · '));
+    // H4c 动作徽标配色（F2 Judge 变异 M2：“分批止盈 / 止损卖出”配色互换没被抓到）。期望按 A 股习惯独立写在这里，不引用前端代码：
+    //     分批止盈（盈利方向）红、止损卖出（亏损方向）绿，坚定持有中性灰，其余三个动作各用一个非红非绿的颜色
+    const ACTION_HUE = { 坚定持有: 'slate', 分批止盈: 'rose', 止损卖出: 'emerald', 逻辑证伪清仓: 'amber', 弱转强加仓: 'sky', 换股调仓: 'purple' };
+    const hueOf = (c) => String(c).match(/\bbg-(slate|rose|emerald|amber|sky|purple|red|green|blue|gray)-/)?.[1] ?? null;
+    const badgeCls = await ev(`Object.fromEntries(${JSON.stringify(ACTIONS)}.map(a => [a, document.querySelector('[data-testid="hv-diag-summary-' + a + '"]')?.className ?? '']))`);
+    const rowCls = await ev(`[...document.querySelectorAll('[data-testid="hv-diag-row"]')].map(r => [document.querySelector('[data-testid="hv-diag-action-' + r.dataset.ticker + '"]')?.innerText, document.querySelector('[data-testid="hv-diag-action-' + r.dataset.ticker + '"]')?.className ?? ''])`);
+    const badHue = [...Object.entries(badgeCls).filter(([a, c]) => hueOf(c) !== ACTION_HUE[a]).map(([a, c]) => `汇总 ${a}:${hueOf(c)}`),
+      ...rowCls.filter(([a, c]) => hueOf(c) !== ACTION_HUE[a]).map(([a, c]) => `行 ${a}:${hueOf(c)}`)];
+    const toneSpec = toneOf(badgeCls['分批止盈']) === 1 && toneOf(badgeCls['止损卖出']) === -1 && toneOf(badgeCls['坚定持有']) === 0;
+    check('H4c. 动作徽标配色：分批止盈红、止损卖出绿、坚定持有中性，其余三个动作各自的颜色（汇总徽标与每行动作）',
+      Object.keys(ACTION_HUE).every((a) => ACTIONS.includes(a)) && badHue.length === 0 && toneSpec && rowCls.length === 2,
+      badHue.length ? badHue.join('、') : Object.entries(badgeCls).map(([a, c]) => `${a}:${hueOf(c)}`).join(' · '));
 
     // H4b 页面显示的是接口给的最终动作，不是自己从触发规则推出来的：把 /diagnosis 的响应改写成“最终动作 ≠ 第一条触发规则的建议”
     //     （真实情形：止损 / 止盈不够两条规则确认、被降级；今天的真实数据里两者恰好相同，所以要构造）
@@ -601,6 +622,23 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
       !!r7 && sw.status === r7.status && sw.expl === r7.explanation && sw.n === nEval && JSON.stringify(sw.rules) === JSON.stringify(det.holding.rules.map((r) => `${r.rule_id}:${r.status}`)),
       `R7 ${sw.status}（候选 ${sw.n} 行）：${String(sw.expl).slice(0, 60)}…`);
 
+    // H5b 切日期（F2 Judge S1）：明细已打开时换到前一个运行日 → 只为新日期发一次 /diagnosis（不按旧持仓、旧日期多发），明细收起、不按旧股票请求新日期的明细
+    const prevD = dates.runs[dates.runs.length - 2];
+    if (prevD) {
+      const setDate = (x) => ev(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(x)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      const n0 = apiResponses.length;
+      await setDate(prevD);
+      await waitFor(`document.querySelector('[data-testid="hv-date"]')?.innerText === ${JSON.stringify(prevD)} && document.querySelector('[data-testid="hv-diag"] [data-endpoint="/api/v2/holdings/diagnosis?account=${id}&date=${prevD}"]') && document.querySelectorAll('[data-testid="hv-diag-row"]').length === 2 && !document.querySelector('[data-testid="panel-refreshing"]')`, 60000);
+      await sleep(1500);
+      const reqs = apiResponses.slice(n0).map((r) => r.url.replace(/^https?:\/\/[^/]+/, '')).filter((u) => u.startsWith('/api/v2/holdings/diagnosis'));
+      const ruleRows = await ev(`document.querySelectorAll('[data-testid="hv-rule-row"]').length`);
+      const want = `/api/v2/holdings/diagnosis?account=${id}&date=${prevD}`;
+      check('H5b. 切到前一个运行日：/diagnosis 只为新日期请求一次，没有按旧日期 / 旧持仓多发；打开的明细收起，不请求新日期的明细',
+        reqs.length === 1 && reqs[0] === want && ruleRows === 0, `${prevD}：诊断请求 ${reqs.length} 次（${reqs.join('、') || '无'}）· 明细规则行 ${ruleRows}`);
+      await setDate(d);
+      await waitFor(`document.querySelector('[data-testid="hv-date"]')?.innerText === ${JSON.stringify(d)} && document.querySelector('[data-testid="hv-diag"] [data-endpoint="/api/v2/holdings/diagnosis?account=${id}&date=${d}"]') && document.querySelectorAll('[data-testid="hv-diag-row"]').length === 2`, 60000);
+    }
+
     // H6 修改批次：A 的股数 1000 → 1100
     const lots = (await apiw('GET', `/v2/holdings/lots?account=${id}`)).body || [];
     const lotA = lots.find((l) => l.ticker === A);
@@ -610,7 +648,24 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite }) {
     await click(`hv-lot-edit-${lotA.id}`);
     await waitFor(`document.querySelector('[data-testid="hv-lot-form"]')?.dataset.mode === 'edit'`, 5000);
     await setVal('hv-lot-shares', 1100);
-    await click('hv-lot-submit');
+    // H6b（F2 Judge S3）：写入之后重新读取估值期间（构造：估值响应压住 4 秒），持仓面板标“更新中”，仍显示上一次的 1000 股；读完标记消失
+    setRewrite((url) => (/\/api\/v2\/holdings\/valuation\?/.test(url) ? { __delay: 4000 } : undefined));
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/holdings/valuation*', requestStage: 'Response' }] });
+    let during = null;
+    try {
+      await click('hv-lot-submit');
+      await waitFor(`document.querySelector('[data-testid="hv-positions"] [data-testid="panel-refreshing"]')`, 8000);
+      during = await ev(`({ badge: document.querySelector('[data-testid="hv-positions"] [data-testid="panel-refreshing"]')?.innerText ?? null,
+        prov: document.querySelector('[data-testid="hv-positions"] [data-testid="provenance-refreshing"]')?.innerText ?? null,
+        shares: document.querySelector('[data-testid="hv-pos-shares-${A}"]')?.innerText.replace(/,/g, '') ?? null })`);
+      await waitFor(`document.querySelector('[data-testid="hv-pos-shares-${A}"]')?.innerText.replace(/,/g, '') === '1100'`, 20000);
+    } finally {
+      setRewrite(null);
+      await send('Fetch.disable');
+    }
+    const after = await ev(`!!document.querySelector('[data-testid="hv-positions"] [data-testid="panel-refreshing"]')`);
+    check('H6b. 写入后重新读取估值期间：持仓面板标“更新中”、出处脚注说明显示的是上一次的数据（1000 股），读完后标记消失',
+      during?.badge === '更新中' && /上一次/.test(during?.prov ?? '') && during?.shares === '1000' && !after, `读取中：${JSON.stringify(during)} · 读完后标记 ${after ? '仍在' : '消失'}`);
     await waitFor(`document.querySelector('[data-testid="hv-pos-shares-${A}"]')?.innerText.replace(/,/g, '') === '1100'`, 20000);
     const lotA2 = (await apiw('GET', `/v2/holdings/lots/${lotA.id}`)).body;
     check('H6. 修改批次（股数 1000 → 1100）→ 接口里的批次与页面持仓股数都变成 1100', lotA2?.shares === 1100 && (await tx(`hv-pos-shares-${A}`)).replace(/,/g, '') === '1100', `批次 #${lotA.id} ${lotA2?.shares} 股`);
@@ -720,6 +775,7 @@ async function main() {
   const apiResponses = []; // 每个 /api 响应的状态码（V13b 用）
   // W 系列的接口改写：rewriteFn(url, json) 返回改写后的 JSON，返回 undefined 表示原样放行
   let rewriteFn = null;
+  const constructedUrls = new Set(); // 改写构造的非 200 响应：不算进“无 5xx”检查（是测试自己造的）
   const setRewrite = (fn) => { rewriteFn = fn; };
   const onPaused = async (p) => {
     const rid = p.requestId;
@@ -730,7 +786,10 @@ async function main() {
       const out = rewriteFn(p.request.url, JSON.parse(txt));
       if (out === undefined) { await send('Fetch.continueRequest', { requestId: rid }); return; }
       // 返回 { __status, body } 时按指定状态码交回（构造 404 等）；否则按 200 交回改写后的 JSON
+      // 返回 { __delay: 毫秒 } 时原样放行，但先压住这么久（构造“重新读取很慢”，看页面的“更新中”标记）
+      if (out && typeof out === 'object' && '__delay' in out) { await sleep(out.__delay); await send('Fetch.continueRequest', { requestId: rid }); return; }
       const status = out && typeof out === 'object' && '__status' in out ? out.__status : 200;
+      if (status !== 200) constructedUrls.add(p.request.url);
       const payload = status === 200 ? out : out.body;
       // no-store：构造的响应不能被浏览器缓存，否则关闭改写之后页面还可能读到它
       await send('Fetch.fulfillRequest', { requestId: rid, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(JSON.stringify(payload)).toString('base64') });
@@ -752,7 +811,7 @@ async function main() {
       consoleErrors.push((m.params.args || []).map((a) => a.value || a.description || '').join(' '));
     } else if (m.method === 'Network.responseReceived') {
       const r = m.params.response;
-      if (r.url.includes('/api/') && r.status >= 500) badResponses.push(`${r.status} ${r.url}`);
+      if (r.url.includes('/api/') && r.status >= 500 && !constructedUrls.has(r.url)) badResponses.push(`${r.status} ${r.url}`);
       if (/^https?:\/\/[^/]+\/api\//.test(r.url)) apiResponses.push({ status: r.status, url: r.url }); // 只算接口请求，不算 /src/api/*.ts 模块
     }
   };
@@ -809,7 +868,7 @@ async function main() {
   // ---------------------------------------------------------------- 接口改写：卖单、无参考价、正负收益、缺字段、上涨不到一半
   if (inGroup('w')) await rewriteChecks({ d, formal, ev, waitFor, send, setRewrite });
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
-  if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite });
+  if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   if (!inGroup('legacy')) finish();
 
   // 2. 委托表行数 = 正式日报 10 万档委托数（V2 默认进入盘前作战室，这里先切到工作台）

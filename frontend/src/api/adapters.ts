@@ -1,14 +1,7 @@
 // QuantMind Defensive Runtime Adapter Layer
 // Ensures 100% resilient data shapes and prevents any undefined/null/type mismatches
 
-import {
-  BrainResponse,
-  MarketState,
-  CandidateItem,
-  BypassEvent,
-  RiskCardItem,
-  ClaimItem,
-} from './types';
+import { MarketState, RiskCardItem, ClaimItem } from './types';
 
 export const safeArray = <T>(val: any): T[] => {
   if (!val) return [];
@@ -40,33 +33,8 @@ export const safeString = (val: any, fallback: string = ''): string => {
   return String(val);
 };
 
-// 1. Adapt Candidate Item
-export const adaptCandidateItem = (raw: any): CandidateItem => {
-  return {
-    ticker: safeString(raw?.ticker, '000000.SZ'),
-    horizon: raw?.horizon === '63d' ? '63d' : '20d',
-    reasons: safeStringList(raw?.reasons),
-    priority: safeNumber(raw?.priority, 99),
-    ens20: raw?.ens20 !== null && raw?.ens20 !== undefined ? safeNumber(raw.ens20) : undefined,
-    ridge20: raw?.ridge20 !== null && raw?.ridge20 !== undefined ? safeNumber(raw.ridge20) : undefined,
-    ens63: raw?.ens63 !== null && raw?.ens63 !== undefined ? safeNumber(raw.ens63) : undefined,
-    ridge63: raw?.ridge63 !== null && raw?.ridge63 !== undefined ? safeNumber(raw.ridge63) : undefined,
-    name: raw?.name,
-    board: raw?.board,
-  };
-};
-
-// 2. Adapt Bypass Event
-export const adaptBypassEvent = (raw: any): BypassEvent => {
-  return {
-    ticker: safeString(raw?.ticker, '000000.SZ'),
-    importance: raw?.importance === 'major' ? 'major' : 'watch',
-    summaries: safeStringList(raw?.summaries),
-    evidence_ids: safeStringList(raw?.evidence_ids),
-    rules: safeStringList(raw?.rules),
-    rule_version: raw?.rule_version,
-  };
-};
+// 1–2.（已删除）adaptCandidateItem / adaptBypassEvent：没有任何文件引用，而且缺代码时填占位 '000000.SZ'、
+// 缺优先级时填 99（F2 Judge 信息项 S5）。缺的字段应该如实缺失，不编一个看起来像真的值。
 
 // 3. Adapt Risk Card
 export const adaptRiskCard = (raw: any): RiskCardItem => {
@@ -114,7 +82,7 @@ export const adaptMarketState = (raw: any): MarketState => {
 export const adaptClaimItem = (raw: any): ClaimItem => {
   return {
     ticker: safeString(raw?.ticker),
-    ref: safeString(raw?.ref, 'A1:c0'),
+    ref: safeString(raw?.ref), // 缺编号就是空串（页面显示缺失），不再填占位 'A1:c0'
     type: raw?.type || 'reported_fact',
     text: safeString(raw?.text),
     value: raw?.value !== null && raw?.value !== undefined ? safeNumber(raw.value) : null,

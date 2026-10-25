@@ -8,6 +8,7 @@ export interface ProvenanceSource {
   asOfNote?: string; // 例如 “接口未返回 as_of，按请求日期”
   status?: ApiStatus;
   error?: string | null;
+  refreshing?: boolean; // 正在重新读取，显示的是上一次读取的数据
 }
 
 const STATUS_CN: Record<ApiStatus, string> = {
@@ -31,7 +32,12 @@ export const DataProvenance: React.FC<{ sources: ProvenanceSource[]; note?: Reac
           as_of <span className="text-slate-400">{s.asOf || '—'}</span>
           {s.asOfNote && <span className="font-sans">（{s.asOfNote}）</span>}
         </span>
-        {s.status && s.status !== 'ok' && (
+        {s.refreshing && (
+          <span className="font-sans text-amber-400" data-testid="provenance-refreshing">
+            更新中（下面显示的是上一次读取的数据）
+          </span>
+        )}
+        {!s.refreshing && s.status && s.status !== 'ok' && (
           <span className={`font-sans ${s.status === 'error' ? 'text-rose-400' : s.status === 'missing' ? 'text-amber-400' : ''}`}>
             {STATUS_CN[s.status]}
             {s.error ? `：${s.error}` : ''}

@@ -45,13 +45,13 @@ export const PositionsPanel: React.FC<{
       title={`持仓（${v?.as_of ?? DASH} 收盘估值）`}
       subtitle="股数与成本只以流水为准（批次 = 买入流水）；分红送转按除权日、与 ledger 同口径；成本为移动加权平均（含买入费用），摊薄成本扣掉归属的现金红利。"
       sources={[
-        { endpoint: val.endpoint, asOf: v?.as_of, status: val.status, error: val.error },
-        { endpoint: lots.endpoint, asOf: null, asOfNote: '账本记录，没有 as_of', status: lots.status, error: lots.error },
-        { endpoint: txns.endpoint, asOf: null, asOfNote: '账本记录，没有 as_of', status: txns.status, error: txns.error },
+        { endpoint: val.endpoint, asOf: v?.as_of, status: val.status, error: val.error, refreshing: val.refreshing },
+        { endpoint: lots.endpoint, asOf: null, asOfNote: '账本记录，没有 as_of', status: lots.status, error: lots.error, refreshing: lots.refreshing },
+        { endpoint: txns.endpoint, asOf: null, asOfNote: '账本记录，没有 as_of', status: txns.status, error: txns.error, refreshing: txns.refreshing },
       ]}
       note={v?.checks ? `会计核对：${v.checks.identity}，最大偏差 ${fmtNum(v.checks.cashflow_identity_max_abs, 6)} 元 → ${v.checks.passed ? '通过' : '未通过'}` : undefined}
     >
-      <PanelState status={val.status} error={val.error} what="持仓估值" />
+      {!val.refreshing && <PanelState status={val.status} error={val.error} what="持仓估值" />}
       {v && s && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 text-[11px]" data-testid="hv-summary">

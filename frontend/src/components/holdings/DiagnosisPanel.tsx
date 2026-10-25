@@ -26,13 +26,13 @@ export const DiagnosisPanel: React.FC<{
       title={`持仓诊断（${d?.as_of ?? DASH}）`}
       subtitle={d ? `优先级：${d.precedence}；规则版本 ${d.config_version ?? DASH}，风格 ${d.style ?? DASH}` : '每只持仓一个动作，附触发规则、价位、建议股数和证据编号。'}
       sources={[
-        { endpoint: diag.endpoint, asOf: d?.as_of, status: diag.status, error: diag.error },
-        ...(detail.endpoint ? [{ endpoint: detail.endpoint, asOf: detail.data?.as_of, status: detail.status, error: detail.error }] : []),
+        { endpoint: diag.endpoint, asOf: d?.as_of, status: diag.status, error: diag.error, refreshing: diag.refreshing },
+        ...(detail.endpoint ? [{ endpoint: detail.endpoint, asOf: detail.data?.as_of, status: detail.status, error: detail.error, refreshing: detail.refreshing }] : []),
       ]}
       note="诊断只是提示，不连接券商、不下单；建议股数按申报单位取整，到手金额按 as_of 收盘价估算（含佣金、过户费、印花税、模拟冲击成本、红利税），实际成交会不同。"
     >
       {!hasPositions && diag.status === 'idle' && <div className="text-xs text-slate-500 py-2">没有持仓，无从诊断。</div>}
-      <PanelState status={diag.status} error={diag.error} what="持仓诊断（每次约需几秒）" />
+      {!diag.refreshing && <PanelState status={diag.status} error={diag.error} what="持仓诊断（每次约需几秒）" />}
       {d && (
         <div className="space-y-3 text-xs">
           <div className="p-2 rounded border border-amber-800/60 bg-amber-950/20 text-[11px] text-amber-200" data-testid="hv-diag-interim">

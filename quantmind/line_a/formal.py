@@ -301,7 +301,7 @@ def main() -> None:
     except OSError as e:
         print("windows copy failed:", e)
     print(json.dumps({"as_of": rep["as_of"], "mode": rep["mode"], "next_rebalance": rep["next_rebalance"],
-                      "orders": {k: len(t["orders_next_open"]) for k, t in rep["tiers"].items()}}, ensure_ascii=False))
+                      "orders": {k: len(t["orders_next_open"]) for k, t in rep["tiers"].items()}}, ensure_ascii=False, default=str))
 
 
 if __name__ == "__main__":
