@@ -29,6 +29,7 @@ import yaml
 from quantmind.line_a.harness.llm import (
     BJ,
     LLM,
+    PRICES,
     BudgetExceededError,
     PrivateContentError,
     TLSInterceptionError,
@@ -36,14 +37,14 @@ from quantmind.line_a.harness.llm import (
 )
 from quantmind.line_a.harness.loop import RoleSpec, run_role
 from quantmind.v2.assistant.answer import AssistantOutput, compose
-from quantmind.v2.assistant.privacy import screen_question
+from quantmind.v2.assistant.privacy import private_values_of, screen_question
 from quantmind.v2.assistant.tools import Sources, build_tools
 
 CFG_PATH = Path(__file__).with_name("assistant.yaml")
 DEFAULT_DIR = Path("/home/lenovo/projects/quantmind/data/line_a_v2/v2/assistant")
 ENV_DIR = "QM_V2_ASSISTANT_DIR"
 TICKER = re.compile(r"\d{6}\.(?:SH|SZ|BJ)", re.IGNORECASE)
-CODE6 = re.compile(r"(?<!\d)(\d{6})(?!\d)")
+CODE6 = re.compile(r"(?<![\d.])(\d{6})(?![\d.])(?!\s*(?:元|万|亿|股|手|%|块))")     # 后面跟金额 / 数量单位的不是代码
 SYSTEM = """你是用户本机的 A 股投研助手。只根据工具返回的公开数据回答问题，用中文。
 规则：
 1. 只用工具返回的数据；工具没给的写成 open_question 或在 answer 里说"数据里没有"，不要猜，不要用记忆里的数字。
@@ -64,7 +65,19 @@ class AskRefusedError(Exception):
 
 
 def load_cfg(path: Path = CFG_PATH) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """读配置并校验：模型必须在 harness.llm.PRICES 里有价格（否则估算费用是 NaN，预算会完全失效，Judge P5.1 §5）。"""
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    m = cfg["llm"]["model"]
+    if m not in PRICES:
+        raise ValueError(f"助手配置的模型 {m!r} 在 harness.llm.PRICES 里没有价格，费用无法估算、预算无法生效；拒绝启动")
+    return cfg
+
+
+def worst_call_rmb(cfg: dict) -> float:
+    """一次模型调用的最坏估算费用：高峰价、输入全部未命中缓存、输入占满 max_context_tokens、输出占满 max_tokens。"""
+    lc = cfg["llm"]
+    hit, miss, out = PRICES[lc["model"]]["peak"]
+    return (float(lc["max_context_tokens"]) * miss + float(lc["max_tokens"]) * out) / 1e6
 
 
 def data_dir() -> Path:
@@ -95,9 +108,15 @@ def budget_status(cfg: dict, base: Path | None = None) -> dict:
     day = bj_today()
     s, n = spent_on(day, base)
     b = cfg["budget"]
+    w = worst_call_rmb(cfg)
+    rem = max(float(b["daily_rmb"]) - s, 0.0)
     return {"date_bj": day, "spent_rmb": round(s, 6), "n_llm_calls": n, "daily_rmb": b["daily_rmb"],
-            "per_request_rmb": b["per_request_rmb"], "remaining_rmb": round(max(b["daily_rmb"] - s, 0.0), 6),
-            "note": "费用按 harness.llm.PRICES 估算（不是账单）；每次模型调用前检查上限，最后一次调用可能略超"}
+            "per_request_rmb": b["per_request_rmb"], "remaining_rmb": round(rem, 6),
+            "worst_call_rmb": round(w, 6), "usable_rmb": round(max(rem - w, 0.0), 6),
+            "per_request_max_rmb": round(float(b["per_request_rmb"]) + w, 6),
+            "note": ("费用按 harness.llm.PRICES 估算（不是账单）。每次模型调用之前检查上限，所以最后一次调用可能超出；"
+                     "为保证每日上限不被超过，当日可用额度先预留一次最坏调用（worst_call_rmb，高峰价、输入占满上下文、"
+                     "输出占满 max_tokens），单次提问的费用上界是 per_request_max_rmb")}
 
 
 @dataclass
@@ -170,18 +189,22 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
         raise AskRefusedError(422, errs)
     store = deps.store_fn() if deps.store_fn else None
     names = [a["name"] for a in store.list_accounts()] if store is not None else []
-    why = screen_question(q, names + ([account] if account else []))
+    why = screen_question(q, names + ([account] if account else []),
+                          is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")),
+                          private_values=private_values_of(store))
     if why:
         raise AskRefusedError(422, why + ["按隐私规则这段问题不会发给外部模型；请去掉自己的股数、成本、金额和账户名后再问，"
-                                     "持仓诊断请用 include_holdings（只在本机计算）"])
+                                          "持仓诊断请用 include_holdings（只在本机计算）"])
     b = budget_status(cfg, base)
-    if b["remaining_rmb"] <= 0:
-        raise AskRefusedError(429, [f"今天（北京时间 {b['date_bj']}）的助手预算 {b['daily_rmb']} 元已用完（已用 {b['spent_rmb']} 元），明天再问"])
+    if b["usable_rmb"] <= 0:
+        raise AskRefusedError(429, [f"今天（北京时间 {b['date_bj']}）的助手预算 {b['daily_rmb']} 元已用完（已用 {b['spent_rmb']} 元，"
+                                    f"剩余 {b['remaining_rmb']} 元不够预留一次最坏调用 {b['worst_call_rmb']} 元），明天再问"])
     rid = uuid.uuid4().hex[:12]
     as_of_s = str(d.date())
     lc = cfg["llm"]
+    # 每次调用前检查 spent < budget：budget 取"单次上限"与"当日剩余 − 一次最坏调用"的较小者，当日累计就不会超过日上限
     llm = LLM(model=lc["model"], ledger=base / "ledger" / f"{b['date_bj']}.jsonl", cache_dir=base / "llm_cache",
-              budget_rmb=min(float(cfg["budget"]["per_request_rmb"]), b["remaining_rmb"]), timeout_s=float(lc["timeout_s"]),
+              budget_rmb=min(float(cfg["budget"]["per_request_rmb"]), b["usable_rmb"]), timeout_s=float(lc["timeout_s"]),
               transport=deps.transport)
     src = deps.sources_fn(as_of_s)
     role = RoleSpec(name="assistant", system=SYSTEM, tools=build_tools(src, tk), output_model=AssistantOutput,

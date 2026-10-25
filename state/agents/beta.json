@@ -29,8 +29,9 @@
    "blockers": ["A3 四维评分未交付：B4 用临时 ScoreProvider（已在输出里标注 interim）"]
   },
   "S1": {
-   "status": "done_awaiting_judge",
-   "commits": ["e915b55"],
+   "status": "rework_done_awaiting_judge",
+   "commits": ["e915b55", "rework: see git log (Judge P5.1 B1 + §2.2 / §3.2 / §5 / §7)"],
+   "rework": "B1：只剥真正的代码（带后缀或在代码表里且不跟单位的 6 位数）；本地对账（问题里的数与本机库所有账户的股数 / 价格 / 费用 / 成本金额 / 本金比较）；账户名 NFKC + 大小写 + 常用繁体 + 去空白标点；扩充用语（买了 / 进的 / 亏了 / bought / shares / my position…）、中文数字与块毛、数字 + 股 / 手 / shares 一律拒绝。F7：句子级只认通过声明的 value 与所引字段（不认 id / 日期 / 其他字段），相对误差 ≤ 1%；无 field / value / quote 的 reported_fact 拒绝；声明正文 < 10 的数也查。预算：模型必须有价格否则拒绝启动；每日可用 = 剩余 − 一次最坏调用（日上限严格），单次上界 = 0.30 + 约 0.295 元，写进 budget 输出和 yaml。market_snapshot：prices.history 空表带 DatetimeIndex，缺行情返回说明。",
    "notes": "助手后端 POST /api/v2/assistant/ask + GET /budget（quantmind/v2/assistant/、api/assistant.py）。模型只拿公开数据工具（财报、预告、审计质押、公告、事件链、风险卡、行情、四维、态势）；持仓诊断只在本机、在全部模型调用之后生成 local_sections；问题文本本机隐私检查；DeepSeek 只经 harness.llm；单次 0.30 元 / 每日 3.00 元预算，费用记 data/line_a_v2/v2/assistant/ledger/<日>.jsonl；F7 校验不过的声明和带无出处数字的句子删掉并列出。测试 53 条（替身 LLM）。真实工具 + 替身模型在 600519.SH 真实数据上跑通。",
    "blockers": ["真实 DeepSeek 冒烟未完成：本机网络对 api.deepseek.com 做 HTTPS 解密（TLS 证书校验失败，密钥没有发出，按规则不关闭校验）；需要换一个不拦截 HTTPS 的网络再跑一次"]
   }

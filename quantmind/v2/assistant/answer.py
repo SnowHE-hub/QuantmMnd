@@ -1,13 +1,19 @@
-"""quantmind.v2.assistant.answer — 助手的输出结构、F7 校验与回答拼装（代码完成，不由模型兼任）.
+"""quantmind.v2.assistant.answer — 助手的输出结构、F7 校验与回答拼装（代码完成，不由模型兼任；v1.1 按 Judge P5.1 §3.2 收紧）.
 
 模型的最终输出是 AssistantOutput：一段简短回答 answer + 一组声明 claims（与 harness 角色同一种 ClaimDraft）。
 校验与拼装：
-1. 声明逐条用 quantmind.line_a.harness.verifier.verify 核对（只认本次工具实际返回过的证据记录）；
-   通过 = verified / minor_mismatch，且正文里没有"找不到出处的数字"（unsourced_number）；
+1. 声明逐条用 quantmind.line_a.harness.verifier.verify 核对（只认本次工具实际返回过的证据记录；harness 不改）；
+   助手层另加两条：
+   - reported_fact 的每条证据都没有 field / value / quote 时判 unverifiable（harness 在这种情况下放行，助手不放行）；
+   - 声明正文里的数量型数字（带单位、带小数或 ≥ 10，含 < 10 的"5 倍""3.2%"）必须来自这条声明的出处（见 3），否则判
+     unsourced_number；
+   通过 = verified / minor_mismatch 且上面两条都满足；
 2. 没通过的声明从回答里删掉，原文和原因列在 removed 里（不静默保留）；
-3. answer 按句拆开，句子里的数量型数字（带单位、带小数或 ≥ 10；日期与股票代码除外）必须能在通过校验的声明的数值或
-   它们引用的证据记录里找到（允许元 / 万元 / 亿元与 % 的换算）；找不到的整句删掉，同样列进 removed；
-4. 没有工具证据、模型弃答或输出不合格时，如实返回原因，不拼凑回答。
+3. "出处"只认：通过的声明自己的 value、证据里逐条给的 value、证据所引字段（field）在记录里的值、已核对引文（quote）里的数；
+   计算 / 推断类再加上输入声明的 value。不认记录里的其他字段，也不认证据编号、日期字串里的数字。
+   比较按相对误差：允许按句中数字的小数位四舍五入，但相对误差最多 1%；允许元 / 万 / 亿与 % 的换算（×1、×1e4、×1e8、×100）；
+4. answer 按句拆开，句子里的数量型数字必须来自通过的声明的出处，找不到的整句删掉，同样列进 removed；
+5. 没有工具证据、模型弃答或输出不合格时，如实返回原因，不拼凑回答。
 """
 from __future__ import annotations
 
@@ -16,7 +22,7 @@ import re
 from pydantic import BaseModel, Field
 
 from quantmind.line_a.harness.roles import ClaimDraft
-from quantmind.line_a.harness.verifier import _DATE, _IDTOK, _record_numbers, verify
+from quantmind.line_a.harness.verifier import _DATE, _IDTOK, verify
 
 PASS = ("verified", "minor_mismatch")
 STATUS_CN = {"verified": "已核实", "minor_mismatch": "已核实（舍入差异）", "mismatch": "与证据不一致",
@@ -24,6 +30,8 @@ STATUS_CN = {"verified": "已核实", "minor_mismatch": "已核实（舍入差�
              "unsourced_number": "有找不到出处的数字"}
 _SENT = re.compile(r"(?<=[。！？；!?;\n])")
 _QNUM = re.compile(r"(-?\d+(?:\.\d+)?)\s*(%|个百分点|亿元|万元|元|亿股|万股|股|亿|万|倍|次|天|个交易日|分)?")
+_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+SCALES = (1.0, 1e4, 1e8, 100.0, 0.01, 1e-4, 1e-8)
 
 
 class AssistantOutput(BaseModel):
@@ -35,30 +43,48 @@ class AssistantOutput(BaseModel):
     abstain_reason: str | None = None
 
 
-def _allowed_numbers(claims: list[dict], evidence: dict[str, dict]) -> set[float]:
+def claim_sources(c: dict, evidence: dict[str, dict], claims_by_id: dict[str, dict] | None = None) -> set[float]:
+    """一条声明的"出处"数字：自己的 value、证据逐条的 value、所引字段的记录值、引文里的数、输入声明的 value。"""
     out: set[float] = set()
-    for c in claims:
-        if c.get("value") is not None:
-            out.add(float(c["value"]))
-        for r in c.get("evidence") or []:
-            if r.get("value") is not None:
-                out.add(float(r["value"]))
-            if r.get("evidence_id") in evidence:
-                out.update(_record_numbers(evidence[r["evidence_id"]]))
+    if c.get("value") is not None:
+        out.add(float(c["value"]))
+    for r in c.get("evidence") or []:
+        if r.get("value") is not None:
+            out.add(float(r["value"]))
+        rec = evidence.get(r.get("evidence_id"))
+        if rec is None:
+            continue
+        f = r.get("field")
+        v = rec.get(f) if f else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out.add(float(v))
+        if r.get("quote"):
+            q = re.sub(r"(?<=\d)[,，\s](?=\d)", "", str(r["quote"]))
+            out.update(float(x) for x in _NUM.findall(_IDTOK.sub(" ", _DATE.sub(" ", q))))
+    for i in c.get("inputs") or []:
+        if claims_by_id and i in claims_by_id and claims_by_id[i].get("value") is not None:
+            out.add(float(claims_by_id[i]["value"]))
     return out
 
 
-def _sourced(x: float, allowed: set[float]) -> bool:
+def _dec(x: str) -> int:
+    return len(x.split(".")[1]) if "." in x else 0
+
+
+def sourced(num: str, allowed: set[float]) -> bool:
+    """句中数字（原文字符串）能否对上某个出处：允许按它的小数位四舍五入，但相对误差 ≤ 1%；允许万 / 亿 / % 的换算。"""
+    x = float(num)
+    half = 0.5 * 10 ** -_dec(num)
     for a in allowed:
-        for s in (1.0, 1e4, 1e8, 1e-4, 1e-8, 100.0, 0.01):
-            if abs(x * s - a) <= max(0.5 * 10 ** -_dec(x) * s, 1e-6 * max(1.0, abs(a))):
+        for s in SCALES:
+            t = a / s                                     # 出处换算到句中数字的单位
+            if t == 0 and x == 0:
+                return True
+            if t != 0 and abs(x - t) <= half and abs(x - t) <= 0.01 * abs(t):
+                return True
+            if t != 0 and abs(x - t) <= 1e-9 * max(1.0, abs(t)):
                 return True
     return False
-
-
-def _dec(x: float) -> int:
-    s = repr(float(x))
-    return 0 if "." not in s else len(s.split(".")[1].rstrip("0"))
 
 
 def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
@@ -69,31 +95,45 @@ def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
     for m in _QNUM.finditer(body):
         num, unit = m.group(1), m.group(2)
         quantity = unit is not None or "." in num or abs(float(num)) >= 10
-        if quantity and not _sourced(float(num), allowed):
+        if quantity and not sourced(num, allowed):
             bad.append(m.group(0).strip())
     return bad
 
 
 def compose(output: dict, evidence: dict[str, dict]) -> dict:
     claims = output.get("claims") or []
+    by_id = {c["local_id"]: c for c in claims}
     checks = {c.local_id: c for c in verify({"claims": claims}, evidence)}
     kept, removed = [], []
     for c in claims:
         ck = checks[c["local_id"]]
-        uns = [n for n in ck.notes if n.startswith("unsourced_number")]
-        status = ck.status if not (uns and ck.status in PASS) else "unsourced_number"
+        status, notes = ck.status, list(ck.notes)
+        refs = c.get("evidence") or []
+        if c["claim_type"] == "reported_fact" and status in PASS and \
+                not any(r.get("field") or r.get("value") is not None or r.get("quote") for r in refs):
+            status = "unverifiable"
+            notes.append("reported_fact 的证据没有 field / value / quote，只引用编号无法核对内容")
+        if status in PASS:
+            bad = unsourced_in(c.get("text", ""), claim_sources(c, evidence, by_id))
+            if bad or any(n.startswith("unsourced_number") for n in notes):
+                status = "unsourced_number"
+                notes += [f"正文数字找不到出处：{'、'.join(bad)}"] if bad else []
         row = {"local_id": c["local_id"], "claim_type": c["claim_type"], "text": c["text"], "value": c.get("value"),
-               "unit": c.get("unit"), "evidence_ids": [r["evidence_id"] for r in c.get("evidence") or []],
-               "status": status, "status_cn": STATUS_CN.get(status, status), "notes": ck.notes}
+               "unit": c.get("unit"), "evidence_ids": [r["evidence_id"] for r in refs],
+               "status": status, "status_cn": STATUS_CN.get(status, status), "notes": notes}
         (kept if status in PASS else removed).append(row)
-    allowed = _allowed_numbers([c for c in claims if any(k["local_id"] == c["local_id"] for k in kept)], evidence)
+    ok = {k["local_id"] for k in kept}
+    allowed: set[float] = set()
+    for c in claims:
+        if c["local_id"] in ok:
+            allowed |= claim_sources(c, evidence, by_id)
     sentences, dropped = [], []
     for s in _SENT.split(output.get("answer") or ""):
         if not s.strip():
             continue
         bad = unsourced_in(s, allowed)
         if bad:
-            dropped.append({"text": s.strip(), "reason": "回答里的数字在通过核对的声明和证据里找不到：" + "、".join(bad)})
+            dropped.append({"text": s.strip(), "reason": "回答里的数字在通过核对的声明的出处里找不到：" + "、".join(bad)})
         else:
             sentences.append(s)
     removed += [{"local_id": None, "claim_type": "answer_sentence", "text": d["text"], "status": "unsourced_number",
@@ -102,4 +142,4 @@ def compose(output: dict, evidence: dict[str, dict]) -> dict:
     return {"answer": "".join(sentences).strip(), "claims": kept, "removed": removed,
             "verification": {"n_claims": n, "n_passed": len(kept), "n_failed": n - len(kept),
                              "n_answer_sentences_removed": len(dropped),
-                             "verifier": "quantmind/line_a/harness/verifier.py（F7，代码校验）"}}
+                             "verifier": "quantmind/line_a/harness/verifier.py（F7，代码校验）+ 助手层的两条收紧（answer.py）"}}
