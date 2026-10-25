@@ -1,0 +1,10 @@
+{
+ "agent": "Alpha",
+ "updated_at": "2026-10-25T06:45:00+11:00",
+ "tasks": {
+  "A1": {"status": "in_progress", "commits": [], "notes": "WIP 8252f84 已拆开重做；两融覆盖率 2019-12→2026-05 约 44% 是下载缺口（不是标的变化）；审计脚本扩展（缺口诊断）待跑", "blockers": []},
+  "A2": {"status": "in_progress", "commits": [], "notes": "公告分类缓存 2020-01→2026-10-23 已完成（qm-alpha-ann rc=0）；特征代码 + PIT 测试 10 项通过；回填 qm-alpha-backfill 运行中", "blockers": []},
+  "A3": {"status": "in_progress", "commits": [], "notes": "score.py + 测试 9 项通过；评分随回填一起写", "blockers": []},
+  "A4": {"status": "in_progress", "commits": ["ef38f81", "15306a9"], "notes": "v1 阈值先提交；v2 只依据 2019–2023 诊断修改（记录在 regime.yaml 与 docs/v2/pillars.md）；测试 8 项通过；正式标注待跑", "blockers": []}
+ }
+}
