@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T02:58:08+11:00",
+ "updated_at": "2026-10-26T07:31:23+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1397,7 +1397,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1406,13 +1406,13 @@
         "隐私：发给模型的只有股票代码和公开数据，持仓成本 / 股数 / 账户规模不出本机（测试覆盖）",
         "回答里的数字逐条核对，不通过的标出来"
        ],
-       "git_commit": null,
-       "resume_context": "10-26 02:5x 派发",
+       "git_commit": "d4ae6aa",
+       "resume_context": "Beta 交付（53 条助手测试、隐私拦截测试）已合并；真实 DeepSeek 冒烟因校园网 TLS 解密未跑，等网络（beta_job_s1smoke.sh）",
        "depends_on": [
         "A3",
         "B4"
        ],
-       "worktree": "/home/lenovo/projects/qmv2-alpha",
+       "worktree": "qmv2-beta",
        "files_domain": [
         "quantmind/v2/assistant/",
         "quantmind/v2/api/assistant.py"
@@ -1429,6 +1429,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "10-26 02:5x 派发"
+        },
+        {
+         "at": "2026-10-26T07:31:23+11:00",
+         "status": "verifying",
+         "commit": "d4ae6aa",
+         "note": "Beta 交付（53 条助手测试、隐私拦截测试）已合并；真实 DeepSeek 冒烟因校园网 TLS 解密未跑，等网络（beta_job_s1smoke.sh）"
         }
        ]
       },
