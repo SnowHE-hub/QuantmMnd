@@ -10,7 +10,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from quantmind.v2.pillars.common import Calendar, avail_cninfo, avail_date_only, avail_trade_lag, research_pool, to_ts
+from quantmind.v2.pillars.common import (
+    Calendar,
+    avail_cninfo,
+    avail_date_only,
+    avail_trade_lag,
+    research_pool,
+    to_ts,
+)
 from quantmind.v2.pillars.sources import Sources
 
 DB_COLS = ["pe_ttm", "pb", "ps_ttm", "dv_ttm", "turnover_rate_f", "volume_ratio", "total_mv", "circ_mv", "float_share"]

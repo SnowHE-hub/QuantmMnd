@@ -67,7 +67,7 @@ def test_day_endpoint_matches_file(client):
     t = r["rows"][0]["ticker"]
     one = client.get(f"/api/v2/pillars/{d}?tickers={t},000000.SZ").json()
     assert [x["ticker"] for x in one["rows"]] == [t] and one["missing"] == ["000000.SZ"]
-    assert client.get(f"/api/v2/pillars/latest").json()["as_of"] == _built_scores()[-1].stem
+    assert client.get("/api/v2/pillars/latest").json()["as_of"] == _built_scores()[-1].stem
 
 
 @pytest.mark.skipif(not _built_scores(), reason="no built scores")

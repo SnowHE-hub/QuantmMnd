@@ -79,7 +79,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     if a.cmd == "prefilter-check":
-        from quantmind.v2.pillars.ann_events import PILLARS_OUT, prefilter_check, write_json
+        from quantmind.v2.pillars.ann_events import prefilter_check
+        from quantmind.v2.pillars.common import PILLARS_OUT, write_json
         res = prefilter_check(model_sample=a.model_sample, log=_log)
         write_json(PILLARS_OUT / "ann_prefilter_check.json", res)
     elif a.cmd == "ann":
@@ -103,7 +104,11 @@ def main(argv=None) -> int:
         from quantmind.v2.pillars.score import build_scores
         build_scores(as_of=a.as_of, all_dates=a.all, log=_log)
     elif a.cmd == "coverage":
-        from quantmind.v2.pillars.features import coverage_markdown, coverage_report, registry_markdown
+        from quantmind.v2.pillars.features import (
+            coverage_markdown,
+            coverage_report,
+            registry_markdown,
+        )
         res = coverage_report(log=_log)
         text = DOC.read_text(encoding="utf-8")
         text = replace_section(text, "registry", registry_markdown())

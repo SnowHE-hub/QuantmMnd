@@ -7,7 +7,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quantmind.v2.pillars.common import LAKE, Calendar, avail_cninfo, avail_date_only, pct_vs_ref, pct_vs_ref_grouped, to_ts
+from quantmind.v2.pillars.common import (
+    LAKE,
+    Calendar,
+    avail_cninfo,
+    avail_date_only,
+    pct_vs_ref,
+    pct_vs_ref_grouped,
+    to_ts,
+)
 from quantmind.v2.pillars.spec import PILLARS
 
 HAVE_DATA = (LAKE / "daily_basic.parquet").exists()
@@ -151,7 +159,7 @@ def _make_sources(mode: str, tick: list[str]):
 
         def events(self, api, cols, tickers, date_col="ann_date", lo=None, hi=None):
             df = super().events(api, cols, tickers, date_col, lo, hi)
-            x = df.tail(1).copy() if len(df) else pd.DataFrame([{c: None for c in df.columns}])
+            x = df.tail(1).copy() if len(df) else pd.DataFrame([dict.fromkeys(df.columns)])
             x["ts_code"] = t0
             if api == "pledge_stat":
                 x["end_date"] = _ymd(dm1) if fut else _ymd(dm5)

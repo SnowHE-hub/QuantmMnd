@@ -147,10 +147,10 @@ def compute(ctx, d: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
     roe = np.where(eq > 0, np_ttm.to_numpy() / eq * 100, np.nan)
     cf = versions_at(ctx.fin["cashflow"], d)
     ocf_ttm = ttm(cf, il, "n_cashflow_act")
-    I = pd.DataFrame({"f_roe_ttm": roe,
+    inc_feats = pd.DataFrame({"f_roe_ttm": roe,
                       "f_ocf_to_np_ttm": np.where(np_ttm.to_numpy() > 0, ocf_ttm.to_numpy() / np_ttm.to_numpy(), np.nan)},
                      index=il.index)
-    out = out.join(F).join(I)
+    out = out.join(F).join(inc_feats)
     pre = preannouncement(ctx, d, rows, il["end"])
     out["f_preann_np_yoy"] = pre["pchg"].reindex(rows).astype(float).to_numpy() if len(pre) else np.nan
     out["f_preann_source"] = (pre["src"] + ":" + pre["end_date"].astype(str) + ":" + pre["ann_date"].astype(str)).reindex(rows) \

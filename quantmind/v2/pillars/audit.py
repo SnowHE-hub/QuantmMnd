@@ -14,8 +14,19 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
-from quantmind.v2.pillars.common import (LAKE, PILLARS_OUT, Calendar, avail_date_only, latest, load_cfg,
-                                         price_panel_path, research_pool, st_intervals, to_ts, write_json)
+from quantmind.v2.pillars.common import (
+    LAKE,
+    PILLARS_OUT,
+    Calendar,
+    avail_date_only,
+    latest,
+    load_cfg,
+    price_panel_path,
+    research_pool,
+    st_intervals,
+    to_ts,
+    write_json,
+)
 
 
 def _range(path: Path, cols: list[str]) -> dict:
@@ -184,7 +195,8 @@ def table_ranges() -> dict:
 def bypass_summary() -> dict:
     """每日运行的旁路（event_monitor）分类结果：有哪些天、每天多少条、重要性分布、在研究池里的有多少。"""
     from quantmind.line_a.api_analytics import OUT as RUNS_OUT
-    from quantmind.line_a.api_analytics import day_outputs, research_pool as rp
+    from quantmind.line_a.api_analytics import day_outputs
+    from quantmind.line_a.api_analytics import research_pool as rp
     rows = []
     for dd in sorted(p.name for p in (RUNS_OUT / "runs").iterdir() if p.is_dir() and p.name[:2] == "20"):
         try:

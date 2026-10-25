@@ -17,8 +17,18 @@ import numpy as np
 import pandas as pd
 
 from quantmind.v2.pillars import events, flow, fundamental, price
-from quantmind.v2.pillars.common import (PILLARS_OUT, Calendar, cfg_hash, file_sig, git_head, industry_tushare, load_cfg,
-                                         sw_l1_on, write_json, write_new)
+from quantmind.v2.pillars.common import (
+    PILLARS_OUT,
+    Calendar,
+    cfg_hash,
+    file_sig,
+    git_head,
+    industry_tushare,
+    load_cfg,
+    sw_l1_on,
+    write_json,
+    write_new,
+)
 from quantmind.v2.pillars.panel import Ctx
 from quantmind.v2.pillars.sources import Sources
 from quantmind.v2.pillars.spec import PILLARS

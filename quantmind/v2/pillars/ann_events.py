@@ -20,7 +20,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from quantmind.v2.pillars.common import LAKE, PILLARS_OUT, file_sig, load_cfg, write_json, write_parquet
+from quantmind.v2.pillars.common import (
+    LAKE,
+    file_sig,
+    load_cfg,
+    write_json,
+    write_parquet,
+)
 
 CNINFO_PARTS = LAKE / "text/cninfo/_parts"
 GOLD = Path("/home/lenovo/projects/quantmind/data/line_a_v2/p4/x4_v22")

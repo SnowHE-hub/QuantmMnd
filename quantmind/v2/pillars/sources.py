@@ -16,7 +16,14 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
 from quantmind.v2.pillars import common
-from quantmind.v2.pillars.common import LAKE, latest, price_panel_path, st_intervals, sw_members, to_ts
+from quantmind.v2.pillars.common import (
+    LAKE,
+    latest,
+    price_panel_path,
+    st_intervals,
+    sw_members,
+    to_ts,
+)
 
 CNINFO_PARTS = LAKE / "text/cninfo/_parts"
 
