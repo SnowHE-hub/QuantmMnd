@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T22:04:08+11:00",
+ "updated_at": "2026-10-25T22:16:52+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -876,7 +876,7 @@
       {
        "id": "G1",
        "title": "ArenaSimulator：在 AccountSimulator 上加每日退出钩子与风格选股；资金档 10 万 / 50 万 / 100 万 / 1000 万；集中 vs 分散",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -886,7 +886,7 @@
         "不加退出钩子、风格 = ENS 时与 T-052 主配置净值逐日一致"
        ],
        "git_commit": "c82a10e",
-       "resume_context": "P3.1 阻塞 1/2 与 S1-S8 已修（eaaab82 等），已合并 3ce3272，tests/v2 330 passed，等价性 0.000000；等 Judge 复验",
+       "resume_context": "Judge P3.1 复核 pass",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-gamma",
        "files_domain": [
@@ -930,8 +930,25 @@
          "status": "verifying",
          "commit": "c82a10e",
          "note": "P3.1 阻塞 1/2 与 S1-S8 已修（eaaab82 等），已合并 3ce3272，tests/v2 330 passed，等价性 0.000000；等 Judge 复验"
+        },
+        {
+         "at": "2026-10-25T22:16:52+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P3.1.md；复核：两个 X4 阻塞已修并经变异验证；等价性 0.0；允许开始 G3"
+        },
+        {
+         "at": "2026-10-25T22:16:52+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P3.1 复核 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P3.1.md",
+        "at": "2026-10-25T22:16:52+11:00"
+       }
       },
       {
        "id": "G2",
@@ -992,7 +1009,7 @@
       {
        "id": "G3",
        "title": "全矩阵运行（CPU 后台）+ 报告 + 接口 /api/v2/arena/* + 近 20 日排行榜",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1002,7 +1019,7 @@
         "确认性比较给 95% 区间；描述性结果标明"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "已派 Gamma：先按卡 §8 第 3 步复跑等价性并记提交号，再 --shard 1/2，可用内存 ≥ 5 GB 时 --shard 2/2；arena 切到共享时点财报模块推迟到 G3 完成之后",
        "depends_on": [
         "G2",
         "A3",
@@ -1013,6 +1030,14 @@
         "quantmind/v2/arena/",
         "quantmind/v2/api/arena.py",
         "scripts/v2/run_arena.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-25T22:16:52+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "已派 Gamma：先按卡 §8 第 3 步复跑等价性并记提交号，再 --shard 1/2，可用内存 ≥ 5 GB 时 --shard 2/2；arena 切到共享时点财报模块推迟到 G3 完成之后"
+        }
        ]
       }
      ]
