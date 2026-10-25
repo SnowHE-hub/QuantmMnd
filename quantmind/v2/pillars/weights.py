@@ -336,8 +336,14 @@ def run(allow_dirty: bool = False, log=print) -> dict:
     tr_ic = daily_ic(tr, SCORE_COLS)
     weights = fit_weights(tr_ic, states, float(W["shrink_n0"]))
     od.mkdir(parents=True, exist_ok=True)
-    write_json(od / "weights.json", {"weights_version": W["weights_version"], "pillars": list(PILLARS), "weights": weights,
-                                     "train_dates": [str(d.date()) for d in tr_ic.index]})
+    wj = {"weights_version": W["weights_version"], "pillars": list(PILLARS), "weights": weights,
+          "train_dates": [str(d.date()) for d in tr_ic.index]}
+    if (od / "weights.json").exists():                     # 中断的上一次运行留下的：内容必须相同（不覆盖）
+        old = json.loads((od / "weights.json").read_text(encoding="utf-8"))
+        if json.dumps(old, sort_keys=True, default=str) != json.dumps(json.loads(json.dumps(wj, default=str)), sort_keys=True):
+            raise RuntimeError("weights.json from an earlier run differs; refusing to overwrite")
+    else:
+        write_json(od / "weights.json", wj)
     e = eval_daily(ev, states, weights, float(W["top_share"]))
     B, seed, blk = int(W["n_boot"]), int(W["seed"]), int(W["block"])
     invalid = None if len(e) >= int(W["min_eval_dates"]) else f"eval dates {len(e)} < {W['min_eval_dates']}"
@@ -354,7 +360,8 @@ def run(allow_dirty: bool = False, log=print) -> dict:
     desc = {
         "state_pillar_ic_train": state_pillar_ic(tr_ic, states, blk, B, seed),
         "state_pillar_ic_eval": state_pillar_ic(daily_ic(ev, SCORE_COLS), states, blk, B, seed),
-        "eval_by_state": e.groupby("state")[["d1", "d2"]].agg(["mean", "count"]).round(6).to_dict(),
+        "eval_by_state": {s: {"d1_mean": float(g["d1"].mean()), "d2_mean": float(g["d2"].mean()), "n": int(len(g))}
+                          for s, g in e.groupby("state")},
         "global_vs_equal": {"d1": boot_test(e["d1_glob"].to_numpy(), blk, B, seed), "d2": boot_test(e["d2_glob"].to_numpy(), blk, B, seed)},
         "halves": {"first": e.loc[:half, ["d1", "d2"]].mean().to_dict(), "second": e.loc[half:, ["d1", "d2"]].iloc[1:].mean().to_dict()},
         "by_year": e.groupby(e.index.year)[["d1", "d2"]].mean().to_dict(),
@@ -364,13 +371,15 @@ def run(allow_dirty: bool = False, log=print) -> dict:
         "eval_mean_top": e[["top_reg", "top_eq", "top_glob"]].mean().to_dict(),
         "dates_dropped_min_names": [str(d.date()) for d in small],
     }
-    write_new(od / "eval_daily.parquet", e.reset_index())
-    write_new(od / "train_ic_daily.parquet", tr_ic.reset_index())
+    for name, df in (("eval_daily.parquet", e.reset_index()), ("train_ic_daily.parquet", tr_ic.reset_index())):
+        if not write_new(od / name, df):                   # 中断的上一次运行留下的同名文件：必须逐位相同，否则报错（不覆盖）
+            pd.testing.assert_frame_equal(pd.read_parquet(od / name), df, check_exact=True)
     snap = {"card": _card_info(), "code_commit": git_head(), "params": W, "scores_files_sha256": [s["sha256"] for s in sigs],
             "price_panel": file_sig(price_panel_path()), "regime": file_sig(OUT / W["regime_file"]),
             "stk_limit": file_sig(latest("stk_limit")), "seconds": round(time.time() - t0, 1),
             "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    write_json(od / "snapshot.json", snap)
+    sn = od / "snapshot.json"
+    write_json(sn if not sn.exists() else od / f"snapshot_rerun_{time.strftime('%Y%m%dT%H%M%S')}.json", snap)
     rep = {"weights_version": W["weights_version"], "verdict": verdict, "tests": tests, "descriptive": desc,
            "n_train_dates": int(len(tr_ic)), "n_eval_dates": int(len(e)),
            "eval_span": [str(e.index.min().date()), str(e.index.max().date())]}
