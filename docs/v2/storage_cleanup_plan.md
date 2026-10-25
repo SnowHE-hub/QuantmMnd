@@ -47,7 +47,8 @@
 | 1 | `lake/*.parquet` 当前表（daily、daily_basic、adj_factor、margin、income、fina_*、index_daily*、north_bound、hk_hold、stock_basic*、trade_cal*） | 0.861 GB / 27 个 | **KEEP** | 0 | — |
 | 2 | `lake/events/<表>_<最新日期>.parquet` 每表最新快照 + 单快照表（dividend、fina_audit、stk_managers、top10_floatholders、index_member_all、namechange_full） | 1.065 GB / 22 个 | **KEEP** | 0 | — |
 | 3 | `lake/events/_parts/`（下载分块，compact 的输入；`tools_more.py` 还直接读 `_parts/report_rc`） | 1.746 GB / 37,685 个 | **KEEP** | 0 | 受限速 API 下载，不可替代 |
-| 4a | events 旧快照 A 组：日期 20261009 / 20261020，**可由最新快照按日期列过滤逐行重建**（hk_evf2 IDENTICAL，或字节相同） | 1.963 GB / 23 个 | **QUARANTINE→DELETE**（保留 `.manifest.json`） | 1.963 | 低（见 3.1：被运行 manifest 按 sha256 钉住，但无代码回验） |
+| 4a | events 旧快照 A 组：日期 20261020（11 张表，不含 `suspend_d`），**可由最新快照按日期列过滤逐行重建**（hk_evf2 IDENTICAL，或字节相同） | 0.989 GB / 11 个 | **QUARANTINE→DELETE**（保留 `.manifest.json`） | 0.989 | 低（见 3.1：被运行 manifest 按 sha256 钉住，但无代码回验） |
+| 4a′ | **冻结代** `lake/events/*_20261009.parquet` 与 `suspend_d_20261020.parquet`（Judge T0.4 更正） | 0.974 GB / 12 个（冻结代全部 16 个连同 suspend_d 共 0.982 GB） | **KEEP**：每日运行按文件名读冻结代（`T-036/make_fwd_root.py:29,74-77` 由 `daily_shadow.sh:60` 每日调用；冻结构建器 `T-030/build_daily_events.py:20 EV_END="20261009"`），移走后下一次日运行在 builders 步 FileNotFoundError；`suspend_d_20261020` 被 `T-036/overlap_rootcause/a158_extra_rows_market.py:12` 硬编码 | 0 | 高（原计划把它们列为可动，是错误结论） |
 | 4b | events 旧快照 B 组：日期 20261021 / 20261022，同上 | 1.860 GB / 23 个 | **DEFER**（现被 `qm_fwd_root/20261021、20261022` 的符号链接引用，21 个文件；其中 `pledge_stat` 21/22 两个 0.021 GB 无链接，可现在移） | 1.839（+0.021 并入阶段 1） | 低；现在动会留下悬空链接 |
 | 4c | events 旧快照 DIFFERS 组：`share_float_20261021`，`stk_holdertrade`/`stk_holdernumber`/`disclosure_date` 全部旧快照，`repurchase` 21/22，`namechange` 09/20 | 0.152 GB / 17 个 | **KEEP** | 0 | 它们是"当日已知内容"的唯一记录（含迟到 / 被修订的行），省不了多少 |
 | 5 | `lake/_backup_20261022 / 23 / 24`（最近 3 份） | 2.546 GB | **KEEP** | 0 | — |
@@ -81,13 +82,13 @@
 
 | 档位 | GB | 内容 |
 |---|---|---|
-| 阶段 1 · 立即可做（4a + 7 + 13b + 14a + 19a + `pledge_stat` 21/22） | **5.063** | `housekeeper_stage1_quarantine.sh --apply`（默认 A–D 四段 5.042 GB；`--with-deferred` 里现在只有 `pledge_stat` 21/22 共 0.021 GB 会动） |
+| 阶段 1 · 立即可做（4a + 7 + 13b + 14a + 19a + `pledge_stat` 21/22） | **4.089**（35 项） | `scripts/v2/housekeeper_stage1_quarantine.sh --apply`（默认 A、A2、B、C、D 段；10-25 修正后的 dry-run 见 `docs/v2/storage_stage1_dryrun_20261025.txt`，各段大小与 Judge T0.4 批准清单逐段一致） |
 | 阶段 2 · 缓存类直接删 | **2.701** | uv 2.148 + conda 0.202 + `~/tmp` 0.204 + `tiny_qwen` 0.147 |
 | 阶段 2 · 购买的 CSV 压缩 | **≈1.17**（估） | 1.571 → ≈0.40 GB |
-| **小计（无需额外拍板）** | **≈8.9** | |
+| **小计（无需额外拍板）** | **≈8.0** | |
 | 需 owner 点头：`_a158_parts` | 5.873 | `--with-a158-parts` |
 | 延期（影子根轮转后，预计 2026-10-28 前后）：4b + 14b（21 号） | 2.133 | 1.839 + 0.294 |
-| **项目数据合计** | **≈16.9 GB**（≈15.8 GiB） | 占 `data` 64G（GiB）的 ≈25% |
+| **项目数据合计** | **≈15.9 GB**（≈14.8 GiB；原 16.9 GB 扣掉改为 KEEP 的冻结代 0.974 GB） | 占 `data` 64G（GiB）的 ≈23% |
 | USER 项（不计入上面，见 3.8 与第 5 节末的可选命令） | ≈15–20 | Cursor 快照 4.7、bge-m3 冗余 4.5、docker ≈2.7、npm / apt / journal ≈2.1、`.codex` 旧版本等 |
 
 vhdx 压缩（第 6 节）：现在不删任何东西就能收回 ≈12 GiB；做完上面各档再压缩，vhdx 预计从 **180.3 GiB → ≈152 GiB**，D: 剩余从 139 GiB → ≈167 GiB。**在 WSL 里删文件本身不会缩小 vhdx，必须压缩**。
@@ -101,7 +102,7 @@ vhdx 压缩（第 6 节）：现在不删任何东西就能收回 ≈12 GiB；�
 - **路径**：`data/lake/events/<表>_<YYYYMMDD>.parquet` + 同名 `.manifest.json`。5 个日期：20261009、20261020、21、22、23；16 张表有多份（`pledge_stat` 4 份），6 张表只有 1 份（最新，必须留）。
 - **生产者**：`scripts/data_pipeline/download_events.py`。`run_api` 把每个分块写进 `_parts/<api>/<chunk>.parquet`，`compact()`（行 410–460）读 `sorted(_parts/<api>/*.parquet)` 合并成 `<api>_<END>.parquet` 并写 manifest（行数、`date_min/date_max`、sha256）。→ 每天一份**全表**快照，不是增量。
 - **最后修改**：20261009 → 2026-10-12；20261020 → 10-21；21 → 10-22；22 → 10-23；23 → 10-24。
-- **谁读**：所有读取方都只取最新一份。grep 结果（`quantmind/`）：`harness/tools_data.py:48`、`event_monitor.py:41`、`fin_queue.py:34`、`f6_research.py:92`、`p4/x4_dataset.py:73`、`snapshot.py:57`（`_latest`）、`formal.py:85`、`risk_card.py:56/61/65`、`f1_instruments.py:27`、`p4/x6_retrieval.py:74` 都是 `sorted(glob("<api>_2*.parquet"))[-1]`。没有任何代码、测试按具体旧日期读 events（grep `events/<表>_2026MMDD` 在 `quantmind scripts tests` 里除了 `events_purchased/xianyu_20261022` 的固定路径外无命中；`events/<表>_<日期>` 只在 `docs/handoff/data_catalog.*`、`frontend/src/data/catalog.json` 的清单 / 样例路径里出现，属文档）。
+- **谁读**：所有读取方都只取最新一份。grep 结果（`quantmind/`）：`harness/tools_data.py:48`、`event_monitor.py:41`、`fin_queue.py:34`、`f6_research.py:92`、`p4/x4_dataset.py:73`、`snapshot.py:57`（`_latest`）、`formal.py:85`、`risk_card.py:56/61/65`、`f1_instruments.py:27`、`p4/x6_retrieval.py:74` 都是 `sorted(glob("<api>_2*.parquet"))[-1]`。**更正（Judge T0.4，10-25）：下面这句"没有任何代码按具体旧日期读 events"不成立**——`qm-t035/docs/work/evidence/T-036/make_fwd_root.py:29,74-77`（`daily_shadow.sh:60` 每日调用）用 `glob("*_20261009.parquet")` 作为事件表清单建影子根链接，冻结构建器 `T-030/build_daily_events.py:20` 按 `<api>_20261009.parquet` 文件名读 10 张表；`T-036/overlap_rootcause/late_rows.py` 成对读 `_20261009` / `_20261020`（隔离后不能原样重跑，需要时从隔离目录还原）；`a158_extra_rows_market.py:12` 硬编码 `suspend_d_20261020`。原 grep 只搜了 `quantmind scripts tests`，漏了 `docs/work/evidence` 下被每日运行调用的脚本。原句保留如下以便对照：没有任何代码、测试按具体旧日期读 events（grep `events/<表>_2026MMDD` 在 `quantmind scripts tests` 里除了 `events_purchased/xianyu_20261022` 的固定路径外无命中；`events/<表>_<日期>` 只在 `docs/handoff/data_catalog.*`、`frontend/src/data/catalog.json` 的清单 / 样例路径里出现，属文档）。
 - **被谁引用 / 钉住**：
   1. `data/line_a_v2/snapshots/<as_of>/snapshot_*.json`（每次日运行写一份）按 **路径 + sha256** 记录用到的每个 events 文件。A 组 23 个文件全部被 as_of ∈ {10-12,13,14,15,16,19,20} 的运行钉住，B 组 23/23 被 {10-14,21,22} 钉住。代码里只有 `catchup.py:28` 读这些 manifest（取 `data_ready=True` 和 `as_of`），没有按 sha256 回验输入文件的逻辑（`snapshot.py / catchup.py / pipeline.py` 里 grep `verify|replay|reproduc` 无命中）。**删掉旧 parquet 后，"那天用的是哪个字节的文件"只能靠 manifest 里的 sha256 作证，不能再比对文件**；保留 `.manifest.json`（每个几百字节，含 sha256、行数、日期范围）可以保住这条审计线索。
   2. 存活影子根的符号链接：`make_fwd_root.py` 把 `<root>/main/data/lake/events/<api>_20261009.parquet` 指向 `events/<api>_<该根的 END>.parquet`。三个存活根（20261021 / 22 / 23）共 2,118 个符号链接、732 个不同目标。实测：A 组 **0/23** 是链接目标；B 组 **21/23** 是链接目标（根 21 → 10 个、根 22 → 11 个）。→ A 组现在可以动，B 组要等对应的根被 cron 轮转删除。
@@ -120,7 +121,7 @@ vhdx 压缩（第 6 节）：现在不删任何东西就能收回 ≈12 GiB；�
 
   解读：IDENTICAL 的 = 最新快照 + 一个日期过滤就能还原，**不是**当日已知内容的唯一记录 → 可进隔离再删；DIFFERS 的含迟到 / 被修订的行（尤其 `stk_holdertrade` 旧快照里有 748 行后来被改掉或删掉），是"当时知道什么"的仅有记录 → 留着（合计才 0.152 GB，不值得动）。moneyflow 是 append-only：每天只新增 5,577 行（≈0.47 MB 增量），却每天复制 741 MB。
 - **能不能压缩代替删除**：不值得。字节级无损压缩对已经 snappy 编码的 parquet 效果差（Python `zstandard`，`hk2_out/x9.txt`）：`share_float_20261021` 117.9 MB → zstd-10 84.0 MB（-29%）、zstd-19 79.5 MB（-33%）；`moneyflow_20261009` 前 150 MB → zstd-10 122.4 MB（-18%）、zstd-19 115.4 MB（-23%）。重编码为 zstd-parquet 省得多（上一轮 `hk_ev.log`：share_float 118.1 → 52.3 MB、moneyflow 741.5 → 551.4 MB、stk_limit -8%、top_inst -18%），但会改变 sha256，等于失去字节级对应关系。所以对可重建的 IDENTICAL 组选择"隔离后删"，对 DIFFERS 组选择"原样保留"。
-- **隔离脚本规则**：只动日期 ∈ {20261009, 20261020} 且属于 IDENTICAL / 字节相同的表（moneyflow、stk_limit、top_inst、top_list、block_trade、forecast、express、suspend_d、share_float、repurchase、pledge_stat、index_weight），**永远不动每张表的最新一份**（脚本里运行时再算一遍），不动 manifest。
+- **隔离脚本规则**（10-25 按 Judge T0.4 修正）：只动日期 20261020 且属于 IDENTICAL / 字节相同的 11 张表（moneyflow、stk_limit、top_inst、top_list、block_trade、forecast、express、share_float、repurchase、pledge_stat、index_weight），外加与最新字节相同、没有影子根链接的 `pledge_stat` 20261021/22；**冻结代 `*_20261009` 与 `suspend_d_20261020` 在脚本的保护清单里**；永远不动每张表的最新一份（脚本里运行时再算一遍）；不动 manifest。
 
 ### 3.2 `lake/_backup_*`（更新前备份）
 
@@ -214,7 +215,7 @@ vhdx 压缩（第 6 节）：现在不删任何东西就能收回 ≈12 GiB；�
 | 对象 | 建议规则 | 稳态占用 | 现状 |
 |---|---|---|---|
 | `lake/_backup_*` | 最近 3 份 + 每月第一份 + 被证据脚本硬编码的锚点；写入新备份的脚本（`update_lake_latest.py`、`update_fundamentals_latest.py`）末尾按此裁剪 | ≈3.8 GB | 无，+0.85 GB/日 |
-| `lake/events/<表>_<日期>.parquet` | 每表保留最新 3 份（与影子根 `KEEP=3` 对齐，且其他日期的链接目标不动）；更老的先验证"最新快照 + 日期过滤可重建"再移除；`.manifest.json` 永久保留 | ≈3.2 GB | 无，+1.0 GB/日 |
+| `lake/events/<表>_<日期>.parquet` | 每表保留最新 3 份（与影子根 `KEEP=3` 对齐，且其他日期的链接目标不动）；**冻结代 `_20261009` 永久保留，不计入"最新 3 份"**（每日运行按文件名读，见 3.1 更正）；更老的先验证"最新快照 + 日期过滤可重建"再移除；`.manifest.json` 永久保留 | ≈4.2 GB | 无，+1.0 GB/日 |
 | `qlib_cn_daily_fwd_<END>`、`bakeoff/ticker_qsym_map_fwd_<END>.json`、`raw/alpha_prices_panel_v6_<END>` / `alpha_prices_panel_<END>` | 与 `qm_fwd_root` 保留的日期集合一致，另保留 `v6_20261009`（冻结参照）与最新；`cron_daily_shadow.sh` 的 `rm -rf` 之后一并删对应日期 | ≈1.5 GB | cron 注释明确"不在删除范围内" |
 | `qm_fwd_root` | 保持 `KEEP=3` | ≈11 GB | 已自动 |
 | `gpu_v1` `_a158_parts`、`runs` | 构建完成并核对后清检查点；训练产物按任务归档 | — | 手动 |
@@ -226,7 +227,7 @@ vhdx 压缩（第 6 节）：现在不删任何东西就能收回 ≈12 GiB；�
 
 ## 5. 命令
 
-> 两个阶段都**没有被我运行**。脚本放在 `/home/lenovo/c3_scratch/`，不在数据目录里。
+> 两个阶段都**没有被我运行**。阶段 1 脚本 10-25 按 Judge T0.4 返工后移进仓库：`scripts/v2/housekeeper_stage1_quarantine.sh`（`/home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh` 现在只是转到仓库版本的包装，旧版留作 `.v1_judged_rework`，不要再用）；阶段 2 的 CSV 压缩脚本仍在 `/home/lenovo/c3_scratch/`。
 
 ### 阶段 0 · 动手前的只读检查（可重复运行）
 
@@ -243,31 +244,33 @@ ls -d /home/lenovo/projects/quantmind/data/_quarantine_v2_20261025 2>&1
 
 ### 阶段 1 · 移入隔离目录（主控可执行；可逆；不释放空间）
 
-脚本：`/home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh`。**默认是 dry-run**；`--apply` 才会动。每一项移动前检查：受保护路径清单、不是某表的最新 events 快照、没有符号链接（`qm_fwd_root`、`projects/qm*/data`）指向、没有进程打开、目标不存在（`mv -n`）。已用 dry-run 验证了保护逻辑（最新快照、`lake/*.parquet`、`_parts`、`t054_*`、`x4_v22`、`gpu_v1/runs|preds`、`raw/…v6_*` 等都会被拒绝）。
+脚本：`scripts/v2/housekeeper_stage1_quarantine.sh`。**默认是 dry-run**；`--apply` 才会动。开头先确认 `lsof fuser timeout find python3 du` 都在（缺一个就中止），并对 `projects`、`qm_fwd_root`、`t030_scratch`、`c3_scratch`、`tmp` 做一次全量符号链接扫描（跳过 node_modules / .git / site-packages；`find` 失败就中止，不移动任何东西），每个链接按 realpath 解析。每一项移动前检查：受保护路径清单（含冻结代 `*_20261009` 与 `suspend_d_20261020`）、不是某表的最新 events 快照、没有任何符号链接解析到它或它里面、没有进程打开（`lsof +D` 超时也当作占用）、目标不存在（`mv -n`）。任何 mkdir / mv 失败都计数，汇总行打印失败数并以退出码 1 结束。
 
 ```bash
-# 1) 预演（不改任何东西；输出样例见 hk2_out/stage1_dryrun.txt）
-bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh
-# 2) 执行默认 A–D 四段（预计 5.042 GB / 45 项）
-bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh --apply
+cd /home/lenovo/projects/qmv2-integration
+# 1) 预演（不改任何东西；10-25 修正后的输出见 docs/v2/storage_stage1_dryrun_20261025.txt：35 项 / 4.089 GB / 0 跳过 / 0 失败）
+bash scripts/v2/housekeeper_stage1_quarantine.sh
+# 2) 执行默认 A、A2、B、C、D 段（预计 4.089 GB / 35 项；必须先确认预演输出与批准清单一致）
+bash scripts/v2/housekeeper_stage1_quarantine.sh --apply
 # 3) 需 owner 点头后，再加上 gpu_v1/panel/_a158_parts（+5.873 GB）
-bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh --apply --with-a158-parts
+bash scripts/v2/housekeeper_stage1_quarantine.sh --apply --with-a158-parts
 # 4) 影子根 20261021/22 被 cron 轮转删除后（预计 2026-10-28 以后），再跑一遍；仍被链接的项会自动跳过
-bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh --apply --with-deferred
+bash scripts/v2/housekeeper_stage1_quarantine.sh --apply --with-deferred
 # 5) 反悔：把清单里的东西按原路径移回（不覆盖已有文件）
-bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh --restore
+bash scripts/v2/housekeeper_stage1_quarantine.sh --restore
 ```
 
 移动清单（均相对 `/home/lenovo/projects/quantmind/data/`，落到 `_quarantine_v2_20261025/<同相对路径>`，清单写入 `_quarantine_v2_20261025/MANIFEST_stage1.tsv`）：
 
 | 段 | 路径 | 大小 GB |
 |---|---|---|
-| A | `lake/events/{moneyflow,stk_limit,top_inst,top_list,block_trade,forecast,express,suspend_d,share_float,repurchase,pledge_stat,index_weight}_{20261009,20261020}.parquet`（`pledge_stat_20261009` 不存在，跳过；共 23 个，manifest 不动） | 1.963 |
+| A | `lake/events/{moneyflow,stk_limit,top_inst,top_list,block_trade,forecast,express,share_float,repurchase,pledge_stat,index_weight}_20261020.parquet`（11 个，manifest 不动；冻结代 `_20261009` 与 `suspend_d_20261020` 受保护，不在清单里） | 0.989 |
+| A2 | `lake/events/pledge_stat_{20261021,20261022}.parquet`（与最新字节相同，无影子根链接） | 0.021 |
 | B | `lake/_backup_20261011/`；`lake/_backup_20261021/{adj_factor,daily,daily_basic,fina_indicator,index_daily,margin,north_bound}.parquet`；`lake/_backup_20261020/{adj_factor,daily,index_daily,margin,north_bound}.parquet` | 1.202 |
 | C | `qlib_cn_daily_fwd_20261020/`、`_quarantine_20261022_qlib_fwd_g1_selection/`、`bakeoff/ticker_qsym_map_fwd_20261020.json`、`raw/alpha_prices_panel_{20261020,20261021,20261022}.parquet` | 0.850 |
 | D | `line_a_v2/p4/x4_v2/macbert_multilabel_v1/`、`line_a_v2/p4/x4_v21/macbert_multilabel_v21/`、`line_a_v2/p4/x4_v1_draft/` | 1.027 |
 | E（`--with-a158-parts`） | `gpu_v1/panel/_a158_parts/` | 5.873 |
-| F（`--with-deferred`） | events 20261021/22 各表、`pledge_stat_2026102{1,2}`（现在就可动，0.021 GB）、`qlib_cn_daily_fwd_2026102{1,2}`、`ticker_qsym_map_fwd_2026102{1,2}.json` | 1.860 + 0.588 |
+| F（`--with-deferred`） | events 20261021/22 各表（`pledge_stat` 已移到 A2）、`qlib_cn_daily_fwd_2026102{1,2}`、`ticker_qsym_map_fwd_2026102{1,2}.json` | 1.839 + 0.588 |
 
 隔离目录在 `data/` 顶层，和已有的 `_quarantine_20261022_qlib_fwd_g1_selection` 一样会在 `git status` 里显示为 untracked（`*.parquet`/`*.bin` 被忽略，其余不被忽略）；不要 `git add`。
 
@@ -276,7 +279,7 @@ bash /home/lenovo/c3_scratch/housekeeper_stage1_quarantine.sh --restore
 ### 阶段 2 · 由用户在复核后执行（真正释放空间）
 
 ```bash
-# 2.0 复核：看清单和体积
+# 2.0 复核：看清单和体积（前提：阶段 1 用的是修正后的脚本，执行前的预演输出与批准清单一致——见 docs/v2/storage_stage1_dryrun_20261025.txt）
 column -t -s $'\t' /home/lenovo/projects/quantmind/data/_quarantine_v2_20261025/MANIFEST_stage1.tsv | less
 du -sh /home/lenovo/projects/quantmind/data/_quarantine_v2_20261025
 find /home/lenovo/qm_fwd_root -xtype l | wc -l          # 必须是 0
@@ -292,6 +295,9 @@ rm -rf -- /home/lenovo/.cache/uv                                  # 2.148 GB
 find /home/lenovo/tmp -maxdepth 1 -type f -name 'tmp*' -mtime +100 -print | head   # 先看，应是 6 月 8–9 日的 196 个文件
 find /home/lenovo/tmp -maxdepth 1 -type f -name 'tmp*' -mtime +100 -delete
 rm -rf -- /home/lenovo/t030_scratch/tiny_qwen                     # 0.147 GB，无引用
+# 10-21 c3_scratch/inv6.py 的 mkdtemp 残留：3 个目录共 51 个符号链接（其中 48 个指向冻结代 *_20261009），没有实文件；删前先看
+find /home/lenovo/t030_scratch/evcf_b3dqguzj /home/lenovo/t030_scratch/evcf_oucvh64u /home/lenovo/t030_scratch/evcf_wlurwspb ! -type l ! -type d | wc -l   # 应为 0
+rm -rf -- /home/lenovo/t030_scratch/evcf_b3dqguzj /home/lenovo/t030_scratch/evcf_oucvh64u /home/lenovo/t030_scratch/evcf_wlurwspb
 
 # 2.3 购买的 CSV：无损压缩 + 往返 sha256 校验（脚本不会自己删原件；约几分钟，4 MiB 流式，内存 <100 MB）
 nice -n 19 /home/lenovo/miniforge3/envs/qm-gpu/bin/python /home/lenovo/c3_scratch/housekeeper_stage2_archive_csv.py --level 10
@@ -346,7 +352,7 @@ wsl -d Ubuntu -- df -h /
 Get-Item D:\WSL\Ubuntu\ext4.vhdx | Select Length
 ```
 
-预期：不做任何清理，只压缩 → 约 168–170 GiB（收回 ≈12 GiB）；做完本计划各档后再压缩 → 约 **152 GiB**（共收回 ≈28 GiB），D: 剩余约 167 GiB。长期可考虑 `wsl --manage Ubuntu --set-sparse true` 让 vhdx 自动回收；较新的 WSL 对该选项带有"不安全"警告（可能要求 `--allow-unsafe`），请先用 `wsl --manage --help` 确认，并先在非生产发行版试，不在本计划内。压缩前建议把 `ext4.vhdx` 的最近备份放到别处或至少确认关键数据已有第二份（见第 4 节"没有外部备份"）。
+预期：不做任何清理，只压缩 → 约 168–170 GiB（收回 ≈12 GiB）；做完本计划各档后再压缩 → 约 **152 GiB**（共收回 ≈28 GiB），D: 剩余约 167 GiB。长期可考虑 `wsl --manage Ubuntu --set-sparse true` 让 vhdx 自动回收；较新的 WSL 对该选项带有"不安全"警告（可能要求 `--allow-unsafe`），请先用 `wsl --manage --help` 确认，并先在非生产发行版试，不在本计划内。压缩前建议把 `ext4.vhdx` 的最近备份放到别处或至少确认关键数据已有第二份（见第 4 节"没有外部备份"）。**注意（Judge T0.4）：备份不能放在 D: 上**——vhdx 180 GiB，而 D: 只剩 139 GiB，放不下；需要外置盘，或者只备份第 4 节列出的不可替代目录。
 
 ---
 
@@ -360,4 +366,6 @@ Get-Item D:\WSL\Ubuntu\ext4.vhdx | Select Length
 6. **没有用 atime 判断"最后一次读取"**：上一轮的哈希扫描在 02:03–02:32 触碰了所有 events 文件，atime 已失效；"谁在读"全部来自对 `qm-t035` 的 grep 以及 `lsof`，没有覆盖运行时动态拼出的路径。
 7. **数字时点**：盘点 02:45–06:30；之后 cron 新增的 `news_fwd` / `cninfo`、00:30 的日运行（周一）会改变数字。脚本运行时再次校验存在性、符号链接、是否被打开、是否最新。
 8. **没做的**：没扫描日志 / 缓存里是否含密钥（`logs/download_tokenb.log` 86 MB 未检查，删除或外传前请先看）；没打开 `quantmind/.cache/diskcache` 看内容；`qm_x4_outputs` 与 `results_colab` 是否重复未核对；`RAGScope_Runtime\models\ollama` 与 `/usr/share/ollama` 是否重复未核对；没有评估 `gpu_v1/runs` 的细粒度可删部分。
-9. **我最可能错的地方**：（a）`raw/alpha_prices_panel_<date>.parquet` 的 v5 副本"无读者"是 grep 结论，若有动态拼路径的脚本会漏；（b）把 `x4_v2/macbert_multilabel_v1`、`x4_v21/macbert_multilabel_v21` 当作可重训的低风险项，若 T-049 的复核需要它们重新打分，则需要回滚（隔离目录可逆）；（c）CSV 压缩比是按前 100 MB 估的，实际可能在 0.35–0.45 GB 之间。
+9. **10-25 Judge T0.4 指出的错误（已修）**：原 A 组把冻结代 `*_20261009` 列为可隔离，隔离后下一次日运行会停在 builders 步；原脚本的符号链接检查只扫 `qm_fwd_root` 与 `projects/qm*/data`（maxdepth 3），漏了 `t030_scratch/evcf_*` 下指向冻结代的 48 个链接；`mv` 失败也以 0 退出；`lsof` 超时当作"未占用"。修正见 3.1、第 5 节和脚本头注释。
+10. **需要 owner 处理的后续（不在 T0.4 文件域）**：`qm-t035/docs/work/evidence/T-036/make_fwd_root.py` 用 `*_20261009.parquet` 作事件表清单，冻结代因此永远不能清理；如果以后想清理，要先改成显式的表名清单（属于 qm-t035，需要单独任务）。
+11. **我最可能错的地方**：（a）`raw/alpha_prices_panel_<date>.parquet` 的 v5 副本"无读者"是 grep 结论，若有动态拼路径的脚本会漏；（b）把 `x4_v2/macbert_multilabel_v1`、`x4_v21/macbert_multilabel_v21` 当作可重训的低风险项，若 T-049 的复核需要它们重新打分，则需要回滚（隔离目录可逆）；（c）CSV 压缩比是按前 100 MB 估的，实际可能在 0.35–0.45 GB 之间。

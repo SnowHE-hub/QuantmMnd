@@ -1,0 +1,47 @@
+### DRY RUN (nothing is changed). Re-run with --apply to move.
+### symlink scan: 8129 links under /home/lenovo/projects /home/lenovo/qm_fwd_root /home/lenovo/t030_scratch /home/lenovo/c3_scratch /home/lenovo/tmp
+[A] events: older snapshots dated 20261020 that are logically reconstructible from the latest snapshot (.manifest.json files stay in place; the frozen 20261009 generation and suspend_d stay)
+  would move     740.2 MB  lake/events/moneyflow_20261020.parquet
+  would move      49.0 MB  lake/events/stk_limit_20261020.parquet
+  would move      33.3 MB  lake/events/top_inst_20261020.parquet
+  would move       9.6 MB  lake/events/top_list_20261020.parquet
+  would move       5.6 MB  lake/events/block_trade_20261020.parquet
+  would move      20.1 MB  lake/events/forecast_20261020.parquet
+  would move       1.1 MB  lake/events/express_20261020.parquet
+  would move     117.9 MB  lake/events/share_float_20261020.parquet
+  would move       1.1 MB  lake/events/repurchase_20261020.parquet
+  would move      10.7 MB  lake/events/pledge_stat_20261020.parquet
+  would move       0.6 MB  lake/events/index_weight_20261020.parquet
+[A2] pledge_stat 20261021/22 (byte-identical to the latest, no forward root links them; Judge T0.4 approved)
+  would move      10.7 MB  lake/events/pledge_stat_20261021.parquet
+  would move      10.7 MB  lake/events/pledge_stat_20261022.parquet
+  -- running total: 1.010 GB in 13 items (0 skipped, 0 failed)
+[B] lake backups beyond retention (keep last 3 + anchors referenced by evidence scripts)
+  would move      55.9 MB  lake/_backup_20261011
+  would move       6.8 MB  lake/_backup_20261021/adj_factor.parquet
+  would move     254.0 MB  lake/_backup_20261021/daily.parquet
+  would move     434.0 MB  lake/_backup_20261021/daily_basic.parquet
+  would move      12.3 MB  lake/_backup_20261021/fina_indicator.parquet
+  would move       0.6 MB  lake/_backup_20261021/index_daily.parquet
+  would move      85.1 MB  lake/_backup_20261021/margin.parquet
+  would move       0.1 MB  lake/_backup_20261021/north_bound.parquet
+  would move      13.0 MB  lake/_backup_20261020/adj_factor.parquet
+  would move     254.9 MB  lake/_backup_20261020/daily.parquet
+  would move       0.6 MB  lake/_backup_20261020/index_daily.parquet
+  would move      84.2 MB  lake/_backup_20261020/margin.parquet
+  would move       0.1 MB  lake/_backup_20261020/north_bound.parquet
+  -- running total: 2.212 GB in 26 items (0 skipped, 0 failed)
+[C] forward qlib / price-panel leftovers whose forward root is already gone
+  would move     293.9 MB  qlib_cn_daily_fwd_20261020
+  would move     294.2 MB  _quarantine_20261022_qlib_fwd_g1_selection
+  would move       0.2 MB  bakeoff/ticker_qsym_map_fwd_20261020.json
+  would move      87.5 MB  raw/alpha_prices_panel_20261020.parquet
+  would move      87.3 MB  raw/alpha_prices_panel_20261021.parquet
+  would move      87.5 MB  raw/alpha_prices_panel_20261022.parquet
+  -- running total: 3.063 GB in 32 items (0 skipped, 0 failed)
+[D] superseded x4 classifier artefacts (active = x4_v22, rollback = x4_v2/macbert_multilabel_g2, both protected)
+  would move     409.6 MB  line_a_v2/p4/x4_v2/macbert_multilabel_v1
+  would move     409.6 MB  line_a_v2/p4/x4_v21/macbert_multilabel_v21
+  would move     207.6 MB  line_a_v2/p4/x4_v1_draft
+  -- running total: 4.089 GB in 35 items (0 skipped, 0 failed)
+### DONE. would move: 4.089 GB in 35 items; skipped/refused: 0; FAILED: 0
