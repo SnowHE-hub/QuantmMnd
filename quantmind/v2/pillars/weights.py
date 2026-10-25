@@ -22,6 +22,7 @@ from quantmind.v2.pillars.common import (
     OUT,
     PILLARS_OUT,
     REPO,
+    Calendar,
     file_sig,
     git_head,
     latest,
@@ -245,27 +246,42 @@ def forward_excess_raw(dates, tickers, h: int) -> pd.DataFrame:
     """每个 (决策日, 股票)：T+1 开盘复权入场、第 h 个交易日收盘出场的收益；不可成交（停牌 / 开盘涨停）或持有期超出面板为空。"""
     from quantmind.v2.pillars.sources import read
     dates = sorted(pd.Timestamp(d) for d in dates)
-    px = read(price_panel_path(), ["ts_code", "trade_date", "open", "close", "vol", "adj_factor"], "trade_date",
-              dates[0], None, tickers)
-    px["trade_date"] = to_ts(px["trade_date"])
-    px = px.drop_duplicates(["trade_date", "ts_code"], keep="last")
-    cal = pd.DatetimeIndex(sorted(px["trade_date"].unique()))
-    W = {c: px.pivot(index="trade_date", columns="ts_code", values=c).reindex(cal) for c in ("open", "close", "vol", "adj_factor")}
-    adj = W["adj_factor"].ffill()
-    o_adj, c_adj = W["open"] * adj, (W["close"] * adj).ffill()
-    lim = read(latest("stk_limit"), ["ts_code", "trade_date", "up_limit"], "trade_date", dates[0], None, tickers)
-    lim["trade_date"] = to_ts(lim["trade_date"])
-    up = lim.drop_duplicates(["trade_date", "ts_code"]).pivot(index="trade_date", columns="ts_code", values="up_limit") \
-        .reindex(index=cal, columns=W["open"].columns)
+    p = price_panel_path()
+    import pyarrow.compute as pc
+    import pyarrow.dataset as pds
+    last = pc.max(pds.dataset(str(p)).to_table(columns=["trade_date"]).column(0)).as_py()
+    cal = Calendar.load().days
+    cal = cal[cal <= pd.Timestamp(last)]                   # 交易日历 = 价格面板的日期（folds.calendar_and_grid 断言过）
+    # 按年分批读（全期一次读进来在 3G 单元里会被 OOM 杀掉）。每批只读 [第一个决策日, 最后一个出场日]：
+    # 入场日停牌的本来就不可成交，所以收盘价的沿用只需从决策日起，结果与一次读全期相同
     rows = []
-    for d in dates:
-        i = cal.searchsorted(d, side="right")              # T+1
-        if i + h - 1 >= len(cal):
+    for _, ds in pd.Series(dates).groupby(pd.Series(dates).dt.year):
+        plan = []
+        for d in ds:
+            i = cal.searchsorted(d, side="right")          # T+1
+            if i + h - 1 < len(cal):
+                plan.append((d, cal[i], cal[i + h - 1]))
+        if not plan:
             continue
-        e, x = cal[i], cal[i + h - 1]
-        ok = (W["vol"].loc[e] > 0) & W["open"].loc[e].notna() & ~(W["open"].loc[e] >= up.loc[e] - 1e-9)
-        r = c_adj.loc[x] / o_adj.loc[e] - 1
-        rows.append(pd.DataFrame({"as_of": d, "ticker": r.index, "ret": r.where(ok).to_numpy(), "entry": e, "exit": x}))
+        lo, hi = plan[0][0], plan[-1][2]
+        px = read(p, ["ts_code", "trade_date", "open", "close", "vol", "adj_factor"], "trade_date", lo, hi, tickers)
+        px["trade_date"] = to_ts(px["trade_date"])
+        px = px.drop_duplicates(["trade_date", "ts_code"], keep="last")
+        sub = cal[(cal >= lo) & (cal <= hi)]
+        w = {c: px.pivot(index="trade_date", columns="ts_code", values=c).reindex(sub) for c in ("open", "close", "vol", "adj_factor")}
+        del px
+        adj = w["adj_factor"].ffill()
+        o_adj, c_adj = w["open"] * adj, (w["close"] * adj).ffill()
+        lim = read(latest("stk_limit"), ["ts_code", "trade_date", "up_limit"], "trade_date", lo, hi, tickers)
+        lim["trade_date"] = to_ts(lim["trade_date"])
+        lim = lim[lim["trade_date"].isin([e for _, e, _ in plan])]
+        up = lim.drop_duplicates(["trade_date", "ts_code"]).pivot(index="trade_date", columns="ts_code", values="up_limit") \
+            .reindex(index=sub, columns=w["open"].columns)
+        for d, e, x in plan:
+            ok = (w["vol"].loc[e] > 0) & w["open"].loc[e].notna() & ~(w["open"].loc[e] >= up.loc[e] - 1e-9)
+            r = c_adj.loc[x] / o_adj.loc[e] - 1
+            rows.append(pd.DataFrame({"as_of": d, "ticker": r.index, "ret": r.where(ok).to_numpy(), "entry": e, "exit": x}))
+        del w, adj, o_adj, c_adj, up, lim
     return pd.concat(rows, ignore_index=True)
 
 
