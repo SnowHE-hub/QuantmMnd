@@ -222,7 +222,8 @@ def weekly_grid(lo, hi) -> list[pd.Timestamp]:
     from quantmind.v2.pillars.common import ROOT
     _, frozen = calendar_and_grid(ROOT)
     full = pd.DatetimeIndex(pd.to_datetime(pd.read_parquet(ROOT / "data/lake/trade_cal_sse.parquet")["cal_date"].astype(str)))
-    full = full[full <= pd.Timestamp(hi)].sort_values()
+    # 网格在完整日历上延伸（冻结网格的末日 2026-09-15 必须在日历里），再截取 [lo, hi]
+    full = full.sort_values()
     return [d for d in extended_grid(full, frozen) if pd.Timestamp(lo) <= d <= pd.Timestamp(hi)]
 
 
