@@ -19,7 +19,7 @@ import pandas as pd
 from quantmind.line_a.ledger import ROOT
 
 OUT = ROOT / "data/line_a_v2/v2/arena"
-SETS = ("matrix", "smoke")
+SETS = ("matrix", "smoke", "robust")          # robust：K 块的执行稳健性另跑（V2-G2 改动 5.8），key = <情形>__<登记 key>
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+\-]{0,159}$")      # 不允许 "." 与 "/"：不会跳出结果目录
 BATCH_RE = re.compile(r"^\d{8}T\d{6}$")
 TAG_CN = {"rebalance": None, "refill": "补位买入（退出后的空位，按最近一个决策日的风格排名）", "writeoff": None}

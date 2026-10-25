@@ -2,8 +2,11 @@
 
 - GET /api/v2/arena/configs：登记的矩阵（风格、退出规则、资金档、窗口、相位、确认性比较、市场阶段规则），可按条件筛选组合；
 - GET /api/v2/arena/runs：某个结果集（matrix / smoke）某个批次的运行列表与指标；全矩阵（G3）跑之前 matrix 是空的；
-- GET /api/v2/arena/run/{key}：单次运行的摘要、净值、退出记录、未成交统计（可选成交明细，含各项费用与原因）。
-全部只读：只读 data/line_a_v2/v2/arena/ 下的文件，不触发任何计算。参数都校验（结果集、批次号、组合 key 的格式）。
+- GET /api/v2/arena/run/{key}：单次运行的摘要、净值、退出记录、未成交统计（可选成交明细，含各项费用与原因）；
+- GET /api/v2/arena/confirmatory：矩阵批次最新一份报告里的确认性比较 C1–C4（结论、θ、95% / 98.75% 区间、失效核对）；
+- GET /api/v2/arena/leaderboard：近 20 日排行榜（每档主 N、A 块，4 个相位平均；只作展示）；
+- GET /api/v2/arena/report：描述性报告的表（agg / style_effect / exit_effect / n_effect / step_effect / segments），带多重比较提醒。
+全部只读：只读 data/line_a_v2/v2/arena/ 下的文件，不触发任何计算（报告由 run_arena.py --analyze 生成）。参数都校验。
 赛马结果是历史回放的研究结果，不是交易指令；近期排名只作展示，不自动切换任何正式规则。
 """
 from __future__ import annotations
@@ -75,3 +78,61 @@ def run(key: str, set: str = SET_Q, batch: str = BATCH_Q, trades: bool = False, 
         out["n_trades_total"] = int(len(t))
         out["trades"] = _records(t.head(trades_limit))
     return out
+
+
+# ------------------------------------------------------------------ G3 报告（run_arena.py --analyze 生成；这里只读）
+TABLES = ("agg", "style_effect", "exit_effect", "n_effect", "step_effect", "segments", "segment_conditions", "k_segments")
+
+
+def _report(batch: str):
+    """矩阵批次的最新一份报告目录；没有批次 / 没有报告 → (批次, None, 原因)。"""
+    from quantmind.v2.arena.report import latest_report
+    b = store.resolve_batch("matrix", batch)
+    if batch != "latest" and b is None:
+        raise HTTPException(404, f"no matrix batch {batch}")
+    if b is None:
+        return None, None, "还没有矩阵结果（G3 运行中或未开始）"
+    d = latest_report(b)
+    return b, d, None if d is not None else "这个批次还没有生成报告（run_arena.py --analyze）"
+
+
+@router.get("/confirmatory")
+def confirmatory(batch: str = BATCH_Q) -> dict:
+    b, d, why = _report(batch)
+    if d is None:
+        return {"batch": b, "report": None, "results": [], "empty_reason": why, "note": NOTE}
+    meta = json.loads((d / "report_meta.json").read_text(encoding="utf-8"))
+    conf = json.loads((d / "confirmatory.json").read_text(encoding="utf-8"))
+    return {"batch": b, "report": d.name, "meta": meta, "results": conf["tiers"],
+            "joint": {k: conf.get(k) for k in ("holm", "holm_by_block", "romano_wolf", "robustness")},
+            "rules": conf.get("rules"), "positioning": conf.get("positioning"),
+            "note": "唯一下结论的部分（V2-G2 登记后改动 5）：单侧检验 + Holm（4 档 FWER ≤ 5%）；双侧区间只作展示"}
+
+
+@router.get("/leaderboard")
+def leaderboard(batch: str = BATCH_Q, aum: int | None = Query(None, ge=1)) -> dict:
+    b, d, why = _report(batch)
+    if d is None:
+        return {"batch": b, "report": None, "tiers": {}, "empty_reason": why}
+    lb = json.loads((d / "leaderboard.json").read_text(encoding="utf-8"))
+    if aum is not None:
+        if str(aum) not in lb["tiers"]:
+            raise HTTPException(404, f"no tier {aum}")
+        lb["tiers"] = {str(aum): lb["tiers"][str(aum)]}
+    return {"batch": b, "report": d.name} | lb
+
+
+@router.get("/report")
+def report(batch: str = BATCH_Q, table: str = Query("style_effect", pattern="^(" + "|".join(TABLES) + ")$"),
+           aum: int | None = Query(None, ge=1), style: str | None = Query(None, pattern="^[A-Z]{2,8}$"),
+           exit: str | None = Query(None, pattern=r"^X\d{1,2}$"), limit: int = Query(2000, ge=1, le=20_000)) -> dict:  # noqa: A002
+    b, d, why = _report(batch)
+    if d is None:
+        return {"batch": b, "report": None, "table": table, "rows": [], "empty_reason": why}
+    meta = json.loads((d / "report_meta.json").read_text(encoding="utf-8"))
+    df = pd.read_parquet(d / f"{table}.parquet")
+    for col, v in (("aum", aum), ("style", style), ("exit", exit)):
+        if v is not None and col in df:
+            df = df[df[col] == v]
+    return {"batch": b, "report": d.name, "table": table, "n": int(len(df)), "rows": _records(df.head(limit)),
+            "warning": meta.get("warning"), "flags": meta.get("flags"), "note": NOTE}
