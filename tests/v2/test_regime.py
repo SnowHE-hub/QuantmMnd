@@ -29,7 +29,7 @@ def _neutral(n: int) -> pd.DataFrame:
             "hs300_vol_pct3y": 0.5, "hs300_vs_ma60": -0.01, "csi1000_vs_ma60": -0.01, "csi1000_ret_20d": 0.0,
             "max_ret_20d": 0.0, "amount_ratio": 0.9}
     assert _metrics_used(CFG) - {"recent_stress"} <= set(base), "synthetic frame misses a metric used by the rules"
-    return pd.DataFrame({k: v for k, v in base.items()}, index=idx)
+    return pd.DataFrame(dict(base), index=idx)
 
 
 OFFENSE = {"hs300_vs_ma60": 0.03, "csi1000_vs_ma60": 0.04, "max_ret_20d": 0.05, "above_ma20_share": 0.7, "amount_ratio": 1.2}

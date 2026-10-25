@@ -86,7 +86,7 @@ def compute(ctx, d: pd.Timestamp) -> pd.DataFrame:
     i = ctx.pos[d]
     out = pd.DataFrame(index=pd.Index(rows, name="ticker"))
 
-    def W(a, w, at=i):
+    def wnd(a, w, at=i):
         return ctx.win(a, at, w)[:, cols]
 
     amt_yuan = ctx.amount_yuan
@@ -97,29 +97,29 @@ def compute(ctx, d: pd.Timestamp) -> pd.DataFrame:
         for k in (5, 20):
             rk = ctx.rzye[j - k, cols]
             out[f"s_margin_chg_{k}d"] = np.where((r0 > 0) & (rk > 0), r0 / rk - 1, np.nan)
-        buy = _sum_min(W(ctx.rzmre, 5, j), 3)
-        am = _sum_min(W(amt_yuan, 5, j), 3)
+        buy = _sum_min(wnd(ctx.rzmre, 5, j), 3)
+        am = _sum_min(wnd(amt_yuan, 5, j), 3)
         out["s_margin_buy_ratio_5d"] = np.where(am > 0, buy / am, np.nan)
     else:
         for c in ("s_margin_chg_5d", "s_margin_chg_20d", "s_margin_buy_ratio_5d"):
             out[c] = np.nan
     for k in (5, 20):
-        mf = _sum_min(W(ctx.mf_main, k), int(np.ceil(k * 0.6))) * 1e4
-        am = _sum_min(W(amt_yuan, k), int(np.ceil(k * 0.6)))
+        mf = _sum_min(wnd(ctx.mf_main, k), int(np.ceil(k * 0.6))) * 1e4
+        am = _sum_min(wnd(amt_yuan, k), int(np.ceil(k * 0.6)))
         out[f"s_mf_main_{k}d"] = np.where(am > 0, mf / am, np.nan)
-    am20 = _sum_min(W(amt_yuan, 20), 12)
-    tl = W(ctx.toplist_net, 20)
+    am20 = _sum_min(wnd(amt_yuan, 20), 12)
+    tl = wnd(ctx.toplist_net, 20)
     out["s_toplist_net_20d"] = np.where(am20 > 0, np.nansum(tl, axis=0) / am20, np.nan)
-    out["s_inst_net_20d"] = np.where(am20 > 0, np.nansum(W(ctx.inst_net, 20), axis=0) / am20, np.nan)
+    out["s_inst_net_20d"] = np.where(am20 > 0, np.nansum(wnd(ctx.inst_net, 20), axis=0) / am20, np.nan)
     out["s_toplist_days_20d"] = np.isfinite(tl).sum(0).astype(float)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         tf5 = _rolling_mean_rows(ctx.db["turnover_rate_f"], i, 250, 5, 3)[:, cols]
         out["s_turnover_f_pct1y"] = _own_pct(tf5, int(cfg["own_pct_min_obs"]))
         out["s_volume_ratio"] = ctx.db["volume_ratio"][i, cols]
-        out["s_volume_ratio_pct1y"] = _own_pct(W(ctx.db["volume_ratio"], 250), int(cfg["own_pct_min_obs"]))
+        out["s_volume_ratio_pct1y"] = _own_pct(wnd(ctx.db["volume_ratio"], 250), int(cfg["own_pct_min_obs"]))
     out["s_holder_num_chg"] = holder_num_change(ctx.ev["stk_holdernumber"], d, rows, int(cfg["holder_num_max_gap_days"])).to_numpy()
-    cw, up, dn = W(ctx.close, 20), W(ctx.up_limit, 20), W(ctx.down_limit, 20)
+    cw, up, dn = wnd(ctx.close, 20), wnd(ctx.up_limit, 20), wnd(ctx.down_limit, 20)
     okc = np.isfinite(cw)
     out["s_limit_up_20d"] = np.where(okc.sum(0) > 0, (okc & np.isfinite(up) & (cw >= up - 1e-6)).sum(0), np.nan)
     out["s_limit_down_20d"] = np.where(okc.sum(0) > 0, (okc & np.isfinite(dn) & (cw <= dn + 1e-6)).sum(0), np.nan)
@@ -129,7 +129,7 @@ def compute(ctx, d: pd.Timestamp) -> pd.DataFrame:
     c = ctx.c_adj_ff[i, cols]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        a5, a60 = np.nanmean(W(amt_yuan, 5), axis=0), np.nanmean(W(amt_yuan, 60), axis=0)
+        a5, a60 = np.nanmean(wnd(amt_yuan, 5), axis=0), np.nanmean(wnd(amt_yuan, 60), axis=0)
     df = pd.DataFrame({"ind": ind.to_numpy(), "pool": pool.to_numpy(),
                        "r5": c / ctx.c_adj_ff[i - 5, cols] - 1, "r20": c / ctx.c_adj_ff[i - 20, cols] - 1,
                        "a5": a5, "a60": a60}, index=rows)

@@ -81,14 +81,14 @@ def compute(ctx, d: pd.Timestamp, har: dict) -> pd.DataFrame:
     cols = [ctx.col[t] for t in rows]
     i = ctx.pos[d]
 
-    def W(a, w):
+    def wnd(a, w):
         return ctx.win(a, i, w)[:, cols]
 
     c = ctx.c_adj_ff[i, cols]
     out = pd.DataFrame(index=pd.Index(rows, name="ticker"))
     out["p_close"] = ctx.close_ff[i, cols]
     out["p_traded_today"] = ctx.traded[i, cols].astype(float)
-    ma = {k: _nanmean_min(W(ctx.c_adj_ff, k), int(np.ceil(k * cfg["ma_min_share"]))) for k in (20, 60, 120)}
+    ma = {k: _nanmean_min(wnd(ctx.c_adj_ff, k), int(np.ceil(k * cfg["ma_min_share"]))) for k in (20, 60, 120)}
     for k in (20, 60, 120):
         out[f"p_dist_ma{k}"] = c / ma[k] - 1
     ok = np.isfinite(c) & np.isfinite(ma[20]) & np.isfinite(ma[60]) & np.isfinite(ma[120])
@@ -97,13 +97,13 @@ def compute(ctx, d: pd.Timestamp, har: dict) -> pd.DataFrame:
         prev = ctx.c_adj_ff[i - k, cols] if i - k >= 0 else np.full(len(cols), np.nan)
         out[f"p_mom_{k}d"] = c / prev - 1
     # ATR：复权价的 TR，14 日简单平均
-    h, lo_, cprev = W(ctx.h_adj, 15)[1:], W(ctx.l_adj, 15)[1:], W(ctx.c_adj_ff, 15)[:-1]
+    h, lo_, cprev = wnd(ctx.h_adj, 15)[1:], wnd(ctx.l_adj, 15)[1:], wnd(ctx.c_adj_ff, 15)[:-1]
     tr = np.fmax(h, cprev) - np.fmin(lo_, cprev)
     tr = np.where(np.isfinite(h) & np.isfinite(lo_) & np.isfinite(cprev), tr, np.nan)
     atr = _nanmean_min(tr, int(cfg["atr_min_obs"]))
     out["p_atr14_pct"] = atr / c
     out["p_atr14"] = out["p_atr14_pct"] * out["p_close"]
-    lr = np.diff(np.log(W(ctx.c_adj, 61)), axis=0)
+    lr = np.diff(np.log(wnd(ctx.c_adj, 61)), axis=0)
     n = np.isfinite(lr).sum(0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -114,29 +114,29 @@ def compute(ctx, d: pd.Timestamp, har: dict) -> pd.DataFrame:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         for k in (20, 60):
-            lo_k, hi_k = np.nanmin(W(ctx.l_adj, k), axis=0), np.nanmax(W(ctx.h_adj, k), axis=0)
+            lo_k, hi_k = np.nanmin(wnd(ctx.l_adj, k), axis=0), np.nanmax(wnd(ctx.h_adj, k), axis=0)
             out[f"p_support_{k}d"] = lo_k / adj_now
             out[f"p_resist_{k}d"] = hi_k / adj_now
-        out["p_dist_support_20d"] = c / np.nanmin(W(ctx.l_adj, 20), axis=0) - 1
-        out["p_dist_resist_60d"] = c / np.nanmax(W(ctx.h_adj, 60), axis=0) - 1
+        out["p_dist_support_20d"] = c / np.nanmin(wnd(ctx.l_adj, 20), axis=0) - 1
+        out["p_dist_resist_60d"] = c / np.nanmax(wnd(ctx.h_adj, 60), axis=0) - 1
         traded = ctx.traded[i, cols]
         H, L, C = ctx.high[i, cols], ctx.low[i, cols], ctx.close[i, cols]
         P = np.where(traded, (H + L + C) / 3, np.nan)
         out["p_pivot"], out["p_pivot_r1"], out["p_pivot_s1"] = P, 2 * P - L, 2 * P - H
-        hw, lw = W(ctx.h_adj, 250), W(ctx.l_adj, 250)
+        hw, lw = wnd(ctx.h_adj, 250), wnd(ctx.l_adj, 250)
         nn = np.isfinite(hw).sum(0)
         hi250, lo250 = np.nanmax(hw, axis=0), np.nanmin(lw, axis=0)
         rng = hi250 - lo250
         out["p_pos_52w"] = np.where((nn >= int(cfg["long_min_obs"])) & (rng > 0), (c - lo250) / rng, np.nan)
-        gap = np.abs(W(ctx.open, 250) / W(ctx.pre_close, 250) - 1)
+        gap = np.abs(wnd(ctx.open, 250) / wnd(ctx.pre_close, 250) - 1)
         ng = np.isfinite(gap).sum(0)
         out["p_gap_p95_250"] = np.where(ng >= int(cfg["long_min_obs"]), np.nanquantile(gap, 0.95, axis=0), np.nan)
-        cw = W(ctx.c_adj_ff, 60)
+        cw = wnd(ctx.c_adj_ff, 60)
         runmax = np.fmax.accumulate(np.where(np.isfinite(cw), cw, -np.inf), axis=0)
         dd = np.where(np.isfinite(cw) & (runmax > 0), cw / runmax - 1, np.nan)
         out["p_mdd_60d"] = np.where(np.isfinite(cw).sum(0) >= int(cfg["vol_min_obs"]), np.nanmin(dd, axis=0), np.nan)
     # beta：个股复权日收益 vs 沪深 300 日收益（同日都有值才计入）
-    r = np.diff(W(ctx.c_adj, 253), axis=0) / W(ctx.c_adj, 253)[:-1]
+    r = np.diff(wnd(ctx.c_adj, 253), axis=0) / wnd(ctx.c_adj, 253)[:-1]
     mi = ctx.win(ctx.idx_close, i, 253)
     m = (np.diff(mi) / mi[:-1])[:, None]
     v = np.isfinite(r) & np.isfinite(m)

@@ -18,7 +18,16 @@ import time
 import numpy as np
 import pandas as pd
 
-from quantmind.v2.pillars.common import PILLARS_OUT, cfg_hash, git_head, load_cfg, pct_vs_ref, pct_vs_ref_grouped, write_json, write_new
+from quantmind.v2.pillars.common import (
+    PILLARS_OUT,
+    cfg_hash,
+    git_head,
+    load_cfg,
+    pct_vs_ref,
+    pct_vs_ref_grouped,
+    write_json,
+    write_new,
+)
 from quantmind.v2.pillars.features import REGISTRY, SPECS, VETO_COLS, features_dir, load_features
 from quantmind.v2.pillars.spec import PILLARS
 

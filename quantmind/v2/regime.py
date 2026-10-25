@@ -24,8 +24,20 @@ import pandas as pd
 import pyarrow.dataset as ds
 import yaml
 
-from quantmind.v2.pillars.common import (LAKE, REGIME_OUT, REPO, Calendar, cfg_hash, file_sig, git_head, latest,
-                                         price_panel_path, to_ts, write_json, write_new)
+from quantmind.v2.pillars.common import (
+    LAKE,
+    REGIME_OUT,
+    REPO,
+    Calendar,
+    cfg_hash,
+    file_sig,
+    git_head,
+    latest,
+    price_panel_path,
+    to_ts,
+    write_json,
+    write_new,
+)
 
 CFG_PATH = REPO / "configs/v2/regime.yaml"
 OPS = {">=": np.greater_equal, "<=": np.less_equal, ">": np.greater, "<": np.less}
@@ -162,7 +174,7 @@ def market_metrics(end, src: MarketSource | None = None, cfg: dict | None = None
     m["limit_down_n"], m["limit_up_n"] = ldn.sum(1), lup.sum(1)
     m["limit_down_share"] = np.where(n_tr > 0, ldn.sum(1) / np.maximum(n_tr, 1), np.nan)
     with np.errstate(invalid="ignore", divide="ignore"):
-        hard = ldn & (C / PC - 1 <= float(W["hard_limit_down_chg"]))          # 排除 ST 的 5% 跌停
+        hard = ldn & (float(W["hard_limit_down_chg"]) >= C / PC - 1)          # 排除 ST 的 5% 跌停
     m["limit_down_hard_n"] = hard.sum(1)
     m["limit_down_hard_share"] = np.where(n_tr > 0, hard.sum(1) / np.maximum(n_tr, 1), np.nan)
     m["limit_up_share"] = np.where(n_tr > 0, lup.sum(1) / np.maximum(n_tr, 1), np.nan)
@@ -212,7 +224,7 @@ def classify(m: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
     cfg = cfg or load_cfg()
     m = m.copy()
     pri = cfg["priority"]
-    stress = [s for s in cfg["stress_states"]]
+    stress = list(cfg["stress_states"])
     # recent_stress 依赖危机 / 防御的原始判断（不依赖 ebb 自身），先算这两类
     pre = rule_hits(m.assign(recent_stress=0.0), {**cfg, "priority": [p for p in pri if p in stress]})
     flag = pre[stress].any(axis=1).astype(float)
@@ -236,12 +248,8 @@ def classify(m: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
             cand_n = cand_n + 1 if r == cand else 1
             cand = r
         need_hold = phold if cur in pre_set else hold
-        switch = False
-        if cand is not None:
-            if cand in pre_set and cand_n >= pconf:
-                switch = True
-            elif cand_n >= conf and cur_n >= need_hold:
-                switch = True
+        # 切换条件：抢占型态势确认够天数；或普通态势确认够天数且当前态势已满最短持续
+        switch = cand is not None and ((cand in pre_set and cand_n >= pconf) or (cand_n >= conf and cur_n >= need_hold))
         if switch:
             cur, cur_n, cand, cand_n = cand, 1, None, 0
         else:

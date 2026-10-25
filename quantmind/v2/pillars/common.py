@@ -248,7 +248,7 @@ def pct_vs_ref_grouped(values: pd.Series, groups: pd.Series, ref_mask: pd.Series
     out = pd.Series(np.nan, index=values.index, dtype=float)
     g = groups.reindex(values.index)
     rm = ref_mask.reindex(values.index).fillna(False).astype(bool)
-    for k, idx in g.groupby(g).groups.items():
+    for _, idx in g.groupby(g).groups.items():
         ref = values.loc[idx][rm.loc[idx]].dropna()
         if len(ref) >= min_peers:
             out.loc[idx] = pct_vs_ref(values.loc[idx], ref)
