@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T02:21:38+11:00",
+ "updated_at": "2026-10-26T02:37:20+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -379,14 +379,14 @@
       {
        "id": "A1",
        "title": "数据可用性审计：四维所需字段、覆盖率、时点规则、缺口",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "docs/v2/data_availability.md：每个字段的来源表、覆盖股票数与日期范围、PIT 可用时间规则（ann_date / trade_date / 盘后）",
         "列出缺口（例如主力资金流）与替代方案"
        ],
-       "git_commit": "56774a2",
-       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
+       "git_commit": "0556b66",
+       "resume_context": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-alpha",
        "files_domain": [
@@ -422,13 +422,19 @@
          "status": "rework",
          "commit": null,
          "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
+        },
+        {
+         "at": "2026-10-26T02:37:20+11:00",
+         "status": "verifying",
+         "commit": "0556b66",
+         "note": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验"
         }
        ]
       },
       {
        "id": "A2",
        "title": "四维特征面板（基本面 / 消息事件 / 资金情绪 / 量价波动），历史回填 + 每日增量",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -438,8 +444,8 @@
         "历史回填 2021-01 起（周频网格 + 最近 60 个交易日日频），每日增量命令",
         "覆盖率报告：研究池里每个特征的非空比例"
        ],
-       "git_commit": "56774a2",
-       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
+       "git_commit": "0556b66",
+       "resume_context": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验",
        "depends_on": [
         "A1"
        ],
@@ -480,6 +486,12 @@
          "status": "rework",
          "commit": null,
          "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
+        },
+        {
+         "at": "2026-10-26T02:37:20+11:00",
+         "status": "verifying",
+         "commit": "0556b66",
+         "note": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验"
         }
        ]
       }
@@ -547,7 +559,7 @@
       {
        "id": "A4",
        "title": "市场态势分类器（进攻 / 震荡轮动 / 高波防御 / 流动性危机 等），2019 起逐日标注",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -557,8 +569,8 @@
         "历史标注的状态持续天数与切换频率报告（避免每天来回切）",
         "只用当天收盘前的数据"
        ],
-       "git_commit": "56774a2",
-       "resume_context": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha",
+       "git_commit": "0556b66",
+       "resume_context": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验",
        "depends_on": [
         "A1"
        ],
@@ -592,6 +604,12 @@
          "status": "rework",
          "commit": null,
          "note": "见 docs/v2/judge/P1.1-P1.2.md；已转 Alpha"
+        },
+        {
+         "at": "2026-10-26T02:37:20+11:00",
+         "status": "verifying",
+         "commit": "0556b66",
+         "note": "Judge P1 返工已修（bace7b8/b0da950/0556b66），pillars-v4 / regime-v3，前视核对归零；等 Judge 复验"
         }
        ]
       },
