@@ -18,6 +18,7 @@ import { RunbookView } from './components/runbook/RunbookView';
 import { BrokerageView } from './components/brokerage/BrokerageView';
 import { PremarketView } from './components/premarket/PremarketView';
 import { PlaceholderView } from './components/v2/Placeholders';
+import { HoldingsAdvisorView } from './components/holdings/HoldingsAdvisorView';
 import { Swords, X } from 'lucide-react';
 import {
   HealthInfo,
@@ -91,9 +92,11 @@ export const App: React.FC = () => {
       setExperiments(exp || []);
       setT052Data(t52);
 
+      // 默认截面 = 最新运行日，只在还没选日期时设（原来每次加载元数据都会把用户选的日期打回最新：
+      // 开发模式下 StrictMode 让这里跑两次、“刷新”按钮也会触发，F1 Judge r2 复现过）
       const runs = d?.runs || [];
-      if (h?.latest_run) setSelectedDate(h.latest_run);
-      else if (runs.length) setSelectedDate(runs[runs.length - 1]);
+      const fallback = h?.latest_run || (runs.length ? runs[runs.length - 1] : '');
+      if (fallback) setSelectedDate((cur) => cur || fallback);
     } catch (e) {
       console.warn('Error loading global metadata:', e);
     }
@@ -213,7 +216,7 @@ export const App: React.FC = () => {
                 <PremarketView selectedDate={selectedDate} latestDate={latestDate} dates={dates} onSelectTicker={handleInspectTicker} />
               )}
               {activeTab === 'postmarket' && <PlaceholderView kind="postmarket" />}
-              {activeTab === 'holdings' && <PlaceholderView kind="holdings" />}
+              {activeTab === 'holdings' && <HoldingsAdvisorView selectedDate={selectedDate} />}
               {activeTab === 'arena' && <PlaceholderView kind="arena" />}
 
               {activeTab === 'topology' && <TopologyView selectedDate={selectedDate} />}

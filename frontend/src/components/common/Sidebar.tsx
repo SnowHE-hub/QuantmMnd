@@ -61,7 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, catalo
     },
     {
       title: '我的持仓',
-      items: [{ key: 'holdings', label: '持仓顾问台', sublabel: 'Holdings Advisor', icon: Briefcase, badge: '待接口', pending: true }],
+      items: [{ key: 'holdings', label: '持仓顾问台', sublabel: 'Holdings Advisor', icon: Briefcase, badge: '本机账本' }],
     },
     {
       title: '策略实验室',

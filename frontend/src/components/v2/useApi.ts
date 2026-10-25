@@ -11,7 +11,8 @@ export interface ApiState<T> {
   error: string | null;
 }
 
-export function useApi<T>(path: string | null): ApiState<T> {
+// version：调用方在写操作之后加 1，强制重新读取同一个接口（例如持仓页录入之后刷新估值）
+export function useApi<T>(path: string | null, version = 0): ApiState<T> {
   const endpoint = path ? `/api${path}` : null;
   const [state, setState] = useState<ApiState<T>>({ endpoint, status: path ? 'loading' : 'idle', data: null, error: null });
 
@@ -21,7 +22,8 @@ export function useApi<T>(path: string | null): ApiState<T> {
       return;
     }
     let alive = true;
-    setState({ endpoint, status: 'loading', data: null, error: null });
+    // 同一个接口重新读取（version 变了）时先保留旧数据，避免表格闪一下；换了接口就清空
+    setState((s) => ({ endpoint, status: 'loading', data: s.endpoint === endpoint ? s.data : null, error: null }));
     fetch(endpoint)
       .then(async (r) => {
         if (!alive) return;
@@ -43,7 +45,7 @@ export function useApi<T>(path: string | null): ApiState<T> {
     return () => {
       alive = false;
     };
-  }, [endpoint]);
+  }, [endpoint, version]);
 
   return state;
 }

@@ -3,7 +3,7 @@ import { Gauge } from 'lucide-react';
 import type { MarketState } from '../../api/types';
 import { DataProvenance } from './DataProvenance';
 import { ScoreBar } from './ScoreBar';
-import { DASH, fmtInt, fmtNum, fmtPct, isNum, toneCls } from './format';
+import { BREADTH_RULE, DASH, breadthTone, fmtInt, fmtNum, fmtPct, isNum, toneCls } from './format';
 import type { ApiState } from './useApi';
 
 // 市场态势横幅：只展示 /api/market/{d}（m_market JSON）里的真实字段——指数相对 MA20 / MA60、HAR 波动、广度、风格、两融。
@@ -122,7 +122,8 @@ export const RegimeBanner: React.FC<RegimeBannerProps> = ({ api }) => {
               <div className="text-[11px] font-semibold text-slate-200">
                 全市场广度 <span className="text-slate-500 font-normal">（{fmtInt(br?.n)} 只）</span>
               </div>
-              <Cell label="当日上涨占比" field="breadth.up_share" value={fmtPct(br?.up_share, 2, false)} testid="regime-up-share" />
+              <Cell label="当日上涨占比" field={`breadth.up_share；${BREADTH_RULE}`} value={fmtPct(br?.up_share, 2, false)} cls={breadthTone(br?.up_share)} testid="regime-up-share" />
+              <div className="text-[9px] text-slate-500 text-right" data-testid="regime-breadth-rule">（{BREADTH_RULE}）</div>
               <Cell label="站上 MA20 占比" field="breadth.above_ma20_share" value={fmtPct(br?.above_ma20_share, 2, false)} testid="regime-above-ma20" />
               <Cell label="站上 MA60 占比" field="breadth.above_ma60_share" value={fmtPct(br?.above_ma60_share, 2, false)} testid="regime-above-ma60" />
               <Cell label="20 日新高 / 新低（只）" field="breadth.new_high_20d / breadth.new_low_20d" value={`${fmtInt(br?.new_high_20d)} / ${fmtInt(br?.new_low_20d)}`} testid="regime-hi-lo" />

@@ -14,6 +14,15 @@ import {
 } from 'lucide-react';
 import { HealthInfo, AvailableDates } from '../../api/types';
 
+// /api 实际代理到的后端（host:port），由 vite.config.ts 的 define 注入；构建产物里是构建时的值
+const API_HOST = (() => {
+  try {
+    return new URL(__QM_API_TARGET__).host;
+  } catch {
+    return '—';
+  }
+})();
+
 interface HeaderProps {
   health: HealthInfo | null;
   dates: AvailableDates | null;
@@ -196,6 +205,7 @@ export const Header: React.FC<HeaderProps> = ({
         {onOpenBriefingExporter && (
           <button
             onClick={onOpenBriefingExporter}
+            data-testid="hdr-export-briefing"
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium transition shadow-sm"
             title="导出今日投研风控执行单 (Markdown / PDF)"
           >
@@ -234,7 +244,8 @@ export const Header: React.FC<HeaderProps> = ({
             />
           </span>
           <span className={`font-medium ${health?.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {health?.ok ? 'WSL 8780 在线' : '离线'}
+            {/* 地址来自 vite.config.ts 的代理目标（QM_API_TARGET），原来写死“WSL 8780 在线” */}
+            {health?.ok ? `后端在线（${API_HOST}）` : `后端离线（${API_HOST}）`}
           </span>
         </div>
 

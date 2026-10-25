@@ -11,6 +11,10 @@ import {
   AnnouncementItem,
 } from '../../api/types';
 import { quantmindApi } from '../../api/client';
+import { shiftDays } from '../v2/format';
+
+// K 线显示窗口（自然日）：以所选截面为终点往前取，是显示参数，不是数据
+const KLINE_LOOKBACK_DAYS = 240;
 
 interface StockTerminalViewProps {
   currentTicker: string;
@@ -44,9 +48,9 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
     setLoading(true);
     setError(null);
     try {
-      // 1. Load prices
+      // 1. Load prices：K 线窗口以所选截面为终点、向前 KLINE_LOOKBACK_DAYS 个自然日（原来写死从 '2026-06-01' 起、到最新一天）
       try {
-        const p = await quantmindApi.getStockPrices(ticker, '2026-06-01');
+        const p = await quantmindApi.getStockPrices(ticker, shiftDays(selectedDate, -KLINE_LOOKBACK_DAYS) || undefined, selectedDate || undefined);
         setPrices(p || []);
       } catch (e) {
         console.warn('Failed to load prices for', ticker, e);
@@ -88,7 +92,7 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
 
   useEffect(() => {
     setTickerInput(currentTicker);
-    loadTickerData(currentTicker);
+    if (selectedDate) loadTickerData(currentTicker);   // 截面日期还没从 /api/health 取到时不请求
   }, [currentTicker, selectedDate]);
 
   const handleSubmit = (e: React.FormEvent) => {

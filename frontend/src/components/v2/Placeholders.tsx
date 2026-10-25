@@ -1,10 +1,11 @@
 import React from 'react';
-import { Hourglass, LineChart, Swords, Wallet } from 'lucide-react';
+import { Hourglass, LineChart, Swords } from 'lucide-react';
 
 // 占位页：如实说明在等哪个后端模块，不显示任何数字（任务编号除外），不放示例行、示意图或模拟结果，
 // 也不请求还不存在的接口（本批只用现有接口）。后端模块完成并通过验收后，由前端任务 F2 / F3 / F4 接入真实接口。
+// （“我的持仓”已由 F2 接入真实接口：components/holdings/HoldingsAdvisorView.tsx，不再是占位页）
 interface PlaceholderSpec {
-  key: 'postmarket' | 'holdings' | 'arena';
+  key: 'postmarket' | 'arena';
   title: string;
   icon: React.ReactNode;
   headline: string; // 例如 “待后端 D2 完成”
@@ -25,18 +26,6 @@ const SPECS: Record<PlaceholderSpec['key'], PlaceholderSpec> = {
     ],
     willShow: ['市场回顾', '持仓盈亏归因', '昨日建议的事后对错（与 /api/forward 同一口径：次日开盘复权入场）', '赛马当日排名', '各维度、各 Agent 的命中率', '明日观察清单'],
     frontendTask: 'F4',
-  },
-  holdings: {
-    key: 'holdings',
-    title: '我的持仓 · 持仓顾问台',
-    icon: <Wallet className="w-5 h-5 text-sky-400" />,
-    headline: '待后端持仓接口完成',
-    waitingFor: [
-      { task: 'B1', owner: 'Beta', files: 'quantmind/v2/holdings/（个人持仓账本，只存在本机）' },
-      { task: 'B4', owner: 'Beta', files: 'quantmind/v2/api/holdings.py（每只持仓的诊断）' },
-    ],
-    willShow: ['录入、修改、删除个人持仓（数据只存在本机，不发给任何外部模型）', '每只持仓的去留诊断与触发的卖出规则', '止损价、止盈价与建议区间', '换股配对（扣除双边税费后的净增益）', '每条建议的证据编号'],
-    frontendTask: 'F2',
   },
   arena: {
     key: 'arena',

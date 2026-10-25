@@ -2,16 +2,12 @@
 // Ensures 100% resilient data shapes and prevents any undefined/null/type mismatches
 
 import {
-  FormalReport,
   BrainResponse,
   MarketState,
   CandidateItem,
   BypassEvent,
   RiskCardItem,
   ClaimItem,
-  OrderItem,
-  HoldingItem,
-  TierData,
 } from './types';
 
 export const safeArray = <T>(val: any): T[] => {
@@ -111,76 +107,8 @@ export const adaptMarketState = (raw: any): MarketState => {
   };
 };
 
-// 5. Adapt Formal Tier
-export const adaptTierData = (raw: any): TierData => {
-  const holdings: HoldingItem[] = safeArray<any>(raw?.holdings).map((h) => ({
-    ticker: safeString(h?.ticker),
-    name: safeString(h?.name),
-    board: safeString(h?.board),
-    shares: safeNumber(h?.shares),
-    price: safeNumber(h?.price),
-    value: safeNumber(h?.value),
-    weight: safeNumber(h?.weight),
-  }));
-
-  const orders: OrderItem[] = safeArray<any>(raw?.orders_next_open).map((o) => ({
-    side: o?.side === 'sell' ? 'sell' : 'buy',
-    ticker: safeString(o?.ticker),
-    name: safeString(o?.name),
-    board: safeString(o?.board),
-    est_shares: safeNumber(o?.est_shares),
-    ref_close: safeNumber(o?.ref_close),
-    est_value: safeNumber(o?.est_value),
-    rank_in_target: safeNumber(o?.rank_in_target),
-    decided: safeString(o?.decided),
-  }));
-
-  return {
-    aum: safeNumber(raw?.aum),
-    top_n: safeNumber(raw?.top_n, 10),
-    boards: Array.isArray(raw?.boards) ? raw.boards.join(' + ') : safeString(raw?.boards, '全市场'),
-    equity: safeNumber(raw?.equity, raw?.aum || 0),
-    cash: safeNumber(raw?.cash, raw?.aum || 0),
-    return_since_start: safeNumber(raw?.return_since_start, 0),
-    pool_ew_since_start: safeNumber(raw?.pool_ew_since_start, 0),
-    holdings,
-    orders_next_open: orders,
-    costs: {
-      commission: safeNumber(raw?.costs?.commission),
-      transfer: safeNumber(raw?.costs?.transfer),
-      stamp: safeNumber(raw?.costs?.stamp),
-      slippage: safeNumber(raw?.costs?.slippage),
-      dividend_tax: safeNumber(raw?.costs?.dividend_tax),
-    },
-    targets_latest: safeStringList(raw?.targets_latest),
-  };
-};
-
-// 6. Adapt Formal Report
-export const adaptFormalReport = (raw: any): FormalReport | null => {
-  if (!raw || !raw.tiers) return null;
-  const tiers: Record<string, TierData> = {};
-  for (const k of Object.keys(raw.tiers)) {
-    tiers[k] = adaptTierData(raw.tiers[k]);
-  }
-
-  return {
-    as_of: safeString(raw.as_of),
-    mode: safeString(raw.mode, 'preview'),
-    approval: {
-      research_report_approved: Boolean(raw.approval?.research_report_approved),
-      capital_gate: Boolean(raw.approval?.capital_gate),
-      approved_on: safeString(raw.approval?.approved_on),
-      evidence_at_approval: safeString(raw.approval?.evidence_at_approval),
-    },
-    kill_switch: Boolean(raw.kill_switch),
-    go_live: Boolean(raw.go_live),
-    rebalance_dates: safeStringList(raw.rebalance_dates),
-    today_is_rebalance: Boolean(raw.today_is_rebalance),
-    next_rebalance: safeString(raw.next_rebalance),
-    tiers,
-  };
-};
+// 5–6.（已删除）adaptTierData / adaptFormalReport：没有任何文件引用，而且带兜底值（top_n 10、boards '全市场'、
+// equity / cash 缺失时用 aum 顶替），留着是陷阱（F1 Judge r2 信息项）。正式日报直接用接口原样的数据。
 
 // 7. Adapt Claim Item
 export const adaptClaimItem = (raw: any): ClaimItem => {

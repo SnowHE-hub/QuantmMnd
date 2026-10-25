@@ -92,10 +92,13 @@ export const quantmindApi = {
   getBookDetail: (d: string, book: string, kind: 'nav' | 'targets' | 'capacity' | 'rejected' = 'nav') =>
     fetchJson<BookNavRow[]>(`/books/${d}/${encodeURIComponent(book)}/${kind}`),
 
-  // 15. Stock Prices (OHLCV)
-  getStockPrices: (ticker: string, start: string = '2026-01-01', end?: string) => {
-    const q = end ? `?start=${start}&end=${end}` : `?start=${start}`;
-    return fetchJson<StockPriceRow[]>(`/stock/${encodeURIComponent(ticker)}/prices${q}`);
+  // 15. Stock Prices (OHLCV)：起止日期由调用方按所选截面算（原来写死 '2026-01-01'）；不传就用接口自己的默认
+  getStockPrices: (ticker: string, start?: string, end?: string) => {
+    const q = new URLSearchParams();
+    if (start) q.set('start', start);
+    if (end) q.set('end', end);
+    const qs = q.toString();
+    return fetchJson<StockPriceRow[]>(`/stock/${encodeURIComponent(ticker)}/prices${qs ? `?${qs}` : ''}`);
   },
 
   // 16. Stock Announcements
