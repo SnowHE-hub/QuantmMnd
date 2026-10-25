@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -28,6 +29,24 @@ BOARD_CN = {"MAIN": "主板", "CHINEXT": "创业板", "STAR": "科创板", "BSE"
 
 def load_cfg(p: Path = CFG) -> dict:
     return yaml.safe_load(Path(p).read_text(encoding="utf-8"))
+
+
+def json_safe(x):
+    """写 report.json 之前把 NaN / ±inf 换成 None（JSON 的 null），其余原样（只改序列化，不改任何计算）.
+
+    参考价缺失时 build() 在委托里留下 ref_close = NaN；json.dumps 默认写出非法的 JSON 字面量 NaN，
+    api_server 读回后交给 Starlette 的 JSONResponse（allow_nan=False）会让 /api/formal/{d} 整个返回 500。
+    render() 用的是内存里的 rep，不经过这里，日报 Markdown 不受影响。"""
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    if isinstance(x, float):                         # 含 numpy.float64（float 的子类）
+        return x if math.isfinite(x) else None
+    if hasattr(x, "dtype") and getattr(x, "ndim", None) == 0 and x.dtype.kind == "f":   # 其他 numpy 浮点标量
+        v = float(x)
+        return v if math.isfinite(v) else None
+    return x
 
 
 def _f3(runs: Path, d: pd.Timestamp) -> pd.DataFrame | None:
@@ -262,7 +281,9 @@ def main() -> None:
     rep = build(a.data_root, out_root, a.as_of, cfg)
     d = out_root / "formal" / rep["as_of"]
     d.mkdir(parents=True, exist_ok=True)
-    (d / "report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    # allow_nan=False：json_safe 之后不应再有 NaN，万一有就在这里报错，而不是写出一个让 /api/formal 500 的文件
+    (d / "report.json").write_text(json.dumps(json_safe(rep), ensure_ascii=False, indent=1, default=str, allow_nan=False),
+                                   encoding="utf-8")
     if a.with_brain:
         try:
             from quantmind.line_a import brain
