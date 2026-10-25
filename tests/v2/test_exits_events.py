@@ -91,3 +91,11 @@ def test_missing_sources_reported_not_silently_empty(tmp_path):
     src = EventSource(tmp_path / "nolake", tmp_path / "noout", run_dates=[])
     ev, st = src.scan([T], AS_OF, pd.Timestamp("2026-09-24"), pd.Timestamp("2026-11-20"))
     assert ev[T] == [] and all(v.startswith("missing") for v in st.values()) and "bypass" in st and "cninfo" in st
+    assert "还没有任何每日运行" in st["bypass"]
+
+
+def test_missing_daily_runs_message_comes_from_run_dates(tmp_path):
+    runs = [pd.Timestamp("2026-11-02"), pd.Timestamp("2026-11-05")]           # 都在窗口之外
+    _, st = EventSource(tmp_path / "nolake", tmp_path / "noout", run_dates=runs).scan(
+        [T], AS_OF, pd.Timestamp("2026-09-24"), pd.Timestamp("2026-11-20"))
+    assert "2026-11-02 ～ 2026-11-05" in st["bypass"] and "2026-10-12" not in st["bypass"]

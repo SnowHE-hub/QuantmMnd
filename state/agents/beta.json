@@ -1,31 +1,31 @@
 {
  "agent": "Beta",
- "updated_at": "2026-10-25T07:30:00+11:00",
+ "updated_at": "2026-10-25T11:45:00+11:00",
  "branch": "v2/beta",
  "worktree": "/home/lenovo/projects/qmv2-beta",
  "tasks": {
   "B1": {
-   "status": "done_awaiting_judge",
-   "commits": ["663c5f2", "90c615f", "35e4967", "f9c586b"],
-   "notes": "SQLite 账本（accounts / lots / transactions / watchlist，版本迁移 v1→v2），默认 ~/.local/share/quantmind/personal/holdings.sqlite（所有 git 仓库之外），QM_V2_HOLDINGS_DB 覆盖；校验：代码格式与代码表、上市期间、交易日 ≤ 今天、价格 > 0、申报单位（sim_account.LOT）、公司行为零股、T+1、超卖整体回滚；CSV 导入导出（整批回滚、行号）；接口 /api/v2/holdings/*（读写都只接受本机客户端；集中写防护 X-QM-Local 由 api/__init__.py 注入，测试已覆盖无头 → 403）。",
-   "blockers": ["v2/integration 的 quantmind/v2/api/__init__.py：mount() 注入的 guard(request: Request) 注解解析失败（from __future__ import annotations + Request 只在 mount() 内局部导入），真实 api_server 里所有挂载的 V2 路由（含 GET）返回 422；需主控修（Beta 不改该文件）。复现：tests/v2/test_holdings_api.py::test_real_mount_guard_end_to_end（strict xfail）"]
+   "status": "completed",
+   "commits": ["663c5f2", "90c615f", "35e4967", "f9c586b", "e56d0be"],
+   "notes": "Judge P2.1+P2.2 pass（docs/v2/judge/P2.1-P2.2.md）。跟进：S1 非法日期 → 422；S9 行情进程内缓存、只读请求不建库（GET / PUT / DELETE 只打开已有库，库不存在时列表返回空 + X-QM-Holdings-DB: absent、具体记录 404 并说明）、/meta 不打开账本；S8 uvicorn.access 脱敏过滤器（查询参数、账户名、/diagnosis/<代码> → ***，不改 api_server.py）。",
+   "blockers": []
   },
   "B2": {
-   "status": "done_awaiting_judge",
-   "commits": ["663c5f2", "35e4967"],
-   "notes": "流水重放 + 数据湖 dividend 除权除息（与 sim_account / ledger 同口径）：送转后股数、成本、现金红利、红利税、浮盈、持有天数、T+1 可卖、权重、会计核对。离线测试与 LedgerSimulator 逐日逐只一致；真实 T-052 W6 10 万账户 117 天 × 1001 行对账：股数 / 分红 / 可卖差 0、成本差 1.8e-12、已实现差 0。",
+   "status": "completed",
+   "commits": ["663c5f2", "35e4967", "e56d0be"],
+   "notes": "Judge pass。跟进 S6：补除权日当天卖出送转后股数（现金红利按除权前股数）的测试。",
    "blockers": []
   },
   "B3": {
-   "status": "done_awaiting_judge",
-   "commits": ["b8b29bb", "35e4967"],
-   "notes": "R1–R9 纯函数规则 + configs/v2/exits.yaml；每条规则有触发 / 不触发 / 恰好在阈值 / 缺数据测试，另测 T+1 当天不可卖、一字跌停卖不出；换股用评分百分位 → 历史 20 日超额映射（data/line_a_v2/v2/exits/expected_map_d98abaae3485，57 期，配对标准误单侧下界）扣双边成本后过门槛才建议；没有映射时不建议换股。",
+   "status": "completed",
+   "commits": ["b8b29bb", "35e4967", "e56d0be"],
+   "notes": "Judge pass。跟进：S2 yaml 新增 R1.hard_stop_min_pct 参数位（默认 null = 现行为，启用前须 Gamma 预登记评估；version → exits-v1.1）；S3 缺失说明按运行日生成；S4 去掉 FREEZE+14 天魔法数（改由 scores.max_staleness_td 推导）、period_stats 改调 sim_account.limit_pct；S6 买入印花税为 0 的断言。",
    "blockers": []
   },
   "B4": {
-   "status": "done_awaiting_judge",
-   "commits": ["90c615f", "35e4967"],
-   "notes": "diagnose.py：动作固定六个、优先级 否决 > 止损 > 止盈 > 换股 > 加仓 > 持有、共识风格两条确认；ScoreProvider / RegimeProvider 协议 + 临时实现（F3 ENS 20 日 / T-030 样本外 ENS20；m_market）；接口 /diagnosis 与 /diagnosis/{ticker}；命令行；T-052 描述性冒烟见 docs/v2/holdings_exits.md 第 6 节。依赖 A3（四维评分）尚未交付，暂用临时评分提供者。",
+   "status": "completed",
+   "commits": ["90c615f", "35e4967", "e56d0be"],
+   "notes": "Judge pass（依赖 A3 未交付，评分 / 态势为 interim 提供者）。跟进 S5：冒烟输出写到 sanity_t052/<时间戳>/，不覆盖；S7 测试共用数据搬进 tests/v2/conftest.py。",
    "blockers": ["A3 四维评分未交付：B4 用临时 ScoreProvider（已在输出里标注 interim）"]
   }
  }

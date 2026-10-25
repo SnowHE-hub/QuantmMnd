@@ -169,11 +169,16 @@ def r1_atr_stop(ctx: RuleContext, p: dict) -> RuleResult:
     hard_pct = entry * (1 - float(p["hard_stop_pct"]))
     cands = [x for x in (hard_atr, hard_pct) if x is not None]
     hard = max(cands) if p["hard_stop_combine"] == "tighter" else min(cands)
+    mp = p.get("hard_stop_min_pct")                    # 硬止损离参考价的最小距离（默认 None = 关闭，现行为）
+    cap = entry * (1 - float(mp)) if mp is not None else None
+    if cap is not None and hard > cap:
+        hard = cap
     stop = max(chand, hard)
     g, state = gain_state(ctx)
     nums = {"close": close, "entry": entry, "gain": g, "atr": a_now, "atr_at_entry": float(a_entry.iloc[-1]) if len(a_entry) else None,
             "peak_close_since_open": peak, "peak_date": str(peak_d.date()), "chandelier_stop": chand,
-            "hard_stop_atr": hard_atr, "hard_stop_pct": hard_pct, "hard_stop": hard, "effective_stop": stop}
+            "hard_stop_atr": hard_atr, "hard_stop_pct": hard_pct, "hard_stop_min_distance_price": cap, "hard_stop": hard,
+            "effective_stop": stop}
     note = "" if hard_atr is not None else "（建仓日之前的日线不足以算建仓时 ATR，硬止损只用百分比）"
     lv = _levels(stop=stop)
     if le(close, hard):

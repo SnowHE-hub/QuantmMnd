@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from test_holdings_store import TODAY, make_ref
 
 from quantmind.v2.holdings.prices import WidePrices
 from quantmind.v2.holdings.store import HoldingsStore
@@ -17,18 +16,25 @@ def prices(close_by_day: dict[str, float]) -> WidePrices:
     return WidePrices.from_long(pd.DataFrame(rows))
 
 
-def store(tmp_path, dividends=None):
-    s = HoldingsStore(tmp_path / "v.sqlite", refdata=make_ref(dividends))
-    s.create_account("a", "均衡", capital=100000)
-    return s
+@pytest.fixture
+def store(tmp_path, make_ref):
+    """store(dividends=None) → 新的临时账本（账户 a，均衡，本金 10 万）。"""
+    n = [0]
+
+    def make(dividends=None):
+        n[0] += 1
+        s = HoldingsStore(tmp_path / f"v{n[0]}.sqlite", refdata=make_ref(dividends))
+        s.create_account("a", "均衡", capital=100000)
+        return s
+    return make
 
 
 def pos(v):
     return v["positions"][0]
 
 
-def test_unrealized_pnl_holding_days_and_cost(tmp_path):
-    s = store(tmp_path)
+def test_unrealized_pnl_holding_days_and_cost(store):
+    s = store()
     s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=5.0)
     v = s.valuation("a", "2026-10-16", prices({"2026-10-16": 11.0}))
     p = pos(v)
@@ -39,8 +45,8 @@ def test_unrealized_pnl_holding_days_and_cost(tmp_path):
     assert v["checks"]["passed"]
 
 
-def test_t_plus_1_sellable_today(tmp_path):
-    s = store(tmp_path)
+def test_t_plus_1_sellable_today(store):
+    s = store()
     s.add_lot("a", ticker=T, buy_date="2026-10-16", shares=1000, price=10.0, fees=5.0)
     p = pos(s.valuation("a", "2026-10-16", prices({"2026-10-16": 10.0})))
     assert p["sellable_today"] == 0 and p["sellable_next_session"] == 1000 and p["bought_today"] == 1000
@@ -48,10 +54,10 @@ def test_t_plus_1_sellable_today(tmp_path):
     assert p["sellable_today"] == 1000
 
 
-def test_cash_dividend_and_bonus_shares_adjusted_on_ex_date(tmp_path):
+def test_cash_dividend_and_bonus_shares_adjusted_on_ex_date(store):
     dv = pd.DataFrame([{"ts_code": T, "ex_date": pd.Timestamp("2026-10-14"), "cash_div_tax": 0.5, "stk_div": 0.1,
                         "evidence_id": "dividend:test"}])
-    s = store(tmp_path, dv)
+    s = store(dv)
     s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=0.0)
     before = pos(s.valuation("a", "2026-10-13", prices({"2026-10-13": 10.0})))
     assert before["shares"] == 1000 and before["dividends_since_open"] == 0           # 除权日之前不调整
@@ -69,18 +75,31 @@ def test_cash_dividend_and_bonus_shares_adjusted_on_ex_date(tmp_path):
     assert v["checks"]["passed"]
 
 
-def test_user_recorded_dividend_not_double_counted_with_lake_event(tmp_path):
+def test_sell_on_ex_date_uses_post_split_shares_and_pre_split_dividend(store):
+    """除权在同日成交之前处理：除权日当天可以卖出送转后的全部股数；现金红利按除权前股数；红利税按持有期补扣。"""
+    dv = pd.DataFrame([{"ts_code": T, "ex_date": pd.Timestamp("2026-10-14"), "cash_div_tax": 0.5, "stk_div": 0.1,
+                        "evidence_id": "dividend:test"}])
+    s = store(dv)
+    s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=0.0)
+    s.add_transaction("a", type="sell", ticker=T, trade_date="2026-10-14", shares=1100, price=9.0, fees=0.0)
+    v = s.valuation("a", "2026-10-14", prices({"2026-10-14": 9.0}))
+    c = v["closed"][0]
+    assert v["positions"] == [] and c["dividends_total"] == pytest.approx(1000 * 0.5)
+    assert c["realized_pnl"] == pytest.approx(1100 * 9.0 - 10000.0 - 500.0 * 0.2) and v["checks"]["passed"]
+
+
+def test_user_recorded_dividend_not_double_counted_with_lake_event(store):
     dv = pd.DataFrame([{"ts_code": T, "ex_date": pd.Timestamp("2026-10-14"), "cash_div_tax": 0.5, "stk_div": 0.0,
                         "evidence_id": "dividend:test"}])
-    s = store(tmp_path, dv)
+    s = store(dv)
     s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=0.0)
     s.add_transaction("a", type="dividend", ticker=T, trade_date="2026-10-14", price=0.5)
     p = pos(s.valuation("a", "2026-10-14", prices({"2026-10-14": 10.0})))
     assert p["dividends_since_open"] == pytest.approx(500.0)
 
 
-def test_missing_price_shows_none_not_invented(tmp_path):
-    s = store(tmp_path)
+def test_missing_price_shows_none_not_invented(store):
+    s = store()
     s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=5.0)
     v = s.valuation("a", "2026-10-16", WidePrices.from_long(pd.DataFrame(
         [{"ts_code": "000001.SZ", "trade_date": "2026-10-16", "open": 1, "high": 1, "low": 1, "close": 1, "pre_close": 1,
@@ -157,8 +176,8 @@ def test_same_basis_as_ledger_simulator(monkeypatch):
         assert replay(t, tx, ref.corporate_actions(t)).realized_pnl == pytest.approx(float(realized.get(t, 0.0)), abs=1e-6)
 
 
-def test_partial_sell_realized_pnl_and_moving_average_cost(tmp_path):
-    s = store(tmp_path)
+def test_partial_sell_realized_pnl_and_moving_average_cost(store):
+    s = store()
     s.add_lot("a", ticker=T, buy_date="2026-10-12", shares=1000, price=10.0, fees=5.0)
     s.add_transaction("a", type="sell", ticker=T, trade_date="2026-10-14", shares=400, price=12.0, fees=10.0)
     v = s.valuation("a", "2026-10-16", prices({"2026-10-16": 12.0}))

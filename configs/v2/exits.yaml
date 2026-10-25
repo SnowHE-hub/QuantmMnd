@@ -1,7 +1,7 @@
 # V2 Beta：卖出 / 调仓规则库参数（quantmind/v2/exits/rules.py 读取）。
 # 这些阈值全部是启发式参数，没有经过前瞻验证；正式评估由 Gamma 的预登记赛马完成（docs/v2/holdings_exits.md）。
 # 改动这里的任何参数都要改 version，诊断输出会带上 version，便于事后对账。
-version: exits-v1-2026-10-25
+version: exits-v1.1-2026-10-25   # v1.1：只新增 R1.hard_stop_min_pct 参数位（默认关闭），行为与 v1 相同
 
 # 价格口径：规则一律用"按 as_of 复权因子前复权"的日线，价位可以直接和当天报价比较；
 # 建仓参考价 = 摊薄成本（含买入费用、扣掉归属现金红利）。
@@ -31,7 +31,11 @@ rules:
     chandelier_k: 3.0           # 吊灯止损 = 建仓以来最高收盘 − k × ATR(14)
     hard_stop_atr_m: 2.0        # 硬止损 A = 建仓参考价 − m × 建仓日的 ATR(14)
     hard_stop_pct: 0.08         # 硬止损 B = 建仓参考价 × (1 − x)
-    hard_stop_combine: tighter  # tighter：A、B 取较高的价位（先触发）；looser：取较低的
+    hard_stop_combine: tighter  # tighter：A、B 取较高的价位（先触发），即亏损幅度取 min(m×ATR%, x)；looser：取较低的
+    # 硬止损离参考价的最小距离（例如 0.04 = 至少留 4% 的亏损空间）。tighter 下低波动股的 2×ATR 止损只有 2%～3%
+    # （Judge P2 S2，T-052 2026-06-30 北京银行 −2.3%）。null = 关闭，即现行为。
+    # 启用或改值前必须先由 Gamma 写预登记任务卡并在赛马里评估，评估后改 version；不要直接在这里打开。
+    hard_stop_min_pct: null
     chandelier_actions:         # 跌破吊灯止损（但没破硬止损）时：浮盈 / 浮亏 分别怎么做
       profit: {action: 分批止盈, fraction: 0.5, severity: medium}
       loss: {action: 止损卖出, fraction: 1.0, severity: high}

@@ -6,9 +6,11 @@
 - `from_panel(起, 止)`：按日期窗口直接从面板建宽表（历史日期的诊断、换股候选的截面波动 / beta 用）。
 指数收盘从数据湖 index_daily ∪ index_daily_extra 按代码读全历史（基准对比用）。
 测试用 `WidePrices.from_long(合成长表)` 注入，接口相同。只读，不写任何文件。
+`market_prices()`：进程内缓存的 from_market()（按价格面板文件名与修改时间失效），接口服务的每个请求共用一份。
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,21 @@ import pandas as pd
 
 COLS = ("open", "high", "low", "close", "pre_close", "vol")
 LAKE = Path("/home/lenovo/projects/quantmind/data/lake")
+HIST_CACHE_MAX = 4096                     # 单只股票日线缓存的条数上限（长驻服务里防止无限增长）
+_MARKET: dict = {}
+_MARKET_LOCK = threading.Lock()
+
+
+def market_prices() -> WidePrices:
+    """缓存的 WidePrices.from_market()：价格面板文件或其修改时间变了才重建。"""
+    from quantmind.line_a import api_analytics as aa
+    f = Path(aa._panel_file())
+    key = (f.name, f.stat().st_mtime)
+    with _MARKET_LOCK:
+        if _MARKET.get("key") != key:
+            _MARKET.clear()
+            _MARKET.update(key=key, prices=WidePrices.from_market())
+        return _MARKET["prices"]
 
 
 class WidePrices:
@@ -107,6 +124,8 @@ class WidePrices:
         if end is not None:
             h = h[h.index <= pd.Timestamp(end)]
         h = h[h["close"].notna()]
+        if len(self._hist) >= HIST_CACHE_MAX:
+            self._hist.clear()
         self._hist[key] = h
         return h
 

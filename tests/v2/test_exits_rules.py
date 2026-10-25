@@ -99,6 +99,18 @@ def test_r1_missing_entry_price():
     assert r.status == "insufficient_data"
 
 
+def test_r1_hard_stop_min_pct_slot_is_off_by_default_and_widens_low_vol_stop_when_set():
+    p = P["R1_atr_stop"]
+    assert p["hard_stop_min_pct"] is None                         # 默认关闭 = 现行为（启用要先经 Gamma 预登记评估）
+    raw = raw_frame([10.0] * 20 + [9.7], rng=0.05)              # 低波动：2×ATR ≈ 0.2 → ATR 硬止损约 9.8（−2%）
+    off = rl.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15), p)
+    assert off.triggered and off.extra["kind"] == "hard_stop" and off.evidence["numbers"]["hard_stop"] == pytest.approx(9.8, abs=0.02)
+    on = rl.r1_atr_stop(mk_ctx(raw, entry=10.0, open_i=15), dict(p) | {"hard_stop_min_pct": 0.04})
+    n = on.evidence["numbers"]
+    assert n["hard_stop"] == pytest.approx(9.6) and n["hard_stop_min_distance_price"] == pytest.approx(9.6)
+    assert on.extra.get("kind") != "hard_stop"
+
+
 # ---------------------------------------------------------------------------- 执行：T+1 / 跌停
 def test_t_plus_1_bought_today_not_sellable_today():
     raw = _volatile(9.0)

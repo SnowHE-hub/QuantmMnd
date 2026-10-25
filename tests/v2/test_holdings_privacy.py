@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import socket
 import sys
 from pathlib import Path
@@ -38,23 +39,29 @@ def test_no_llm_or_network_imports(path):
     assert not bad, f"{path.name} 导入了 {bad}"
 
 
+LOG_CALL = re.compile(r"\.(debug|info|warning|warn|error|exception|critical|log)\(")
+
+
 @pytest.mark.parametrize("path", SCOPE, ids=lambda p: p.name)
 def test_no_logging_or_printing_of_holdings(path):
     src = path.read_text(encoding="utf-8")
-    assert "import logging" not in src
+    if path.name == "holdings.py" and path.parent.name == "api":
+        # 只为给 uvicorn.access 装脱敏过滤器而导入 logging（见 test_access_log_redaction），本身不记录任何东西
+        assert "logging.Filter" in src and "addFilter" in src
+    else:
+        assert "import logging" not in src
+    assert not LOG_CALL.search(src), f"{path.name} 有日志调用"
     if path.name not in ("diagnose.py", "sanity.py", "expected.py"):   # 命令行入口（expected.py 的构建器只打印日期和样本数）
         assert "print(" not in src
 
 
-def test_end_to_end_makes_no_network_and_no_llm_call(tmp_path, monkeypatch):
+def test_end_to_end_makes_no_network_and_no_llm_call(tmp_path, monkeypatch, make_ref):
     """账本 → 估值 → 导入导出 → 诊断的完整路径里，任何 socket 连接和 LLM 层调用都会让测试失败."""
     def boom(*a, **k):
         raise AssertionError("持仓路径发起了网络连接")
     monkeypatch.setattr(socket.socket, "connect", boom)
     monkeypatch.setattr(socket, "create_connection", boom)
     before = {m for m in sys.modules if m.startswith("quantmind.line_a.harness.llm")}
-
-    from test_holdings_store import make_ref
 
     from quantmind.v2.exits.config import load_config
     from quantmind.v2.exits.context import Deps

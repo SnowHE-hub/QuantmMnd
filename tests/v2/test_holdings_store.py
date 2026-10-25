@@ -10,27 +10,11 @@ import pandas as pd
 import pytest
 
 from quantmind.v2.holdings import store as hs
-from quantmind.v2.holdings.refdata import RefData
 from quantmind.v2.holdings.store import HoldingsStore, ValidationError, sell_lot_ok
-
-TODAY = pd.Timestamp("2026-10-23")
-HOLIDAY = pd.Timestamp("2026-10-01")
-
-
-def make_ref(dividends: pd.DataFrame | None = None) -> RefData:
-    stocks = pd.DataFrame({
-        "name": ["浦发银行", "宁德时代", "中芯国际", "北交样本", "已退市"],
-        "list_date": pd.to_datetime(["1999-11-10", "2018-06-11", "2020-07-16", "2021-11-15", "1990-12-01"]),
-        "delist_date": [pd.NaT, pd.NaT, pd.NaT, pd.NaT, pd.Timestamp("2026-07-14")],
-        "list_status": ["L", "L", "L", "L", "D"]},
-        index=pd.Index(["600000.SH", "300750.SZ", "688981.SH", "830799.BJ", "000004.SZ"], name="ts_code"))
-    days = pd.bdate_range("2019-01-02", "2027-12-31")
-    days = days[days != HOLIDAY]
-    return RefData(stocks=stocks, trading_days=days, today=TODAY, dividends=dividends)
 
 
 @pytest.fixture
-def ref():
+def ref(make_ref):
     return make_ref()
 
 
@@ -147,8 +131,7 @@ def test_listing_window_and_all_errors_returned_together(st):
 
 
 def test_date_before_calendar_only_checks_weekday(st):
-    st._ref = make_ref()
-    st.ref.trading_days = st.ref.trading_days[st.ref.trading_days >= pd.Timestamp("2019-01-02")]
+    assert st.ref.trading_days[0] == pd.Timestamp("2019-01-02")           # 合成日历的起点（与真实交易日历相同）
     out = buy(st, d="2018-12-28")
     assert any("早于交易日历起点" in w for w in out["warnings"])
     with pytest.raises(ValidationError):

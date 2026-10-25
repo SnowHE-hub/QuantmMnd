@@ -105,6 +105,13 @@ def test_style_overrides_apply():
         load_config(style="保守")
 
 
+def test_sanity_output_dirs_never_overwrite(tmp_path):
+    from quantmind.v2.exits.sanity import out_dir
+    a, b = out_dir(tmp_path), out_dir(tmp_path)
+    (a / "x.json").write_text("1", encoding="utf-8")
+    assert a != b and a.parent == b.parent == tmp_path and (a / "x.json").read_text(encoding="utf-8") == "1"
+
+
 # ---------------------------------------------------------------------------- 端到端（注入提供者）
 class FakeScores:
     name, interim = "fake", True
