@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-25T11:32:50+11:00",
+ "updated_at": "2026-10-25T11:57:09+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -124,8 +124,8 @@
         "全部任务 completed 时自动停止",
         "一次真实的 claude -p 冒烟调用成功（确认 WSL 里的 CLI 已登录）"
        ],
-       "git_commit": "c0dd691",
-       "resume_context": "Judge P0.1 r2 必修 1-4 已修；test_auto_resume A-I 通过，tests/v2 221 passed；06:21 会话无残留改动（alpha 06:24+ 的改动来自真 Alpha）",
+       "git_commit": "ec1760c",
+       "resume_context": "T0.2 r3 阻塞 1 已修（身份核对 + 陈旧标记提示 + 列出 qm-* 单元，test J + 变异）；阻塞 2 记录已更正（见上一条历史与 agent_brief §4）；非阻塞：sleep_until 绝对截止、header 分隔、无会话时不改 stopped_by",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -177,6 +177,24 @@
          "status": "verifying",
          "commit": "c0dd691",
          "note": "Judge P0.1 r2 必修 1-4 已修；test_auto_resume A-I 通过，tests/v2 221 passed；06:21 会话无残留改动（alpha 06:24+ 的改动来自真 Alpha）"
+        },
+        {
+         "at": "2026-10-25T11:57:09+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/T0.2-r3.md；窄范围：--stop-session 不核对 pid 身份（强杀后 pid 复用会误杀）；更正 06:21 会话残留记录"
+        },
+        {
+         "at": "2026-10-25T11:57:09+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "更正记录（Judge T0.2 r3）：10-25 06:21 无人值守会话并非无残留。其子代理 Beta 06:22:11-06:22:58 改了 qmv2-beta 的 quantmind/v2/holdings/store.py、新建 tests/v2/test_holdings_valuation.py、sed 改 tests/v2/test_holdings_privacy.py，真 Beta 06:24 接着写、06:40 提交 35e4967（已经 P2 Judge 验收，不回滚）；无人值守 Housekeeper 06:21:43 写过 docs/v2/storage_cleanup_plan.md 骨架（06:31 被真 Housekeeper 覆盖）；它起的 qm-gamma_eqv / qm-alpha-mg 单元在会话停后继续跑完，覆盖了真 Gamma 的 gamma_eqv.log/.rc。主控此前用 mtime 窗口法判断“无残留”是错的。"
+        },
+        {
+         "at": "2026-10-25T11:57:09+11:00",
+         "status": "verifying",
+         "commit": "ec1760c",
+         "note": "T0.2 r3 阻塞 1 已修（身份核对 + 陈旧标记提示 + 列出 qm-* 单元，test J + 变异）；阻塞 2 记录已更正（见上一条历史与 agent_brief §4）；非阻塞：sleep_until 绝对截止、header 分隔、无会话时不改 stopped_by"
         }
        ]
       },
