@@ -108,6 +108,24 @@ def test_run_roundtrip_after_saving_a_real_run(out_dir):
     assert "trades" not in C.get(f"/api/v2/arena/run/{CFG.key}", params={"set": "smoke"}).json()
 
 
+def test_save_is_atomic_and_resumes_over_half_written_dir(out_dir):
+    # 旧版本中途被杀会留下没有 summary.json 的 key 目录：不算完成，改名保留（不删），再完整写一次（Judge P3.1 S2）
+    out = _real_synthetic_run()
+    m = run_metrics(out)
+    b = store.new_batch()
+    half = store.OUT / "smoke" / b / CFG.key
+    half.mkdir(parents=True)
+    (half / "nav.parquet").write_bytes(b"partial")
+    d = store.save("smoke", b, out, m)
+    assert (d / "summary.json").exists() and (d / "nav.parquet").read_bytes() != b"partial"
+    kept = [p for p in (store.OUT / "smoke" / b).iterdir() if p.name.startswith(f"{CFG.key}.incomplete-")]
+    assert len(kept) == 1 and (kept[0] / "nav.parquet").read_bytes() == b"partial"
+    assert not [p for p in (store.OUT / "smoke" / b).iterdir() if p.name.startswith(".tmp_")]   # 临时目录已改名
+    assert [r["key"] for r in store.list_runs("smoke", b)] == [CFG.key]              # 半写目录不进列表
+    with pytest.raises(FileExistsError):
+        store.save("smoke", b, out, m)
+
+
 def test_run_validation(out_dir):
     assert C.get("/api/v2/arena/run/..", params={"set": "smoke"}).status_code in (400, 404)
     assert C.get("/api/v2/arena/run/not_a_key", params={"set": "smoke"}).status_code == 400
