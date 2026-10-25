@@ -29,7 +29,10 @@ def har_sigma(prices: pd.DataFrame, dates: list[pd.Timestamp], cfg: Path = HAR_C
         p.pivot(index="trade_date", columns="ts_code", values="adj_factor")
     lr = np.log(adjc).diff()
     lr = lr.where(lr.abs() < 0.5)
-    f = [np.log(lr.rolling(w, min_periods=m).std() * A) for w, m in ((5, 4), (20, 15), (60, 40))]
+    sd = [lr.rolling(w, min_periods=m).std() for w, m in ((5, 4), (20, 15), (60, 40))]
+    # 窗口内价格完全不变（零波动，含滚动计算的浮点残差）→ NaN，不取 log(0)；W 里由当天中位数代替（T-062）。
+    # 最小价位 0.01 元，真实的非零日波动远大于 1e-8
+    f = [np.log(x.where(x > 1e-8) * A) for x in sd]
     pred = b[0] + b[1] * f[0] + b[2] * f[1] + b[3] * f[2]
     s = np.exp(pred.reindex(pd.DatetimeIndex(dates))).stack()
     s.index.names = ["as_of", "ticker"]

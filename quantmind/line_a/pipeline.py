@@ -225,7 +225,9 @@ def market_lines(m: dict) -> list[str]:
                  f"{_pct(s['amount_ratio_pct3y'])}（拥挤度代理）")
     if "balance_yuan" in mg:
         L.append(f"- 两融余额（截至 {mg['last_date']}）：{mg['balance_yuan'] / 1e8:,.0f} 亿元，5 日 {_pct(mg['chg_5d'])}、"
-                 f"20 日 {_pct(mg['chg_20d'])}，三年分位 {_pct(mg['pct3y'])}")
+                 f"20 日 {_pct(mg['chg_20d'])}，三年分位 {_pct(mg['pct3y'])}"
+                 + (f"（当天明细只有 {mg['n_stocks']} 只，余额水平偏低不可比；变化按前后都有记录的股票计算）"
+                    if mg.get("partial_coverage") else ""))
     L.append(f"- 北向资金：{m['northbound']['note']}")
     return L
 

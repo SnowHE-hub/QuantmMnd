@@ -8,7 +8,8 @@
 - 只提高**研究优先级**，不提高投资排名；不在支持域内的股票只进入研究观察。
 - 每条事件都带证据编号 `tushare:<表>:<主键…>`，规则编号写在 rule 字段里，便于审计。
 分级规则（第一版，阈值都可在这里调整并记录版本）：
-- major：业绩预告首亏 / 预减 / 续亏；业绩快报净利润同比 ≤ −50%；审计意见非标准；名称新增 ST / *ST 或"退"；
+- major：业绩预告首亏 / 预减 / 续亏；业绩快报净利润同比 ≤ −50%（同比由代码计算，见 express_np_yoy；T-060）；
+  审计意见非标准；名称新增 ST / *ST 或"退"；
   单个股东减持比例 ≥ 1%；未来 20 日解禁比例 ≥ 5%；
 - watch：其余业绩预告与快报；其他减持与增持；回购；龙虎榜；大宗交易折价 ≥ 5%；股东户数；质押比例 ≥ 30%；停牌。
 - 巨潮公告：重要性取各类型的默认值（立案、处罚、退市风险、风险警示、重组、控制权变更、澄清为 major），
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
-RULE_VERSION = "event_monitor-v3-2026-10-24"
+RULE_VERSION = "event_monitor-v4-2026-10-25"
 NEG_FORECAST = {"首亏", "预减", "续亏", "略减"}
 CNINFO_SUFFIX = (("92", ".BJ"), ("6", ".SH"), ("0", ".SZ"), ("3", ".SZ"), ("4", ".BJ"), ("8", ".BJ"))
 
@@ -63,6 +64,18 @@ def _between(path: Path, col: str, lo: str, hi: str) -> pd.DataFrame:
                                           (col, "<=", _filter_value(path, col, hi))])
 
 
+def express_np_yoy(n_income, prior) -> float | None:
+    """业绩快报净利润同比（%）。Tushare express 的 yoy_net_profit 是"去年同期修正后净利润"（元），不是同比；
+    湖里没有下载同比字段 yoy_dedu_np，所以 同比 = (n_income − 去年同期) / |去年同期| × 100；任一缺失或去年同期为 0 时无定义。"""
+    try:
+        n, p = float(n_income), float(prior)
+    except (TypeError, ValueError):
+        return None
+    if n != n or p != p or p == 0:
+        return None
+    return (n - p) / abs(p) * 100
+
+
 def scan(data_root: Path, as_of) -> list[Event]:
     lake = Path(data_root) / "data/lake"
     ymd = pd.Timestamp(as_of).strftime("%Y%m%d")
@@ -73,11 +86,11 @@ def scan(data_root: Path, as_of) -> list[Event]:
                         "E01" if neg else "E02", f"tushare:forecast:{r['ts_code']}:{r['end_date']}:{r['ann_date']}",
                         f"业绩预告 {r.get('type')}，变动 {r.get('p_change_min')}～{r.get('p_change_max')}%"))
     for _, r in _on(_latest(lake, "express"), "ann_date", ymd).iterrows():
-        y = r.get("yoy_net_profit")
-        bad = y is not None and y == y and float(y) <= -50
+        g = express_np_yoy(r.get("n_income"), r.get("yoy_net_profit"))
+        bad = g is not None and g <= -50
         ev.append(Event(r["ts_code"], "express", "performance_express", "major" if bad else "watch",
                         "E03" if bad else "E04", f"tushare:express:{r['ts_code']}:{r['end_date']}:{r['ann_date']}",
-                        f"业绩快报，净利润同比 {y}%"))
+                        f"业绩快报，净利润同比 {g:+.1f}%" if g is not None else "业绩快报，净利润同比无法计算（去年同期为 0 或缺失）"))
     for _, r in _on(_latest(lake, "fina_audit"), "ann_date", ymd).iterrows():
         res = str(r.get("audit_result") or "")
         nonstd = res and "标准无保留" not in res

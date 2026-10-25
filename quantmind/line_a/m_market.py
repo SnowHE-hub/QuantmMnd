@@ -5,7 +5,7 @@
 - 趋势：沪深 300、中证 500、中证 1000、中证 2000 的 5 / 20 / 60 日涨跌，相对 20 / 60 日均线的位置；
 - 广度：全市场上涨家数占比、收盘高于 20 / 60 日均线的占比、20 日新高与新低家数（复权价）；
 - 波动：沪深 300 日收益的 HAR-RV（日 / 周 / 月三项，滚动 750 天最小二乘）给出下一日波动预测，及 20 日已实现波动的三年分位；
-- 两融：全市场两融余额，5 / 20 日变化与三年分位；
+- 两融：全市场两融余额，5 / 20 日变化与三年分位（明细表覆盖会跳变，变化与分位用共同成员链式指数，T-061）；
 - 北向：2024-08-19 起口径改变（configs/line_a_v2/source_semantics.yaml），只报告、不用于判断；
 - 风格：中证 2000 / 沪深 300 的 20 / 60 日相对强弱及三年分位；成交额比（20 日均值）的三年分位作为拥挤度代理。
 """
@@ -74,16 +74,29 @@ def _breadth(prices_path: Path, as_of: pd.Timestamp) -> dict:
 
 
 def _margin(lake: Path, as_of: pd.Timestamp) -> dict:
-    m = pd.read_parquet(lake / "margin.parquet", columns=["trade_date", "rzrqye"])
+    """margin.parquet 是逐股明细，下载覆盖会跳变（2019-12-02 −900 只、2025-01-02 −831 只、2026-06-01 +3244 只、
+    2026-10-09 一天缺深市与北交所），直接求和的变化与分位会把覆盖跳变当成余额变化。
+    变化与三年分位改用链式指数：每一天只比较前后两个交易日都有记录的股票；余额水平仍是当天明细合计，
+    当天股票数比前 20 天中位数少一成以上时标记 partial_coverage（水平不可比）。"""
+    m = pd.read_parquet(lake / "margin.parquet", columns=["trade_date", "ts_code", "rzrqye"])
     m["trade_date"] = pd.to_datetime(m["trade_date"])
-    s = m[m["trade_date"] <= as_of].groupby("trade_date")["rzrqye"].sum().sort_index()
-    if s.empty:
+    m = m[(m["trade_date"] <= as_of) & m["rzrqye"].notna()]
+    if m.empty:
         return {"status": "source_absent"}
-    v = float(s.iloc[-1])
-    return {"last_date": str(s.index[-1].date()), "balance_yuan": v,
-            "chg_5d": float(v / s.iloc[-6] - 1) if len(s) > 5 else None,
-            "chg_20d": float(v / s.iloc[-21] - 1) if len(s) > 20 else None,
-            "pct3y": _pct_rank(s.tail(YEAR3), v)}
+    keep = np.sort(m["trade_date"].unique())[-(YEAR3 + 1):]          # 分位只看最近 YEAR3 天，链式指数的比例与起点无关
+    w = m[m["trade_date"].isin(keep)].drop_duplicates(["trade_date", "ts_code"], keep="last") \
+        .pivot(index="trade_date", columns="ts_code", values="rzrqye").sort_index()
+    prev = w.shift(1)
+    both = w.notna() & prev.notna()
+    base = prev.where(both).sum(axis=1)
+    idx = (w.where(both).sum(axis=1) / base).where(base > 0).fillna(1.0).cumprod()
+    n = w.notna().sum(axis=1)
+    n_ref = float(n.iloc[-21:-1].median()) if len(n) > 1 else float(n.iloc[-1])
+    return {"last_date": str(w.index[-1].date()), "balance_yuan": float(w.iloc[-1].sum()),
+            "n_stocks": int(n.iloc[-1]), "partial_coverage": bool(n.iloc[-1] < 0.9 * n_ref),
+            "chg_5d": float(idx.iloc[-1] / idx.iloc[-6] - 1) if len(idx) > 5 else None,
+            "chg_20d": float(idx.iloc[-1] / idx.iloc[-21] - 1) if len(idx) > 20 else None,
+            "pct3y": _pct_rank(idx.tail(YEAR3), float(idx.iloc[-1])), "method": "chain_linked_common_stocks"}
 
 
 def market_state(data_root: Path, as_of, *, prices_path: Path | None = None) -> dict:
