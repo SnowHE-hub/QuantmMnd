@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T12:58:48+11:00",
+ "updated_at": "2026-10-26T12:59:16+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1306,7 +1306,7 @@
       {
        "id": "D2",
        "title": "盘后复盘：市场回顾、持仓盈亏归因、昨日建议对错、赛马当日排名、各维 / 各 Agent 命中率、明日观察",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1314,8 +1314,8 @@
         "只写新路径，不删除、不覆盖任何已有数据",
         "昨日建议的事后评价用 T+1 开盘复权口径，与 /api/forward 一致"
        ],
-       "git_commit": null,
-       "resume_context": "Beta 做后端与接口；前端随 F4",
+       "git_commit": "e23df44",
+       "resume_context": "Beta 交付 D2 后端与接口（已对齐 D1 生成器重算），tests/v2 573 passed；等 Judge",
        "depends_on": [
         "D1",
         "G3"
@@ -1336,6 +1336,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "Beta 做后端与接口；前端随 F4"
+        },
+        {
+         "at": "2026-10-26T12:59:16+11:00",
+         "status": "verifying",
+         "commit": "e23df44",
+         "note": "Beta 交付 D2 后端与接口（已对齐 D1 生成器重算），tests/v2 573 passed；等 Judge"
         }
        ]
       },
