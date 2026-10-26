@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T17:39:32+11:00",
+ "updated_at": "2026-10-26T17:40:58+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1323,7 +1323,7 @@
       {
        "id": "D2",
        "title": "盘后复盘：市场回顾、持仓盈亏归因、昨日建议对错、赛马当日排名、各维 / 各 Agent 命中率、明日观察",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1331,7 +1331,7 @@
         "只写新路径，不删除、不覆盖任何已有数据",
         "昨日建议的事后评价用 T+1 开盘复权口径，与 /api/forward 一致"
        ],
-       "git_commit": "e23df44",
+       "git_commit": "e1245e7",
        "resume_context": "Beta 交付 D2 后端与接口（已对齐 D1 生成器重算），tests/v2 573 passed；等 Judge",
        "depends_on": [
         "D1",
@@ -1359,8 +1359,25 @@
          "status": "verifying",
          "commit": "e23df44",
          "note": "Beta 交付 D2 后端与接口（已对齐 D1 生成器重算），tests/v2 573 passed；等 Judge"
+        },
+        {
+         "at": "2026-10-26T17:40:58+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P4.2-D2.md；Judge pass; 低严重度: files_domain 与实际路径不符、hitrates_section 日历不足抛异常、share_below_0 缺失记 0"
+        },
+        {
+         "at": "2026-10-26T17:40:58+11:00",
+         "status": "completed",
+         "commit": "e1245e7",
+         "note": null
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P4.2-D2.md",
+        "at": "2026-10-26T17:40:58+11:00"
+       }
       },
       {
        "id": "D3",
