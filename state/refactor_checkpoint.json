@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T17:42:37+11:00",
+ "updated_at": "2026-10-26T17:43:32+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1382,14 +1382,14 @@
       {
        "id": "D3",
        "title": "接入每日流程（软步骤）与早盘公告增量刷新",
-       "status": "in_progress",
+       "status": "completed",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
-       "git_commit": null,
+       "git_commit": "5ffa7c7",
        "resume_context": "D3a（V2 每日增量软步骤）由 Alpha 做；定时安装待用户同意",
        "depends_on": [
         "D1",
@@ -1405,8 +1405,31 @@
          "status": "in_progress",
          "commit": null,
          "note": "D3a（V2 每日增量软步骤）由 Alpha 做；定时安装待用户同意"
+        },
+        {
+         "at": "2026-10-26T17:43:32+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": null
+        },
+        {
+         "at": "2026-10-26T17:43:32+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P4.2-D3b.md；D3a+D3b Judge pass; 建议: manifest 加陈旧度、window 读配置截止时间; 未装 cron 待用户同意"
+        },
+        {
+         "at": "2026-10-26T17:43:32+11:00",
+         "status": "completed",
+         "commit": "5ffa7c7",
+         "note": null
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P4.2-D3b.md",
+        "at": "2026-10-26T17:43:32+11:00"
+       }
       }
      ]
     },
