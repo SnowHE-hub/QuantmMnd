@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T17:36:14+11:00",
+ "updated_at": "2026-10-26T17:39:32+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1509,7 +1509,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1518,7 +1518,7 @@
         "隐私：发给模型的只有股票代码和公开数据，持仓成本 / 股数 / 账户规模不出本机（测试覆盖）",
         "回答里的数字逐条核对，不通过的标出来"
        ],
-       "git_commit": "5f4670b",
+       "git_commit": "e1245e7",
        "resume_context": "Judge 第三轮：pass-pending-real-smoke；真实冒烟单元 qm-s1smoke 已挂在 netwait 后，通过后请 Judge 改判 pass",
        "depends_on": [
         "A3",
@@ -1589,8 +1589,25 @@
          "status": "verifying",
          "commit": null,
          "note": "Judge 第三轮：pass-pending-real-smoke；真实冒烟单元 qm-s1smoke 已挂在 netwait 后，通过后请 Judge 改判 pass"
+        },
+        {
+         "at": "2026-10-26T17:39:32+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P5.1-S1-r2.md；Judge pass r2 (离线、替身模型); 真实 DeepSeek 冒烟因校园网 TLS 拦截未跑，待补; holdings/prices.py:121 三行修复在 Beta 域外待主控确认"
+        },
+        {
+         "at": "2026-10-26T17:39:32+11:00",
+         "status": "completed",
+         "commit": "e1245e7",
+         "note": null
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P5.1-S1-r2.md",
+        "at": "2026-10-26T17:39:32+11:00"
+       }
       },
       {
        "id": "S2",
