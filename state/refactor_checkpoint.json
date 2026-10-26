@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T08:07:08+11:00",
+ "updated_at": "2026-10-26T12:26:35+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1112,7 +1112,7 @@
       {
        "id": "G3",
        "title": "全矩阵运行（CPU 后台）+ 报告 + 接口 /api/v2/arena/* + 近 20 日排行榜",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1122,7 +1122,7 @@
         "确认性比较给 95% 区间；描述性结果标明"
        ],
        "git_commit": "03bd6db",
-       "resume_context": "Gamma 交付：1272/1272，K 块四档未检测到（Holm），揭盲 07:46 在改动 5 之后；报告 arena/matrix/20261025T222720/report_20261026T074629；等 Judge",
+       "resume_context": "Judge P3.2 pass",
        "depends_on": [
         "G2",
         "A3",
@@ -1146,8 +1146,25 @@
          "status": "verifying",
          "commit": "03bd6db",
          "note": "Gamma 交付：1272/1272，K 块四档未检测到（Holm），揭盲 07:46 在改动 5 之后；报告 arena/matrix/20261025T222720/report_20261026T074629；等 Judge"
+        },
+        {
+         "at": "2026-10-26T12:26:35+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P3.2-G3.md；揭盲时间线成立、独立重算一致、3 组合重跑逐日 0.0；四档未检测到正向差异"
+        },
+        {
+         "at": "2026-10-26T12:26:35+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P3.2 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P3.2-G3.md",
+        "at": "2026-10-26T12:26:35+11:00"
+       }
       }
      ]
     }
