@@ -123,6 +123,93 @@
   - 报告由 `run_arena.py --analyze <批次>` 生成（`quantmind/v2/arena/report.py`），写 `matrix/<批次>/report_<时间>/`，每次新目录；接口只读最新一份。没有批次或报告时返回空和 `empty_reason`。
 - 参数都校验：key 必须能解析成登记格式，不能含 `.` 和 `/`；批次号格式固定；结果集只有 matrix / smoke。
 
+### 7.1 前端需要的字段清单（F3 赛马实验室；字段名以真实返回为准，2026-10-26 从真实批次核对）
+**通用约定**（所有接口都适用）：
+- 收益、回撤、成本占比、现金比例都是**小数**（0.05 = 5%），页面自己乘 100。
+- 日期是 `YYYY-MM-DD` 字符串；时间戳（`built`）是 `YYYY-MM-DDTHH:MM:SS`；金额单位是元。
+- `batch` 是 `YYYYMMDDTHHMMSS`；`report` 是报告目录名 `report_<时间>`。
+- 没有数据时返回 200 加空列表 / `null`，并给 `empty_reason`（中文原因），页面照原因显示；批次号写错是 404，参数格式错是 422。
+- `note` / `warning` 是必须照原文展示的说明（研究性质、描述性、多重比较提醒），不要省略。
+- 页面上任何数字都从这些字段取，不写死：资金档名称用 `tier` / `label`，规则用 `rules` / `success`，阈值用 `holm.threshold`。
+
+**`GET /api/v2/arena/runs?set=&batch=&style=&exit=&aum=&n=`**
+| 字段 | 含义 | 可能为空 |
+|---|---|---|
+| `set` / `batch` / `batches` | 结果集（matrix / smoke）、用的批次、所有批次 | 没有批次时 `batch = null`、`batches = []` |
+| `n` / `runs[]` | 运行个数与列表 | 可能为 0 |
+| `runs[].key` / `config` | 组合 key 与配置：`window`、`style`、`exit`、`aum`（元）、`n`（持股数）、`step`（几个周度决策日调一次仓）、`phase`、`boards` | 否 |
+| `runs[].metrics.total_return` / `ann_return` | 区间收益 / 年化收益（小数） | 否 |
+| `metrics.max_drawdown` | 最大回撤（负数） | 否 |
+| `metrics.vol_ann` / `sharpe` / `calmar` | 年化波动；夏普（无风险利率 0）；卡玛 | `sharpe` 在波动为 0、`calmar` 在没有回撤时为 `null` |
+| `metrics.monthly_win_rate` / `monthly_beat_pool_rate` / `n_months` | 月胜率；跑赢池子等权的月份占比；月数 | 否 |
+| `metrics.turnover_ann` | 年化换手（倍） | 平均总资产为 0 时 `null` |
+| `metrics.costs.{commission, transfer, stamp, slippage, dividend_tax}` / `cost_total` | 各项费用（元，滑点是模拟冲击成本） | 否 |
+| `metrics.cost_share_of_aum` / `cost_ann_share_of_equity` | 费用占本金；年化占平均总资产 | 否 |
+| `metrics.avg_cash_share` | 日均现金 / 总资产 | 否 |
+| `metrics.n_trades` / `trades_by_tag` | 成交笔数；按标签（`rebalance`、`exit:<规则>`、`refill`、`writeoff`）计数 | `trades_by_tag` 可能为 `{}` |
+| `metrics.unfillable_by_reason` / `n_unfillable` / `n_cannot_afford_one_lot` | 没成交的委托按原因计数（原因码的中文见 `ledger.REJECT_CN`） | `{}` |
+| `metrics.max_participation` | 最大单日参与率（成交股数 / 当日成交量） | 没有成交时 `null` |
+| `metrics.bench.{pool_ew, 沪深300, 中证500, 中证1000, 中证2000}.{total_return, ann_return}` | 基准（池子等权；指数不含成本） | 某个指数缺数据时这个键不存在 |
+| `metrics.excess_ann_vs_pool` | 年化超额（对池子等权） | 否 |
+| `metrics.exits.{n_signals, by_rule, by_status, n_blocked_attempts}` | 退出信号数、按规则 / 状态计数、退出卖单被拦次数 | X0 时为 0 / `{}` |
+| `metrics.n_decisions` / `n_skipped_decisions` / `skipped_by_reason` | 实际调仓次数、跳过的决策日（风格缺输入） | `{}` |
+| `metrics.segments.<划分>.<阶段>` | 市场阶段分段：`days`、`cum_return`、`ann_return`、`bench_pool_cum`、`mean_daily_excess_ann`；另有 `未标注` 只有 `days` | 阶段天数为 0 时该阶段不出现 |
+| `runs[].checks_passed` | 会计核对是否通过 | 否；`false` 的要单独标出 |
+| `empty_reason` | 空列表的原因 | 有数据时 `null` |
+
+**`GET /api/v2/arena/run/{key}?set=&batch=&trades=&trades_limit=`**
+| 字段 | 含义 | 可能为空 |
+|---|---|---|
+| `summary.config` / `style` / `exit_policy` / `sim_config` | 配置、风格与退出参数（含中文 `label` / `description`）、模拟器参数 | `style.universe_size` 不覆盖时为 `null`；`sim_config.quota_ext` 为 `null` |
+| `summary.window.{start, end, first_decision, n_decisions, n_skipped_decisions}` | 窗口 | 否 |
+| `summary.metrics` | 同上面 `/runs` 的 `metrics` | 同上 |
+| `summary.checks.{equity_eq_cash_plus_mv_max_abs, pnl_decomposition_max_abs, cash_flow_identity_abs, passed}` | 三项会计恒等式的最大误差（元）与是否通过 | 否 |
+| `summary.data_info` / `code_commit` | 数据来源（各打分源起止、缺的日期、加载耗时）与代码提交号 | 冒烟批次也有 |
+| `nav[]` | 逐日：`date`、`equity`（总资产，元）、`cash`、`invested`、`n_pos`、`bench_pool_ew`（池子等权净值，从 1 起）、`max_weight`、`drawdown` | 否（真实批次核对过没有空值） |
+| `exits[]` | 退出记录：`signal_date`、`ticker`、`board`、`rule`、`full`、`fraction`、`target_shares`（止盈股数）、`detail`（JSON 字符串：止损价 / ATR / 浮盈等）、`shares_at_signal`、`close_at_signal`、`first_fill`、`last_fill`、`shares_sold`、`gross`、`status`、`n_blocked`、`blocked_reasons`（JSON 字符串） | X0 为 `[]`；`first_fill` / `last_fill` 没卖出时 `null`；`target_shares` 全部退出时 `null` |
+| `skipped_decisions[]` | 跳过的决策日：`date`、`style`、`reason` | 多数为 `[]` |
+| `rejects_by_reason` | 没成交的委托按原因计数 | `{}` |
+| `trades[]` / `n_trades_total`（`trades=true` 时） | 逐笔：`date`、`ticker`、`side`、`shares`、`price`、`gross`、五项费用、`fee_total`、`net_cash`、`cash_after`、`tag`、中文 `reason`、`realized_pnl`、`avg_cost`、`name`、`board` | 买入的 `realized_pnl` / `avg_cost` 为 `null` |
+
+**`GET /api/v2/arena/confirmatory?batch=`**（唯一下结论的部分，按登记后改动 5）
+| 字段 | 含义 | 可能为空 |
+|---|---|---|
+| `results[]` | 每档一条：`id`（C1–C4）、`tier`（中文资金档）、`aum`、`keys`（两臂各 4 个相位的组合 key） | 没有报告时 `[]` |
+| `results[].status` / `conclusion` | 结论类别（检测到正向差异 / 未检测到正向差异 / 无法进行可靠确认性推断 / 检测到正向差异（执行稳健性未完成））与完整中文结论 | 否。**照原文显示，不要自己改写** |
+| `results[].valid` / `invalid_reason` | 是否可以检验；失效原因 | `valid = true` 时没有 `invalid_reason`；`false` 时没有 `main` 以下各项 |
+| `results[].main.{theta, p_one_sided, p_mc_se, se_boot, ci95, ci98.75, n_days, block, n_boot, seed}` | θ（年化简单日收益差，小数）、单侧 p 及其 Monte Carlo 误差、自助标准差、双侧区间（**只作展示**）、共同日数、自助设定 | 失效时整项不存在 |
+| `results[].holm.{p, rank, threshold, reject}` | Holm 排名、阈值、是否拒绝 H0 | 否 |
+| `results[].estimands.{cagr_diff, terminal_wealth_diff, max_drawdown_diff, avg_cash_diff, avg_stock_position_diff, *_by_phase}` | 年化复利差、终值差（每 1 元）、最大回撤差、现金 / 仓位差；`*_by_phase` 为 4 个相位各自的值 | 失效时不存在 |
+| `results[].block_sensitivity.{10, 40, 60, politis_white}` | 与 `main` 同结构；`politis_white` 另有 `pw_block_raw` | 失效时不存在 |
+| `results[].diagnostics` | `common_start` / `common_end` / `n_days` / `excluded_initial_days`、`autocorr`（滞后 1–5）、`cross_phase_corr`、`by_year`、`halves`、`score_source_switch`、`d_on_csi1000`（`slope`、`intercept_ann`、`r2`）、`beta_csi1000` | `score_source_switch.theta_after` 在切换后没有交易日时为 `null`；`d_on_csi1000.r2` 可能为 `null` |
+| `results[].mde` / `power.rejection_rate` | 最小可检测效应（年化，小数）；模拟功效（键是年化效应 `0.00` / `0.01` / `0.02`，内层键是 α） | 失效时不存在 |
+| `results[].arms.{X1, X0}.{exit_signals_by_phase, exit_blocked_by_phase}` | 每个相位的退出信号数与被拦次数 | 否 |
+| `results[].spec` | 登记的比较设定。**其中 `interval` / `success` 在 G3 存档报告里是旧文字，以 `rules` 为准** | 否 |
+| `joint.holm` / `holm_by_block` / `romano_wolf` / `robustness` | 4 档 Holm；各块长下的 Holm；Romano–Wolf（`t`、`rejected`、`steps`）；执行稳健性（每档 5 种情形：`label`、`status`、`test`、`estimands`） | 稳健性没跑时 `status = "未运行"`、没有 `test`；`romano_wolf` 少于 2 档有效时为 `null` |
+| `rules` / `positioning` / `note` | 判定规则原文、证据定位（"历史增量检验"）、说明 | 没有报告时不存在 |
+| `meta` | 报告元数据：`n_runs`、`prereg_commit`、`code_commits`、`flags`（`accounting_failed`、`skipped_over_10pct`）、`warning` | 没有报告时不存在 |
+
+**`GET /api/v2/arena/leaderboard?batch=&aum=`**（只作展示）
+| 字段 | 含义 | 可能为空 |
+|---|---|---|
+| `note` / `days` | 必须显示的说明（描述性、只有 20 个交易日、不自动切换规则）；窗口长度（交易日） | 否 |
+| `tiers.<aum>.{label, n, n_expected}` | 资金档名称、主 N、应有的组合数（40） | 否 |
+| `tiers.<aum>.rows[]` | `rank`、`style`、`exit`、`ret_mean`（4 个相位近 20 日净收益的平均，小数）、`ret_by_phase`、`n_phases`、`from`、`to` | `rows` 可能少于 `n_expected`（会计核对不通过的不进）；并列按风格、退出的字典序 |
+
+**`GET /api/v2/arena/report?batch=&table=&aum=&style=&exit=&limit=`**（描述性，未校正多重比较）
+| 表 | 一行是什么 | 主要字段 |
+|---|---|---|
+| `agg` | 一个组合（不含相位） | 每个指标的 `_median` / `_min` / `_max`、`n_phases`、`max_skipped_share` |
+| `style_effect` | A 块、X0 / X1 的一个组合 | 同 `agg` |
+| `exit_effect` | 一档 × 一种风格 × 一种退出规则对 X0 | `d_<指标>_median` / `_min` / `_max`（同相位配对差）、`n_phases` |
+| `n_effect` | A / B 块、X0 / X1、各 N | 同 `agg` |
+| `step_effect` | 一档 × 风格 × 退出 | `step4_*` / `step2_*` / `d_*`（每 2 期减每 4 期） |
+| `segments` | 组合 × 划分 × 阶段 | `days_median`、`ann_return_median`、`mean_daily_excess_ann_median`、`n_phases` |
+| `segment_conditions` | 同上 | `ann_return`、`avg_cash`、`avg_stock_position`、`beta_csi1000`、`exit_signals`、`cost_share_of_avg_equity`（跨相位中位数） |
+| `k_segments` | K 块一档 × 划分 × 阶段 | `d_*`（X1 − X0，4 个相位平均），`id`、`aum` |
+- 公共字段：`n`（筛选后的行数）、`rows`、`warning`（多重比较提醒，必须显示）、`flags`。
+- 表里的 NaN 在 JSON 里是 `null`。例如阶段太短时 `beta_csi1000` 为 `null`，显示"—"。
+
 ## 8. 命令
 ```
 PYTHONPATH=. python scripts/v2/run_arena.py --list      # 矩阵规模与确认性比较

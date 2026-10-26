@@ -1,6 +1,6 @@
 {
  "agent": "Gamma",
- "updated_at": "2026-10-26T07:58:00+11:00",
+ "updated_at": "2026-10-26T12:40:00+11:00",
  "worktree": "/home/lenovo/projects/qmv2-gamma",
  "branch": "v2/gamma",
  "tasks": {
@@ -8,7 +8,7 @@
    "status": "completed",
    "commits": ["db1ca5c", "957a608 (merge v2/integration)", "38fd6ef", "eaaab82（Judge P3.1 rework）"],
    "notes": ["Judge P3.1 复核 pass。",
-             "待办（G3 验收之后、等主控通知）：arena/data.py 改为从共享模块 quantmind/v2/pit_fundamentals.py 导入并复跑等价性。"],
+             "2026-10-26：arena/data.py 已改为从共享模块 quantmind/v2/pit_fundamentals.py 导入（仍是 T-039 v1a）；切换前逐位相同 2 passed，切换后等价性 6 × 0.000000、tests/v2 455 passed、两个 DEF 组合与 G3 矩阵逐日差 0.0。"],
    "blockers": []
   },
   "G2": {
@@ -18,8 +18,8 @@
    "blockers": []
   },
   "G3": {
-   "status": "verifying",
-   "commits": ["d6c72b0（分析代码，矩阵之前）", "de4bb79", "0ee02c3（改动 5 的推断代码与执行稳健性钩子，揭盲前）", "5fca8af（--robust 代码核对）", "0f6c900（结果写进卡）"],
+   "status": "completed",
+   "commits": ["d6c72b0（分析代码，矩阵之前）", "de4bb79", "0ee02c3（改动 5 的推断代码与执行稳健性钩子，揭盲前）", "5fca8af（--robust 代码核对）", "0f6c900（结果写进卡）", "Judge P3.2 非阻塞建议 S1–S5 + 共享模块切换 + 前端字段清单：见本次提交"],
    "batch": "20261025T222720",
    "shards": {
     "1/2": {"unit": "qm-gamma_g3s1", "status": "done", "runs": 636, "failed": 0, "accounting_failed": 0,
@@ -33,7 +33,9 @@
    "confirmatory": "C1–C4 全部“未检测到正向差异”：θ = −4.56 / −4.21 / −3.38 / −3.68pp，单侧 p = 0.856 / 0.816 / 0.749 / 0.785，Holm 都不拒绝；双侧 95% 上沿 +1.5 ~ +2.1pp（仍包含 ≥ 1pp 的正效应）；块长敏感性、Romano–Wolf、5 种执行稳健性都不改变；功效很低（MDE ≈ 8–9pp，2pp 效应的功效 6–9%）。",
    "notes": ["揭盲前：改动 5（9a394f0）与 5.10（c271985）先于任何 K 块收益查看提交。",
              "等价性：起跑前（d6c72b0）与改代码后（0ee02c3）两次复跑都是 0.000000 元；tests/v2/test_arena_* 70 passed。",
-             "A4 是 rework，按 §1.3 只用三种市场阶段划分。"],
+             "A4 是 rework，按 §1.3 只用三种市场阶段划分。",
+             "Judge P3.2 pass。非阻塞建议：S1 CONFIRMATORY 文字同步（存档 confirmatory.json 不改，卡里记一笔）；S2 Politis–White 不连续说明；S3 年化口径注明；S4 待审清单；S5 排行榜并列次级排序；docs/v2/arena.md §7.1 前端字段清单。",
+             "未做：报告目录旁的 README（子代理写文件工具不允许写这类 .md 说明文件），内容已交主控。"],
    "blockers": []
   }
  }

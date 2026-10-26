@@ -80,7 +80,10 @@ def panel(treat: list[pd.DataFrame], ctrl: list[pd.DataFrame], aum: float) -> di
 
 
 def estimands(P: dict) -> dict:
-    """§5.4：配对（同相位）后 4 个相位平均的年化复利收益差、终值财富差（每 1 元起始资金）、最大回撤差、平均现金 / 股票仓位差。"""
+    """§5.4：配对（同相位）后 4 个相位平均的年化复利收益差、终值财富差（每 1 元起始资金）、最大回撤差、平均现金 / 股票仓位差。
+    口径说明（Judge P3.2 S3）：这里的年化复利用共同日上的 n 个日收益，年数 = n / 252；§4 的账户指标用 nav 点数，
+    年数 = (天数 − 1) / 252。两者对应的样本不同（共同日 vs 各账户自己的全窗口），1,123 天时年数定义的差别 < 0.1%。
+    G3 已存档的数字按这里的口径，不改。"""
     n = len(P["common"])
     out = {"cagr_diff": [], "terminal_wealth_diff": [], "max_drawdown_diff": [], "avg_cash_diff": []}
     for rt, rc, ct, cc in zip(P["rt"], P["rc"], P["cash_t"], P["cash_c"], strict=True):

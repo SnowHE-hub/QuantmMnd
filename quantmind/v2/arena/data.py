@@ -10,7 +10,8 @@
 - daily_basic：自由流通换手率近 20 日平均（trade_date ≤ d）；
 - 财务指标（年化 ROE）：**不用 lake 的 fina_indicator_full**。T-039 查明 lake 拉取时没要 f_ann_date、按
   (ts_code, end_date, ann_date) 去重，同一期的更正 / 追溯调整版挂在原始 ann_date 下（前视）。这里用 data/lake_pit/
-  的带版本表与 T-039「PIT 规则 v1a」：每行的可用日由 build_fnd_pit.fina_avail 与同期报表对账得出（复用，不重写），
+  的带版本表与 T-039「PIT 规则 v1a」（共享模块 quantmind/v2/pit_fundamentals.py）：每行的可用日由 build_fnd_pit.fina_avail
+  与同期报表对账得出（复用，不重写），
   决策日 d 只用可用日 **严格早于** d 的行（d 当天晚上才发的不算），同一期按 (ann_date, 整行内容) 取第一行，再取最新一期；
 - 申万一级行业：index_member_all 的 in_date ≤ d 且（out_date 为空或 > d）。
 另外可以用 add_scores 注册别的打分源（例如 Alpha 的四维评分），风格直接引用，不改引擎。
@@ -27,15 +28,20 @@ import pandas as pd
 
 from quantmind.line_a.sim_account import Market
 
+# 时点版财报（T-039「PIT 规则 v1a」）：2026-10-26 起从共享模块导入，与 pillars 共用。逻辑原样搬过去
+# （切换前 tests/v2/test_pit_fundamentals.py 逐位比较两者通过）；arena 继续用 v1a，不引入 pillars 的 strict_fina_avail。
+from quantmind.v2.pit_fundamentals import (  # noqa: F401  （对外仍可从 arena.data 取）
+    FUND_COLS,
+    pit_fundamentals,
+    t039,
+)
+
 ROOT = Path("/home/lenovo/projects/quantmind")
 LAKE = ROOT / "data/lake"
 REPO = Path(__file__).resolve().parents[3]
 T052_DIR = REPO / "docs/work/evidence/T-052"
-T039_DIR = REPO / "docs/work/evidence/T-039"
-LAKE_PIT = ROOT / "data/lake_pit"
 RIDGE_HIST = {"20d": ROOT / "data/bakeoff/preds_v6_1_t028/ridge_20d_v6_1_BASE.parquet"}
 SOURCES = ("ENS20", "ENS63", "RIDGE20")
-FUND_COLS = ("roe_yearly",)
 
 
 def sim_data():
@@ -92,50 +98,6 @@ def ridge_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
             "forward_dates": int(fwd["as_of"].nunique()), "forward_missing": missing,
             "dates_without_scores": [str(d.date()) for d in g if d not in have]}
     return df, info
-
-
-def t039():
-    """T-039 的时点版构建模块（docs/work/evidence/T-039/build_fnd_pit.py）：只借用它的 content_key / fina_avail。"""
-    for p in (str(REPO), str(T039_DIR)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-    import build_fnd_pit as b  # noqa: E402
-    return b
-
-
-def pit_fundamentals(root: Path = ROOT, cols=FUND_COLS) -> tuple[pd.DataFrame, dict]:
-    """T-039「PIT 规则 v1a」的 fina_indicator（与 build_fnd_pit.setup 的 pit / v1a 分支同一套取法）：
-    - 输入：data/lake_pit/fina_indicator.parquet（接口返回的全部行）+ 冻结 lake（_backup_20261019）里
-      (ts_code, end_date, ann_date) 在新表找不到的行（6 月还在、之后被 Tushare 换成带新 ann_date 的行）；
-    - 每行可用日 avail_date = fina_avail：与同期 income / balancesheet 对账（debt_to_assets、netprofit_margin，容差 0.01）
-      对上的报表行里最早的 f_ann_date（不早于本行 ann_date），对不上用 ann_date；
-    - 按 (ts_code, end_date, ann_date, 整行内容) 排好序返回；"同一期取第一行"在 ArenaData.fundamentals 里做。"""
-    b = t039()
-    st = {}
-    for name, c in (("income", ["n_income", "revenue"]), ("balancesheet", ["total_liab", "total_assets"])):
-        d = pd.read_parquet(root / "data/lake_pit" / f"{name}.parquet",
-                            columns=["ts_code", "end_date", "ann_date", "f_ann_date", *c])
-        d["f_ann_date"] = d["f_ann_date"].where(d["f_ann_date"].notna(), d["ann_date"])
-        st[name] = d
-    fi = pd.read_parquet(root / "data/lake_pit/fina_indicator.parquet")
-    lk = pd.read_parquet(root / b.FROZEN_FIN / "fina_indicator_full.parquet")
-    lk = lk[lk["ann_date"].notna()]
-    have = set(zip(fi.ts_code, fi.end_date, fi.ann_date, strict=True))
-    add = lk[[k not in have for k in zip(lk.ts_code, lk.end_date, lk.ann_date, strict=True)]].copy()
-    add["update_flag"], add["_row"], add["_fetched_at"] = None, -1, "lake_backup_20261019"
-    fi = pd.concat([fi, add[fi.columns]], ignore_index=True)
-    fi = fi[fi["ann_date"].notna()].reset_index(drop=True)
-    fi["_key"] = b.content_key(fi, b._fields(fi))
-    fi["avail_date"] = b.fina_avail(fi, st["income"], st["balancesheet"])
-    fi = fi.sort_values(["ts_code", "end_date", "ann_date", "_key"], kind="mergesort").reset_index(drop=True)
-    later = fi["avail_date"] > fi["ann_date"]
-    info = {"source": "data/lake_pit + T-039 PIT 规则 v1a（build_fnd_pit.fina_avail）", "rows": int(len(fi)),
-            "v1a_supplement_rows": int(len(add)), "rows_available_after_ann_date": int(later.sum())}
-    man = root / "data/lake_pit/manifest.json"
-    if man.exists():
-        import hashlib
-        info["lake_pit_manifest_sha256"] = hashlib.sha256(man.read_bytes()).hexdigest()
-    return fi[["ts_code", "ann_date", "end_date", "avail_date", *cols]], info
 
 
 def _as_date(s: pd.Series) -> pd.Series:

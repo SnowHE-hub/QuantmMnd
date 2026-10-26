@@ -97,7 +97,9 @@ def romano_wolf(D: pd.DataFrame, block: int = BLOCK_MAIN, n_boot: int = B_MAIN, 
 def politis_white_block(x) -> float:
     """修正版 Politis–White 自动块长（Patton, Politis & White 2009，循环块自助的 b_CB）：平顶滞后窗，
     m̂ = 第一个使后续 K_N 个自相关都不显著的滞后（阈值 2√(log10 n / n)），M = 2m̂；b = (2 G² / D_CB)^(1/3) n^(1/3)，
-    D_CB = (4/3) ĝ(0)²；上限 min(3√n, n / 3)。"""
+    D_CB = (4/3) ĝ(0)²；上限 min(3√n, n / 3)。
+    注意（Judge P3.2 S2）：m̂ 由"自相关是否越过阈值"决定，是不连续的——自相关刚好在阈值附近时，m̂ 从 1 跳到较大的值，
+    估计块长会差一个数量级（G3 的 C4 是 3，C1–C3 是 38–49）。所以它只作敏感性之一，不作主方法。"""
     x = np.asarray(x, dtype=float) - np.mean(x)
     n = len(x)
     kn = max(5, int(math.ceil(math.sqrt(math.log10(n)))))
