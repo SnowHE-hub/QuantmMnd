@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T12:48:27+11:00",
+ "updated_at": "2026-10-26T12:58:48+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1496,7 +1496,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": "5f4670b",
-       "resume_context": "S1 第二轮返工（期间表达、四舍五入容差、对账只比数量型、S2 保险）；真实冒烟仍待网络",
+       "resume_context": "Judge 第三轮：pass-pending-real-smoke；真实冒烟单元 qm-s1smoke 已挂在 netwait 后，通过后请 Judge 改判 pass",
        "depends_on": [
         "A3",
         "B4"
@@ -1560,6 +1560,12 @@
          "status": "verifying",
          "commit": "5f4670b",
          "note": "S1 第二轮返工（期间表达、四舍五入容差、对账只比数量型、S2 保险）；真实冒烟仍待网络"
+        },
+        {
+         "at": "2026-10-26T12:58:48+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge 第三轮：pass-pending-real-smoke；真实冒烟单元 qm-s1smoke 已挂在 netwait 后，通过后请 Judge 改判 pass"
         }
        ]
       },
