@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T12:31:16+11:00",
+ "updated_at": "2026-10-26T12:31:51+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1424,7 +1424,7 @@
       {
        "id": "F3",
        "title": "多策略赛马实验室（同屏净值、指标表、态势分段、近 20 日排行榜）",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1440,6 +1440,14 @@
        "worktree": "/home/lenovo/projects/qmv2-delta",
        "files_domain": [
         "frontend/"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T12:31:51+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "派 Delta"
+        }
        ]
       },
       {
@@ -1478,7 +1486,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1488,7 +1496,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": "f4b7cbe",
-       "resume_context": "S1 返工（privacy 重写 + 本地对账 + F7 收紧 + 预算最坏预留 + market_snapshot），455 passed；真实冒烟仍待网络",
+       "resume_context": "第二轮返工已转 Beta（先于 D2）；holdings/prices.py:121 修复主控认可",
        "depends_on": [
         "A3",
         "B4"
@@ -1534,6 +1542,18 @@
          "status": "verifying",
          "commit": "f4b7cbe",
          "note": "S1 返工（privacy 重写 + 本地对账 + F7 收紧 + 预算最坏预留 + market_snapshot），455 passed；真实冒烟仍待网络"
+        },
+        {
+         "at": "2026-10-26T12:31:51+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P5.1-S1.md；第二轮：B1 已堵；新阻塞 B2 期间数字（20 日 / 250 日等）被当成需出处的数量误删正确声明；B2' 1% 相对误差误删正常四舍五入"
+        },
+        {
+         "at": "2026-10-26T12:31:51+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "第二轮返工已转 Beta（先于 D2）；holdings/prices.py:121 修复主控认可"
         }
        ]
       },
@@ -1545,7 +1565,8 @@
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
-        "只写新路径，不删除、不覆盖任何已有数据"
+        "只写新路径，不删除、不覆盖任何已有数据",
+        "隐私硬约束：前端只把用户本次明确输入或选择的代码放进 /ask 的 tickers；持仓 / 自选 / 诊断列表不得自动填入，include_holdings=true 时也不得加入持仓代码；E2E 拦截 /ask 请求体，断言录入持仓后问“大盘怎么样”时 tickers 为空且不含任何持仓代码（Judge P5.1-S1 建议）"
        ],
        "git_commit": null,
        "resume_context": "未开始",
