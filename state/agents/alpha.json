@@ -1,15 +1,66 @@
 {
  "agent": "Alpha",
- "updated_at": "2026-10-26T07:35:00+11:00",
+ "updated_at": "2026-10-26T12:40:00+11:00",
  "tasks": {
-  "A1": {"status": "completed", "commits": ["6ec6c7a", "bace7b8"], "notes": "Judge 复核 pass；A5 期间补了外部查证引用（data_availability.md §7）。", "blockers": []},
-  "A2": {"status": "completed", "commits": ["a19a89a", "bace7b8"], "notes": "Judge 复核 pass；pillars-v4-2026-10-25。a19a89a 说明里 '76 个特征' 是笔误（82）。真实数据测试加 timeout(300)。", "blockers": []},
-  "A3": {"status": "completed", "commits": ["52178aa", "0556b66"], "notes": "Judge pass。", "blockers": []},
-  "A4": {"status": "completed", "commits": ["ef38f81", "15306a9", "c5fb024", "b0da950"], "notes": "Judge 复核 pass；regime-v3-2026-10-25。", "blockers": []},
-  "A5": {"status": "done_awaiting_judge",
-         "commits": ["5c6dfa1（预登记卡，02:56，任何拟合之前）", "bb98f66", "c2d2f25", "5779376", "213e498", "45382f5"],
-         "notes": "weights-v1-2026-10-26：H1（RankIC 态势权重 − 等权）θ = +0.040，单侧 p = 0.00056，Holm 通过 → 检测到；H2（前 20% 超额之差）θ = +0.14 pp，p = 0.34 → 未检测到（区间上沿 ≥ 经济阈值）。不分态势的对照权重改进更大（+0.065），增益来自降低资金 / 量价两维，不支持'按态势调权优于固定权重'。登记后改动 1、2 都是看结果之前的工程修复（网格、OOM、JSON 序列化）。",
-         "blockers": []}
+  "A1": {
+   "status": "completed",
+   "commits": [
+    "6ec6c7a",
+    "bace7b8"
+   ],
+   "notes": "Judge 复核 pass；A5 期间补了外部查证引用（data_availability.md §7）。",
+   "blockers": []
+  },
+  "A2": {
+   "status": "completed",
+   "commits": [
+    "a19a89a",
+    "bace7b8"
+   ],
+   "notes": "Judge 复核 pass；pillars-v4-2026-10-25。a19a89a 说明里 '76 个特征' 是笔误（82）。真实数据测试加 timeout(300)。",
+   "blockers": []
+  },
+  "A3": {
+   "status": "completed",
+   "commits": [
+    "52178aa",
+    "0556b66"
+   ],
+   "notes": "Judge pass。",
+   "blockers": []
+  },
+  "A4": {
+   "status": "completed",
+   "commits": [
+    "ef38f81",
+    "15306a9",
+    "c5fb024",
+    "b0da950"
+   ],
+   "notes": "Judge 复核 pass；regime-v3-2026-10-25。",
+   "blockers": []
+  },
+  "A5": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "5c6dfa1（预登记卡，02:56，任何拟合之前）",
+    "bb98f66",
+    "c2d2f25",
+    "5779376",
+    "213e498",
+    "45382f5"
+   ],
+   "notes": "weights-v1-2026-10-26：H1（RankIC 态势权重 − 等权）θ = +0.040，单侧 p = 0.00056，Holm 通过 → 检测到；H2（前 20% 超额之差）θ = +0.14 pp，p = 0.34 → 未检测到（区间上沿 ≥ 经济阈值）。不分态势的对照权重改进更大（+0.065），增益来自降低资金 / 量价两维，不支持'按态势调权优于固定权重'。登记后改动 1、2 都是看结果之前的工程修复（网格、OOM、JSON 序列化）。",
+   "blockers": []
+  },
+  "D3a": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "68fe76d"
+   ],
+   "notes": "V2 每日增量软步骤：quantmind/v2/pillars/daily.py + scripts/v2/daily_v2.sh（capped 3G）+ docs/v2/daily_v2.md；等生产日运行 done 标记、只写新路径、同日重算逐位比对、失败只记录。tests/v2 470 passed、ruff 通过。10-23 实跑 rc 0，features/scores/veto/regime 全部 identical、无 conflict 文件。未安装 cron（建议方案见文档，待用户同意）。10-26 为第一个前瞻日。",
+   "blockers": []
+  }
  },
  "reported_outside_domain": [
   "quantmind/line_a/event_monitor.py E03 把 express.yoy_net_profit（去年同期净利润，元）当成同比百分比",
