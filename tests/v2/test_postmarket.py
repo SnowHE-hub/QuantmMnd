@@ -170,7 +170,29 @@ def test_suggestions_section_uses_forward_at_decision_dates(deps):
     h1 = s["by_horizon"][0]
     assert h1["decided"] == "2026-10-22" and h1["holdings"]["summary"]["hits"] == 2 and h1["holdings"]["local_only"]
     assert h1["formal"]["rows"][0]["correct"] is True and h1["premarket"]["status"] == "missing"
+    assert h1["holdings"]["recomputed"] and "不是当时页面上实际展示的那一版" in h1["holdings"]["recomputed_note"]
+    assert h1["premarket"]["recomputed"]
     assert {c[1] for c in deps.calls} == {"2026-10-22", "2026-10-16"}                     # 1 日、5 日之前的决策日
+
+
+def test_d1_plan_is_recomputed_and_only_candidates_are_evaluated(deps):
+    """D1 不落盘：按当时数据调用 D1 生成器（这里注入）；结构用 D1 实际返回的 candidates.rows，持仓清单不重复计数。"""
+    seen = []
+
+    def plan(d):
+        seen.append(str(pd.Timestamp(d).date()))
+        return {"version": "premarket-test", "candidates": {"rows": [{"rank": 1, "ticker": B}, {"rank": 2, "ticker": A}]},
+                "holdings": {"rows": [{"ticker": A, "action": "止损卖出"}]}}
+    deps.premarket_fn = plan
+    pm = rv.suggestions_section(deps, None, D)["by_horizon"][0]["premarket"]
+    assert seen == ["2026-10-22", "2026-10-16"] and pm["recomputed"] and "D1" in pm["source"]
+    assert [(r["ticker"], r["action"], r["correct"]) for r in pm["rows"]] == [(B, "buy", True), (A, "buy", False)]
+    assert pm["summary"]["n"] == 2                                                          # 持仓清单不计入
+    deps.premarket_fn = lambda d: {"_missing": "D1 输入不全：测试"}
+    pm = rv.suggestions_section(deps, None, D)["by_horizon"][0]["premarket"]
+    assert pm["status"] == "missing" and pm["reason"] == "D1 输入不全：测试" and pm["recomputed"]
+    deps.premarket_fn = lambda d: {"version": "x", "candidates": {"rows": [], "reason": "没有 as_of 的四维评分"}}
+    assert "没有 as_of 的四维评分" in rv.suggestions_section(deps, None, D)["by_horizon"][0]["premarket"]["reason"]
 
 
 def test_attribution_and_watch_and_full(deps, tmp_path):
@@ -198,6 +220,13 @@ def test_hitrates_section(deps):
     h = rv.hitrates_section(deps, D)
     assert h["decided"] == "2026-10-16" and h["pillars"]["rows"][0]["n"] == 1
     assert h["agents"]["rules"]["brain_caution"]["hits"] == 2 and h["agents"]["rules"]["brain_caution"]["rate"] is None
+
+
+def test_pillar_hits_missing_score_file_reason(deps):
+    sc = deps.scores_fn(D)[0]
+    deps.scores_fn = lambda d: (sc, "2026-10-09")                                           # 决策日 10-16 当天没有评分文件
+    p = rv.hitrates_section(deps, D)["pillars"]
+    assert p["status"] == "missing" and "不往前找" in p["reason"] and p["nearest_earlier_score_date"] == "2026-10-09"
 
 
 # ---------------------------------------------------------------------------- 接口与隐私
