@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T17:48:19+11:00",
+ "updated_at": "2026-10-26T17:49:53+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1263,7 +1263,7 @@
       {
        "id": "D1",
        "title": "盘前作战：态势定调、推荐风格、持仓操作清单、精选候选（四维拆解、买入逻辑、风险、建议仓位与挂单区间）",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1273,7 +1273,7 @@
         "每条建议附证据编号"
        ],
        "git_commit": "0b1ea82",
-       "resume_context": "Delta 交付（E2E 104/104、变异 14/14）；require_positive_kelly 为看到 10-23 输出后加的规则，主控决定保留并记为已知局限（四维合成与 ENS 不一致）",
+       "resume_context": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收",
        "depends_on": [
         "A3",
         "A4",
@@ -1312,18 +1312,19 @@
          "status": "completed",
          "commit": "0b1ea82",
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P4.2-D1.md",
-        "at": "2026-10-26T17:36:14+11:00"
-       }
+       ]
       },
       {
        "id": "D2",
        "title": "盘后复盘：市场回顾、持仓盈亏归因、昨日建议对错、赛马当日排名、各维 / 各 Agent 命中率、明日观察",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1332,7 +1333,7 @@
         "昨日建议的事后评价用 T+1 开盘复权口径，与 /api/forward 一致"
        ],
        "git_commit": "e1245e7",
-       "resume_context": "Beta 交付 D2 后端与接口（已对齐 D1 生成器重算），tests/v2 573 passed；等 Judge",
+       "resume_context": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收",
        "depends_on": [
         "D1",
         "G3"
@@ -1371,18 +1372,19 @@
          "status": "completed",
          "commit": "e1245e7",
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P4.2-D2.md",
-        "at": "2026-10-26T17:40:58+11:00"
-       }
+       ]
       },
       {
        "id": "D3",
        "title": "接入每日流程（软步骤）与早盘公告增量刷新",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1390,7 +1392,7 @@
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
        "git_commit": "5ffa7c7",
-       "resume_context": "D3a（V2 每日增量软步骤）由 Alpha 做；定时安装待用户同意",
+       "resume_context": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收",
        "depends_on": [
         "D1",
         "D2"
@@ -1423,13 +1425,14 @@
          "status": "completed",
          "commit": "5ffa7c7",
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P4.2-D3b.md",
-        "at": "2026-10-26T17:43:32+11:00"
-       }
+       ]
       }
      ]
     },
@@ -1487,7 +1490,7 @@
       {
        "id": "F3",
        "title": "多策略赛马实验室（同屏净值、指标表、态势分段、近 20 日排行榜）",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1495,7 +1498,7 @@
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
        "git_commit": "7150af8",
-       "resume_context": "未开始",
+       "resume_context": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收",
        "depends_on": [
         "F1",
         "G3"
@@ -1528,18 +1531,19 @@
          "status": "completed",
          "commit": "7150af8",
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P4.3-F3.md",
-        "at": "2026-10-26T17:48:15+11:00"
-       }
+       ]
       },
       {
        "id": "F4",
        "title": "盘后复盘中心",
-       "status": "in_progress",
+       "status": "pending",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1547,7 +1551,7 @@
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "无人值守会话 17:48 标的 in_progress，其 Delta 子代理随会话停止，工作树无残留；F4 由主控重新派发",
        "depends_on": [
         "F1",
         "D2"
@@ -1562,6 +1566,12 @@
          "status": "in_progress",
          "commit": null,
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "pending",
+         "commit": null,
+         "note": "无人值守会话 17:48 标的 in_progress，其 Delta 子代理随会话停止，工作树无残留；F4 由主控重新派发"
         }
        ]
       }
@@ -1580,7 +1590,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1590,7 +1600,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": "e1245e7",
-       "resume_context": "Judge 第三轮：pass-pending-real-smoke；真实冒烟单元 qm-s1smoke 已挂在 netwait 后，通过后请 Judge 改判 pass",
+       "resume_context": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收",
        "depends_on": [
         "A3",
         "B4"
@@ -1672,13 +1682,14 @@
          "status": "completed",
          "commit": "e1245e7",
          "note": null
+        },
+        {
+         "at": "2026-10-26T17:49:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "主控不采纳 10-26 17:34–17:49 无人值守会话的快速复核（报告约 4–6 KB、2–5 分钟一份，没有按各任务的验收说明做独立重算；S1 的真实冒烟未跑却判 pass）。报告保留作记录，改由正式 Judge 验收"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P5.1-S1-r2.md",
-        "at": "2026-10-26T17:39:32+11:00"
-       }
+       ]
       },
       {
        "id": "S2",
