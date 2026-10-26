@@ -83,9 +83,55 @@ def test_rounded_answer_numbers_within_one_percent_pass():
     assert res["answer"] == "归母净利润约 123 亿元。收盘约 13 元。"
 
 
+# ---------------------------------------------------------------------------- Judge P5.1 复核 B2 / B2'：窗口数字与正常四舍五入
+WIN = {"evidence_id": "calc:market:600000.SH:2026-10-23", "close": 12.99, "ret_20d": 1.5637, "ret_60d": 4.843,
+       "ret_250d": 25.34, "high_250d": 13.5, "volume_ratio_20d": 0.386,
+       "_units": {"close": "元", "ret_20d": "%", "ret_60d": "%", "ret_250d": "%", "high_250d": "元"}}
+RC = {"evidence_id": "calc:risk_card:600000.SH:2026-10-23", "beta_252": 0.81, "vol_60_ann_pct": 25.34, "adv20_yuan": 5.2e8,
+      "_units": {"beta_252": "", "vol_60_ann_pct": "%", "adv20_yuan": "元"}}
+
+
+def _wcompose(answer, claims):
+    from quantmind.v2.assistant.answer import compose
+    return compose({"answer": answer, "claims": claims}, {WIN["evidence_id"]: WIN, RC["evidence_id"]: RC})
+
+
+def _w(i, text, value, rec, field, unit="%"):
+    return {"local_id": i, "claim_type": "reported_fact", "text": text, "value": value, "unit": unit,
+            "evidence": [{"evidence_id": rec["evidence_id"], "field": field}]}
+
+
+def test_claims_and_sentences_with_return_windows_are_kept():
+    claims = [_w("c1", "最近 20 日涨幅 1.5637%", 1.5637, WIN, "ret_20d"),
+              _w("c2", "60 日涨幅 4.843%", 4.843, WIN, "ret_60d"),
+              _w("c3", "近 250 个交易日涨幅 25.34%", 25.34, WIN, "ret_250d"),
+              _w("c4", "250 日最高收盘价 13.5 元", 13.5, WIN, "high_250d", "元"),
+              _w("c5", "252 日 beta 为 0.81", 0.81, RC, "beta_252", ""),
+              _w("c6", "60 日年化波动 25.34%", 25.34, RC, "vol_60_ann_pct"),
+              _w("c7", "近 12 个月涨幅 25.34%", 25.34, WIN, "ret_250d"),
+              _w("c8", "20 日日均成交额 5.2 亿元", 5.2e8, RC, "adv20_yuan", "元")]
+    res = _wcompose("浦发银行最近 20 日涨幅 1.5637%，60 日涨幅 4.843%。最近 20 天涨了约 1.6%，近 250 日最高 13.5 元。", claims)
+    assert [c["local_id"] for c in res["claims"]] == [c["local_id"] for c in claims], res["removed"]
+    assert res["answer"] == "浦发银行最近 20 日涨幅 1.5637%，60 日涨幅 4.843%。最近 20 天涨了约 1.6%，近 250 日最高 13.5 元。"
+
+
+@pytest.mark.parametrize("sentence", ["20 日涨了约 1.6%。", "60 日涨幅约 5%。", "量比约 0.4。", "250 日涨幅 25%。", "约 1.56%。"])
+def test_normal_rounding_is_not_removed(sentence):
+    claims = [_w("c1", "20 日涨幅 1.5637%", 1.5637, WIN, "ret_20d"), _w("c2", "60 日涨幅 4.843%", 4.843, WIN, "ret_60d"),
+              _w("c3", "量比 0.386", 0.386, WIN, "volume_ratio_20d", "倍"), _w("c4", "250 日涨幅 25.34%", 25.34, WIN, "ret_250d")]
+    assert _wcompose(sentence, claims)["answer"] == sentence
+
+
+@pytest.mark.parametrize("sentence", ["20 日涨了约 2.6%。", "60 日涨幅约 7%。", "250 日涨幅 30%。"])
+def test_wrong_numbers_next_to_windows_still_removed(sentence):
+    claims = [_w("c1", "20 日涨幅 1.5637%", 1.5637, WIN, "ret_20d"), _w("c2", "60 日涨幅 4.843%", 4.843, WIN, "ret_60d"),
+              _w("c4", "250 日涨幅 25.34%", 25.34, WIN, "ret_250d")]
+    assert _wcompose(sentence, claims)["answer"] == ""
+
+
 @pytest.mark.parametrize("s,allowed,bad", [
     ("净利润 123.4 亿元。", {12340000000.0}, []),
-    ("净利润 123.5 亿元。", {12340000000.0}, ["123.5 亿元"]),
+    ("净利润 125 亿元。", {12340000000.0}, ["125 亿元"]),                # 1.3% > max(1%, 半个末位单位)
     ("涨幅 5.2%。", {5.2}, []),
     ("涨幅 5.3%。", {5.2}, ["5.3%"]),
     ("2025 年 9 月 30 日报告期，600000.SH 与 600000 都是代码。", set(), []),

@@ -1,0 +1,38 @@
+# V2 D2 盘后复盘参数（quantmind/v2/postmarket/ 读取）。改动后改 version。
+# 全部是描述性统计：样本小，不作策略判定，不据此改任何规则。
+version: postmarket-v1-2026-10-26
+
+market:
+  indices:                       # 数据湖 index_daily ∪ index_daily_extra 的指数收盘
+    "000001.SH": 上证指数
+    "000300.SH": 沪深300
+    "000905.SH": 中证500
+    "000852.SH": 中证1000
+    "932000.CSI": 中证2000
+    "399006.SZ": 创业板指
+  lookback_td: 20                # 另给近 20 个交易日涨跌
+
+attribution:                     # 当日盈亏归因（个人持仓，只在本机）
+  style_window: 60               # 风格 = 60 日年化波动在研究池截面的三分位（稳健 / 均衡 / 激进）
+  pillar_buckets: 5              # 四维综合分（前一交易日）在研究池里的五分位
+
+suggestions:                     # 昨日建议的事后评价：与 /api/forward 同口径（T+1 开盘复权买入，第 h 日收盘）
+  horizons: [1, 5]               # 评价第 h 个交易日之前做出的建议，到期才评价
+  benchmark: excess_pool         # 超额 = 个股 − 研究池等权（api_analytics.forward 的 excess_pool_h）
+  # 什么算"对"（登记口径，不事后更改）：
+  #   卖出类（分批止盈 / 止损卖出 / 逻辑证伪清仓）：卖掉的股票之后跑输研究池（超额 < 0）
+  #   持有 / 加仓（坚定持有 / 弱转强加仓）：之后不跑输（超额 ≥ 0）
+  #   换股调仓：候选的超额 − 持仓的超额 > 0
+  #   正式日报委托：buy 之后超额 > 0；sell 之后超额 < 0
+  min_n_for_rate: 20             # 样本少于这个数只给计数，不给比率
+  premarket_path: "v2/daily/premarket/{date}.json"   # D1 盘前计划产物（相对 data/line_a_v2；D1 合并前没有，这是暂定接口）
+
+hitrates:
+  horizon_td: 5                  # 各维 / 各 Agent 命中率：评价 5 个交易日之前的信号
+  top_bucket: 5                  # 四维：各维分数在研究池里的前 1/5
+  min_n_for_rate: 30
+  redteam_source: f4             # api_analytics.redteam 的对象：F4 研究候选
+
+watch:
+  ahead_td: 5                    # 明日观察：未来 5 个交易日的解禁、除权除息、定期报告预约披露
+  near_stop_pct: 0.03            # 收盘距离止损价 3% 以内
