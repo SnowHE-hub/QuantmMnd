@@ -76,8 +76,8 @@ def _dec(x: str) -> int:
 
 
 def sourced(num: str, allowed: set[float]) -> bool:
-    """句中数字（原文字符串）能否对上某个出处：误差 ≤ max(出处的 1%, 句中数字末位的半个单位)（"约 1.6%" ← 1.5637、
-    "约 5%" ← 4.843、"25%" ← 25.34 都算对上）；允许万 / 亿 / % 的换算。出处只有通过声明的数值与所引字段，所以容差不会撞上别的字段。"""
+    """句中数字（原文字符串）能否对上某个出处：误差 ≤ 句中数字末位的半个单位（"约 1.6%" ← 1.5637、
+    "约 5%" ← 4.843、"25%" ← 25.34 都算对上；"123.5 亿" ← 123.4 亿对不上）；原来另有"出处的 1%"一项，合法舍入都已被半个末位单位覆盖，它只起放过小误差的作用，已去掉（0.2% 也仍会放过 123.5 ← 123.4）；允许万 / 亿 / % 的换算。出处只有通过声明的数值与所引字段，所以容差不会撞上别的字段。"""
     x = float(num)
     half = 0.5 * 10 ** -_dec(num)
     for a in allowed:
@@ -85,7 +85,7 @@ def sourced(num: str, allowed: set[float]) -> bool:
             t = a / s                                     # 出处换算到句中数字的单位
             if t == 0 and x == 0:
                 return True
-            if t != 0 and abs(x - t) <= max(0.01 * abs(t), half):
+            if t != 0 and abs(x - t) <= half:
                 return True
             if t != 0 and abs(x - t) <= 1e-9 * max(1.0, abs(t)):
                 return True

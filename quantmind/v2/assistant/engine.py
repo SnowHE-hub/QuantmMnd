@@ -198,11 +198,8 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
                                           "持仓诊断请用 include_holdings（只在本机计算）"])
     if include_holdings and store is not None and tickers:
         # S2 保险：前端如果把持仓代码自动填进 tickers，持仓集合就会随"允许研究的股票"发给模型。
-        # tickers 里有本机持有、但问题文本里没出现（代码或简称）的，拒绝。
-        try:
-            held = {lot["ticker"] for lot in store.list_lots(account)}
-        except KeyError:
-            held = set()
+        # tickers 里有本机持有（全库所有账户，不只 account 这一个）、但问题文本里没出现（代码或简称）的，拒绝。
+        held = {lot["ticker"] for a in store.list_accounts() for lot in store.list_lots(a["id"])}
         sneaked = [t for t in (str(x).strip().upper() for x in tickers) if t in held
                    and t not in q.upper() and t.split(".")[0] not in q and not (ref.name(t) and ref.name(t) in q)]
         if sneaked:

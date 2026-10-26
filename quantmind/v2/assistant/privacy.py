@@ -30,6 +30,9 @@ PUBLIC_TERMS = re.compile(r"营业成本|销售成本|融资成本|财务成本|
                           r"募集资金账户|资金账户|专用账户|股东持股|机构持仓|基金持仓|北向持仓|持仓机构|前十大|大股东持有|控股股东持有|"
                           r"持有人|持有至到期|机构持有|基金持有|股东持有|外资持有|北向持有|社保持有|险资持有")
 SHARE_QTY = re.compile(r"(\d+(?:\.\d+)?)\s*(万|亿)?\s*(股|手)(?!东|票|价|息|权|本|市|份|指|性|民|评|吧)")
+# 分红送转的公开表达（"每 10 股派 5 元""10 股送 3 股转 4 股"）：股数是方案的基数，不是持仓股数，查股数前先去掉
+DIVIDEND_EXPR = re.compile(r"每\s*\d+(?:\.\d+)?\s*(?:股|手)|\d+(?:\.\d+)?\s*股\s*(?=派|送|转)"
+                           r"|(?:送|转增|转)\s*\d+(?:\.\d+)?\s*股")
 EN_SHARES = re.compile(r"\b\d+(?:\.\d+)?\s*shares?\b", re.IGNORECASE)
 _SUFFIX_CODE = re.compile(r"(?<!\d)\d{6}\.(?:SH|SZ|BJ)(?![A-Za-z])", re.IGNORECASE)
 _BARE6 = re.compile(r"(?<![\d.])(\d{6})(?![\d.])(?!\s*(?:元|万|亿|股|手|%|块|千|百|w|W|k|K))")
@@ -159,7 +162,7 @@ def screen_question(text: str, account_names: Iterable[str] | None = None, *, is
         why.append("问题里的数字与本机持仓库里的股数 / 价格 / 金额 / 本金相同")
     if personal and any(q for _, q, _ in nums):
         why.append("问题里同时有第一人称 / 持仓或交易用语和数字，可能是自己的股数、成本或金额")
-    if any(m.group(2) is None for m in SHARE_QTY.finditer(normalize_numbers(text))) or EN_SHARES.search(text):
+    if any(m.group(2) is None for m in SHARE_QTY.finditer(DIVIDEND_EXPR.sub(" ", normalize_numbers(text)))) or EN_SHARES.search(text):
         why.append("问题里写了具体的股数（\"… 股 / 手 / shares\"），可能是自己的持仓")
     return list(dict.fromkeys(why))
 
