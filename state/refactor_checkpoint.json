@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T12:26:35+11:00",
+ "updated_at": "2026-10-26T12:27:56+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1296,8 +1296,8 @@
       {
        "id": "D2",
        "title": "盘后复盘：市场回顾、持仓盈亏归因、昨日建议对错、赛马当日排名、各维 / 各 Agent 命中率、明日观察",
-       "status": "pending",
-       "assigned_subagent": "Delta",
+       "status": "in_progress",
+       "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
@@ -1305,20 +1305,34 @@
         "昨日建议的事后评价用 T+1 开盘复权口径，与 /api/forward 一致"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "Beta 做后端与接口；前端随 F4",
        "depends_on": [
         "D1",
         "G3"
        ],
-       "worktree": "/home/lenovo/projects/qmv2-delta",
+       "worktree": "qmv2-beta",
        "files_domain": [
         "quantmind/v2/daily/postmarket.py"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T12:27:56+11:00",
+         "status": "pending",
+         "commit": null,
+         "note": "后端改派 Beta（Delta 在做 D1，之后 F3 / F4）"
+        },
+        {
+         "at": "2026-10-26T12:27:56+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "Beta 做后端与接口；前端随 F4"
+        }
        ]
       },
       {
        "id": "D3",
        "title": "接入每日流程（软步骤）与早盘公告增量刷新",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1326,7 +1340,7 @@
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
        "git_commit": null,
-       "resume_context": "未开始",
+       "resume_context": "D3a（V2 每日增量软步骤）由 Alpha 做；定时安装待用户同意",
        "depends_on": [
         "D1",
         "D2"
@@ -1334,6 +1348,14 @@
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
         "scripts/line_a/daily_shadow.sh"
+       ],
+       "history": [
+        {
+         "at": "2026-10-26T12:27:56+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "D3a（V2 每日增量软步骤）由 Alpha 做；定时安装待用户同意"
+        }
        ]
       }
      ]
