@@ -1,17 +1,30 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-25T22:40:00+11:00",
+ "updated_at": "2026-10-26T13:30:00+11:00",
  "tasks": {
   "F1": {
    "status": "completed",
-   "commits": ["60d4931", "8078242", "48d4e9a (rework)", "116341d (merge v2/integration)", "6a04db2 (mode 644)"],
+   "commits": [
+    "60d4931",
+    "8078242",
+    "48d4e9a (rework)",
+    "116341d (merge v2/integration)",
+    "6a04db2 (mode 644)"
+   ],
    "judge": "P4.1-F1-r2：pass（主控已标 completed）；r2 的非阻塞遗留 1–8 在 F2 里修了",
    "notes": [],
    "blockers": []
   },
   "F2": {
-   "status": "verifying",
-   "commits": ["1e68778 (前端：持仓顾问台 + F1 遗留 + 测试)", "f8c9d45 (formal.py NaN → null + 测试)", "2df4fb1 (merge v2/integration)", "见最后一个提交（E2E：CSV 确认导入、H00 稳定性）"],
+   "status": "completed",
+   "commits": [
+    "1e68778 (前端：持仓顾问台 + F1 遗留 + 测试)",
+    "f8c9d45 (formal.py NaN → null + 测试)",
+    "2df4fb1 (merge v2/integration)",
+    "见最后一个提交（E2E：CSV 确认导入、H00 稳定性）",
+    "edc76ef (S4：三个文件 CRLF → LF + frontend/.gitattributes，忽略空白后无差异)",
+    "42d7c0b (S1–S3、S5、S7、formal.py default=str；E2E H00b / H4c / H5b / H6b；变异 5/5 抓到)"
+   ],
    "notes": [
     "持仓顾问台 frontend/src/components/holdings/ + api/holdings.ts：账户（风格偏好 / 本金 / 板块，新建 / 修改 / 两步删除）→ 持仓表（/valuation：批次、平均 / 摊薄成本、T+1 可卖、收盘价日期、浮盈红涨绿跌、会计核对）→ 录入 / 修改 / 删除批次、记录卖出（422 错误一次全部列出、后端提示照实显示）→ CSV 预览（dry_run，预览无错且文本没改才可确认导入）与导出 → 每只诊断（六个动作之一、触发规则与说明、价位、建议股数、预计到手与每项费用、可执行性、临时提供者说明、证据编号）→ 规则明细与换股配对（/diagnosis/{代码}：R7 状态、候选测算、下界 vs 门槛、为什么不换）",
     "写请求带 X-QM-Local: 1；URL 里用账户 id 不用账户名；后端没有 V2 持仓接口时（8780 生产服务）页面如实说明、不显示任何数据",
@@ -28,7 +41,22 @@
     "unit": "npm run test:unit",
     "contract": "QM_E2E_APP=http://127.0.0.1:5181 node scripts/test_runtime_audit.mjs",
     "pytest": "PYTHONPATH=. python -m pytest -q -p no:cacheprovider --no-cov tests/v2"
-   }
+   },
+   "judge": "P4.3-F2：pass（docs/v2/judge/P4.3-F2.md）；非阻塞项 S1–S7 与 formal.py print 在 D1 批次里修了（edc76ef 只改行尾、42d7c0b）"
+  },
+  "D1": {
+   "status": "verifying",
+   "commits": [
+    "见 v2/delta 上 42d7c0b 之后的 D1 提交"
+   ],
+   "notes": [
+    "后端 quantmind/v2/premarket/{build,sizing}.py + configs/v2/premarket.yaml + quantmind/v2/api/premarket.py（GET /api/v2/premarket/meta、/api/v2/premarket/{date|latest}?account=&capital=，只接受本机请求，访问日志查询参数脱敏）；按主控指令放在 quantmind/v2/premarket/，与 checkpoint files_domain 写的 quantmind/v2/daily/premarket.py、quantmind/v2/api/daily.py 不同",
+    "仓位 = min(0.02/σ_HAR, 0.25·μ/(σ²·20/252), 10%)，受“态势上限 × 本金 − 持仓市值”的剩余额度约束；股数按板块申报单位向下取整并含买入费用；挂单区间 = [max(20 日支撑, 收盘 − ATR14), 收盘]，截到下一交易日涨跌停；参考止损同 exits R1",
+    "推荐风格是规则映射，页面与接口都标“未经 A5 / G3 验证”；μ 来自临时 ENS 十分位的历史 20 日超额（interim，含模型选择偏差）",
+    "候选过滤加了“凯利上限 > 0”（require_positive_kelly）：真实数据 2026-10-23 上四维合成前十的 ENS 都在低分位、μ ≤ 0，不加这条前十全部是 0 仓位；这条是看到结果后加的过滤规则（不是按回测收益挑的），已在汇报里说明",
+    "验证（dev 栈 5181 → 8790，测试库）：build 0 错误；unit 21/21；E2E 全套 104/104；契约 39/39；pytest tests/v2 394 passed（含 test_premarket 55）；同步脚本 42/42；D1 变异 14/14 抓到"
+   ],
+   "blockers": []
   }
  }
 }
