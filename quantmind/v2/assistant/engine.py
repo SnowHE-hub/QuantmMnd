@@ -194,7 +194,20 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
                           private_values=private_values_of(store))
     if why:
         raise AskRefusedError(422, why + ["按隐私规则这段问题不会发给外部模型；请去掉自己的股数、成本、金额和账户名后再问，"
+                                          "也不要在问题里写自己买过 / 持有哪只（问题会发给外部模型）；"
                                           "持仓诊断请用 include_holdings（只在本机计算）"])
+    if include_holdings and store is not None and tickers:
+        # S2 保险：前端如果把持仓代码自动填进 tickers，持仓集合就会随"允许研究的股票"发给模型。
+        # tickers 里有本机持有、但问题文本里没出现（代码或简称）的，拒绝。
+        try:
+            held = {lot["ticker"] for lot in store.list_lots(account)}
+        except KeyError:
+            held = set()
+        sneaked = [t for t in (str(x).strip().upper() for x in tickers) if t in held
+                   and t not in q.upper() and t.split(".")[0] not in q and not (ref.name(t) and ref.name(t) in q)]
+        if sneaked:
+            raise AskRefusedError(422, [f"tickers 里有 {len(sneaked)} 只本机持有、但问题里没有写到的股票；按隐私规则不会把持仓代码"
+                                        "发给模型。只把这次问题里明确问到的股票放进 tickers，持仓诊断由 include_holdings 在本机生成"])
     b = budget_status(cfg, base)
     if b["usable_rmb"] <= 0:
         raise AskRefusedError(429, [f"今天（北京时间 {b['date_bj']}）的助手预算 {b['daily_rmb']} 元已用完（已用 {b['spent_rmb']} 元，"
