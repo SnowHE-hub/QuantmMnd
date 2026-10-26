@@ -106,9 +106,15 @@ def forward(tickers: list[str], d: str, horizons=(1, 5, 10, 20), pool: list[str]
     T = pd.Timestamp(d)
     after = dates[dates > T]
     meta = {"as_of": d, "convention": "T+1 开盘买入（复权），持有 h 个交易日按第 h 日收盘计；入场日停牌或开盘即涨停记为无法成交",
-            "last_bar": str(dates[-1].date()), "horizons": list(horizons)}
+            "last_bar": str(dates[-1].date()), "first_bar": str(dates[0].date()), "horizons": list(horizons)}
+    empty = {f"{k}_{h}": None for h in horizons for k in ("ret", "excess_pool", "excess_csi2000")}
+    if T < dates[0]:
+        # 行情窗口（PANEL_START 起）之前的信号日：没有它自己的 T+1 行情，不能把窗口第一天当入场日（Judge P1.2-A5 建议 1）
+        return {"meta": meta | {"entry_date": None, "status": "out_of_window",
+                                "note": f"信号日早于行情窗口起点 {dates[0].date()}，无法计算事后收益"},
+                "rows": [{"ticker": t, "status": "out_of_window", "entry_price_raw": None, **empty} for t in dict.fromkeys(tickers)],
+                "benchmarks": {str(h): {"exit_date": None} for h in horizons}}
     if len(after) == 0:
-        empty = {f"{k}_{h}": None for h in horizons for k in ("ret", "excess_pool", "excess_csi2000")}
         return {"meta": meta | {"entry_date": None, "note": "还没有 T+1 的行情"},
                 "rows": [{"ticker": t, "status": "pending", "entry_price_raw": None, **empty} for t in dict.fromkeys(tickers)],
                 "benchmarks": {str(h): {"exit_date": None} for h in horizons}}
