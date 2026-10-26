@@ -152,3 +152,5 @@ weights:
   cost_roundtrip: [0.003, 0.006]    # H2 的成本敏感性（双边成本 × 换手差）
   min_eval_dates: 60
   min_names: 300
+  cost_p_uncorrected: 0.05          # H2“对成本敏感”附注用的未校正单侧 p 门槛（卡 §4；原来写在代码里）
+  ci_min_dates: null                # 各态势 × 各维区间：v1 为 null（所有格都给块自助区间）；下一版本设 20（n < 20 只给点估计）
