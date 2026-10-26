@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-26T17:40:58+11:00",
+ "updated_at": "2026-10-26T17:42:37+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1464,14 +1464,14 @@
       {
        "id": "F3",
        "title": "多策略赛马实验室（同屏净值、指标表、态势分段、近 20 日排行榜）",
-       "status": "in_progress",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
-       "git_commit": null,
+       "git_commit": "7150af8",
        "resume_context": "未开始",
        "depends_on": [
         "F1",
@@ -1487,6 +1487,12 @@
          "status": "in_progress",
          "commit": null,
          "note": "派 Delta"
+        },
+        {
+         "at": "2026-10-26T17:42:37+11:00",
+         "status": "verifying",
+         "commit": "7150af8",
+         "note": null
         }
        ]
       },
