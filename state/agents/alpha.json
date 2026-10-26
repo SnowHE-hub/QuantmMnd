@@ -1,6 +1,6 @@
 {
  "agent": "Alpha",
- "updated_at": "2026-10-26T12:40:00+11:00",
+ "updated_at": "2026-10-26T12:52:00+11:00",
  "tasks": {
   "A1": {
    "status": "completed",
@@ -54,11 +54,19 @@
    "blockers": []
   },
   "D3a": {
-   "status": "done_awaiting_judge",
+   "status": "completed",
    "commits": [
     "68fe76d"
    ],
-   "notes": "V2 每日增量软步骤：quantmind/v2/pillars/daily.py + scripts/v2/daily_v2.sh（capped 3G）+ docs/v2/daily_v2.md；等生产日运行 done 标记、只写新路径、同日重算逐位比对、失败只记录。tests/v2 470 passed、ruff 通过。10-23 实跑 rc 0，features/scores/veto/regime 全部 identical、无 conflict 文件。未安装 cron（建议方案见文档，待用户同意）。10-26 为第一个前瞻日。",
+   "notes": "V2 每日增量软步骤：quantmind/v2/pillars/daily.py + scripts/v2/daily_v2.sh（capped 3G）+ docs/v2/daily_v2.md；等生产日运行 done 标记、只写新路径、同日重算逐位比对、失败只记录。tests/v2 470 passed、ruff 通过。10-23 实跑 rc 0，features/scores/veto/regime 全部 identical、无 conflict 文件。未安装 cron（建议方案见文档，待用户同意）。10-26 为第一个前瞻日。 主控已合并（0b00f2e）。",
+   "blockers": []
+  },
+  "D3b": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "9fff0c7"
+   ],
+   "notes": "早盘公告增量刷新：quantmind/v2/pillars/ann_refresh.py + scripts/v2/premarket_ann.sh；窗口 = A1 规则 2 首个可用日 = D 且带时分的 <= D 09:00、fetched_at <= 截止、按 id 去重；旁路 MacBERT，内存紧或失败降级规则并标明；否决与 pillars-v4 同判定，另存 veto 文件。tests/v2 530 passed（ruff 仅 Delta 的 premarket 文件有 9 条旧问题，非本域）。10-26 实跑 1750 条、否决 4 条（全为退市风险）；数据只到 10-23 22:51 的抓取。未装定时任务；D1 未改。",
    "blockers": []
   }
  },

@@ -100,9 +100,10 @@ bash scripts/v2/premarket_ann.sh --date 2026-10-26 --classifier rule
   `50 11 * * 1-5 bash <仓库>/scripts/v2/premarket_ann.sh >> /home/lenovo/t030_scratch/logs/daily/premarket_ann.log 2>&1`
   （悉尼夏令时结束后（4 月初起）北京比悉尼慢 2 小时，要改成 10:50；或者在 crontab 里设 `CRON_TZ=Asia/Shanghai` 后写 `50 8 * * 1-5`。非交易日脚本自己退出 0。）
 
-## 2026-10-26 早盘实跑（提交见 alpha 状态）
-- `bash scripts/v2/premarket_ann.sh --date 2026-10-26`；单元 `qm-alpha-premarket-ann-20261026T124221`，rc 0，模型模式（macbert-x4v2.2，可用内存 9.8 GB）。
-- 输入：只有 10-23 分区（1765 条，最后抓取 2026-10-23 22:51:46 北京时间）；10-24 至 10-26 没有分区。
+## 2026-10-26 早盘实跑
+- `bash scripts/v2/premarket_ann.sh --date 2026-10-26`：第一次 `20261026T124221`（提交前的代码），第二次 `20261026T124850`（提交 9fff0c7；只改了清单里布尔值的写法）。
+  两次都是 rc 0、模型模式（macbert-x4v2.2，可用内存 9.8 GB），`ann_*.parquet` 逐位相同；两组都保留（只追加）。
+- 输入：只有 10-23 分区（1765 条，最后抓取 2026-10-23 22:51:46 北京时间）；10-24 至 10-26 没有分区（10-23 约 22:50 之后、周末、10-26 凌晨的公告都还没抓到）。
 - 窗口内 1750 条（其中 1615 条只有日期、135 条带时分且在 10-23 15:00 之后；15 条 10-23 盘中公告不进）；在 10-23 研究池里的 535 条。
 - 否决命中 4 条，都是 `veto_delisting_risk`：元道退、*ST康佳A（同时 st_warning）、*ST萃华、*ST卓然；立案 0 条。
-- 产物：`data/line_a_v2/v2/premarket_ann/2026-10-26/{ann,veto,manifest}_20261026T124221.*`。
+- 产物：`data/line_a_v2/v2/premarket_ann/2026-10-26/{ann,veto,manifest}_20261026T124850.*`（D1 取最新一组）。
