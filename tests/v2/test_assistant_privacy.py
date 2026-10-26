@@ -177,6 +177,20 @@ def test_include_holdings_rejects_held_tickers_not_in_question(tmp_path, make_re
     assert res["tickers"] == [HELD] and len(tr.bodies) == 1
 
 
+def test_include_holdings_s2_checks_all_accounts(tmp_path, make_ref, assistant_sources, scripted, private_store):
+    """S2 保险看全库所有账户的持仓：其他账户持有的代码混进 tickers 也拒绝（不只 account 这一个账户）。"""
+    private_store.create_account("另一个账户", "均衡")
+    private_store.add_lot("另一个账户", ticker="600000.SH", buy_date="2026-09-01", shares=300, price=10.11, fees=5.0)
+    tr = scripted([{"content": json.dumps({"as_of": "2026-10-23", "answer": "数据里没有。", "claims": []}, ensure_ascii=False)}])
+    deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr,
+                      store_fn=lambda: private_store, diagnose_fn=fake_diagnosis, base_dir=tmp_path / "a")
+    with pytest.raises(en.AskRefusedError) as e:
+        en.ask("大盘怎么样", deps, tickers=["600000.SH"], include_holdings=True, account=ACCOUNT)
+    assert e.value.code == 422 and "tickers" in e.value.reasons[0] and tr.bodies == []
+    res = en.ask("浦发银行最近怎么样", deps, tickers=["600000.SH"], include_holdings=True, account=ACCOUNT)
+    assert res["tickers"] == ["600000.SH"] and len(tr.bodies) == 1
+
+
 def test_engine_uses_reconciliation_and_code_table(tmp_path, make_ref, assistant_sources, scripted, private_store):
     tr = scripted([{"content": json.dumps({"as_of": "2026-10-23", "answer": "数据里没有。", "claims": []}, ensure_ascii=False)}])
     deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr,
