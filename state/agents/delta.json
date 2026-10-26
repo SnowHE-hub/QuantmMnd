@@ -1,6 +1,6 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-26T13:30:00+11:00",
+ "updated_at": "2026-10-26T17:42:25+11:00",
  "tasks": {
   "F1": {
    "status": "completed",
@@ -55,6 +55,19 @@
     "推荐风格是规则映射，页面与接口都标“未经 A5 / G3 验证”；μ 来自临时 ENS 十分位的历史 20 日超额（interim，含模型选择偏差）",
     "候选过滤加了“凯利上限 > 0”（require_positive_kelly）：真实数据 2026-10-23 上四维合成前十的 ENS 都在低分位、μ ≤ 0，不加这条前十全部是 0 仓位；这条是看到结果后加的过滤规则（不是按回测收益挑的），已在汇报里说明",
     "验证（dev 栈 5181 → 8790，测试库）：build 0 错误；unit 21/21；E2E 全套 104/104；契约 39/39；pytest tests/v2 394 passed（含 test_premarket 55）；同步脚本 42/42；D1 变异 14/14 抓到"
+   ],
+   "blockers": []
+  },
+  "F3": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "7150af8"
+   ],
+   "notes": [
+    "前端 frontend/src/components/arena/ArenaLabView.tsx + api/arena.ts + align.ts：确认性比较、指标表、市场阶段分段、近20日排行榜、同屏净值（页面数字全来自 /api/v2/arena/*，红涨绿跌）",
+    "修复：同屏净值面板在接口后台刷新时清空已选组合（重置依赖改为批次/资金档/矩阵大小）",
+    "验证：build 0 错误；unit 25/25；E2E 115/115（组 a 14/14，含空矩阵/单档/缺字段构造）；契约 39/39",
+    "E2E 在 WSL 用 Windows 的 node.exe 跑（Edge CDP 在 Windows 本地）；frontend/node_modules 为 npm ci 新装（已 gitignore）"
    ],
    "blockers": []
   }

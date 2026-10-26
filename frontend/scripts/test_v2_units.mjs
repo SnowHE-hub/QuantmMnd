@@ -149,6 +149,41 @@ check('U20. 422：校验错误整组交给页面（一次全部显示）；CSV �
 const directFetch = Object.entries(code2).filter(([f, s]) => f.startsWith('components/holdings/') && /\bfetch\(|['"`]\/api\//.test(strip(s))).map(([f]) => f);
 check('U21. 持仓页组件不直接 fetch、不手写 /api 路径（全部经 api/holdings.ts）', directFetch.length === 0, directFetch.join(' '));
 
+// ---------------------------------------------------------------- 7. F3 赛马实验室：同屏净值的对齐、run key 解析、pp 格式；页面源码的措辞与取数约束
+const A = await import('../src/components/arena/align.ts');
+const nav = (pairs) => pairs.map(([date, equity]) => ({ date: `${date}T00:00:00.000`, equity }));
+const al = A.alignNav([
+  { key: 'a', nav: nav([['2022-02-14', 100], ['2022-02-15', 110], ['2022-02-16', 121], ['2022-02-17', 99]]) },
+  { key: 'b', nav: nav([['2022-02-15', 200], ['2022-02-16', null], ['2022-02-17', 180], ['2022-02-18', 190]]) },
+]);
+check('U22. 同屏净值对齐：只取所有组合都有总资产的交易日（缺值那天不算），以共同起点为 1，共同区间收益 = 终点 / 起点 − 1',
+  JSON.stringify(al.dates) === JSON.stringify(['2022-02-15', '2022-02-17']) && al.series.a[0] === 1 && Math.abs(al.series.a[1] - 0.9) < 1e-12 && al.series.b[1] === 0.9
+    && Math.abs(al.periodReturn.a + 0.1) < 1e-12 && Math.abs(al.periodReturn.b + 0.1) < 1e-12 && al.commonStart === '2022-02-15' && al.reason === null,
+  JSON.stringify({ d: al.dates, a: al.series.a, pr: al.periodReturn }));
+const none = A.alignNav([{ key: 'a', nav: nav([['2022-01-03', 1]]) }, { key: 'b', nav: nav([['2023-01-03', 1]]) }]);
+const badNav = A.alignNav([{ key: 'a', nav: nav([['2022-01-03', null]]) }]);
+check('U23. 没有共同交易日 / 没有可用总资产 / 没选组合：不画、不补数，给出原因',
+  none.dates.length === 0 && /没有共同的交易日/.test(none.reason) && badNav.dates.length === 0 && /没有可用的逐日总资产/.test(badNav.reason) && A.alignNav([]).reason === '还没有选组合',
+  [none.reason, badNav.reason].join(' | '));
+const pk = A.parseRunKey('LE_ENS_X1_n10_s4_p0_100000_main+chinext');
+check('U24. run key 解析（登记格式）与 fmtPp（年化差 → pp，负号 U+2212，缺失 —）',
+  pk?.style === 'ENS' && pk.exit === 'X1' && pk.n === 10 && pk.phase === 0 && pk.aum === 100000 && pk.boards === 'main+chinext' && A.parseRunKey('../etc') === null
+    && A.fmtPp(-0.045632) === '−4.56pp' && A.fmtPp(0.0174, 1) === '+1.7pp' && A.fmtPp(null) === '—' && A.fmtPp(NaN) === '—',
+  [A.fmtPp(-0.045632), A.fmtPp(0.0174, 1)].join(' '));
+const arenaFiles = fs.readdirSync(path.join(src, 'components', 'arena')).map((f) => path.join(src, 'components', 'arena', f));
+const arenaCode = Object.fromEntries(arenaFiles.map((f) => [path.relative(src, f).replace(/\\/g, '/'), strip(fs.readFileSync(f, 'utf8'))]));
+const arenaBad = [];
+for (const [f, s] of Object.entries(arenaCode)) {
+  if (/\bfetch\(|['"`]\/api\//.test(s)) arenaBad.push(`${f}：直接 fetch 或手写 /api 路径`);
+  if (/\b20\d\d-\d\d-\d\d\b/.test(s.replace(/'\d{4}-\d{2}-\d{2}'/g, ''))) arenaBad.push(`${f}：写死日期`);
+  if (/\?\?\s*-?\d+(\.\d+)?\s*[)}]|\|\|\s*-?\d*\.\d+/.test(s.replace(/\?\?\s*0\b/g, ''))) arenaBad.push(`${f}：兜底数字`);
+  if (/无效|更差|最优|胜出|胜率|赢家|切换到|采用(这个|该|第一)/.test(s)) arenaBad.push(`${f}：超出登记的措辞`);
+  if (/spec\??\.(success|interval)/.test(s)) arenaBad.push(`${f}：用了已被改动 5 替换的 spec.success / spec.interval 文字`);
+}
+for (const [f, s] of Object.entries(arenaCode)) for (const m of s.matchAll(/useApi<[^>]*>\(\s*([^)]*?)\)/g)) if (!/^arenaPaths\./.test(m[1].trim())) arenaBad.push(`${f}：useApi(${m[1]}) 不经 api/arena.ts`);
+check('U25. 赛马页源码：只经 api/arena.ts 的 arenaPaths 取数，不直接 fetch、不写死日期或兜底数字，没有“无效 / 更差 / 最优 / 切换到”之类超出登记的措辞，不用过时的 spec.success / spec.interval',
+  arenaBad.length === 0 && Object.keys(arenaCode).length >= 2, arenaBad.join('；') || `${Object.keys(arenaCode).length} 个文件`);
+
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

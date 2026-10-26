@@ -1,11 +1,11 @@
 import React from 'react';
-import { Hourglass, LineChart, Swords } from 'lucide-react';
+import { Hourglass, LineChart } from 'lucide-react';
 
 // 占位页：如实说明在等哪个后端模块，不显示任何数字（任务编号除外），不放示例行、示意图或模拟结果，
 // 也不请求还不存在的接口（本批只用现有接口）。后端模块完成并通过验收后，由前端任务 F2 / F3 / F4 接入真实接口。
-// （“我的持仓”已由 F2 接入真实接口：components/holdings/HoldingsAdvisorView.tsx，不再是占位页）
+// （“我的持仓”已由 F2 接入真实接口：components/holdings/HoldingsAdvisorView.tsx；“多策略赛马”已由 F3 接入：components/arena/ArenaLabView.tsx，都不再是占位页）
 interface PlaceholderSpec {
-  key: 'postmarket' | 'arena';
+  key: 'postmarket';
   title: string;
   icon: React.ReactNode;
   headline: string; // 例如 “待后端 D2 完成”
@@ -26,18 +26,6 @@ const SPECS: Record<PlaceholderSpec['key'], PlaceholderSpec> = {
     ],
     willShow: ['市场回顾', '持仓盈亏归因', '昨日建议的事后对错（与 /api/forward 同一口径：次日开盘复权入场）', '赛马当日排名', '各维度、各 Agent 的命中率', '明日观察清单'],
     frontendTask: 'F4',
-  },
-  arena: {
-    key: 'arena',
-    title: '策略实验室 · 多策略赛马',
-    icon: <Swords className="w-5 h-5 text-sky-400" />,
-    headline: '待赛马竞技场接口完成',
-    waitingFor: [
-      { task: 'G1', owner: 'Gamma', files: 'quantmind/v2/arena/（竞技场模拟器）' },
-      { task: 'G3', owner: 'Gamma', files: 'quantmind/v2/api/arena.py（全矩阵结果与排行榜接口）' },
-    ],
-    willShow: ['各策略同屏净值', '指标表（同一模拟器、同一套执行规则与费用）', '按市场态势分段的表现', '近期排行榜（只作展示，不自动切换实盘规则）', '确认性比较的置信区间与多重比较说明'],
-    frontendTask: 'F3',
   },
 };
 
