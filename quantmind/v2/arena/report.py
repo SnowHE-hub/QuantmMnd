@@ -275,6 +275,12 @@ def segment_conditions(batch: str, runs: pd.DataFrame, labels: pd.DataFrame, mkt
 
 # ------------------------------------------------------------------ 近 20 日排行榜
 def leaderboard(batch: str, runs: pd.DataFrame, days: int = LB_DAYS) -> dict:
+    return leaderboard_from(runs, lambda k: nav(batch, k), days)
+
+
+def leaderboard_from(runs: pd.DataFrame, get_nav, days: int = LB_DAYS) -> dict:
+    """runs：index = key，列 block / aum / n / style / exit / phase / checks_passed；get_nav(key) → 总资产序列。
+    G3 报告与每日增量（arena/daily.py）共用。"""
     out = {"note": LB_NOTE, "days": days, "tiers": {}}
     for aum, t in TIERS.items():
         a = runs[(runs["block"] == "A") & (runs["aum"] == aum) & (runs["n"] == t["primary_n"]) & runs["checks_passed"]]
@@ -282,7 +288,7 @@ def leaderboard(batch: str, runs: pd.DataFrame, days: int = LB_DAYS) -> dict:
         for (style, x), g in a.groupby(["style", "exit"]):
             per, span = [], None
             for k in g.sort_values("phase").index:
-                eq = nav(batch, k)
+                eq = get_nav(k)
                 if len(eq) > days:
                     per.append(float(eq.iloc[-1] / eq.iloc[-days - 1] - 1))
                     span = (str(eq.index[-days - 1].date()), str(eq.index[-1].date()))
