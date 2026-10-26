@@ -3,8 +3,9 @@
 输入：一个矩阵批次 <OUT>/matrix/<batch>/（store.save 写的 summary.json + nav.parquet）。
 输出：<batch>/report_<时间>/ 下的 confirmatory.json、leaderboard.json、report_meta.json、report.md 与各张 parquet 表；
 每次分析都是新目录，不覆盖。
-- 确认性（§5.1）：只算 C1–C4（K 块，ENS + X1 对 ENS + X0，主 N，4 个相位配对），95% 区间下限 > 0 才写"检测到"，另报 98.75%；
-  §7 的失效条件逐条核对（缺运行 / 会计核对不通过 / 共同日 < 750 → "未能检验"）。
+- 确认性：只算 C1–C4（K 块，ENS + X1 对 ENS + X0，主 N，4 个相位配对），按登记后改动 5 / 5.10（kblock.py）：
+  单侧检验 + 4 档 Holm 为主判定，双侧 95% / 98.75% 区间只作展示；失效（缺运行 / 会计核对不通过 / 共同日 < 750）
+  → "无法进行可靠确认性推断"。
 - 描述性（§5.2）：全部组合的分布（跨相位的中位数、最小、最大），五类事先列出的对比，市场阶段分段；不给显著性结论，
   报告里标"描述性，未校正多重比较"。不通过会计核对的运行单列、不进统计；跳过决策日 > 10% 的组合标注。
 - 近 20 日排行榜：每档主 N、A 块 40 个"风格 × 退出"，4 个相位最近 20 个交易日净收益的平均，只作展示，不自动切换任何规则。
@@ -288,7 +289,7 @@ def leaderboard(batch: str, runs: pd.DataFrame, days: int = LB_DAYS) -> dict:
             if per:
                 rows.append({"style": style, "exit": x, "ret_mean": float(np.mean(per)), "ret_by_phase": per,
                              "n_phases": len(per), "from": span[0], "to": span[1]})
-        rows.sort(key=lambda r: -r["ret_mean"])
+        rows.sort(key=lambda r: (-r["ret_mean"], r["style"], r["exit"]))   # 精确并列按组合名字典序（只影响展示，Judge P3.2 S5）
         for i, r in enumerate(rows):
             r["rank"] = i + 1
         out["tiers"][str(aum)] = {"label": t["label"], "n": t["primary_n"], "rows": rows,
