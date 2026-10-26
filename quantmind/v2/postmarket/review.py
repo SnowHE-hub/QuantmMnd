@@ -2,8 +2,10 @@
 
 - 只用 d 当天收盘及以前可得的数据；每个数字带来源字段或证据编号；缺数据写"—"和原因（status = missing / reason）。
 - 个人持仓只在本机使用：只读打开本机持仓库，不调用任何外部模型，不写日志、不落盘；没有账户参数时只给公开部分。
-- 昨日建议：前一交易日（以及第 h 个交易日之前）的 B4 持仓诊断按当时收盘数据重算（B4 的诊断时点正确，有"未来数据不改变结果"的测试），
-  另读当天的 D1 盘前计划产物（有才读，D1 合并前没有）和正式日报的委托；用 api_analytics.forward 评价（/api/forward 同口径）。
+- 昨日建议：前一交易日（以及第 h 个交易日之前）的 B4 持仓诊断与 D1 盘前计划都不落盘，按决策日当时的收盘数据重算
+  （quantmind.v2.exits.diagnose / quantmind.v2.premarket.build；两者都时点正确），输出里标 recomputed = true 并写明
+  "不是当时页面上实际展示的那一版"；D1 只评价精选候选（持仓操作清单就是 B4，不重复计数）；另评价正式日报的委托。
+  用 api_analytics.forward 评价（/api/forward 同口径）。严格回看（持久化每天的诊断）见 docs/v2/postmarket.md 的设计说明，未实现。
 - 赛马只读 G3 的产物（arena 接口的 leaderboard），只展示、不切换任何规则。
 命令行（本机）：PYTHONPATH=. python -m quantmind.v2.postmarket.review --date 2026-10-23 [--account 名称]
 """
@@ -39,6 +41,10 @@ def _missing(reason: str) -> dict:
     return {"status": "missing", "reason": reason}
 
 
+RECOMPUTED = {"recomputed": True, "recomputed_note": "按决策日当时的收盘数据重算，不是当时页面上实际展示的那一版"
+              "（诊断 / 计划不落盘；B4 与 D1 都是时点正确的，但之后改过账本、补过数据时结果会不同）"}
+
+
 # ---------------------------------------------------------------------------- 默认数据源
 def default_scores(d) -> tuple[pd.DataFrame | None, str | None]:
     """d 当天或之前最近一份四维评分（研究池）。"""
@@ -71,9 +77,16 @@ def default_formal(d) -> dict | None:
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
-def default_premarket(d, cfg: dict) -> dict | None:
-    p = OUT / cfg["suggestions"]["premarket_path"].format(date=str(pd.Timestamp(d).date()))
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+def default_premarket(d) -> dict:
+    """D1 盘前计划不落盘：按 d 当时的数据用 D1 的生成器重算（只要公开部分：不传账户，持仓操作清单就是 B4，已单独评价）。"""
+    from quantmind.v2.premarket.build import build_plan, load_inputs
+    try:
+        inp = load_inputs(str(pd.Timestamp(d).date()))
+    except FileNotFoundError as e:
+        return {"_missing": f"D1 输入不全：{e}"}
+    if inp.scores is None and inp.regime is None:
+        return {"_missing": f"{pd.Timestamp(d).date()} 既没有态势标注也没有四维评分，D1 生成不了计划：" + "；".join(inp.notes)}
+    return build_plan(inp)
 
 
 def default_diagnose(store, account, d):
@@ -115,7 +128,7 @@ class PMDeps:
         return self.prices_fn()
 
     def premarket(self, d):
-        return (self.premarket_fn or (lambda x: default_premarket(x, self.cfg)))(d)
+        return (self.premarket_fn or default_premarket)(d)
 
     def redteam(self, d, source, horizon):
         if self.redteam_fn is None:
@@ -201,16 +214,20 @@ def suggestions_section(deps: PMDeps, account: str | None, d) -> dict:
                     items = _diag_items(deps.diagnose_fn(store, account, dh))
                     tk = {i["ticker"] for i in items} | {i["candidate"] for i in items if i.get("candidate")}
                     blk["holdings"] = ev.evaluate_actions(items, deps.forward(sorted(tk), dh, (h,)), h, min_n,
-                                                          "B4 持仓诊断（按当时收盘数据重算）") | {"local_only": True}
+                                                          "B4 持仓诊断") | {"local_only": True} | RECOMPUTED
                 except KeyError as e:
                     blk["holdings"] = _missing(str(e.args[0] if e.args else e))
-        pm = deps.premarket(dh)
-        if pm:
-            items = [{"ticker": x["ticker"], "action": x.get("action") or x.get("side")} for x in pm.get("actions", [])]
-            blk["premarket"] = ev.evaluate_actions(items, deps.forward(sorted({i["ticker"] for i in items}), dh, (h,)), h, min_n,
-                                                   "D1 盘前计划") if items else _missing("D1 产物里没有操作建议")
+        # D1 盘前计划：不落盘，按当时数据重算；只评价精选候选（买入建议）。持仓操作清单照搬 B4，已在上面评价，不重复计数
+        pm = deps.premarket(dh) or {"_missing": "D1 没有返回计划"}
+        rows = (pm.get("candidates") or {}).get("rows") or []
+        if pm.get("_missing"):
+            blk["premarket"] = _missing(pm["_missing"]) | RECOMPUTED
+        elif not rows:
+            blk["premarket"] = _missing("D1 计划里没有精选候选：" + str((pm.get("candidates") or {}).get("reason") or "—")) | RECOMPUTED
         else:
-            blk["premarket"] = _missing("这一天没有 D1 盘前计划产物（D1 合并前没有）")
+            orders = [{"side": "buy", "ticker": r["ticker"], "rank": r.get("rank")} for r in rows]
+            blk["premarket"] = ev.evaluate_orders(orders, deps.forward(sorted({o["ticker"] for o in orders}), dh, (h,)), h, min_n) \
+                | {"source": f"D1 盘前计划的精选候选（{pm.get('version')}）", "rule": "候选当作买入建议：之后超额 > 0 算对"} | RECOMPUTED
         rep = deps.formal_fn(dh)
         orders = [o for t in (rep or {}).get("tiers", {}).values() for o in t.get("orders_next_open", [])]
         orders = list({(o["side"], o["ticker"]): o for o in orders}.values())
@@ -228,7 +245,9 @@ def hitrates_section(deps: PMDeps, d) -> dict:
     out = {"date": str(d.date()), "decided": None if dh is None else str(dh.date()), "horizon_td": h, "disclaimer": ev.DISCLAIMER}
     sc, sdate = deps.scores_fn(dh)
     if sc is None or sdate != str(dh.date()):
-        out["pillars"] = _missing(f"{dh.date()} 没有四维评分文件（评分不是每天都有）" if dh is not None else "交易日历不够")
+        out["pillars"] = _missing(f"{dh.date()} 没有四维评分文件（评分不是每天都有）。只用决策日当天的评分、不往前找最近一份："
+                                  f"命中率要和 {h} 日持有期的起点对齐，换成更早的评分会把持有期拉长、口径就变了"
+                                  if dh is not None else "交易日历不够") | {"nearest_earlier_score_date": sdate}
     else:
         pool = list(sc.index[sc["in_pool"]]) if "in_pool" in sc else list(sc.index)
         fw = deps.forward(pool, dh, (h,), pool)
