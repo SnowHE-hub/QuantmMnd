@@ -35,6 +35,20 @@ from quantmind.v2.pillars.common import (
 from quantmind.v2.pillars.spec import PILLARS
 
 SCORE_COLS = [f"score_{p}" for p in PILLARS]
+
+
+def _loaded_code() -> dict:
+    """实际加载的代码文件的 git blob 哈希（Judge 建议 3：快照里的 HEAD 不一定是加载的代码）。"""
+    import hashlib
+    from pathlib import Path
+    out = {}
+    for f in (Path(__file__), Path(__file__).with_name("score.py"), Path(__file__).with_name("common.py")):
+        b = f.read_bytes()
+        out[f.name] = hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest()
+    return out
+
+
+LOADED_CODE = _loaded_code()
 STATES = ("offense", "range_rotation", "high_vol_defense", "liquidity_crisis", "ebb_recovery")
 
 
@@ -94,7 +108,9 @@ def eval_daily(panel: pd.DataFrame, states: pd.Series, weights: dict, share: flo
     rows, prev = [], {"reg": None, "eq": None, "glob": None}
     for d, g in panel.groupby("as_of", sort=True):
         s = states.get(d)
-        w = np.asarray(weights[s]["weights"] if s in weights else eq)
+        if s not in weights:                               # 未知态势：显式报错，不静默回退等权（Judge P1.2-A5 建议 2）
+            raise KeyError(f"no weights for regime state {s!r} on {d}")
+        w = np.asarray(weights[s]["weights"])
         g = g.copy()
         g["c_reg"], g["c_eq"], g["c_glob"] = composite(g, w), composite(g, eq), composite(g, weights["global"]["weights"])
         r = {"as_of": d, "state": s, "n": int(len(g))}
@@ -173,14 +189,18 @@ def politis_white(x: np.ndarray) -> int:
     return int(max(1, min(round(b), n // 2)))
 
 
-def state_pillar_ic(ic: pd.DataFrame, states: pd.Series, block: int, n_boot: int, seed: int) -> list[dict]:
+def state_pillar_ic(ic: pd.DataFrame, states: pd.Series, block: int, n_boot: int, seed: int,
+                    ci_min_dates: int | None = None) -> list[dict]:
     """各态势 × 各维的平均 RankIC 与块自助 95% 区间（描述性）。"""
     out = []
     st = states.reindex(ic.index)
     for s in (*STATES, "all"):
         sub = ic if s == "all" else ic[st == s]
         for c in SCORE_COLS:
-            t = boot_test(sub[c].to_numpy(), min(block, max(1, len(sub) // 2)), n_boot, seed) if len(sub) >= 2 else {"n": len(sub)}
+            if ci_min_dates and len(sub) < int(ci_min_dates):   # 小样本：只给点估计（Judge 建议 5；v1 的配置为 null，行为不变）
+                t = {"theta": float(sub[c].mean()) if len(sub) else None, "ci95": None}
+            else:
+                t = boot_test(sub[c].to_numpy(), min(block, max(1, len(sub) // 2)), n_boot, seed) if len(sub) >= 2 else {"n": len(sub)}
             out.append({"state": s, "pillar": c[6:], "n_dates": int(len(sub)), "mean_ic": t.get("theta"), "ci95": t.get("ci95")})
     return out
 
@@ -205,7 +225,7 @@ def decide(tests: dict, cfg: dict) -> dict:
             if sens:
                 v["note_block_sensitive"] = sens
             if h == "H2":
-                cs = [c for c, r in t["cost"].items() if (r.get("p_one_sided") or 1) > 0.05]
+                cs = [c for c, r in t["cost"].items() if (r.get("p_one_sided") or 1) > float(W["cost_p_uncorrected"])]
                 if cs:
                     v["note_cost_sensitive"] = cs
         else:
@@ -358,8 +378,8 @@ def run(allow_dirty: bool = False, log=print) -> dict:
     verdict = decide(tests, cfg)
     half = e.index[len(e) // 2]
     desc = {
-        "state_pillar_ic_train": state_pillar_ic(tr_ic, states, blk, B, seed),
-        "state_pillar_ic_eval": state_pillar_ic(daily_ic(ev, SCORE_COLS), states, blk, B, seed),
+        "state_pillar_ic_train": state_pillar_ic(tr_ic, states, blk, B, seed, W["ci_min_dates"]),
+        "state_pillar_ic_eval": state_pillar_ic(daily_ic(ev, SCORE_COLS), states, blk, B, seed, W["ci_min_dates"]),
         "eval_by_state": {s: {"d1_mean": float(g["d1"].mean()), "d2_mean": float(g["d2"].mean()), "n": int(len(g))}
                           for s, g in e.groupby("state")},
         "global_vs_equal": {"d1": boot_test(e["d1_glob"].to_numpy(), blk, B, seed), "d2": boot_test(e["d2_glob"].to_numpy(), blk, B, seed)},
@@ -374,7 +394,7 @@ def run(allow_dirty: bool = False, log=print) -> dict:
     for name, df in (("eval_daily.parquet", e.reset_index()), ("train_ic_daily.parquet", tr_ic.reset_index())):
         if not write_new(od / name, df):                   # 中断的上一次运行留下的同名文件：必须逐位相同，否则报错（不覆盖）
             pd.testing.assert_frame_equal(pd.read_parquet(od / name), df, check_exact=True)
-    snap = {"card": _card_info(), "code_commit": git_head(), "params": W, "scores_files_sha256": [s["sha256"] for s in sigs],
+    snap = {"card": _card_info(), "code_commit": git_head(), "code_loaded": LOADED_CODE, "params": W, "scores_files_sha256": [s["sha256"] for s in sigs],
             "price_panel": file_sig(price_panel_path()), "regime": file_sig(OUT / W["regime_file"]),
             "stk_limit": file_sig(latest("stk_limit")), "seconds": round(time.time() - t0, 1),
             "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}

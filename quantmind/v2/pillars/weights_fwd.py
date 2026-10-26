@@ -53,19 +53,22 @@ def latest_ledger() -> pd.DataFrame | None:
 
 def append(rows: pd.DataFrame, input_sigs: dict) -> str:
     """把新决策日的逐日记录追加成一份新的 ledger 文件。rows 至少有 as_of、d1、d2、d3；已有日期只核对、不改。"""
+    import json
     old = latest_ledger()
+    prev: dict = {}
     if old is not None:
         dup = rows["as_of"].isin(old["as_of"])
         if dup.any():
             raise RuntimeError("rows for already-recorded dates; history is never recomputed")
-        prev = old.attrs.get("input_sigs") or {}
+        last = sorted(out_dir().glob("ledger_*.sigs.json"))
+        prev = json.loads(last[-1].read_text(encoding="utf-8")) if last else {}
         changed = [k for k, v in prev.items() if input_sigs.get(k) not in (None, v)]
         if changed:
             raise RuntimeError(f"inputs of recorded dates changed: {changed[:5]}")
         rows = pd.concat([old, rows], ignore_index=True)
     out = out_dir() / f"ledger_{time.strftime('%Y%m%dT%H%M%S')}.parquet"
     write_new(out, rows.sort_values("as_of").reset_index(drop=True))
-    write_json(out.with_suffix(".sigs.json"), input_sigs)
+    write_json(out.with_suffix(".sigs.json"), {**prev, **input_sigs})
     return str(out)
 
 
