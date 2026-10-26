@@ -43,9 +43,12 @@ NO_DB = "本机持仓库尚未创建（还没有新建过账户）"
 _PRIVATE_SEG = re.compile(r"^(/api/v2/holdings/(?:accounts|diagnosis))/[^/?]+")
 
 
+PRIVATE_PREFIXES = ("/api/v2/holdings", "/api/v2/postmarket", "/api/v2/assistant")    # 查询参数可能带账户名
+
+
 def redact_path(p: str) -> str:
-    """访问日志里的请求路径脱敏：去掉查询参数，路径里的账户名 / 股票代码换成 ***。其他路径原样返回。"""
-    if not p.startswith("/api/v2/holdings"):
+    """访问日志里的请求路径脱敏：去掉查询参数（account= 等），路径里的账户名 / 股票代码换成 ***。其他路径原样返回。"""
+    if not p.startswith(PRIVATE_PREFIXES):
         return p
     base, sep, _ = p.partition("?")
     return _PRIVATE_SEG.sub(r"\1/***", base) + ("?***" if sep else "")
