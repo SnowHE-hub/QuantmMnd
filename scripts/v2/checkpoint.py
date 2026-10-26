@@ -160,6 +160,11 @@ def main() -> None:
     ap.add_argument("--note")
     ap.add_argument("--report")
     a = ap.parse_args()
+    # 守护拉起的无人值守会话（环境里带 QM_V2_UNATTENDED=1）不能记验收结论、不能标 completed：10-26 17:34 那次会话
+    # 15 分钟里用 2–5 分钟一份的快速复核把 5 个任务标成了 pass，主控不采纳。验收结论只由交互式主控记录
+    if os.environ.get("QM_V2_UNATTENDED") == "1" and (a.cmd == "judge" or (a.cmd == "set" and a.status == "completed")):
+        sys.exit("unattended session: recording Judge verdicts or marking tasks completed is reserved for the interactive "
+                 "orchestrator; leave the Judge report under docs/v2/judge/ and keep the task verifying")
     if a.cmd in ("show", "next", "validate", "done"):
         d = load()
         if a.cmd == "show":
