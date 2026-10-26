@@ -111,7 +111,11 @@ NAMES = [ACCOUNT, "Zhang San Retire"]
     ("我想比较这 2 只股票", False),                           # 小整数计数
     ("宁德时代一季报怎么样", False), ("万科最近有什么公告", False),
     ("600000 最近 20 天走势", False),                          # 代码表里的 6 位代码
-    ("贵州茅台 ROE 是多少", False)])
+    ("贵州茅台 ROE 是多少", False),
+    ("每 10 股派 5 元合理吗", False), ("每10股派5元合理吗", False),          # 分红送转：股数是方案基数
+    ("宁德时代 10 股送 3 股转 4 股是什么意思", False), ("10股转增4股算多吗", False),
+    ("每 10 股派 5 元，我有 1200 股能分多少", True),               # 分红表达之外的持仓股数照拦
+    ("有 700 股的话分红多少", True)])
 def test_question_screening(q, blocked, make_ref):
     ref = make_ref()
     why = screen_question(q, NAMES, is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")))
