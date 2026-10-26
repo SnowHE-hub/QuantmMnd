@@ -48,15 +48,19 @@ const code = Object.fromEntries(files.map((f) => [path.relative(src, f).replace(
 // 去掉注释后再查（注释里允许举例）
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
-const ALLOWED = ['/market/', '/formal/', '/brain/', '/bypass/', '/forward_ic', '/redteam/'];
+const ALLOWED = ['/market/', '/formal/', '/brain/', '/bypass/', '/forward_ic', '/redteam/', '/v2/premarket/'];
+// D1：盘前作战的路径集中在 api/premarket.ts 的 premarketPaths（只读 GET）；组件里写 premarketPaths.xxx，这里按那个文件里的字面路径核对
+const pmSrc = fs.readFileSync(path.join(src, 'api', 'premarket.ts'), 'utf8');
+const pmPaths = [...pmSrc.slice(pmSrc.indexOf('export const premarketPaths')).matchAll(/[`'"](\/v2\/[^`'"$?]*)/g)].map((m) => m[1]);
 const calls = [];
 for (const [f, s] of Object.entries(code)) {
   if (f.endsWith('v2/useApi.ts')) continue; // 钩子本身的定义，不是调用
   for (const m of strip(s).matchAll(/useApi<[^>]*>\(\s*([^)]*?)\)/g)) calls.push({ f, arg: m[1] });
 }
-const paths = calls.map((c) => ({ ...c, p: (c.arg.match(/[`'"](\/[^`'"$?]*)/) || [])[1] ?? null }));
+const helperPath = (arg) => { const k = (arg.match(/premarketPaths\.(\w+)/) || [])[1]; return k ? (pmPaths.find((x) => x === `/v2/premarket/${k}`) ?? (k === 'plan' ? pmPaths.find((x) => x === '/v2/premarket/') : null) ?? null) : null; };
+const paths = calls.map((c) => ({ ...c, p: (c.arg.match(/[`'"](\/[^`'"$?]*)/) || [])[1] ?? helperPath(c.arg) }));
 const bad = paths.filter((c) => c.p === null || !ALLOWED.some((a) => c.p.startsWith(a)));
-check('U8. 盘前作战室 / V2 组件 / 侧栏只请求本批允许的现有接口（market、formal、brain、bypass、forward_ic、redteam）',
+check('U8. 盘前作战室 / V2 组件 / 侧栏只请求允许的接口（market、formal、brain、bypass、forward_ic、redteam、D1 的 /v2/premarket/*，后者只经 api/premarket.ts）',
   paths.length >= 6 && bad.length === 0, bad.length ? JSON.stringify(bad) : `${paths.length} 处：${[...new Set(paths.map((c) => c.p))].join(' ')}`);
 const v2api = Object.entries(code).filter(([, s]) => /\/api\/v2\/|['"`]\/v2\//.test(strip(s))).map(([f]) => f);
 const rawFetch = Object.entries(code).filter(([f, s]) => !f.endsWith('useApi.ts') && /\bfetch\(/.test(strip(s))).map(([f]) => f);

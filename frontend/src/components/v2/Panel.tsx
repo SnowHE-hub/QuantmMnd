@@ -21,7 +21,14 @@ export const Panel: React.FC<{
           {subtitle && <div className="text-[11px] text-slate-400 mt-0.5">{subtitle}</div>}
         </div>
       </div>
-      {actions}
+      <div className="flex items-center gap-2">
+        {sources.some((s) => s.refreshing) && (
+          <span className="px-1.5 py-0.5 rounded border border-amber-800 bg-amber-950/60 text-amber-300 text-[10px]" data-testid="panel-refreshing">
+            更新中
+          </span>
+        )}
+        {actions}
+      </div>
     </div>
     <div className="flex-1 min-w-0">{children}</div>
     <DataProvenance sources={sources} note={note} />

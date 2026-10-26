@@ -11,7 +11,7 @@ import { BrainPanel } from './BrainPanel';
 import { BypassPanel } from './BypassPanel';
 import { RedTeamPanel } from './RedTeamPanel';
 import { ForwardIcPanel } from './ForwardIcPanel';
-import { ComingSoonPanel } from './ComingSoonPanel';
+import { D1Plan } from './D1Plan';
 
 interface Props {
   selectedDate: string;
@@ -22,8 +22,9 @@ interface Props {
 
 const MODE_CN: Record<string, string> = { preview: '首次调仓前预览（尚未成交）', live: '实盘纸面跟踪' };
 
-// 盘前作战室 v0：只用现有的真实接口（/api/market、/api/formal、/api/brain、/api/bypass、/api/forward_ic、/api/redteam）。
-// 页面上的每个数字都来自这些接口；接口没有的（四维评分、态势分类、个人持仓诊断、挂单区间）不显示、不估算。
+// 盘前作战室（D1）：上半部分是盘前作战计划（/api/v2/premarket/{date}：态势定调、推荐风格、持仓操作清单、精选候选），
+// 下半部分是 v0 已有的面板（/api/market、/api/formal、/api/brain、/api/bypass、/api/forward_ic、/api/redteam）。
+// 页面上的每个数字都来自这些接口；后端没有盘前作战接口时如实说明，不显示、不估算。
 export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates, onSelectTicker }) => {
   const d = selectedDate;
   const [icH, setIcH] = useState(5);
@@ -71,7 +72,7 @@ export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates
           <Sunrise className="w-5 h-5 text-amber-400" />
           <h2 className="text-base font-bold text-white">盘前作战室</h2>
           <span className="px-2 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300 text-[11px] font-mono" data-testid="pm-v0-badge">
-            v0
+            D1
           </span>
           <span className="text-xs text-slate-400">
             截面 <span className="font-mono text-cyan-300" data-testid="pm-date">{d || DASH}</span>
@@ -79,9 +80,9 @@ export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates
           </span>
         </div>
         <p className="mt-2 text-xs text-slate-400 leading-relaxed" data-testid="pm-v0-note">
-          v0 只用现有的真实接口拼成：市场状态、正式计划的下一交易日开盘委托、Agent 大脑、今日重大事件、前瞻验证、红队规则。
-          四维评分、市场态势分类、个人持仓诊断、精选候选与挂单区间要等后端模块完成后才会出现在这里；在那之前页面不显示任何估算值。
-          委托是纸面账户按规则生成的，不是投资建议；模型的证据等级看下方的前瞻验证和批准时的证据原文。
+          盘前作战计划：态势定调（regime-v3 规则态势）→ 推荐风格与仓位上限（规则映射，未经 A5 / G3 验证）→ 持仓操作清单（B4 持仓诊断）→
+          精选候选（pillars-v4 四维评分与否决：四维拆解、买入逻辑、风险、建议仓位与挂单区间，每条附证据编号）。只用决策日及以前的数据，不调用任何模型。
+          下方是正式计划（纸面账户）的下一交易日开盘委托、Agent 大脑、今日重大事件、前瞻验证与红队规则。全部是盘前参考，不是投资建议。
         </p>
         {noFormalMsg && <div className="mt-2 text-xs text-amber-300" data-testid="pm-no-formal">{noFormalMsg}</div>}
         {f && (
@@ -103,6 +104,8 @@ export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates
         <DataProvenance sources={[{ endpoint: formal.endpoint, asOf: f?.as_of, status: hasFormal ? formal.status : undefined, error: formal.error }]} />
       </section>
 
+      <D1Plan date={d} onSelectTicker={onSelectTicker} />
+
       <RegimeBanner api={market} />
 
       {hasFormal ? (
@@ -118,8 +121,6 @@ export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates
         <RedTeamPanel redteam={redteam} skipped={noFormalMsg ? '这一天没有正式委托，红队规则（source = formal）无从评估。' : undefined} />
         <ForwardIcPanel ic={ic} horizon={icH} onHorizon={setIcH} />
       </div>
-
-      <ComingSoonPanel />
     </div>
   );
 };

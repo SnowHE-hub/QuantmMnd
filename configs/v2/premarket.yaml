@@ -1,0 +1,52 @@
+# V2 Delta D1：盘前作战（quantmind/v2/premarket/）的参数。
+# 全部是事先写定的规则参数，没有按任何回测结果挑选；态势 → 风格的映射与仓位上限都是"规则，未经 A5 / G3 验证"，
+# A5（态势 → 四维权重）与 G3（赛马按态势分段）的结论出来以后再改，改动要换 version。
+version: premarket-v1-2026-10-26
+
+# 输入（只用决策日 D 收盘及以前可得的数据；D = as_of）
+inputs:
+  pillars_rule_version: null        # null = configs/v2/pillars.yaml 的当前 rule_version（pillars-v4）
+  regime_rule_version: null         # null = configs/v2/regime.yaml 的当前 rule_version（regime-v3）
+  ens_max_staleness_td: 5           # 凯利上限用的 ENS 评分最多早几个交易日（与 exits.yaml 的 scores.max_staleness_td 相同口径）
+
+# 态势 → 推荐风格（风格名与 exits.yaml / 竞技场 arena.styles 一致：稳健 DEF / 均衡 BAL / 激进 AGG / 共识 CON）
+# 与仓位上限（持仓市值 / 本金）。高波防御 0.6、流动性危机 0.3 与 exits.yaml R8 的 target_exposure 相同，其余三档是事先写定的规则值。
+style_by_regime:
+  offense:          {style: 激进, arena_style: AGG, exposure_cap: 1.0, why: "指数站上 60 日线、广度扩张、量能放大：允许满仓，风格偏进攻"}
+  range_rotation:   {style: 均衡, arena_style: BAL, exposure_cap: 0.8, why: "震荡轮动：分散持有、控制行业集中"}
+  ebb_recovery:     {style: 均衡, arena_style: BAL, exposure_cap: 0.7, why: "退潮后修复：逐步回补，不满仓"}
+  high_vol_defense: {style: 稳健, arena_style: DEF, exposure_cap: 0.6, why: "高波动防御：低波动、低 beta、质量优先，仓位上限 60%"}
+  liquidity_crisis: {style: 稳健, arena_style: DEF, exposure_cap: 0.3, why: "流动性危机：以防守为主，仓位上限 30%，不追高"}
+style_label: "规则映射（configs/v2/premarket.yaml），未经 A5 / G3 验证；只作盘前参考"
+
+# 精选候选：研究池里按四维等权合成（A3 的占位合成，见 pillars.md §5）排序，先过下面的过滤
+candidates:
+  top_n: 10                         # 最多列多少只
+  min_pillars: 3                    # 至少几个维度有分数（与 A3 的合成要求一致）
+  exclude_veto: true                # A3 否决命中的不进候选（否决与证据编号单列）
+  exclude_st: true
+  require_traded_today: true        # as_of 当天有成交
+  exclude_limit_up_close: true      # as_of 收盘封涨停（收盘 >= 涨停价）的不进候选：次日开盘大概率买不到
+  exclude_held: true                # 已有持仓的不重复推荐（持仓在“持仓操作清单”里）
+  # 只推荐凯利上限 > 0 的：ENS 百分位所在十分位的历史 20 日超额均值 > 0（没有正期望的证据就不建议买）。
+  # 四维合成与 ENS 是两套打分，二者都要过；被这条排除的高分股票在 excluded 里列出
+  require_positive_kelly: true
+
+# 建议仓位（占本金的比例）= min(波动目标, 凯利上限, 单票上限)，再受“态势仓位上限 × 本金 − 现有持仓市值”的剩余额度约束
+sizing:
+  vol_target_name: 0.02             # 单票波动目标：每只候选对组合年化波动的贡献上限（权重 × 年化波动 ≤ 2%），w_vt = 0.02 / σ
+  vol_source: p_har_vol20_ann       # σ = HAR 预测的未来 20 日年化波动（pillars 特征）；缺失就不给仓位
+  kelly_fraction: 0.25              # 四分之一凯利：w_kelly = 0.25 × μ / σ_h²，μ = ENS 百分位所在十分位的历史 20 日超额均值（exits 预期超额映射）
+  kelly_horizon_td: 20              # σ_h² = σ² × 20 / 252
+  max_weight_name: 0.10             # 单票上限 10% 本金
+  require_positive_lower: false     # true 时用均值 − z × 标准误（下界）代替均值；默认用均值，下界照样展示
+
+# 挂单区间（买入限价区间，as_of 不复权价位）：
+#   下沿 = max(近 20 日支撑 p_support_20d, 收盘 − atr_low × ATR14)，上沿 = 收盘 + atr_high × ATR14，
+#   再截到下一交易日的涨跌停价以内（涨跌停幅度按 sim_account.limit_pct：板块 × 日期 × ST）；价位按 0.01 元取整
+entry:
+  atr_low: 1.0
+  atr_high: 0.0                     # 0 = 不高于 as_of 收盘（不追高）
+  tick: 0.01
+  # 参考止损：与 exits.yaml R1 硬止损同口径，按挂单区间中点 = 建仓参考价：max(参考价 − m × ATR14, 参考价 × (1 − x))（取较高者）
+  stop_from_exits_r1: true

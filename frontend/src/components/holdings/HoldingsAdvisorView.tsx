@@ -45,12 +45,19 @@ export const HoldingsAdvisorView: React.FC<{ selectedDate: string }> = ({ select
     if (metaOk) loadAccounts();
   }, [metaOk]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const val = useApi<Valuation>(acctId !== null && date ? P.valuation(acctId, date) : null, version);
+  const valPath = acctId !== null && date ? P.valuation(acctId, date) : null;
+  const val = useApi<Valuation>(valPath, version);
   const lots = useApi<Lot[]>(acctId !== null ? P.lots(acctId) : null, version);
   const txns = useApi<Txn[]>(acctId !== null ? P.transactions(acctId) : null, version);
-  const nPos = val.data?.positions.length ?? 0;
-  const diag = useApi<Diagnosis>(acctId !== null && date && nPos > 0 ? P.diagnosis(acctId, date) : null, version);
-  const detail = useApi<DiagnosisDetail>(acctId !== null && date && detailTicker ? P.diagnosisTicker(acctId, detailTicker, date) : null, version);
+  // 估值必须是当前账户 + 当前日期的（切日期 / 切账户的第一轮渲染里 val 还是旧的）：否则会按旧持仓多发一次 /diagnosis
+  const valReady = valPath !== null && val.endpoint === `/api${valPath}` && val.data !== null;
+  const nPos = valReady ? (val.data?.positions.length ?? 0) : 0;
+  const diag = useApi<Diagnosis>(acctId !== null && date && valReady && nPos > 0 ? P.diagnosis(acctId, date) : null, version);
+  const detail = useApi<DiagnosisDetail>(acctId !== null && date && valReady && detailTicker ? P.diagnosisTicker(acctId, detailTicker, date) : null, version);
+  // 换日期：上一个日期打开的明细不再沿用（那只股票在新日期可能已经不持有）
+  useEffect(() => {
+    setDetailTicker(null);
+  }, [date]);
 
   const changed = (selectId?: number | null) => {
     setEditing(null);
@@ -66,7 +73,9 @@ export const HoldingsAdvisorView: React.FC<{ selectedDate: string }> = ({ select
     setDetailTicker(null);
   };
 
-  const unavailable = meta.status === 'missing' || meta.status === 'error';
+  // /meta 404 = 正在服务的后端没有 V2 持仓接口；其他错误（5xx、网络）= 接口在但出错了，两种情况分开说明
+  const noRoute = meta.status === 'missing' && !meta.data;
+  const metaFailed = meta.status === 'error' && !meta.data;
 
   return (
     <div className="space-y-4" data-testid="holdings-view">
@@ -95,7 +104,12 @@ export const HoldingsAdvisorView: React.FC<{ selectedDate: string }> = ({ select
           </div>
         )}
         {meta.status === 'loading' && !meta.data && <div className="mt-2 text-xs text-slate-400">读取持仓接口…</div>}
-        {unavailable && (
+        {metaFailed && (
+          <div className="mt-2 text-xs text-rose-300" data-testid="hv-meta-error">
+            V2 个人持仓接口出错（GET {meta.endpoint} → {meta.error}）：接口存在，但这次读取失败（后端报错或连接中断）。请查看后端日志后刷新；这里不显示任何示意数据。
+          </div>
+        )}
+        {noRoute && (
           <div className="mt-2 text-xs text-amber-300" data-testid="hv-unavailable">
             正在服务的后端没有 V2 个人持仓接口（GET {meta.endpoint} → {meta.error}）。持仓账本与诊断只在挂载了 quantmind/v2/api/holdings.py
             的后端里有（V2 合并进 main 并部署之前，8780 上的生产服务没有这些路由）；开发时用 QM_API_TARGET 把前端代理指到 V2 后端。这里不显示任何示意数据。
