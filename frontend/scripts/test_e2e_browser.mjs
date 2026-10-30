@@ -2,7 +2,7 @@
 // 原版本只记录“按钮点到了没有、页面有没有报错”，功能结果从不断言。
 // 用法：先启动后端（8780）和前端（5173），再 node scripts/test_e2e_browser.mjs
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
-// QM_E2E_ONLY=v,w,d,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 占位页 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；
+// QM_E2E_ONLY=v,w,d,a,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 占位页 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；a：多策略赛马 F3；
 //   h：我的持仓顾问台；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
 // 我的持仓（H 系列）会在后端的持仓库里新建、修改、删除一个测试账户：只能对测试库跑，必须显式设 QM_E2E_HOLDINGS_WRITE=1；
 //   后端没有 /api/v2/holdings（例如 8780 的生产服务）时只检查页面如实说明“没有接口”，写入项记为失败并说明原因。
@@ -230,8 +230,8 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
     miss.length ? `404：${miss.slice(0, 4).join('、')}` : `${apiResponses.length} 个请求，接口：${premarketEps.join(' ')}`);
 
   // V14 占位页：如实写明在等什么；除日期、任务编号（如 D2）和路径里的 “v2” 外不出现任何数字；没有表格或图
-  // （“我的持仓”已由 F2 接入真实接口，见 H 系列；剩下的占位页只有盘后复盘与策略实验室）
-  for (const [k, must] of [['postmarket', '待后端 D2 完成'], ['arena', '待赛马竞技场接口完成']]) {
+  // （“我的持仓”已由 F2 接入真实接口，见 H 系列；“多策略赛马”已由 F3 接入，见 A 系列；剩下的占位页只有盘后复盘）
+  for (const [k, must] of [['postmarket', '待后端 D2 完成']]) {
     await ev(`document.querySelector('[data-testid="nav-${k}"]').click(), true`);
     await waitFor(`document.querySelector('[data-testid="placeholder-${k}"]')`, 8000);
     const ph = await ev(`(() => { const el = document.querySelector('[data-testid="placeholder-${k}"]'); return { t: el.innerText, tables: el.querySelectorAll('table, canvas').length }; })()`);
@@ -404,6 +404,247 @@ async function rewriteChecks({ d, formal, ev, waitFor, send, setRewrite }) {
     await send('Page.navigate', { url: APP + '/' });
     await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
   }
+}
+
+// ================================================================ A 系列：策略实验室 · 多策略赛马（F3）——页面数字 = /api/v2/arena/*；措辞照登记；构造空矩阵 / 单档 / 缺字段
+// 期望按 V2-G2 的登记原文与 Judge P3.2-G3 独立写在这里：结论只用“检测到 / 未检测到”，不写“无效 / 更差 / 最优”之类；描述性部分每一块都带“未校正多重比较”提示；排行榜不提供任何操作。
+const FORBIDDEN_WORDS = /无效|更差|最优|胜出|胜率|赢家|切换到|采用这个|采用第一/;
+const ppTxt = (v) => (Number.isFinite(v) ? `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}pp` : '—');
+
+async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
+  const tx = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.innerText ?? null`);
+  const dvv = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.dataset.value ?? null`);
+  const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(String(v))});
+    el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const click = (tid) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false; el.click(); return true; })()`);
+  const openArena = async () => {
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="nav-arena"]')`, 20000);
+    await click('nav-arena');
+    await waitFor(`document.querySelector('[data-testid="arena-view"]')`, 15000);
+  };
+  const confR = await fetch(`${APP}/api/v2/arena/confirmatory`);
+  await openArena();
+  if (confR.status === 404) {
+    const ok = await waitFor(`document.querySelector('[data-testid="ar-confirmatory"]')?.innerText.includes('404')`, 15000);
+    check('A0. 后端没有赛马接口：赛马页如实说明 404，不显示任何结果', ok && !(await ev(`!!document.querySelector('[data-testid="ar-conf-row"]')`)));
+    check('A*. 赛马页的数值核对需要挂载了 /api/v2/arena 的 V2 后端（例如 8790）', false, '在 V2 后端上重跑');
+    return;
+  }
+  const conf = await confR.json();
+  const cfg = await api('/v2/arena/configs');
+  await waitFor(`document.querySelectorAll('[data-testid="ar-conf-row"]').length === ${conf.results.length} || document.querySelector('[data-testid="ar-conf-empty"]')`, 30000);
+
+  // A1 确认性比较 = /confirmatory；措辞照登记原文；必写的定位与功效说明
+  const rows = conf.results;
+  const pg = await ev(`[...document.querySelectorAll('[data-testid="ar-conf-row"]')].map(r => { const id = r.dataset.id; const q = (p) => document.querySelector('[data-testid="' + p + id + '"]');
+    return { id, theta: q('ar-conf-theta-')?.dataset.value, thetaTxt: q('ar-conf-theta-')?.innerText, thetaCls: q('ar-conf-theta-')?.className ?? '', p: q('ar-conf-p-')?.dataset.value, pTxt: q('ar-conf-p-')?.innerText,
+      th: q('ar-conf-holm-th-')?.dataset.value, rej: q('ar-conf-holm-')?.dataset.reject, status: q('ar-conf-status-')?.innerText, concl: q('ar-conf-conclusion-')?.innerText,
+      ci95: q('ar-conf-ci95-')?.innerText, ci9875: q('ar-conf-ci9875-')?.innerText, sample: q('ar-conf-sample-')?.innerText, mde: q('ar-conf-mde-')?.dataset.value }; })`);
+  const ciTxt = (ci) => (Array.isArray(ci) && ci.length === 2 ? `[${ci.map((x) => (Number.isFinite(x) ? `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x * 100).toFixed(1)}pp` : '—')).join(', ')}]` : '—');
+  const badConf = rows.filter((r) => {
+    const x = pg.find((y) => y.id === r.id);
+    return !x || x.theta !== sv(r.main?.theta) || x.thetaTxt !== ppTxt(r.main?.theta) || toneOf(x.thetaCls) !== sgn(r.main?.theta) || x.p !== sv(r.main?.p_one_sided)
+      || !x.pTxt.startsWith(Number.isFinite(r.main?.p_one_sided) ? r.main.p_one_sided.toFixed(3) : '—') || x.th !== sv(r.holm?.threshold) || x.rej !== String(Boolean(r.holm?.reject))
+      || x.status !== r.status || x.concl !== r.conclusion || x.ci95 !== ciTxt(r.main?.ci95) || x.ci9875 !== ciTxt(r.main?.['ci98.75'])
+      || !x.sample.includes(r.diagnostics?.common_start ?? '—') || !x.sample.replace(/,/g, '').includes(String(r.diagnostics?.n_days ?? '')) || x.mde !== sv(r.mde?.['alpha_0.05']);
+  });
+  const mdes = rows.map((r) => r.mde?.['alpha_0.05']).filter(Number.isFinite);
+  const mdeWant = mdes.length ? `${(Math.min(...mdes) * 100).toFixed(1)}–${(Math.max(...mdes) * 100).toFixed(1)}pp` : '—';
+  const caveat = (await tx('ar-conf-caveat')) ?? '';
+  const statuses = [...new Set(rows.map((r) => r.status))];
+  const summary = (await tx('ar-conf-summary')) ?? '';
+  const fullText = (await ev(`document.querySelector('[data-testid="arena-view"]')?.innerText ?? ''`)) ?? '';
+  check('A1. 确认性比较 = /api/v2/arena/confirmatory：每档 θ（配色）、单侧 p、Holm 阈值与是否拒绝、结论与结论全文（照登记原文）、双侧 95% / 98.75%（展示用）、共同样本、MDE',
+    rows.length > 0 && pg.length === rows.length && badConf.length === 0, badConf.length ? `不符：${badConf[0].id} ${JSON.stringify(pg.find((y) => y.id === badConf[0].id))}` : pg.map((x) => `${x.id} ${x.thetaTxt} p=${x.p?.slice(0, 5)} ${x.status}`).join(' · '));
+  check('A1b. 确认性比较的定位照实写：“历史增量检验，不是独立样本确认；检验功效低（MDE 约年化 x–ypp），未检测到不等于没有效应”（x、y 来自接口的 mde）；汇总行用接口的结论原文；接口的定位原文、判定规则原文都在页面上',
+    caveat.includes('历史增量检验，不是独立样本确认') && caveat.includes(`MDE 约年化 ${mdeWant}`) && caveat.includes('未检测到不等于没有效应')
+      && summary.startsWith(`${rows.length} 档`) && statuses.every((s) => summary.includes(s)) && (!conf.positioning || fullText.includes(conf.positioning.slice(0, 40)))
+      && (!conf.rules || (await ev(`document.querySelector('[data-testid="ar-conf-rules"]')?.textContent ?? ''`)) === conf.rules),
+    `${summary} · ${caveat.slice(0, 60)}…`);
+  const staleSpec = rows.some((r) => r.spec?.success && fullText.includes(r.spec.success.slice(0, 12)));
+  check('A1c. 页面没有超出登记的措辞（“无效 / 更差 / 最优 / 胜率 / 切换到”），也不显示已被改动 5 替换的旧判定文字（spec.success：“95% 区间下限 > 0 → 写检测到”）',
+    !FORBIDDEN_WORDS.test(fullText) && !staleSpec, `${fullText.match(FORBIDDEN_WORDS)?.[0] ?? '无违规措辞'} · 旧判定文字${staleSpec ? '出现了' : '没有出现'}`);
+  const est = await ev(`[...document.querySelectorAll('[data-testid="ar-est-row"]')].map(r => { const id = r.dataset.id; const v = (p) => document.querySelector('[data-testid="' + p + id + '"]')?.dataset.value ?? null;
+    return { id, cagr: v('ar-est-cagr-'), tw: v('ar-est-tw-'), mdd: v('ar-est-mdd-'), cash: v('ar-est-cash-') }; })`);
+  const estOk = rows.every((r) => { const x = est.find((y) => y.id === r.id); const e = r.estimands || {};
+    return x && x.cagr === sv(e.cagr_diff) && x.tw === sv(e.terminal_wealth_diff) && x.mdd === sv(e.max_drawdown_diff) && x.cash === sv(e.avg_cash_diff); });
+  const rwTxt = await tx('ar-conf-rw');
+  const rwWant = conf.joint?.romano_wolf ? (conf.joint.romano_wolf.rejected?.length ? conf.joint.romano_wolf.rejected.join('、') : '无') : '—';
+  check('A1d. 必须同时报告的估计对象（年化复利差、终值差、最大回撤差、平均现金差）与敏感性（Romano–Wolf、各块长下 Holm）= 接口', estOk && rwTxt === rwWant,
+    `${est.length} 档 · Romano–Wolf 拒绝：${rwTxt}`);
+
+  // A2 描述性部分每一块都带提示
+  const notes = await ev(`['ar-nav-note', 'ar-metrics-note', 'ar-segments-note', 'ar-lb-note'].map(t => [t, document.querySelector('[data-testid="' + t + '"]')?.innerText ?? ''])`);
+  check('A2. 描述性部分（同屏净值、指标表、市场阶段分段、排行榜）每一块都写“未校正多重比较，只能作为待验证的假设”',
+    notes.every(([, t]) => t.includes('未校正多重比较') && t.includes('只能作为待验证的假设')), notes.filter(([, t]) => !t.includes('未校正多重比较')).map(([k]) => k).join('、') || '4 块都有');
+
+  // A3 指标表 = /report（四张表，按资金档）
+  const tiers = Object.keys(cfg.tiers || {}).map(Number).sort((a, b) => a - b);
+  const aum = tiers[0];
+  const COLS = { style_effect: ['ann_return_median', 'ann_return_min', 'ann_return_max', 'max_drawdown_median', 'sharpe_median', 'excess_ann_vs_pool_median', 'turnover_ann_median', 'cost_share_of_aum_median', 'avg_cash_share_median'],
+    exit_effect: ['n_phases', 'd_ann_return_median', 'd_max_drawdown_median', 'd_sharpe_median', 'd_cost_share_of_aum_median', 'd_avg_cash_share_median'],
+    n_effect: ['n', 'ann_return_median', 'max_drawdown_median', 'sharpe_median', 'turnover_ann_median', 'cost_share_of_aum_median'],
+    step_effect: ['step4_ann_return_median', 'step2_ann_return_median', 'd_ann_return_median', 'd_turnover_ann_median', 'd_cost_share_of_aum_median'] };
+  const mtBad = [];
+  for (const [t, cols] of Object.entries(COLS)) {
+    const rep = await api(`/v2/arena/report?table=${t}&aum=${aum}`);
+    await click(`ar-mt-tab-${t}`);
+    await waitFor(`document.querySelector('[data-testid="ar-metrics-table"]')?.dataset.table === '${t}' && Number(document.querySelector('[data-testid="ar-metrics-table"]')?.dataset.n) === ${rep.rows.length}`, 20000);
+    const got = await ev(`[...document.querySelectorAll('[data-testid="ar-mt-row"]')].map((r, i) => ({ s: r.dataset.style, e: r.dataset.exit, v: ${JSON.stringify(cols)}.map(c => document.querySelector('[data-testid="ar-mt-' + i + '-' + c + '"]')?.dataset.value ?? null) }))`);
+    rep.rows.forEach((r, i) => { const g = got[i];
+      if (!g || g.s !== String(r.style ?? '') || g.e !== String(r.exit ?? '') || JSON.stringify(g.v) !== JSON.stringify(cols.map((c) => sv(r[c])))) mtBad.push(`${t} 第 ${i} 行`); });
+    if (got.length !== rep.rows.length) mtBad.push(`${t} 行数 ${got.length} ≠ ${rep.rows.length}`);
+  }
+  check(`A3. 指标表（${aum} 档）：风格 × 退出、退出规则 − X0、持股数、调仓周期四张表的行（顺序照接口）与每个数 = /api/v2/arena/report`, mtBad.length === 0, mtBad.slice(0, 3).join('；') || '四张表一致');
+
+  // A4 市场阶段分段 = /report?table=segments
+  const seg = await api(`/v2/arena/report?table=segments&aum=${aum}&limit=20000`);
+  const segs = [...new Set(seg.rows.map((r) => r.segmentation))];
+  const segBad = [];
+  for (const sg of segs) {
+    await click(`ar-seg-tab-${sg}`);
+    await waitFor(`document.querySelector('[data-testid="ar-seg-table"]')?.dataset.seg === '${sg}'`, 10000);
+    const cells = await ev(`Object.fromEntries([...document.querySelectorAll('[data-testid^="ar-seg-"][data-ann]')].map(x => [x.dataset.testid, [x.dataset.ann, x.dataset.ex, x.dataset.days]]))`);
+    for (const r of seg.rows.filter((x) => x.segmentation === sg)) {
+      const c = cells[`ar-seg-${r.style}-${r.exit}-${r.label}`];
+      if (!c || c[0] !== sv(r.ann_return_median) || c[1] !== sv(r.mean_daily_excess_ann_median) || c[2] !== sv(r.days_median)) segBad.push(`${sg} ${r.style}/${r.exit}/${r.label}`);
+    }
+  }
+  check(`A4. 市场阶段分段（${aum} 档，${segs.length} 种划分）：每个风格 × 退出 × 阶段的年化、日均超额 × 252、天数（中位）= 接口`, segs.length > 0 && segBad.length === 0, segBad.slice(0, 3).join('；') || `${seg.rows.length} 格一致`);
+
+  // A5 排行榜 = /leaderboard；只展示，没有任何操作
+  const lb = await api('/v2/arena/leaderboard');
+  const lbBad = [];
+  for (const [k, t] of Object.entries(lb.tiers)) {
+    await click(`ar-lb-tab-${k}`);
+    await waitFor(`document.querySelector('[data-testid="ar-lb-table"]')?.dataset.tier === '${k}'`, 10000);
+    const got = await ev(`[...document.querySelectorAll('[data-testid="ar-lb-row"]')].map((r, i) => ({ s: r.dataset.style, e: r.dataset.exit, rank: document.querySelector('[data-testid="ar-lb-rank-' + i + '"]')?.innerText, ret: document.querySelector('[data-testid="ar-lb-ret-' + i + '"]')?.dataset.value, cls: document.querySelector('[data-testid="ar-lb-ret-' + i + '"]')?.className ?? '' }))`);
+    t.rows.forEach((r, i) => { const g = got[i];
+      if (!g || g.s !== r.style || g.e !== r.exit || numOf(g.rank) !== r.rank || g.ret !== sv(r.ret_mean) || toneOf(g.cls) !== sgn(r.ret_mean)) lbBad.push(`${k} 第 ${i} 行`); });
+    if (got.length !== t.rows.length) lbBad.push(`${k} 行数`);
+  }
+  const lbButtons = await ev(`[...document.querySelectorAll('[data-testid="ar-leaderboard"] button')].map(b => b.dataset.testid ?? b.innerText)`);
+  check('A5. 近 20 日排行榜：每档的名次、风格、退出、净收益（红涨绿跌）= /api/v2/arena/leaderboard；面板里除资金档切换外没有任何按钮（不提供“切换到第一名”之类操作）',
+    lbBad.length === 0 && Object.keys(lb.tiers).length > 0 && lbButtons.every((x) => String(x).startsWith('ar-lb-tab-')), lbBad.slice(0, 3).join('；') || `${Object.keys(lb.tiers).length} 档一致；按钮 ${lbButtons.length} 个都是资金档切换`);
+
+  // A6 同屏净值：选 3 个组合（含 LE 与 L 两种窗口）→ 共同区间、归一化、区间收益（红涨绿跌）= 由 /run/{key} 的逐日总资产算出；指标 = summary.metrics；超过上限不能再加
+  const runs = await api(`/v2/arena/runs?set=matrix&aum=${aum}`);
+  const pickKeys = [];
+  for (const want of [(c) => c.window === 'LE' && c.exit === 'X1', (c) => c.window === 'LE' && c.exit === 'X0', (c) => c.window === 'L' && c.style === 'DEF']) {
+    const r = runs.runs.find((x) => want(x.config) && !pickKeys.includes(x.key));
+    if (r) pickKeys.push(r.key);
+  }
+  for (const k of pickKeys) {
+    const c = runs.runs.find((x) => x.key === k).config;
+    for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) await setVal(`ar-pick-${f}`, c[f]);
+    await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(k)} && !document.querySelector('[data-testid="ar-nav-add"]')?.disabled`, 5000);
+    await click('ar-nav-add');
+    await waitFor(`document.querySelector('[data-testid="ar-nav-row"][data-key="${k}"]')`, 5000);
+  }
+  await waitFor(`document.querySelectorAll('[data-testid="ar-nav-row"]').length === ${pickKeys.length} && document.querySelector('[data-testid="ar-nav-common"]') && ${JSON.stringify(pickKeys)}.every(k => document.querySelector('[data-testid="ar-nav-pr-' + k + '"]')?.dataset.value)`, 60000);
+  const rowKeys = await ev(`[...document.querySelectorAll('[data-testid="ar-nav-row"]')].map(r => r.dataset.key)`);
+  if (JSON.stringify(rowKeys) !== JSON.stringify(pickKeys)) console.log('A6 debug rows', JSON.stringify(rowKeys), 'want', JSON.stringify(pickKeys));
+  const details = await Promise.all(pickKeys.map((k) => api(`/v2/arena/run/${encodeURIComponent(k)}`)));
+  const maps = details.map((dd) => new Map(dd.nav.filter((p) => Number.isFinite(p.equity) && p.equity > 0).map((p) => [p.date.slice(0, 10), p.equity])));
+  const common = [...maps[0].keys()].filter((dt) => maps.every((m) => m.has(dt))).sort();
+  const navBad = [];
+  const pc = await ev(`({ start: document.querySelector('[data-testid="ar-nav-common"]')?.dataset.start, end: document.querySelector('[data-testid="ar-nav-common"]')?.dataset.end, n: Number(document.querySelector('[data-testid="ar-nav-common"]')?.dataset.n) })`);
+  if (pc.start !== common[0] || pc.end !== common[common.length - 1] || pc.n !== common.length) navBad.push(`共同区间 ${JSON.stringify(pc)} ≠ ${common[0]}~${common[common.length - 1]}/${common.length}`);
+  for (const [i, k] of pickKeys.entries()) {
+    const want = maps[i].get(common[common.length - 1]) / maps[i].get(common[0]) - 1;
+    const got = Number(await dvv(`ar-nav-pr-${k}`));
+    const cls = await ev(`document.querySelector('[data-testid="ar-nav-pr-${k}"]')?.className ?? ''`);
+    const m = details[i].summary.metrics;
+    if (!(Math.abs(got - want) < 1e-12) || toneOf(cls) !== sgn(want)) navBad.push(`${k} 区间收益 ${got} ≠ ${want}`);
+    if ((await dvv(`ar-nav-tr-${k}`)) !== sv(m.total_return) || (await dvv(`ar-nav-ann-${k}`)) !== sv(m.ann_return) || (await dvv(`ar-nav-mdd-${k}`)) !== sv(m.max_drawdown) || (await dvv(`ar-nav-sharpe-${k}`)) !== sv(m.sharpe)) navBad.push(`${k} 指标`);
+  }
+  const chart = await ev(`(() => { const el = document.querySelector('[data-testid="ar-nav"] canvas'); if (!el) return 0; const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 0; i < d.length; i += 64) if (d[i + 3] > 0) n++; return n; })()`);
+  check(`A6. 同屏净值：选 ${pickKeys.length} 个组合（LE / L 两种窗口）→ 共同区间与天数、以共同起点为 1 的区间收益（红涨绿跌）= 由 /run/{key} 的逐日总资产算出；全窗口指标 = summary.metrics；图已绘制`,
+    pickKeys.length === 3 && navBad.length === 0 && chart > 50, navBad.slice(0, 3).join('；') || `${common[0]} ~ ${common[common.length - 1]}（${common.length} 天）· 像素 ${chart}`);
+  // 加到上限：再加 3 个后“加入对比”不可点，并说明上限
+  const more = runs.runs.filter((x) => !pickKeys.includes(x.key)).slice(0, 4);
+  let added = pickKeys.length;
+  for (const r of more) {
+    for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) await setVal(`ar-pick-${f}`, r.config[f]);
+    await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(r.key)}`, 5000);
+    const dis = await ev(`document.querySelector('[data-testid="ar-nav-add"]')?.disabled`);
+    if (!dis) { await click('ar-nav-add'); added += 1; }
+  }
+  const nRows = await ev(`document.querySelectorAll('[data-testid="ar-nav-row"]').length`);
+  const msg = (await tx('ar-nav-pick-msg')) ?? '';
+  const maxN = Number((await tx('ar-nav'))?.match(/最多 (\d+) 个组合/)?.[1]);
+  check('A6b. 同屏净值最多 N 个组合：加满后“加入对比”不可点、写明“先移除一个”，表格行数 = N；移除一个后恢复',
+    Number.isFinite(maxN) && nRows === maxN && /先移除一个/.test(msg) && (await ev(`document.querySelector('[data-testid="ar-nav-add"]')?.disabled`)),
+    `上限 ${maxN} · 行数 ${nRows} · ${msg}`);
+  await click(`ar-nav-remove-${pickKeys[0]}`);
+  await waitFor(`document.querySelectorAll('[data-testid="ar-nav-row"]').length === ${maxN - 1}`, 5000);
+
+  // AW 构造：空矩阵、单档、缺字段
+  const arPat = { patterns: [{ urlPattern: '*/api/v2/arena/*', requestStage: 'Response' }] };
+  const why = '测试构造：还没有矩阵结果';
+  setRewrite((url, j) => {
+    if (/\/api\/v2\/arena\/confirmatory/.test(url)) return { ...j, results: [], joint: null, rules: null, positioning: null, empty_reason: why };
+    if (/\/api\/v2\/arena\/leaderboard/.test(url)) return { batch: null, report: null, tiers: {}, empty_reason: why };
+    if (/\/api\/v2\/arena\/runs/.test(url)) return { ...j, batch: null, batches: [], n: 0, runs: [], empty_reason: why };
+    if (/\/api\/v2\/arena\/report/.test(url)) return { batch: null, report: null, table: j.table, rows: [], empty_reason: why };
+    return undefined;
+  });
+  await send('Fetch.enable', arPat);
+  let w1 = null;
+  try {
+    await openArena();
+    await waitFor(`document.querySelector('[data-testid="ar-conf-empty"]') && document.querySelector('[data-testid="ar-lb-empty"]') && document.querySelector('[data-testid="ar-nav-empty"]') && document.querySelector('[data-testid="ar-metrics-empty"]') && document.querySelector('[data-testid="ar-segments-empty"]')`, 60000);
+    w1 = await ev(`({ txt: ['ar-conf-empty', 'ar-lb-empty', 'ar-nav-empty', 'ar-metrics-empty', 'ar-segments-empty'].map(t => document.querySelector('[data-testid="' + t + '"]')?.innerText ?? ''),
+      rows: document.querySelectorAll('[data-testid="ar-conf-row"], [data-testid="ar-lb-row"], [data-testid="ar-mt-row"], [data-testid="ar-seg-row"]').length,
+      vals: [...document.querySelectorAll('[data-testid="arena-view"] [data-value]')].filter(x => x.dataset.value !== '').length, canvas: document.querySelectorAll('[data-testid="arena-view"] canvas').length })`);
+  } finally {
+    setRewrite(null);
+    await send('Fetch.disable');
+  }
+  check('AW1. 构造空矩阵：确认性比较、排行榜、同屏净值、指标表、分段都如实写出接口的 empty_reason，不出现任何结果行、带数值的格子或图',
+    !!w1 && w1.txt.every((t) => t.includes(why)) && w1.rows === 0 && w1.vals === 0 && w1.canvas === 0, w1 ? `结果行 ${w1.rows} · 带数值的格子 ${w1.vals} · 图 ${w1.canvas}${w1.txt.some((t) => !t.includes(why)) ? ' · 说明不符：' + JSON.stringify(w1.txt.map((t) => t.slice(0, 40))) : ''}` : '没有出现');
+
+  const one = conf.results[0];
+  const lbKey = Object.keys(lb.tiers)[0];
+  setRewrite((url, j) => {
+    if (/\/api\/v2\/arena\/confirmatory/.test(url)) {
+      const r0 = JSON.parse(JSON.stringify(j.results[0]));
+      r0.main = { ...r0.main, theta: null, p_one_sided: null, p_mc_se: null, ci95: null };
+      delete r0.mde;
+      r0.holm = null;
+      delete r0.estimands;
+      return { ...j, results: [r0], joint: { ...j.joint, romano_wolf: null } };
+    }
+    if (/\/api\/v2\/arena\/leaderboard/.test(url)) {
+      const t = JSON.parse(JSON.stringify(j.tiers[lbKey]));
+      t.rows[0].ret_mean = null;
+      delete t.rows[0].ret_by_phase;
+      return { ...j, tiers: { [lbKey]: t } };
+    }
+    return undefined;
+  });
+  await send('Fetch.enable', arPat);
+  let w2 = null;
+  try {
+    await openArena();
+    await waitFor(`document.querySelectorAll('[data-testid="ar-conf-row"]').length === 1 && document.querySelector('[data-testid="ar-lb-table"]')`, 30000);
+    w2 = await ev(`(() => { const id = ${JSON.stringify(one.id)}; const q = (p) => document.querySelector('[data-testid="' + p + '"]');
+      return { n: document.querySelectorAll('[data-testid="ar-conf-row"]').length, summary: q('ar-conf-summary')?.innerText ?? '', theta: q('ar-conf-theta-' + id)?.innerText, p: q('ar-conf-p-' + id)?.innerText,
+        holm: q('ar-conf-holm-' + id)?.innerText, th: q('ar-conf-holm-th-' + id)?.innerText, ci: q('ar-conf-ci95-' + id)?.innerText, mde: q('ar-conf-mde-' + id)?.innerText, cav: q('ar-conf-mde')?.innerText,
+        est: ['ar-est-cagr-', 'ar-est-tw-', 'ar-est-mdd-', 'ar-est-cash-'].map(p => q(p + id)?.innerText), rw: q('ar-conf-rw')?.innerText, status: q('ar-conf-status-' + id)?.innerText,
+        lbTabs: document.querySelectorAll('[data-testid^="ar-lb-tab-"]').length, ret0: q('ar-lb-ret-0')?.innerText, ph0: q('ar-lb-phases-0')?.innerText }; })()`);
+  } finally {
+    setRewrite(null);
+    await send('Fetch.disable');
+  }
+  const dash = (x) => String(x ?? '').trim().startsWith('—');
+  check('AW2. 构造单档 + 缺字段：只显示 1 档（汇总写“1 档”、结论照原文）；缺 θ / p / 区间 / Holm / MDE / 估计对象 / Romano–Wolf 的都显示 —；排行榜只剩 1 档，缺收益的行显示 —',
+    !!w2 && w2.n === 1 && w2.summary.startsWith('1 档') && w2.status === one.status && [w2.theta, w2.p, w2.holm, w2.th, w2.ci, w2.mde, w2.cav, w2.rw, ...w2.est].every(dash) && w2.lbTabs === 1 && dash(w2.ret0) && dash(w2.ph0),
+    w2 ? JSON.stringify(w2).slice(0, 300) : '没有出现');
+  await send('Page.navigate', { url: APP + '/' });
+  await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
 }
 
 // ================================================================ D 系列：盘前作战（D1）——页面数字 = /api/v2/premarket/{date}；构造的缺数据 / 无接口 / 接口出错情形
@@ -1146,6 +1387,8 @@ async function main() {
   if (inGroup('w')) await rewriteChecks({ d, formal, ev, waitFor, send, setRewrite });
   // ---------------------------------------------------------------- 盘前作战（D1）：页面 = /api/v2/premarket；构造的缺数据 / 无接口 / 出错
   if (inGroup('d')) await premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite });
+  // ---------------------------------------------------------------- 策略实验室 · 多策略赛马（F3）：页面 = /api/v2/arena；措辞照登记；构造空矩阵 / 单档 / 缺字段
+  if (inGroup('a')) await arenaChecks({ ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
   if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   if (!inGroup('legacy')) finish();

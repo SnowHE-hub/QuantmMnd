@@ -198,7 +198,7 @@ yield_after_reset() {
 
 # 拼在续跑指令前面：告诉会话它是谁拉起的（Judge P0.1 r2：原来让会话自己读 takeover 标记判断，而标记写的就是它自己）
 header() {   # 结尾的空行由调用处补（$(…) 会吃掉结尾换行）
-  printf '%s' "【无人值守会话】你是守护进程 qm-v2daemon（pid $$）在 $(date '+%F %T') 拉起的无人值守会话，会话输出写在 $1。桌面 App 里的交互式主控此刻不在（它的会话记录已经 ${ACTIVE_STALE_MIN} 分钟以上没有更新，或者额度重置后让位了 ${RESET_GRACE_S} 秒也没有恢复），你就是当前唯一的主控。state/daemon.takeover.json 里 active=true 的记录就是你自己，不要因此退出。交互式主控随时可能回来并停掉你，所以每完成一步就提交并更新状态机，不要攒着。"
+  printf '%s' "【无人值守会话】你是守护进程 qm-v2daemon（pid $$）在 $(date '+%F %T') 拉起的无人值守会话，会话输出写在 $1。桌面 App 里的交互式主控此刻不在（它的会话记录已经 ${ACTIVE_STALE_MIN} 分钟以上没有更新，或者额度重置后让位了 ${RESET_GRACE_S} 秒也没有恢复），你就是当前唯一的主控。state/daemon.takeover.json 里 active=true 的记录就是你自己，不要因此退出。交互式主控随时可能回来并停掉你，所以每完成一步就提交并更新状态机，不要攒着。验收结论不归你记：你可以派 Judge 写报告（docs/v2/judge/），但不能运行 checkpoint.py judge、不能把任务标 completed（checkpoint.py 会拒绝），任务保持 verifying，留给交互式主控复核。"
 }
 
 [ -z "$CLAUDE_PERMISSION_ARGS" ] && log "提示：CLAUDE_PERMISSION_ARGS 为空，无人值守会话遇到需要确认的操作会停下"
@@ -223,7 +223,8 @@ while true; do
     *dangerously-skip-permissions*) log "注意：本会话以 --dangerously-skip-permissions 运行（用户 10-25 授权），不会停下来确认任何操作" ;;
   esac
   # exec 9>&-：不让 claude 进程树继承锁（Judge P0.1 M5）；setsid：会话单独一个进程组，停的时候连子进程一起停
-  ( exec 9>&-; cd "$PROJECT" && exec setsid "$CLAUDE_BIN" -p "$(header "$out")"$'\n\n'"$(prompt)" --output-format text $CLAUDE_PERMISSION_ARGS $CLAUDE_EXTRA_ARGS ) > "$out" 2>&1 &
+  # QM_V2_UNATTENDED=1：checkpoint.py 据此拒绝无人值守会话记验收结论 / 标 completed（10-26 17:34 事件）
+  ( exec 9>&-; cd "$PROJECT" && export QM_V2_UNATTENDED=1 && exec setsid "$CLAUDE_BIN" -p "$(header "$out")"$'\n\n'"$(prompt)" --output-format text $CLAUDE_PERMISSION_ARGS $CLAUDE_EXTRA_ARGS ) > "$out" 2>&1 &
   cpid=$!
   takeover_mark active "$out" "$cpid"
   wait "$cpid"; rc=$?

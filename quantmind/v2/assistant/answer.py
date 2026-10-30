@@ -32,6 +32,8 @@ _SENT = re.compile(r"(?<=[。！？；!?;\n])")
 _QNUM = re.compile(r"(-?\d+(?:\.\d+)?)\s*(%|个百分点|亿元|万元|元|亿股|万股|股|亿|万|倍|次|天|个交易日|分)?")
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
 SCALES = (1.0, 1e4, 1e8, 100.0, 0.01, 1e-4, 1e-8)
+# 期间 / 窗口表达（"20 日涨幅""近 12 个月""250 个交易日""5 日均线"）里的数字不是需要出处的数量（Judge P5.1 复核 B2）
+PERIOD = re.compile(r"(?<![\d.])\d+\s*(?:个)?(?:交易日|日|天|个月|月|年|季度|季|周)(?!元|股)")
 
 
 class AssistantOutput(BaseModel):
@@ -58,6 +60,8 @@ def claim_sources(c: dict, evidence: dict[str, dict], claims_by_id: dict[str, di
         v = rec.get(f) if f else None
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             out.add(float(v))
+        if f:                                              # 字段名里的窗口：ret_20d → 20、beta_252 → 252、high_250d → 250
+            out.update(float(x) for x in re.findall(r"\d+", str(f)))
         if r.get("quote"):
             q = re.sub(r"(?<=\d)[,，\s](?=\d)", "", str(r["quote"]))
             out.update(float(x) for x in _NUM.findall(_IDTOK.sub(" ", _DATE.sub(" ", q))))
@@ -72,7 +76,8 @@ def _dec(x: str) -> int:
 
 
 def sourced(num: str, allowed: set[float]) -> bool:
-    """句中数字（原文字符串）能否对上某个出处：允许按它的小数位四舍五入，但相对误差 ≤ 1%；允许万 / 亿 / % 的换算。"""
+    """句中数字（原文字符串）能否对上某个出处：误差 ≤ 句中数字末位的半个单位（"约 1.6%" ← 1.5637、
+    "约 5%" ← 4.843、"25%" ← 25.34 都算对上；"123.5 亿" ← 123.4 亿对不上）；原来另有"出处的 1%"一项，合法舍入都已被半个末位单位覆盖，它只起放过小误差的作用，已去掉（0.2% 也仍会放过 123.5 ← 123.4）；允许万 / 亿 / % 的换算。出处只有通过声明的数值与所引字段，所以容差不会撞上别的字段。"""
     x = float(num)
     half = 0.5 * 10 ** -_dec(num)
     for a in allowed:
@@ -80,7 +85,7 @@ def sourced(num: str, allowed: set[float]) -> bool:
             t = a / s                                     # 出处换算到句中数字的单位
             if t == 0 and x == 0:
                 return True
-            if t != 0 and abs(x - t) <= half and abs(x - t) <= 0.01 * abs(t):
+            if t != 0 and abs(x - t) <= half:
                 return True
             if t != 0 and abs(x - t) <= 1e-9 * max(1.0, abs(t)):
                 return True
@@ -88,7 +93,7 @@ def sourced(num: str, allowed: set[float]) -> bool:
 
 
 def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
-    body = _IDTOK.sub(" ", _DATE.sub(" ", sentence))
+    body = PERIOD.sub(" ", _IDTOK.sub(" ", _DATE.sub(" ", sentence)))
     body = re.sub(r"(?<![\d.])\d{6}(?![\d.]|\s*(?:%|元|万|亿|股))", " ", body)       # 不带后缀的股票代码
     body = re.sub(r"(?<=\d)[,，](?=\d{3})", "", body)
     bad = []
@@ -107,7 +112,8 @@ def compose(output: dict, evidence: dict[str, dict]) -> dict:
     kept, removed = [], []
     for c in claims:
         ck = checks[c["local_id"]]
-        status, notes = ck.status, list(ck.notes)
+        # harness 的 unsourced_number 备注（正文 ≥ 10 的数字，把"20 日""250 日"也算进去）不直接采用：由助手层自己判
+        status, notes = ck.status, [n for n in ck.notes if not n.startswith("unsourced_number")]
         refs = c.get("evidence") or []
         if c["claim_type"] == "reported_fact" and status in PASS and \
                 not any(r.get("field") or r.get("value") is not None or r.get("quote") for r in refs):
@@ -115,9 +121,9 @@ def compose(output: dict, evidence: dict[str, dict]) -> dict:
             notes.append("reported_fact 的证据没有 field / value / quote，只引用编号无法核对内容")
         if status in PASS:
             bad = unsourced_in(c.get("text", ""), claim_sources(c, evidence, by_id))
-            if bad or any(n.startswith("unsourced_number") for n in notes):
+            if bad:
                 status = "unsourced_number"
-                notes += [f"正文数字找不到出处：{'、'.join(bad)}"] if bad else []
+                notes.append(f"正文数字找不到出处：{'、'.join(bad)}")
         row = {"local_id": c["local_id"], "claim_type": c["claim_type"], "text": c["text"], "value": c.get("value"),
                "unit": c.get("unit"), "evidence_ids": [r["evidence_id"] for r in refs],
                "status": status, "status_cn": STATUS_CN.get(status, status), "notes": notes}

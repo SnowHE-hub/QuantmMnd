@@ -28,8 +28,11 @@ PERSONAL = re.compile(
 # 公开财务用语里也有"成本""持仓""账户""持有"：先去掉这些复合词，再查持仓用语
 PUBLIC_TERMS = re.compile(r"营业成本|销售成本|融资成本|财务成本|成本费用|成本率|单位成本|总市值|流通市值|自由流通市值|市值管理|"
                           r"募集资金账户|资金账户|专用账户|股东持股|机构持仓|基金持仓|北向持仓|持仓机构|前十大|大股东持有|控股股东持有|"
-                          r"持有人|持有至到期")
+                          r"持有人|持有至到期|机构持有|基金持有|股东持有|外资持有|北向持有|社保持有|险资持有")
 SHARE_QTY = re.compile(r"(\d+(?:\.\d+)?)\s*(万|亿)?\s*(股|手)(?!东|票|价|息|权|本|市|份|指|性|民|评|吧)")
+# 分红送转的公开表达（"每 10 股派 5 元""10 股送 3 股转 4 股"）：股数是方案的基数，不是持仓股数，查股数前先去掉
+DIVIDEND_EXPR = re.compile(r"每\s*\d+(?:\.\d+)?\s*(?:股|手)|\d+(?:\.\d+)?\s*股\s*(?=派|送|转)"
+                           r"|(?:送|转增|转)\s*\d+(?:\.\d+)?\s*股")
 EN_SHARES = re.compile(r"\b\d+(?:\.\d+)?\s*shares?\b", re.IGNORECASE)
 _SUFFIX_CODE = re.compile(r"(?<!\d)\d{6}\.(?:SH|SZ|BJ)(?![A-Za-z])", re.IGNORECASE)
 _BARE6 = re.compile(r"(?<![\d.])(\d{6})(?![\d.])(?!\s*(?:元|万|亿|股|手|%|块|千|百|w|W|k|K))")
@@ -98,21 +101,40 @@ def norm_name(s: str) -> str:
 
 
 # ---------------------------------------------------------------------------- 主函数
-def numbers_in(text: str, is_ticker: Callable[[str], bool] | None = None) -> list[tuple[float, bool]]:
-    """问题里的数（已换算万 / 亿）：[(值, 是否数量型)]。股票代码（带后缀，或在代码表里的 6 位数）与日期不算。"""
+def numbers_in(text: str, is_ticker: Callable[[str], bool] | None = None) -> list[tuple[float, bool, str | None]]:
+    """问题里的数（已换算万 / 亿）：[(值, 是否数量型, 紧跟的单位字)]。股票代码（带后缀，或在代码表里的 6 位数）、日期、
+    期间表达（"5 年""20 日""5 日均线""1200 天""12 个月"）都不算。"""
     t = normalize_numbers(text)
     t = _SUFFIX_CODE.sub(" ", t)
     if is_ticker is not None:
         t = _BARE6.sub(lambda m: " " if is_ticker(m.group(1)) else m.group(0), t)
-    t = _DATE.sub(" ", t)
+    t = PERIOD.sub(" ", _DATE.sub(" ", t))
     mults = {"万亿": 1e12, "亿": 1e8, "万": 1e4, "千": 1e3, "k": 1e3, "K": 1e3, "w": 1e4, "W": 1e4}
     out = []
     for m in _NUM.finditer(t):
         raw, mult = m.group(1), m.group(2)
         v = float(raw) * mults.get(mult or "", 1.0)
-        quantity = mult is not None or "." in raw or abs(v) >= 10 or bool(_UNIT_AFTER.match(t, m.end()))
-        out.append((v, quantity))
+        u = _UNIT_AFTER.match(t, m.end())
+        quantity = mult is not None or "." in raw or abs(v) >= 10 or bool(u)
+        out.append((v, quantity, u.group(0).strip() if u else None))
     return out
+
+
+PERIOD = re.compile(r"(?<![\d.])\d+\s*(?:个)?(?:交易日|日|天|个月|月|年|季度|季|周)(?!元|股)")
+RECON_UNITS = ("股", "手", "元", "块")
+
+
+def _reconcile(nums: list[tuple[float, bool, str | None]], pv: list[float], personal: bool) -> bool:
+    """只比较数量型的数；< 1000 的整数（"5""700"）要带 股 / 手 / 元 / 块，或问题里有持仓 / 交易用语，才参与比较
+    （否则"前 5 大""700 家机构"会和库里的小数值撞上）。"""
+    for x, q, u in nums:
+        if not q:
+            continue
+        if x == int(x) and abs(x) < 1000 and not (u in RECON_UNITS or personal):
+            continue
+        if any(_same(x, v) for v in pv):
+            return True
+    return False
 
 
 def _same(x: float, v: float) -> bool:
@@ -134,18 +156,20 @@ def screen_question(text: str, account_names: Iterable[str] | None = None, *, is
         why.append("问题里出现了本机持仓库的账户名")
     nums = numbers_in(text, is_ticker)
     pv = [float(v) for v in private_values or [] if v is not None and v == v and abs(float(v)) >= 1]
-    if pv and any(_same(x, v) for x, _ in nums for v in pv):
-        why.append("问题里的数字与本机持仓库里的股数 / 价格 / 费用 / 金额 / 本金相同")
     clean = normalize_numbers(PUBLIC_TERMS.sub(" ", text))
-    if PERSONAL.search(clean) and any(q for _, q in nums):
+    personal = bool(PERSONAL.search(clean))
+    if pv and _reconcile(nums, pv, personal):
+        why.append("问题里的数字与本机持仓库里的股数 / 价格 / 金额 / 本金相同")
+    if personal and any(q for _, q, _ in nums):
         why.append("问题里同时有第一人称 / 持仓或交易用语和数字，可能是自己的股数、成本或金额")
-    if any(m.group(2) is None for m in SHARE_QTY.finditer(normalize_numbers(text))) or EN_SHARES.search(text):
+    if any(m.group(2) is None for m in SHARE_QTY.finditer(DIVIDEND_EXPR.sub(" ", normalize_numbers(text)))) or EN_SHARES.search(text):
         why.append("问题里写了具体的股数（\"… 股 / 手 / shares\"），可能是自己的持仓")
     return list(dict.fromkeys(why))
 
 
 def private_values_of(store) -> list[float]:
-    """本机持仓库里所有账户的股数、成交价、费用、成本金额、本金（只在本机比较，不外发、不记录）。"""
+    """本机持仓库里所有账户的股数、成交价、成本金额、本金（只在本机比较，不外发、不记录）。
+    费用不参与（最低佣金 5 元这类是行业常数，不是隐私，放进来只会误拦"前 5 大""增长 5%"）。"""
     if store is None:
         return []
     vals: list[float] = []
@@ -155,10 +179,10 @@ def private_values_of(store) -> list[float]:
         per: dict[str, float] = {}
         for lot in store.list_lots(a["id"]):
             sh, px, fe = float(lot["shares"]), float(lot["price"] or 0), float(lot["fees"] or 0)
-            vals += [sh, px, fe, sh * px + fe]
+            vals += [sh, px, sh * px + fe]
             per[lot["ticker"]] = per.get(lot["ticker"], 0.0) + sh
         for x in store.list_transactions(a["id"]):
-            vals += [float(x.get("shares") or 0), float(x.get("price") or 0), float(x.get("fees") or 0)]
+            vals += [float(x.get("shares") or 0), float(x.get("price") or 0)]
         vals += list(per.values())
         for w in store.list_watch(a["id"]):
             vals += [float(w.get("sim_shares") or 0), float(w.get("sim_price") or 0)]

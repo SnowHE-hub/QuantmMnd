@@ -111,7 +111,11 @@ NAMES = [ACCOUNT, "Zhang San Retire"]
     ("我想比较这 2 只股票", False),                           # 小整数计数
     ("宁德时代一季报怎么样", False), ("万科最近有什么公告", False),
     ("600000 最近 20 天走势", False),                          # 代码表里的 6 位代码
-    ("贵州茅台 ROE 是多少", False)])
+    ("贵州茅台 ROE 是多少", False),
+    ("每 10 股派 5 元合理吗", False), ("每10股派5元合理吗", False),          # 分红送转：股数是方案基数
+    ("宁德时代 10 股送 3 股转 4 股是什么意思", False), ("10股转增4股算多吗", False),
+    ("每 10 股派 5 元，我有 1200 股能分多少", True),               # 分红表达之外的持仓股数照拦
+    ("有 700 股的话分红多少", True)])
 def test_question_screening(q, blocked, make_ref):
     ref = make_ref()
     why = screen_question(q, NAMES, is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")))
@@ -129,8 +133,62 @@ def test_question_screening(q, blocked, make_ref):
 def test_local_reconciliation_against_holdings_db(q, blocked, private_store):
     from quantmind.v2.assistant.privacy import private_values_of
     pv = private_values_of(private_store)
-    assert {float(SHARES), PRICE, 7.89, float(CAPITAL)} <= set(pv)
+    assert {float(SHARES), PRICE, float(CAPITAL)} <= set(pv) and 7.89 not in pv           # 费用不参与对账
     assert bool(screen_question(q, [], private_values=pv)) is blocked, screen_question(q, [], private_values=pv)
+
+
+@pytest.fixture
+def small_store(tmp_path, make_ref):
+    """费用正好 5.00 元（最低佣金）、700 股、成交价 10.11 —— 复核里误拦最多的组合。"""
+    s = HoldingsStore(tmp_path / "s.sqlite", refdata=make_ref())
+    s.create_account("小账户", "均衡")
+    s.add_lot("小账户", ticker="600000.SH", buy_date="2026-09-01", shares=700, price=10.11, fees=5.0)
+    s.add_lot("小账户", ticker="300750.SZ", buy_date="2026-09-01", shares=1200, price=56.78, fees=5.0)
+    return s
+
+
+@pytest.mark.parametrize("q", ["宁德时代过去 5 年营收增长多少", "5 日均线和 20 日均线怎么样", "前 5 大客户是谁", "营收增长 5% 正常吗",
+                               "有 700 家机构持有吗", "最近 1200 天的走势", "近 12 个月的分红", "3 季度业绩怎么样",
+                               "宁德时代 5 元以下的竞争对手", "股价跌了 20 个交易日"])
+def test_public_questions_not_blocked_by_reconciliation(q, small_store, make_ref):
+    from quantmind.v2.assistant.privacy import private_values_of
+    ref = make_ref()
+    why = screen_question(q, ["小账户"], private_values=private_values_of(small_store),
+                          is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")))
+    assert why == [], why
+
+
+@pytest.mark.parametrize("q", ["700 股浦发银行要不要卖", "我有 700 股", "10.11 元买的浦发", "宁德时代 1200 和别的有什么关系",
+                               "56.78 这个价位怎么样", "七百股浦发银行"])
+def test_small_store_values_still_blocked(q, small_store):
+    from quantmind.v2.assistant.privacy import private_values_of
+    assert screen_question(q, ["小账户"], private_values=private_values_of(small_store)), q
+
+
+def test_include_holdings_rejects_held_tickers_not_in_question(tmp_path, make_ref, assistant_sources, scripted, private_store):
+    """S2 保险：tickers 里混进了本机持有、但问题里没写到的代码 → 422，不外发。问题里写到的持仓代码可以问。"""
+    tr = scripted([{"content": json.dumps({"as_of": "2026-10-23", "answer": "数据里没有。", "claims": []}, ensure_ascii=False)}])
+    deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr,
+                      store_fn=lambda: private_store, diagnose_fn=fake_diagnosis, base_dir=tmp_path / "a")
+    with pytest.raises(en.AskRefusedError) as e:
+        en.ask("大盘怎么样", deps, tickers=[HELD], include_holdings=True, account=ACCOUNT)
+    assert e.value.code == 422 and "tickers" in e.value.reasons[0] and tr.bodies == []
+    res = en.ask("宁德时代最近怎么样", deps, tickers=[HELD], include_holdings=True, account=ACCOUNT)
+    assert res["tickers"] == [HELD] and len(tr.bodies) == 1
+
+
+def test_include_holdings_s2_checks_all_accounts(tmp_path, make_ref, assistant_sources, scripted, private_store):
+    """S2 保险看全库所有账户的持仓：其他账户持有的代码混进 tickers 也拒绝（不只 account 这一个账户）。"""
+    private_store.create_account("另一个账户", "均衡")
+    private_store.add_lot("另一个账户", ticker="600000.SH", buy_date="2026-09-01", shares=300, price=10.11, fees=5.0)
+    tr = scripted([{"content": json.dumps({"as_of": "2026-10-23", "answer": "数据里没有。", "claims": []}, ensure_ascii=False)}])
+    deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr,
+                      store_fn=lambda: private_store, diagnose_fn=fake_diagnosis, base_dir=tmp_path / "a")
+    with pytest.raises(en.AskRefusedError) as e:
+        en.ask("大盘怎么样", deps, tickers=["600000.SH"], include_holdings=True, account=ACCOUNT)
+    assert e.value.code == 422 and "tickers" in e.value.reasons[0] and tr.bodies == []
+    res = en.ask("浦发银行最近怎么样", deps, tickers=["600000.SH"], include_holdings=True, account=ACCOUNT)
+    assert res["tickers"] == ["600000.SH"] and len(tr.bodies) == 1
 
 
 def test_engine_uses_reconciliation_and_code_table(tmp_path, make_ref, assistant_sources, scripted, private_store):

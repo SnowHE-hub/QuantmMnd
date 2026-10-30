@@ -26,6 +26,7 @@ CFG_PATH = REPO / "configs/v2/premarket.yaml"
 BOARD_CN = {"MAIN": "主板", "CHINEXT": "创业板", "STAR": "科创板", "BSE": "北交所"}
 PILLAR_CN = {"fundamental": "基本面", "events": "消息事件", "flow": "资金情绪", "price": "量价波动"}
 PILLARS = tuple(PILLAR_CN)
+KELLY_RULE = "ENS 所在十分位的历史 20 日超额 ≤ 0 或没有 ENS 评分（凯利上限为 0）"
 
 
 def load_cfg(path: Path = CFG_PATH) -> dict:
@@ -304,7 +305,7 @@ def candidates_section(inp: PlanInputs, cfg: dict, style: dict, *, capital, hold
             excluded.setdefault("（没有 ENS 评分或历史超额映射，没有按凯利上限过滤）", [])
         else:
             key = "mu_lower" if cfg["sizing"].get("require_positive_lower") else "mu"
-            drop("ENS 所在十分位的历史 20 日超额 ≤ 0 或没有 ENS 评分（凯利上限为 0）",
+            drop(KELLY_RULE,
                  [t for t in sc.index if (_num(ens_mu(inp, t).get(key)) or 0.0) <= 0])
     sc = sc.sort_values("composite_eqw", ascending=False, na_position="last").head(int(c["top_n"]))
 
@@ -389,6 +390,12 @@ def build_plan(inp: PlanInputs, *, cfg: dict | None = None, account: dict | None
                                boards=(account or {}).get("boards"), exits_r1=exits_cfg["rules"]["R1_atr_stop"], costs=exits_cfg["costs"])
     interim = [{"what": "推荐风格与仓位上限", "label": cfg["style_label"]},
                {"what": "候选排序", "label": cands.get("ranking") or "—"}]
+    if cfg["candidates"].get("require_positive_kelly"):
+        n_k = next((v["n"] for k, v in cands.get("excluded", {}).items() if k.startswith(KELLY_RULE)), None)
+        interim.append({"what": "候选过滤：凯利上限 > 0",
+                        "label": "2026-10-26 看到 2026-10-23 的输出后加的规则，原因是四维合成与 ENS 不一致（当天四维合成前十的 ENS 都在低分位、μ ≤ 0）；"
+                                 + (f"这一天被这条排除 {n_k} 只" if n_k is not None else "这一天没有可用的 ENS / 历史超额映射，这条没有生效")
+                                 + "；不是按回测收益挑的，待验证"})
     if inp.ens is not None:
         interim.append({"what": "凯利上限的 μ", "label": f"{inp.ens.attrs.get('source')}（临时评分提供者）→ 历史 20 日超额十分位映射（exits，含模型选择偏差）"})
     if hold.get("interim_notice"):

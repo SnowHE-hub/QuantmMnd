@@ -515,3 +515,15 @@ def test_premarket_sources_do_not_log_or_print():
         assert not call.search(src), f
         if f.name != "build.py":                    # build.py 的命令行入口只往 stdout 写计划本身（本机）
             assert not re.search(r"(?<![A-Za-z0-9_])print\(", src), f
+
+
+def test_kelly_filter_is_labelled_with_its_history(cfg, ecfg):
+    """require_positive_kelly 是看过 10-23 输出后加的规则：配置注释与计划的 interim 清单都要照实写明，并给出排除只数。"""
+    y = (REPO / "configs/v2/premarket.yaml").read_text(encoding="utf-8")
+    assert "2026-10-26 看到 2026-10-23 的输出后加的规则" in y and "四维合成与 ENS 不一致" in y
+    p = _plan(cfg, ecfg, capital=100000.0)
+    it = next(x for x in p["interim"] if x["what"] == "候选过滤：凯利上限 > 0")
+    n = p["candidates"]["excluded"][B.KELLY_RULE]["n"]
+    assert "四维合成与 ENS 不一致" in it["label"] and f"排除 {n} 只" in it["label"] and n == 2    # 600006（μ<0）、600009（无 ENS）
+    p = _plan(cfg, ecfg, inp=_inputs(ens=None), capital=100000.0)
+    assert "没有生效" in next(x for x in p["interim"] if x["what"] == "候选过滤：凯利上限 > 0")["label"]

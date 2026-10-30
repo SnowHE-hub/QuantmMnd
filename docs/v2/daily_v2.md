@@ -39,3 +39,71 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-30  # 补跑
   scores rc 0 `identical`、veto `identical`（201 只否决）；regime rc 0 `identical`（态势 liquidity_crisis；目录里没有更早的 regime-v3 文件，前缀核对这次没有触发）。
 - 全部产物目录里没有 `conflict` 文件 → 每日脚本的结果与回填产物逐位相同。
 - 2026-10-26 是第一个前瞻交易日：生产日运行写出 `done 2026-10-26` 之后执行（届时前缀核对会对 regime_2026-10-23 逐位比较）。
+
+# 早盘公告增量刷新（D3b）
+
+- 代码：`quantmind/v2/pillars/ann_refresh.py`、`scripts/v2/premarket_ann.sh`（套 `capped.sh` 3G，CPU）；测试 `tests/v2/test_pillars_ann_refresh.py`（离线：假公告分区、假日历、临时目录）。
+- 作用：交易日 D 开盘前，把"上一交易日收盘后到 D 09:00（北京时间）"新可用的巨潮公告分类，并单独列出事件否决命中，供 D1 盘前作战页面显示"盘前新公告"。
+  **D1 的代码没有改**（Delta 的文件域），由 Delta 以后按下面的字段接入。
+
+## 规则
+1. 输入只读巨潮元数据分区 `data/lake/text/cninfo/_parts/<YYYYMMDD>.parquet`（qm-t031 的回补和每日运行写入；不改 `run_cninfo_meta.sh`），读上一交易日到 D 的每个自然日分区。
+2. 时点用平台的 `announcementTime`（毫秒；带时分秒；实测口径、非官方定义，Grok 核查结论），缺失时退回 `publish_ts_bj`。
+   窗口 = 按 A1 规则 2（`common.avail_cninfo`，盘中截止 15:00）**首个可用交易日 = D**，且带时分的公告时间 **≤ D 09:00:00**：
+   - 上一交易日 15:00:00 之后（15:00:00 本身算盘中，不进）、周末 / 节假日、D 当天 00:00–09:00:00 的带时分公告 → 进；
+   - 只有日期（00:00:00）的公告按"次日可用"：日期早于 D → 进；日期就是 D → 次日可用，不进（计入 `date_only_dated_today_deferred`）；
+   - D 当天 09:00 之后的带时分公告 → 不进（计入 `timed_after_cutoff`）。
+3. 只用 `fetched_at ≤ D 09:00` 的抓取记录（之后才抓到的当时不可知，计入 `fetched_after_cutoff`），所以同一天重跑结果可复现；
+   同一公告多次抓取按 `announcementId` 去重，保留截止前最后一次，`n_fetches` 记次数。
+4. 分类器：与旁路相同的 MacBERT（`configs/line_a_v2/ann_classifier.json`，全量、不加 pillars 缓存用的预筛）。`--classifier auto`（缺省）时，
+   可用内存 < 2000 MB 就改用标题规则；模型加载失败也自动降级到规则。两种情况都在每行 `source` = `rule` 和清单 `classifier.mode / reason` 里标明。
+   分类器本身抛错时：标题照样输出、分类列为空，清单 `classifier.mode = failed` 加错误，rc 1。
+5. 否决判定与 pillars-v4 完全相同（`events.ann_flags`）：`veto_investigation`（类型 investigation 或标题含"立案"，排除结案 / 撤销等）、
+   `veto_delisting_risk`（类型 delisting_risk，非"解除"阶段，排除"不触及"等）；另加 `st_warning`（类型 st_change 且非解除，**提示，不是否决**）。
+   三者任一命中的行另存 `veto_<时间>.parquet`，清单 `veto_hits` 也列出。
+6. 只追加：每次运行新写一组 `premarket_ann/<D>/ann_<时间>.parquet`、`veto_<时间>.parquet`、`manifest_<时间>.json`（时间重复就加序号），从不覆盖；
+   D1 取该日目录里时间最新的一组。非交易日直接退出 0。
+
+## 产物字段（`ann_*.parquet`；`veto_*.parquet` 是它的子集，字段相同）
+| 字段 | 含义 |
+|---|---|
+| announcementId | 巨潮公告 id（去重键；证据 id 写作 `cninfo:ann:<id>`，与 pillars 否决一致） |
+| ticker / sec_code / sec_name | ts_code（如 600001.SH；非 A 股为空）/ 巨潮证券代码 / 抓取时的简称 |
+| title | 公告标题 |
+| announcement_time_ms | 平台 announcementTime（毫秒） |
+| publish_ts_bj | 北京时间（无时区），由 announcement_time_ms 换算 |
+| has_time | 是否带时分（False = 只有日期，按次日可用） |
+| ann_day / avail | 公告日期 / 首个可用交易日（窗口内恒为 D） |
+| fetched_at / n_fetches | 截止前最后一次抓取时间（北京时间）/ 截止前抓到的次数 |
+| event_type / types / stage / importance / is_summary_or_meta | 分类结果，与旁路 `AnnClass` 同义（types 用 `\|` 分隔；importance：major / watch / routine） |
+| source | `model:<版本>`、`model:<版本>+rule`（14 类以外的类型用规则补）或 `rule`（降级） |
+| veto_investigation / veto_delisting_risk | 事件否决命中（与 pillars-v4 同一判定） |
+| st_warning | ST / 风险警示类提示（不是否决） |
+| in_pool_prev | 是否在上一交易日的研究池里（取不到研究池时为空，清单 `pool.error` 说明） |
+| adjunct_url | 巨潮 PDF 相对路径（`http://static.cninfo.com.cn/` + 该值） |
+
+清单 `manifest_*.json` 主要字段：`date`、`prev_trading_day`、`cutoff_bj`、`rc`、`counts`（读入、截止后抓到、去重后、窗口内、延后的只有日期公告、09:00 后公告）、
+`latest_fetch_bj`（截止前最后一次抓取，**D1 应显示"数据截至"**）、`classifier`、`pool`、`inputs`（每个分区的 sha256；缺分区为 null）、`outputs`、`veto_hits`、`error`。
+
+## 数据覆盖的现实限制
+qm-t031 的定时任务是历史回补（`--end 2026-10-16`）；10-17 之后的分区是另外写入的（从 `fetched_at` 看，每个交易日当晚约 22:50 北京时间抓一次，像是每日运行）。
+所以 08:50 运行时，上一交易日约 22:50 之后、周末和 D 当天凌晨的公告**多半还没有抓到**：产物只覆盖已抓到的部分，`latest_fetch_bj` 如实给出。
+要覆盖整个窗口，需要在 08:30 前后补一次元数据抓取（不在本任务范围，没有改抓取；需要的话由主控安排）。
+
+## 用法与建议的运行时间（**没有安装**定时任务）
+```bash
+bash scripts/v2/premarket_ann.sh                        # D = 今天（北京时间）
+bash scripts/v2/premarket_ann.sh --date 2026-10-26 --classifier rule
+```
+退出码：0 成功（含规则降级）；1 读取或分类失败（看清单）。实测（10-26，模型模式）约 75 秒、3G 上限内。
+- 建议：交易日北京时间 08:50 运行。本机时区是悉尼（夏令时 +11，比北京快 3 小时），即本地 11:50：
+  `50 11 * * 1-5 bash <仓库>/scripts/v2/premarket_ann.sh >> /home/lenovo/t030_scratch/logs/daily/premarket_ann.log 2>&1`
+  （悉尼夏令时结束后（4 月初起）北京比悉尼慢 2 小时，要改成 10:50；或者在 crontab 里设 `CRON_TZ=Asia/Shanghai` 后写 `50 8 * * 1-5`。非交易日脚本自己退出 0。）
+
+## 2026-10-26 早盘实跑
+- `bash scripts/v2/premarket_ann.sh --date 2026-10-26`：第一次 `20261026T124221`（提交前的代码），第二次 `20261026T124850`（提交 9fff0c7；只改了清单里布尔值的写法）。
+  两次都是 rc 0、模型模式（macbert-x4v2.2，可用内存 9.8 GB），`ann_*.parquet` 逐位相同；两组都保留（只追加）。
+- 输入：只有 10-23 分区（1765 条，最后抓取 2026-10-23 22:51:46 北京时间）；10-24 至 10-26 没有分区（10-23 约 22:50 之后、周末、10-26 凌晨的公告都还没抓到）。
+- 窗口内 1750 条（其中 1615 条只有日期、135 条带时分且在 10-23 15:00 之后；15 条 10-23 盘中公告不进）；在 10-23 研究池里的 535 条。
+- 否决命中 4 条，都是 `veto_delisting_risk`：元道退、*ST康佳A（同时 st_warning）、*ST萃华、*ST卓然；立案 0 条。
+- 产物：`data/line_a_v2/v2/premarket_ann/2026-10-26/{ann,veto,manifest}_20261026T124850.*`（D1 取最新一组）。
