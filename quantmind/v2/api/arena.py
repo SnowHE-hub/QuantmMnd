@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
@@ -23,6 +24,7 @@ from quantmind.v2.arena.phases import RULES
 router = APIRouter(prefix="/api/v2/arena", tags=["v2-arena"])
 SET_Q = Query("matrix", pattern="^(matrix|smoke)$")
 BATCH_Q = Query("latest", pattern=r"^(latest|\d{8}T\d{6})$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NOTE = "历史回放的研究结果，不是交易指令；除预登记的确认性比较外都是描述性结果（多重比较，最好的组合很可能有运气成分）。"
 
 
@@ -109,17 +111,39 @@ def confirmatory(batch: str = BATCH_Q) -> dict:
             "note": "唯一下结论的部分（V2-G2 登记后改动 5）：单侧检验 + Holm（4 档 FWER ≤ 5%）；双侧区间只作展示"}
 
 
+def _latest_daily_leaderboard():
+    """竞技场每日增量的最新一份排行榜（daily/<D>/leaderboard.json，且那天最新清单 rc = 0）；没有 → None。"""
+    root = store.OUT / "daily"
+    if not root.exists():
+        return None
+    for p in sorted((q for q in root.iterdir() if q.is_dir() and DATE_RE.match(q.name)), reverse=True):
+        ms = sorted(p.glob("manifest_*.json"))
+        if (p / "leaderboard.json").exists() and ms and json.loads(ms[-1].read_text(encoding="utf-8")).get("rc") == 0:
+            return p
+    return None
+
+
 @router.get("/leaderboard")
-def leaderboard(batch: str = BATCH_Q, aum: int | None = Query(None, ge=1)) -> dict:
-    b, d, why = _report(batch)
-    if d is None:
-        return {"batch": b, "report": None, "tiers": {}, "empty_reason": why}
-    lb = json.loads((d / "leaderboard.json").read_text(encoding="utf-8"))
+def leaderboard(batch: str = BATCH_Q, aum: int | None = Query(None, ge=1),
+                source: str = Query("auto", pattern="^(auto|report|daily)$")) -> dict:
+    """source：auto = 有每日增量就用最新一天的，否则用 G3 报告；report = 只用矩阵批次的报告；daily = 只用每日增量。"""
+    dd = _latest_daily_leaderboard() if source in ("auto", "daily") else None
+    if dd is not None:
+        lb = json.loads((dd / "leaderboard.json").read_text(encoding="utf-8"))
+        head = {"batch": None, "report": None, "source": "daily", "as_of": dd.name}
+    elif source == "daily":
+        return {"batch": None, "report": None, "source": "daily", "tiers": {}, "empty_reason": "还没有成功的每日增量"}
+    else:
+        b, d, why = _report(batch)
+        if d is None:
+            return {"batch": b, "report": None, "source": "report", "tiers": {}, "empty_reason": why}
+        lb = json.loads((d / "leaderboard.json").read_text(encoding="utf-8"))
+        head = {"batch": b, "report": d.name, "source": "report", "as_of": None}
     if aum is not None:
         if str(aum) not in lb["tiers"]:
             raise HTTPException(404, f"no tier {aum}")
         lb["tiers"] = {str(aum): lb["tiers"][str(aum)]}
-    return {"batch": b, "report": d.name} | lb
+    return lb | head                                  # 接口自己的 source / as_of 优先（文件里的 source 是生成方的说明）
 
 
 @router.get("/report")

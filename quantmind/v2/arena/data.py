@@ -52,6 +52,40 @@ def sim_data():
     return sd
 
 
+FWD_ROOT = Path("/home/lenovo/qm_fwd_root")       # 生产日运行每天写的前瞻根目录 <YYYYMMDD>/main（只读：取 Amihud 滑点分位）
+
+
+def grid(end: pd.Timestamp | None = None) -> list[pd.Timestamp]:
+    """决策网格。end 缺省 = T-052 的 sim_data.grid()（到 2026-10-23）；给了 end 就用同一个算法延长到 end：
+    冻结的 v6_1 周频网格 + 按同一相位每 5 个交易日延伸（f8_books.extended_grid），交易日历取 lake/trade_cal_sse。"""
+    sd = sim_data()
+    if end is None:
+        return sd.grid()
+    from quantmind.line_a.f8_books import extended_grid
+    from quantmind.research.gpu.folds import calendar_and_grid
+    _, frozen = calendar_and_grid(ROOT)
+    full = pd.DatetimeIndex(pd.to_datetime(pd.read_parquet(LAKE / "trade_cal_sse.parquet")["cal_date"].astype(str)))
+    end = pd.Timestamp(end)
+    if full.max() < end:
+        raise ValueError(f"trade calendar ends {full.max().date()}, before {end.date()}")
+    return [d for d in extended_grid(full[full <= end], frozen) if d <= end]
+
+
+def _prices(start: pd.Timestamp, path: Path) -> pd.DataFrame:
+    """与 sim_data.prices 相同的读法（同样的列、同样往前多读 150 天），只是价格面板文件可以指定（每日增量用当天的面板）。"""
+    import pyarrow.dataset as pds
+    cols = ["ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "vol", "amount", "adj_factor"]
+    t = pds.dataset(str(path)).to_table(columns=cols, filter=pds.field("trade_date") >= start - pd.Timedelta(days=150))
+    return t.to_pandas()
+
+
+def _amihud(start: pd.Timestamp, end: pd.Timestamp, fwd: Path) -> pd.DataFrame:
+    """与 sim_data.amihud 相同的读法，前瞻根目录与截止月份可以指定。"""
+    months = pd.period_range(start - pd.Timedelta(days=31), pd.Timestamp(end).strftime("%Y-%m"), freq="M")
+    return pd.concat([pd.read_parquet(fwd / f"data/gpu_v1/panel/base/{m}.parquet", columns=["amihud_illiquidity"])
+                      for m in months.astype(str)])
+
+
 def _family_on_dates(fam: str, h: str, dates: pd.DatetimeIndex) -> pd.Series | None:
     """与 eval_primary.load_family 同一取法（各折 parquet 拼接，index = (as_of, ticker)），但每个折文件读进来就只留 dates。"""
     files = sorted((ROOT / "data/gpu_v1/preds" / f"{fam}_{h}").glob("fold_*.parquet"))
@@ -65,12 +99,12 @@ def _family_on_dates(fam: str, h: str, dates: pd.DatetimeIndex) -> pd.Series | N
     return pd.concat(parts, ignore_index=True).set_index(["as_of", "ticker"])["score"].sort_index()
 
 
-def ens_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
+def ens_scores(h: str, start: pd.Timestamp, grid_end: pd.Timestamp | None = None) -> tuple[pd.DataFrame, dict]:
     """结果与 T-052 的 sim_data.ens_scores(h, start) 逐行相同（测试核对），只是先把各族的逐日预测收窄到决策网格日再做
     rank_average_frames：它的 dropna 按行、gauss-rank 按日分组，所以先筛日期不改变网格日上的分数。
-    全历史时各族是 1,131 个交易日的逐日预测、网格只有约 230 天，这样快得多、内存小得多。"""
+    全历史时各族是 1,131 个交易日的逐日预测、网格只有约 230 天，这样快得多、内存小得多。grid_end：每日增量把网格延长到 D。"""
     sd = sim_data()
-    g = [d for d in sd.grid() if d >= start]
+    g = [d for d in grid(grid_end) if d >= start]
     hist_dates = pd.DatetimeIndex([d for d in g if d <= sd.FREEZE])
     fams = {m: _family_on_dates(m, h, hist_dates) for m in sd.ENS_MEMBERS}
     hist = sd.rank_average_frames(fams).reset_index()
@@ -83,11 +117,11 @@ def ens_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
     return df, info
 
 
-def ridge_scores(h: str, start: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
+def ridge_scores(h: str, start: pd.Timestamp, grid_end: pd.Timestamp | None = None) -> tuple[pd.DataFrame, dict]:
     """RIDGE 打分：≤ 冻结日用 T-030 基线的历史预测（只取决策网格上的日期），之后用每日 f3_ridge_<h>。"""
     sd = sim_data()
     from quantmind.line_a.f8_books import FREEZE
-    g = [d for d in sd.grid() if d >= start]
+    g = [d for d in grid(grid_end) if d >= start]
     hist = pd.read_parquet(RIDGE_HIST[h], columns=["as_of", "ticker", "score"])
     hist["as_of"] = pd.to_datetime(hist["as_of"])
     hist = hist[hist["as_of"].isin([d for d in g if d <= FREEZE])]
@@ -256,10 +290,13 @@ class ArenaData:
 
 
 def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, sources=("ENS20",),
-         history_days: int = 240, features: bool = True) -> ArenaData:
+         history_days: int = 240, features: bool = True, prices_path: Path | None = None, fwd_root: Path | None = None,
+         grid_end: pd.Timestamp | None = None) -> ArenaData:
     """加载 [start, end] 的输入。
     start 缺省 = 决策网格的第一天，即"有多少历史打分就用多少"；行情与滑点分位从第一个有打分的决策日往前留 history_days
-    个自然日（特征回看用；0 = 与 T-052 sim_grid.load 完全相同的构建方式）。end 缺省 = 价格面板的最后一个交易日。"""
+    个自然日（特征回看用；0 = 与 T-052 sim_grid.load 完全相同的构建方式）。end 缺省 = 价格面板的最后一个交易日。
+    每日增量（arena/daily.py）另外指定：prices_path = 当天的价格面板、fwd_root = 当天的前瞻根目录、grid_end = D；
+    三个都缺省时与 T-052 / G3 完全相同（价格面板 v6_20261023、前瞻根 20261023、网格到 2026-10-23）。"""
     import resource
     import time
     secs: dict[str, list] = {}                     # 每一步：[秒, 到这一步为止的内存峰值 GB]
@@ -271,14 +308,15 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
         t0[0] = time.time()
     sd = sim_data()
     s_req = pd.Timestamp(start) if start is not None else pd.Timestamp(sd.grid()[0])
-    scores, info = {}, {"load_secs": secs}
+    scores, info = {}, {"load_secs": secs, "inputs": {"prices": str(prices_path or sd.PRICES), "fwd_root": str(fwd_root or sd.FWD),
+                                                     "grid_end": str(pd.Timestamp(grid_end).date()) if grid_end is not None else None}}
     for k in sources:
         if k == "ENS20":
-            scores[k], info[k] = ens_scores("20d", s_req)
+            scores[k], info[k] = ens_scores("20d", s_req, grid_end)
         elif k == "ENS63":
-            scores[k], info[k] = ens_scores("63d", s_req)
+            scores[k], info[k] = ens_scores("63d", s_req, grid_end)
         elif k == "RIDGE20":
-            scores[k], info[k] = ridge_scores("20d", s_req)
+            scores[k], info[k] = ridge_scores("20d", s_req, grid_end)
         else:
             raise ValueError(f"unknown score source {k}; register others with ArenaData.add_scores")
         lap(f"scores_{k}")
@@ -290,7 +328,7 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
         raise ValueError("no scores in the requested range")
     start = s_req if start is not None else min(firsts)        # 显式给了起点就按它（等价性检验）；否则从第一个有打分的日子
     m0 = start - pd.Timedelta(days=history_days)
-    px = sd.prices(m0)
+    px = sd.prices(m0) if prices_path is None else _prices(m0, Path(prices_path))
     end = pd.Timestamp(end) if end is not None else pd.Timestamp(px["trade_date"].max()).normalize()
     market = Market(px, m0, end)
     del px
@@ -311,7 +349,8 @@ def load(start: pd.Timestamp | None = None, end: pd.Timestamp | None = None, *, 
         f_ind = sorted((LAKE / "events").glob("index_member_all_2*.parquet"))
         ind = pd.read_parquet(f_ind[-1], columns=["ts_code", "l1_name", "in_date", "out_date"]) if f_ind else None
         info["industry_snapshot"] = f_ind[-1].name if f_ind else None
-    ami, dv, st = sd.amihud(start), sd.dividends(), sd.st_intervals()
+    ami = sd.amihud(start) if fwd_root is None else _amihud(start, end, Path(fwd_root))
+    dv, st = sd.dividends(), sd.st_intervals()
     ix = sd.indexes(start - pd.Timedelta(days=400), end)
     lap("amihud_dividends_st_index")
     data = ArenaData(market, scores, amihud=ami, dividends=dv, st=st, index=ix, turnover=turnover, fundamentals=fund,
