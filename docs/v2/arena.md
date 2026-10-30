@@ -189,9 +189,10 @@
 | `rules` / `positioning` / `note` | 判定规则原文、证据定位（"历史增量检验"）、说明 | 没有报告时不存在 |
 | `meta` | 报告元数据：`n_runs`、`prereg_commit`、`code_commits`、`flags`（`accounting_failed`、`skipped_over_10pct`）、`warning` | 没有报告时不存在 |
 
-**`GET /api/v2/arena/leaderboard?batch=&aum=`**（只作展示）
+**`GET /api/v2/arena/leaderboard?batch=&aum=&source=auto|report|daily`**（只作展示）
 | 字段 | 含义 | 可能为空 |
 |---|---|---|
+| `source` / `as_of` | 这份排行榜来自每日增量（`daily`，`as_of` = D）还是 G3 报告（`report`，`as_of = null`、`batch` / `report` 有值） | `source=daily` 但还没有成功的日增量时 `tiers = {}` 加 `empty_reason` |
 | `note` / `days` | 必须显示的说明（描述性、只有 20 个交易日、不自动切换规则）；窗口长度（交易日） | 否 |
 | `tiers.<aum>.{label, n, n_expected}` | 资金档名称、主 N、应有的组合数（40） | 否 |
 | `tiers.<aum>.rows[]` | `rank`、`style`、`exit`、`ret_mean`（4 个相位近 20 日净收益的平均，小数）、`ret_by_phase`、`n_phases`、`from`、`to` | `rows` 可能少于 `n_expected`（会计核对不通过的不进）；并列按风格、退出的字典序 |
@@ -227,6 +228,35 @@ python -m pytest -q -p no:cacheprovider --no-cov tests/v2/test_arena_*.py       
   - 所以 G3 不在一个单元里 fork 多个进程，而是两个单元各跑一个分片，每个 1 个进程；
   - 每次运行（模拟 + 会计核对）约 5–13 秒，全矩阵约 3 个 CPU 小时，两个单元约 1.5 小时。
 
+## 8.1 每日增量（软步骤）：近 20 日排行榜每天更新
+- 代码：`quantmind/v2/arena/daily.py`；入口 `scripts/v2/arena_daily.sh`（套 `capped.sh` 4G，CPU，单元名带时间戳）；测试 `tests/v2/test_arena_daily.py`（离线、临时目录）。
+- **前置**：V2 每日增量 `scripts/v2/daily_v2.sh`（Alpha，见 `docs/v2/daily_v2.md`）在 D 成功，即 `data/line_a_v2/v2/daily/<D>/` 下最新一份 `manifest_*.json` 的 `rc = 0`。
+  - 没有或不为 0：退出码 3，什么也不写。
+- **输入**（缺任何一项，load 这一步失败并记进清单）：
+  - 当天的价格面板 `data/raw/alpha_prices_panel_v6_<D>.parquet`；
+  - 前瞻根目录 `~/qm_fwd_root/<D>/main` 的 Amihud 月度面板（只读，与 G3 用的同一来源）；
+  - `lake/trade_cal_sse` 必须覆盖 D（决策网格按冻结的 v6_1 周频网格、同一相位延伸到 D）；
+  - 每日 F3 打分（`data/line_a_v2/runs/<决策日>/f3_*`）。
+  - 其余同 G3：分红、ST 区间、指数、daily_basic、lake_pit、行业快照。
+- **做法**：引擎不支持从上一日状态续跑，所以把排行榜涉及的组合从窗口 L 的起点重跑到 D：A 块 4 档 × 40 个"风格 × 退出" × 4 个相位 = 640 次。然后与已有区间逐日比对：
+  - 参照 = 最近一个更早、清单 rc = 0 的日增量输出；第一次（没有更早输出）用 G3 矩阵批次 `20261025T222720` 的 nav；
+  - 参照的日期必须是新序列的前缀，总资产逐日最大差 < 0.01 元；
+  - 不一致：报错（rc 1），新结果只存成 `navs.conflict-<时间>.parquet` / `leaderboard.conflict-<时间>.json`，参照不动，两份都留给人看。
+- **输出**（只追加，不覆盖 G3 存档）：`data/line_a_v2/v2/arena/daily/<D>/`
+  - `navs.parquet`（640 次运行的逐日总资产 / 现金）、`leaderboard.json`（口径同 G3：每档主 N、A 块 40 个组合、4 相位近 20 日平均）；
+  - `manifest_<时间>.json`：前置、输入的 sha256 / 大小 / 修改时间、打分源信息、代码提交、每步 rc 与耗时、比对结果；
+  - 同一个 D 再跑：重新计算后逐位比较，相同记 `identical` 跳过；不同另存 `.conflict-<时间>`、该步失败。
+- **不做的事**：不重算、不改 K 块的确认性结论；不读写生产目录（`qm-t035`）；不改正式规则。排行榜只作展示。
+- **接口**：`/api/v2/arena/leaderboard?source=auto|report|daily`。缺省 `auto` = 最新一天成功的日增量，没有就用 G3 报告；返回 `source` 与 `as_of`。
+- **建议的运行时机**（**没有安装**定时任务；crontab / systemd timer 是持久配置，由主控去问用户）：接在 `daily_v2.sh` 之后，例如同一条 cron 行里串起来：
+  `bash .../scripts/v2/daily_v2.sh --wait-minutes 240 && bash .../scripts/v2/arena_daily.sh`。
+  - `daily_v2.sh` 不成功时 `&&` 不往下走；就算单独调用，本步骤也会因为前置不满足而 rc 3 退出。
+  - 两个单元都是 capped，同一时间只跑一个。本步骤约 1–1.5 小时：640 次运行，每次 5–9 秒，加载约 1–2 分钟；内存峰值约 3.7 GB（4G 单元）。
+- **已知限制**：
+  - 每天从头重跑，耗时随窗口变长缓慢增加；
+  - lake_pit 是 10-22 的一次性拉取，之后新发的财报不在里面，稳健风格的财报会越来越旧（与 G3 同口径，没有每日更新）；
+  - 依赖生产每天写出当天的价格面板和前瞻根目录；哪天没写，就是 load 失败、只记录。
+
 ## 9. 已知限制
 - 退出按收盘价判断、次日开盘成交：跳空低开时实际卖价可能远低于止损价，这是真实的，没有被美化。
 - 滑点分档沿用 T-052：在"持仓 ∪ 调仓目标"截面内按 Amihud 分位。退出单用"持仓 ∪ 最近一次调仓目标"，与调仓单同一口径。
@@ -240,4 +270,4 @@ python -m pytest -q -p no:cacheprovider --no-cov tests/v2/test_arena_*.py       
 - 信号衰减只对还在候选池里的持仓有排名；跌出选股池的持仓没有排名，不触发，由下一次调仓卖出。
 - 共识风格在 RIDGE20 缺分数的 2026-09-22、09-30 不调仓。
 - 激进风格的池子基准是前 3000 等权，和其他风格的前 1500 不同。
-- 近 20 日排行榜的函数已经有了（`metrics.leaderboard`），接口和页面在 G3 / F3 做。
+- 近 20 日排行榜：G3 报告里一份（到 2026-10-23），之后由每日增量（8.1）每天更新；页面在 F3 做。

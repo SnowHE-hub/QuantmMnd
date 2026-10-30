@@ -117,6 +117,27 @@ def test_missing_input_is_a_soft_failure(tmp_path):
     assert m["steps"]["load"]["rc"] == 1 and "input missing" in m["steps"]["load"]["error"] and set(m["steps"]) == {"load"}
 
 
+def test_leaderboard_api_serves_latest_daily(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from quantmind.v2.api import arena as arena_api
+    from quantmind.v2.api import include
+    from quantmind.v2.arena import store
+    monkeypatch.setattr(store, "OUT", tmp_path / "arena")
+    app = FastAPI()
+    include(app, arena_api.router)
+    c = TestClient(app)
+    j = c.get("/api/v2/arena/leaderboard", params={"source": "daily"}).json()
+    assert j["tiers"] == {} and j["empty_reason"]                                  # 还没有每日增量
+    kw = _setup(tmp_path) | {"root": tmp_path / "arena" / "daily"}
+    assert daily.run_day(D1, **kw) == 0
+    j = c.get("/api/v2/arena/leaderboard", params={"aum": 100000}).json()
+    assert j["source"] == "daily" and j["as_of"] == str(D1.date()) and list(j["tiers"]) == ["100000"]
+    assert c.get("/api/v2/arena/leaderboard", params={"source": "report"}).json()["source"] == "report"
+    assert c.get("/api/v2/arena/leaderboard", params={"source": "x"}).status_code == 422
+
+
 def test_leaderboard_configs_cover_the_a_block():
     cs = daily.leaderboard_configs()
     assert len(cs) == 640 and {c.window for c in cs} == {"L"} and {c.step for c in cs} == {4}
