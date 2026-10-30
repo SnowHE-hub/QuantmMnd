@@ -1,0 +1,621 @@
+{
+ "_provenance": "S1 真实 DeepSeek 冒烟（qm-s1smoke，2026-10-26 21:18，600519.SH，as_of 2026-10-26）。model_output = 助手 llm_cache 4fbd1220d70b….json 的 content 原文（最后一次模型调用的最终 JSON）；evidence = 模型那次调用的 financials(600519.SH, periods=8) 返回的公开财报记录，用本地数据湖同一 as_of 重建，与模型引用的数值逐条相等。只含公开数据：没有密钥、请求头、问题原文、持仓或账户信息。",
+ "llm_cache_file": "4fbd1220d70b8f48a8dd1e22ca92ec01627ed0d59942e9c2070452498bd25112.json",
+ "model": "deepseek-flash",
+ "model_version": "deepseek-flash",
+ "smoke_result_before_fix": {
+  "passed": [
+   "c1",
+   "c2",
+   "c3",
+   "c4",
+   "c5",
+   "c6",
+   "c9",
+   "c10"
+  ],
+  "removed": {
+   "c7": "unsourced_number",
+   "c8": "unsourced_number"
+  },
+  "removed_sentences": [
+   "归母净利润同比减少8.86亿元，降幅约1.95%。"
+  ],
+  "source": "docs/v2/judge/P5.1-S1.md 复核三"
+ },
+ "model_output": "{\"as_of\": \"2026-10-26\", \"tickers\": [\"600519.SH\"], \"answer\": \"最近一期已披露财报为2026年半年报，公告日为2026-08-15：营业收入907.03亿元，归母净利润445.17亿元。上年同期（2025年半年报）的营业收入为893.89亿元，归母净利润为454.03亿元。据此计算，营收同比增加13.14亿元，增幅约1.47%；归母净利润同比减少8.86亿元，降幅约1.95%。归母净利润增速由工具直接披露为-1.95%，营收增速为1.47%。\", \"claims\": [{\"local_id\": \"c1\", \"claim_type\": \"reported_fact\", \"text\": \"2026年半年报（公告日2026-08-15）营业收入为907.03亿元。\", \"period\": \"20260630\", \"metric\": \"revenue\", \"value\": 90703260964.48, \"unit\": \"元\", \"evidence\": [{\"evidence_id\": \"tushare:income:600519.SH:20260630:20260815\", \"field\": \"revenue\", \"value\": 90703260964.48, \"unit\": \"元\"}], \"confidence\": \"high\"}, {\"local_id\": \"c2\", \"claim_type\": \"reported_fact\", \"text\": \"2026年半年报归母净利润为445.17亿元。\", \"period\": \"20260630\", \"metric\": \"n_income_attr_p\", \"value\": 44516880421.86, \"unit\": \"元\", \"evidence\": [{\"evidence_id\": \"tushare:income:600519.SH:20260630:20260815\", \"field\": \"n_income_attr_p\", \"value\": 44516880421.86, \"unit\": \"元\"}], \"confidence\": \"high\"}, {\"local_id\": \"c3\", \"claim_type\": \"reported_fact\", \"text\": \"2025年半年报营业收入为893.89亿元。\", \"period\": \"20250630\", \"metric\": \"revenue\", \"value\": 89389354416.84, \"unit\": \"元\", \"evidence\": [{\"evidence_id\": \"tushare:income:600519.SH:20250630:20250813\", \"field\": \"revenue\", \"value\": 89389354416.84, \"unit\": \"元\"}], \"confidence\": \"high\"}, {\"local_id\": \"c4\", \"claim_type\": \"reported_fact\", \"text\": \"2025年半年报归母净利润为454.03亿元。\", \"period\": \"20250630\", \"metric\": \"n_income_attr_p\", \"value\": 45402962298.1, \"unit\": \"元\", \"evidence\": [{\"evidence_id\": \"tushare:income:600519.SH:20250630:20250813\", \"field\": \"n_income_attr_p\", \"value\": 45402962298.1, \"unit\": \"元\"}], \"confidence\": \"high\"}, {\"local_id\": \"c5\", \"claim_type\": \"computed\", \"text\": \"2026年半年报营业收入同比增加约13.14亿元。\", \"period\": \"20260630\", \"metric\": \"revenue_yoy_change\", \"value\": 1313906547.64, \"unit\": \"元\", \"formula\": \"c1-c3\", \"inputs\": [\"c1\", \"c3\"], \"confidence\": \"high\"}, {\"local_id\": \"c6\", \"claim_type\": \"computed\", \"text\": \"2026年半年报营业收入同比增长约1.47%。\", \"period\": \"20260630\", \"metric\": \"revenue_yoy\", \"value\": 1.4699, \"unit\": \"%\", \"formula\": \"(c1-c3)/c3*100\", \"inputs\": [\"c1\", \"c3\"], \"confidence\": \"high\"}, {\"local_id\": \"c7\", \"claim_type\": \"computed\", \"text\": \"2026年半年报归母净利润同比减少约8.86亿元。\", \"period\": \"20260630\", \"metric\": \"n_income_attr_p_yoy_change\", \"value\": -886081876.24, \"unit\": \"元\", \"formula\": \"c2-c4\", \"inputs\": [\"c2\", \"c4\"], \"confidence\": \"high\"}, {\"local_id\": \"c8\", \"claim_type\": \"computed\", \"text\": \"2026年半年报归母净利润同比下降约1.95%。\", \"period\": \"20260630\", \"metric\": \"n_income_attr_p_yoy\", \"value\": -1.9516, \"unit\": \"%\", \"formula\": \"(c2-c4)/c4*100\", \"inputs\": [\"c2\", \"c4\"], \"confidence\": \"high\"}, {\"local_id\": \"c9\", \"claim_type\": \"reported_fact\", \"text\": \"工具披露2026年半年报营业收入同比增速or_yoy为1.4699%。\", \"period\": \"20260630\", \"metric\": \"or_yoy\", \"value\": 1.4699, \"unit\": \"%\", \"evidence\": [{\"evidence_id\": \"tushare:fina_indicator_full:600519.SH:20260630:20260815\", \"field\": \"or_yoy\", \"value\": 1.4699, \"unit\": \"%\"}], \"confidence\": \"high\"}, {\"local_id\": \"c10\", \"claim_type\": \"reported_fact\", \"text\": \"工具披露2026年半年报归母净利润同比增速netprofit_yoy为-1.9516%。\", \"period\": \"20260630\", \"metric\": \"netprofit_yoy\", \"value\": -1.9516, \"unit\": \"%\", \"evidence\": [{\"evidence_id\": \"tushare:fina_indicator_full:600519.SH:20260630:20260815\", \"field\": \"netprofit_yoy\", \"value\": -1.9516, \"unit\": \"%\"}], \"confidence\": \"high\"}], \"abstain\": false}",
+ "evidence": {
+  "tushare:income:600519.SH:20260630:20260815": {
+   "evidence_id": "tushare:income:600519.SH:20260630:20260815",
+   "end_date": "20260630",
+   "ann_date": "20260815",
+   "total_revenue": 92278072083.21,
+   "revenue": 90703260964.48,
+   "n_income": 46033330566.78,
+   "n_income_attr_p": 44516880421.86,
+   "operate_profit": 61411291686.27,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20260331:20260425": {
+   "evidence_id": "tushare:income:600519.SH:20260331:20260425",
+   "end_date": "20260331",
+   "ann_date": "20260425",
+   "total_revenue": 54702912385.23,
+   "revenue": 53909252220.51,
+   "n_income": 28153831489.89,
+   "n_income_attr_p": 27242512886.45,
+   "operate_profit": 37537008686.42,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20251231:20260417": {
+   "evidence_id": "tushare:income:600519.SH:20251231:20260417",
+   "end_date": "20251231",
+   "ann_date": "20260417",
+   "total_revenue": 172054171890.91,
+   "revenue": 168838102514.79,
+   "n_income": 85310324833.67,
+   "n_income_attr_p": 82320067101.68,
+   "operate_profit": 114808950164.24,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20250930:20251030": {
+   "evidence_id": "tushare:income:600519.SH:20250930:20251030",
+   "end_date": "20250930",
+   "ann_date": "20251030",
+   "total_revenue": 130903889634.88,
+   "revenue": 128453707655.86,
+   "n_income": 66898804746.17,
+   "n_income_attr_p": 64626746712.18,
+   "operate_profit": 89489694566.48,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20250630:20250813": {
+   "evidence_id": "tushare:income:600519.SH:20250630:20250813",
+   "end_date": "20250630",
+   "ann_date": "20250813",
+   "total_revenue": 91093762553.97,
+   "revenue": 89389354416.84,
+   "n_income": 46986681449.24,
+   "n_income_attr_p": 45402962298.1,
+   "operate_profit": 62768973374.37,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20250331:20250430": {
+   "evidence_id": "tushare:income:600519.SH:20250331:20250430",
+   "end_date": "20250331",
+   "ann_date": "20250430",
+   "total_revenue": 51443450583.77,
+   "revenue": 50600957885.78,
+   "n_income": 27774636011.61,
+   "n_income_attr_p": 26847474238.76,
+   "operate_profit": 37036598228.0,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20241231:20250403": {
+   "evidence_id": "tushare:income:600519.SH:20241231:20250403",
+   "end_date": "20241231",
+   "ann_date": "20250403",
+   "total_revenue": 174144069958.25,
+   "revenue": 170899152276.34,
+   "n_income": 89334728025.9,
+   "n_income_attr_p": 86228146421.62,
+   "operate_profit": 119688579453.23,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:income:600519.SH:20240930:20241026": {
+   "evidence_id": "tushare:income:600519.SH:20240930:20241026",
+   "end_date": "20240930",
+   "ann_date": "20241026",
+   "total_revenue": 123122542625.45,
+   "revenue": 120776131874.69,
+   "n_income": 63031462239.55,
+   "n_income_attr_p": 60827552118.51,
+   "operate_profit": 83996733560.98,
+   "_units": {
+    "total_revenue": "元",
+    "revenue": "元",
+    "n_income": "元",
+    "n_income_attr_p": "元",
+    "operate_profit": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20260630:20260815": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20260630:20260815",
+   "end_date": "20260630",
+   "ann_date": "20260815",
+   "total_assets": 309050784569.31,
+   "total_liab": 46954432394.95,
+   "total_hldr_eqy_exc_min_int": 251253594419.5,
+   "total_cur_assets": 260724668103.4,
+   "total_cur_liab": 46645073675.32,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20260331:20260425": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20260331:20260425",
+   "end_date": "20260331",
+   "ann_date": "20260425",
+   "total_assets": 319918844905.58,
+   "total_liab": 38782958469.89,
+   "total_hldr_eqy_exc_min_int": 270894035676.27,
+   "total_cur_assets": 271524528742.4,
+   "total_cur_liab": 38455594988.88,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20251231:20260417": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20251231:20260417",
+   "end_date": "20251231",
+   "ann_date": "20260417",
+   "total_assets": 303834844021.44,
+   "total_liab": 49875590112.37,
+   "total_hldr_eqy_exc_min_int": 244637811032.18,
+   "total_cur_assets": 252518662398.57,
+   "total_cur_liab": 49610476817.81,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20250930:20251030": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20250930:20251030",
+   "end_date": "20250930",
+   "ann_date": "20251030",
+   "total_assets": 304738184929.86,
+   "total_liab": 39033160057.01,
+   "total_hldr_eqy_exc_min_int": 257069964386.23,
+   "total_cur_assets": 256587161700.86,
+   "total_cur_liab": 38763379268.53,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20250630:20250813": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20250630:20250813",
+   "end_date": "20250630",
+   "ann_date": "20250813",
+   "total_assets": 292257789095.51,
+   "total_liab": 43122202832.76,
+   "total_hldr_eqy_exc_min_int": 238646536390.48,
+   "total_cur_assets": 245478396729.47,
+   "total_cur_liab": 42842853450.65,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20250331:20250430": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20250331:20250430",
+   "end_date": "20250331",
+   "ann_date": "20250430",
+   "total_assets": 312368697395.05,
+   "total_liab": 44178362224.66,
+   "total_hldr_eqy_exc_min_int": 258357842676.41,
+   "total_cur_assets": 266506714239.54,
+   "total_cur_liab": 43870177560.85,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20241231:20250403": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20241231:20250403",
+   "end_date": "20241231",
+   "ann_date": "20250403",
+   "total_assets": 298944579918.7,
+   "total_liab": 56933264798.1,
+   "total_hldr_eqy_exc_min_int": 233105984399.47,
+   "total_cur_assets": 251726674636.66,
+   "total_cur_liab": 56515990618.96,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:balancesheet:600519.SH:20240930:20241026": {
+   "evidence_id": "tushare:balancesheet:600519.SH:20240930:20241026",
+   "end_date": "20240930",
+   "ann_date": "20241026",
+   "total_assets": 286770722957.69,
+   "total_liab": 39082558719.52,
+   "total_hldr_eqy_exc_min_int": 237709455000.28,
+   "total_cur_assets": 238419577361.93,
+   "total_cur_liab": 38723890549.12,
+   "_units": {
+    "total_assets": "元",
+    "total_liab": "元",
+    "total_hldr_eqy_exc_min_int": "元",
+    "total_cur_assets": "元",
+    "total_cur_liab": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20260630:20260815": {
+   "evidence_id": "tushare:cashflow:600519.SH:20260630:20260815",
+   "end_date": "20260630",
+   "ann_date": "20260815",
+   "n_cashflow_act": 70690750119.06,
+   "c_paid_invest": 13750000000.0,
+   "c_pay_acq_const_fiolta": 832142752.28,
+   "free_cashflow": 29444791857.248,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20260331:20260425": {
+   "evidence_id": "tushare:cashflow:600519.SH:20260331:20260425",
+   "end_date": "20260331",
+   "ann_date": "20260425",
+   "n_cashflow_act": 26909891269.13,
+   "c_paid_invest": 13750000000.0,
+   "c_pay_acq_const_fiolta": 604791583.89,
+   "free_cashflow": -4293251636.7808,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20251231:20260417": {
+   "evidence_id": "tushare:cashflow:600519.SH:20251231:20260417",
+   "end_date": "20251231",
+   "ann_date": "20260417",
+   "n_cashflow_act": 61522204989.35,
+   "c_paid_invest": 62097000000.0,
+   "c_pay_acq_const_fiolta": 3127594916.41,
+   "free_cashflow": 73397617303.628,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20250930:20251030": {
+   "evidence_id": "tushare:cashflow:600519.SH:20250930:20251030",
+   "end_date": "20250930",
+   "ann_date": "20251030",
+   "n_cashflow_act": 38196802155.27,
+   "c_paid_invest": 16345831315.16,
+   "c_pay_acq_const_fiolta": 2282862269.89,
+   "free_cashflow": 42479436856.8776,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20250630:20250813": {
+   "evidence_id": "tushare:cashflow:600519.SH:20250630:20250813",
+   "end_date": "20250630",
+   "ann_date": "20250813",
+   "n_cashflow_act": 13119061031.33,
+   "c_paid_invest": 100000000.0,
+   "c_pay_acq_const_fiolta": 1595995809.23,
+   "free_cashflow": 33335994052.9171,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20250331:20250430": {
+   "evidence_id": "tushare:cashflow:600519.SH:20250331:20250430",
+   "end_date": "20250331",
+   "ann_date": "20250430",
+   "n_cashflow_act": 8809195646.38,
+   "c_paid_invest": null,
+   "c_pay_acq_const_fiolta": 901104348.81,
+   "free_cashflow": -8150183995.5956,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20241231:20250403": {
+   "evidence_id": "tushare:cashflow:600519.SH:20241231:20250403",
+   "end_date": "20241231",
+   "ann_date": "20250403",
+   "n_cashflow_act": 92463692168.43,
+   "c_paid_invest": 5745136000.0,
+   "c_pay_acq_const_fiolta": 4678712053.56,
+   "free_cashflow": 45842356529.9119,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:cashflow:600519.SH:20240930:20241026": {
+   "evidence_id": "tushare:cashflow:600519.SH:20240930:20241026",
+   "end_date": "20240930",
+   "ann_date": "20241026",
+   "n_cashflow_act": 44421386217.45,
+   "c_paid_invest": 4000000000.0,
+   "c_pay_acq_const_fiolta": 2874366279.39,
+   "free_cashflow": 26947775900.0195,
+   "_units": {
+    "n_cashflow_act": "元",
+    "c_paid_invest": "元",
+    "c_pay_acq_const_fiolta": "元",
+    "free_cashflow": "元"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20260630:20260815": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20260630:20260815",
+   "end_date": "20260630",
+   "ann_date": "20260815",
+   "roe": 17.9543,
+   "roa": 19.9688,
+   "grossprofit_margin": 89.5552,
+   "netprofit_margin": 50.7516,
+   "debt_to_assets": 15.1931,
+   "current_ratio": 5.5895,
+   "or_yoy": 1.4699,
+   "netprofit_yoy": -1.9516,
+   "dt_netprofit_yoy": -2.04,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20260331:20260425": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20260331:20260425",
+   "end_date": "20260331",
+   "ann_date": "20260425",
+   "roe": 10.5687,
+   "roa": 11.9998,
+   "grossprofit_margin": 89.7592,
+   "netprofit_margin": 52.2245,
+   "debt_to_assets": 12.1227,
+   "current_ratio": 7.0607,
+   "or_yoy": 6.538,
+   "netprofit_yoy": 1.4714,
+   "dt_netprofit_yoy": 1.45,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20251231:20260417": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20251231:20260417",
+   "end_date": "20251231",
+   "ann_date": "20260417",
+   "roe": 34.462,
+   "roa": 37.8052,
+   "grossprofit_margin": 91.1796,
+   "netprofit_margin": 50.5279,
+   "debt_to_assets": 16.4154,
+   "current_ratio": 5.09,
+   "or_yoy": -1.206,
+   "netprofit_yoy": -4.5323,
+   "dt_netprofit_yoy": -4.58,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20250930:20251030": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20250930:20251030",
+   "end_date": "20250930",
+   "ann_date": "20251030",
+   "roe": 26.3688,
+   "roa": 29.4079,
+   "grossprofit_margin": 91.2934,
+   "netprofit_margin": 52.0801,
+   "debt_to_assets": 12.8088,
+   "current_ratio": 6.6193,
+   "or_yoy": 6.3569,
+   "netprofit_yoy": 6.2458,
+   "dt_netprofit_yoy": 6.42,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20250630:20250813": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20250630:20250813",
+   "end_date": "20250630",
+   "ann_date": "20250813",
+   "roe": 19.2486,
+   "roa": 21.0719,
+   "grossprofit_margin": 91.2993,
+   "netprofit_margin": 52.5641,
+   "debt_to_assets": 14.7549,
+   "current_ratio": 5.7297,
+   "or_yoy": 9.1032,
+   "netprofit_yoy": 8.8915,
+   "dt_netprofit_yoy": 8.93,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20250331:20250430": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20250331:20250430",
+   "end_date": "20250331",
+   "ann_date": "20250430",
+   "roe": 10.9255,
+   "roa": 12.0224,
+   "grossprofit_margin": 91.9736,
+   "netprofit_margin": 54.8895,
+   "debt_to_assets": 14.143,
+   "current_ratio": 6.0749,
+   "or_yoy": 10.5415,
+   "netprofit_yoy": 11.5611,
+   "dt_netprofit_yoy": 11.64,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20241231:20250403": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20241231:20250403",
+   "end_date": "20241231",
+   "ann_date": "20250403",
+   "roe": 38.4283,
+   "roa": 41.346,
+   "grossprofit_margin": 91.9312,
+   "netprofit_margin": 52.2734,
+   "debt_to_assets": 19.0448,
+   "current_ratio": 4.4541,
+   "or_yoy": 15.712,
+   "netprofit_yoy": 15.38,
+   "dt_netprofit_yoy": 15.37,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  },
+  "tushare:fina_indicator_full:600519.SH:20240930:20241026": {
+   "evidence_id": "tushare:fina_indicator_full:600519.SH:20240930:20241026",
+   "end_date": "20240930",
+   "ann_date": "20241026",
+   "roe": 26.833,
+   "roa": 29.63,
+   "grossprofit_margin": 91.5314,
+   "netprofit_margin": 52.1887,
+   "debt_to_assets": 13.6285,
+   "current_ratio": 6.1569,
+   "or_yoy": 16.9537,
+   "netprofit_yoy": 15.0376,
+   "dt_netprofit_yoy": 15.08,
+   "_units": {
+    "roe": "%",
+    "roa": "%",
+    "grossprofit_margin": "%",
+    "netprofit_margin": "%",
+    "debt_to_assets": "%",
+    "current_ratio": "%",
+    "or_yoy": "%",
+    "netprofit_yoy": "%",
+    "dt_netprofit_yoy": "%"
+   }
+  }
+ }
+}

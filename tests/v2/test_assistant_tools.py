@@ -1,6 +1,9 @@
 """V2 S1：助手的公开数据工具——只认允许的代码、带证据编号与单位、比例换成 %、F7 的句子数字检查."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -141,3 +144,69 @@ def test_wrong_numbers_next_to_windows_still_removed(sentence):
     ("有 3 条公告。", set(), [])])                        # 小整数计数不当作数量
 def test_answer_sentence_number_check(s, allowed, bad):
     assert unsourced_in(s, allowed) == bad
+
+
+# ---------------------------------------------------------------------------- Judge P5.1 复核三 B3：负值 computed 配"减少 / 下降"写法
+N1 = {"evidence_id": "tushare:income:600519.SH:20260630:20260815", "n_income_attr_p": 44516880421.86,
+      "_units": {"n_income_attr_p": "元"}}
+N0 = {"evidence_id": "tushare:income:600519.SH:20250630:20250813", "n_income_attr_p": 45402962298.1,
+      "_units": {"n_income_attr_p": "元"}}
+
+
+def _decline_claims():
+    return [_fact("c2", "2026年半年报归母净利润为445.17亿元。", 44516880421.86, N1["evidence_id"], "n_income_attr_p"),
+            _fact("c4", "2025年半年报归母净利润为454.03亿元。", 45402962298.1, N0["evidence_id"], "n_income_attr_p"),
+            {"local_id": "c7", "claim_type": "computed", "text": "归母净利润同比减少 8.86 亿元", "value": -886081876.24,
+             "unit": "元", "formula": "c2-c4", "inputs": ["c2", "c4"]},
+            {"local_id": "c8", "claim_type": "computed", "text": "归母净利润同比下降约 1.95%", "value": -1.9516,
+             "unit": "%", "formula": "(c2-c4)/c4*100", "inputs": ["c2", "c4"]}]
+
+
+def _ncompose(answer, claims):
+    from quantmind.v2.assistant.answer import compose
+    return compose({"answer": answer, "claims": claims}, {N1["evidence_id"]: N1, N0["evidence_id"]: N0})
+
+
+def test_negative_computed_written_as_decrease_is_kept():
+    res = _ncompose("归母净利润同比减少 8.86 亿元，下降约 1.95%。", _decline_claims())
+    assert [c["local_id"] for c in res["claims"]] == ["c2", "c4", "c7", "c8"], res["removed"]
+    assert res["removed"] == []
+    assert res["answer"] == "归母净利润同比减少 8.86 亿元，下降约 1.95%。"
+
+
+@pytest.mark.parametrize("sentence,bad", [
+    ("归母净利润同比减少 9.5 亿元。", ["9.5 亿元"]),             # 绝对值也对不上任何出处
+    ("归母净利润同比减少 8.96 亿元。", ["8.96 亿元"]),           # 差 0.0992 亿 > 半个末位单位 0.005 亿
+    ("归母净利润下降约 2.5%。", ["2.5%"]),
+    ("归母净利润下降 1.96%。", ["1.96%"]),                      # 1.9516 → 1.96 差 0.0084 > 0.005
+    ("同期减值损失 3.2 亿元。", ["3.2 亿元"])])
+def test_sign_relaxation_does_not_let_unsourced_numbers_through(sentence, bad):
+    res = _ncompose(sentence, _decline_claims())
+    assert res["answer"] == ""
+    assert res["removed"][-1]["claim_type"] == "answer_sentence" and bad[0] in res["removed"][-1]["notes"][0]
+    assert unsourced_in(sentence, {-886081876.24, -1.9516, 44516880421.86, 45402962298.1}) == bad
+
+
+def test_negative_computed_claim_text_with_wrong_magnitude_still_removed():
+    claims = _decline_claims()
+    claims[2] = dict(claims[2], text="归母净利润同比减少 9.86 亿元")         # 数值对（harness 重算通过），正文写错
+    res = _ncompose("", claims)
+    assert [r["local_id"] for r in res["removed"]] == ["c7"] and res["removed"][0]["status"] == "unsourced_number"
+
+
+# ---------------------------------------------------------------------------- 回归夹具：真实冒烟输出离线重放
+SMOKE = Path(__file__).with_name("fixtures") / "assistant_s1_smoke_600519_20261026.json"
+
+
+def test_smoke_replay_keeps_c7_c8_and_other_verdicts_unchanged():
+    from quantmind.v2.assistant.answer import compose
+    fx = json.loads(SMOKE.read_text(encoding="utf-8"))
+    res = compose(json.loads(fx["model_output"]), fx["evidence"])
+    before = fx["smoke_result_before_fix"]
+    kept = [c["local_id"] for c in res["claims"]]
+    assert kept == ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"], res["removed"]
+    assert {c["local_id"]: c["status"] for c in res["claims"] if c["local_id"] in before["passed"]} == \
+        dict.fromkeys(before["passed"], "verified")
+    assert res["removed"] == []
+    assert before["removed_sentences"][0] in res["answer"]
+    assert res["verification"]["n_passed"] == 10 and res["verification"]["n_answer_sentences_removed"] == 0
