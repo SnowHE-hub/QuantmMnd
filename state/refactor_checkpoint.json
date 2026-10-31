@@ -2,7 +2,7 @@
   "version": 1,
   "project": "QuantMind V2 个人 AI 量化助手",
   "created_at": "2026-10-25T02:06:59+11:00",
-  "updated_at": "2026-10-31T22:13:29+11:00",
+  "updated_at": "2026-10-31T22:14:57+11:00",
   "orchestrator_only_writes_this_file": true,
   "paths": {
     "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2164,6 +2164,45 @@
                   "status": "pending",
                   "commit": null,
                   "note": "用户 10-31 同意下载；下载与校验完成"
+                }
+              ],
+              "judge": null
+            }
+          ]
+        },
+        {
+          "id": "P6.4",
+          "title": "外部模型接入（用户 10-31 22:1x 提供 GLM 与 Claude API key）",
+          "tasks": [
+            {
+              "id": "U9",
+              "title": "harness 增加 GLM 与 Claude 两个提供方：密钥只在运行时读取、硬预算、只发公开材料",
+              "status": "pending",
+              "assigned_subagent": "Beta",
+              "acceptance_criteria": [
+                "密钥只从 Windows 系统环境变量 GLM_API_KEY / CLAUDE_API_KEY 运行时读取（WSL 经 interop），不打印、不落盘、不进日志/缓存/账本",
+                "Claude 总花费硬上限 80 美元（到下次刷新约 11-14），GLM 只用免费资源包，按 token 计；超限前拒绝调用；账本记录模型、用量、费用",
+                "assert_public 同一套私密检查对两个提供方生效，有金丝雀测试",
+                "每个提供方 1 次真实冒烟（公开问题），记录返回模型名与用量",
+                "始终校验证书，不关 TLS"
+              ],
+              "git_commit": null,
+              "resume_context": "用户 10-31：Claude API 每月刷新、两周内给 80 美元；GLM 新手包：GLM-5.3-Flash 1500 万 tokens、FlashX 300 万、通用推理 200 万、搜索 100 次、图片/视频 20 次",
+              "depends_on": [],
+              "worktree": "/home/lenovo/projects/qmv2-integration",
+              "files_domain": [
+                "quantmind/line_a/harness/llm.py",
+                "quantmind/v2/llm_keys.py",
+                "tests/v2/",
+                "docs/v2/llm_providers.md",
+                "configs/v2/llm_budget.yaml"
+              ],
+              "history": [
+                {
+                  "at": "2026-10-31T22:14:57+11:00",
+                  "status": "pending",
+                  "commit": null,
+                  "note": "用户提供 key 与额度"
                 }
               ],
               "judge": null
