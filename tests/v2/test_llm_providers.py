@@ -38,7 +38,7 @@ GOLD_LEDGER = ('{"cached":false,"content_sha256":"6bc0da1f42f96fc37b8bd7ed20ba57
 
 
 def test_deepseek_path_byte_identical(tmp_path, monkeypatch):
-    monkeypatch.setattr(L, "is_peak", lambda now=None: False)
+    monkeypatch.setattr(hl, "is_peak", lambda now=None: False)
     seen = []
 
     def transport(url, headers, body):
