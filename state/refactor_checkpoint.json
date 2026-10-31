@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T16:39:36+11:00",
+ "updated_at": "2026-10-31T19:28:47+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1660,7 +1660,7 @@
       {
        "id": "S1",
        "title": "助手后端：POST /api/v2/assistant/ask，工具集（财报、公告、事件链、风险卡、行情、四维、持仓诊断），DeepSeek，声明经 F7 校验，预算",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1670,7 +1670,7 @@
         "回答里的数字逐条核对，不通过的标出来"
        ],
        "git_commit": "f448074",
-       "resume_context": "Beta B3 返工：answer.sourced 比较绝对值（负值 computed 写成减少/下降不再误删）；冒烟 llm_cache 输出作回归夹具，离线重放 c7/c8 通过、其余 8 条不变；助手测试 138 passed；合并 ade5be4",
+       "resume_context": "Judge P5.1-S1 复核四 pass",
        "depends_on": [
         "A3",
         "B4"
@@ -1770,8 +1770,25 @@
          "status": "verifying",
          "commit": "f448074",
          "note": "Beta B3 返工：answer.sourced 比较绝对值（负值 computed 写成减少/下降不再误删）；冒烟 llm_cache 输出作回归夹具，离线重放 c7/c8 通过、其余 8 条不变；助手测试 138 passed；合并 ade5be4"
+        },
+        {
+         "at": "2026-10-31T19:28:47+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P5.1-S1.md；Judge P5.1-S1 复核四 pass：B3 已解决，离线重放 10/10 verified，去符号未放过无出处数字；方向写反为已接受局限"
+        },
+        {
+         "at": "2026-10-31T19:28:47+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P5.1-S1 复核四 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P5.1-S1.md",
+        "at": "2026-10-31T19:28:47+11:00"
+       }
       },
       {
        "id": "S2",
@@ -1891,14 +1908,14 @@
       {
        "id": "U2",
        "title": "证据版本化：被更正或取代的旧值默认不进上下文",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "先只读排查：现有证据包里能否同时出现旧值与更正值，给出实例或证明不会出现",
         "如会出现：证据带公告日/superseded_by，预登记配对评估（过时值选择率下降 ≥ 20pp）"
        ],
        "git_commit": null,
-       "resume_context": "来源：docs/v2/upgrade_plan_20261031.md",
+       "resume_context": "改派 Beta（10-31）；只读排查：财报多公告日版本、快报 vs 正式财报、预告修正会同时进证据包；数据湖追溯更正挂在原 ann_date 下（前视）；公告更正只有标题并存；股东户数 / 增减持快照不进助手证据包。预登记 docs/v2/prereg/U2_versioning.md（1f9a8ef）",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -1913,9 +1930,14 @@
          "status": "pending",
          "commit": null,
          "note": "由每日报告侦察整合登记"
+        },
+        {
+         "at": "2026-10-31T19:27:33+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "改派 Beta（10-31）；只读排查：财报多公告日版本、快报 vs 正式财报、预告修正会同时进证据包；数据湖追溯更正挂在原 ann_date 下（前视）；公告更正只有标题并存；股东户数 / 增减持快照不进助手证据包。预登记 docs/v2/prereg/U2_versioning.md（1f9a8ef）"
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     },
