@@ -6,8 +6,8 @@
 #   bash scripts/v2/run_unit.sh [选项] <名字> -- <命令...>        # 单元名 qm-<名字>；日志 <日志目录>/<名字>.{log,rc,result}
 # 选项（括号里是环境变量与缺省值）：
 #   --mem 4G               MemoryMax（QM_UNIT_MEM，4G）
-#   --need-mb N            开跑前要求的 MemAvailable（MB）（QM_UNIT_NEED_MB，缺省 = --mem 换算成 MB）
-#   --mem-wait-sec N       可用内存不够时最多排队等多久（QM_MEM_WAIT_SEC，3600）
+#   --need-mb N            开跑前要求的 MemAvailable（MB）（QM_UNIT_NEED_MB，缺省 = 上限 − QM_UNIT_NEED_MARGIN_MB(600)，最少 256；4G → 3496）
+#   --mem-wait-sec N       可用内存不够时最多排队等多久（QM_MEM_WAIT_SEC，3600）；等内存期间**不占**全局锁
 #   --lock-wait-sec N      全局重任务锁最多等多久（QM_LOCK_WAIT_SEC，3600）
 #   --timeout-sec N        单元最长运行时间，超时就停掉单元（QM_UNIT_TIMEOUT_SEC，3600）
 #   --cwd DIR              单元的工作目录（当前目录）
@@ -17,7 +17,7 @@
 #   QM_SYSTEMCTL / QM_SYSTEMD_RUN（systemctl / systemd-run，测试时换成假的）。
 #   XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS 没设时按当前用户补上（cron 环境里没有它们，systemd-run --user 会连不上总线）。
 #
-# 流程：拿全局锁（flock，串行所有重任务）→ 等 MemAvailable ≥ 需求 → reset-failed → systemd-run 起单元
+# 流程：拿全局锁（flock，串行所有重任务）→ 看 MemAvailable ≥ 需求（不够：放锁、等 30 s、重新拿锁再看）→ reset-failed → systemd-run 起单元
 #       → 轮询 systemctl --user is-active（有总超时）→ 按单元 Result 与 rc 文件给出退出码。
 # 退出码：单元里命令的 rc（0、1、3 …）；
 #   137 被 OOM 杀掉（Result=oom-kill；输出里写明 OOM 与 MemoryMax）；
@@ -29,6 +29,7 @@ set -u
 
 MEM=${QM_UNIT_MEM:-4G}
 NEED_MB=${QM_UNIT_NEED_MB:-}
+NEED_MARGIN=${QM_UNIT_NEED_MARGIN_MB:-600}
 MEM_WAIT=${QM_MEM_WAIT_SEC:-3600}
 LOCK_WAIT=${QM_LOCK_WAIT_SEC:-3600}
 TIMEOUT=${QM_UNIT_TIMEOUT_SEC:-3600}
@@ -73,7 +74,10 @@ mem_to_mb() {   # 4G → 4096，1200M → 1200
   case "$u" in G|g) echo $((n * 1024));; M|m) echo "$n";; K|k) echo $((n / 1024));; *) return 1;; esac
 }
 MEM_MB=$(mem_to_mb "$MEM") || die_usage "bad --mem '$MEM' (use e.g. 4G or 1200M)"
-[ -n "$NEED_MB" ] || NEED_MB=$MEM_MB
+if [ -z "$NEED_MB" ]; then   # 缺省门槛 = 上限 − 余量（实测峰值低于上限；不是"上限 + 余量"，否则 6 GB 机器上 4G 任务常年等不到）
+  is_uint "$NEED_MARGIN" || die_usage "QM_UNIT_NEED_MARGIN_MB must be a non-negative integer"
+  NEED_MB=$(( MEM_MB > NEED_MARGIN + 256 ? MEM_MB - NEED_MARGIN : 256 ))
+fi
 for v in NEED_MB MEM_WAIT LOCK_WAIT TIMEOUT; do is_uint "${!v}" || die_usage "$v must be a non-negative integer (got '${!v}')"; done
 CWD=$(cd "$CWD" 2>/dev/null && pwd) || die_usage "--cwd is not a directory"
 
@@ -114,25 +118,27 @@ on_signal() {
 }
 trap on_signal TERM INT HUP
 
-# 1) 全局重任务锁：所有占内存的任务串行
+# 1)+2) 全局重任务锁（所有占内存的任务串行）与可用内存：拿到锁后看 MemAvailable；不够就**先放锁**再等，
+#       不拿着锁等内存（否则一个等不到内存的任务会堵死后面所有任务）。锁、内存两种等待各有总上限。
 if [ "$NO_LOCK" = 0 ]; then
   mkdir -p "$(dirname "$LOCK")" || finish 120 "cannot create lock directory for $LOCK"
   exec 9>>"$LOCK" || finish 120 "cannot open lock file $LOCK"
-  say "waiting for heavy lock $LOCK (max ${LOCK_WAIT}s)"
-  flock -w "$LOCK_WAIT" 9 || finish 120 "heavy lock $LOCK still held by another job after ${LOCK_WAIT}s"
-  say "got heavy lock"
 fi
-
-# 2) 等可用内存（拿到锁之后再看，前一个重任务刚退出时内存才回来）
-t0=$(date +%s)
+LW=0; MW=0
 while :; do
+  if [ "$NO_LOCK" = 0 ]; then
+    say "waiting for heavy lock $LOCK (waited ${LW}s of ${LOCK_WAIT}s)"
+    t1=$(date +%s)
+    flock -w "$(( LOCK_WAIT - LW ))" 9 || finish 120 "heavy lock $LOCK still held by another job after $(( LW + $(date +%s) - t1 ))s (max ${LOCK_WAIT}s)"
+    LW=$(( LW + $(date +%s) - t1 ))
+  fi
   AV=$(awk '/^MemAvailable:/{print int($2/1024); exit}' "$MEMINFO" 2>/dev/null)
   is_uint "$AV" || finish 121 "cannot read MemAvailable from $MEMINFO"
   [ "$AV" -ge "$NEED_MB" ] && break
-  W=$(( $(date +%s) - t0 ))
-  [ "$W" -ge "$MEM_WAIT" ] && finish 121 "not enough memory: MemAvailable ${AV}MB < need ${NEED_MB}MB after waiting ${W}s (max ${MEM_WAIT}s)"
-  say "waiting for memory: MemAvailable ${AV}MB < need ${NEED_MB}MB (waited ${W}s of ${MEM_WAIT}s)"
-  sleep "$MEM_POLL"
+  [ "$MW" -ge "$MEM_WAIT" ] && finish 121 "not enough memory: MemAvailable ${AV}MB < need ${NEED_MB}MB after waiting ${MW}s (max ${MEM_WAIT}s)"
+  [ "$NO_LOCK" = 0 ] && flock -u 9
+  say "waiting for memory: MemAvailable ${AV}MB < need ${NEED_MB}MB (waited ${MW}s of ${MEM_WAIT}s; heavy lock released while waiting)"
+  t2=$(date +%s); sleep "$MEM_POLL"; MW=$(( MW + $(date +%s) - t2 ))
 done
 say "MemAvailable ${AV}MB >= need ${NEED_MB}MB; starting $UNIT (MemoryMax=$MEM, timeout ${TIMEOUT}s)"
 

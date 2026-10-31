@@ -171,7 +171,34 @@ def test_run_unit_memory_wait_then_runs(fake, tmp_path):
     threading.Timer(1.0, lambda: _meminfo(mem, 5000)).start()
     rc, out, _ = _run([RUN_UNIT, "--mem-wait-sec", "30", "t-memok", "--", "true"], {**env, "QM_MEMINFO": str(mem)})
     assert rc == 0, out
-    assert "waiting for memory" in out and "need 4096MB" in out                            # 缺省需求 = 4G
+    assert "waiting for memory" in out and "need 3496MB" in out                            # 缺省门槛 = 上限 4G − 600 MB
+
+
+def test_run_unit_releases_heavy_lock_while_waiting_for_memory(fake, tmp_path):
+    """等内存期间不能拿着全局锁（否则一个等不到内存的任务堵死后面所有任务）；锁要能被别人拿到。"""
+    d, env = fake
+    env = {**env, "QM_MEMINFO": str(_meminfo(tmp_path / "mem_low2", 1000))}
+    p = subprocess.Popen(["bash", str(RUN_UNIT), "--mem-wait-sec", "4", "t-relock", "--", "true"], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(1.5)
+    with open(env["QM_HEAVY_LOCK"], "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)                                      # 拿不到会抛 BlockingIOError
+        fcntl.flock(f, fcntl.LOCK_UN)
+    out, _ = p.communicate(timeout=30)
+    assert p.returncode == 121, out
+    assert "heavy lock released while waiting" in out and not (d / "started").exists()
+
+
+def test_run_unit_need_threshold_below_cap(fake, tmp_path):
+    _, env = fake
+    env = {**env, "QM_MEMINFO": str(_meminfo(tmp_path / "mem_3600", 3600))}                 # 4G 上限、可用 3600 MB：够（门槛 3496）
+    rc, out, _ = _run([RUN_UNIT, "--mem-wait-sec", "0", "t-thr", "--", "true"], env)
+    assert rc == 0, out
+    rc, out, _ = _run([RUN_UNIT, "--mem", "1G", "--mem-wait-sec", "0", "t-thr2", "--", "true"], env)
+    assert rc == 0 and "need 424MB" in out, out
+    rc, out, _ = _run([RUN_UNIT, "--mem-wait-sec", "0", "t-thr3", "--", "true"],
+                      {**env, "QM_MEMINFO": str(_meminfo(tmp_path / "mem_3400", 3400))})
+    assert rc == 121 and "need 3496MB" in out, out
 
 
 def test_run_unit_heavy_lock_timeout(fake):

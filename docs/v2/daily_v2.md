@@ -21,15 +21,20 @@
 3. **只写新路径、不覆盖**：同日产物已存在时重新计算并逐位比对——相同则记 `identical` 跳过；不同则把新结果另存为 `<名>.conflict-<时间>.parquet`、该步失败，
    两份都保留，由人决定。报错里列出**有差异的列与行数**（见 §重跑旧日期的冲突）。
 4. **缺口补齐（缺省模式）**：不带日期参数时，处理"最后已建日期"之后、到"生产最后 done 日期"为止的**每个交易日**，按日期顺序，**每天单独起一个单元**：
-   - 最后已建日期 = 特征、评分、`regime_<D>` 三样都在的最大日期（只写了特征 / 评分、态势步骤没跑完的日子不算已建，会重跑；已有的两份判 `identical`）；
+   - 最后已建日期 = 特征、评分、`regime_<D>` 三样都在的最大日期（只写了特征 / 评分、态势步骤没跑完的日子不算已建，会重跑；已有的两份判 `identical`）。
+     **只看最大值**：缺的日子若夹在两个已建日期中间（例如 10-20、10-22 已建而 10-21 没建，或某天步骤 rc 1 而后面的日子成功），缺省模式**不会**再计划它，
+     只在当次的运行清单 / 当日清单和 rc 1 / rc 4 里留痕——发现后用 `--from D --to D` 单独补。这样设计是为了生产失败日（永远没有 `regime_<D>`，见 §生产失败日）
+     不会让每天的 cron 都重复报告同一个缺口；
    - 生产最后 done 日期 = `cron.log` 里所有 `done <日期>` 与 `status` 里 `ALL DONE` 的最大日期（不是"最后一行"：生产晚完成的日子不会再被漏掉）；
    - 已经是最新时打印 `up to date` 并 0 退出。
-5. **指定日期**：`--as-of D`（可加 `--wait-minutes N`：在拿锁之前等生产完成，等待期间不占重任务锁）；`--from D1 --to D2` 也是每天单独一个单元。
+5. **指定日期**：`--as-of D`（可加 `--wait-minutes N`：在起单元之前等生产完成，等待期间不占重任务锁，但**占着 `daily_v2.lock`**，
+   这段时间里其它 `daily_v2.sh`（包括 cron）会 rc 75；cron 不用这个参数）；`--from D1 --to D2` 也是每天单独一个单元。
    某天生产还没完成（之后也没有 done 的日子）就停在那一天，rc 3。
 6. **单实例**：`flock -n`（锁文件 `~/t030_scratch/locks/daily_v2.lock`，持有者写在 `daily_v2.pid`）。已有实例在跑时立刻以 **rc 75** 退出并写明，什么也不做。
 7. **内存**：每个单元 `MemoryMax` 缺省 **4G**（`--mem` 或 `QM_DAILY_MEM` 可改）。3G 不够：10-31 三次 cgroup OOM 都在态势步骤（anon-rss 3.11–3.13 GB，
    特征步骤约 1.9 GB 峰值释放不干净再叠全市场价格面板）；4G 下 10-27～10-30 均跑通（实测见 §实跑记录）。
-   开跑前等 `MemAvailable ≥ 需求`（缺省 = 上限 4096 MB，`QM_DAILY_NEED_MB` 可改），最多等 `QM_DAILY_MEM_WAIT_SEC`（3600 s），等不到 rc 121 并写明可用 / 需求。
+   开跑前要求 `MemAvailable ≥ 门槛`：缺省 = **上限 − 600 MB**（4G → 3496 MB；`QM_DAILY_NEED_MB` 可改；不用"上限 + 余量"——6 GB 机器上开着别的后端时
+   4G 任务会常年等不到，主控 heavy_run.sh 10-31 就这样堵了 8 小时）。不够就放开全局锁排队，最多等 `QM_DAILY_MEM_WAIT_SEC`（3600 s），等不到 rc 121 并写明可用 / 门槛。
 8. 任一天遇到运行器失败（OOM 137、超时 124、起不来 125、无 rc 128、锁 / 内存等待超时 120 / 121）就**停在那一天**，后面的日子不跑；
    某天步骤失败（rc 1，例如旧日期冲突）只记录，接着跑后面的日子。
 
@@ -56,7 +61,9 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
 ## 运行器 `scripts/v2/run_unit.sh`
 仓库内自包含（不依赖 `c3_scratch`）。`bash scripts/v2/run_unit.sh [选项] <名字> -- <命令...>`：
 1. 拿全局重任务锁（`flock -w`，锁文件 `QM_HEAVY_LOCK`，缺省 `~/t030_scratch/locks/heavy.lock`）：所有占内存的任务串行；最多等 `--lock-wait-sec`，超时 rc 120；
-2. 拿到锁后看 `/proc/meminfo` 的 `MemAvailable`，不到 `--need-mb` 就每 30 s 再看，最多等 `--mem-wait-sec`，超时 rc 121（写明可用多少、需要多少、等了多久）；
+2. 拿到锁后看 `/proc/meminfo` 的 `MemAvailable`，不到门槛（`--need-mb`，缺省 = 上限 − 600 MB，最少 256 MB；余量 `QM_UNIT_NEED_MARGIN_MB`）就
+   **先放锁**，30 s 后重新拿锁再看——不拿着锁等内存，等不到内存的任务不会堵住后面的任务；累计最多等 `--mem-wait-sec`，超时 rc 121
+   （写明可用多少、门槛多少、等了多久）；拿锁的累计等待另算，超过 `--lock-wait-sec` rc 120；
 3. `systemctl --user reset-failed qm-<名字>`；同名单元在跑就 rc 125；
 4. `systemd-run --user --unit=qm-<名字> -p MemoryMax=<mem> -p MemorySwapMax=0 -p OOMScoreAdjust=800`，单元里命令输出写 `<日志目录>/<名字>.log`、退出码写 `.rc`；
    **systemd-run 失败（例如连不上用户总线）立刻 rc 125**，把错误写进输出，不进入等待；
@@ -68,7 +75,7 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
 真实 systemd 上验证过（10-31，小内存命令）：上限 200M 分配 1 GB → 1 s 内 rc 137 且写明 OOM（journal：`Failed with result 'oom-kill'`）；
 总线地址不存在 → 1 s 内 rc 125（`Failed to connect to bus`）；`sleep 60` 加 3 s 超时 → rc 124、单元已停；`exit 3` → rc 3。
 
-**和主控的 `c3_scratch/heavy_run.sh` 共用一把锁**：两者都是"全局 flock + 等内存 + 轮询"，但锁文件缺省不同。cron 行里设
+**和主控的 `c3_scratch/heavy_run.sh` 共用一把锁**：两者都是"全局 flock + 等内存 + 轮询"（门槛都是上限 − 600 MB；heavy_run 等内存时仍拿着锁、最多 2 小时），但锁文件缺省不同。cron 行里设
 `QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock` 就和手工的 heavy_run 任务互相排队（见 §定时任务）；以后 heavy_run 改用仓库的锁路径也行。
 不要在 heavy_run 的单元里再用同一把锁跑 `daily_v2.sh`（外层占着锁，里层会等到 120）。
 
