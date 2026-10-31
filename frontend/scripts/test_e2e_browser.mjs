@@ -741,7 +741,7 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
     await waitFor(`document.querySelector('[data-testid="ar-seg-table"]')?.dataset.seg === '${sg}'`, 10000);
     const cells = await ev(`Object.fromEntries([...document.querySelectorAll('[data-testid^="ar-seg-"][data-ann]')].map(x => [x.dataset.testid, [x.dataset.ann, x.dataset.ex, x.dataset.days]]))`);
     for (const r of seg.rows.filter((x) => x.segmentation === sg)) {
-      const c = cells[`ar-seg-${r.style}-${r.exit}-${r.label}`];
+      const c = cells[`ar-seg-${r.style}-${r.exit}-n${r.n ?? ''}-s${r.step ?? ''}-${r.window ?? ''}-${r.label}`];
       if (!c || c[0] !== sv(r.ann_return_median) || c[1] !== sv(r.mean_daily_excess_ann_median) || c[2] !== sv(r.days_median)) segBad.push(`${sg} ${r.style}/${r.exit}/${r.label}`);
     }
   }
@@ -759,7 +759,10 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
     if (got.length !== t.rows.length) lbBad.push(`${k} 行数`);
   }
   const lbButtons = await ev(`[...document.querySelectorAll('[data-testid="ar-leaderboard"] button')].map(b => b.dataset.testid ?? b.innerText)`);
-  check('A5. 近 20 日排行榜：每档的名次、风格、退出、净收益（红涨绿跌）= /api/v2/arena/leaderboard；面板里除资金档切换外没有任何按钮（不提供“切换到第一名”之类操作）',
+  const lbSrc = await ev(`(() => { const e = document.querySelector('[data-testid="ar-lb-source"]'); return e ? { s: e.dataset.source, a: e.dataset.asof, t: e.innerText } : null; })()`);
+  const lbSrcOk = !!lbSrc && lbSrc.s === String(lb.source ?? '') && lbSrc.a === String(lb.as_of ?? '') && (lb.source !== 'daily' || lbSrc.t.includes(`每日增量（as_of ${lb.as_of}）`));
+  if (!lbSrcOk) lbBad.push(`来源 / as_of 不符：页面 ${JSON.stringify(lbSrc)}，接口 ${lb.source} / ${lb.as_of}`);
+  check('A5. 近 20 日排行榜：来源（每日增量 / G3 报告）与 as_of、每档的名次、风格、退出、净收益（红涨绿跌）= /api/v2/arena/leaderboard；面板里除资金档切换外没有任何按钮（不提供“切换到第一名”之类操作）',
     lbBad.length === 0 && Object.keys(lb.tiers).length > 0 && lbButtons.every((x) => String(x).startsWith('ar-lb-tab-')), lbBad.slice(0, 3).join('；') || `${Object.keys(lb.tiers).length} 档一致；按钮 ${lbButtons.length} 个都是资金档切换`);
 
   // A6 同屏净值：选 3 个组合（含 LE 与 L 两种窗口）→ 共同区间、归一化、区间收益（红涨绿跌）= 由 /run/{key} 的逐日总资产算出；指标 = summary.metrics；超过上限不能再加
@@ -769,14 +772,24 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
     const r = runs.runs.find((x) => want(x.config) && !pickKeys.includes(x.key));
     if (r) pickKeys.push(r.key);
   }
-  await waitFor(`document.querySelector('[data-testid="ar-nav-picker"]')`, 120000);
-  for (const k of pickKeys) {
+  // 先等选择器就绪、候选 key 完整（没有空字段造成的连续下划线）；任何一步失败都直接判 FAIL 并写明，不再继续点击（F3 Judge B1）
+  const pickerOk = await waitFor(`document.querySelector('[data-testid="ar-nav-picker"]') && !/__/.test(document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate ?? '__')`, 60000);
+  const navSteps = [];
+  if (!pickerOk) navSteps.push('60 s 内同屏净值的选择器没有就绪');
+  for (const k of pickerOk ? pickKeys : []) {
     const c = runs.runs.find((x) => x.key === k).config;
-    for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) await setVal(`ar-pick-${f}`, c[f]);
-    await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(k)} && !document.querySelector('[data-testid="ar-nav-add"]')?.disabled`, 5000);
+    const setOk = [];
+    for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) setOk.push(await setVal(`ar-pick-${f}`, c[f]));
+    if (setOk.includes(false)) { navSteps.push(`${k}：下拉框不存在`); break; }
+    const ready = await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(k)} && !document.querySelector('[data-testid="ar-nav-add"]')?.disabled`, 10000);
+    if (!ready) { navSteps.push(`${k}：候选没有变成这个组合（${await ev(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate ?? '无按钮'`)}）`); break; }
     await click('ar-nav-add');
-    await waitFor(`document.querySelector('[data-testid="ar-nav-row"][data-key="${k}"]')`, 5000);
+    if (!(await waitFor(`document.querySelector('[data-testid="ar-nav-row"][data-key="${k}"]')`, 10000))) { navSteps.push(`${k}：点“加入对比”后没有出现在表里`); break; }
   }
+  if (navSteps.length) {
+    check('A6. 同屏净值：选组合的步骤', false, navSteps.join('；'));
+    check('A6b. 同屏净值最多 N 个组合', false, '前一步没有完成，跳过');
+  } else {
   await waitFor(`document.querySelectorAll('[data-testid="ar-nav-row"]').length === ${pickKeys.length} && document.querySelector('[data-testid="ar-nav-common"]') && ${JSON.stringify(pickKeys)}.every(k => document.querySelector('[data-testid="ar-nav-pr-' + k + '"]')?.dataset.value)`, 60000);
   const rowKeys = await ev(`[...document.querySelectorAll('[data-testid="ar-nav-row"]')].map(r => r.dataset.key)`);
   if (JSON.stringify(rowKeys) !== JSON.stringify(pickKeys)) console.log('A6 debug rows', JSON.stringify(rowKeys), 'want', JSON.stringify(pickKeys));
@@ -802,7 +815,7 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
   let added = pickKeys.length;
   for (const r of more) {
     for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) await setVal(`ar-pick-${f}`, r.config[f]);
-    await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(r.key)}`, 5000);
+    if (!(await waitFor(`document.querySelector('[data-testid="ar-nav-add"]')?.dataset.candidate === ${JSON.stringify(r.key)}`, 10000))) continue;
     const dis = await ev(`document.querySelector('[data-testid="ar-nav-add"]')?.disabled`);
     if (!dis) { await click('ar-nav-add'); added += 1; }
   }
@@ -814,6 +827,7 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
     `上限 ${maxN} · 行数 ${nRows} · ${msg}`);
   await click(`ar-nav-remove-${pickKeys[0]}`);
   await waitFor(`document.querySelectorAll('[data-testid="ar-nav-row"]').length === ${maxN - 1}`, 5000);
+  }
 
   // AW 构造：空矩阵、单档、缺字段
   const arPat = { patterns: [{ urlPattern: '*/api/v2/arena/*', requestStage: 'Response' }] };
@@ -1588,7 +1602,13 @@ async function main() {
       if (/^https?:\/\/[^/]+\/api\//.test(r.url)) apiResponses.push({ status: r.status, url: r.url }); // 只算接口请求，不算 /src/api/*.ts 模块
     }
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = id++; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // CDP 命令 60 s 没有回应就报错（F3 Judge S4：原来没有超时，10-26 A6 挂了 20 多分钟）
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = id++;
+    const timer = setTimeout(() => { if (pending.has(i)) { pending.delete(i); rej(new Error(`CDP ${method} 60 s 没有回应`)); } }, 60000);
+    pending.set(i, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
   const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.value;
   const waitFor = async (expr, ms = 20000) => {
     const t0 = Date.now();

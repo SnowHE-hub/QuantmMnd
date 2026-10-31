@@ -87,7 +87,7 @@ export const ArenaLabView: React.FC = () => {
 
       {aum !== null && (
         <>
-          <NavComparePanel aum={aum} name={name} />
+          <NavComparePanel aum={aum} name={name} cfgs={cfgAll} />
           <MetricsPanel aum={aum} name={name} />
           <SegmentsPanel aum={aum} name={name} />
         </>
@@ -272,26 +272,33 @@ const FIELDS = ['window', 'style', 'exit', 'n', 'step', 'phase'] as const;
 type Field = (typeof FIELDS)[number];
 const FIELD_CN: Record<Field, string> = { window: '窗口', style: '风格', exit: '退出', n: '持股数', step: '调仓步长', phase: '相位' };
 
-const NavComparePanel: React.FC<{ aum: number; name: (k?: string | null) => string }> = ({ aum, name }) => {
-  const runs = useApi<Runs>(arenaPaths.runs(aum));
-  const keys = useMemo(() => new Set((runs.data?.runs ?? []).map((r) => r.key)), [runs.data]);
+const EMPTY_PICK: Record<Field, string> = { window: '', style: '', exit: '', n: '', step: '', phase: '' };
+
+const NavComparePanel: React.FC<{ aum: number; name: (k?: string | null) => string; cfgs: ApiState<ArenaConfigs> }> = ({ aum, name, cfgs }) => {
+  // 选项来自页面已经读过的登记组合（/configs，约 210 KB），不为下拉框去拉 1 MB 的全部运行指标（F3 Judge B1）；
+  // 矩阵有没有结果只用一个轻量的 /runs 探一下（ENS × X0 这几十个运行），具体组合加入对比后才请求 /run/{key}
+  const runs = useApi<Runs>(arenaPaths.runs(aum, 'ENS', 'X0'));
+  const list = useMemo(() => (cfgs.data?.configs ?? []).filter((c) => c.aum === aum), [cfgs.data, aum]);
+  const keys = useMemo(() => new Set(list.map((c) => c.key)), [list]);
   const opts = useMemo(() => {
     const o: Record<Field, string[]> = { window: [], style: [], exit: [], n: [], step: [], phase: [] };
-    for (const r of runs.data?.runs ?? []) for (const f of FIELDS) if (!o[f].includes(String(r.config[f]))) o[f].push(String(r.config[f]));
+    for (const c of list) for (const f of FIELDS) if (!o[f].includes(String(c[f]))) o[f].push(String(c[f]));
     return o;
-  }, [runs.data]);
-  const [pick, setPick] = useState<Record<Field, string>>({ window: '', style: '', exit: '', n: '', step: '', phase: '' });
+  }, [list]);
+  // 用户选过的下拉值放在 pick 里；没选过的字段用第一个登记组合的值作默认（数据到达不会覆盖用户已改的值）
+  const [pick, setPick] = useState<Record<Field, string>>(EMPTY_PICK);
   const [sel, setSel] = useState<string[]>([]);
   const [states, setStates] = useState<Record<string, ApiState<RunDetail>>>({});
   useEffect(() => {
+    // 只在资金档变化时清空（换档后组合 key 全变了）
     setSel([]);
     setStates({});
-    const r0 = runs.data?.runs?.[0]?.config;
-    setPick(r0 ? (Object.fromEntries(FIELDS.map((f) => [f, String(r0[f])])) as Record<Field, string>) : { window: '', style: '', exit: '', n: '', step: '', phase: '' });
-    // 只在批次 / 资金档 / 矩阵大小变化时重置；接口后台刷新（数据对象换了但内容没变）不能清掉用户已选的组合
-  }, [aum, runs.data?.batch, runs.data?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  const boards = runs.data?.runs?.[0]?.config.boards ?? '';
-  const candidate = `${pick.window}_${pick.style}_${pick.exit}_n${pick.n}_s${pick.step}_p${pick.phase}_${aum}_${boards}`;
+    setPick(EMPTY_PICK);
+  }, [aum]);
+  const c0 = list[0];
+  const eff = Object.fromEntries(FIELDS.map((f) => [f, pick[f] || (c0 ? String(c0[f]) : '')])) as Record<Field, string>;
+  const boards = c0?.boards ?? '';
+  const candidate = `${eff.window}_${eff.style}_${eff.exit}_n${eff.n}_s${eff.step}_p${eff.phase}_${aum}_${boards}`;
   const exists = keys.has(candidate);
   const full = sel.length >= MAX_SERIES;
   const onState = React.useCallback((k: string, s: ApiState<RunDetail>) => setStates((m) => (m[k] === s ? m : { ...m, [k]: s })), []);
@@ -315,7 +322,8 @@ const NavComparePanel: React.FC<{ aum: number; name: (k?: string | null) => stri
       title={`同屏净值（最多 ${MAX_SERIES} 个组合）`}
       subtitle="横轴为交易日，只画所有选中组合都有总资产的共同区间；每条曲线以共同起点那天的总资产为 1。区间收益红涨绿跌。"
       sources={[
-        { endpoint: runs.endpoint, asOf: runs.data?.batch ?? null, asOfNote: '矩阵批次', status: runs.status, error: runs.error, refreshing: runs.refreshing },
+        { endpoint: cfgs.endpoint, asOf: null, asOfNote: '登记的组合（选项来源）', status: cfgs.status, error: cfgs.error, refreshing: cfgs.refreshing },
+        { endpoint: runs.endpoint, asOf: runs.data?.batch ?? null, asOfNote: '矩阵批次（只用来判断有没有结果）', status: runs.status, error: runs.error, refreshing: runs.refreshing },
         ...sel.map((k) => ({ endpoint: states[k]?.endpoint ?? `/api${arenaPaths.run(k)}`, asOf: states[k]?.data?.summary?.metrics?.end ?? null, status: states[k]?.status, error: states[k]?.error })),
       ]}
     >
@@ -329,7 +337,8 @@ const NavComparePanel: React.FC<{ aum: number; name: (k?: string | null) => stri
           没有可比较的运行：{runs.data.empty_reason ?? DASH}
         </div>
       )}
-      {runs.data && runs.data.n > 0 && (
+      <PanelState status={cfgs.status} error={cfgs.error} what="登记的组合（/configs）" />
+      {runs.data && runs.data.n > 0 && list.length > 0 && (
         <div className="space-y-2 text-xs mt-2">
           <div className="flex flex-wrap items-center gap-2" data-testid="ar-nav-picker">
             {FIELDS.map((f) => (
@@ -338,7 +347,7 @@ const NavComparePanel: React.FC<{ aum: number; name: (k?: string | null) => stri
                 <select
                   className="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-slate-100"
                   data-testid={`ar-pick-${f}`}
-                  value={pick[f]}
+                  value={eff[f]}
                   onChange={(e) => setPick((p) => ({ ...p, [f]: e.target.value }))}
                 >
                   {opts[f].map((v) => (
@@ -591,8 +600,10 @@ const SegmentsPanel: React.FC<{ aum: number; name: (k?: string | null) => string
   }, [segs, seg]);
   const sub = rows.filter((r) => String(r.segmentation) === seg);
   const labels = [...new Set(sub.map((r) => String(r.label)))];
-  const combos = [...new Set(sub.map((r) => `${r.style}|${r.exit}`))];
-  const cell = (combo: string, label: string) => sub.find((r) => `${r.style}|${r.exit}` === combo && String(r.label) === label);
+  // 行键 = 风格 × 退出 × 持股数 × 调仓步长 × 窗口：报告里同一风格 × 退出有多个 N / 步长 / 窗口时都单独成行，不静默只取第一条（F3 Judge S3）
+  const rk = (r: Record<string, unknown>) => [r.style, r.exit, r.n ?? '', r.step ?? '', r.window ?? ''].join('|');
+  const combos = [...new Set(sub.map(rk))];
+  const cell = (combo: string, label: string) => sub.find((r) => rk(r) === combo && String(r.label) === label);
   return (
     <Panel
       testid="ar-segments"
@@ -637,16 +648,18 @@ const SegmentsPanel: React.FC<{ aum: number; name: (k?: string | null) => string
             </thead>
             <tbody>
               {combos.map((cb) => {
-                const [st, ex] = cb.split('|');
+                const [st, ex, n, step, win] = cb.split('|');
+                const sk = `${st}-${ex}-n${n}-s${step}-${win}`;
                 return (
-                  <tr key={cb} className="border-t border-slate-800" data-testid="ar-seg-row" data-style={st} data-exit={ex}>
+                  <tr key={cb} className="border-t border-slate-800" data-testid="ar-seg-row" data-style={st} data-exit={ex} data-n={n} data-step={step} data-window={win}>
                     <td className="px-2 py-1 text-slate-200">
                       {name(st)} / {name(ex)}
+                      <span className="ml-1 text-slate-500">（N = {n || DASH}、每 {step || DASH} 期、窗口 {win || DASH}）</span>
                     </td>
                     {labels.map((l) => {
                       const r = cell(cb, l);
                       return (
-                        <td key={l} className="px-2 text-right font-mono" data-testid={`ar-seg-${st}-${ex}-${l}`} data-ann={dv(r?.ann_return_median)} data-ex={dv(r?.mean_daily_excess_ann_median)} data-days={dv(r?.days_median)}>
+                        <td key={l} className="px-2 text-right font-mono" data-testid={`ar-seg-${sk}-${l}`} data-ann={dv(r?.ann_return_median)} data-ex={dv(r?.mean_daily_excess_ann_median)} data-days={dv(r?.days_median)}>
                           <span className={toneCls(r?.ann_return_median)}>{fmtPct(r?.ann_return_median, 1)}</span> /{' '}
                           <span className={toneCls(r?.mean_daily_excess_ann_median)}>{fmtPct(r?.mean_daily_excess_ann_median, 1)}</span>
                           <span className="text-slate-500">（{fmtNum(r?.days_median, 0)}）</span>
@@ -693,7 +706,7 @@ const LeaderboardPanel: React.FC<{ name: (k?: string | null) => string }> = ({ n
           ))}
         </div>
       }
-      sources={[{ endpoint: lb.endpoint, asOf: cur?.rows?.[0]?.to ?? null, asOfNote: '排行榜区间终点', status: lb.status, error: lb.error, refreshing: lb.refreshing }]}
+      sources={[{ endpoint: lb.endpoint, asOf: lb.data?.as_of ?? cur?.rows?.[0]?.to ?? null, asOfNote: lb.data?.as_of ? '接口 as_of' : '接口没有 as_of，这里写排行榜区间终点', status: lb.status, error: lb.error, refreshing: lb.refreshing }]}
     >
       <DescNote testid="ar-lb-note" />
       <div className="text-[11px] text-slate-400 mt-1">排名只是这段很短的历史里的先后，页面不提供按排名切换或采用任何组合的操作。</div>
@@ -705,6 +718,15 @@ const LeaderboardPanel: React.FC<{ name: (k?: string | null) => string }> = ({ n
       )}
       {cur && (
         <div className="overflow-x-auto mt-2">
+          <div className="text-[11px] text-slate-400 mb-1" data-testid="ar-lb-source" data-source={lb.data?.source ?? ''} data-asof={lb.data?.as_of ?? ''}>
+            来源：
+            {lb.data?.source === 'daily'
+              ? `每日增量（as_of ${lb.data?.as_of ?? DASH}）`
+              : lb.data?.source === 'report'
+                ? `G3 报告存档（批次 ${lb.data?.batch ?? DASH}，${lb.data?.report ?? DASH}）`
+                : `${lb.data?.source ?? DASH}（as_of ${lb.data?.as_of ?? DASH}）`}
+            {lb.data?.k_block && <span className="ml-1 text-slate-500">· {lb.data.k_block}</span>}
+          </div>
           <div className="text-[11px] text-slate-400 mb-1" data-testid="ar-lb-meta">
             {cur.label ?? t} · 主 N = {cur.n ?? DASH} · {cur.rows.length} / {cur.n_expected ?? DASH} 个组合 · 区间 {cur.rows[0]?.from ?? DASH} ~ {cur.rows[0]?.to ?? DASH}
           </div>

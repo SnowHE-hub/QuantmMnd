@@ -61,6 +61,9 @@ export interface Leaderboard {
   report: string | null;
   note?: string;
   days?: number;
+  source?: string | null; // daily = 每日增量（scripts/v2/arena_daily.sh）；report = G3 报告存档
+  as_of?: string | null;
+  k_block?: string | null;
   tiers: Record<string, { label?: string; n?: number; rows: LbRow[]; n_expected?: number }>;
   empty_reason?: string | null;
 }
@@ -132,6 +135,7 @@ export interface ReportResp {
 }
 
 export interface ArenaConfigs {
+  configs?: (RunConfig & { blocks?: string[] })[];
   tiers?: Record<string, { label: string; ns: number[]; primary_n: number; boards: string }>;
   styles?: { key: string; label: string }[];
   exits?: { key: string; label: string }[];
@@ -150,7 +154,7 @@ export const arenaPaths = {
   confirmatory: '/v2/arena/confirmatory',
   leaderboard: '/v2/arena/leaderboard',
   configs: (aum?: number | null) => `/v2/arena/configs${q({ aum })}`,
-  runs: (aum?: number | null) => `/v2/arena/runs${q({ set: 'matrix', aum })}`,
+  runs: (aum?: number | null, style?: string | null, exit?: string | null) => `/v2/arena/runs${q({ set: 'matrix', aum, style, exit })}`,
   run: (key: string) => `/v2/arena/run/${encodeURIComponent(key)}`,
   report: (table: string, aum?: number | null) => `/v2/arena/report${q({ table, aum })}`,
 };
