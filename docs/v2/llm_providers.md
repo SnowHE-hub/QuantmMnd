@@ -1,0 +1,56 @@
+# 外部模型提供方：GLM 与 Claude（U9 接入说明 + 用法提案）
+
+本轮**只做接入**：A1 与个人助手的默认模型不变（仍是 DeepSeek deepseek-flash）。下面第 3 节的用法都要另行预登记后才做。
+
+## 1. 接入了什么
+
+| | 智谱 GLM | Anthropic Claude |
+|---|---|---|
+| 代码 | `quantmind.line_a.harness.llm.ExternalLLM(provider="glm")` | `ExternalLLM(provider="claude")` |
+| 接口 | `https://open.bigmodel.cn/api/paas/v4/chat/completions`（OpenAI 兼容，`Authorization: Bearer`） | `https://api.anthropic.com/v1/messages`（`x-api-key`，`anthropic-version: 2023-06-01`） |
+| 模型 | `glm-5.3-flash`（默认）、`glm-5.3-flashx` | `claude-sonnet-5-5`（主力，默认 effort = low）、`claude-haiku-5-5`（便宜）；不默认用 Opus |
+| 计费口径 | 免费资源包，按 tokens（prompt + completion，含思考） | 美元，按官方价格（见 `configs/v2/llm_budget.yaml`） |
+| 依据 | docs.bigmodel.cn：OpenAI 兼容页、HTTP API 页、GLM-5.3-Flash/FlashX 页（`thinking.type` 只支持 enabled） | platform.claude.com：pricing、models overview、get-started（2026-11-01 查阅） |
+
+- 接口与 `LLM.chat` 相同、返回 `LLMResult`；`cost_rmb` 记 0，费用在账本里：Claude 是 `cost_usd`，GLM 是 `tokens`。
+- 账本与缓存：`data/line_a_v2/v2/llm_external/ledger/<UTC 日期>.jsonl`、`…/llm_cache/`（只追加，不含密钥、请求头、消息正文）。
+- 限制：Claude 这一侧本轮只接入纯文本消息与工具定义；工具循环的多轮消息（tool / tool_calls）还没有转换，传进来会拒绝。
+  `thinking` 参数在这两个提供方上不改变请求（Sonnet / Haiku 5.5 是自适应思考；GLM-5.3-Flash 只支持开启思考）。
+
+## 2. 安全规则（怎么保证的）
+
+1. **密钥**（`quantmind/v2/llm_keys.py`）：只允许 `GLM_API_KEY`、`CLAUDE_API_KEY`，**不读 `ANTHROPIC_API_KEY`**（读其他名字直接 ValueError，一次都不读）。
+   只从 Windows 系统（Machine）环境变量读：WSL 里经 interop 调 `powershell.exe`，命令行里只有变量名，值只经标准输出管道回到本进程、只留在内存；
+   `ExternalLLM` 只在发送那一刻调 `key_fn()`，只放进请求头；`LLMResult`、缓存、账本、异常信息都不含密钥（服务端回显密钥的错误信息会被换成 `***`）。
+   读失败的错误只写变量名。
+2. **硬预算**（`ProviderBudget` + `configs/v2/llm_budget.yaml`）：每次调用之前读账本，按最坏情况估算——输入 = 请求体的 UTF-8 字节数（token 数不会超过它），
+   输出 = max_tokens——会超限就拒绝、不发请求。
+   - Claude：窗口 2026-10-31～2026-11-14（按账本 UTC 日期）内累计 ≤ 80 美元；窗口之外一律拒绝，要人工续期；价格表里没有的模型拒绝（不猜价格）。
+   - GLM：只用登记的免费资源包（glm-5.3-flash 1,500 万、glm-5.3-flashx 300 万 tokens）；没登记的模型（包括"通用推理"包对应的模型，编码未确认）拒绝。
+   - 没配预算的真实调用一律拒绝。缓存命中与失败的请求不计。
+   - 局限：预算是按官方价格的**估算**，不是账单；资源包的余量以智谱后台为准（我们只数自己账本里的用量）。
+3. **只发公开材料**：两个提供方都先过 `harness.llm.assert_public`（与 DeepSeek 同一套私密标记），命中就拒绝、不发请求。
+4. **证书**：始终校验；校验失败（校园网解密 HTTPS）抛 `TLSInterceptionError`，密钥没有发出，不重试。
+5. **DeepSeek 不受影响**：`LLM` 类一字未改，`tests/v2/test_llm_providers.py::test_deepseek_path_byte_identical` 逐字节比对请求体、结果、账本、缓存。
+
+测试：`tests/v2/test_llm_providers.py`（24 条，全部离线：假密钥注入后在账本、缓存、日志、标准输出里 0 命中；预算拒绝时 0 次请求；
+私密标记拒绝；U5 金丝雀假持仓库跑一次助手，把助手实际要发的消息交给两个提供方，出站载荷 0 个标记）。
+
+## 3. 真实冒烟（2026-11-01 北京时间，各 1 次，问题："贵州茅台 2025 年报营收是多少？"）
+
+| 提供方 | 返回模型 | 用量 | 费用 | 预检（最坏） |
+|---|---|---|---|---|
+| GLM | `glm-5.3-flash` | prompt 53、completion 226（其中思考 177），合计 279 tokens | 免费包 279 tokens | 2,346 tokens |
+| Claude | `claude-sonnet-5-5` | input 72、output 138（思考 0），service_tier standard、inference_geo global | **0.001524 美元** | 0.010842 美元 |
+
+两者都回答"不确定 / 无法确认 2025 年报营收"，没有编造数字（Claude 另给了"2024 年营业总收入约 1741 亿元"，未核实）。
+冒烟后核对：账本 + 缓存里两把密钥出现 0 次。除这两次之外没有做任何真实调用。
+
+## 4. 用法提案（未做，需单独预登记）
+
+1. **GLM 做 A1 数字声明的交叉核对**：对 F7 通过的数字声明，让 glm-5.3-flash 只看同一份证据记录，回答"这句话里的主体 / 科目 / 期间 / 单位 / 口径与这条记录是否一致"。
+   作为 U1 绑定校验的第二意见（只报警，不直接删除）；评估：在 U1 的扰动集上测两者合并后的检出率与误拒率，预算按 tokens 记在免费包内
+   （每条约 1–2 千 tokens，1,500 万 tokens 约够 7,000–15,000 条）。
+2. **Claude 当评估参照组**：在 T-054 留出集上跑 claude-haiku-5-5（便宜）或 claude-sonnet-5-5 作 A1 的参照臂，比较召回与有问题声明比例；
+   按 80 美元上限先做费用预估（例如 40 个案例 × 每案约 2 万输入 + 4 千输出 tokens：Sonnet ≈ 40 × 0.08 = 3.2 美元，Haiku ≈ 0.16 美元），预登记后再跑。
+3. 两项都要先把 Claude 工具循环的消息转换补上（本轮没做），并在预登记里写清楚：只发公开材料、预算上限、样本与合格线。
