@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T08:03:01+11:00",
+ "updated_at": "2026-11-01T08:05:25+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2103,15 +2103,15 @@
       {
        "id": "U10",
        "title": "财报版本化下沉到 Line A DataTools（lake 存更正版 → 历史 as_of 前视）；T-054 登记已知偏差",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "先只读量化：T-054 各臂/留出集里引用未生效版本的声明数，写进 T-054 已知偏差",
         "DataTools 按 lake_pit f_ann_date 取 as_of 可见版本，生产（as_of=当日）输出逐字节不变（回归测试）",
         "历史 as_of 时点注入测试"
        ],
-       "git_commit": null,
-       "resume_context": "来源 Judge P6.1-U2：lake 四张财报表无 f_ann_date，多版本组存更正版，窗口中位 8–11 个月",
+       "git_commit": "46e7b5f",
+       "resume_context": "只读量化：T-054 全部 19 臂 760 次运行、引用财报的 6,516 条声明里记录级未生效版本 9、字段级前视 7（只来自 688669.SH h7、603398.SH h5 两个案例）、引用 withheld 14，已写入 qm-t035 T-054.md 已知偏差（6a85dd1）；DataTools.pit_versions 默认关闭（4d2529e）：默认输出与 ab81865 逐字节相同、生产 as_of=当日打开也逐字节相同、历史 as_of 时点注入测试 19 条、变异全抓到；未把默认改成打开——会改变已判定 T-054 臂 21/760 次运行的证据，需所有者决定；合并 46e7b5f",
        "depends_on": [
         "U2"
        ],
@@ -2127,9 +2127,14 @@
          "status": "pending",
          "commit": null,
          "note": "由 U2 Judge 发现登记"
+        },
+        {
+         "at": "2026-11-01T08:05:25+11:00",
+         "status": "verifying",
+         "commit": "46e7b5f",
+         "note": "只读量化：T-054 全部 19 臂 760 次运行、引用财报的 6,516 条声明里记录级未生效版本 9、字段级前视 7（只来自 688669.SH h7、603398.SH h5 两个案例）、引用 withheld 14，已写入 qm-t035 T-054.md 已知偏差（6a85dd1）；DataTools.pit_versions 默认关闭（4d2529e）：默认输出与 ab81865 逐字节相同、生产 as_of=当日打开也逐字节相同、历史 as_of 时点注入测试 19 条、变异全抓到；未把默认改成打开——会改变已判定 T-054 臂 21/760 次运行的证据，需所有者决定；合并 46e7b5f"
         }
-       ],
-       "judge": null
+       ]
       },
       {
        "id": "U11",
