@@ -155,10 +155,12 @@ def run(batch: str, *, data=None, cfgs: list[ArenaConfig] | None = None, log=pri
     if data is None:
         from quantmind.v2.arena.data import fwd_root_covering, load, sim_data
         sd = sim_data()
-        g = sd.grid()
         # 滑点用的 Amihud 在前瞻根目录里，生产会轮换（G3 用的 20261023 已不在）：取覆盖所需月份的最近一份；
+        # 所需月份 = load 读 Amihud 的区间 = 批次里 K 块窗口（LE 起点 = 第一个有 ENS20 的决策日）到终点。
         # 换了目录是否仍与 G3 一致，由下面 ENS 重跑与矩阵的逐日比对判断（不一致就不跑基线）
-        fwd = fwd_root_covering(pd.Timestamp(g[0]), pd.Timestamp(g[-1]))
+        w = json.loads((store._dir("matrix", batch, cfgs[0].key.replace(f"_{BASELINE}_", "_ENS_")) / "summary.json")
+                       .read_text(encoding="utf-8"))["window"]
+        fwd = fwd_root_covering(pd.Timestamp(w["start"]), pd.Timestamp(w["end"]))
         if fwd is None:
             raise FileNotFoundError("no fwd_root has the Amihud months the G3 window needs")
         data = load(sources=("ENS20",), features=False, fwd_root=None if fwd == sd.FWD else fwd)
