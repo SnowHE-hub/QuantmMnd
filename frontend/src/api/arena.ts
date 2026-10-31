@@ -1,4 +1,4 @@
-// 多策略赛马接口 /api/v2/arena/*（Gamma 的 G1–G3，后端 quantmind/v2/api/arena.py；研究方案见 docs/work/tasks/V2-G2.md）。
+// 多策略赛马接口 /api/v2/arena/ 下的接口（Gamma 的 G1–G3，后端 quantmind/v2/api/arena.py；研究方案见 docs/work/tasks/V2-G2.md）。
 // - 只读（GET）；只在 V2 后端里有，8780 上的生产服务没有这些路由，页面如实说明。
 // - 结果是历史回放的研究结果，不是交易指令；除 K 块确认性比较外都是描述性结果（未校正多重比较）。
 // - 类型只写页面用到的字段；字段缺失时页面显示 “—”，不补任何数。

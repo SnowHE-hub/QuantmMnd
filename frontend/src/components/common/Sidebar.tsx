@@ -55,8 +55,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, catalo
     {
       title: '今日作战',
       items: [
-        { key: 'premarket', label: '盘前作战室', sublabel: 'Pre-market War Room', icon: Sunrise, badge: 'v0' },
-        { key: 'postmarket', label: '盘后复盘中心', sublabel: 'Post-market Review', icon: LineChart, badge: '待 D2', pending: true },
+        { key: 'premarket', label: '盘前作战室', sublabel: 'Pre-market War Room', icon: Sunrise, badge: 'D1' },
+        { key: 'postmarket', label: '盘后复盘中心', sublabel: 'Post-market Review', icon: LineChart, badge: 'D2' },
       ],
     },
     {
@@ -65,7 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, catalo
     },
     {
       title: '策略实验室',
-      items: [{ key: 'arena', label: '多策略赛马', sublabel: 'Strategy Arena', icon: Swords, badge: '待竞技场', pending: true }],
+      items: [{ key: 'arena', label: '多策略赛马', sublabel: 'Strategy Arena', icon: Swords, badge: 'G3' }],
     },
     {
       title: '研究与系统',

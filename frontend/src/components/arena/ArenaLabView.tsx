@@ -17,7 +17,7 @@ import { DASH, fmtInt, fmtNum, fmtPct, isNum, toneCls } from '../v2/format';
 import { useApi, type ApiState } from '../v2/useApi';
 import { alignNav, fmtPp, parseRunKey } from './align';
 
-// 策略实验室 · 多策略赛马（F3）。全部数字来自 /api/v2/arena/*（Gamma 的 G3 产物），前端不写死任何结果。
+// 策略实验室 · 多策略赛马（F3）。全部数字来自 /api/v2/arena/ 下的接口（Gamma 的 G3 产物），前端不写死任何结果。
 // 页面结构按 V2-G2 的定位：最上面是唯一下结论的确认性比较（K 块 C1–C4，措辞照登记原文），
 // 下面的同屏净值、指标表、市场阶段分段、近 20 日排行榜都是描述性结果：未校正多重比较，只能作为待验证的假设；
 // 排行榜只展示，页面上没有任何“切换 / 采用”的操作。
