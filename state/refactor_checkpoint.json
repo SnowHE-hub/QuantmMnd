@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T21:51:56+11:00",
+ "updated_at": "2026-10-31T21:53:40+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2053,14 +2053,14 @@
       {
        "id": "U7",
        "title": "T-054 D2R2 的 GGUF 后端新臂（本机 llama.cpp-prism，不下载）",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "T054",
        "acceptance_criteria": [
         "新臂在 T-054 预登记后才跑：HF-4bit vs GGUF 等价性（数字错误率、F7、逐案差异）+ 每案耗时",
         "通过才作为后续轮次后端；D2R2 判定不变"
        ],
-       "git_commit": null,
-       "resume_context": "来源：docs/v2/upgrade_plan_20261031.md",
+       "git_commit": "6d5d479",
+       "resume_context": "T054: prereg 9fd719c → 判定 6d5d479（qm-t035）；U7Q8 登记臂过门槛（中位 242.6→66.7 s）；U7Q8n（nf4 反量化合并）事后改进只作描述，待新留出集确认",
        "depends_on": [
         "S1"
        ],
@@ -2075,9 +2075,14 @@
          "status": "pending",
          "commit": null,
          "note": "由每日报告侦察整合登记"
+        },
+        {
+         "at": "2026-10-31T21:53:40+11:00",
+         "status": "verifying",
+         "commit": "6d5d479",
+         "note": "T054: prereg 9fd719c → 判定 6d5d479（qm-t035）；U7Q8 登记臂过门槛（中位 242.6→66.7 s）；U7Q8n（nf4 反量化合并）事后改进只作描述，待新留出集确认"
         }
-       ],
-       "judge": null
+       ]
       },
       {
        "id": "U8",
