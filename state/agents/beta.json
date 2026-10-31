@@ -75,14 +75,18 @@
    ]
   },
   "U1": {
-   "status": "done_awaiting_judge",
+   "status": "rework_done_awaiting_judge",
    "commits": [
     "518aeeb",
     "29320a1",
-    "1fbd944"
+    "1fbd944",
+    "6963dfc",
+    "e23c966",
+    "98d6529"
    ],
    "notes": "预登记 518aeeb（先于评估）；实现 29320a1（binding.py 五字段绑定、computed 分子分母分别绑定、AssistantClaim 可选 subject/scope、compose bind 开关）冻结后才跑测试集；结果 1fbd944：测试集检出 888/900=98.67%（97.7–99.2%），误拒 12/1401=0.86%（0.49–1.49%），每类 ≥97.3%，基线只拒 1.78%；S1 冒烟重放 10 条全保留。开发集调了三轮 + 新种子复核。文档 docs/v2/assistant.md。",
-   "blockers": []
+   "blockers": [],
+   "rework": "Judge P6.1-U1 B1：词表外科目 fail-closed（科目后缀名词）、补常见科目词表；N1 单季→累计、N3 金额不 ×100、N2 提示、N7 参数化。预登记追加 e23c966（先于代码）；代码 6963dfc 冻结；测试集第 2 轮（种子 20261033）98d6529：检出 1172/1200=97.67%，词表外 90.67%，新增词 98.67%，原六类 98.67%，误拒 16/1401=1.14%（新增 5 条：少数股东损益 computed 3、capex 另一种写法 2）。"
   },
   "U5": {
    "status": "done_awaiting_judge",

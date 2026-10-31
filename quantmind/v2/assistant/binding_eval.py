@@ -27,7 +27,8 @@ SMOKE = Path(__file__).resolve().parents[3] / "tests" / "v2" / "fixtures" / "ass
 SETS = {"dev": ["t054_R_holdout4", "t054_R_holdout5"], "test": ["t054_R_holdout6", "t054_R_holdout7"]}
 SEED = 20261031
 N_PER_TYPE = 150
-TYPES = ("subject", "item", "period", "unit", "scope", "denominator")
+TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov")
+TYPES_R1 = TYPES[:6]
 
 
 # ---------------------------------------------------------------------------- 数据
@@ -166,7 +167,16 @@ def perturb_subject(c, case, rng, others, by_ticker):
     return dict(c, text=new), f"主体 → {other} {name}"
 
 
-def perturb_item(c, case, rng):
+# 第 2 轮（预登记追加段，e23c966）：新增词（会加进检测器词表）与词表外的科目（不加进词表，测 fail-closed）
+T_MONEY_NEW = ["合同负债", "应付账款", "应付票据", "预收款项", "其他应收款", "固定资产", "在建工程", "无形资产", "长期借款", "营业总成本",
+               "税金及附加", "所得税费用", "投资收益", "公允价值变动收益", "资产减值损失", "信用减值损失", "少数股东损益", "应付职工薪酬", "分红总额"]
+T_RATIO_NEW = ["存货周转率", "应收账款周转率", "总资产周转率", "现金比率", "产权比率", "有息负债率", "股息率"]
+T_MONEY_OOV = ["递延所得税资产", "长期待摊费用", "其他非流动负债", "资本公积", "盈余公积", "开发支出", "其他综合收益", "营业外支出", "预付款项",
+               "交易性金融资产", "长期股权投资", "使用权资产", "租赁负债", "递延收益"]
+T_RATIO_OOV = ["销售现金比率", "经营现金流比率", "利息保障倍数", "资本化率"]
+
+
+def perturb_item(c, case, rng, money_pool=None, ratio_pool=None, tag="科目"):
     vals = g_values(c, case["evidence"])
     rng.shuffle(vals)
     for v, _ in vals:
@@ -178,14 +188,14 @@ def perturb_item(c, case, rng):
         if not occ:
             continue
         a, b, term = occ[-1]
-        pool = T_MONEY if term in G_MONEY_TERMS else T_RATIO
+        pool = (money_pool or T_MONEY) if term in G_MONEY_TERMS else (ratio_pool or T_RATIO)
         pool = [t for t in pool if t not in syn_group(term) and t != term]
         new_t = rng.choice(pool)
         new = c["text"][:a] + new_t + c["text"][b:]
         out = dict(c, text=new)
         if c.get("metric") and term in str(c["metric"]):
             out["metric"] = str(c["metric"]).replace(term, new_t)
-        return out, f"科目 {term} → {new_t}"
+        return out, f"{tag} {term} → {new_t}"
     return None
 
 
@@ -379,10 +389,12 @@ def wilson(k: int, n: int) -> list[float]:
     return [round(c - h, 4), round(c + h, 4)]
 
 
-def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE) -> dict:
+def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int | None = None,
+             types: tuple[str, ...] = TYPES) -> dict:
     cases = load_cases(which)
     names, by_ticker = load_names()
-    rng = random.Random(SEED + rnd - 1)
+    seed = seed if seed is not None else SEED + rnd - 1
+    rng = random.Random(seed)
     elig: list[tuple[int, dict]] = []
     base_ok_by_case: dict[int, set[str]] = {}
     mis = []
@@ -403,8 +415,8 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE) -> dict:
     for case in cases:
         others_by_set[case["set"]].append(case["ticker"])
     all_tickers = [c["ticker"] for c in cases if c["set"] != "s1_smoke"]
-    results = {t: [] for t in TYPES}
-    for t in TYPES:
+    results = {t: [] for t in types}
+    for t in types:
         order = list(elig)
         rng.shuffle(order)
         smoke_first = [x for x in order if cases[x[0]]["set"] == "s1_smoke"]
@@ -418,6 +430,10 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE) -> dict:
                 p = perturb_subject(c, case, rng, others, by_ticker)
             elif t == "item":
                 p = perturb_item(c, case, rng)
+            elif t == "item_new":
+                p = perturb_item(c, case, rng, T_MONEY_NEW, T_RATIO_NEW, "科目（新增词）")
+            elif t == "item_oov":
+                p = perturb_item(c, case, rng, T_MONEY_OOV, T_RATIO_OOV, "科目（词表外）")
             elif t == "period":
                 p = perturb_period(c, case, rng)
             elif t == "unit":
@@ -447,7 +463,11 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE) -> dict:
                                              for r in rows))}
         tot_k, tot_n, tot_b = tot_k + k, tot_n + len(rows), tot_b + b
     mis_by = Counter(n.split("：")[0] for m in mis for n in m["notes"][-1:])
-    return {"set": which, "round": rnd, "seed": SEED + rnd - 1, "n_cases": len(cases), "n_claims": n_claims,
+    six = [r for t in TYPES_R1 for r in results.get(t, [])]
+    six_k = sum(r["detected"] for r in six)
+    return {"set": which, "round": rnd, "seed": seed, "n_cases": len(cases), "n_claims": n_claims,
+            "detection_original_six": {"n": len(six), "detected": six_k, "rate": round(six_k / len(six), 4) if six else None,
+                                       "ci95": wilson(six_k, len(six))},
             "n_eligible": len(elig),
             "misreject": {"n": len(mis), "rate": round(len(mis) / len(elig), 4) if elig else None, "ci95": wilson(len(mis), len(elig)),
                           "by_kind": dict(mis_by), "rows": mis},
@@ -462,12 +482,18 @@ def main():
     ap.add_argument("--set", choices=["dev", "test"], required=True)
     ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--seed", type=int, default=None, help="扰动抽样种子；不给时 = 20261031 + round − 1（第 1 轮的口径）")
+    ap.add_argument("--eval-dir", type=Path, default=None, help="T-054 评估目录（默认 data/line_a_v2/eval）")
+    ap.add_argument("--lake", type=Path, default=None, help="数据湖目录（默认 data/lake，只读 stock_basic_full）")
     a = ap.parse_args()
-    r = evaluate(a.set, a.round)
+    global EVAL, LAKE
+    EVAL, LAKE = a.eval_dir or EVAL, a.lake or LAKE
+    r = evaluate(a.set, a.round, seed=a.seed)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     d = r["detection"]
-    sys.stdout.write(json.dumps({"set": r["set"], "round": r["round"], "n_eligible": r["n_eligible"],
+    sys.stdout.write(json.dumps({"set": r["set"], "round": r["round"], "seed": r["seed"], "n_eligible": r["n_eligible"],
+                      "original_six": r["detection_original_six"],
                       "misreject": {k: r["misreject"][k] for k in ("n", "rate", "ci95", "by_kind")},
                       "detection": {k: d[k] for k in ("n", "detected", "rate", "ci95", "baseline_rate")},
                       "per_type": {t: {k: v[k] for k in ("n", "rate", "baseline_rate", "ci95")} for t, v in d["per_type"].items()}},
