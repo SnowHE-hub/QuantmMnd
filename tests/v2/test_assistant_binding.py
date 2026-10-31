@@ -118,3 +118,55 @@ def test_comparison_base_period_allowed_only_after_comparator():
 def test_bind_false_is_the_pre_u1_behaviour():
     res = compose({"answer": "", "claims": _swap("c2", text="2026年半年报营业收入为445.17亿元。")}, EV, bind=False)
     assert _status(res, "c2") == "verified"
+
+
+# ---------------------------------------------------------------------------- Judge P6.1-U1 返工：词表外科目 fail-closed、单季→累计、金额 ×100
+@pytest.mark.parametrize("cid,text", [
+    ("c1", "2026年半年报合同负债为907.03亿元。"),                    # 新增词
+    ("c2", "2026年半年报税金及附加为445.17亿元。"),
+    ("c2", "2026年半年报投资收益为445.17亿元。"),
+    ("c2", "2026年半年报长期待摊费用为445.17亿元。"),                # 词表外、科目后缀 → fail-closed
+    ("c2", "2026年半年报其他综合收益445.17亿元。"),
+    ("c1", "2026年半年报交易性金融资产同比为907.03亿元。"),
+    ("c9", "工具披露2026年半年报资本化率为1.4699%。"),
+])
+def test_items_outside_the_lexicon_fail_closed(cid, text):
+    res = _run(_swap(cid, text=text))
+    assert _status(res, cid) == "binding_mismatch", text
+    notes = next(r["notes"] for r in res["removed"] if r["local_id"] == cid)
+    assert any(n.startswith("item") for n in notes), notes
+
+
+def test_unknown_numerator_in_ratio_sentence_is_detected():
+    # c6 = (c1-c3)/c3*100（营收增速）；正文把主语换成词表外科目
+    assert _status(_run(_swap("c6", text="2026年半年报盈余公积同比增长约1.47%。")), "c6") == "binding_mismatch"
+
+
+def test_generic_metric_words_after_known_items_are_not_unknown_items():
+    for t in ("2026年半年报营业收入同比增长约1.47%。", "2026年半年报营收增长率约1.47%。"):
+        assert _status(_run(_swap("c6", text=t)), "c6") == "verified", t
+
+
+def test_single_quarter_from_differencing_written_as_cumulative_is_detected():
+    ev = {f"tushare:income:{T}:{e}:{a}": {"evidence_id": f"tushare:income:{T}:{e}:{a}", "end_date": e, "ann_date": a, "revenue": v,
+                                          "_units": {"revenue": "元"}}
+          for T, e, a, v in (("600000.SH", "20250930", "20251030", 9.0e9), ("600000.SH", "20250630", "20250830", 6.0e9))}
+    ids = list(ev)
+    base = [{"local_id": "a", "claim_type": "reported_fact", "text": "2025年前三季度营业收入90.00亿元", "value": 9.0e9, "unit": "元",
+             "evidence": [{"evidence_id": ids[0], "field": "revenue"}]},
+            {"local_id": "b", "claim_type": "reported_fact", "text": "2025年上半年营业收入60.00亿元", "value": 6.0e9, "unit": "元",
+             "evidence": [{"evidence_id": ids[1], "field": "revenue"}]}]
+
+    def q(text):
+        cl = base + [{"local_id": "q", "claim_type": "computed", "text": text, "value": 3.0e9, "unit": "元", "formula": "a-b",
+                      "inputs": ["a", "b"]}]
+        r = compose({"answer": "", "claims": cl}, ev)
+        return {**{c["local_id"]: c["status"] for c in r["claims"]}, **{x["local_id"]: x["status"] for x in r["removed"] if x["local_id"]}}["q"]
+    assert q("2025年第三季度单季营业收入30.00亿元") == "verified"
+    assert q("2025年前三季度营业收入30.00亿元") == "binding_mismatch"
+
+
+def test_amount_numbers_do_not_get_x100_scaling():
+    from quantmind.v2.assistant.answer import sourced
+    assert sourced("8000", {8000.0}, "万元") and not sourced("800000", {8000.0}, "万元")      # 金额不再 ×100 对上
+    assert sourced("25.3", {0.253}, "%")                                                     # 比例 ↔ % 仍可换算

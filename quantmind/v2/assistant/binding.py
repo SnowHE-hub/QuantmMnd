@@ -63,7 +63,18 @@ TERMS: dict[str, list[str]] = {
     "return": ["涨跌幅", "涨幅", "跌幅", "ret_5d", "ret_20d", "ret_60d", "ret_250d"],
     "eps": ["每股收益", "EPS"], "pe": ["市盈率"], "pb": ["市净率"], "mv": ["总市值", "流通市值", "市值"],
     "turnover": ["成交额", "adv20_yuan"], "volume_ratio": ["量比", "volume_ratio_20d"],
+    # U1 第 2 轮（Judge P6.1-U1 B1）：常见报表科目——工具不提供这些字段，正文写了它们就与任何所引字段不符
+    "contract_liab": ["合同负债"], "ap": ["应付账款"], "np_bill": ["应付票据"], "adv_recv": ["预收款项", "预收账款"],
+    "other_recv": ["其他应收款"], "fixed_assets": ["固定资产"], "cip": ["在建工程"], "intangibles": ["无形资产"],
+    "lt_debt": ["长期借款"], "total_cost": ["营业总成本"], "biz_tax": ["税金及附加"], "income_tax": ["所得税费用"],
+    "invest_income": ["投资收益"], "fv_gain": ["公允价值变动收益"], "asset_impair": ["资产减值损失"], "credit_impair": ["信用减值损失"],
+    "minority": ["少数股东损益"], "payroll": ["应付职工薪酬"], "dividend": ["分红总额", "现金分红", "股息"],
+    "inv_turn": ["存货周转率"], "ar_turn": ["应收账款周转率"], "asset_turn": ["总资产周转率"], "cash_ratio": ["现金比率"],
+    "equity_ratio": ["产权比率"], "int_debt_ratio": ["有息负债率"], "div_yield": ["股息率"], "turnover_rate": ["换手率"],
 }
+TERMS["total_assets"].append("资产合计")
+TERMS["return"].append("收益率")
+TERMS["capex"] += ["购建固定资产、无形资产等支付的现金", "购建固定资产、无形资产等长期资产支付的现金", "购建固定资产、无形资产等"]
 _TERM_FAMILY = {t: f for f, ts in TERMS.items() for t in ts}
 _TERM_RE = re.compile("|".join(re.escape(t) for t in sorted(_TERM_FAMILY, key=len, reverse=True)))
 # 所引字段 → 科目族（未列出的字段不做科目核对）
@@ -615,10 +626,19 @@ def _unit_problem(tok: Tok, s: float, slot: Slot) -> str | None:
     return None
 
 
-def _scope_problems(local: str, wide: str, slot: Slot, period: str | None) -> list[str]:
+_CUMUL_WORD = re.compile(r"前三季度|三季报|上半年|半年报|半年度|中报|年报|年度|全年|累计")
+
+
+def _scope_problems(local: str, wide: str, slot: Slot, period: str | None, per_text: str | None = None) -> list[str]:
     """local：所对应科目词附近 + 本分句（扣非、归母、含少数这类修饰科目的词）；wide：本句到这个数为止（单季、同比、环比）。"""
     fs = set(slot.fields)
     out = []
+    # 单季 → 累计（Judge P6.1-U1 N1）：两期累计数相减得到的是单季数，正文却用累计写法、也没写"单季"
+    if slot.kind == "computed" and slot.formula_kind == "diff" and slot.periods and not M_SINGLE.search(wide):
+        cur = sorted(slot.periods)[-1]
+        pq_ = _prev_quarter(cur)
+        if pq_ in slot.den_periods and cur[:4] == pq_[:4] and per_text and _CUMUL_WORD.search(per_text):
+            out.append(f"计算的是 {cur} 与 {pq_} 两期累计数之差（单季数），正文写成累计期「{per_text}」")
     np_fields = {f for f in fs if FIELD_FAMILY.get(f) == "net_profit"}
     if M_DEDUCT.search(local):
         if np_fields and not (np_fields & DEDUCT_FIELDS):
@@ -714,6 +734,50 @@ def _unknown_item_in_clause(text: str, cs: int, pos: int, terms, periods) -> boo
     return len(re.findall(r"[一-鿿]", s)) >= 3 and not any(cs <= t[0] < pos for t in terms)
 
 
+# 未知科目 fail-closed（U1 第 2 轮，Judge P6.1-U1 B1）：数字紧前面的名词以这些科目后缀结尾、又不是词表里的科目 → 无法与所引字段对应
+ITEM_SUFFIX = r"款项|款|费用|收益|损失|损益|资产|负债|成本|利润|总额|净额|比率|率|薪酬|工程|借款|附加|支出|公积|准备|倍数"
+
+
+_NOUN_ANY = re.compile(r"[一-鿿]{1,10}?(?:" + ITEM_SUFFIX + r")(?!表)")          # "按利润表计算"的"利润表"不是科目
+_LEAD = re.compile(r"^[的对与和及按等为占较比]+")
+# 跟在已知科目后面的通用度量词（"营收增长率""流动资产对流动负债的覆盖倍数"）与"购建固定资产等支出"这类续写不是另一个科目
+GENERIC_METRIC = re.compile(r"^(?:同比|环比)?(?:增长率|下降率|变动率|变化率|增长|下降|完成率|占比|比率|比例|覆盖倍数|倍数|覆盖率)$")
+
+
+def _unknown_nouns(text: str, a: int, b: int, terms, periods, parens=()) -> list[str]:
+    """[a, b) 里以科目后缀结尾、又不是词表科目的名词（不与已知科目词、期间写法重叠；不在已闭合的解释括号里；
+    紧跟在已知科目词后面的通用度量词不算）。"""
+    if b <= a:
+        return []
+    seg = list(text[a:b])
+    for spans in ([(t[0], t[1]) for t in terms], [(p.start, p.end) for p in periods],
+                  [(p0, p1) for p0, p1 in parens if p1 <= b]):
+        for x0, x1 in spans:
+            for i in range(max(x0, a), min(x1, b)):
+                seg[i - a] = "#"
+    s = "".join(seg)
+    out = []
+    for m in _NOUN_ANY.finditer(s):
+        st = a + m.start()
+        word = m.group(0)
+        prev_term_end = max([t[1] for t in terms if t[1] <= st] + [-10])
+        if st - prev_term_end <= 1 and word.startswith("等"):         # 紧跟已知科目的"等…"是同一科目的续写
+            continue
+        core = _LEAD.sub("", word)
+        if not core or (st - prev_term_end <= 3 and GENERIC_METRIC.match(core)):
+            continue
+        out.append(core)
+    return out
+
+
+def _unknown_suffix_item(text: str, cs: int, pos: int, terms, periods, parens=(), *, start: int | None = None) -> str | None:
+    """数字前面（默认从本分句里最后一个已知科目词之后算起）有以科目后缀结尾的未知名词：返回它（fail-closed 用），否则 None。"""
+    known = [t for t in terms if cs <= t[0] and t[1] <= pos]
+    a = start if start is not None else (known[-1][1] if known else cs)
+    found = _unknown_nouns(text, a, pos, terms, periods, parens)
+    return found[-1] if found else None
+
+
 def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | None = None) -> tuple[list[Problem], list[dict]]:
     """返回 (问题列表, 每个槽位的绑定结果)。只在正文明确写出且与证据冲突时记问题。"""
     if c["claim_type"] not in ("reported_fact", "computed"):
@@ -750,6 +814,14 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
             before = [x for x in terms if x[1] <= tok.start]
             visible = [x for x in before if not any(p0 <= x[0] and x[1] <= p1 <= tok.start for p0, p1 in parens)] or before
             # ——科目——
+            if rterm is not None:
+                unk = None
+            elif slot.kind == "computed":       # 计算类：本句里这个数前面任何一个未知科目都不行（"盈余公积为归母净利润的 74%"）
+                unk = _unknown_suffix_item(text, sa, tok.start, terms, periods, parens, start=sa)
+            else:
+                unk = _unknown_suffix_item(text, cs, tok.start, terms, periods, parens)
+            if unk and not (slot.kind == "computed" and slot.partial):
+                problems.append(Problem("item", f"正文科目「{unk}」不在词表里，无法与所引字段 {'、'.join(slot.fields) or '—'} 对应"))
             if slot.kind == "computed":
                 sent_terms = [t for t in terms if sa <= t[0] and t[1] <= tok.start]
                 if not slot.partial:
@@ -765,7 +837,7 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
             else:
                 if rterm is not None:
                     term = rterm
-                elif _unknown_item_in_clause(text, cs, tok.start, terms, periods):
+                elif unk or _unknown_item_in_clause(text, cs, tok.start, terms, periods):
                     term = None
                 else:
                     term = next((x for x in reversed(visible)), None)
@@ -801,7 +873,8 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
             wide = text[sa:tok.start]
             if per is not None and per.start < sa:
                 wide = text[per.start:per.end] + wide
-            for sp in _scope_problems(local, wide, slot, per.value if per is not None and per.kind == "report" else None):
+            for sp in _scope_problems(local, wide, slot, per.value if per is not None and per.kind == "report" else None,
+                                      per.text if per is not None else None):
                 problems.append(Problem("scope", sp))
             bound.append(row)
     if slots:

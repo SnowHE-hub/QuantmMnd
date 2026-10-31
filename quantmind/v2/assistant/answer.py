@@ -85,16 +85,22 @@ def _dec(x: str) -> int:
     return len(x.split(".")[1]) if "." in x else 0
 
 
-def sourced(num: str, allowed: set[float]) -> bool:
+AMOUNT_UNITS = {"亿元", "万元", "元", "亿股", "万股", "股", "亿", "万"}
+AMOUNT_SCALES = (1.0, 1e4, 1e8, 1e-4, 1e-8)     # 金额 / 股数只在元、万、亿之间换算；×100 / ×0.01 只对 %、个百分点、倍、无单位的数有意义
+
+
+def sourced(num: str, allowed: set[float], unit: str | None = None) -> bool:
     """句中数字（原文字符串）能否对上某个出处：误差 ≤ 句中数字末位的半个单位（"约 1.6%" ← 1.5637、
     "约 5%" ← 4.843、"25%" ← 25.34 都算对上；"123.5 亿" ← 123.4 亿对不上）；原来另有"出处的 1%"一项，合法舍入都已被半个末位单位覆盖，它只起放过小误差的作用，已去掉（0.2% 也仍会放过 123.5 ← 123.4）；允许万 / 亿 / % 的换算。出处只有通过声明的数值与所引字段，所以容差不会撞上别的字段。
     比较绝对值（Judge P5.1 复核三 B3）：中文把负的差额 / 增速写成"减少 8.86 亿元""下降约 1.95%"，句中是正数、出处是负数；
     出处集合只含所引字段与通过声明的值，去掉符号不会让别的数蒙混（仍要与某个出处的绝对值相差不超过半个末位单位）。
-    方向词（增 / 减）与符号是否一致不在这里查：声明的数值已由 harness 按记录核对或重算。"""
+    方向词（增 / 减）与符号是否一致不在这里查：声明的数值已由 harness 按记录核对或重算。
+    unit：句中数字后面的单位。金额 / 股数类单位不允许 ×100 / ×0.01（Judge P6.1-U1 N3："预计净利润 800000 万元"对 8000 万元不再算对上）。"""
     x = abs(float(num))
     half = 0.5 * 10 ** -_dec(num)
+    scales = AMOUNT_SCALES if unit in AMOUNT_UNITS else SCALES
     for a in allowed:
-        for s in SCALES:
+        for s in scales:
             t = abs(a / s)                                # 出处换算到句中数字的单位
             if t == 0 and x == 0:
                 return True
@@ -113,7 +119,7 @@ def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
     for m in _QNUM.finditer(body):
         num, unit = m.group(1), m.group(2)
         quantity = unit is not None or "." in num or abs(float(num)) >= 10
-        if quantity and not sourced(num, allowed):
+        if quantity and not sourced(num, allowed, unit):
             bad.append(m.group(0).strip())
     return bad
 
