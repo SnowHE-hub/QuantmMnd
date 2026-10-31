@@ -272,6 +272,24 @@ def test_eval_has_values_uses_absolute_tolerance():
     assert _has_values([rec], "e", ["roe"], {"roe": 2.25560001}, units={"roe": "%"})
 
 
+def test_eval_r2_field_classification():
+    """第 2 轮评估的归类（R2.3）：前视 / 同日重复 / lake 比 lake_pit 新 / withheld 互不混淆。"""
+    from quantmind.v2.assistant.versions_eval import classify_field
+    # 000637.SZ：首发版 free_cashflow 为空、更正版 2026-08-06 生效；数据湖值两版都不是 → as_of 首发日是前视（存在更晚版本且与当时版本不同）
+    k = classify_field(P637, "free_cashflow", 225529633.36, "2025-08-30", "元")
+    assert k["m2"] and not (k["m3"] or k["m4"] or k["m5"])
+    assert not any(classify_field(P637, "n_cashflow_act", 13312216.53, "2025-08-30", "元").values())    # 与当时版本相同：不归类
+    # 000976.SZ：同日 update_flag 重复，引用了非代表行（update_flag 0）的值 → 同日重复，不是前视
+    k = classify_field(P976, "free_cashflow", -230624606.47, "2023-05-05", "元")
+    assert k["m3"] and not k["m2"]
+    assert not any(classify_field(P976, "free_cashflow", -342266370.54, "2023-05-05", "元").values())
+    # 与 lake_pit 任何一行都不同、且没有更晚的版本 → lake 比 lake_pit 新
+    k = classify_field(P976, "free_cashflow", -1.0, "2023-05-05", "元")
+    assert k["m4"] and not k["m2"]
+    # as_of 早于任何版本的生效日 → withheld
+    assert classify_field(P976, "free_cashflow", -1.0, "2023-04-28", "元")["m5"]
+
+
 def test_pit_guard_checks_version_effective_from():
     """guards.AVAIL_KEYS 含 effective_from（Judge 变异 M5 去掉它时没有测试失败）。"""
     from quantmind.v2.assistant.guards import pit_checked, pit_violations
