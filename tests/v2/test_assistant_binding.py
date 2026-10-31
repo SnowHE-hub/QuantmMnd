@@ -263,6 +263,47 @@ def test_round4_preamble_clauses_and_company_names_are_not_items(cid, text):
     assert _status(_run(_swap(cid, text=text)), cid) == "verified", text
 
 
+# ---------------------------------------------------------------------------- 第 5 轮 = U13（Judge P6.1-U11 N1–N5）
+@pytest.mark.parametrize("cid,text,want", [
+    ("c1", "2026年半年报实现收入907.03亿元。", "verified"),                    # 单独的"收入"：按营业收入理解
+    ("c1", "贵州茅台2026年上半年收入907.03亿元。", "verified"),
+    ("c6", "2026年半年报归母净利润增速快于收入，营业收入同比增长约1.47%。", "verified"),   # 比较句里的"收入"
+    ("c2", "2026年半年报公司收入445.17亿元。", "binding_mismatch"),            # 收入 ≠ 归母净利润
+    ("c1", "2026年半年报茅台酒收入907.03亿元。", "binding_mismatch"),          # 被名词修饰的 X收入 不再归 revenue
+    ("c1", "2026年半年报利息净收入907.03亿元。", "binding_mismatch"),          # 金融业名单
+    ("c1", "2026年半年报经纪业务收入907.03亿元。", "binding_mismatch"),
+    ("c1", "2026年半年报已赚保费907.03亿元。", "binding_mismatch"),
+    ("c9", "工具披露2026年半年报净息差为1.4699%。", "binding_mismatch"),
+])
+def test_round5_generic_income_and_financial_items(cid, text, want):
+    assert _status(_run(_swap(cid, text=text)), cid) == want, text
+
+
+def test_round5_reported_looks_back_and_computed_ignores_paren_items():
+    # N2：数字所在分句没有科目线索时往前找含科目的分句
+    assert _status(_run(_swap("c1", text="2026年半年报合同履约成本显著增加，公司称与渠道建设有关，达907.03亿元。")), "c1") == "binding_mismatch"
+    assert _status(_run(_swap("c1", text="2026年半年报营业收入保持增长，公司称与直销渠道有关，达907.03亿元。")), "c1") == "verified"
+    # N3：computed 过滤已闭合括号里的科目词
+    assert _status(_run(_swap("c8", text="2026年半年报归母净利润（含政府补助）同比下降约1.95%。")), "c8") == "verified"
+    assert _status(_run(_swap("c8", text="2026年半年报政府补助同比下降约1.95%。")), "c8") == "binding_mismatch"
+
+
+def test_round5_statement_items_generated_from_field_table():
+    from quantmind.v2.assistant.binding import _ITEM_CONFLICTS, _TERM_FAMILY, FIELD_FAMILY
+    from quantmind.v2.assistant.statement_fields import TUSHARE_FIELDS, normalize_label
+    assert _ITEM_CONFLICTS == []
+    assert normalize_label("其中:减:非流动资产处置净损失") == "非流动资产处置净损失"
+    assert normalize_label("财务费用:利息费用") == "利息费用" and normalize_label("股东权益合计(不含少数股东权益)") == "股东权益合计"
+    for fields in TUSHARE_FIELDS.values():                    # 每个字段都进了"字段 → 科目族"，中文名都是科目词
+        for code, label in fields.items():
+            assert code in FIELD_FAMILY, code
+            w = normalize_label(label)
+            assert len(w) < 2 or w in _TERM_FAMILY, (code, w)
+    # 工具返回的字段沿用原有科目族
+    assert FIELD_FAMILY["n_income_attr_p"] == "net_profit" and FIELD_FAMILY["total_cur_assets"] == "cur_assets"
+    assert _TERM_FAMILY["归属于少数股东的权益"] == FIELD_FAMILY["minority_int"]          # N4
+
+
 def test_capex_abbreviation_is_a_known_item():
     eid = "tushare:cashflow:600000.SH:20260331:20260428"
     ev = {eid: {"evidence_id": eid, "end_date": "20260331", "ann_date": "20260428", "c_pay_acq_const_fiolta": 1674500.0,

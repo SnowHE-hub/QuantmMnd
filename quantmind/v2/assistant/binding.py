@@ -23,9 +23,18 @@ import ast
 import re
 from dataclasses import dataclass, field
 
+from quantmind.v2.assistant.statement_fields import (
+    FINANCIAL_ITEMS,
+    JOIN,
+    MANUAL_ITEMS,
+    TUSHARE_FIELDS,
+    normalize_label,
+)
+
 # ---------------------------------------------------------------------------- 科目：正文词 → 科目族；字段 → 科目族
 TERMS: dict[str, list[str]] = {
-    "revenue": ["营业总收入", "营业收入", "主营业务收入", "主营收入", "销售收入", "总营收", "营收", "收入",
+    # 第 5 轮 = U13（Judge P6.1-U11 N1）：泛词"收入"不再是 revenue 的词条，见 _generic_income_terms
+    "revenue": ["营业总收入", "营业收入", "主营业务收入", "主营收入", "销售收入", "总营收", "营收",
                 "total_revenue", "revenue", "or_yoy", "yoy_sales"],
     "nonop_income": ["营业外收入"],
     "net_profit": ["归属于上市公司股东的扣除非经常性损益的净利润", "扣除非经常性损益后归属于母公司股东的净利润",
@@ -90,50 +99,39 @@ TERMS["noncur_assets"].append("非流动资产合计")
 TERMS["noncur_liab"].append("非流动负债合计")
 TERMS["net_profit"].append("持续经营净利润")
 TERMS["invest_income"].append("对联营企业和合营企业的投资收益")
-# 第 4 轮 = U11（Judge 复验三 N4）：报表科目名单——三大报表一般企业格式的列报项目、常见简称与常见指标，直接作为科目词匹配。
-# 工具不提供这些字段：各自成族，正文用它们说一个所引字段的数就与任何字段都不相容；后缀规则（ITEM_SUFFIX）只对名单之外的词兜底。
-STATEMENT_ITEMS: dict[str, list[str]] = {
-    # 资产负债表·资产
-    "trading_fa": ["交易性金融资产"], "deriv_fa": ["衍生金融资产"], "nr_bill": ["应收票据"], "recv_fin": ["应收款项融资"],
-    "prepay": ["预付款项", "预付账款"], "int_recv": ["应收利息"], "div_recv": ["应收股利"], "contract_assets": ["合同资产"],
-    "hfs_assets": ["持有待售资产"], "nca_within_1y": ["一年内到期的非流动资产"], "oth_cur_assets": ["其他流动资产"],
-    "debt_invest": ["债权投资"], "oth_debt_invest": ["其他债权投资"], "lt_rec": ["长期应收款"], "lt_eqt_invest": ["长期股权投资"],
-    "oth_eq_invest": ["其他权益工具投资"], "oth_illiq_fa": ["其他非流动金融资产"], "invest_real_estate": ["投资性房地产"],
-    "bio_assets": ["生产性生物资产"], "oil_gas_assets": ["油气资产"], "rou_assets": ["使用权资产"], "dev_exp": ["开发支出"],
-    "lt_amor_exp": ["长期待摊费用"], "defer_tax_assets": ["递延所得税资产"], "oth_nca": ["其他非流动资产"],
-    # 资产负债表·负债
-    "trading_fl": ["交易性金融负债"], "deriv_fl": ["衍生金融负债"], "oth_payable": ["其他应付款"], "int_payable": ["应付利息"],
-    "div_payable": ["应付股利"], "taxes_payable": ["应交税费"], "hfs_liab": ["持有待售负债"], "ncl_within_1y": ["一年内到期的非流动负债"],
-    "oth_cur_liab": ["其他流动负债"], "bond_payable": ["应付债券"], "lease_liab": ["租赁负债"], "lt_payable": ["长期应付款"],
-    "estimated_liab": ["预计负债"], "defer_inc": ["递延收益"], "defer_tax_liab": ["递延所得税负债"], "oth_ncl": ["其他非流动负债"],
-    # 资产负债表·所有者权益
-    "paid_in": ["实收资本（或股本）", "实收资本", "股本"], "total_share": ["总股本", "total_share"], "float_share": ["流通股本", "float_share"],
-    "oth_eqt_tools": ["其他权益工具"], "pref_shares": ["优先股"], "perp_bond": ["永续债"], "cap_rese": ["资本公积", "股本溢价"],
-    "treasury_share": ["库存股"], "oth_comp_income": ["其他综合收益", "其他综合收益的税后净额"], "special_rese": ["专项储备"],
-    "surplus_rese": ["盈余公积"], "undistr_profit": ["未分配利润"], "minority_equity": ["少数股东权益"],
-    # 利润表
-    "oth_biz_income": ["其他业务收入"], "oth_biz_cost": ["其他业务成本"], "int_income": ["利息收入"], "int_exp": ["利息费用"],
-    "oth_income": ["其他收益"], "gov_subsidy": ["政府补助"], "asset_disp_income": ["资产处置收益"], "nonop_exp": ["营业外支出"],
-    "discont_np": ["终止经营净利润"], "total_comp_income": ["综合收益总额", "归属于母公司所有者的综合收益总额"],
-    "deferred_tax": ["递延所得税", "递延所得税费用"], "period_exp": ["期间费用"],
-    # 现金流量表
-    "c_fr_sale_sg": ["销售商品、提供劳务收到的现金", "销售商品和提供劳务收到的现金", "销售商品、提供劳务收到现金", "销售商品收到的现金"],
-    "tax_refund": ["收到的税费返还"], "oth_op_in": ["收到其他与经营活动有关的现金"], "op_in_total": ["经营活动现金流入小计"],
-    "c_paid_goods": ["购买商品、接受劳务支付的现金", "购买商品支付的现金"], "c_paid_staff": ["支付给职工以及为职工支付的现金", "支付给职工的现金"],
-    "c_paid_tax": ["支付的各项税费"], "oth_op_out": ["支付其他与经营活动有关的现金"], "op_out_total": ["经营活动现金流出小计"],
-    "c_recov_invest": ["收回投资收到的现金"], "c_invest_income": ["取得投资收益收到的现金"],
-    "disp_lta": ["处置固定资产、无形资产和其他长期资产收回的现金净额"], "disp_sub": ["处置子公司及其他营业单位收到的现金净额"],
-    "inv_in_total": ["投资活动现金流入小计"], "acq_sub": ["取得子公司及其他营业单位支付的现金净额"], "inv_out_total": ["投资活动现金流出小计"],
-    "c_recp_cap": ["吸收投资收到的现金"], "c_recp_borrow": ["取得借款收到的现金"], "fin_in_total": ["筹资活动现金流入小计"],
-    "c_repay_debt": ["偿还债务支付的现金"], "fin_out_total": ["筹资活动现金流出小计"],
-    "div_int_paid": ["分配股利、利润或偿付利息支付的现金", "分配股利、利润或偿付利息所支付的现金", "分配股利支付的现金"],
-    "fx_effect": ["汇率变动对现金及现金等价物的影响"], "cash_net_incr": ["现金及现金等价物净增加额"],
-    "cash_eq_end": ["期末现金及现金等价物余额", "现金及现金等价物余额"],
-    # 常见指标
-    "inv_days": ["存货周转天数"], "ar_days": ["应收账款周转天数"], "ap_days": ["应付账款周转天数"], "ccc": ["现金周转天数", "现金转换周期"],
-    "op_cycle": ["营业周期"], "int_cover": ["利息保障倍数"], "sales_cash_ratio": ["销售现金比率"], "cfo_ratio": ["经营现金流比率"],
-    "cap_rate": ["资本化率"], "bps": ["每股净资产"], "cfps": ["每股经营现金流"], "ps": ["市销率"], "net_debt": ["净债务"],
-}
+# 报表科目名单（第 4 轮 = U11，Judge 复验三 N4；第 5 轮 = U13 改为自动生成，Judge P6.1-U11 N1 / N5）：
+# 由 statement_fields.TUSHARE_FIELDS（tushare 三张报表的字段 → 中文名）生成——中文名已在词表里的并入原有科目族，字段名进入"字段 → 科目族"映射，
+# 其余字段各成一族（族名 = 字段名）；再并入手工补充的 MANUAL_ITEMS（简称、指标）与 FINANCIAL_ITEMS（金融业写法与 KPI）。
+# 名单里的词直接作为科目词匹配；工具没有的科目与任何所引字段都不相容；后缀规则（ITEM_SUFFIX）只对名单之外的词兜底。
+_ITEM_CONFLICTS: list[tuple[str, str, str]] = []      # (词, 已有族, 想并入的族)：一个词只属于一个族，冲突的不并入（测试要求为空）
+
+
+def _build_statement_items() -> dict[str, list[str]]:
+    known = {t: f for f, ts in TERMS.items() for t in ts}
+    out: dict[str, list[str]] = {}
+
+    def put(fam: str, w: str) -> None:
+        if known.get(w, fam) != fam:
+            _ITEM_CONFLICTS.append((w, known[w], fam))
+            return
+        known[w] = fam
+        if w not in out.setdefault(fam, []):
+            out[fam].append(w)
+    for fields in TUSHARE_FIELDS.values():
+        for code, label in fields.items():
+            word = normalize_label(label)
+            fam = JOIN.get(code) or known.get(code) or known.get(word) or code
+            put(fam, code)
+            if len(word) >= 2:
+                put(fam, word)
+    for table in (MANUAL_ITEMS, FINANCIAL_ITEMS):
+        for fam, words in table.items():
+            for w in words:
+                put(fam, w)
+    return out
+
+
+STATEMENT_ITEMS = _build_statement_items()
 for _f, _ws in STATEMENT_ITEMS.items():
     TERMS.setdefault(_f, [])
     TERMS[_f] += [w for w in _ws if w not in TERMS[_f]]
@@ -146,8 +144,7 @@ FIELD_FAMILY = {t: f for f, ts in TERMS.items() for t in ts if re.fullmatch(r"[a
 FIELD_FAMILY.update({"p_change_min": "net_profit", "p_change_max": "net_profit", "beta_252": "beta",
                      "vol_60_ann_pct": "volatility", "mom_20_pct": "return", "mom_60_pct": "return", "mom_250_pct": "return"})
 # 泛称：正文写"质押 3 笔""质押比例"都可能，泛称"质押"与两个字段都相容
-COMPAT = {"pledge": {"pledge_ratio", "pledge_count"},
-          "paid_in": {"total_share"}}                  # 正文"股本"说的可以是总股本（股数；单位另查）
+COMPAT = {"pledge": {"pledge_ratio", "pledge_count"}}
 # 派生科目 = 分子字段 − 分母字段（第 3 轮，Judge 复验二 N2；第 4 轮 = U11 加营运资本，Judge 复验三 N3）
 DIFF_DEF = {"minority": ({"n_income"}, {"n_income_attr_p"}),
             "working_capital": ({"total_cur_assets"}, {"total_cur_liab"})}
@@ -547,8 +544,45 @@ def _closed_parens(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def item_terms(text: str) -> list[tuple[int, int, str, str]]:
-    return [(m.start(), m.end(), m.group(0), _TERM_FAMILY[m.group(0)]) for m in _TERM_RE.finditer(text)]
+def item_terms(text: str, masks=()) -> list[tuple[int, int, str, str]]:
+    out = [(m.start(), m.end(), m.group(0), _TERM_FAMILY[m.group(0)]) for m in _TERM_RE.finditer(text)]
+    out += _generic_income_terms(text, out, masks)
+    return sorted(out)
+
+
+# 第 5 轮 = U13（Judge P6.1-U11 N1）：泛词"收入"。营业收入 / 主营业务收入 / 销售收入…是独立词条；单独的"收入"前面没有名词修饰
+# （句首、标点、期间写法、公司名之后，或只隔着这些虚词）时按营业收入理解；被别的名词修饰的"X收入"（经纪业务收入、茅台酒收入…）
+# 不再归 revenue 族——名单里的 X收入 已作为独立词条匹配，名单外的作为未知科目（族名以 ? 开头，与任何字段都不相容）。
+_INCOME_FILLER = re.compile(r"(?:实现了?|取得了?|录得|获得|创造|带来|贡献|公司|集团|本公司|该公司|上半年|下半年|全年|年度|当年|今年|去年|上年|"
+                            r"当期|本期|同期|前三季度|单季度?|第?[一二三四]季度|实际|总|其|共|合计|累计|整体|全部|均|仅)$")
+# "收入"前面紧挨着介词 / 动词 / 虚词（"快于收入""增速低于收入""并非来自收入""形成收入""公司的收入"）：收入是独立的名词，按营业收入理解
+_INCOME_BOUNDARY = re.compile(r"(?:于|自|成|为|比|较|对|占|是|在|按|从|以|即|含|有|及|和|与|的|了|将|使|让|把|被|致|"
+                              r"带动|拉动|驱动|推动|影响|确认|形成)$")
+
+
+def _generic_income_terms(text: str, terms, masks=()) -> list[tuple[int, int, str, str]]:
+    out = []
+    for m in re.finditer("收入", text):
+        a = m.start()
+        if any(t[0] <= a < t[1] for t in terms):
+            continue                                       # 已是某个词条（营业收入、利息净收入…）的一部分
+        blocked = [(t[0], t[1]) for t in terms] + [(p.start, p.end) for p in period_mentions(text)] + list(masks) + \
+                  [(x.start(), x.end()) for x in _TICK.finditer(text)]
+        i = a
+        while i > 0 and "一" <= text[i - 1] <= "鿿" and not any(x0 < i <= x1 for x0, x1 in blocked) and a - i < 10:
+            i -= 1
+        pre = text[i:a]
+        while pre:
+            s2 = _INCOME_FILLER.sub("", pre)
+            if s2 == pre:
+                break
+            pre = s2
+        if not pre or _INCOME_BOUNDARY.search(pre):
+            out.append((a, a + 2, "收入", "revenue"))
+        else:
+            w = pre[-8:] + "收入"
+            out.append((a - len(pre[-8:]), a + 2, w, "?" + w))
+    return out
 
 
 _FIELD_TOKEN = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(t) for t in sorted(FIELD_FAMILY, key=len, reverse=True))
@@ -759,6 +793,8 @@ def _item_problem(fam: str, slot: Slot) -> str | None:
     fams = {FIELD_FAMILY.get(f) for f in slot.fields} - {None}
     if not fams:
         return None
+    if fam.startswith("?"):                            # 名单外的"X收入"（第 5 轮）：与任何字段都不相容
+        return f"正文科目「{fam[1:]}」不在名单里，无法与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）对应"
     if slot.kind == "reported":
         return None if _fam_ok(fam, fams) else f"正文科目「{fam}」与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）不符"
     if _fam_ok(fam, fams):
@@ -923,11 +959,11 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
     slots = slots_of(c, claims, evidence)
     toks = number_tokens(text)
     periods = period_mentions(text)
-    terms = item_terms(text)
+    masks = name_spans(text, names)
+    terms = item_terms(text, masks)
     fields_txt = field_terms(text)
     parens = _closed_parens(text)
     subjects = subject_mentions(text, names)
-    masks = name_spans(text, names)
     problems: list[Problem] = []
     bound: list[dict] = []
     claim_dates = set().union(*(s.periods | s.dates | s.den_periods for s in slots)) if slots else set()
@@ -961,10 +997,19 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
                 unk = _unknown_suffix_item(text, ga, tok.start, terms, periods, parens, start=ga, masks=masks)
             else:
                 unk = _unknown_suffix_item(text, cs, tok.start, terms, periods, parens, masks=masks)
+                # 第 5 轮 = U13（Judge P6.1-U11 N2）：本分句没有任何科目线索（已知科目词、字段名、未知名词）时，
+                # 与 computed 一样往前找最近一个含科目的分句（"合同履约成本显著增加，公司称与渠道建设有关，达 907.03 亿元"）
+                if unk is None and not any(cs <= t[0] < tok.start for t in terms) and \
+                        not any(cs <= x[0] < tok.start for x in fields_txt):
+                    g = _governing_start(text, sa, tok.start, terms, periods, parens, masks)
+                    if g < cs:
+                        unk = _unknown_suffix_item(text, g, tok.start, terms, periods, parens, masks=masks)
             if unk and not (slot.kind == "computed" and slot.partial):
                 problems.append(Problem("item", f"正文科目「{unk}」不在词表里，无法与所引字段 {'、'.join(slot.fields) or '—'} 对应"))
             if slot.kind == "computed":
                 sent_terms = [t for t in terms if ga <= t[0] and t[1] <= tok.start]
+                # 第 5 轮 = U13（Judge P6.1-U11 N3）：已闭合括号里的科目词是解释（"归母净利润（含政府补助）同比下降"），与 reported 的 visible 同样过滤
+                sent_terms = [t for t in sent_terms if not any(p0 <= t[0] and t[1] <= p1 <= tok.start for p0, p1 in parens)] or sent_terms
                 if not slot.partial:
                     # 计算类：本句里这个数前面的每个科目词都要与分子 / 分母的某个科目相容（"货币资金为归母净利润的 1.62 倍"）
                     for x in sent_terms:
