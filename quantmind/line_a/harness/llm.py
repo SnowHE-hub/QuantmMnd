@@ -261,3 +261,246 @@ class LLM:
                "content_sha256": _sha(res.content), "meta": meta or {}}
         with self.ledger.open("a", encoding="utf-8") as f:
             f.write(canonical(rec) + "\n")
+
+
+# ============================================================================ U9：外部提供方（智谱 GLM、Anthropic Claude）
+# 上面的 DeepSeek / 本机后端（LLM 类及其 _post / chat / _log）一字未改；tests/v2/test_llm_providers.py 有逐字节回归。
+# 外部提供方：
+# - 密钥只由调用方注入的 key_fn 在发送那一刻取（quantmind.v2.llm_keys：Windows 系统环境变量 GLM_API_KEY / CLAUDE_API_KEY），
+#   只放在请求头里；LLMResult、缓存、账本、异常信息都不含密钥与请求头；
+# - 发送前同一套 assert_public 私密检查；
+# - 硬预算（ProviderBudget，configs/v2/llm_budget.yaml）：每次调用之前读账本，按最坏情况（输入按请求体 UTF-8 字节数、
+#   输出按 max_tokens）估算，超限就拒绝、不发请求；没有配预算的真实调用一律拒绝；
+# - 始终校验证书；证书校验失败（例如校园网解密 HTTPS）抛 TLSInterceptionError，不重试。
+CLAUDE_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2023-06-01"
+GLM_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+PROVIDER_URLS = {"claude": CLAUDE_URL, "glm": GLM_URL}
+
+
+def _utc_date(rec: dict) -> str:
+    return str(rec.get("utc", ""))[:10]
+
+
+class ProviderBudget:
+    """外部提供方的硬预算。cfg = configs/v2/llm_budget.yaml；账本目录里所有 *.jsonl 都算（缓存命中、失败请求不计）。"""
+
+    def __init__(self, cfg: dict, ledger_dir: Path | None = None, today: Any = None):
+        self.cfg = cfg
+        self.ledger_dir = Path(ledger_dir or cfg["ledger_dir"])
+        self.today = today or (lambda: datetime.now(UTC).strftime("%Y-%m-%d"))
+
+    def rows(self, provider: str) -> list[dict]:
+        out = []
+        if not self.ledger_dir.exists():
+            return out
+        for p in sorted(self.ledger_dir.glob("*.jsonl")):
+            for line in p.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                if r.get("provider") == provider and not r.get("cached") and r.get("status") == 200:
+                    out.append(r)
+        return out
+
+    def claude_price(self, model: str, prompt_tokens: int) -> dict:
+        m = self.cfg["claude"]["models"].get(model)
+        if m is None:
+            raise BudgetExceededError(f"Claude 模型 {model} 不在 llm_budget.yaml 的价格表里，拒绝调用（不猜价格）")
+        if "tiers" in m:
+            for t in m["tiers"]:
+                if t.get("max_prompt_tokens") is None or prompt_tokens <= t["max_prompt_tokens"]:
+                    return t
+        return m
+
+    def claude_cost(self, model: str, usage: dict) -> float:
+        """美元：按 usage 的四类 token 与官方价格（美元 / 百万 tokens）。"""
+        i = int(usage.get("input_tokens", 0) or 0)
+        cw = int(usage.get("cache_creation_input_tokens", 0) or 0)
+        cr = int(usage.get("cache_read_input_tokens", 0) or 0)
+        o = int(usage.get("output_tokens", 0) or 0)
+        p = self.claude_price(model, i + cw + cr)
+        return (i * p["input"] + cw * p["cache_write_5m"] + cr * p["cache_read"] + o * p["output"]) / 1e6
+
+    def claude_spent(self) -> float:
+        w = self.cfg["claude"]["window"]
+        return sum(float(r.get("cost_usd") or 0.0) for r in self.rows("claude") if str(w["start"]) <= _utc_date(r) <= str(w["end"]))
+
+    def glm_used(self, model: str) -> int:
+        return sum(int(r.get("tokens") or 0) for r in self.rows("glm") if r.get("model") == model)
+
+    def check(self, provider: str, model: str, in_tokens_upper: int, max_tokens: int) -> dict:
+        """调用之前：最坏情况下会不会超限。超了抛 BudgetExceededError（请求不发出）；否则返回估算（写进账本）。"""
+        if provider == "claude":
+            c = self.cfg["claude"]
+            day = self.today()
+            if not (str(c["window"]["start"]) <= day <= str(c["window"]["end"])):
+                raise BudgetExceededError(f"Claude 预算窗口 {c['window']['start']}～{c['window']['end']} 之外（今天 {day}），"
+                                          "拒绝调用；需要人工续期")
+            worst = self.claude_cost(model, {"input_tokens": in_tokens_upper, "output_tokens": max_tokens})
+            spent = self.claude_spent()
+            if spent + worst > float(c["cap_usd"]):
+                raise BudgetExceededError(f"Claude 已用 {spent:.4f} 美元 + 本次最坏 {worst:.4f} 美元 > 上限 {c['cap_usd']} 美元，拒绝调用")
+            return {"worst_usd": round(worst, 6), "spent_usd_before": round(spent, 6), "cap_usd": float(c["cap_usd"])}
+        if provider == "glm":
+            packs = self.cfg["glm"]["packs"]
+            if model not in packs:
+                raise BudgetExceededError(f"GLM 模型 {model} 没有登记免费资源包，拒绝调用（只用免费资源包）")
+            used = self.glm_used(model)
+            worst = int(in_tokens_upper) + int(max_tokens)
+            if used + worst > int(packs[model]):
+                raise BudgetExceededError(f"GLM {model} 已用 {used} tokens + 本次最坏 {worst} > 资源包 {packs[model]}，拒绝调用")
+            return {"worst_tokens": worst, "used_tokens_before": used, "pack_tokens": int(packs[model])}
+        raise BudgetExceededError(f"未知提供方 {provider}")
+
+
+@dataclass
+class ExternalLLM(LLM):
+    """GLM（OpenAI 兼容接口）与 Claude（Messages API）。接口与 LLM.chat 相同，返回 LLMResult。
+    费用不按人民币记（cost_rmb = 0）：Claude 记 cost_usd，GLM 记 tokens（免费资源包），都在账本里。
+    本轮只接入纯文本消息与工具定义；含 tool / tool_calls 的多轮消息（工具循环）在 Claude 上还没有转换，会拒绝。"""
+    provider: str = "glm"                   # glm / claude
+    key_fn: Any = field(default=None, repr=False)   # () -> str，发送那一刻才调用
+    guard: Any = None                       # ProviderBudget；真实调用必须有
+    effort: str | None = None               # Claude：output_config.effort（low / medium / high / xhigh / max）
+    spent_usd: float = 0.0
+    spent_tokens: int = 0
+
+    def __post_init__(self):
+        if self.provider not in PROVIDER_URLS:
+            raise ValueError(f"未知提供方 {self.provider}")
+
+    # ---------------------------------------------------------------- 请求体
+    def _body(self, messages, tools, json_mode, max_tokens) -> dict:
+        if self.provider == "glm":
+            body: dict = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": False}
+            if tools:
+                body["tools"] = tools
+            if json_mode:
+                body["response_format"] = {"type": "json_object"}
+            return body
+        if any(m.get("role") == "tool" or m.get("tool_calls") or not isinstance(m.get("content"), str) for m in messages):
+            raise NotImplementedError("Claude 提供方本轮只接入纯文本消息（工具循环的多轮消息还没有转换）")
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        if json_mode:
+            system = (system + "\n\n" if system else "") + "只输出一个 JSON 对象，不要输出其他文字。"
+        body = {"model": self.model, "max_tokens": max_tokens,
+                "messages": [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] in ("user", "assistant")]}
+        if system:
+            body["system"] = system
+        if tools:
+            body["tools"] = [{"name": t["function"]["name"], "description": t["function"].get("description", ""),
+                              "input_schema": t["function"].get("parameters") or {"type": "object", "properties": {}}} for t in tools]
+        if self.effort:
+            body["output_config"] = {"effort": self.effort}
+        return body
+
+    # ---------------------------------------------------------------- 发送
+    def _post(self, body: dict) -> tuple[int, dict]:
+        url = PROVIDER_URLS[self.provider]
+        if self.transport is not None:
+            return self.transport(url, {}, body)
+        if self.key_fn is None:
+            raise RuntimeError(f"{self.provider} 没有配置 key_fn，拒绝发送")
+        import httpx
+        key = self.key_fn()
+        if self.provider == "claude":
+            headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+        else:
+            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        host = url.split("/")[2]
+        try:
+            r = httpx.post(url, json=body, timeout=self.timeout_s, headers=headers)
+        except httpx.ConnectError as e:
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                raise TLSInterceptionError(f"TLS certificate verification failed for {host} - the network may be "
+                                           "decrypting HTTPS. The API key was not sent.") from None
+            raise RuntimeError(f"{self.provider} 连接失败：{type(e).__name__}") from None
+        except httpx.TransportError as e:
+            raise RuntimeError(f"{self.provider} 网络错误：{type(e).__name__}") from None
+        finally:
+            del headers
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"error": {"message": r.text[:300]}}
+        text = canonical(data)
+        if key and key in text:                     # 极端情况：服务端回显了密钥
+            data = json.loads(text.replace(key, "***"))
+        return r.status_code, data
+
+    # ---------------------------------------------------------------- 调用
+    def chat(self, messages: list[dict], *, tools: list[dict] | None = None, json_mode: bool = False,
+             thinking: str | None = None, max_tokens: int = 4096, meta: dict | None = None,
+             schema: dict | None = None) -> LLMResult:
+        """thinking 在这两个提供方上不改变请求（Claude Sonnet / Haiku 5.5 是自适应思考，GLM-5.3-Flash 只支持开启思考）。"""
+        assert_public(messages)
+        body = self._body(messages, tools, json_mode or schema is not None, max_tokens)
+        rh = _sha(canonical({"provider": self.provider, "body": body}))
+        cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
+        if cpath is not None and cpath.exists():
+            res = LLMResult(**json.loads(cpath.read_text(encoding="utf-8")))
+            res.cached = True
+            self._log_ext(res, meta, 200, 0.0, 0, None)
+            return res
+        est = None
+        if self.transport is None:
+            if self.guard is None:
+                raise BudgetExceededError(f"{self.provider} 没有配置硬预算（ProviderBudget），拒绝调用")
+            est = self.guard.check(self.provider, self.model, len(canonical(body).encode("utf-8")), max_tokens)
+        t0, attempt = time.time(), 0
+        while True:
+            status, data = self._post(body)
+            if status == 200:
+                break
+            attempt += 1
+            if status in (429, 500, 502, 503, 504, 529) and attempt <= self.max_retries:
+                time.sleep(min(60, 2 ** attempt * 2))
+                continue
+            msg = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
+            raise RuntimeError(f"{self.provider} request failed: HTTP {status} {str(msg)[:200]}")
+        if self.provider == "claude":
+            blocks = data.get("content") or []
+            content = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            reasoning = "".join(b.get("thinking", "") for b in blocks if b.get("type") == "thinking")
+            tool_calls = [{"id": b.get("id"), "type": "function",
+                           "function": {"name": b.get("name"), "arguments": json.dumps(b.get("input") or {}, ensure_ascii=False)}}
+                          for b in blocks if b.get("type") == "tool_use"]
+            finish, usage = data.get("stop_reason", ""), data.get("usage", {}) or {}
+            try:
+                cost_usd = self.guard.claude_cost(self.model, usage) if self.guard is not None else float("nan")
+            except BudgetExceededError:
+                cost_usd = float("nan")
+            tokens = sum(int(usage.get(k, 0) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                             "cache_read_input_tokens", "output_tokens"))
+        else:
+            ch = data["choices"][0]
+            m = ch.get("message", {})
+            content, reasoning = m.get("content") or "", m.get("reasoning_content") or ""
+            tool_calls, finish, usage = m.get("tool_calls") or [], ch.get("finish_reason", ""), data.get("usage", {}) or {}
+            cost_usd = 0.0
+            tokens = int(usage.get("total_tokens") or (int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))))
+        self.spent_usd += cost_usd if cost_usd == cost_usd else 0.0
+        self.spent_tokens += tokens
+        res = LLMResult(content=content, reasoning=reasoning, tool_calls=tool_calls, finish_reason=finish, model=self.model,
+                        model_version=str(data.get("model", "")), usage=usage, cost_rmb=0.0,
+                        latency_s=round(time.time() - t0, 3), request_hash=rh)
+        if cpath is not None:
+            cpath.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cpath.with_suffix(".tmp")
+            tmp.write_text(canonical(res.to_dict()), encoding="utf-8")
+            os.replace(tmp, cpath)
+        self._log_ext(res, meta, status, cost_usd, tokens, est)
+        return res
+
+    def _log_ext(self, res: LLMResult, meta: dict | None, status: int, cost_usd: float, tokens: int, est: dict | None) -> None:
+        if self.ledger is None:
+            return
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"utc": datetime.now(UTC).isoformat(timespec="seconds"), "provider": self.provider, "status": status,
+               "model": res.model, "model_version": res.model_version, "request_hash": res.request_hash,
+               "cached": res.cached, "usage": res.usage, "cost_usd": 0.0 if res.cached else cost_usd,
+               "tokens": 0 if res.cached else tokens, "pre_check": est, "latency_s": res.latency_s,
+               "finish_reason": res.finish_reason, "content_sha256": _sha(res.content), "meta": meta or {}}
+        with self.ledger.open("a", encoding="utf-8") as f:
+            f.write(canonical(rec) + "\n")

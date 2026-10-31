@@ -1,0 +1,33 @@
+# 外部模型提供方的硬预算（U9）。quantmind.line_a.harness.llm.ProviderBudget 读取。改动后改 version。
+# 每次调用之前读 ledger_dir 里的全部账本，按最坏情况（输入 = 请求体 UTF-8 字节数，输出 = max_tokens）估算本次费用，
+# 超过上限就拒绝、不发请求。缓存命中与失败的请求不计。没有配这个预算的真实调用一律拒绝。
+version: llm-budget-v1-2026-11-01
+ledger_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/ledger
+cache_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/llm_cache
+
+claude:
+  key_env: CLAUDE_API_KEY          # 只读这个；不读 ANTHROPIC_API_KEY（会影响 Claude Code 自身计费）
+  cap_usd: 80.0                    # 用户 10-31：每月刷新，到下次刷新（约 11-14）之前给 80 美元
+  window: {start: "2026-10-31", end: "2026-11-14"}   # 按账本 utc 日期计；窗口之外一律拒绝，需人工续期
+  default_model: claude-sonnet-5-5 # 主力；便宜的用 claude-haiku-5-5；不默认用 Opus
+  default_effort: low
+  # 美元 / 百万 tokens。来源：platform.claude.com/docs/en/about-claude/pricing（docs.anthropic.com 跳转，2026-11-01 查阅），
+  # 全球路由（默认）标准价；不用 inference_geo=us（1.1 倍）、不用 Batch、不用 fast mode。
+  models:
+    claude-sonnet-5-5: {input: 2.0, cache_write_5m: 2.5, cache_read: 0.10, output: 10.0}
+    claude-haiku-5-5:
+      tiers:                       # Haiku 5.5 按提示词长度分两档
+        - {max_prompt_tokens: 100000, input: 0.10, cache_write_5m: 0.125, cache_read: 0.01, output: 0.50}
+        - {max_prompt_tokens: null, input: 0.50, cache_write_5m: 0.625, cache_read: 0.05, output: 2.50}
+
+glm:
+  key_env: GLM_API_KEY
+  # 接口与模型编码：docs.bigmodel.cn（OpenAI 兼容 base_url https://open.bigmodel.cn/api/paas/v4，
+  # 对话补全 /chat/completions，Authorization: Bearer；GLM-5.3-Flash/FlashX 页面：模型编码 glm-5.3-flash / glm-5.3-flashx，
+  # thinking.type 只支持 enabled），2026-11-01 查阅。
+  default_model: glm-5.3-flash
+  packs:                           # 只用免费资源包（用户 10-31 告知），按 tokens 计（prompt + completion，含思考）
+    glm-5.3-flash: 15000000
+    glm-5.3-flashx: 3000000
+  # 未接入：通用推理 200 万 tokens（对应的模型编码文档里没有确认，确认前不登记，调用会被拒绝）；
+  #         搜索 100 次、图片 / 视频生成 20 次（不是对话补全接口）。
