@@ -170,3 +170,54 @@ def test_amount_numbers_do_not_get_x100_scaling():
     from quantmind.v2.assistant.answer import sourced
     assert sourced("8000", {8000.0}, "万元") and not sourced("800000", {8000.0}, "万元")      # 金额不再 ×100 对上
     assert sourced("25.3", {0.253}, "%")                                                     # 比例 ↔ % 仍可换算
+
+
+# ---------------------------------------------------------------------------- 第 3 轮（Judge 复验二 N1–N3）
+@pytest.mark.parametrize("cid,text", [
+    ("c9", "工具披露2026年半年报自由现金流同比增速or_yoy为1.4699%。"),          # 字段名不再当科目词（冒烟 c9）
+    ("c10", "工具披露2026年半年报长期待摊费用同比增速netprofit_yoy为-1.9516%。"),  # 冒烟 c10
+    ("c2", "2026年半年报应交税费为445.17亿元。"),                               # 新后缀 税费
+    ("c2", "2026年半年报股本为445.17亿元。"),                                   # 股本
+    ("c1", "2026年半年报长期股权投资为907.03亿元。"),                           # 投资
+])
+def test_round3_field_names_and_new_suffixes(cid, text):
+    assert _status(_run(_swap(cid, text=text)), cid) == "binding_mismatch", text
+
+
+def test_field_name_alone_still_binds_when_no_chinese_item():
+    assert _status(_run(_swap("c9", text="工具披露2026年半年报or_yoy为1.4699%。")), "c9") == "verified"
+    assert _status(_run(_swap("c9", text="工具披露2026年半年报netprofit_yoy为1.4699%。")), "c9") == "binding_mismatch"
+
+
+def _ni_pool():
+    eid = "tushare:income:600000.SH:20230930:20231030"
+    ev = {eid: {"evidence_id": eid, "end_date": "20230930", "ann_date": "20231030", "n_income": 5.0e8, "n_income_attr_p": 4.0e8,
+                "revenue": 9.0e9, "_units": dict.fromkeys(("n_income", "n_income_attr_p", "revenue"), "元")}}
+    base = [{"local_id": "a", "claim_type": "reported_fact", "text": "2023年前三季度净利润5.00亿元", "value": 5.0e8, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "n_income"}]},
+            {"local_id": "b", "claim_type": "reported_fact", "text": "2023年前三季度归母净利润4.00亿元", "value": 4.0e8, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "n_income_attr_p"}]},
+            {"local_id": "r", "claim_type": "reported_fact", "text": "2023年前三季度营业收入90.00亿元", "value": 9.0e9, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "revenue"}]}]
+    return ev, base
+
+
+def test_minority_interest_is_a_derived_item():
+    ev, base = _ni_pool()
+
+    def st(formula, inputs, value, text):
+        cl = base + [{"local_id": "m", "claim_type": "computed", "text": text, "value": value, "unit": "元", "formula": formula,
+                      "inputs": inputs}]
+        r = compose({"answer": "", "claims": cl}, ev)
+        return {**{c["local_id"]: c["status"] for c in r["claims"]}, **{x["local_id"]: x["status"] for x in r["removed"] if x["local_id"]}}["m"]
+    assert st("a-b", ["a", "b"], 1.0e8, "2023年前三季度少数股东损益为1.00亿元，即合并净利润高于归母净利润该金额") == "verified"
+    assert st("r-b", ["r", "b"], 8.6e9, "2023年前三季度少数股东损益为86.00亿元") == "binding_mismatch"
+
+
+def test_capex_abbreviation_is_a_known_item():
+    eid = "tushare:cashflow:600000.SH:20260331:20260428"
+    ev = {eid: {"evidence_id": eid, "end_date": "20260331", "ann_date": "20260428", "c_pay_acq_const_fiolta": 1674500.0,
+                "_units": {"c_pay_acq_const_fiolta": "元"}}}
+    c = {"local_id": "k", "claim_type": "reported_fact", "text": "2026年一季度购建固定、无形等长期资产支出167.45万元。", "value": 1674500.0,
+         "unit": "元", "evidence": [{"evidence_id": eid, "field": "c_pay_acq_const_fiolta"}]}
+    assert compose({"answer": "", "claims": [c]}, ev)["claims"][0]["status"] == "verified"

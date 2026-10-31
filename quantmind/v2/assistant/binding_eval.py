@@ -27,8 +27,9 @@ SMOKE = Path(__file__).resolve().parents[3] / "tests" / "v2" / "fixtures" / "ass
 SETS = {"dev": ["t054_R_holdout4", "t054_R_holdout5"], "test": ["t054_R_holdout6", "t054_R_holdout7"]}
 SEED = 20261031
 N_PER_TYPE = 150
-TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov")
+TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov", "item_oov3")
 TYPES_R1 = TYPES[:6]
+TYPES_R2 = TYPES[:8]
 
 
 # ---------------------------------------------------------------------------- 数据
@@ -174,6 +175,10 @@ T_RATIO_NEW = ["存货周转率", "应收账款周转率", "总资产周转率",
 T_MONEY_OOV = ["递延所得税资产", "长期待摊费用", "其他非流动负债", "资本公积", "盈余公积", "开发支出", "其他综合收益", "营业外支出", "预付款项",
                "交易性金融资产", "长期股权投资", "使用权资产", "租赁负债", "递延收益"]
 T_RATIO_OOV = ["销售现金比率", "经营现金流比率", "利息保障倍数", "资本化率"]
+# 第 3 轮（预登记追加段 98b4834）：第 2 轮后缀之外、不在词表里的科目
+T_MONEY_OOV3 = ["长期股权投资", "债权投资", "其他权益工具投资", "应收票据", "应收款项融资", "应付利息", "应付股利", "应交税费", "实收资本",
+                "股本", "库存股", "其他债权投资"]
+T_RATIO_OOV3 = ["存货周转天数", "应收账款周转天数", "现金周转天数", "营业周期"]
 
 
 def perturb_item(c, case, rng, money_pool=None, ratio_pool=None, tag="科目"):
@@ -434,6 +439,8 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
                 p = perturb_item(c, case, rng, T_MONEY_NEW, T_RATIO_NEW, "科目（新增词）")
             elif t == "item_oov":
                 p = perturb_item(c, case, rng, T_MONEY_OOV, T_RATIO_OOV, "科目（词表外）")
+            elif t == "item_oov3":
+                p = perturb_item(c, case, rng, T_MONEY_OOV3, T_RATIO_OOV3, "科目（第3轮新后缀）")
             elif t == "period":
                 p = perturb_period(c, case, rng)
             elif t == "unit":
@@ -465,9 +472,13 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
     mis_by = Counter(n.split("：")[0] for m in mis for n in m["notes"][-1:])
     six = [r for t in TYPES_R1 for r in results.get(t, [])]
     six_k = sum(r["detected"] for r in six)
+    eight = [r for t in TYPES_R2 for r in results.get(t, [])]
+    eight_k = sum(r["detected"] for r in eight)
     return {"set": which, "round": rnd, "seed": seed, "n_cases": len(cases), "n_claims": n_claims,
             "detection_original_six": {"n": len(six), "detected": six_k, "rate": round(six_k / len(six), 4) if six else None,
                                        "ci95": wilson(six_k, len(six))},
+            "detection_round2_eight": {"n": len(eight), "detected": eight_k, "rate": round(eight_k / len(eight), 4) if eight else None,
+                                       "ci95": wilson(eight_k, len(eight))},
             "n_eligible": len(elig),
             "misreject": {"n": len(mis), "rate": round(len(mis) / len(elig), 4) if elig else None, "ci95": wilson(len(mis), len(elig)),
                           "by_kind": dict(mis_by), "rows": mis},
@@ -493,7 +504,7 @@ def main():
     a.out.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     d = r["detection"]
     sys.stdout.write(json.dumps({"set": r["set"], "round": r["round"], "seed": r["seed"], "n_eligible": r["n_eligible"],
-                      "original_six": r["detection_original_six"],
+                      "original_six": r["detection_original_six"], "round2_eight": r["detection_round2_eight"],
                       "misreject": {k: r["misreject"][k] for k in ("n", "rate", "ci95", "by_kind")},
                       "detection": {k: d[k] for k in ("n", "detected", "rate", "ci95", "baseline_rate")},
                       "per_type": {t: {k: v[k] for k in ("n", "rate", "baseline_rate", "ci95")} for t, v in d["per_type"].items()}},

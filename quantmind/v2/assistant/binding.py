@@ -74,15 +74,22 @@ TERMS: dict[str, list[str]] = {
 }
 TERMS["total_assets"].append("资产合计")
 TERMS["return"].append("收益率")
-TERMS["capex"] += ["购建固定资产、无形资产等支付的现金", "购建固定资产、无形资产等长期资产支付的现金", "购建固定资产、无形资产等"]
+TERMS["capex"] += ["购建固定资产、无形资产等支付的现金", "购建固定资产、无形资产等长期资产支付的现金", "购建固定资产、无形资产等",
+                   # 第 3 轮（Judge 复验二 N2）：缩写写法
+                   "购建固定、无形等长期资产支付的现金", "购建固定、无形等长期资产支付现金", "购建固定、无形等长期资产支出",
+                   "购建固定、无形等长期资产"]
 _TERM_FAMILY = {t: f for f, ts in TERMS.items() for t in ts}
-_TERM_RE = re.compile("|".join(re.escape(t) for t in sorted(_TERM_FAMILY, key=len, reverse=True)))
+# 第 3 轮（Judge 复验二 N3）：字段名（or_yoy、netprofit_yoy…）只用来把所引字段映射到科目族，不当作正文里的科目词
+_IS_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_TERM_RE = re.compile("|".join(re.escape(t) for t in sorted(_TERM_FAMILY, key=len, reverse=True) if not _IS_FIELD_NAME.fullmatch(t)))
 # 所引字段 → 科目族（未列出的字段不做科目核对）
 FIELD_FAMILY = {t: f for f, ts in TERMS.items() for t in ts if re.fullmatch(r"[a-z_0-9]+", t)}
 FIELD_FAMILY.update({"p_change_min": "net_profit", "p_change_max": "net_profit", "beta_252": "beta",
                      "vol_60_ann_pct": "volatility", "mom_20_pct": "return", "mom_60_pct": "return", "mom_250_pct": "return"})
 # 泛称：正文写"质押 3 笔""质押比例"都可能，泛称"质押"与两个字段都相容
 COMPAT = {"pledge": {"pledge_ratio", "pledge_count"}}
+# 派生科目 = 分子字段 − 分母字段（第 3 轮，Judge 复验二 N2）
+DIFF_DEF = {"minority": ({"n_income"}, {"n_income_attr_p"})}
 # 比率科目 = 分子科目 / 分母科目
 RATIO_DEF = {"current_ratio": ("cur_assets", "cur_liab"), "debt_ratio": ("total_liab", "total_assets"),
              "net_margin": ("net_profit", "revenue"), "roe": ("net_profit", "equity"), "roa": ("net_profit", "total_assets"),
@@ -483,6 +490,15 @@ def item_terms(text: str) -> list[tuple[int, int, str, str]]:
     return [(m.start(), m.end(), m.group(0), _TERM_FAMILY[m.group(0)]) for m in _TERM_RE.finditer(text)]
 
 
+_FIELD_TOKEN = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(t) for t in sorted(FIELD_FAMILY, key=len, reverse=True))
+                          + r")(?![A-Za-z0-9_])")
+
+
+def field_terms(text: str) -> list[tuple[int, int, str, str]]:
+    """正文里写出的字段名（or_yoy…）：只在本分句没有中文科目词时才当作科目线索（第 3 轮 N3）。"""
+    return [(m.start(), m.end(), m.group(1), FIELD_FAMILY[m.group(1)]) for m in _FIELD_TOKEN.finditer(text)]
+
+
 def subject_mentions(text: str, names: dict[str, str] | None) -> list[tuple[int, int, str]]:
     """主体写法：带后缀的代码；简称（≥ 3 个字）出现在句首 / 分句开头，或后面 16 个字以内跟着期间写法或科目词
     （"五粮液2026年半年报营业收入"）。句子中间顺带提到的公司（"含登康口腔公允价值收益"）不算主体。"""
@@ -686,6 +702,11 @@ def _item_problem(fam: str, slot: Slot) -> str | None:
         return None if _fam_ok(fam, fams) else f"正文科目「{fam}」与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）不符"
     if _fam_ok(fam, fams):
         return None
+    if fam in DIFF_DEF and slot.formula_kind == "diff":
+        want_n, want_d = DIFF_DEF[fam]                 # 字段级：少数股东损益 = n_income − n_income_attr_p
+        if set(slot.num_fields) == want_n and set(slot.den_fields) == want_d:
+            return None
+        return f"正文科目「{fam}」= {sorted(want_n)} − {sorted(want_d)}，公式是 {slot.num_fields} − {slot.den_fields}"
     if fam in RATIO_DEF:
         nf = {FIELD_FAMILY.get(f) for f in slot.num_fields} - {None}
         df = {FIELD_FAMILY.get(f) for f in slot.den_fields} - {None}
@@ -735,10 +756,15 @@ def _unknown_item_in_clause(text: str, cs: int, pos: int, terms, periods) -> boo
 
 
 # 未知科目 fail-closed（U1 第 2 轮，Judge P6.1-U1 B1）：数字紧前面的名词以这些科目后缀结尾、又不是词表里的科目 → 无法与所引字段对应
-ITEM_SUFFIX = r"款项|款|费用|收益|损失|损益|资产|负债|成本|利润|总额|净额|比率|率|薪酬|工程|借款|附加|支出|公积|准备|倍数"
+ITEM_SUFFIX = (r"款项|款|费用|收益|损失|损益|资产|负债|成本|利润|总额|净额|比率|率|薪酬|工程|借款|附加|支出|公积|准备|倍数"
+               # 第 3 轮（Judge 复验二 N1）：投资 / 融资 / 票据 / 股利 / 利息 / 税费 / 资本 / 股本 / 股 / 天数 / 周期
+               r"|投资|融资|票据|股利|利息|税费|资本|股本|股|天数|周期")
 
 
-_NOUN_ANY = re.compile(r"[一-鿿]{1,10}?(?:" + ITEM_SUFFIX + r")(?!表)")          # "按利润表计算"的"利润表"不是科目
+# 一段连续汉字里取到最后一个科目后缀为止（第 3 轮改为贪婪：单字后缀"股"不能把"长期股权投资"截成"长期股"）；"按利润表计算"的"利润表"不是科目
+_NOUN_ANY = re.compile(r"[一-鿿]{0,12}(?P<suf>" + ITEM_SUFFIX + r")(?!表)")
+# 只有后缀本身（"负债与流动性指标"里的"负债"）不算一个科目名词；这两个本身就是报表科目
+BARE_ITEMS = {"股本", "股利"}
 _LEAD = re.compile(r"^[的对与和及按等为占较比]+")
 # 跟在已知科目后面的通用度量词（"营收增长率""流动资产对流动负债的覆盖倍数"）与"购建固定资产等支出"这类续写不是另一个科目
 GENERIC_METRIC = re.compile(r"^(?:同比|环比)?(?:增长率|下降率|变动率|变化率|增长|下降|完成率|占比|比率|比例|覆盖倍数|倍数|覆盖率)$")
@@ -764,7 +790,8 @@ def _unknown_nouns(text: str, a: int, b: int, terms, periods, parens=()) -> list
         if st - prev_term_end <= 1 and word.startswith("等"):         # 紧跟已知科目的"等…"是同一科目的续写
             continue
         core = _LEAD.sub("", word)
-        if not core or (st - prev_term_end <= 3 and GENERIC_METRIC.match(core)):
+        if len(core) < 2 or (len(core) <= len(m.group("suf")) and core not in BARE_ITEMS) or \
+                (st - prev_term_end <= 3 and GENERIC_METRIC.match(core)):
             continue
         out.append(core)
     return out
@@ -787,6 +814,7 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
     toks = number_tokens(text)
     periods = period_mentions(text)
     terms = item_terms(text)
+    fields_txt = field_terms(text)
     parens = _closed_parens(text)
     subjects = subject_mentions(text, names)
     problems: list[Problem] = []
@@ -835,8 +863,13 @@ def check_claim(c: dict, claims: dict, evidence: dict, names: dict[str, str] | N
                         problems.append(Problem("item", rp))
                 term = rterm or next((x for x in reversed(visible)), None)
             else:
+                # 本分句没有中文科目词、但写了字段名（"同期 free_cashflow 为 …"）：字段名当科目线索（第 3 轮 N3）
+                fterm = None if any(cs <= t[0] < tok.start for t in terms) else \
+                    next((x for x in reversed(fields_txt) if cs <= x[0] and x[1] <= tok.start), None)
                 if rterm is not None:
                     term = rterm
+                elif fterm is not None and not unk:
+                    term = fterm
                 elif unk or _unknown_item_in_clause(text, cs, tok.start, terms, periods):
                     term = None
                 else:
