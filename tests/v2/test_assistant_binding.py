@@ -214,6 +214,55 @@ def test_minority_interest_is_a_derived_item():
     assert st("r-b", ["r", "b"], 8.6e9, "2023年前三季度少数股东损益为86.00亿元") == "binding_mismatch"
 
 
+def _bs_pool():
+    e1, e0 = "tushare:balancesheet:600000.SH:20260630:20260815", "tushare:balancesheet:600000.SH:20250630:20250815"
+    ev = {e: {"evidence_id": e, "end_date": d, "ann_date": a, "total_cur_assets": ca, "total_cur_liab": cl,
+              "_units": dict.fromkeys(("total_cur_assets", "total_cur_liab"), "元")}
+          for e, d, a, ca, cl in ((e1, "20260630", "20260815", 131.93e8, 129.17e8), (e0, "20250630", "20250815", 107.89e8, 89.78e8))}
+    base = [{"local_id": i, "claim_type": "reported_fact", "text": t, "value": v, "unit": "元", "evidence": [{"evidence_id": e, "field": f}]}
+            for i, t, v, e, f in (("a", "2026年6月末流动资产131.93亿元", 131.93e8, e1, "total_cur_assets"),
+                                  ("b", "2026年6月末流动负债129.17亿元", 129.17e8, e1, "total_cur_liab"),
+                                  ("c", "2025年6月末流动资产107.89亿元", 107.89e8, e0, "total_cur_assets"),
+                                  ("d", "2025年6月末流动负债89.78亿元", 89.78e8, e0, "total_cur_liab"))]
+
+    def st(formula, inputs, value, text):
+        cl = base + [{"local_id": "w", "claim_type": "computed", "text": text, "value": value, "unit": "元", "formula": formula,
+                      "inputs": inputs}]
+        r = compose({"answer": "", "claims": cl}, ev)
+        return {**{c["local_id"]: c["status"] for c in r["claims"]}, **{x["local_id"]: x["status"] for x in r["removed"] if x["local_id"]}}["w"]
+    return st
+
+
+# ---------------------------------------------------------------------------- 第 4 轮 = U11（Judge 复验三 N1–N4）
+def test_working_capital_is_a_derived_item_including_its_change():
+    st = _bs_pool()
+    assert st("a-b", ["a", "b"], 2.76e8, "2026年6月末净营运资本为2.76亿元") == "verified"
+    assert st("(a-b)-(c-d)", ["a", "b", "c", "d"], -15.35e8, "营运资金较上年同期减少15.35亿元") == "verified"
+    assert st("a-c", ["a", "c"], 24.04e8, "2026年6月末营运资本较上年同期增加24.04亿元") == "binding_mismatch"
+
+
+@pytest.mark.parametrize("cid,text", [
+    ("c1", "2026年半年报合同履约成本为907.03亿元。"),      # 名单之外、以后缀结尾：后缀兜底仍然 fail-closed
+    ("c2", "2026年半年报应付短期融资款为445.17亿元。"),
+    ("c1", "2026年半年报存货跌价准备为907.03亿元。"),
+    ("c1", "2026年半年报利息为907.03亿元。"),              # "利息"整词
+    ("c6", "2026年半年报合同履约成本，为营业收入同比增长约1.47%。"),   # 承接分句：再往前带一个含科目的分句
+    ("c6", "2026年半年报合同履约成本增加，同比增长约1.47%。"),         # 本分句没有科目：往前找最近含科目的分句
+])
+def test_round4_suffix_fallback_and_clause_scope_still_detect(cid, text):
+    assert _status(_run(_swap(cid, text=text)), cid) == "binding_mismatch", text
+
+
+@pytest.mark.parametrize("cid,text", [
+    ("c6", "受营业成本上升影响，2026年半年报营业收入仍同比增长约1.47%。"),   # 前置分句的已知科目词不再参与 computed 的科目核对
+    ("c6", "据贵州茅台股份有限公司公告，2026年半年报营业收入同比增长约1.47%。"),
+    ("c6", "机构投资者关注度提升，2026年半年报营业收入同比增长约1.47%。"),
+    ("c2", "控股股东持股比例未变，2026年半年报归母净利润为445.17亿元。"),
+])
+def test_round4_preamble_clauses_and_company_names_are_not_items(cid, text):
+    assert _status(_run(_swap(cid, text=text)), cid) == "verified", text
+
+
 def test_capex_abbreviation_is_a_known_item():
     eid = "tushare:cashflow:600000.SH:20260331:20260428"
     ev = {eid: {"evidence_id": eid, "end_date": "20260331", "ann_date": "20260428", "c_pay_acq_const_fiolta": 1674500.0,
