@@ -37,6 +37,7 @@ from quantmind.line_a.harness.llm import (
 )
 from quantmind.line_a.harness.loop import RoleSpec, run_role
 from quantmind.v2.assistant.answer import AssistantOutput, compose
+from quantmind.v2.assistant.binding import names_of
 from quantmind.v2.assistant.privacy import private_values_of, screen_question
 from quantmind.v2.assistant.tools import Sources, build_tools
 
@@ -50,6 +51,8 @@ SYSTEM = """你是用户本机的 A 股投研助手。只根据工具返回的�
 1. 只用工具返回的数据；工具没给的写成 open_question 或在 answer 里说"数据里没有"，不要猜，不要用记忆里的数字。
 2. 每个数字都要有声明：reported_fact 引用 evidence_id、字段名 field 和记录里的原值 value（单位以记录里 _units 为准）；
    由两个数算出的增速、差额、比值写成 computed（formula 用输入声明的 local_id，inputs 列出它们）。
+   每条数字声明填 subject（股票代码）、period（报告期 YYYYMMDD）、unit，口径特殊时填 scope（归母 / 扣非 / 单季 / 同比 / 环比）；
+   text 里写的公司、科目、期间、单位、口径必须与所引记录一致，代码会逐项比对。
 3. answer 里出现的数字必须与某条通过核对的声明一致；代码会逐条核对，核不上的声明和句子会被删掉。
 4. 不给买卖建议、不写目标价；你看不到用户的持仓，也不要询问持仓、成本或资金。
 5. 只研究本次允许的股票代码；as_of 之后的信息不存在。
@@ -237,7 +240,7 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
             error = "; ".join(rec.errors)[-600:] or ("模型弃答" if rec.status == "abstain" else rec.status)
         elif rec.output.get("abstain"):
             status, error = "abstain", rec.output.get("abstain_reason") or "模型认为数据不足"
-        out = compose(rec.output, rec.evidence) if rec.output else {}
+        out = compose(rec.output, rec.evidence, names=names_of(getattr(ref, "stocks", None))) if rec.output else {}
     res = {"request_id": rid, "status": status, "error": error, "as_of": as_of_s, "tickers": tk,
            "answer": out.get("answer", ""), "claims": out.get("claims", []), "removed": out.get("removed", []),
            "verification": out.get("verification"), "local_sections": [],

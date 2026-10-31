@@ -1,0 +1,120 @@
+"""V2 U1：F7 五字段绑定（主体 / 科目 / 期间 / 单位 / 口径；比值与增速分别绑定分子分母）."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from quantmind.v2.assistant.answer import AssistantOutput, compose
+
+SMOKE = Path(__file__).with_name("fixtures") / "assistant_s1_smoke_600519_20261026.json"
+FX = json.loads(SMOKE.read_text(encoding="utf-8"))
+OUT = json.loads(FX["model_output"])
+EV = FX["evidence"]
+NAMES = {"贵州茅台": "600519.SH", "五粮液": "000858.SZ", "宁德时代": "300750.SZ"}
+
+
+def _run(claims, names=NAMES, answer=""):
+    return compose({"answer": answer, "claims": claims}, EV, names=names)
+
+
+def _swap(cid, **kw):
+    return [dict(c, **kw) if c["local_id"] == cid else c for c in OUT["claims"]]
+
+
+def _status(res, cid):
+    return {**{c["local_id"]: c["status"] for c in res["claims"]},
+            **{r["local_id"]: r["status"] for r in res["removed"] if r["local_id"]}}[cid]
+
+
+def test_smoke_output_all_kept_with_binding():
+    res = _run(OUT["claims"], answer=OUT["answer"])
+    assert [c["local_id"] for c in res["claims"]] == [f"c{i}" for i in range(1, 11)], res["removed"]
+    assert res["removed"] == []
+    c1 = res["claims"][0]["binding"][0]
+    assert c1["fields"] == ["revenue"] and c1["subject"] == ["600519.SH"] and c1["period"] == ["20260630"] and c1["unit"] == "元"
+
+
+@pytest.mark.parametrize("cid,text,kind", [
+    ("c1", "五粮液2026年半年报（公告日2026-08-15）营业收入为907.03亿元。", "subject"),           # 主体
+    ("c1", "2026年半年报（公告日2026-08-15）营业成本为907.03亿元。", "item"),                  # 科目：数字对、科目错
+    ("c2", "2026年半年报营业收入为445.17亿元。", "item"),                                     # 归母净利润的数写成营业收入
+    ("c3", "2024年半年报营业收入为893.89亿元。", "period"),                                   # 期间
+    ("c4", "2025年半年报归母净利润为454.03万元。", "unit"),                                   # 单位
+    ("c2", "2026年半年报扣非归母净利润为445.17亿元。", "scope"),                              # 口径：归母 → 扣非
+    ("c1", "2026年第二季度单季营业收入为907.03亿元。", "scope"),                              # 口径：累计 → 单季
+    ("c2", "2026年半年报母公司归母净利润为445.17亿元。", "scope"),                            # 口径：合并 → 母公司
+    ("c8", "2026年半年报归母净利润环比下降约1.95%。", "scope"),                                # 同比 → 环比（分母是上年同期）
+    ("c10", "工具披露2026年半年报营业收入同比增速为-1.9516%。", "item"),                       # netprofit_yoy 说成营收增速
+])
+def test_each_binding_error_is_detected(cid, text, kind):
+    res = _run(_swap(cid, text=text))
+    assert _status(res, cid) == "binding_mismatch", res["claims"]
+    notes = next(r["notes"] for r in res["removed"] if r["local_id"] == cid)
+    assert any(n.startswith(kind) for n in notes), notes
+
+
+def test_growth_numerator_and_denominator_bound_separately():
+    # c6 = (c1-c3)/c3*100 营收增速；分母换成归母净利润 c4 并按新公式重算：harness 重算通过、正文数字有出处，只有分母科目错
+    v = (90703260964.48 - 45402962298.1) / 45402962298.1 * 100
+    claims = _swap("c6", formula="(c1-c4)/c4*100", inputs=["c1", "c4"], value=round(v, 4),
+                   text=f"2026年半年报营业收入同比增长约{v:.2f}%。")
+    res = compose({"answer": "", "claims": claims}, EV, names=NAMES, bind=False)
+    assert _status(res, "c6") == "verified"                                   # 基线（U1 之前）放行
+    res = _run(claims)
+    notes = next(r["notes"] for r in res["removed"] if r["local_id"] == "c6")
+    assert any("分子科目" in n and "分母科目" in n for n in notes), notes
+
+
+def test_ratio_numerator_denominator_and_ratio_definition():
+    ev = {"tushare:balancesheet:000001.SZ:20250930:20251030": {
+        "evidence_id": "tushare:balancesheet:000001.SZ:20250930:20251030", "end_date": "20250930", "ann_date": "20251030",
+        "total_cur_assets": 300.0e8, "total_cur_liab": 150.0e8, "total_liab": 600.0e8, "_units": dict.fromkeys(
+            ["total_cur_assets", "total_cur_liab", "total_liab"], "元")}}
+    eid = next(iter(ev))
+    base = [{"local_id": "a", "claim_type": "reported_fact", "text": "2025年三季度末流动资产300.00亿元", "value": 300.0e8, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "total_cur_assets"}]},
+            {"local_id": "b", "claim_type": "reported_fact", "text": "2025年三季度末流动负债150.00亿元", "value": 150.0e8, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "total_cur_liab"}]},
+            {"local_id": "d", "claim_type": "reported_fact", "text": "2025年三季度末总负债600.00亿元", "value": 600.0e8, "unit": "元",
+             "evidence": [{"evidence_id": eid, "field": "total_liab"}]}]
+    ok = base + [{"local_id": "r", "claim_type": "computed", "text": "2025年三季度末流动比率为2.00倍", "value": 2.0, "unit": "倍",
+                  "formula": "a/b", "inputs": ["a", "b"]}]
+    bad = base + [{"local_id": "r", "claim_type": "computed", "text": "2025年三季度末流动比率为0.50倍", "value": 0.5, "unit": "倍",
+                   "formula": "a/d", "inputs": ["a", "d"]}]                   # 分母绑到了总负债
+    assert [c["local_id"] for c in compose({"answer": "", "claims": ok}, ev)["claims"]] == ["a", "b", "d", "r"]
+    res = compose({"answer": "", "claims": bad}, ev)
+    assert [r["local_id"] for r in res["removed"]] == ["r"] and res["removed"][0]["status"] == "binding_mismatch"
+
+
+def test_text_without_subject_or_with_own_subject_is_fine():
+    res = _run(_swap("c1", text="贵州茅台2026年半年报营业收入为907.03亿元。"))
+    assert _status(res, "c1") == "verified"
+    res = _run(_swap("c1", text="600519.SH 2026年半年报营业收入为907.03亿元。"))
+    assert _status(res, "c1") == "verified"
+
+
+def test_declared_subject_period_scope_are_checked_and_optional():
+    assert _status(_run(_swap("c1", subject="600519.SH", period="20260630")), "c1") == "verified"
+    assert _status(_run(_swap("c1", subject="000858.SZ")), "c1") == "binding_mismatch"
+    assert _status(_run(_swap("c1", period="20250630")), "c1") == "binding_mismatch"
+    assert _status(_run(_swap("c2", scope="扣非")), "c2") == "binding_mismatch"
+
+
+def test_output_schema_backward_compatible():
+    old = AssistantOutput.model_validate(OUT)                                # 冒烟时的旧输出：没有 subject / scope
+    assert old.claims[0].subject is None and old.claims[0].scope is None
+    new = dict(OUT, claims=[dict(OUT["claims"][0], subject="600519.SH", scope="累计")])
+    assert AssistantOutput.model_validate(new).claims[0].subject == "600519.SH"
+
+
+def test_comparison_base_period_allowed_only_after_comparator():
+    # c7 = c2-c4（2026H1 − 2025H1）："较2025年半年报减少"可以写基期；但把本期写成基期不行
+    assert _status(_run(_swap("c7", text="2026年半年报归母净利润较2025年半年报减少约8.86亿元。")), "c7") == "verified"
+    assert _status(_run(_swap("c7", text="2025年半年报归母净利润较上年同期减少约8.86亿元。")), "c7") == "binding_mismatch"
+
+
+def test_bind_false_is_the_pre_u1_behaviour():
+    res = compose({"answer": "", "claims": _swap("c2", text="2026年半年报营业收入为445.17亿元。")}, EV, bind=False)
+    assert _status(res, "c2") == "verified"
