@@ -123,14 +123,22 @@ class Versions:
         return self._c[k]
 
     def reports(self, ticker: str, as_of: str) -> dict[str, str]:
-        """as_of 时已公告的正式利润表：{报告期: 证据编号（最新公告日那一版）}（数据湖，按公告日）。"""
+        """as_of 时已公告、且当时有已生效版本的正式利润表：{报告期: 证据编号（最新公告日那一版）}（数据湖按公告日，lake_pit 按生效日）。
+        lake_pit 里这一份只有 as_of 之后才生效的版本（withheld）时不算：否则快报 / 预告会被一份当时数值不可考的报表取代，
+        模型两边的数都看不到（U2 第 2 轮评估 (b) 类 6 / 200 发现）。lake_pit 里没有这一份的，按数据湖公告日。"""
         k = ("rep", ticker)
         if k not in self._c:
             self._c[k] = self._read(self.lake / "income.parquet", ticker, ["ts_code", "end_date", "ann_date"])
         df = self._c[k]
         out: dict[str, str] = {}
         if len(df):
-            for r in df[df["ann_date"] <= _cut(as_of)].sort_values("ann_date").itertuples():
+            cut = _cut(as_of)
+            pit = self.stmt("income", ticker)
+            for r in df[df["ann_date"] <= cut].sort_values("ann_date").itertuples():
+                if len(pit):
+                    c = pit[(pit["end_date"] == r.end_date) & (pit["ann_date"] == r.ann_date)]
+                    if len(c) and not any(isinstance(e, str) and e <= cut for e in c["eff"]):
+                        continue
                 out[r.end_date] = f"tushare:income:{ticker}:{r.end_date}:{r.ann_date}"
         return out
 

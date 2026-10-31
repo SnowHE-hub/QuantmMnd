@@ -272,6 +272,26 @@ def test_eval_has_values_uses_absolute_tolerance():
     assert _has_values([rec], "e", ["roe"], {"roe": 2.25560001}, units={"roe": "%"})
 
 
+def test_express_not_superseded_by_a_withheld_report(tmp_path):
+    """第 2 轮评估发现：正式利润表在 as_of 时 withheld（lake_pit 只有更晚生效的版本）时，快报不能被它取代（否则两边的数都看不到）。"""
+    lake, pit = tmp_path / "lake", tmp_path / "lake_pit"
+    lake.mkdir()
+    pit.mkdir()
+    tk = "002089.SZ"
+    pd.DataFrame({"ts_code": [tk], "end_date": ["20181231"], "ann_date": ["20190430"], "n_income_attr_p": [5.0]}).to_parquet(lake / "income.parquet")
+    pd.DataFrame({"ts_code": [tk], "end_date": ["20181231"], "ann_date": ["20190430"], "f_ann_date": ["20200110"], "report_type": ["1"],
+                  "update_flag": ["1"], "_row": [1], "n_income_attr_p": [5.0]}).to_parquet(pit / "income.parquet")
+
+    def vs():
+        return Versions(lake=lake, lake_pit=pit, frozen_fina=tmp_path / "none.parquet")
+    out = {"ticker": tk, "forecast": [], "express": [{"evidence_id": f"tushare:express:{tk}:20181231:20190228", "end_date": "20181231",
+                                                     "ann_date": "20190228", "n_income": 4.0, "_units": {"n_income": "元"}}]}
+    r = version_forecasts(out, tk, "2019-04-30", vs())
+    assert [x["n_income"] for x in r["express"]] == [4.0] and "superseded" not in r          # 报表当时不可考：快报仍是现值
+    r2 = version_forecasts(out, tk, "2020-01-10", vs())
+    assert r2["express"] == [] and r2["superseded"][0]["superseded_by"] == f"tushare:income:{tk}:20181231:20190430"
+
+
 def test_eval_r2_field_classification():
     """第 2 轮评估的归类（R2.3）：前视 / 同日重复 / lake 比 lake_pit 新 / withheld 互不混淆。"""
     from quantmind.v2.assistant.versions_eval import classify_field
