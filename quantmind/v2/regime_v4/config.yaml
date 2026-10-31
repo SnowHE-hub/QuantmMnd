@@ -1,0 +1,167 @@
+# regime-v4 影子版（U4）。预登记：docs/v2/prereg/U4_regime_v4.md（提交 226bded，早于任何 v4 取数与计算）。
+# 阈值都是整数位、事先写定，不按收益拟合；改动必须升 rule_version 并在预登记 §11 记录。
+# 只作影子：不进 premarket / A5-fwd / 竞技场；v3（quantmind/v2/regime.py、configs/v2/regime.yaml）不改。
+rule_version: regime-v4-2026-10-31
+prereg: docs/v2/prereg/U4_regime_v4.md
+forward_start: "2026-10-26"          # 样本外 = 2026-10-23 之后的交易日（预登记 §7）
+
+data:
+  start: "2019-01-01"
+  margin_lag_trading_days: 1
+  daily_price_lookback_td: 160       # 每日增量：价格 / 跌停 / 两融只读最近 160 个交易日（窗口最长 60 日），其余从上一份文件拼接
+  daily_overlap_check_td: 40         # 拼接核对：重算的最近 40 个交易日（不含 D）与上一份文件逐位比较（数值允许 1e-9 的浮点差，标签必须相同）
+
+# v3 market_metrics 的输入（v4 多一个中证全指；中证 1000 / 2000 只展示）
+indices:
+  hs300: "000300.SH"
+  csi1000: "000852.SH"
+  csi2000: "932000.CSI"
+  csi_all: "000985.CSI"
+  sse: "000001.SH"
+
+windows:
+  ma: [20, 60]
+  ret: [5, 10, 20, 60]
+  vol: 20
+  vol_pct_window: 750
+  vol_pct_min_obs: 120
+  breadth_ma: 20
+  breadth_ma_min_obs: 15
+  newhl: 60
+  newhl_min_obs: 40
+  amount_short: 5
+  amount_long: 60
+  margin_chg: 20
+  limit_down_max_window: 5
+  hard_limit_down_chg: -0.09
+  stress_lookback: 40
+  ew_ret: [10, 20]
+  collapse_window: 5
+
+breadth:
+  collapse_down_up_ratio: 5          # breadth_collapse_day：跌:涨 ≥ 5
+  collapse_ew_ret: -0.02             #   且等权日收益 ≤ −2%
+  collapse_min_days: 3               # breadth_collapse_3in5：最近 5 日里 ≥ 3 天
+  top_amt: [20, 100]
+  top_mv_sh: 10
+  index_masking_pp: 0.01             # 沪市市值加权 − 等权 ≥ +1.0 个百分点 → index_masking
+
+funding:
+  repo_codes: {dr001: "DR001.IB", dr007: "DR007.IB", gc001: "204001.SH"}   # 2026-10-31 探针：repo_daily 含这三个代码
+  rate_field: weight                 # repo_daily 的加权平均利率（%）
+  lag_trading_days: 1                # as_of D 用 D 的前一交易日的回购利率
+  spread_tight_pp: 0.50              # 条件 S：spread_on ≥ +0.50 pp 连续 ≥ 3 日
+  spread_tight_days: 3
+  jump_1d_pp: 0.30                   # 条件 J1：DR001 单日跳升 ≥ 0.30 pp
+  jump_3d_pp: 0.50                   # 条件 J3：DR007 3 日跳升 ≥ 0.50 pp
+  spread_easy_pp: -0.25              # funding_easy：spread_on ≤ −0.25 pp 连续 ≥ 3 日（只展示）
+  spread_easy_days: 3
+  calendar_spike_last_n: 2           # 月末 / 节前最后 2 个交易日打 calendar_spike
+  holiday_gap_days: 3                # 下一交易日与当日相隔 > 3 个自然日 = 节前
+  variance_floor_bp: 5               # 2026-11-02 起满 60 个交易日 spread_on 标准差 < 5 bp → "利差无信息"
+  variance_floor_window_td: 60
+
+overlay:
+  global_codes: {a50: "XIN9", spx: "SPX", ndx: "IXIC", hsi: "HSI", n225: "N225"}
+  fx_code: "USDCNH.FXCM"
+  # 时段收盘（当地时区）与可得延迟；avail_ts = 收盘 + delay，必须 ≤ D' 09:15 北京时间
+  close_time:
+    XIN9: {tz: "Asia/Shanghai", time: "15:00"}
+    HSI: {tz: "Asia/Hong_Kong", time: "16:10"}
+    N225: {tz: "Asia/Tokyo", time: "15:30"}
+    SPX: {tz: "America/New_York", time: "16:00"}
+    IXIC: {tz: "America/New_York", time: "16:00"}
+    USDCNH.FXCM: {tz: "America/New_York", time: "17:00"}
+  avail_delay_minutes: 30
+  decision_cutoff_bj: "09:15"
+  shock_a50_ret: -0.03
+  shock_spx_ret: -0.025
+  shock_cnh_chg: 0.008
+  ipo_window_td: 20
+  supply_pressure_heat: 0.01
+  risk_appetite_low_med: 0.0
+  step_toward_defense:               # ext_shock = 1 时 D 的标注态势在 D' 的叠加标签
+    offense: range_rotation
+    range_rotation: high_vol_defense
+    ebb_recovery: high_vol_defense
+    high_vol_defense: high_vol_defense
+    structural_stampede: structural_stampede
+    liquidity_crisis: liquidity_crisis
+  pending_features: [ext_shock, supply_pressure, risk_appetite_low, overlay_state]
+
+# 崩塌组 C（预登记 §3）；危机 = C 且 funding_tight = 1；踩踏 = C（其余）
+states:
+  liquidity_crisis:
+    name: 流动性危机
+    any:
+      - [[limit_down_hard_share, ">=", 0.03], [csi_all_vs_ma20, "<", 0.0], [funding_tight, ">=", 1]]
+      - [[csi_all_ret_10d, "<=", -0.12], [above_ma20_share, "<=", 0.15], [funding_tight, ">=", 1]]
+      - [[breadth_collapse_3in5, ">=", 1], [funding_tight, ">=", 1]]
+  structural_stampede:
+    name: 结构性踩踏/去杠杆
+    any:
+      - [[limit_down_hard_share, ">=", 0.03], [csi_all_vs_ma20, "<", 0.0]]
+      - [[csi_all_ret_10d, "<=", -0.12], [above_ma20_share, "<=", 0.15]]
+      - [[breadth_collapse_3in5, ">=", 1]]
+  high_vol_defense:
+    name: 高波防御
+    any:
+      - [[hs300_vol_pct3y, ">=", 0.80], [hs300_vs_ma60, "<", 0.0]]
+      - [[hs300_vol_pct3y, ">=", 0.80], [csi_all_vs_ma60, "<", 0.0]]
+      - [[csi_all_ret_20d, "<=", -0.10]]
+      - [[above_ma20_share, "<=", 0.15], [csi_all_vs_ma60, "<", 0.0]]
+      - [[ew_ret_20d, "<=", -0.12]]
+  offense:
+    name: 进攻
+    any:
+      - [[hs300_vs_ma60, ">", 0.0], [csi_all_vs_ma60, ">", 0.0], [max_ret_20d_v4, ">", 0.0],
+         [above_ma20_share, ">=", 0.55], [amount_ratio, ">=", 1.0]]
+  ebb_recovery:
+    name: 退潮修复
+    any:
+      - [[recent_stress, ">=", 1], [csi_all_vs_ma20, ">", 0.0], [above_ma20_share, ">=", 0.50]]
+  range_rotation:
+    name: 震荡轮动
+    default: true
+
+priority: [liquidity_crisis, structural_stampede, high_vol_defense, offense, ebb_recovery, range_rotation]
+stress_states: [liquidity_crisis, structural_stampede, high_vol_defense]
+warmup_metrics: [hs300_vs_ma60, csi_all_vs_ma60, above_ma20_share, hs300_vol_pct3y]
+
+hysteresis:
+  confirm_days: 3
+  min_hold_days: 10
+  preempt: [liquidity_crisis, structural_stampede]   # 抢占态之间：优先级更高的可立即抢占；更低的要等当前态势满 preempt_min_hold_days
+  preempt_confirm_days: 1
+  preempt_min_hold_days: 5
+
+# 影子路由（只在 v4 影子里生效；预登记 §0 / §3）
+shadow_routing:
+  exposure_cap_source: configs/v2/premarket.yaml   # 前五态取 style_by_regime.exposure_cap
+  exposure_cap_extra: {structural_stampede: 0.4}
+  a5_weight_state: {structural_stampede: high_vol_defense}   # 方案代用规则：踩踏用 v3 高波防御的态势权重
+
+placebo:
+  block: 13
+  block_sensitivity: [8, 26, politis_white]
+  n_boot: 10000
+  seed: 0
+  shift_min_td: 5
+  shift_max_td: 20
+  quantile: 0.95
+  g2_quantile: 0.50
+  identical_share_max: 0.90
+hypotheses:
+  block: 8
+  block_sensitivity: [4, 13, 26, politis_white]
+  extra_block_for_20d: 20
+  n_boot: 50000
+  seed: 0
+  alpha: 0.05
+  holm_m: 3
+  fwd_horizon_td: 20
+gates:
+  min_forward_days: 250
+  min_switches: 12
+  min_trigger_days: 20
+  interim_days: 125

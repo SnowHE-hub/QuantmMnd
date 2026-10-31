@@ -1,6 +1,6 @@
 {
  "agent": "Alpha",
- "updated_at": "2026-10-26T12:52:00+11:00",
+ "updated_at": "2026-10-31T20:00:00+11:00",
  "tasks": {
   "A1": {
    "status": "completed",
@@ -67,6 +67,16 @@
     "9fff0c7"
    ],
    "notes": "早盘公告增量刷新：quantmind/v2/pillars/ann_refresh.py + scripts/v2/premarket_ann.sh；窗口 = A1 规则 2 首个可用日 = D 且带时分的 <= D 09:00、fetched_at <= 截止、按 id 去重；旁路 MacBERT，内存紧或失败降级规则并标明；否决与 pillars-v4 同判定，另存 veto 文件。tests/v2 530 passed（ruff 仅 Delta 的 premarket 文件有 9 条旧问题，非本域）。10-26 实跑 1750 条、否决 4 条（全为退市风险）；数据只到 10-23 22:51 的抓取。未装定时任务；D1 未改。",
+   "blockers": []
+  },
+  "U4": {
+   "status": "verifying",
+   "commits": [
+    "226bded（预登记，早于任何 v4 取数与计算）",
+    "a1c8d19",
+    "6597ff1"
+   ],
+   "notes": "regime-v4 影子版：quantmind/v2/regime_v4/（ext_data 取数、features、classify 6 态、overlay D' 叠加层、placebo、build）+ quantmind/v2/api/regime_v4.py 只读接口（/api/v2/regime-v4/meta|history|{date}，全部带 shadow / 待验证）。取数写 data/line_a_v2/v2/market_ext/（31 次调用，≤12 次/分钟，无 TLS 错误）：000985.CSI、repo_daily（DR001/DR007/GC001）、shibor、index_global 2019-01-02→2026-10-30，fx_daily →2026-10-29（10-30 的 FXCM 日线拉取时尚未发布），new_share ipo_date 2019-01-03→2026-10-29。产物 data/line_a_v2/v2/regime/regime-v4-2026-10-31/：回填到 10-23 + 每日增量 10-26→10-30（拼接与全量重算标签逐位相同）。政策利率表 12 行全部从 pbc.gov.cn 原文核实。tests/v2/test_regime_v4*.py 37 passed + test_regime.py 8 passed。未装定时任务、未接 pillars/daily.py（文件域外，由主控接）。",
    "blockers": []
   }
  },

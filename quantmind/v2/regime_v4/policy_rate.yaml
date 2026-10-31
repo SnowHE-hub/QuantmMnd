@@ -1,0 +1,45 @@
+# regime-v4 政策利率表（只追加：已有行不改；新行写在末尾）。
+# 每行：生效日（含当日）、锚（7D = 7 天期逆回购固定利率；ON = 隔夜逆回购固定利率）、利率（%）、来源 URL（央行官网原文）、状态、登记人。
+# 来源核对方法（2026-10-31，Alpha）：逐份打开 pbc.gov.cn「公开市场业务交易公告」2018-12 → 2026-10-30 的原文，取 7 天期中标 / 操作利率，
+# 找出变动点；变动日 = 变动后第一笔 7 天期操作日（2024-09 那次按政策通知的生效日，见该行备注）。
+# 2025-05-08 → 2026-10-30 的 346 份带 7 天期利率的交易公告全部为 1.40%，期间没有调整 7 天期利率的公开市场业务公告。
+# 抽查：[2025]第86号、[2024]第195号由第二次 WebFetch 独立核对一致。
+# 查不到原文的行一律写 status: 未核实，不猜。
+base: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431"
+rows:
+  - {effective: "2019-01-01", anchor: "7D", rate: 2.55, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/3733241/index.html",
+     note: "交易公告[2019]第1号（2019-01-02）7天 2.55%；2018-12-29 [2018]第251号同为 2.55%"}
+  - {effective: "2019-11-18", anchor: "7D", rate: 2.50, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/3922300/index.html",
+     note: "交易公告[2019]第225号；上一笔 7 天期 2019-10-25 [2019]第208号 2.55%"}
+  - {effective: "2020-02-03", anchor: "7D", rate: 2.40, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/3966231/index.html",
+     note: "交易公告[2020]第18号；上一笔 7 天期 2019-12-19 [2019]第248号 2.50%"}
+  - {effective: "2020-03-30", anchor: "7D", rate: 2.20, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/3997424/index.html",
+     note: "交易公告[2020]第60号；上一笔 7 天期 2020-02-17 [2020]第29号 2.40%"}
+  - {effective: "2022-01-17", anchor: "7D", rate: 2.10, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/4448049/index.html",
+     note: "交易公告[2022]第10号；上一笔 2022-01-14 [2022]第9号 2.20%"}
+  - {effective: "2022-08-15", anchor: "7D", rate: 2.00, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/4630885/index.html",
+     note: "交易公告[2022]第158号；上一笔 2022-08-12 [2022]第157号 2.10%"}
+  - {effective: "2023-06-13", anchor: "7D", rate: 1.90, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/4953019/index.html",
+     note: "交易公告[2023]第114号；上一笔 2023-06-12 [2023]第113号 2.00%"}
+  - {effective: "2023-08-15", anchor: "7D", rate: 1.80, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/5023979/index.html",
+     note: "交易公告[2023]第159号；上一笔 2023-08-14 [2023]第158号 1.90%"}
+  - {effective: "2024-07-22", anchor: "7D", rate: 1.70, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/5410037/index.html",
+     note: "交易公告[2024]第143号；同日公开市场业务公告［2024］第4号（.../125469/5409998/index.html）原文“由此前的1.80%调整为1.70%”"}
+  - {effective: "2024-09-27", anchor: "7D", rate: 1.50, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125469/5468922/index.html",
+     note: "公开市场业务公告［2024］第5号原文“从9月27日起……由此前的1.70%调整为1.50%”；09-24→09-27 只做了 14 天期，第一笔 7 天期 1.50% 是 2024-09-29 交易公告[2024]第195号（.../125475/5469982/index.html）"}
+  - {effective: "2025-05-08", anchor: "7D", rate: 1.40, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/5701904/index.html",
+     note: "交易公告[2025]第86号；公开市场业务公告［2025］第1号（.../125469/5699842/index.html）原文“从2025年5月8日起……由此前的1.50%调整为1.40%”；2026-10-30 交易公告[2026]第210号仍为 1.40%"}
+  - {effective: "2026-11-02", anchor: "ON", rate: 1.25, status: 已核实, by: Alpha, registered: "2026-10-31",
+     source: "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125469/2026103016375865177/index.html",
+     note: "公开市场业务公告［2026］第13号：每个工作日隔夜逆回购，固定利率、数量招标，目前操作利率 1.25%；7 天期改为固定数量、利率招标、多重价位中标（不再是固定政策利率）"}
