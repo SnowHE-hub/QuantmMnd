@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T21:51:46+11:00",
+ "updated_at": "2026-10-31T21:51:56+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1977,14 +1977,14 @@
       {
        "id": "U3",
        "title": "竞技场统计补强：朴素基线（短期反转）、目标日聚类 HAC、增益集中度",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Gamma",
        "acceptance_criteria": [
         "新统计只作稳健性和描述，已揭盲的 G3 确认性结论不改写",
         "测试覆盖三项计算；在 G3 批次上复算出报告附录"
        ],
-       "git_commit": null,
-       "resume_context": "来源：docs/v2/upgrade_plan_20261031.md",
+       "git_commit": "1c12f3a",
+       "resume_context": "U3 arena statistical robustness appendix (descriptive only; G3 confirmatory unchanged): REV5 baseline 32 runs, Driscoll-Kraay HAC, gain concentration; appendix matrix/20261025T222720/appendix_u3_20261031T195941; gamma 2ff92e7 merged as 1c12f3a; also fixes test_t052_equivalence fwd_root rotation (6 x 0.000000)",
        "depends_on": [
         "G3"
        ],
@@ -2000,9 +2000,14 @@
          "status": "pending",
          "commit": null,
          "note": "由每日报告侦察整合登记"
+        },
+        {
+         "at": "2026-10-31T21:51:56+11:00",
+         "status": "verifying",
+         "commit": "1c12f3a",
+         "note": "U3 arena statistical robustness appendix (descriptive only; G3 confirmatory unchanged): REV5 baseline 32 runs, Driscoll-Kraay HAC, gain concentration; appendix matrix/20261025T222720/appendix_u3_20261031T195941; gamma 2ff92e7 merged as 1c12f3a; also fixes test_t052_equivalence fwd_root rotation (6 x 0.000000)"
         }
-       ],
-       "judge": null
+       ]
       },
       {
        "id": "U4",
