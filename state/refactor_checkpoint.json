@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T07:41:50+11:00",
+ "updated_at": "2026-11-01T07:42:40+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2103,15 +2103,15 @@
       {
        "id": "U11",
        "title": "F7 绑定误拒收紧：computed 未知科目只扫本分句；单字后缀股/息限整词、公司名遮蔽；营运资本派生；报表科目名单直接匹配",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "TBD",
        "acceptance_criteria": [
         "按预登记追加 → 开发集 → 新种子测试集一次",
         "Judge 复验三的 20 条误拒探针与 22 条漏检探针作为固定回归集，误拒探针全部放行、漏检探针不退步",
         "检出率与误拒门槛同 U1"
        ],
-       "git_commit": null,
-       "resume_context": "来源 Judge P6.1-U1 复验三非阻塞 N1–N4：自由回答里前置分句（控股股东承诺、债务融资、员工持股、公司全称…）被当未知科目，9/20 误拒",
+       "git_commit": "32a5636",
+       "resume_context": "Beta3: prereg b1f3a42 -> code 68c45fc (frozen) -> test set once seed 20261039 (ed73d1a), merge 32a5636. Test: detection 1340/1350=99.26%, min class 98.00%, misreject 11/1401=0.79%; Judge 42 probes 20/20 kept, 22/22 detected; S1 smoke 10 kept; 231 assistant tests passed. Results U1_binding_results.md s8.",
        "depends_on": [
         "U1"
        ],
@@ -2128,9 +2128,14 @@
          "status": "pending",
          "commit": null,
          "note": "由 U1 复验三登记"
+        },
+        {
+         "at": "2026-11-01T07:42:40+11:00",
+         "status": "verifying",
+         "commit": "32a5636",
+         "note": "Beta3: prereg b1f3a42 -> code 68c45fc (frozen) -> test set once seed 20261039 (ed73d1a), merge 32a5636. Test: detection 1340/1350=99.26%, min class 98.00%, misreject 11/1401=0.79%; Judge 42 probes 20/20 kept, 22/22 detected; S1 smoke 10 kept; 231 assistant tests passed. Results U1_binding_results.md s8."
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     },
