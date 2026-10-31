@@ -47,3 +47,28 @@
 已知局限见结果文件第 5 节（inference 与 answer 句子不绑定、"净利润"不区分归母与合并、方向词不查等）。
 
 离线复现：`PYTHONPATH=. python -m quantmind.v2.assistant.binding_eval --set test --round 1 --out <json>`（只读评估目录与夹具，不调用 API）。
+
+## 4. 出境金丝雀与"过滤条件确实生效"（U5，guards.py）
+
+依据：CrewAI 私有记忆泄漏、LanceDB 静默丢掉 where 条件（查询照样返回、只是没过滤）。
+
+运行时断言（不改数据，只检查；不通过时拒绝继续，不返回可能有错的结果）：
+
+| 位置 | 断言 | 不通过时 |
+|---|---|---|
+| tools.build_tools：每个公开工具的结果 | 可得时间字段（ann_date、f_ann_date、trade_date、score_date、date、actual_date、available_at、publish_ts_bj、opened_at、updated_at）全部 ≤ as_of；end_date、pre_date 不查（报告期末、预约披露日可以晚于 as_of） | 整份结果换成错误说明（不带任何记录、也不写出那个未来日期），不进证据池 |
+| privacy.private_values_of、engine 的 S2 保险 | `guards.all_lots`：每个账户的持仓行 account_id = 该账户；各账户之间持仓记录编号不重叠（条件被丢时每个账户都会拿到全部行）；流水、自选同样逐行查 account_id | engine 返回 500（AskRefusedError），一次模型调用都不发 |
+| local.holdings_section | 诊断结果的账户就是所请求的账户；诊断里的每只股票都在这个账户按 account_id 过滤后的持仓里 | 本机段落 status = error，不显示这次诊断 |
+
+回归用例清单（`tests/v2/test_assistant_canary.py`）：
+
+1. `test_canary_markers_never_in_outbound_payloads`：临时目录里的假持仓库（两个账户；账户名、备注、买入逻辑、标签、模拟自选都带 CANARY 标记；股数 / 成本 / 费用 / 本金用少见数值），
+   include_holdings=True 走完整流程；`httpx.post` 换成记录器、socket 连接一律报错、密钥用假值——走的是 harness.llm 的真实发送路径。
+   断言每个出站请求的 URL、请求头（除密钥）、请求体（含 \uXXXX 转义形式）里 20 个文字标记 + 10 个数值标记出现 0 次；本机段落里标记确实出现；账本、llm_cache、asks.jsonl 里也没有标记。
+2. `test_canary_include_holdings_false_sends_identical_bodies`：带不带持仓，发出去的请求体逐字节相同。
+3. `test_pit_violations_only_on_availability_fields`、`test_tool_results_with_future_records_are_withheld`（时点条件被丢的 DataTools：未来记录不进模型、不进证据池，引用它的声明判证据缺失）、
+   `test_regime_and_pillar_tools_with_future_dates_are_withheld`。
+4. `test_real_store_passes_row_level_filter_checks`（真实库：每个账户只拿到自己的行，行数对）、`test_dropped_account_filter_is_detected`、
+   `test_engine_fails_closed_when_holdings_filter_not_applied`（0 次外发）、`test_holdings_section_rejects_diagnosis_of_other_accounts`。
+
+变异检查（`c3_scratch/beta_u5_mut.sh`，改完即还原）：去掉工具时点断言、去掉 account_id 行级检查、把本机对账数值拼进发给模型的任务、去掉诊断子集检查、过滤失效时不拒绝——五处改动都被上述测试抓到。
