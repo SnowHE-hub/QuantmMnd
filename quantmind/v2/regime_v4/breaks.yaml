@@ -1,0 +1,13 @@
+# regime-v4 指数断点表（只打标、不调整数值；只追加）。每行带来源；来源未核实的不进表（预登记 §2.5）。
+# flag: 0/1 列名；from: 生效日（含当日起为 1）。
+flags:
+  - flag: idx_break_sse_method
+    from: "2026-10-26"
+    what: 上证系列指数编制方案修订生效（单只权重上限 15%，ST 剔除以公告日为准）
+    source: 主控已核实（docs/v2/proposals/U4_regime_liquidity.md 抬头；docs/v2/upgrade_plan_20261031.md U4 行）
+  - flag: idx_break_sse_member_688825
+    from: "2026-10-27"
+    what: 长鑫科技 688825 计入上证指数与科创综指
+    source: 主控已核实（同上）
+# 中证指数定期调样生效日：本机没有带来源的历史表，按"不猜"的规则 idx_rebalance 列记为空（NA）；填入带来源的日期之后才打 1。
+rebalance_dates: []
