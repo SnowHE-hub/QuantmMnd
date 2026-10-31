@@ -79,6 +79,10 @@ class DataTools:
     as_of: str                       # YYYYMMDD；所有工具的时点上限
     pdf_dir: Path | None = None      # 已取得的公告 PDF 缓存目录
     display_amounts: bool = False    # 金额另附 _display 可读写法（T-051 harness v3；判定之前默认关闭）
+    # 财报按 lake_pit 的生效日取 as_of 时可见的版本（V2 U10）。默认关闭：T-054 各臂与已有运行的证据逐字节不变；
+    # 打开后只在 lake_pit 里存在 as_of 之后才生效的版本时才改动记录，所以 as_of 晚于全部生效日（生产：as_of = 当日）时输出也逐字节不变。
+    pit_versions: bool = False
+    lake_pit: Path | None = None     # 默认 lake 同级的 lake_pit
 
     # ------------------------------------------------------------------ A1 财务
     def financial_snapshot(self, ticker: str, periods: int = 8) -> dict:
@@ -95,9 +99,53 @@ class DataTools:
                  "end_date": str(r["end_date"]), "ann_date": str(r["ann_date"]),
                  **{f: _clean(r[f]) for f in fields if f in r},
                  "_units": dict.fromkeys(fields, UNITS[table])} for _, r in df.iterrows()]
+            if self.pit_versions:
+                out["tables"][table], held = self._pit_view(table, ticker, out["tables"][table])
+                if held:
+                    out.setdefault("withheld", []).extend(held)
             if self.display_amounts:
                 out["tables"][table] = [_with_display(x, x["_units"]) for x in out["tables"][table]]
         return out
+
+    def _pit_view(self, table: str, ticker: str, recs: list[dict]) -> tuple[list[dict], list[dict]]:
+        """pit_versions = True 时：每条财报记录换成 as_of 时已生效的版本（版本认定与 V2 助手同一套：quantmind.v2.assistant.versions.pit_versions，
+        同日 update_flag 重复合并成一版、取值绝对容差、当时版本为空的字段置空）。只在 lake_pit 里存在生效日 > as_of 的版本时才改：
+        - 数据湖这一行等于当时生效版本的某一行：原样保留；
+        - 否则全部工具字段换成当时版本的值，并加 _version = {effective_from, pit_corrected}（不写出未来版本的数或日期）；
+        - 全部版本都在 as_of 之后才生效：不给这条记录，在 withheld 里列出（id、报告期、公告日、原因；不用 evidence_id 键，免得进证据池）。
+        生效日未知（财务指标的 T-039 可用日为空）的版本不参与判断；lake_pit 里没有这一份的记录原样保留。"""
+        from quantmind.v2.assistant.versions import Versions, _same, pit_versions, tol_of
+        if not hasattr(self, "_vs"):
+            pit = self.lake_pit or (self.lake.parent / "lake_pit")
+            self._vs = Versions(lake=self.lake, lake_pit=pit, frozen_fina=self.lake / "_backup_20261019" / "fina_indicator_full.parquet")
+        vs = self._vs
+        df = vs.fina(ticker) if table == "fina_indicator_full" else vs.stmt(table, ticker)
+        if not len(df):
+            return recs, []
+        cut = self.as_of
+        tol = tol_of(UNITS[table])
+        out, held = [], []
+        for rec in recs:
+            cand = df[(df["end_date"] == rec["end_date"]) & (df["ann_date"] == rec["ann_date"])]
+            fields = [f for f in FIN_FIELDS[table] if f in rec and f in cand.columns]
+            vers = [v for v in pit_versions(cand, fields, dict.fromkeys(fields, tol)) if v[0]] if len(cand) else []
+            vis = [v for v in vers if v[0] <= cut]
+            if not vers or len(vis) == len(vers):          # 没有 as_of 之后才生效的版本：原样（生产路径）
+                out.append(rec)
+                continue
+            if not vis:
+                held.append({"id": rec["evidence_id"], "end_date": rec["end_date"], "ann_date": rec["ann_date"],
+                             "reason": "lake_pit 里这一期只有 as_of 之后才生效的版本，as_of 当时的数值不可考，不给数值"})
+                continue
+            eff, rep, rows = vis[-1]
+            if any(all(_same(rec.get(f), rv[f], tol) for f in fields) for rv in rows):
+                out.append(rec)
+                continue
+            new = dict(rec)
+            new.update({f: rep[f] for f in fields})
+            new["_version"] = {"effective_from": eff, "pit_corrected": True}
+            out.append(new)
+        return out, held
 
     def forecasts_and_express(self, ticker: str, lookback_days: int = 400) -> dict:
         lo = _ymd(pd.Timestamp(self.as_of) - pd.Timedelta(days=lookback_days))
