@@ -132,3 +132,5 @@ def test_statement_item_list_maps_each_word_to_one_family():
             assert w not in seen or seen[w] == fam, (w, seen.get(w), fam)
             seen[w] = fam
     assert all(w in TERMS[f] for f, ws in STATEMENT_ITEMS.items() for w in ws)
+    from quantmind.v2.assistant.binding import _ITEM_CONFLICTS
+    assert _ITEM_CONFLICTS == []

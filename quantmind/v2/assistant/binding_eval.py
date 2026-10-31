@@ -27,9 +27,10 @@ SMOKE = Path(__file__).resolve().parents[3] / "tests" / "v2" / "fixtures" / "ass
 SETS = {"dev": ["t054_R_holdout4", "t054_R_holdout5"], "test": ["t054_R_holdout6", "t054_R_holdout7"]}
 SEED = 20261031
 N_PER_TYPE = 150
-TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov", "item_oov3")
+TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov", "item_oov3", "item_fin")
 TYPES_R1 = TYPES[:6]
 TYPES_R2 = TYPES[:8]
+TYPES_R3 = TYPES[:9]                     # 第 3–5 轮的合格线按这九类（第 5 轮 2.2e 金融业一类只另报）
 
 
 # ---------------------------------------------------------------------------- 数据
@@ -179,6 +180,10 @@ T_RATIO_OOV = ["销售现金比率", "经营现金流比率", "利息保障倍�
 T_MONEY_OOV3 = ["长期股权投资", "债权投资", "其他权益工具投资", "应收票据", "应收款项融资", "应付利息", "应付股利", "应交税费", "实收资本",
                 "股本", "库存股", "其他债权投资"]
 T_RATIO_OOV3 = ["存货周转天数", "应收账款周转天数", "现金周转天数", "营业周期"]
+# 第 5 轮 = U13（预登记追加段 2865ec7）：金融业专用科目（2.2e，只另报）
+T_MONEY_FIN = ["利息净收入", "手续费及佣金净收入", "已赚保费", "保费收入", "吸收存款", "发放贷款和垫款", "融出资金", "存出保证金",
+               "买入返售金融资产", "卖出回购金融资产款", "赔付支出", "代理买卖证券款"]
+T_RATIO_FIN = ["净息差", "不良贷款率", "拨备覆盖率", "核心一级资本充足率", "综合成本率", "偿付能力充足率"]
 
 
 def perturb_item(c, case, rng, money_pool=None, ratio_pool=None, tag="科目"):
@@ -441,6 +446,8 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
                 p = perturb_item(c, case, rng, T_MONEY_OOV, T_RATIO_OOV, "科目（词表外）")
             elif t == "item_oov3":
                 p = perturb_item(c, case, rng, T_MONEY_OOV3, T_RATIO_OOV3, "科目（第3轮新后缀）")
+            elif t == "item_fin":
+                p = perturb_item(c, case, rng, T_MONEY_FIN, T_RATIO_FIN, "科目（金融业）")
             elif t == "period":
                 p = perturb_period(c, case, rng)
             elif t == "unit":
@@ -474,11 +481,15 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
     six_k = sum(r["detected"] for r in six)
     eight = [r for t in TYPES_R2 for r in results.get(t, [])]
     eight_k = sum(r["detected"] for r in eight)
+    nine = [r for t in TYPES_R3 for r in results.get(t, [])]
+    nine_k = sum(r["detected"] for r in nine)
     return {"set": which, "round": rnd, "seed": seed, "n_cases": len(cases), "n_claims": n_claims,
             "detection_original_six": {"n": len(six), "detected": six_k, "rate": round(six_k / len(six), 4) if six else None,
                                        "ci95": wilson(six_k, len(six))},
             "detection_round2_eight": {"n": len(eight), "detected": eight_k, "rate": round(eight_k / len(eight), 4) if eight else None,
                                        "ci95": wilson(eight_k, len(eight))},
+            "detection_round3_nine": {"n": len(nine), "detected": nine_k, "rate": round(nine_k / len(nine), 4) if nine else None,
+                                      "ci95": wilson(nine_k, len(nine))},
             "n_eligible": len(elig),
             "misreject": {"n": len(mis), "rate": round(len(mis) / len(elig), 4) if elig else None, "ci95": wilson(len(mis), len(elig)),
                           "by_kind": dict(mis_by), "rows": mis},
@@ -505,6 +516,7 @@ def main():
     d = r["detection"]
     sys.stdout.write(json.dumps({"set": r["set"], "round": r["round"], "seed": r["seed"], "n_eligible": r["n_eligible"],
                       "original_six": r["detection_original_six"], "round2_eight": r["detection_round2_eight"],
+                      "round3_nine": r["detection_round3_nine"],
                       "misreject": {k: r["misreject"][k] for k in ("n", "rate", "ci95", "by_kind")},
                       "detection": {k: d[k] for k in ("n", "detected", "rate", "ci95", "baseline_rate")},
                       "per_type": {t: {k: v[k] for k in ("n", "rate", "baseline_rate", "ci95")} for t, v in d["per_type"].items()}},
