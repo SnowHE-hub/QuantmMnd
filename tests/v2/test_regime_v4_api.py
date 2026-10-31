@@ -80,6 +80,8 @@ def test_meta_and_history(client):
     h = c.get("/api/v2/regime-v4/history", params={"start": "2026-10-01"}).json()
     assert h["n"] == len(days[days >= pd.Timestamp("2026-10-01")]) and h["rows"][-1]["state"] == "structural_stampede"
     assert c.get("/api/v2/regime-v4/history", params={"start": "x"}).status_code == 400
+    assert c.get("/api/v2/regime-v4/history", params={"start": "2026-13-45"}).status_code == 400    # 过了正则但不是合法日期
+    assert c.get("/api/v2/regime-v4/history", params={"end": "2026-02-30"}).status_code == 400
 
 
 def test_no_writes():

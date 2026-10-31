@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import time
@@ -54,8 +55,16 @@ def overlay_path(cfg, d_next) -> Path:
     return out_dir(cfg) / f"overlay_v4_{pd.Timestamp(d_next).date()}.parquet"
 
 
-def label_files(cfg) -> list[Path]:
-    return sorted(out_dir(cfg).glob("regime_v4_2*.parquet"))
+LABEL_RE = re.compile(r"^regime_v4_(\d{4}-\d{2}-\d{2})\.parquet$")      # 精确匹配：不会匹配 .conflict-… / .tmp 文件
+
+
+def label_date(p: Path) -> pd.Timestamp:
+    return pd.Timestamp(LABEL_RE.match(Path(p).name).group(1))
+
+
+def label_files(cfg, root: Path | None = None) -> list[Path]:
+    od = Path(root) if root is not None else out_dir(cfg)
+    return sorted(f for f in od.glob("regime_v4_*.parquet") if LABEL_RE.match(f.name))
 
 
 def _sha(p: Path) -> str:
@@ -164,12 +173,28 @@ def _compare_overlap(old: pd.DataFrame, new: pd.DataFrame, cols: list[str], atol
     return bad
 
 
+def check_inputs(d, m: pd.DataFrame, cfg: dict, repo_max: pd.Timestamp | None = None) -> None:
+    """写 D 之前确认关键输入已经到了：D 的中证全指 / 沪深 300 收盘（缺了特征为空，分类会把条件当"不成立"，标签静默变错）；
+    回购快照至少覆盖到 D 的资金面观测日（快照没拉到 ≠ 那天没有记录：前者报错，后者按预登记记空）。"""
+    for c in ("csi_all_vs_ma20", "hs300_vs_ma60"):
+        if not np.isfinite(float(m.at[d, c])):
+            raise RuntimeError(f"{c} is empty on {d.date()}: index close for D not available yet (fetch 000985.CSI / update the lake first)")
+    obs = m.at[d, "funding_obs_date"]
+    if repo_max is None:
+        from quantmind.v2.regime_v4.features import repo_series
+        rs = repo_series(cfg)
+        repo_max = rs.index.max() if len(rs) else None
+    if pd.notna(obs) and (repo_max is None or pd.Timestamp(repo_max) < pd.Timestamp(obs)):
+        raise RuntimeError(f"repo_daily snapshots end at {repo_max}, before the funding observation date {pd.Timestamp(obs).date()} "
+                           f"for {d.date()}; fetch repo_daily first")
+
+
 def run_day(d, log=print) -> dict:
     t0 = time.time()
     cfg = load_cfg()
     d = pd.Timestamp(d)
     cal = Calendar.load()
-    prev = [f for f in label_files(cfg) if pd.Timestamp(f.stem[len("regime_v4_"):]) < d]
+    prev = [f for f in label_files(cfg) if label_date(f) < d]
     if not prev:
         raise FileNotFoundError("no earlier regime_v4 file; run --backfill first")
     old = pd.read_parquet(prev[-1])
@@ -180,11 +205,14 @@ def run_day(d, log=print) -> dict:
     ov_n = int(D["daily_overlap_check_td"])
     ov_dates = old.index[old.index > cal.shift(prev_end, -ov_n)]
     if len(ov_dates) == 0 or ov_dates[0] < cal.shift(start, max_window):
-        raise RuntimeError(f"gap too long: previous file ends {prev_end.date()}, short window starts {start.date()}; rerun --backfill")
+        allowed = int(D["daily_price_lookback_td"]) - max_window - ov_n + 1
+        raise RuntimeError(f"gap too long: previous file ends {prev_end.date()}, short window starts {start.date()} "
+                           f"(daily increments allow at most {allowed} trading days between the previous file and D); rerun --backfill")
     src = V4Source(start=start)
     m, src = metrics_v4(d, cfg, src)
     if m.index[-1] != d:
         raise RuntimeError(f"features end at {m.index[-1].date()}, not {d.date()} (data not yet in the lake?)")
+    check_inputs(d, m, cfg)
     cols = list(m.columns)
     missing = [c for c in cols if c not in old.columns]
     if missing:
@@ -227,7 +255,7 @@ def run_overlay(d_next, log=print, clock=now_bj) -> dict:
     open_bj = pd.Timestamp.combine(d_next.date(), pd.Timestamp("05:30").time()).tz_localize("Asia/Shanghai")
     if pd.Timestamp(now) < open_bj:
         raise RuntimeError(f"overlay for {d_next.date()} can only be built after {open_bj.isoformat()} (Beijing)")
-    fs = [f for f in label_files(cfg) if pd.Timestamp(f.stem[len("regime_v4_"):]) >= d]
+    fs = [f for f in label_files(cfg) if label_date(f) >= d]
     if not fs:
         raise FileNotFoundError(f"no regime_v4 labels covering {d.date()}")
     lab = pd.read_parquet(fs[0])
@@ -257,8 +285,9 @@ def main(argv=None) -> int:
         print(json.dumps(r, ensure_ascii=False, indent=1, default=str))
         return 0
     if a.overlay_for:
-        print(json.dumps(run_overlay(a.overlay_for), ensure_ascii=False, default=str))
-        return 0
+        r = run_overlay(a.overlay_for)
+        print(json.dumps(r, ensure_ascii=False, default=str))
+        return 0 if r.get("written", True) else 3          # 3 = 还没有满足时点规则的外盘时段，没写
     cal = Calendar.load()
     days = [pd.Timestamp(a.as_of)] if a.as_of else list(cal.between(a.d1, a.d2 or a.d1))
     for d in days:
