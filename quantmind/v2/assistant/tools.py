@@ -196,4 +196,11 @@ def build_tools(src: Sources, tickers: list[str]) -> list[Tool]:
         Tool("market_regime", "当天的市场态势（规则分类）", {"type": "object", "properties": {}},
              lambda: (src.regime_fn or default_regime)(src.as_of)),
     ]
+    # 时点过滤确实生效（U5）：每个工具的结果都检查可得时间不晚于 as_of，不通过就整份不返回
+    from quantmind.v2.assistant.guards import pit_checked
+
+    def pit(name, fn):
+        return lambda **kw: pit_checked(name, fn(**kw), src.as_of)
+    for t in tools:
+        t.fn = pit(t.name, t.fn)
     return tools

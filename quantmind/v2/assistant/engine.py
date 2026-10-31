@@ -38,6 +38,7 @@ from quantmind.line_a.harness.llm import (
 from quantmind.line_a.harness.loop import RoleSpec, run_role
 from quantmind.v2.assistant.answer import AssistantOutput, compose
 from quantmind.v2.assistant.binding import names_of
+from quantmind.v2.assistant.guards import FilterNotAppliedError, all_lots
 from quantmind.v2.assistant.privacy import private_values_of, screen_question
 from quantmind.v2.assistant.tools import Sources, build_tools
 
@@ -192,9 +193,14 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
         raise AskRefusedError(422, errs)
     store = deps.store_fn() if deps.store_fn else None
     names = [a["name"] for a in store.list_accounts()] if store is not None else []
+    try:
+        pv = private_values_of(store)
+        held_by_acct = all_lots(store) if store is not None else {}
+    except FilterNotAppliedError as e:         # 按账户过滤没有生效：不继续（U5，fail closed）
+        raise AskRefusedError(500, [f"本机持仓库查询的过滤条件没有生效，这次不提问：{e}"]) from e
     why = screen_question(q, names + ([account] if account else []),
                           is_ticker=lambda c: any(ref.has_ticker(c + s) for s in (".SH", ".SZ", ".BJ")),
-                          private_values=private_values_of(store))
+                          private_values=pv)
     if why:
         raise AskRefusedError(422, why + ["按隐私规则这段问题不会发给外部模型；请去掉自己的股数、成本、金额和账户名后再问，"
                                           "也不要在问题里写自己买过 / 持有哪只（问题会发给外部模型）；"
@@ -202,7 +208,7 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
     if include_holdings and store is not None and tickers:
         # S2 保险：前端如果把持仓代码自动填进 tickers，持仓集合就会随"允许研究的股票"发给模型。
         # tickers 里有本机持有（全库所有账户，不只 account 这一个）、但问题文本里没出现（代码或简称）的，拒绝。
-        held = {lot["ticker"] for a in store.list_accounts() for lot in store.list_lots(a["id"])}
+        held = {lot["ticker"] for rows in held_by_acct.values() for lot in rows}
         sneaked = [t for t in (str(x).strip().upper() for x in tickers) if t in held
                    and t not in q.upper() and t.split(".")[0] not in q and not (ref.name(t) and ref.name(t) in q)]
         if sneaked:

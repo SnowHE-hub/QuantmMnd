@@ -172,18 +172,20 @@ def private_values_of(store) -> list[float]:
     费用不参与（最低佣金 5 元这类是行业常数，不是隐私，放进来只会误拦"前 5 大""增长 5%"）。"""
     if store is None:
         return []
+    from quantmind.v2.assistant.guards import all_lots, txns_of, watch_of
     vals: list[float] = []
+    lots = all_lots(store)                         # 按账户过滤确实生效（U5）
     for a in store.list_accounts():
         if a.get("capital"):
             vals.append(float(a["capital"]))
         per: dict[str, float] = {}
-        for lot in store.list_lots(a["id"]):
+        for lot in lots.get(int(a["id"]), []):
             sh, px, fe = float(lot["shares"]), float(lot["price"] or 0), float(lot["fees"] or 0)
             vals += [sh, px, sh * px + fe]
             per[lot["ticker"]] = per.get(lot["ticker"], 0.0) + sh
-        for x in store.list_transactions(a["id"]):
+        for x in txns_of(store, a["id"]):
             vals += [float(x.get("shares") or 0), float(x.get("price") or 0)]
         vals += list(per.values())
-        for w in store.list_watch(a["id"]):
+        for w in watch_of(store, a["id"]):
             vals += [float(w.get("sim_shares") or 0), float(w.get("sim_price") or 0)]
     return [v for v in vals if v]

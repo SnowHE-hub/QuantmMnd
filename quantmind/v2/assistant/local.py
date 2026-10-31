@@ -13,10 +13,24 @@ def holdings_section(account: str, as_of: str, *, store_fn: Callable, diagnose_f
     store = store_fn()
     if store is None:
         return {"kind": "holdings", "local_only": True, "status": "unavailable", "text": "本机持仓库尚未创建（还没有新建过账户）"}
+    from quantmind.v2.assistant.guards import FilterNotAppliedError, lots_of
     try:
+        acct = store.get_account(account)
         res = diagnose_fn(store, account, as_of)
     except KeyError as e:                            # NotFoundError 是 KeyError 的子类
         return {"kind": "holdings", "local_only": True, "status": "unavailable", "text": str(e.args[0] if e.args else e)}
+    # 过滤条件确实生效（U5）：诊断的是所请求的这个账户，诊断里的每只股票都在这个账户按 account_id 过滤后的持仓里
+    try:
+        own = {lot["ticker"] for lot in lots_of(store, int(acct["id"]))}
+        got = res.get("account") or {}
+        if ("id" in got and int(got["id"]) != int(acct["id"])) or ("name" in got and got["name"] != acct["name"]):
+            raise FilterNotAppliedError(f"诊断结果的账户（{got.get('id')}）不是所请求的账户（{acct['id']}）")
+        extra = sorted({h["ticker"] for h in res.get("holdings") or []} - own)
+        if extra:
+            raise FilterNotAppliedError(f"诊断结果里有 {len(extra)} 只股票不在这个账户的持仓里")
+    except FilterNotAppliedError as e:
+        return {"kind": "holdings", "local_only": True, "status": "error",
+                "text": f"持仓过滤没有生效，不显示这次的持仓诊断：{e}"}
     lines = [f"本机持仓诊断（{res['as_of']}，账户风格 {res['account'].get('style_preference')}；只在本机计算，没有发送给任何模型）："]
     for h in res["holdings"]:
         p, lv = h["position"], h["price_levels"]
