@@ -16,7 +16,14 @@
 | U4 | 态势：资金面、广度、指数断点、安慰剂 | 央行 11-02 起改为每日隔夜逆回购 1.25%（已核实）；上证系列指数 10-26 修订、长鑫 10-27 计入（已核实）；10-27～10-30 指数与广度背离 | CPU | 先出只读方案和预登记；只用前瞻数据；新口径另起 regime-v4 |
 | U7 | T-054 2B 的 GGUF 后端新臂 | llama.cpp 生态；D2R2 每案 332 秒 | 显卡，本机 llama.cpp-prism，不下载 | 在 T-054 预登记等价性后再跑 |
 
-## 需要用户决定（未决前不做）
+## 用户决定（10-31 11:2x）
+- Tushare：沿用当前权限，缺的数据由用户自行采购（采购单另交）。11:3x 实测可用接口有 repo_daily、shibor、eco_cal、index_global、us_daily、index_weight、index_daily、daily_info、moneyflow_hsgt、margin、report_rc、hk_hold、top_list、new_share、cn_m、fx_daily。不可用的有 yc_cb、stk_shock、stk_high_shock、npr、limit_list_d、fund_portfolio、dc_member、ths_member、anns_d、major_news、stk_surv。
+- 第 2 条按主控的推荐执行：“流动性危机”必须得到资金价格确认；主参照指数改为中证全指，并用全 A 等权和中位数广度辅助，上证只做展示。
+- 下载已获同意：本机 Ollama 的 9B GGUF 带 `mtp.*` 张量，但命名不被 llama.cpp 识别（它要的是 `nextn_predict_layers` 和 `blk.N.nextn.*`），所以下载 unsloth 的 Q4_K_M（sha256 e8dd9481…），新臂记为 U8。
+- 外盘隔夜信息和一级市场信号：既展示，也参与判断。参与判断须作为 regime-v4 特征先预登记，经前瞻数据确认后才进入线上决策；确认之前在界面上标“待验证”。
+- WSL 内存：由主控决定。`.wslconfig` 改为 8 GB、16 核（备份 .wslconfig.bak_20261031_0735），重启 WSL 后生效。在那之前，占用 ≥ 2 GB 的任务一律经 `c3_scratch/heavy_run.sh` 串行执行。
+
+## 原待决事项（已由上面的决定覆盖）
 1. Tushare 权限：`stk_shock` 需要 6000 积分，`npr` 政策库需要单独开通。`repo_daily` 和 `eco_cal` 需要 2000 积分，要先确认本机 token 是否已有权限。
 2. “流动性危机”标签是否必须有资金价格确认；regime 的主参照指数要不要改成等权或中证全指口径。
 3. 下载：Qwen3.5-9B-MTP-GGUF（5.87 GB，Apache-2.0），以及升级 llama.cpp 以支持 draft-mtp。都需要你同意。
