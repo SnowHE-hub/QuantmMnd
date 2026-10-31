@@ -45,7 +45,7 @@ export interface EnsInfo {
   se?: number | null;
   mu_lower?: number | null;
   n_dates?: number;
-  horizon?: number;
+  horizon?: string | number; // 例如 "20d"（接口原样）
   expected_evidence_id?: string;
 }
 
@@ -243,5 +243,9 @@ const q = (o: Record<string, string | number | null | undefined>) => {
 /** 路径（相对 /api），给 useApi 用 */
 export const premarketPaths = {
   meta: '/v2/premarket/meta',
-  plan: (date: string, account?: number | null, capital?: number | null) => `/v2/premarket/${encodeURIComponent(date)}${q({ account, capital })}`,
+  plan: (date: string, account?: number | null) => `/v2/premarket/${encodeURIComponent(date)}${q({ account })}`,
 };
+
+/** 本金是个人数据：放在请求头 X-QM-Capital 里（不进 URL、浏览器历史、页面出处脚注和访问日志）；没有本金时不带 */
+export const capitalHeaders = (capital: number | null | undefined): Record<string, string> | null =>
+  typeof capital === 'number' && Number.isFinite(capital) && capital > 0 ? { 'X-QM-Capital': String(capital) } : null;

@@ -80,7 +80,7 @@ export const PremarketView: React.FC<Props> = ({ selectedDate, latestDate, dates
           </span>
         </div>
         <p className="mt-2 text-xs text-slate-400 leading-relaxed" data-testid="pm-v0-note">
-          盘前作战计划：态势定调（regime-v3 规则态势）→ 推荐风格与仓位上限（规则映射，未经 A5 / G3 验证）→ 持仓操作清单（B4 持仓诊断）→
+          盘前作战计划：态势定调（regime-v3 规则态势）→ 推荐风格与仓位上限（规则映射；现有证据不支持按态势调权或止损规则带来改善，见风格面板）→ 持仓操作清单（B4 持仓诊断）→
           精选候选（pillars-v4 四维评分与否决：四维拆解、买入逻辑、风险、建议仓位与挂单区间，每条附证据编号）。只用决策日及以前的数据，不调用任何模型。
           下方是正式计划（纸面账户）的下一交易日开盘委托、Agent 大脑、今日重大事件、前瞻验证与红队规则。全部是盘前参考，不是投资建议。
         </p>

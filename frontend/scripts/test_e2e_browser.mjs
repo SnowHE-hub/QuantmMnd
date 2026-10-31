@@ -654,7 +654,9 @@ const ACTION_HUE_D = { 坚定持有: 'slate', 分批止盈: 'rose', 止损卖出
 const hueOfD = (c) => String(c).match(/\bbg-(slate|rose|emerald|amber|sky|purple|red|green|blue|gray)-/)?.[1] ?? null;
 const sv = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : String(v)); // 组件 data-value 的写法：缺失为空串
 
-async function premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite }) {
+async function premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite, apiResponses }) {
+  // 本金是个人数据：盘前计划的任何请求 URL 里都不应出现 capital（apiResponses 记录每个 /api 响应的 URL）
+  const apiUrlsWithCapital = () => (apiResponses || []).map((r) => r.url).filter((u) => u.includes('/api/v2/premarket') && /capital/i.test(u));
   const tx = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.innerText ?? null`);
   const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
     const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -699,13 +701,13 @@ async function premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite }) {
     plan.as_of === d && pr.asof === d && pr.next === plan.next_session && pr.state === r.state_cn && pr.key === r.state && pr.raw === (r.raw_state_cn ?? r.raw_state) && numOf(pr.days) === r.days_in_state && hitsOk && metOk && pr.ev === r.evidence_id,
     `${pr.state}（${pr.key}）· 原始 ${pr.raw} · ${pr.days} 天 · 规则 ${Object.keys(pr.hits).length} 条${hitsOk ? '' : ' 不符'} · 指标 ${Object.keys(pr.metrics).length} 项${metOk ? '' : ' 不符'} · ${pr.ev}`);
 
-  // D2 推荐风格：页面 = 接口；接口 = 配置里的规则映射（meta.style_by_regime），并标“未经 A5 / G3 验证”
+  // D2 推荐风格：页面 = 接口；接口 = 配置里的规则映射（meta.style_by_regime），并写明“现有证据不支持”（A5 不支持按态势调权优于固定权重，G3 未检测到止损规则的改善）
   const s = plan.style;
   const ps = { style: await tx('pm-style'), cap: await ev(`document.querySelector('[data-testid="pm-style-cap"]')?.dataset.value ?? null`), label: await tx('pm-style-label'),
     why: await tx('pm-style-why'), ev: await ev(`document.querySelector('[data-testid="pm-style-evidence"]')?.dataset.ids ?? null`), note: await tx('pm-style-account-note') };
   const mp = meta.style_by_regime[r.state] || {};
-  check('D2. 推荐风格与仓位上限 = 接口；接口 = configs/v2/premarket.yaml 的态势 → 风格映射；页面写明“规则，未经 A5 / G3 验证”',
-    ps.style === s.style && ps.cap === sv(s.exposure_cap) && ps.label === s.label && /未经 A5 \/ G3 验证/.test(ps.label ?? '') && ps.why === s.why && ps.ev === s.evidence_id
+  check('D2. 推荐风格与仓位上限 = 接口；接口 = configs/v2/premarket.yaml 的态势 → 风格映射；页面写明“现有证据不支持”（A5 / G3），不再是读作“还没检验”的“未经 A5 / G3 验证”',
+    ps.style === s.style && ps.cap === sv(s.exposure_cap) && ps.label === s.label && /现有证据不支持/.test(ps.label ?? '') && /A5/.test(ps.label ?? '') && /G3/.test(ps.label ?? '') && !/未经 A5/.test(ps.label ?? '') && ps.why === s.why && ps.ev === s.evidence_id
       && mp.style === s.style && mp.exposure_cap === s.exposure_cap && (ps.note ?? null) === (s.account_note ?? null),
     `${ps.style} · 上限 ${ps.cap} · ${String(ps.label).slice(0, 30)}…`);
 
@@ -787,17 +789,19 @@ async function premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite }) {
     im.length === plan.interim.length && plan.interim.every((x, i) => im[i][0] === x.what && im[i][1].includes(x.label)) && (await tx('pm-disclaimer')) === plan.disclaimer,
     im.map((x) => x[0]).join(' · '));
 
-  // D6 本金输入：填 123456 → 请求带 capital、计算用本金与来源、额度 = 本金 × 仓位上限；清空后恢复
+  // D6 本金输入：填 123456 → 本金放在请求头 X-QM-Capital（不进 URL / 浏览器历史 / 出处脚注）、计算用本金与来源、额度 = 本金 × 仓位上限；清空后恢复
+  const capReady = (v) => `document.querySelector('[data-testid="pm-capital"]')?.dataset.requested === '${v}' && ${v ? '' : '!'}(document.querySelector('[data-testid="pm-capital-source"]')?.innerText ?? '').includes('X-QM-Capital') && ${planReady}`;
   await setVal('pm-capital-input', '123456');
   await click('pm-capital-apply');
-  await waitFor(`(${EP} ?? '').includes('capital=123456') && ${planReady}`, 90000);
+  await waitFor(capReady('123456'), 90000);
   const ep2 = await planEp();
-  const plan2 = await (await fetch(APP + ep2)).json();
+  const plan2 = await (await fetch(APP + ep2, { headers: { 'X-QM-Capital': '123456' } })).json();
   const pc = { cap: await tx('pm-capital'), src: await tx('pm-capital-source'), amt: await tx('pm-budget-cap-amount') };
-  check('D6. 本金输入 123456 元：请求带 capital、页面的计算用本金与来源、仓位上限 × 本金 = 接口（= 123456 × 上限）',
-    String(ep2).includes('capital=123456') && near(pc.cap, 123456) && String(pc.src).includes('请求参数 capital') && near(pc.amt, plan2.candidates.budget.cap_amount)
+  const urlHasCap = apiUrlsWithCapital();
+  check('D6. 本金输入 123456 元：本金只在请求头 X-QM-Capital（页面所有盘前请求的 URL 与出处脚注里都没有 capital）；页面的计算用本金与来源、仓位上限 × 本金 = 接口（= 123456 × 上限）',
+    !String(ep2).includes('capital') && urlHasCap.length === 0 && near(pc.cap, 123456) && String(pc.src).includes('请求头 X-QM-Capital') && near(pc.amt, plan2.candidates.budget.cap_amount)
       && Math.abs(plan2.candidates.budget.cap_amount - 123456 * plan2.style.exposure_cap) < 1e-6,
-    `${pc.cap} ${pc.src} · 额度 ${pc.amt}`);
+    `${pc.cap} ${pc.src} · 额度 ${pc.amt}${urlHasCap.length ? ' · URL 里出现了 capital：' + urlHasCap[0] : ''}`);
   const c6 = await cmpCards(plan2);
   const sp6 = specCheck(plan2);
   check('D6b. 有本金时（123456 元）：每只候选的金额、股数、成交额、费用、需要现金、剩余额度扣减 = 接口，且符合申报单位与费用规格；至少一只给出了股数',
@@ -806,7 +810,7 @@ async function premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite }) {
       : `${sp6.nBuy} 只给出股数，已用 ${sp6.used.toFixed(2)} / ${sp6.avail}；例 ${plan2.candidates.rows.filter((x) => x.sizing.shares > 0).slice(0, 2).map((x) => `${x.ticker} ${x.sizing.shares} 股 需 ${x.sizing.cash_needed.toFixed(2)}`).join('、')}`);
   await setVal('pm-capital-input', '');
   await click('pm-capital-apply');
-  await waitFor(`!(${EP} ?? 'capital=').includes('capital=') && ${planReady}`, 90000);
+  await waitFor(capReady(''), 90000);
 
   // D7 持仓操作清单（写测试库，需 QM_E2E_HOLDINGS_WRITE=1）：建一个测试账户、录一笔 600000.SH → 选中 → 清单 = 接口（动作与配色、规则、股数、止损、证据）、
   //    已持有的不进候选、额度扣掉持仓市值、账户风格与推荐风格不同时写明；选“不指定账户” → 如实说明；最后删掉测试账户
@@ -1386,7 +1390,7 @@ async function main() {
   // ---------------------------------------------------------------- 接口改写：卖单、无参考价、正负收益、缺字段、上涨不到一半
   if (inGroup('w')) await rewriteChecks({ d, formal, ev, waitFor, send, setRewrite });
   // ---------------------------------------------------------------- 盘前作战（D1）：页面 = /api/v2/premarket；构造的缺数据 / 无接口 / 出错
-  if (inGroup('d')) await premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite });
+  if (inGroup('d')) await premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 策略实验室 · 多策略赛马（F3）：页面 = /api/v2/arena；措辞照登记；构造空矩阵 / 单档 / 缺字段
   if (inGroup('a')) await arenaChecks({ ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
