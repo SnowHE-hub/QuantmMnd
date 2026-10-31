@@ -14,6 +14,8 @@
    比较按绝对值（"减少 8.86 亿元"对 −886081876.24），允许按句中数字的末位四舍五入（半个单位）；允许元 / 万 / 亿与 % 的换算（×1、×1e4、×1e8、×100）；
 4. answer 按句拆开，句子里的数量型数字必须来自通过的声明的出处，找不到的整句删掉，同样列进 removed；
 5. 没有工具证据、模型弃答或输出不合格时，如实返回原因，不拼凑回答。
+6. 五字段绑定（U1，binding.py）：上面都通过的 reported_fact / computed，再核对正文把每个数说成的主体、科目、期间、单位、口径
+   与证据元数据是否一致（比值 / 增速分别绑定分子与分母）；冲突判 binding_mismatch，删除并列出原因。kept 的声明带 binding（每个数的绑定结果）。
 """
 from __future__ import annotations
 
@@ -27,7 +29,8 @@ from quantmind.line_a.harness.verifier import _DATE, _IDTOK, verify
 PASS = ("verified", "minor_mismatch")
 STATUS_CN = {"verified": "已核实", "minor_mismatch": "已核实（舍入差异）", "mismatch": "与证据不一致",
              "missing_evidence": "证据缺失", "unverifiable": "无法核对", "weak_basis": "依据未通过",
-             "unsourced_number": "有找不到出处的数字"}
+             "unsourced_number": "有找不到出处的数字",
+             "binding_mismatch": "主体 / 科目 / 期间 / 单位 / 口径与证据不符"}
 _SENT = re.compile(r"(?<=[。！？；!?;\n])")
 _QNUM = re.compile(r"(-?\d+(?:\.\d+)?)\s*(%|个百分点|亿元|万元|元|亿股|万股|股|亿|万|倍|次|天|个交易日|分)?")
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
@@ -36,11 +39,18 @@ SCALES = (1.0, 1e4, 1e8, 100.0, 0.01, 1e-4, 1e-8)
 PERIOD = re.compile(r"(?<![\d.])\d+\s*(?:个)?(?:交易日|日|天|个月|月|年|季度|季|周)(?!元|股)")
 
 
+class AssistantClaim(ClaimDraft):
+    """助手的声明：harness 的 ClaimDraft 加两个可选的绑定字段（U1）。旧输出没有这两个字段照样能解析；
+    代码不依赖它们——正文与证据元数据的比对总会做，填了就再多比一项。period / metric / unit 沿用 ClaimDraft。"""
+    subject: str | None = Field(None, description="这条声明说的是哪只股票（代码，例如 600519.SH）")
+    scope: str | None = Field(None, description="口径，例如 归母、扣非、合并、累计、单季、同比、环比；没有特别口径就不填")
+
+
 class AssistantOutput(BaseModel):
     as_of: str
     tickers: list[str] = Field(default_factory=list)
     answer: str = Field(description="对问题的简短中文回答（不超过 300 字）。里面出现的每个数字都必须来自 claims 里的声明")
-    claims: list[ClaimDraft] = Field(default_factory=list)
+    claims: list[AssistantClaim] = Field(default_factory=list)
     abstain: bool = False
     abstain_reason: str | None = None
 
@@ -108,7 +118,9 @@ def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
     return bad
 
 
-def compose(output: dict, evidence: dict[str, dict]) -> dict:
+def compose(output: dict, evidence: dict[str, dict], names: dict[str, str] | None = None, bind: bool = True) -> dict:
+    """names：股票简称 → 代码（主体绑定用；None 时只认正文里带后缀的代码）。bind=False 关闭五字段绑定（U1 之前的行为，评估用作基线）。"""
+    from quantmind.v2.assistant.binding import check_claim
     claims = output.get("claims") or []
     by_id = {c["local_id"]: c for c in claims}
     checks = {c.local_id: c for c in verify({"claims": claims}, evidence)}
@@ -127,9 +139,15 @@ def compose(output: dict, evidence: dict[str, dict]) -> dict:
             if bad:
                 status = "unsourced_number"
                 notes.append(f"正文数字找不到出处：{'、'.join(bad)}")
+        binding = []
+        if bind and status in PASS:
+            probs, binding = check_claim(c, by_id, evidence, names)
+            if probs:
+                status = "binding_mismatch"
+                notes += [f"{p.kind}：{p.msg}" for p in probs]
         row = {"local_id": c["local_id"], "claim_type": c["claim_type"], "text": c["text"], "value": c.get("value"),
                "unit": c.get("unit"), "evidence_ids": [r["evidence_id"] for r in refs],
-               "status": status, "status_cn": STATUS_CN.get(status, status), "notes": notes}
+               "status": status, "status_cn": STATUS_CN.get(status, status), "notes": notes, "binding": binding}
         (kept if status in PASS else removed).append(row)
     ok = {k["local_id"] for k in kept}
     allowed: set[float] = set()
@@ -151,4 +169,5 @@ def compose(output: dict, evidence: dict[str, dict]) -> dict:
     return {"answer": "".join(sentences).strip(), "claims": kept, "removed": removed,
             "verification": {"n_claims": n, "n_passed": len(kept), "n_failed": n - len(kept),
                              "n_answer_sentences_removed": len(dropped),
-                             "verifier": "quantmind/line_a/harness/verifier.py（F7，代码校验）+ 助手层的两条收紧（answer.py）"}}
+                             "verifier": "quantmind/line_a/harness/verifier.py（F7，代码校验）+ 助手层的两条收紧（answer.py）"
+                                         + (" + 五字段绑定（binding.py）" if bind else "")}}

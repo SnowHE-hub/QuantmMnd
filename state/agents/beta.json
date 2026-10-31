@@ -73,6 +73,16 @@
    "followups": [
     "持久化每天的诊断 / 盘前计划快照以做严格回看：只写了设计说明（docs/v2/postmarket.md，本机私密目录、按月 JSONL 只追加、sha256 哈希链），未实现"
    ]
+  },
+  "U1": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "518aeeb",
+    "29320a1",
+    "1fbd944"
+   ],
+   "notes": "预登记 518aeeb（先于评估）；实现 29320a1（binding.py 五字段绑定、computed 分子分母分别绑定、AssistantClaim 可选 subject/scope、compose bind 开关）冻结后才跑测试集；结果 1fbd944：测试集检出 888/900=98.67%（97.7–99.2%），误拒 12/1401=0.86%（0.49–1.49%），每类 ≥97.3%，基线只拒 1.78%；S1 冒烟重放 10 条全保留。开发集调了三轮 + 新种子复核。文档 docs/v2/assistant.md。",
+   "blockers": []
   }
  }
 }
