@@ -498,13 +498,19 @@ def _t052_key(w, aum, n, boards):
 def t052_data():
     if not (PANEL.exists() and all((T052 / _t052_key(*p) / "nav.parquet").exists() for p in PRIMARY)):
         pytest.skip("T-052 data not available")
-    from quantmind.v2.arena.data import SOURCES, load
+    from quantmind.v2.arena.data import SOURCES, fwd_root_covering, load
     from quantmind.v2.arena.engine import t052_windows
     w = t052_windows()
     start = min(s for s, _ in w.values())
     end = max(e for _, e in w.values())
+    # 滑点用的 Amihud 月度面板在前瞻根目录里，生产会轮换（20261023 已被清掉）：先用 T-052 原来的目录，不在就用日期 ≥ end 的
+    # 最近一份；都没有就 skip。换目录不放宽判定：下面仍要求与 T-052 存档逐日一致（总资产差 < 0.01 元、成交逐笔一致）。
+    fwd = fwd_root_covering(start, end)
+    if fwd is None:
+        pytest.skip(f"no fwd_root under /home/lenovo/qm_fwd_root has all Amihud months for {start.date()}..{end.date()} "
+                    "(T-052 used 20261023/main, rotated away by production)")
     # 与矩阵相同的加载方式（Market 往前多留 240 天、三个打分源、风格特征），而不是 T-052 的精简构建：证明矩阵用的数据路径也能复现
-    return load(start, end, sources=SOURCES, features=True)
+    return load(start, end, sources=SOURCES, features=True, fwd_root=fwd)
 
 
 @pytest.mark.timeout(1200)

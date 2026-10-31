@@ -86,6 +86,25 @@ def _amihud(start: pd.Timestamp, end: pd.Timestamp, fwd: Path) -> pd.DataFrame:
                       for m in months.astype(str)])
 
 
+def fwd_root_covering(start: pd.Timestamp, end: pd.Timestamp, prefer: Path | None = None,
+                      base: Path = FWD_ROOT) -> Path | None:
+    """含 _amihud(start, end) 要读的全部月度文件的前瞻根目录（<base>/<YYYYMMDD>/main）。
+    生产会轮换前瞻根目录（2026-10-31 时 20261023 已经不在，只剩 20261028～30），所以：先用 prefer（缺省 = T-052 / G3 用的
+    sim_data.FWD）；不在就取日期 ≥ end 的最早一份（离 end 最近；月度文件里 end 之后多出来的日子，按时点取数时用不到）；
+    都没有 → None，由调用方如实报告（测试 skip 并写明原因），不换成更早的、缺月份的目录。
+    换了目录之后是否仍逐日等价，由调用方的等价 / 重跑核对来判断，这里不假设。"""
+    months = pd.period_range(pd.Timestamp(start) - pd.Timedelta(days=31), pd.Timestamp(end).strftime("%Y-%m"), freq="M")
+
+    def ok(root: Path) -> bool:
+        return all((root / f"data/gpu_v1/panel/base/{m}.parquet").exists() for m in months.astype(str))
+    prefer = Path(prefer) if prefer is not None else sim_data().FWD
+    if ok(prefer):
+        return prefer
+    e = pd.Timestamp(end).strftime("%Y%m%d")
+    cands = sorted(p / "main" for p in Path(base).glob("2*") if p.name.isdigit() and p.name >= e)
+    return next((c for c in cands if ok(c)), None)
+
+
 def _family_on_dates(fam: str, h: str, dates: pd.DatetimeIndex) -> pd.Series | None:
     """与 eval_primary.load_family 同一取法（各折 parquet 拼接，index = (as_of, ticker)），但每个折文件读进来就只留 dates。"""
     files = sorted((ROOT / "data/gpu_v1/preds" / f"{fam}_{h}").glob("fold_*.parquet"))
@@ -234,6 +253,16 @@ class ArenaData:
         out = pd.DataFrame({"vol60": vol, "beta120": beta, "mom60": mom}, index=self.cols)
         self._cache[key] = out
         return out
+
+    def reversal(self, d, k: int = 5) -> pd.Series:
+        """短期反转分数 = −(复权收盘 d / k 个交易日前的复权收盘 − 1)：近 k 日跌得越多分数越高。只用第 i 行（d）与第 i − k 行；
+        复权收盘按前值填（停牌期间不变，和引擎估值同一口径）；任何一端没有价格就是 NaN。"""
+        i = self._i(d)
+        if i < k:
+            return pd.Series(np.nan, index=self.cols)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = self._adjc[i] / self._adjc[i - k] - 1
+        return pd.Series(-r, index=self.cols)
 
     def turnover20(self, d) -> pd.Series:
         """自由流通换手率近 20 个交易日平均（≥ 10 日有值）；没有 daily_basic 时返回空。"""

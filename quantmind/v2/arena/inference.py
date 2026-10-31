@@ -7,6 +7,7 @@
 - 块长：20 日为主；10 / 40 / 60 日与修正版 Politis–White（Patton, Politis & White 2009 的循环块自助版本）为敏感性。
 - 功效：解析 MDE（单侧 α 与 80% 功效）与模拟功效（把中心化的 d_t 按块重采样再加上年化 1pp / 2pp 的常数效应）。
 θ 是"年化净简单日收益差"= 252 × mean(d_t)，不是 CAGR 或终值的差。
+另有 U3 稳健性附录用的 HAC 标准误（hac_se / driscoll_kraay / hac_test，2026-10-31，不属于登记的判定，不改写 G3 结论）。
 """
 from __future__ import annotations
 
@@ -148,3 +149,54 @@ def simulated_power(d, effects_ann=(0.01, 0.02), alphas=(0.05, 0.0125), reps: in
                 rej[a] += p <= a
         out[f"{eff:.2f}"] = {str(a): rej[a] / reps for a in alphas}
     return {"reps": reps, "n_boot": n_boot, "block": block, "rejection_rate": out}
+
+
+# ------------------------------------------------------------------ U3：目标日聚类的 HAC 标准误（只作稳健性）
+def nw_lag(n: int) -> int:
+    """Newey–West 常用的自动滞后：⌊4 (n / 100)^(2/9)⌋（n = 1,123 时为 6）。"""
+    return int(math.floor(4 * (n / 100) ** (2 / 9)))
+
+
+def _bartlett_lrv(h: np.ndarray, lags: int) -> float:
+    """Σ_t h_t 的长期方差 / n：γ0 + 2 Σ_{l=1..L} (1 − l / (L + 1)) γ_l，γ_l = Σ h_t h_{t−l} / n（h 已去均值）。"""
+    n = len(h)
+    s = float(h @ h) / n
+    for lag in range(1, min(int(lags), n - 1) + 1):
+        s += 2 * (1 - lag / (lags + 1)) * float(h[lag:] @ h[:-lag]) / n
+    return max(s, 0.0)
+
+
+def hac_se(d, lags: int) -> float:
+    """时间序列均值的 Newey–West（Bartlett 核）标准误，日频、未年化；lags = 0 即普通的 √(Σu² / n²)。没有小样本修正。"""
+    x = np.asarray(d, dtype=float)
+    u = x - x.mean()
+    return math.sqrt(_bartlett_lrv(u, lags) / len(x))
+
+
+def driscoll_kraay(D, lags: int) -> float:
+    """面板 D（行 = 目标日，列 = 相位；可以有 NaN）合并均值的 Driscoll–Kraay 标准误：同一目标日的各相位观测作为一个聚类
+    （允许相位之间任意相关），聚类和 h_t = Σ_i (x_it − μ̂) 之间再用 Bartlett 核允许 lags 天的序列相关。
+    Var(μ̂) = n × LRV(h) / N²（N = 观测总数，n = 日数）。平衡面板下 μ̂ = mean(d_t)，结果与对 d_t 做 hac_se 相同。"""
+    X = np.asarray(D, dtype=float)
+    if X.ndim == 1:
+        X = X[:, None]
+    ok = ~np.isnan(X)
+    N = int(ok.sum())
+    mu = float(np.nansum(X) / N)
+    h = np.where(ok, X - mu, 0.0).sum(axis=1)
+    h = h[ok.any(axis=1)]
+    n = len(h)
+    return math.sqrt(n * _bartlett_lrv(h, lags) / N ** 2)
+
+
+def hac_test(D, lags: int) -> dict:
+    """θ = 252 × 合并均值；se 用 Driscoll–Kraay（D 一维时即 Newey–West）；单侧 p = 1 − Φ(θ / se)（正态近似）；双侧 95% 区间。"""
+    from statistics import NormalDist
+    X = np.asarray(D, dtype=float)
+    th = float(np.nanmean(X) * ANN)
+    se = driscoll_kraay(X, lags) * ANN
+    t = th / se if se > 0 else float("nan")
+    z = NormalDist()
+    return {"theta": th, "se_ann": float(se), "t": float(t), "lags": int(lags),
+            "p_one_sided_normal": float(1 - z.cdf(t)) if se > 0 else None,
+            "ci95": [float(th - 1.959963984540054 * se), float(th + 1.959963984540054 * se)]}

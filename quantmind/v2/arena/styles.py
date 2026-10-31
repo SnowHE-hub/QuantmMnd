@@ -11,6 +11,8 @@ transform(ctx) 拿到决策日 d、与 _decide 相同过滤后的候选（近 10
 - BAL 均衡：ENS20，同一申万一级行业最多 max(1, ⌊0.2 N⌋) 只（按 ENS20 顺序贪心，超出的不进候选）；
 - AGG 激进：0.5 × ENS20 百分位 + 0.5 × (60 日动量、20 日换手两项百分位的平均)，选股池放宽到 PIT adv20 前 3000；
 - CON 共识：ENS20、ENS63、RIDGE20 三个百分位都在前 30% 才入选，按三者平均排；任何一个源这天没有分数就不调仓。
+另有一个不进矩阵的朴素基线（U3 稳健性附录用，2026-10-31，不属于 V2-G2 预登记）：
+- REV5 5 日短期反转：近 5 个交易日复权涨幅最低的排前面（分数 = −5 日涨幅），池子、N、调仓、执行与 ENS 完全相同。
 以后接 Alpha 的四维评分：data.add_scores("PILLAR_X", df) 之后 register_style(blend_style(...))，不改引擎。
 """
 from __future__ import annotations
@@ -151,6 +153,15 @@ def _consensus(ctx: StyleContext) -> pd.Series | None:
     return p[agree].mean(axis=1).sort_index()
 
 
+REV_K = 5
+
+
+def _reversal(ctx: StyleContext) -> pd.Series | None:
+    """朴素基线：A 股 5 日短期反转（决策日 d 收盘时已知：复权收盘 d 与 5 个交易日前）。候选里一个分数都没有 → 不调仓。"""
+    r = ctx.data.reversal(ctx.d, REV_K).reindex(ctx.eligible).dropna()
+    return r.sort_index() if len(r) else None
+
+
 def blend_style(key: str, label: str, weights: dict[str, float], *, universe_size=INHERIT,
                 description: str = "") -> StyleSpec:
     """按若干打分源百分位的加权平均排序（例如四维评分 + ENS）。任何一个源这天没有分数就不调仓。"""
@@ -189,3 +200,6 @@ register_style(StyleSpec("AGG", "激进", ("ENS20",), _aggressive, universe_size
                          description="0.5 × ENS20 百分位 + 0.5 × (60 日动量、20 日换手百分位平均)；选股池放宽到 adv20 前 3000（允许小盘）"))
 register_style(StyleSpec("CON", "共识", CON_SOURCES, _consensus, params={"quantile": CON_Q},
                          description="ENS20、ENS63、RIDGE20 都在前 30% 才入选，按三者百分位平均排；缺任何一个源就不调仓"))
+register_style(StyleSpec("REV5", "朴素基线：5 日反转", (), _reversal, params={"lookback_td": REV_K},
+                         description="分数 = −(复权收盘 d / 5 个交易日前 − 1)，近 5 日跌得最多的排前面；不用任何模型打分。"
+                                     "只用于 U3 稳健性附录（与 K 块同窗口、同池子、同 N、同调仓、同执行），不进矩阵、不属于预登记"))
