@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T12:01:14+11:00",
+ "updated_at": "2026-10-31T16:34:56+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1430,15 +1430,15 @@
       {
        "id": "D3",
        "title": "接入每日流程（软步骤）与早盘公告增量刷新",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "orchestrator",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
-       "git_commit": "5ffa7c7",
-       "resume_context": "Judge: 代码正确（逐位复算、变异全抓）；阻塞在入口脚本：rc 死等、3G 不够、无单实例锁、跳日不补、文档过时",
+       "git_commit": "8291752",
+       "resume_context": "Judge P4.2-D3 B1-B3 返工完成: 仓库内运行器、4G 上限、单实例锁、缺口补齐、文档重写(dc44abd); 相关测试 29 passed; 待 Judge 复验",
        "depends_on": [
         "D1",
         "D2"
@@ -1483,6 +1483,12 @@
          "status": "rework",
          "commit": null,
          "note": "Judge: 代码正确（逐位复算、变异全抓）；阻塞在入口脚本：rc 死等、3G 不够、无单实例锁、跳日不补、文档过时"
+        },
+        {
+         "at": "2026-10-31T16:34:56+11:00",
+         "status": "verifying",
+         "commit": "8291752",
+         "note": "Judge P4.2-D3 B1-B3 返工完成: 仓库内运行器、4G 上限、单实例锁、缺口补齐、文档重写(dc44abd); 相关测试 29 passed; 待 Judge 复验"
         }
        ]
       }
