@@ -1,12 +1,13 @@
 """quantmind.v2.api.premarket — 盘前作战（Delta D1）的只读接口.
 
 - GET /api/v2/premarket/meta                                   规则参数（态势 → 风格映射、候选过滤、仓位与挂单公式的参数）与最新可用日期
-- GET /api/v2/premarket/{date}?account=&capital=               决策日 date（YYYY-MM-DD 或 latest）的盘前计划：
+- GET /api/v2/premarket/{date}?account=                        决策日 date（YYYY-MM-DD 或 latest）的盘前计划（本金放在请求头 X-QM-Capital，不进查询串）：
       态势定调、推荐风格、持仓操作清单（account 指定时，来自 B4 持仓诊断）、精选候选（四维拆解、买入逻辑、风险、建议仓位、挂单区间）
 
 只读：只读已经算好的文件（regime-v3 标注、pillars-v4 评分 / 否决 / 特征、ENS 评分、历史超额映射、涨跌停价）与本机持仓库，
 不触发计算、下载或模型调用（不调用 DeepSeek / 任何外部模型）。个人持仓只在本机：整个接口只接受本机请求（与 /api/v2/holdings 同一个检查），
-带账户的响应 Cache-Control: no-store；访问日志里的查询参数（账户 id、本金）脱敏成 ***。
+本金是个人数据：只从请求头 X-QM-Capital 读（不进 URL、浏览器历史、页面出处脚注和访问日志）；带账户或本金的响应 Cache-Control: no-store；
+访问日志里的查询参数（账户 id）脱敏成 ***。
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import threading
 from collections import OrderedDict
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
 from quantmind.v2.api.holdings import require_local
 
@@ -129,11 +130,15 @@ def meta() -> dict:
 
 
 @router.get("/{date}")
-def plan(date: str, response: Response, account: str | None = Query(None), capital: float | None = Query(None, gt=0, lt=1e10),
+def plan(date: str, response: Response, account: str | None = Query(None),
+         x_qm_capital: float | None = Header(None, gt=0, lt=1e10),
          loader=Depends(get_inputs_dep), diag_fn=Depends(get_account_diag_dep)) -> dict:
     from quantmind.v2.premarket.build import build_plan
     if account is not None and not ACCOUNT.match(account):
         raise HTTPException(400, "account 只能是字母、数字、下划线、短横线（≤ 64 个字符）")
+    capital = x_qm_capital
+    if capital is not None:
+        response.headers["Cache-Control"] = "no-store"
     d = _resolve(date)
     inp = loader(d)
     if inp.scores is None and inp.regime is None:
@@ -149,6 +154,6 @@ def plan(date: str, response: Response, account: str | None = Query(None), capit
     if acct is not None:
         out["account"] = {"id": acct.get("id"), "name": acct.get("name"), "style_preference": acct.get("style_preference"),
                           "capital": acct.get("capital"), "boards": acct.get("boards")}
-    out["capital_source"] = ("请求参数 capital" if capital is not None else
+    out["capital_source"] = ("请求头 X-QM-Capital" if capital is not None else
                              "账户本金" if acct is not None and acct.get("capital") else None)
     return out

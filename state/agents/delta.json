@@ -1,6 +1,6 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-26T17:42:25+11:00",
+ "updated_at": "2026-10-31T09:30:00+11:00",
  "tasks": {
   "F1": {
    "status": "completed",
@@ -47,16 +47,20 @@
   "D1": {
    "status": "verifying",
    "commits": [
-    "见 v2/delta 上 42d7c0b 之后的 D1 提交"
+    "见 v2/delta 上 42d7c0b 之后的 D1 提交",
+    "0b1ea82 (require_positive_kelly 来历说明)",
+    "315624f (Judge P4.2-D1 返工：B1 PIT 测试选日期 / 跳过、B2 ruff 清零、S1 风格措辞“现有证据不支持”、S2 本金走请求头 X-QM-Capital + no-store、S5 十分位 0 起与“20d 日”)"
    ],
    "notes": [
     "后端 quantmind/v2/premarket/{build,sizing}.py + configs/v2/premarket.yaml + quantmind/v2/api/premarket.py（GET /api/v2/premarket/meta、/api/v2/premarket/{date|latest}?account=&capital=，只接受本机请求，访问日志查询参数脱敏）；按主控指令放在 quantmind/v2/premarket/，与 checkpoint files_domain 写的 quantmind/v2/daily/premarket.py、quantmind/v2/api/daily.py 不同",
     "仓位 = min(0.02/σ_HAR, 0.25·μ/(σ²·20/252), 10%)，受“态势上限 × 本金 − 持仓市值”的剩余额度约束；股数按板块申报单位向下取整并含买入费用；挂单区间 = [max(20 日支撑, 收盘 − ATR14), 收盘]，截到下一交易日涨跌停；参考止损同 exits R1",
     "推荐风格是规则映射，页面与接口都标“未经 A5 / G3 验证”；μ 来自临时 ENS 十分位的历史 20 日超额（interim，含模型选择偏差）",
     "候选过滤加了“凯利上限 > 0”（require_positive_kelly）：真实数据 2026-10-23 上四维合成前十的 ENS 都在低分位、μ ≤ 0，不加这条前十全部是 0 仓位；这条是看到结果后加的过滤规则（不是按回测收益挑的），已在汇报里说明",
-    "验证（dev 栈 5181 → 8790，测试库）：build 0 错误；unit 21/21；E2E 全套 104/104；契约 39/39；pytest tests/v2 394 passed（含 test_premarket 55）；同步脚本 42/42；D1 变异 14/14 抓到"
+    "验证（dev 栈 5181 → 8790，测试库）：build 0 错误；unit 21/21；E2E 全套 104/104；契约 39/39；pytest tests/v2 394 passed（含 test_premarket 55）；同步脚本 42/42；D1 变异 14/14 抓到",
+    "返工验证：ruff（quantmind/v2 scripts/v2 tests/v2）0 条；pytest tests/v2/test_premarket.py 57 passed（capped 1200M）；前端 tsc 0 错误、unit 27/27；E2E d 组本轮没有重跑：8790 / 8791 已被主控停掉，等回填完成后再起一个复跑（D6 改成断言本金只在请求头、URL 里没有 capital）。S3（页面显示 ENS score_date）、S4（输入缓存指纹）、S6（数据管线）、S7（H1 依赖账户列表为空）本轮没做。"
    ],
-   "blockers": []
+   "blockers": [],
+   "judge": "P4.2-D1：rework（B1、B2）→ 已修，等待复验"
   },
   "F3": {
    "status": "done_awaiting_judge",
@@ -67,9 +71,17 @@
     "前端 frontend/src/components/arena/ArenaLabView.tsx + api/arena.ts + align.ts：确认性比较、指标表、市场阶段分段、近20日排行榜、同屏净值（页面数字全来自 /api/v2/arena/*，红涨绿跌）",
     "修复：同屏净值面板在接口后台刷新时清空已选组合（重置依赖改为批次/资金档/矩阵大小）",
     "验证：build 0 错误；unit 25/25；E2E 115/115（组 a 14/14，含空矩阵/单档/缺字段构造）；契约 39/39",
-    "E2E 在 WSL 用 Windows 的 node.exe 跑（Edge CDP 在 Windows 本地）；frontend/node_modules 为 npm ci 新装（已 gitignore）"
+    "E2E 在 WSL 用 Windows 的 node.exe 跑（Edge CDP 在 Windows 本地）；frontend/node_modules 为 npm ci 新装（已 gitignore）",
+    "10-31 对账：无人值守会话提交的 7150af8 与我 10-26 的 F3 工作逐文件一致（arena.ts / align.ts / ArenaLabView.tsx / E2E / units / App / Placeholders），只多了一处它自己的改动：同屏净值重置选择的依赖从 [runs.data] 改成 [aum, batch, n]（接口后台刷新不清掉已选组合），是改进，保留。"
    ],
    "blockers": []
+  },
+  "F4": {
+   "status": "paused",
+   "notes": [
+    "主控 10-31 要求暂停；工作区里有未提交的 F4 草稿：frontend/src/components/postmarket/PostmarketView.tsx、api/postmarket.ts、App / Sidebar 接线、删除 Placeholders.tsx、E2E P 组、unit U26–U27。E2E P 组在 5182 / 9226 → 8791 上跑过一轮：P1–P3、P5–P7 通过，P4 与 PW 系列因 vite 被外部结束而中断，需复跑。",
+    "运行副本改用 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev_delta（Judge 用 frontend_v2dev 做变异，不能同步过去）。"
+   ]
   }
  }
 }

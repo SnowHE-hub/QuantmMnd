@@ -9,14 +9,15 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from quantmind.line_a.sim_account import LOT, board_of, limit_pct, limit_price
-from quantmind.v2.premarket import build as B
-from quantmind.v2.premarket import sizing as S
+from quantmind.v2.premarket import build as pb
+from quantmind.v2.premarket import sizing as sz
 
 REPO = Path(__file__).resolve().parents[2]
 AS_OF = pd.Timestamp("2026-10-23")
@@ -26,7 +27,7 @@ PILLARS = ("fundamental", "events", "flow", "price")
 
 @pytest.fixture(scope="module")
 def cfg():
-    return B.load_cfg()
+    return pb.load_cfg()
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +76,7 @@ SPEC = {   # ticker: (综合分, 维度数, 特征, ENS 百分位, 备注)
 }
 
 
-def _inputs(**over) -> B.PlanInputs:
+def _inputs(**over) -> pb.PlanInputs:
     sc = pd.DataFrame({t: _row(v[0], v[1], unk="R9（测试：数据不足）" if t == "300001.SZ" else "") for t, v in SPEC.items()}).T
     for c in sc.columns:
         if c.startswith(("score_", "coverage_", "composite_eqw")):
@@ -94,12 +95,12 @@ def _inputs(**over) -> B.PlanInputs:
     veto = pd.DataFrame({"ticker": ["600002.SH"], "rule": ["V1_test"], "evidence_id": ["pillars:test:2026-10-23:600002.SH:veto:V1_test"]})
     defs = {f"f_{p}_{k}": {"definition": f"测试特征 {p} {k}", "unit": "比例", "direction": 1, "pillar": p}
             for p in PILLARS for k in ("good", "bad")}
-    kw = dict(as_of=AS_OF, next_session=NEXT, regime=regime, regime_file="regime_test.parquet", regime_rule="regime-test",
-              scores=sc, veto=veto, features=ft, pillars_rule="pillars-test", feature_defs=defs, ens=ens, expected=expected,
-              limit_up_close={"600005.SH": 11.0, "600001.SH": 11.0}, limit_source="stk_limit_test:20261023",
-              names={t: f"样本{i}" for i, t in enumerate(SPEC)}, notes=[])
+    kw = {"as_of": AS_OF, "next_session": NEXT, "regime": regime, "regime_file": "regime_test.parquet", "regime_rule": "regime-test",
+          "scores": sc, "veto": veto, "features": ft, "pillars_rule": "pillars-test", "feature_defs": defs, "ens": ens, "expected": expected,
+          "limit_up_close": {"600005.SH": 11.0, "600001.SH": 11.0}, "limit_source": "stk_limit_test:20261023",
+          "names": {t: f"样本{i}" for i, t in enumerate(SPEC)}, "notes": []}
     kw.update(over)
-    return B.PlanInputs(**kw)
+    return pb.PlanInputs(**kw)
 
 
 def _diag(mv: float = 30000.0) -> dict:
@@ -114,7 +115,7 @@ def _diag(mv: float = 30000.0) -> dict:
 
 def _plan(cfg, ecfg, **kw):
     inp = kw.pop("inp", None) or _inputs()
-    return B.build_plan(inp, cfg=cfg, exits_cfg=ecfg, **kw)
+    return pb.build_plan(inp, cfg=cfg, exits_cfg=ecfg, **kw)
 
 
 # ---------------------------------------------------------------------------- 纯函数
@@ -122,11 +123,11 @@ COSTS = {"commission_rate": 0.00025, "min_commission": 5.0, "transfer_rate": 0.0
 
 
 def test_buy_fees_min_commission_transfer_no_stamp():
-    f = S.buy_fees(10000.0, COSTS)
+    f = sz.buy_fees(10000.0, COSTS)
     assert f["commission"] == pytest.approx(5.0) and f["transfer"] == pytest.approx(0.1) and f["stamp"] == 0.0
-    f = S.buy_fees(100000.0, COSTS)
+    f = sz.buy_fees(100000.0, COSTS)
     assert f["commission"] == pytest.approx(25.0) and f["total"] == pytest.approx(26.0)
-    assert S.buy_fees(0.0, COSTS)["total"] == 0.0
+    assert sz.buy_fees(0.0, COSTS)["total"] == 0.0
 
 
 def test_sell_stamp_rate_matches_spec():
@@ -138,7 +139,7 @@ def test_sell_stamp_rate_matches_spec():
 @pytest.mark.parametrize("ticker,price", [("600001.SH", 10.0), ("300001.SZ", 20.0), ("688001.SH", 37.0), ("830001.BJ", 12.3)])
 @pytest.mark.parametrize("cap", [3000.0, 8000.0, 15000.0, 100000.0])
 def test_lot_rounding_by_board(ticker, price, cap, cfg):
-    s = S.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=cap * 10, budget_left=cap, price=price, ticker=ticker,
+    s = sz.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=cap * 10, budget_left=cap, price=price, ticker=ticker,
                         p=cfg["sizing"], costs=COSTS)
     lo, step = LOT[board_of(ticker)]
     n = s["shares"]
@@ -147,20 +148,20 @@ def test_lot_rounding_by_board(ticker, price, cap, cfg):
         assert n >= lo and (n - lo) % step == 0
         if board_of(ticker) in ("MAIN", "CHINEXT"):
             assert n % 100 == 0
-        assert s["cash_needed"] == pytest.approx(n * price + S.buy_fees(n * price, COSTS)["total"])
+        assert s["cash_needed"] == pytest.approx(n * price + sz.buy_fees(n * price, COSTS)["total"])
         assert s["cash_needed"] <= s["value"] + 1e-6                   # 连费用一起付得起
         nxt = n + step                                                 # 多买一个单位就超出
-        assert nxt * price + S.buy_fees(nxt * price, COSTS)["total"] > s["value"]
+        assert nxt * price + sz.buy_fees(nxt * price, COSTS)["total"] > s["value"]
     else:
         assert any("买不起一个最小申报单位" in r for r in s["reasons"])
 
 
 def test_star_board_increments_by_one_share(cfg):
-    s = S.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=1e6, budget_left=10000.0, price=37.0, ticker="688001.SH",
+    s = sz.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=1e6, budget_left=10000.0, price=37.0, ticker="688001.SH",
                         p=cfg["sizing"], costs=COSTS)
     # 10000 元：270 股 × 37 = 9990 + 佣金 5 + 过户费 0.10 = 9995.10 ≤ 10000；271 股超出。按 1 股递增，不是 100 股
     assert s["shares"] == 270 and s["lot"] == {"board": "STAR", "min": 200, "step": 1}
-    s = S.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=1e6, budget_left=7000.0, price=37.0, ticker="688001.SH",
+    s = sz.size_position(sigma=0.02, mu=0.05, mu_lower=0.04, capital=1e6, budget_left=7000.0, price=37.0, ticker="688001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["shares"] == 0                                             # 不足 200 股不买
 
@@ -168,7 +169,7 @@ def test_star_board_increments_by_one_share(cfg):
 def test_sizing_formula_min_of_three(cfg):
     p = cfg["sizing"]
     sigma, mu = 0.30, 0.01
-    s = S.size_position(sigma=sigma, mu=mu, mu_lower=0.005, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=sigma, mu=mu, mu_lower=0.005, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
                         p=p, costs=COSTS)
     w_vt = p["vol_target_name"] / sigma
     w_k = p["kelly_fraction"] * mu / (sigma ** 2 * p["kelly_horizon_td"] / 252)
@@ -176,35 +177,35 @@ def test_sizing_formula_min_of_three(cfg):
     assert s["weight"] == pytest.approx(min(w_vt, w_k, p["max_weight_name"]))
     assert s["binding"] == {w_vt: "波动目标", w_k: "凯利上限", p["max_weight_name"]: "单票上限"}[min(w_vt, w_k, p["max_weight_name"])]
     assert s["value"] == pytest.approx(s["weight"] * 1e6)
-    s = S.size_position(sigma=0.05, mu=0.2, mu_lower=0.1, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH", p=p, costs=COSTS)
+    s = sz.size_position(sigma=0.05, mu=0.2, mu_lower=0.1, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH", p=p, costs=COSTS)
     assert s["binding"] == "单票上限" and s["weight"] == pytest.approx(p["max_weight_name"])
 
 
 def test_kelly_zero_when_mu_not_positive(cfg):
     for mu in (0.0, -0.01):
-        s = S.size_position(sigma=0.3, mu=mu, mu_lower=mu - 0.01, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
+        s = sz.size_position(sigma=0.3, mu=mu, mu_lower=mu - 0.01, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
                             p=cfg["sizing"], costs=COSTS)
         assert s["w_kelly"] == 0.0 and s["weight"] == 0.0 and s["shares"] == 0
         assert any("凯利上限为 0" in r for r in s["reasons"])
 
 
 def test_sizing_budget_binds(cfg):
-    s = S.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=5000.0, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=5000.0, price=10.0, ticker="600001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["binding"] == "剩余额度" and s["value"] == pytest.approx(5000.0) and s["shares"] == 400
-    s = S.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=0.0, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=0.0, price=10.0, ticker="600001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["shares"] == 0 and any("剩余额度已用完" in r for r in s["reasons"])
 
 
 def test_sizing_missing_inputs_are_none_with_reason(cfg):
-    s = S.size_position(sigma=None, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=None, mu=0.02, mu_lower=0.01, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["weight"] is None and s["shares"] is None and s["reasons"]
-    s = S.size_position(sigma=0.3, mu=None, mu_lower=None, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=0.3, mu=None, mu_lower=None, capital=1e6, budget_left=None, price=10.0, ticker="600001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["w_kelly"] is None and s["weight"] is None and "凯利上限无法计算" in s["reasons"][0]
-    s = S.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=None, budget_left=None, price=10.0, ticker="600001.SH",
+    s = sz.size_position(sigma=0.3, mu=0.02, mu_lower=0.01, capital=None, budget_left=None, price=10.0, ticker="600001.SH",
                         p=cfg["sizing"], costs=COSTS)
     assert s["weight"] is not None and s["value"] is None and s["shares"] is None and "没有本金" in s["reasons"][-1]
 
@@ -213,10 +214,10 @@ def test_sizing_missing_inputs_are_none_with_reason(cfg):
     ("600001.SH", 10.0, 0.4, 9.8), ("600001.SH", 10.0, 2.0, None), ("300001.SZ", 20.0, 6.0, 1.0), ("688001.SH", 37.0, 9.0, 20.0),
     ("830001.BJ", 12.3, 5.0, None), ("600001.SH", 10.0, 0.4, 10.5)])
 def test_entry_zone_within_limits(ticker, close, atr, support, cfg):
-    lim = S.next_limits(ticker, close, NEXT, False)
+    lim = sz.next_limits(ticker, close, NEXT, False)
     pct = limit_pct(ticker, NEXT, False)
     assert lim["up"] == limit_price(close, pct, True) and lim["down"] == limit_price(close, pct, False)
-    z = S.entry_zone(ticker, close, atr, support, lim, cfg["entry"])
+    z = sz.entry_zone(ticker, close, atr, support, lim, cfg["entry"])
     assert lim["down"] - 1e-9 <= z["low"] <= z["high"] <= lim["up"] + 1e-9
     assert round(z["low"] * 100) == pytest.approx(z["low"] * 100) and round(z["high"] * 100) == pytest.approx(z["high"] * 100)
     expect_low = max(close - cfg["entry"]["atr_low"] * atr, support if support is not None else -math.inf)
@@ -229,18 +230,18 @@ def test_entry_zone_within_limits(ticker, close, atr, support, cfg):
 
 
 def test_entry_zone_missing_atr():
-    z = S.entry_zone("600001.SH", 10.0, None, 9.8, {"up": 11.0, "down": 9.0}, {"atr_low": 1.0, "atr_high": 0.0, "tick": 0.01})
+    z = sz.entry_zone("600001.SH", 10.0, None, 9.8, {"up": 11.0, "down": 9.0}, {"atr_low": 1.0, "atr_high": 0.0, "tick": 0.01})
     assert z["low"] is None and z["high"] is None and "ATR14" in z["reason"]
 
 
 def test_reference_stop_same_as_exits_r1(ecfg):
     r1 = ecfg["rules"]["R1_atr_stop"]
-    s = S.reference_stop(10.0, 0.2, r1)
+    s = sz.reference_stop(10.0, 0.2, r1)
     a, b = 10.0 - r1["hard_stop_atr_m"] * 0.2, 10.0 * (1 - r1["hard_stop_pct"])
     assert s["stop"] == pytest.approx(round(max(a, b) if r1["hard_stop_combine"] == "tighter" else min(a, b), 2))
-    s = S.reference_stop(10.0, 0.2, r1 | {"hard_stop_min_pct": 0.05})
+    s = sz.reference_stop(10.0, 0.2, r1 | {"hard_stop_min_pct": 0.05})
     assert s["stop"] <= 9.5 + 1e-9
-    assert S.reference_stop(None, 0.2, r1)["stop"] is None
+    assert sz.reference_stop(None, 0.2, r1)["stop"] is None
 
 
 # ---------------------------------------------------------------------------- 计划
@@ -313,13 +314,14 @@ def test_style_mapping_is_labelled_rule(cfg, ecfg):
     from quantmind.v2.regime import load_cfg as rcfg
     states = set(rcfg()["states"])
     assert states <= set(cfg["style_by_regime"])
-    assert "未经 A5 / G3 验证" in cfg["style_label"]
+    assert "现有证据不支持" in cfg["style_label"] and "A5" in cfg["style_label"] and "G3" in cfg["style_label"]
+    assert "未经 A5 / G3 验证" not in cfg["style_label"]           # 旧措辞读作“还没检验”，而现有证据其实不支持
     te = ecfg["rules"]["R8_regime_derisk"]["target_exposure"]
     assert cfg["style_by_regime"]["high_vol_defense"]["exposure_cap"] == te["defensive"]
     assert cfg["style_by_regime"]["liquidity_crisis"]["exposure_cap"] == te["crisis"]
     p = _plan(cfg, ecfg, capital=100000.0)
     assert p["style"]["style"] == "稳健" and p["style"]["label"] == cfg["style_label"]
-    assert any(x["what"] == "推荐风格与仓位上限" and "未经 A5 / G3 验证" in x["label"] for x in p["interim"])
+    assert any(x["what"] == "推荐风格与仓位上限" and "现有证据不支持" in x["label"] for x in p["interim"])
     assert any(x["what"] == "凯利上限的 μ" for x in p["interim"])
 
 
@@ -375,7 +377,7 @@ SRC = [REPO / "quantmind/v2/premarket/build.py", REPO / "quantmind/v2/premarket/
 def test_no_llm_or_network_in_premarket_sources():
     bad = re.compile(r"deepseek|openai|anthropic|requests|httpx|urllib|aiohttp|socket|llm", re.I)
     for f in SRC:
-        code = "\n".join(l for l in f.read_text(encoding="utf-8").splitlines() if l.strip().startswith(("import", "from")))
+        code = "\n".join(ln for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip().startswith(("import", "from")))
         assert not bad.search(code), f
 
 
@@ -392,9 +394,9 @@ def client():
     from fastapi.testclient import TestClient
 
     from quantmind.v2.api import include
-    from quantmind.v2.api import premarket as P
+    from quantmind.v2.api import premarket as pm_api
     app = FastAPI()
-    include(app, P.router)
+    include(app, pm_api.router)
     calls = []
 
     def loader(d):
@@ -408,8 +410,8 @@ def client():
             return None, None, "账户 missing 不存在"
         return {"id": account, "name": "测试", "style_preference": "稳健", "capital": 200000.0, "boards": None}, _diag(), None
 
-    app.dependency_overrides[P.get_inputs_dep] = lambda: loader
-    app.dependency_overrides[P.get_account_diag_dep] = lambda: diag_fn
+    app.dependency_overrides[pm_api.get_inputs_dep] = lambda: loader
+    app.dependency_overrides[pm_api.get_account_diag_dep] = lambda: diag_fn
     c = TestClient(app)
     c.calls = calls
     return c
@@ -422,13 +424,17 @@ def test_router_is_get_only():
 
 
 def test_api_plan(client):
-    r = client.get("/api/v2/premarket/2026-10-23?capital=200000")
+    r = client.get("/api/v2/premarket/2026-10-23", headers={"X-QM-Capital": "200000"})
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["as_of"] == "2026-10-23" and j["capital_source"] == "请求参数 capital" and j["holdings"]["status"] == "no_account"
+    assert j["as_of"] == "2026-10-23" and j["capital_source"] == "请求头 X-QM-Capital" and j["holdings"]["status"] == "no_account"
+    assert j["capital"] == 200000.0 and r.headers.get("cache-control") == "no-store"     # 本金是个人数据：不缓存
     # 没指定账户：600004.SH 不算“已持有”，照常进候选
     assert {x["ticker"] for x in j["candidates"]["rows"]} == {"600001.SH", "688001.SH", "830001.BJ", "300001.SZ", "600004.SH"}
-    assert "cache-control" not in r.headers or r.headers["cache-control"] != "no-store"
+    r0 = client.get("/api/v2/premarket/2026-10-23")
+    assert "cache-control" not in r0.headers and r0.json()["capital"] is None                 # 没有本金、没有账户：公开部分
+    r1 = client.get("/api/v2/premarket/2026-10-23?capital=200000")
+    assert r1.json()["capital"] is None and r1.json()["capital_source"] is None               # 查询串里的本金不再被读取
     r = client.get("/api/v2/premarket/2026-10-23?account=t1")
     assert r.status_code == 200 and r.headers.get("cache-control") == "no-store"
     j = r.json()
@@ -440,7 +446,8 @@ def test_api_validation(client):
     assert client.get("/api/v2/premarket/2026-13-45").status_code == 400
     assert client.get("/api/v2/premarket/20261023").status_code == 400
     assert client.get("/api/v2/premarket/2099-01-02").status_code == 400
-    assert client.get("/api/v2/premarket/2026-10-23?capital=-5").status_code == 422
+    assert client.get("/api/v2/premarket/2026-10-23", headers={"X-QM-Capital": "-5"}).status_code == 422
+    assert client.get("/api/v2/premarket/2026-10-23", headers={"X-QM-Capital": "abc"}).status_code == 422
     assert client.get("/api/v2/premarket/2026-10-23?account=a%20b").status_code == 400
     assert client.get("/api/v2/premarket/2026-10-23?account=missing").status_code == 404
     assert client.get("/api/v2/premarket/2026-10-24").status_code == 404
@@ -455,7 +462,7 @@ def test_api_local_only(client):
 
 def test_api_meta(client):
     j = client.get("/api/v2/premarket/meta").json()
-    assert j["version"] and "未经 A5 / G3 验证" in j["style_label"] and j["source"] == "configs/v2/premarket.yaml"
+    assert j["version"] and "现有证据不支持" in j["style_label"] and j["source"] == "configs/v2/premarket.yaml"
 
 
 def test_mounted_in_api_server():
@@ -475,24 +482,56 @@ def _real_dates():
         return []
 
 
-@pytest.mark.skipif(len(_real_dates()) < 2, reason="no built pillars scores")
+def _pit_date():
+    """真实数据里能做时点检查的决策日：四维评分与态势标注都有这一天，而且态势标注里还有更晚的日子
+    （否则"后面已有数据也不会用到"无从检验）。取满足条件的最后一天；找不到返回 (None, 原因)。"""
+    ds = _real_dates()
+    if not ds:
+        return None, "还没有任何一天的四维评分"
+    try:
+        from quantmind.v2.regime import latest_labels
+        lab, _ = latest_labels()
+    except FileNotFoundError as e:
+        return None, f"没有态势标注：{e}"
+    both = [d for d in ds if pd.Timestamp(d) in lab.index and lab.index.max() > pd.Timestamp(d)]
+    if not both:
+        return None, (f"四维评分（最后 {ds[-1]}）与态势标注（最后 {lab.index.max().date()}）没有一个共同的日子"
+                      "之后还有更晚的态势标注，无法检验“后面已有数据也不会用到”")
+    return both[-1], None
+
+
 def test_real_inputs_point_in_time():
-    """不是最后一天的决策日：用到的态势 / ENS / 历史超额映射都不晚于决策日（后面已有数据也不会用到）。"""
+    """真实数据（只读）：选一个四维评分与态势都有、且之后还有更晚态势的决策日，用到的态势 / ENS / 历史超额映射都不晚于决策日。
+    数据状态不满足时跳过并写明原因（例如四维评分已算到更晚、态势标注还停在评分的最后一天之前）。"""
+    d, why = _pit_date()
+    if d is None:
+        pytest.skip(why)
     from quantmind.v2.regime import latest_labels
-    d = _real_dates()[-2]
-    inp = B.load_inputs(d)
+    inp = pb.load_inputs(d)
     lab, _ = latest_labels()
     assert lab.index.max() > pd.Timestamp(d)                                   # 确实存在更晚的态势
-    assert inp.regime["state"] == lab.loc[pd.Timestamp(d), "state"]
+    assert inp.regime is not None and inp.regime["state"] == lab.loc[pd.Timestamp(d), "state"]
     if inp.ens is not None:
         assert pd.Timestamp(inp.ens.attrs["score_date"]) <= pd.Timestamp(d)
     if inp.expected is not None:
         assert inp.expected["evidence_id"].endswith(f"exit<={d}")
     assert inp.next_session is not None and inp.next_session > pd.Timestamp(d)
-    p = B.build_plan(inp, capital=200000.0)
+    p = pb.build_plan(inp, capital=200000.0)
     json.dumps(p, allow_nan=False, ensure_ascii=False)
     for r in p["candidates"]["rows"]:
         assert r["evidence_ids"] and all(f":{d}:" in e for e in r["evidence_ids"] if e.startswith("pillars:"))
+
+
+def test_pit_date_selection_skips_when_no_later_regime(monkeypatch):
+    """日期选择本身：评分比态势多出几天、或态势停在评分最后一天时，选的是“态势之后还有更晚一天”的共同日期；都没有时给出原因。"""
+    import quantmind.v2.regime as rg
+    idx = pd.DatetimeIndex(["2026-10-21", "2026-10-22", "2026-10-23"])
+    monkeypatch.setattr(rg, "latest_labels", lambda *a, **k: (pd.DataFrame({"state": ["x"] * 3}, index=idx), None))
+    monkeypatch.setattr(sys.modules[__name__], "_real_dates", lambda: ["2026-10-22", "2026-10-23", "2026-10-27"])
+    assert _pit_date() == ("2026-10-22", None)
+    monkeypatch.setattr(sys.modules[__name__], "_real_dates", lambda: ["2026-10-23", "2026-10-27"])
+    d, why = _pit_date()
+    assert d is None and "没有一个共同的日子" in why
 
 
 def test_access_log_redacts_account_and_capital():
@@ -523,7 +562,7 @@ def test_kelly_filter_is_labelled_with_its_history(cfg, ecfg):
     assert "2026-10-26 看到 2026-10-23 的输出后加的规则" in y and "四维合成与 ENS 不一致" in y
     p = _plan(cfg, ecfg, capital=100000.0)
     it = next(x for x in p["interim"] if x["what"] == "候选过滤：凯利上限 > 0")
-    n = p["candidates"]["excluded"][B.KELLY_RULE]["n"]
+    n = p["candidates"]["excluded"][pb.KELLY_RULE]["n"]
     assert "四维合成与 ENS 不一致" in it["label"] and f"排除 {n} 只" in it["label"] and n == 2    # 600006（μ<0）、600009（无 ENS）
     p = _plan(cfg, ecfg, inp=_inputs(ens=None), capital=100000.0)
     assert "没有生效" in next(x for x in p["interim"] if x["what"] == "候选过滤：凯利上限 > 0")["label"]

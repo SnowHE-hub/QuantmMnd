@@ -14,8 +14,10 @@ export interface ApiState<T> {
 }
 
 // version：调用方在写操作之后加 1，强制重新读取同一个接口（例如持仓页录入之后刷新估值）
-export function useApi<T>(path: string | null, version = 0): ApiState<T> {
+// headers：可选的请求头（例如盘前计划的本金 X-QM-Capital：个人数据不放进 URL）；值变了会重新读取
+export function useApi<T>(path: string | null, version = 0, headers: Record<string, string> | null = null): ApiState<T> {
   const endpoint = path ? `/api${path}` : null;
+  const hdrKey = headers ? JSON.stringify(headers) : '';
   const [state, setState] = useState<ApiState<T>>({ endpoint, status: path ? 'loading' : 'idle', data: null, error: null, refreshing: false });
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function useApi<T>(path: string | null, version = 0): ApiState<T> {
       const keep = s.endpoint === endpoint ? s.data : null;
       return { endpoint, status: 'loading', data: keep, error: null, refreshing: keep !== null };
     });
-    fetch(endpoint)
+    fetch(endpoint, hdrKey ? { headers: JSON.parse(hdrKey) as Record<string, string> } : undefined)
       .then(async (r) => {
         if (!alive) return;
         if (r.ok) {
@@ -50,7 +52,7 @@ export function useApi<T>(path: string | null, version = 0): ApiState<T> {
     return () => {
       alive = false;
     };
-  }, [endpoint, version]);
+  }, [endpoint, version, hdrKey]);
 
   return state;
 }

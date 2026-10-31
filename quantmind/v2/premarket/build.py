@@ -9,6 +9,7 @@ load_inputs(as_of) 从磁盘读这些输入（regime-v3 标注、pillars-v4 评�
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -49,10 +50,8 @@ def _clean(x):
     if isinstance(x, pd.Timestamp):
         return str(x.date())
     if hasattr(x, "item") and not isinstance(x, str):
-        try:
+        with contextlib.suppress(ValueError, AttributeError):
             x = x.item()
-        except (ValueError, AttributeError):
-            pass
     if isinstance(x, float) and not math.isfinite(x):
         return None
     return x
@@ -151,7 +150,7 @@ def load_inputs(as_of) -> PlanInputs:
         key = d.strftime("%Y%m%d")
         t = pds.dataset(str(fs[-1])).to_table(columns=["ts_code", "up_limit"], filter=pds.field("trade_date") == key).to_pandas()
         if len(t):
-            lim = dict(zip(t["ts_code"], t["up_limit"].astype(float)))
+            lim = dict(zip(t["ts_code"], t["up_limit"].astype(float), strict=True))
             lsrc = f"{fs[-1].name}:{key}"
         else:
             notes.append(f"{fs[-1].name} 里没有 {key} 的涨跌停价，没法判断收盘封涨停")
@@ -159,7 +158,7 @@ def load_inputs(as_of) -> PlanInputs:
     sb = LAKE / "stock_basic_full.parquet"
     if sb.exists():
         b = pd.read_parquet(sb, columns=["ts_code", "name"])
-        names = dict(zip(b["ts_code"], b["name"]))
+        names = dict(zip(b["ts_code"], b["name"], strict=True))
     return PlanInputs(as_of=d, next_session=nxt, regime=regime, regime_file=reg_file, regime_rule=rcfg.get("rule_version"),
                       scores=sc, veto=veto, features=feat, pillars_rule=pr, feature_defs=defs, ens=ens, expected=expected,
                       limit_up_close=lim, limit_source=lsrc, names=names, notes=notes)
@@ -412,8 +411,7 @@ def build_plan(inp: PlanInputs, *, cfg: dict | None = None, account: dict | None
 def account_diag(account, as_of):
     """本机账本：账户与 B4 持仓诊断（持仓不出本机）。账户不存在 / 库不存在时返回 (None, None, 原因)。"""
     from quantmind.v2.exits.diagnose import diagnose_account
-    from quantmind.v2.holdings.store import HoldingsStore, NotFoundError, db_path
-    from quantmind.v2.holdings.store import ValidationError
+    from quantmind.v2.holdings.store import HoldingsStore, NotFoundError, ValidationError, db_path
     if not db_path().exists():
         return None, None, "本机持仓库尚未创建"
     st = HoldingsStore()

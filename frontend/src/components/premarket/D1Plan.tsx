@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Compass, ListChecks, Target, ShieldAlert } from 'lucide-react';
 import { ACTION_TONE, holdingsApi, type Account } from '../../api/holdings';
-import { premarketPaths, type Candidate, type PremarketMeta, type PremarketPlan } from '../../api/premarket';
+import { capitalHeaders, premarketPaths, type Candidate, type PremarketMeta, type PremarketPlan } from '../../api/premarket';
 import { Panel, PanelState } from '../v2/Panel';
 import { PriceLevelBadge } from '../v2/PriceLevelBadge';
 import { ScoreBar } from '../v2/ScoreBar';
@@ -43,7 +43,8 @@ export const D1Plan: React.FC<{ date: string; onSelectTicker: (t: string) => voi
   }, [routeOk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accountsReady = accounts !== null || accErr !== null;
-  const plan = useApi<PremarketPlan>(routeOk && date && accountsReady ? premarketPaths.plan(date, acct, capital) : null);
+  // 本金放请求头（不进 URL）；账户用数字 id
+  const plan = useApi<PremarketPlan>(routeOk && date && accountsReady ? premarketPaths.plan(date, acct) : null, 0, capitalHeaders(capital));
   const p = plan.data;
   const applyCapital = () => {
     const t = capText.trim().replace(/,/g, '');
@@ -115,7 +116,7 @@ export const D1Plan: React.FC<{ date: string; onSelectTicker: (t: string) => voi
         </label>
         {capInvalid && <span className="text-rose-300">本金应为正数</span>}
         <span className="text-slate-400">
-          计算用本金 <span className="font-mono text-slate-100" data-testid="pm-capital">{fmtYuan(p?.capital)}</span>
+          计算用本金 <span className="font-mono text-slate-100" data-testid="pm-capital" data-requested={capital === null ? '' : String(capital)}>{fmtYuan(p?.capital)}</span>
           <span className="text-slate-500" data-testid="pm-capital-source">（{p?.capital_source ?? '没有本金：只给权重，不给金额与股数'}）</span>
         </span>
         <span className="text-[10px] text-emerald-400/80">{meta.data?.privacy}</span>
@@ -483,7 +484,8 @@ const CandidateCard: React.FC<{ r: Candidate; onSelectTicker: (t: string) => voi
         </div>
         <div className="text-slate-500">
           σ（{fmtPct(s.inputs.sigma, 1, false)}）· μ（{fmtPct(s.inputs.mu, 2)}，ENS 百分位{' '}
-          <span className="font-mono" data-testid={`pm-cand-ens-pct-${t}`}>{fmtNum(r.ens.pct, 1)}</span> 所在第 {isNum(r.ens.bin) ? r.ens.bin + 1 : DASH} 档的历史 {r.ens.horizon ?? DASH} 日超额，
+          <span className="font-mono" data-testid={`pm-cand-ens-pct-${t}`}>{fmtNum(r.ens.pct, 1)}</span> 所在十分位第 <span className="font-mono" data-testid={`pm-cand-ens-bin-${t}`}>{isNum(r.ens.bin) ? r.ens.bin : DASH}</span> 档（0 起、0 为最低
+          {Array.isArray(r.ens.pct_range) ? `，百分位 ${r.ens.pct_range[0]}–${r.ens.pct_range[1]}` : ''}）的历史 {r.ens.horizon === undefined || r.ens.horizon === null ? DASH : String(r.ens.horizon).replace(/d$/, '')} 个交易日超额，
           {r.ens.interim ? <span className="text-amber-300">临时评分</span> : null}）{r.ens.reason ? <span className="text-amber-300">（{r.ens.reason}）</span> : null} · {s.formula}
         </div>
         {s.reasons.length > 0 && (

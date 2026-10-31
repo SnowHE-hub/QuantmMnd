@@ -1,6 +1,7 @@
 # V2 Delta D1：盘前作战（quantmind/v2/premarket/）的参数。
-# 全部是事先写定的规则参数，没有按任何回测结果挑选；态势 → 风格的映射与仓位上限都是"规则，未经 A5 / G3 验证"，
-# A5（态势 → 四维权重）与 G3（赛马按态势分段）的结论出来以后再改，改动要换 version。
+# 全部是事先写定的规则参数，没有按任何回测结果挑选。态势 → 风格的映射与仓位上限是规则，现有证据不支持它：
+# A5 的确认性检验没有支持按态势调权优于固定权重，G3 也没有检测到止损规则带来改善（K 块四档"未检测到正向差异"）。
+# 这张表没有任何检验支持，只作盘前参考；要改须另写预登记，改动要换 version。
 version: premarket-v1-2026-10-26
 
 # 输入（只用决策日 D 收盘及以前可得的数据；D = as_of）
@@ -17,7 +18,7 @@ style_by_regime:
   ebb_recovery:     {style: 均衡, arena_style: BAL, exposure_cap: 0.7, why: "退潮后修复：逐步回补，不满仓"}
   high_vol_defense: {style: 稳健, arena_style: DEF, exposure_cap: 0.6, why: "高波动防御：低波动、低 beta、质量优先，仓位上限 60%"}
   liquidity_crisis: {style: 稳健, arena_style: DEF, exposure_cap: 0.3, why: "流动性危机：以防守为主，仓位上限 30%，不追高"}
-style_label: "规则映射（configs/v2/premarket.yaml），未经 A5 / G3 验证；只作盘前参考"
+style_label: "规则映射（configs/v2/premarket.yaml）；现有证据不支持：A5 没有支持按态势调权优于固定权重，G3 也没有检测到止损规则带来改善；只作盘前参考"
 
 # 精选候选：研究池里按四维等权合成（A3 的占位合成，见 pillars.md §5）排序，先过下面的过滤
 candidates:
