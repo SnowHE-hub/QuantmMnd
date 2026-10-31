@@ -1,41 +1,121 @@
 {
  "agent": "Gamma",
- "updated_at": "2026-10-26T12:40:00+11:00",
+ "updated_at": "2026-10-31T20:10:00+11:00",
  "worktree": "/home/lenovo/projects/qmv2-gamma",
  "branch": "v2/gamma",
  "tasks": {
   "G1": {
    "status": "completed",
-   "commits": ["db1ca5c", "957a608 (merge v2/integration)", "38fd6ef", "eaaab82（Judge P3.1 rework）"],
-   "notes": ["Judge P3.1 复核 pass。",
-             "2026-10-26：arena/data.py 已改为从共享模块 quantmind/v2/pit_fundamentals.py 导入（仍是 T-039 v1a）；切换前逐位相同 2 passed，切换后等价性 6 × 0.000000、tests/v2 455 passed、两个 DEF 组合与 G3 矩阵逐日差 0.0。"],
+   "commits": [
+    "db1ca5c",
+    "957a608 (merge v2/integration)",
+    "38fd6ef",
+    "eaaab82（Judge P3.1 rework）"
+   ],
+   "notes": [
+    "Judge P3.1 复核 pass。",
+    "2026-10-26：arena/data.py 已改为从共享模块 quantmind/v2/pit_fundamentals.py 导入（仍是 T-039 v1a）；切换前逐位相同 2 passed，切换后等价性 6 × 0.000000、tests/v2 455 passed、两个 DEF 组合与 G3 矩阵逐日差 0.0。"
+   ],
    "blockers": []
   },
   "G2": {
    "status": "completed",
-   "commits": ["ddf0945", "8303a5c", "88011bf", "de4bb79（G3 起跑前记录）", "9a394f0（登记后改动 5，揭盲前）", "c271985（改动 5.10 实现细则，揭盲前）"],
-   "notes": ["Judge P3.1 pass；改动 5 来自外部统计审稿 2026-10-26，影响 K 块、揭盲前提交。"],
+   "commits": [
+    "ddf0945",
+    "8303a5c",
+    "88011bf",
+    "de4bb79（G3 起跑前记录）",
+    "9a394f0（登记后改动 5，揭盲前）",
+    "c271985（改动 5.10 实现细则，揭盲前）"
+   ],
+   "notes": [
+    "Judge P3.1 pass；改动 5 来自外部统计审稿 2026-10-26，影响 K 块、揭盲前提交。"
+   ],
    "blockers": []
   },
   "G3": {
    "status": "completed",
-   "commits": ["d6c72b0（分析代码，矩阵之前）", "de4bb79", "0ee02c3（改动 5 的推断代码与执行稳健性钩子，揭盲前）", "5fca8af（--robust 代码核对）", "0f6c900（结果写进卡）", "Judge P3.2 非阻塞建议 S1–S5 + 共享模块切换 + 前端字段清单：见本次提交"],
+   "commits": [
+    "d6c72b0（分析代码，矩阵之前）",
+    "de4bb79",
+    "0ee02c3（改动 5 的推断代码与执行稳健性钩子，揭盲前）",
+    "5fca8af（--robust 代码核对）",
+    "0f6c900（结果写进卡）",
+    "Judge P3.2 非阻塞建议 S1–S5 + 共享模块切换 + 前端字段清单：见本次提交"
+   ],
    "batch": "20261025T222720",
    "shards": {
-    "1/2": {"unit": "qm-gamma_g3s1", "status": "done", "runs": 636, "failed": 0, "accounting_failed": 0,
-            "started": "2026-10-25T22:27", "finished": "2026-10-25T23:23", "peak_rss_gb": 3.76, "code_commit": "d6c72b0"},
-    "2/2": {"unit": "qm-gamma_g3s2", "status": "done", "runs": 636, "failed": 0, "accounting_failed": 0,
-            "started": "2026-10-26T02:23", "finished": "2026-10-26T03:29", "code_commit": "d6c72b0"},
-    "robust": {"unit": "qm-gamma_robust", "status": "done", "runs": 160, "failed": 0, "code_commit": "5fca8af",
-               "code_check_vs_matrix_max_abs_diff": 0.0}
+    "1/2": {
+     "unit": "qm-gamma_g3s1",
+     "status": "done",
+     "runs": 636,
+     "failed": 0,
+     "accounting_failed": 0,
+     "started": "2026-10-25T22:27",
+     "finished": "2026-10-25T23:23",
+     "peak_rss_gb": 3.76,
+     "code_commit": "d6c72b0"
+    },
+    "2/2": {
+     "unit": "qm-gamma_g3s2",
+     "status": "done",
+     "runs": 636,
+     "failed": 0,
+     "accounting_failed": 0,
+     "started": "2026-10-26T02:23",
+     "finished": "2026-10-26T03:29",
+     "code_commit": "d6c72b0"
+    },
+    "robust": {
+     "unit": "qm-gamma_robust",
+     "status": "done",
+     "runs": 160,
+     "failed": 0,
+     "code_commit": "5fca8af",
+     "code_check_vs_matrix_max_abs_diff": 0.0
+    }
    },
    "report": "data/line_a_v2/v2/arena/matrix/20261025T222720/report_20261026T074629/",
    "confirmatory": "C1–C4 全部“未检测到正向差异”：θ = −4.56 / −4.21 / −3.38 / −3.68pp，单侧 p = 0.856 / 0.816 / 0.749 / 0.785，Holm 都不拒绝；双侧 95% 上沿 +1.5 ~ +2.1pp（仍包含 ≥ 1pp 的正效应）；块长敏感性、Romano–Wolf、5 种执行稳健性都不改变；功效很低（MDE ≈ 8–9pp，2pp 效应的功效 6–9%）。",
-   "notes": ["揭盲前：改动 5（9a394f0）与 5.10（c271985）先于任何 K 块收益查看提交。",
-             "等价性：起跑前（d6c72b0）与改代码后（0ee02c3）两次复跑都是 0.000000 元；tests/v2/test_arena_* 70 passed。",
-             "A4 是 rework，按 §1.3 只用三种市场阶段划分。",
-             "Judge P3.2 pass。非阻塞建议：S1 CONFIRMATORY 文字同步（存档 confirmatory.json 不改，卡里记一笔）；S2 Politis–White 不连续说明；S3 年化口径注明；S4 待审清单；S5 排行榜并列次级排序；docs/v2/arena.md §7.1 前端字段清单。",
-             "未做：报告目录旁的 README（子代理写文件工具不允许写这类 .md 说明文件），内容已交主控。"],
+   "notes": [
+    "揭盲前：改动 5（9a394f0）与 5.10（c271985）先于任何 K 块收益查看提交。",
+    "等价性：起跑前（d6c72b0）与改代码后（0ee02c3）两次复跑都是 0.000000 元；tests/v2/test_arena_* 70 passed。",
+    "A4 是 rework，按 §1.3 只用三种市场阶段划分。",
+    "Judge P3.2 pass。非阻塞建议：S1 CONFIRMATORY 文字同步（存档 confirmatory.json 不改，卡里记一笔）；S2 Politis–White 不连续说明；S3 年化口径注明；S4 待审清单；S5 排行榜并列次级排序；docs/v2/arena.md §7.1 前端字段清单。",
+    "未做：报告目录旁的 README（子代理写文件工具不允许写这类 .md 说明文件），内容已交主控。"
+   ],
+   "blockers": []
+  },
+  "ARENA_DAILY": {
+   "status": "done (soft step; not a checkpoint task)",
+   "commits": [
+    "daf1624",
+    "06f60ae",
+    "62de4a4（10-23 实跑核对写进文档）"
+   ],
+   "notes": [
+    "D = 2026-10-23 实跑：单元 qm-gamma-arena-daily-20261026T124728 rc 0；640/640 与 G3 矩阵最大差 0.0；排行榜与 G3 报告相同。",
+    "没有安装定时任务（持久配置，由主控问用户）。"
+   ],
+   "blockers": []
+  },
+  "U3": {
+   "status": "verifying",
+   "commits": [
+    "4ea6397（代码 + test_t052_equivalence 的 fwd_root 修复）",
+    "6d4e05c（fwd_root 按批次窗口选）",
+    "见本次提交（文档与结果）"
+   ],
+   "appendix": "data/line_a_v2/v2/arena/matrix/20261025T222720/appendix_u3_20261031T195941/",
+   "baseline_runs": "data/line_a_v2/v2/arena/baseline/20261025T222720/（REV5 32 次 + u3_ledger 64 份账本摘要 + run_*.json）",
+   "notes": [
+    "只作稳健性 / 描述，G3 确认性结论不改写；V2-G2.md 与 G3 结果文件未动（新目录）。",
+    "单元 qm-gamma-u3（heavy_run 4G）rc 0，8.5 分钟，峰值 3.3 GB；fwd_root 20261028；ENS 32 次重跑与矩阵最大差 0.0。",
+    "HAC（Driscoll–Kraay，lag 0/6/20）p 0.78–0.89，Holm 与确认性一致；REV5 自身年化复利 −18% ~ −30%，差中差 95% 区间都含 0；前 5 占正增益：股票 4–14%、交易日约 5%。",
+    "test_t052_equivalence：20261023 的 fwd_root 被生产轮换掉，改为 fwd_root_covering（原目录 → 日期 ≥ 窗口终点的最近一份 → skip）；用 20261028 实跑 6 × 0.000000，判定未放宽。",
+    "测试：离线 arena 测试逐文件 capped 1200M 全过（appendix 10 passed）；真实数据测试经 heavy_run 4G 9 passed。",
+    "10-31 第一次 qm-gamma-test 失败的原因：oom-kill（1200M 下把 test_arena_data 等真实数据测试也一起跑了），不是测试失败；日志为空是因为输出经管道到结束才写。"
+   ],
    "blockers": []
   }
  }
