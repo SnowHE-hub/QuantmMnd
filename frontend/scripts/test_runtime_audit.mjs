@@ -92,6 +92,62 @@ check('ledger: 佣金 ≥ 5 元、印花税只在卖出、过户费 0.001%',
 const badAcc = await get('/ledger/..%2Fetc');
 check('ledger: 非法账户名被拒绝', [400, 404].includes(badAcc.status));
 
+// ---------------------------------------------------------------- S2 研究助手：前端用到的字段与后端响应对得上；拒绝原因的分类
+// 只有替身后端（frontend/scripts/assistant_mock_backend.py，GET /api/__mock__/assistant/info 返回 mock: true）上才 POST 能到达模型的提问；
+// 真实后端上只发到达模型之前就会被拒绝的请求（缺请求头、字段类型错、隐私拦截），一次模型调用都不会发。
+const AS = await import('../src/api/assistant.ts');
+const post = async (p, body, headers = { 'X-QM-Local': '1', 'Content-Type': 'application/json' }) => {
+  const r = await fetch(API + p, { method: 'POST', headers, body: JSON.stringify(body) });
+  return { status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() };
+};
+const near6 = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 2e-6;
+const bud = await get('/v2/assistant/budget');
+if (bud.status === 404) {
+  console.log('  SKIP  助手（这个后端没有 /api/v2/assistant）');
+} else {
+  const B = bud.body;
+  check('assistant budget: 前端用到的字段都在且是数', bud.status === 200 && AS.BUDGET_FIELDS.every((k) => k in B) && ['spent_rmb', 'daily_rmb', 'per_request_rmb', 'remaining_rmb', 'worst_call_rmb', 'usable_rmb', 'per_request_max_rmb', 'n_llm_calls'].every((k) => finite(B[k])),
+    AS.BUDGET_FIELDS.filter((k) => !(k in B)).join(',') || `已用 ${B.spent_rmb} / ${B.daily_rmb}`);
+  check('assistant budget: 剩余 = max(日上限 − 已用, 0)，可用 = max(剩余 − 一次最坏调用, 0)，单次上界 = 单次上限 + 一次最坏调用',
+    near6(B.remaining_rmb, Math.max(B.daily_rmb - B.spent_rmb, 0)) && near6(B.usable_rmb, Math.max(B.remaining_rmb - B.worst_call_rmb, 0)) && near6(B.per_request_max_rmb, B.per_request_rmb + B.worst_call_rmb),
+    `${B.remaining_rmb} · ${B.usable_rmb} · ${B.per_request_max_rmb}`);
+  const noHdr = await post('/v2/assistant/ask', { question: '大盘怎么样' }, { 'Content-Type': 'application/json' });
+  check('assistant ask: 不带 X-QM-Local 的写请求 403，前端归为“本机写请求校验没有通过”', noHdr.status === 403 && AS.classifyAskError(noHdr.status, noHdr.body).kind === 'forbidden', `${noHdr.status}`);
+  const badT = await post('/v2/assistant/ask', { question: '大盘怎么样', tickers: '600519.SH' });
+  const eT = AS.classifyAskError(badT.status, badT.body);
+  check('assistant ask: tickers 不是列表 → 422 输入不合格，原因照原样', badT.status === 422 && eT.kind === 'input' && eT.messages.some((m) => m.includes('股票代码字符串列表')), eT.messages.join('；'));
+  const priv = await post('/v2/assistant/ask', AS.buildAskBody({ question: '我持有 1200 股宁德时代，成本 56.78 元，现在怎么办', tickers: [] }));
+  const eP = AS.classifyAskError(priv.status, priv.body);
+  check('assistant ask: 问题里写了自己的股数和成本 → 422 隐私拦截（没有发给模型），前端归为 privacy、原因逐条列出', priv.status === 422 && eP.kind === 'privacy' && eP.messages.length >= 2, eP.messages.join('；').slice(0, 160));
+  const mock = await get('/__mock__/assistant/info');
+  if (!(mock.status === 200 && mock.body?.mock === true)) {
+    console.log('  SKIP  助手提问的响应结构（不是替身后端：不在真实后端上发会调用模型的提问）');
+  } else {
+    const fx = await post('/v2/assistant/ask', AS.buildAskBody({ question: '贵州茅台最近一期财报怎么样', tickers: ['600519.SH'], asOf: '2026-10-26' }));
+    const R = fx.body;
+    const missing = AS.ASK_RESPONSE_FIELDS.filter((k) => !(k in (R || {})));
+    check('assistant ask（替身，夹具重放）: 200，前端用到的响应字段都在', fx.status === 200 && missing.length === 0, missing.join(',') || `status ${R.status}`);
+    const allRows = [...(R.claims || []), ...(R.removed || [])];
+    const rowMissing = allRows.filter((c) => AS.CLAIM_FIELDS.some((k) => !(k in c)));
+    const vf = R.verification || {};
+    const nSent = (R.removed || []).filter((c) => c.claim_type === 'answer_sentence').length;
+    check('assistant ask（替身）: 每条声明都有前端用到的字段；verification 计数 = claims / removed 的条数',
+      rowMissing.length === 0 && vf.n_passed === R.claims.length && vf.n_claims === allRows.length - nSent && vf.n_answer_sentences_removed === nSent && vf.n_failed === vf.n_claims - vf.n_passed,
+      `${vf.n_claims} 条，通过 ${vf.n_passed}，删句 ${vf.n_answer_sentences_removed}`);
+    check('assistant ask（替身）: tools_used 是工具名列表、as_of 是日期、cost_rmb 是非负数、budget 带完整字段',
+      Array.isArray(R.tools_used) && R.tools_used.length > 0 && R.tools_used.every((x) => typeof x === 'string') && /^\d{4}-\d{2}-\d{2}$/.test(R.as_of) && finite(R.cost_rmb) && R.cost_rmb >= 0 && AS.BUDGET_FIELDS.every((k) => k in (R.budget || {})),
+      `${R.tools_used.join(',')} @ ${R.as_of} · ¥${R.cost_rmb}`);
+    const demo = (await post('/v2/assistant/ask', AS.buildAskBody({ question: '贵州茅台财报核验演示', tickers: ['600519.SH'], asOf: '2026-10-26' }))).body;
+    const kinds = (demo.removed || []).map((c) => AS.claimBadge(c).kind);
+    const bm = (demo.removed || []).find((c) => c.status === 'binding_mismatch');
+    check('assistant ask（替身，核验演示）: removed 里有 binding_mismatch（带 binding 行与原因）和被删的声明 / 句子，徽章分类对得上',
+      !!bm && Array.isArray(bm.binding) && bm.binding.length > 0 && bm.notes.length > 0 && kinds.includes('binding_mismatch') && kinds.includes('removed') && (demo.claims || []).every((c) => AS.claimBadge(c).kind === 'verified'),
+      `removed：${(demo.removed || []).map((c) => `${c.local_id ?? '句'}:${c.status}`).join(' ')}`);
+    const after = await get('/__mock__/assistant/info');
+    check('assistant（替身）: 整个契约测试期间没有任何外发请求', after.body?.outbound_calls === 0, JSON.stringify(after.body));
+  }
+}
+
 const passed = results.filter(Boolean).length;
 console.log(`\n${passed}/${results.length} passed`);
 process.exit(passed === results.length ? 0 : 1);

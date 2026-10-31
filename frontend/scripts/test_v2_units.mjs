@@ -208,6 +208,83 @@ check('U27. 盘后复盘页源码：只经 api/postmarket.ts 取数（账户列�
   pmBad.length === 0 && Object.keys(pmCode).length >= 1 && /按当时数据重算，不是当时页面实际展示的版本/.test(pmTxt) && /样本小只给计数/.test(pmTxt) && /描述性/.test(pmTxt),
   pmBad.join('；') || `${Object.keys(pmCode).length} 个文件`);
 
+// ---------------------------------------------------------------- 9. S2 研究助手侧栏：请求体只含用户输入、徽章 / 轨迹 / 拒绝原因的映射、源码约束
+const AS = await import('../src/api/assistant.ts');
+// 调用方哪怕把持仓、自选、诊断塞进输入对象，请求体里也只有 AskInput 列出的字段；tickers 只来自用户输入的代码
+const leaky = { question: '  大盘怎么样 ', tickers: [], includeHoldings: true, account: '测试账户', holdings: ['600036.SH'], watchlist: ['000858.SZ'], positions: [{ ticker: '600036.SH', shares: 300 }] };
+const b1 = AS.buildAskBody(leaky);
+const b2 = AS.buildAskBody({ question: '茅台和五粮液', tickers: [' 600519.sh', '600519.SH', '000858.SZ', 'bad', '600519'], asOf: '2026-10-26' });
+const b3 = AS.buildAskBody({ question: 'x', tickers: [], asOf: '10/26', includeHoldings: false, account: '测试账户' });
+check('U28. buildAskBody：只含 question / tickers / as_of / include_holdings / account；塞进来的持仓、自选、诊断不进请求体；include_holdings 时 tickers 仍为空',
+  JSON.stringify(b1) === JSON.stringify({ question: '大盘怎么样', tickers: [], include_holdings: true, account: '测试账户' }) && !JSON.stringify(b1).includes('600036') && !JSON.stringify(b1).includes('000858')
+    && JSON.stringify(b2) === JSON.stringify({ question: '茅台和五粮液', tickers: ['600519.SH', '000858.SZ'], include_holdings: false, as_of: '2026-10-26' })
+    && JSON.stringify(b3) === JSON.stringify({ question: 'x', tickers: [], include_holdings: false }),
+  [JSON.stringify(b1), JSON.stringify(b2), JSON.stringify(b3)].join(' | '));
+const pt = AS.parseTickerInput('600519.sh，000858.SZ 600519 abc、830799.BJ');
+check('U29. 代码输入：合法的转大写去重，不合法的（缺后缀、乱写）单列出来、不加入', JSON.stringify(pt.tickers) === JSON.stringify(['600519.SH', '000858.SZ', '830799.BJ']) && JSON.stringify(pt.invalid) === JSON.stringify(['600519', 'abc']), JSON.stringify(pt));
+const badges = ['verified', 'minor_mismatch', 'binding_mismatch', 'mismatch', 'unsourced_number', 'missing_evidence'].map((s) => AS.claimBadge({ status: s, status_cn: `cn-${s}` }));
+check('U30. 核验徽章：verified / minor_mismatch → verified；binding_mismatch 单独一类；其余 → 被删（文字带后端的 status_cn）',
+  JSON.stringify(badges.map((x) => x.kind)) === JSON.stringify(['verified', 'verified', 'binding_mismatch', 'removed', 'removed', 'removed']) && badges[3].label.includes('被删') && badges[3].label.includes('cn-mismatch') && badges[2].label.includes('binding_mismatch'),
+  badges.map((x) => x.label).join(' | '));
+const tr = AS.toolTrace({ tools_used: ['financials', 'forecasts', 'financials'], as_of: '2026-10-26' });
+check('U31. 工具调用轨迹：按调用顺序、重复调用各占一行，每一步带响应的 as_of；没有调用时为空',
+  JSON.stringify(tr) === JSON.stringify([{ seq: 1, name: 'financials', as_of: '2026-10-26' }, { seq: 2, name: 'forecasts', as_of: '2026-10-26' }, { seq: 3, name: 'financials', as_of: '2026-10-26' }]) && AS.toolTrace({ tools_used: [], as_of: 'x' }).length === 0,
+  JSON.stringify(tr));
+const e422p = AS.classifyAskError(422, { detail: { errors: [{ field: 'question', msg: '问题里写了具体的股数（"… 股 / 手 / shares"），可能是自己的持仓' }, { field: 'question', msg: '按隐私规则这段问题不会发给外部模型' }] } });
+const e422i = AS.classifyAskError(422, { detail: { errors: [{ field: 'tickers', msg: '600000.XX 不在股票代码表里' }] } });
+const e500f = AS.classifyAskError(500, { detail: { errors: [{ field: 'budget', msg: '本机持仓库查询的过滤条件没有生效，这次不提问：…' }] } });
+const e500 = AS.classifyAskError(500, null, 'Internal Server Error');
+const e429 = AS.classifyAskError(429, { detail: { errors: [{ field: 'budget', msg: '今天的助手预算已用完' }] } });
+const e502 = AS.classifyAskError(502, { detail: '模型服务出错：x' });
+const e503 = AS.classifyAskError(503, { detail: '没有配置模型密钥' });
+const e422v = AS.classifyAskError(422, { detail: [{ type: 'missing', loc: ['body'], msg: 'Field required' }] });
+check('U32. 拒绝原因：422 分隐私拦截 / 输入不合格，500 分过滤未生效 / 其他，429 / 502 / 503 各自说明；后端的原因逐条照原样（含 FastAPI 校验错误、非 JSON）',
+  e422p.kind === 'privacy' && e422p.messages.length === 2 && e422p.title.includes('422') && e422i.kind === 'input' && e500f.kind === 'filter' && e500f.title.includes('过滤未生效') && e500f.messages[0].startsWith('本机持仓库')
+    && e500.kind === 'server' && e500.messages[0] === '500 Internal Server Error' && e429.kind === 'budget' && e502.kind === 'model' && e502.messages[0] === '模型服务出错：x' && e503.kind === 'no_key' && e422v.kind === 'input' && e422v.messages[0] === 'Field required',
+  [e422p, e422i, e500f, e500, e429, e502, e503, e422v].map((e) => `${e.status}:${e.kind}`).join(' '));
+const seenAs = [];
+globalThis.fetch = async (url, init = {}) => {
+  seenAs.push({ url: String(url), method: init.method, headers: init.headers ?? {}, body: init.body ?? null });
+  const json = (obj, status) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+  return seenAs.length === 1 ? json({ request_id: 'r', status: 'ok', tools_used: [] }, 200) : json({ detail: { errors: [{ field: 'question', msg: '问题里出现了本机持仓库的账户名' }] } }, 422);
+};
+const ok1 = await AS.assistantApi.ask(b2);
+const ng1 = await AS.assistantApi.ask(b1);
+globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+const net = await AS.assistantApi.ask(b2);
+const s0 = seenAs[0];
+check('U33. /ask 调用：POST 相对路径 /api/v2/assistant/ask、带 X-QM-Local: 1 与 JSON、请求体 = buildAskBody 的结果；422 返回分类后的原因；网络错误不抛异常',
+  s0.url === '/api/v2/assistant/ask' && s0.method === 'POST' && s0.headers['X-QM-Local'] === '1' && s0.headers['Content-Type'] === 'application/json' && s0.body === JSON.stringify(b2)
+    && ok1.ok && ok1.data.request_id === 'r' && !ng1.ok && ng1.error.kind === 'privacy' && !net.ok && net.error.kind === 'network' && net.error.status === 0,
+  `${s0.method} ${s0.url} ${s0.headers['X-QM-Local']} · ${ng1.ok ? '' : ng1.error.kind} · ${net.ok ? '' : net.error.kind}`);
+// 源码约束：侧栏组件不直接 fetch、不手写 /api 路径；只读助手预算与账户名列表，不读持仓 / 流水 / 估值 / 诊断 / 自选；
+// 不写浏览器存储；没有“带入 / 导入持仓”一类的按钮；不写死日期或兜底数字。
+const asDir = path.join(src, 'components', 'assistant');
+const asCode = Object.fromEntries(fs.readdirSync(asDir).map((f) => [`components/assistant/${f}`, strip(fs.readFileSync(path.join(asDir, f), 'utf8'))]));
+asCode['api/assistant.ts'] = strip(fs.readFileSync(path.join(src, 'api', 'assistant.ts'), 'utf8'));
+const asBad = [];
+for (const [f, s] of Object.entries(asCode)) {
+  const comp = f.startsWith('components/');
+  if (comp && /\bfetch\(|['"`]\/api\//.test(s)) asBad.push(`${f}：直接 fetch 或手写 /api 路径`);
+  if (/holdingsApi\.(lots|transactions|addLot|exportCsv|importCsv)|paths\.(lots|transactions|valuation|diagnosis|diagnosisTicker)\b|\/v2\/holdings\/(lots|valuation|diagnosis|transactions|watch)|\bwatchlist\b|\bpositions\b/.test(s)) asBad.push(`${f}：读了持仓 / 流水 / 估值 / 诊断 / 自选`);
+  if (/localStorage|sessionStorage|indexedDB/.test(s)) asBad.push(`${f}：写浏览器存储`);
+  if (/带入|一键.{0,6}持仓|导入.{0,4}持仓|填入.{0,4}持仓|持仓.{0,4}(带入|填入)/.test(s)) asBad.push(`${f}：有“带入持仓”一类的按钮或文字`);
+  if (/\b20\d\d-\d\d-\d\d\b/.test(s)) asBad.push(`${f}：写死日期`);
+  if (/\?\?\s*-?\d+(\.\d+)?\s*[)}]|\|\|\s*-?\d*\.\d+/.test(s.replace(/\?\?\s*0\b/g, ''))) asBad.push(`${f}：兜底数字`);
+  if (/(\?\?|\|\||[?:])\s*['"`]\d+(\.\d+)?%?['"`]/.test(s.split('\n').filter((l) => !/X-QM-Local/.test(l)).join('\n'))) asBad.push(`${f}：字符串兜底数字`);
+  for (const m of s.matchAll(/useApi<[^>]*>\(\s*([^)]*?)\)/g)) if (!/^(assistantPaths\.budget|holdingsApi\.paths\.accounts)\b/.test(m[1].trim())) asBad.push(`${f}：useApi(${m[1].slice(0, 40)}) 不是助手预算或账户列表`);
+}
+// 侧栏的请求体只经 buildAskBody 生成；tickers 只来自代码框（setTickers 只在 addTickers / 移除按钮里调用）
+const sb = asCode['components/assistant/AssistantSidebar.tsx'] ?? '';
+const setT = [...sb.matchAll(/setTickers\(([^;]*)\)/g)].map((m) => m[1]);
+if (!/assistantApi\.ask\(\s*body\s*\)/.test(sb) || !/const body = buildAskBody\(\{ question, tickers, asOf, includeHoldings, account \}\)/.test(sb)) asBad.push('AssistantSidebar：请求体不是只由 buildAskBody 的五个输入生成');
+if (setT.length !== 2 || !setT.every((x) => /parseTickerInput|\.\.\.ok|filter\(\(x\) => x !== t\)/.test(x))) asBad.push(`AssistantSidebar：tickers 有代码框以外的来源：${setT.join(' | ')}`);
+const appSrc = strip(fs.readFileSync(path.join(src, 'App.tsx'), 'utf8'));
+const sbUse = appSrc.match(/<AssistantSidebar\b[\s\S]*?\/>/)?.[0] ?? '';
+if (!sbUse || /holding|position|watch|ticker|account/i.test(sbUse)) asBad.push(`App.tsx：侧栏收到了开关以外的东西：${sbUse}`);
+check('U34. 助手侧栏源码：只经 api/assistant.ts 取数、只读预算与账户名；不读持仓 / 诊断 / 自选、不写浏览器存储、没有“带入持仓”按钮；请求体只由 buildAskBody 生成、tickers 只来自代码框；App 只传开关；不写死日期或兜底数字',
+  asBad.length === 0 && Object.keys(asCode).length >= 3, asBad.join('；') || `${Object.keys(asCode).length} 个文件；${sbUse}`);
+
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

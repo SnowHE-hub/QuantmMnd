@@ -20,6 +20,7 @@ import { PremarketView } from './components/premarket/PremarketView';
 import { PostmarketView } from './components/postmarket/PostmarketView';
 import { ArenaLabView } from './components/arena/ArenaLabView';
 import { HoldingsAdvisorView } from './components/holdings/HoldingsAdvisorView';
+import { AssistantSidebar } from './components/assistant/AssistantSidebar';
 import { Swords, X } from 'lucide-react';
 import {
   HealthInfo,
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
   const [isShowcaseTourOpen, setIsShowcaseTourOpen] = useState<boolean>(false);
   const [isBriefingExporterOpen, setIsBriefingExporterOpen] = useState<boolean>(false);
   const [isCompareModalOpen, setIsCompareModalOpen] = useState<boolean>(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(false); // S2 研究助手侧栏（关上不清空对话）
   const [comparePair, setComparePair] = useState<string[]>(['688383.SH', '688048.SH']);
 
   const [quickDrawerTicker, setQuickDrawerTicker] = useState<string | null>(null);
@@ -187,6 +189,8 @@ export const App: React.FC = () => {
         onOpenBriefingExporter={() => setIsBriefingExporterOpen(true)}
         onRefresh={handleRefresh}
         isLoading={isLoading}
+        onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+        isAssistantOpen={isAssistantOpen}
       />
 
       {/* 2. Proactive Health Doctor Banner */}
@@ -288,6 +292,9 @@ export const App: React.FC = () => {
         onOpenFullTerminal={handleOpenFullTerminal}
         onAddToCompare={handleAddToCompare}
       />
+
+      {/* 4b. S2 研究助手侧栏：不接收任何持仓 / 自选 / 诊断数据（只有开关） */}
+      <AssistantSidebar open={isAssistantOpen} onClose={() => setIsAssistantOpen(false)} />
 
       {/* 5. 3-Minute Daily Ritual Wizard Modal */}
       <DailyRitualModal

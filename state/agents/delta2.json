@@ -1,0 +1,21 @@
+{
+ "agent": "Delta2",
+ "updated_at": "2026-11-01T08:30:00+11:00",
+ "tasks": {
+  "S2": {
+   "status": "verifying",
+   "commits": [
+    "e161d9f (S2：研究助手侧栏 + 替身后端 + unit / 契约 / E2E)"
+   ],
+   "notes": [
+    "接手时：qmv2-delta 工作树干净（git status 无改动），HEAD = b38db9e（checkpoint: F3 verifying），log 里没有 S2 提交；Windows 运行副本 frontend_v2dev_delta 与仓库同步一致（清单 10-31 22:11 push、两边 0 改动），src 里没有任何 assistant 相关文件；state/agents/delta.json 没有 S2 记录。结论：原 Delta 没有留下 S2 改动，从头做",
+    "前端：frontend/src/api/assistant.ts（请求体只由 buildAskBody 生成：question / 用户输入的 tickers / as_of / include_holdings / account；徽章、工具轨迹、拒绝原因分类）、components/assistant/{AssistantSidebar,AssistantTurn}.tsx（页头“研究助手”按钮打开的右侧侧栏）、Header.tsx 加按钮、App.tsx 只传开关",
+    "替身后端 frontend/scripts/assistant_mock_backend.py：真实 api_server，只把 /ask 的 transport 换成 S1 冒烟夹具的离线重放、公开数据换成夹具证据；故障开关 /api/__mock__/assistant/fault 模拟持仓过滤被丢（真实 U5 断言 → 500）；read_key 与 httpx.post 换成报错函数",
+    "验证（5182 → 8791 替身，测试库）：tsc / build 0 错误；unit 34/34（新增 U28–U34）；契约 49/49（新增 10 项助手）；E2E s 组 22/22；全套 134/139，失败 W0、2、4、6、10j 与基线（App/Header 换回 HEAD、不含 S2）完全相同，是当天数据状态（10-30 正式日报 0 笔委托等）；变异 5/5 抓到（M5 第一次没抓到：首问命中 llm_cache 费用为 0，加了问题随机标记与 S5b 后抓到）",
+    "后端 8791 第一次用 capped 2G 跑全套时在 legacy 组被 OOM 杀（03:07），之后改用 heavy_run.sh 3G；WSL 的 wslrelay 留下了卡住的 8791 连接，停掉自己的 vite 与后端后释放",
+    "how_to_run：后端 bash /home/lenovo/c3_scratch/heavy_run.sh delta2_mockapi 3G bash /home/lenovo/c3_scratch/delta2_mockapi.sh（测试库 /home/lenovo/c3_scratch/delta2_dev/holdings.sqlite，助手目录 delta2_dev/assistant）；前端 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev_delta 下 QM_API_TARGET=http://127.0.0.1:8791 npx vite --port 5182 --strictPort --host 127.0.0.1；E2E QM_E2E_APP=http://127.0.0.1:5182 QM_E2E_CDP_PORT=9226 QM_E2E_HOLDINGS_WRITE=1 QM_E2E_ONLY=s node scripts/test_e2e_browser.mjs；契约 QM_E2E_APP=http://127.0.0.1:5182 node scripts/test_runtime_audit.mjs；单元 node scripts/test_v2_units.mjs"
+   ],
+   "blockers": []
+  }
+ }
+}

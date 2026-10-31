@@ -11,6 +11,7 @@ import {
   Clock,
   Sparkles,
   ShieldCheck,
+  Bot,
 } from 'lucide-react';
 import { HealthInfo, AvailableDates } from '../../api/types';
 
@@ -34,6 +35,8 @@ interface HeaderProps {
   onOpenDailyRitual: () => void;
   onOpenShowcaseTour?: () => void;
   onOpenBriefingExporter?: () => void;
+  onToggleAssistant?: () => void;
+  isAssistantOpen?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -47,6 +50,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDailyRitual,
   onOpenShowcaseTour,
   onOpenBriefingExporter,
+  onToggleAssistant,
+  isAssistantOpen,
 }) => {
   const allDates = dates?.runs?.length ? dates.runs : selectedDate ? [selectedDate] : [];
   const currentIndex = allDates.indexOf(selectedDate);
@@ -211,6 +216,22 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Terminal className="w-3.5 h-3.5 text-cyan-400" />
             <span className="hidden xl:inline">投研执行单</span>
+          </button>
+        )}
+
+        {/* S2 研究助手侧栏 */}
+        {onToggleAssistant && (
+          <button
+            onClick={onToggleAssistant}
+            data-testid="hdr-assistant"
+            aria-pressed={Boolean(isAssistantOpen)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition shadow-sm ${
+              isAssistantOpen ? 'bg-sky-900/60 border-sky-600 text-sky-200' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+            title="研究助手：只用公开数据回答，数字逐条代码核对"
+          >
+            <Bot className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden xl:inline">研究助手</span>
           </button>
         )}
 
