@@ -12,7 +12,7 @@ import httpx
 import pytest
 import yaml
 
-from quantmind.line_a.harness import llm as L
+from quantmind.line_a.harness import llm as hl
 from quantmind.v2 import llm_keys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +47,7 @@ def test_deepseek_path_byte_identical(tmp_path, monkeypatch):
                                   "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": 100, "completion_tokens": 20, "prompt_cache_hit_tokens": 40,
                                "prompt_cache_miss_tokens": 60}, "model": "deepseek-flash"}
-    llm = L.LLM(model="deepseek-flash", ledger=tmp_path / "ledger.jsonl", cache_dir=tmp_path / "cache", budget_rmb=1.0,
+    llm = hl.LLM(model="deepseek-flash", ledger=tmp_path / "ledger.jsonl", cache_dir=tmp_path / "cache", budget_rmb=1.0,
                 transport=transport)
     tools = [{"type": "function", "function": {"name": "financials", "description": "财报",
                                                "parameters": {"type": "object", "properties": {}}}}]
@@ -55,17 +55,17 @@ def test_deepseek_path_byte_identical(tmp_path, monkeypatch):
                    tools=tools, json_mode=True, thinking="high", max_tokens=123, meta={"k": "v"})
     url, headers, body = seen[0]
     assert url == "https://api.deepseek.com/chat/completions" and headers == {}
-    assert L.canonical(body) == GOLD_BODY
+    assert hl.canonical(body) == GOLD_BODY
     r = res.to_dict()
     r.pop("latency_s")
-    assert L.canonical(r) == GOLD_RESULT
+    assert hl.canonical(r) == GOLD_RESULT
     led = json.loads((tmp_path / "ledger.jsonl").read_text(encoding="utf-8").splitlines()[0])
     led.pop("utc")
     led.pop("latency_s")
-    assert L.canonical(led) == GOLD_LEDGER
+    assert hl.canonical(led) == GOLD_LEDGER
     cache = json.loads(next((tmp_path / "cache").glob("*.json")).read_text(encoding="utf-8"))
     cache.pop("latency_s")
-    assert L.canonical(cache) == GOLD_RESULT
+    assert hl.canonical(cache) == GOLD_RESULT
 
 
 # ---------------------------------------------------------------------------- 密钥
@@ -152,10 +152,10 @@ def _cfg(tmp_path) -> dict:
 
 
 def _llm(provider, tmp_path, guard=None, **kw):
-    return L.ExternalLLM(model=MODEL[provider], provider=provider, ledger=tmp_path / "ledger" / "d.jsonl",
+    return hl.ExternalLLM(model=MODEL[provider], provider=provider, ledger=tmp_path / "ledger" / "d.jsonl",
                          cache_dir=tmp_path / "cache", max_retries=0,
                          key_fn=llm_keys.key_fn(ENV[provider], reader=lambda n: FAKE[n]),
-                         guard=guard or L.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01"), **kw)
+                         guard=guard or hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01"), **kw)
 
 
 # ---------------------------------------------------------------------------- 密钥只在请求头、不落地
@@ -165,7 +165,7 @@ def test_fake_key_only_in_request_header_never_on_disk_or_logs(provider, tmp_pat
     net = offline(Net(provider))
     res = _llm(provider, tmp_path).chat(PUBLIC, max_tokens=256, meta={"case": "canary"})
     key = FAKE[ENV[provider]]
-    assert len(net.calls) == 1 and net.calls[0]["url"] == L.PROVIDER_URLS[provider]
+    assert len(net.calls) == 1 and net.calls[0]["url"] == hl.PROVIDER_URLS[provider]
     hdr = net.calls[0]["headers"]
     assert (hdr.get("x-api-key") == key and hdr.get("anthropic-version") == "2023-06-01") if provider == "claude" else \
         hdr.get("Authorization") == f"Bearer {key}"
@@ -200,7 +200,7 @@ def test_tls_failure_stops_without_retry(provider, tmp_path, offline, monkeypatc
         n.append(1)
         raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
     monkeypatch.setattr(httpx, "post", boom)
-    with pytest.raises(L.TLSInterceptionError) as e:
+    with pytest.raises(hl.TLSInterceptionError) as e:
         _llm(provider, tmp_path).chat(PUBLIC, max_tokens=64)
     assert n == [1] and FAKE[ENV[provider]] not in str(e.value)
 
@@ -223,7 +223,7 @@ def test_claude_cap_refuses_before_sending(tmp_path, offline):
     net = offline(Net("claude"))
     (tmp_path / "ledger").mkdir()
     (tmp_path / "ledger" / "old.jsonl").write_text(_ledger_row("claude", "claude-sonnet-5-5", cost_usd=79.999), encoding="utf-8")
-    with pytest.raises(L.BudgetExceededError, match="上限 80.0 美元"):
+    with pytest.raises(hl.BudgetExceededError, match="上限 80.0 美元"):
         _llm("claude", tmp_path).chat(PUBLIC, max_tokens=1024)
     assert net.calls == []
     # 窗口之外的花费不算；但窗口本身过期就拒绝
@@ -231,19 +231,19 @@ def test_claude_cap_refuses_before_sending(tmp_path, offline):
                                                                utc="2026-10-01T00:00:00+00:00"), encoding="utf-8")
     _llm("claude", tmp_path).chat(PUBLIC, max_tokens=1024)
     assert len(net.calls) == 1
-    late = L.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-15")
-    with pytest.raises(L.BudgetExceededError, match="窗口"):
+    late = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-15")
+    with pytest.raises(hl.BudgetExceededError, match="窗口"):
         _llm("claude", tmp_path, guard=late).chat(PUBLIC + [{"role": "user", "content": "再问一次"}], max_tokens=64)
     assert len(net.calls) == 1
 
 
 def test_claude_unknown_model_and_haiku_long_prompt_tier(tmp_path, offline):
     net = offline(Net("claude"))
-    with pytest.raises(L.BudgetExceededError, match="不猜价格"):
-        L.ExternalLLM(model="claude-opus-5-5", provider="claude", key_fn=lambda: "k", max_retries=0,
-                      guard=L.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")).chat(PUBLIC, max_tokens=64)
+    with pytest.raises(hl.BudgetExceededError, match="不猜价格"):
+        hl.ExternalLLM(model="claude-opus-5-5", provider="claude", key_fn=lambda: "k", max_retries=0,
+                      guard=hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")).chat(PUBLIC, max_tokens=64)
     assert net.calls == []
-    b = L.ProviderBudget(_cfg(tmp_path))
+    b = hl.ProviderBudget(_cfg(tmp_path))
     assert b.claude_cost("claude-haiku-5-5", {"input_tokens": 100_000, "output_tokens": 1000}) == pytest.approx((1e5 * 0.10 + 1e3 * 0.50) / 1e6)
     assert b.claude_cost("claude-haiku-5-5", {"input_tokens": 100_001, "output_tokens": 1000}) == pytest.approx((100_001 * 0.50 + 1e3 * 2.50) / 1e6)
 
@@ -252,18 +252,18 @@ def test_glm_pack_and_unregistered_model(tmp_path, offline):
     net = offline(Net("glm"))
     (tmp_path / "ledger").mkdir()
     (tmp_path / "ledger" / "old.jsonl").write_text(_ledger_row("glm", "glm-5.3-flash", tokens=15_000_000 - 500), encoding="utf-8")
-    with pytest.raises(L.BudgetExceededError, match="资源包"):
+    with pytest.raises(hl.BudgetExceededError, match="资源包"):
         _llm("glm", tmp_path).chat(PUBLIC, max_tokens=1024)
-    with pytest.raises(L.BudgetExceededError, match="没有登记免费资源包"):
-        L.ExternalLLM(model="glm-5.3", provider="glm", key_fn=lambda: "k", max_retries=0,
-                      guard=L.ProviderBudget(_cfg(tmp_path))).chat(PUBLIC, max_tokens=64)
+    with pytest.raises(hl.BudgetExceededError, match="没有登记免费资源包"):
+        hl.ExternalLLM(model="glm-5.3", provider="glm", key_fn=lambda: "k", max_retries=0,
+                      guard=hl.ProviderBudget(_cfg(tmp_path))).chat(PUBLIC, max_tokens=64)
     assert net.calls == []
 
 
 def test_real_call_without_budget_is_refused(tmp_path, offline):
     net = offline(Net("glm"))
-    with pytest.raises(L.BudgetExceededError, match="没有配置硬预算"):
-        L.ExternalLLM(model="glm-5.3-flash", provider="glm", key_fn=lambda: "k").chat(PUBLIC, max_tokens=64)
+    with pytest.raises(hl.BudgetExceededError, match="没有配置硬预算"):
+        hl.ExternalLLM(model="glm-5.3-flash", provider="glm", key_fn=lambda: "k").chat(PUBLIC, max_tokens=64)
     assert net.calls == []
 
 
@@ -271,7 +271,7 @@ def test_spend_accumulates_from_ledger(tmp_path, offline):
     offline(Net("claude"))
     llm = _llm("claude", tmp_path)
     llm.chat(PUBLIC, max_tokens=256)
-    b = L.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    b = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
     assert b.claude_spent() == pytest.approx(0.004)                            # 1000×2 + 200×10，每百万
     llm.chat(PUBLIC, max_tokens=256)                                           # 同一请求：缓存命中，不计费
     assert b.claude_spent() == pytest.approx(0.004)
@@ -282,7 +282,7 @@ def test_spend_accumulates_from_ledger(tmp_path, offline):
 @pytest.mark.parametrize("text", ["我的持仓里宁德时代怎么样", "账户规模 50 万怎么配", "[PRIVATE] 成本 56.78"])
 def test_same_private_marker_check_refuses_before_sending(provider, text, tmp_path, offline):
     net = offline(Net(provider))
-    with pytest.raises(L.PrivateContentError):
+    with pytest.raises(hl.PrivateContentError):
         _llm(provider, tmp_path).chat([{"role": "user", "content": text}], max_tokens=64)
     assert net.calls == []
 
