@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T16:34:56+11:00",
+ "updated_at": "2026-10-31T16:39:36+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1438,7 +1438,7 @@
         "只写新路径，不删除、不覆盖任何已有数据"
        ],
        "git_commit": "8291752",
-       "resume_context": "Judge P4.2-D3 B1-B3 返工完成: 仓库内运行器、4G 上限、单实例锁、缺口补齐、文档重写(dc44abd); 相关测试 29 passed; 待 Judge 复验",
+       "resume_context": "Judge P4.2-D3-r2: pass(报告 docs/v2/judge/P4.2-D3-r2.md, 4fb95d7); 待交互式主控 checkpoint.py judge 复核; 跟进项: 实跑记录空占位、内存门槛4096MB、中间漏日不补",
        "depends_on": [
         "D1",
         "D2"
@@ -1489,6 +1489,12 @@
          "status": "verifying",
          "commit": "8291752",
          "note": "Judge P4.2-D3 B1-B3 返工完成: 仓库内运行器、4G 上限、单实例锁、缺口补齐、文档重写(dc44abd); 相关测试 29 passed; 待 Judge 复验"
+        },
+        {
+         "at": "2026-10-31T16:39:36+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge P4.2-D3-r2: pass(报告 docs/v2/judge/P4.2-D3-r2.md, 4fb95d7); 待交互式主控 checkpoint.py judge 复核; 跟进项: 实跑记录空占位、内存门槛4096MB、中间漏日不补"
         }
        ]
       }
