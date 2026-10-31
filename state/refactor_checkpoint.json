@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T02:42:53+11:00",
+ "updated_at": "2026-11-01T02:46:51+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2234,7 +2234,7 @@
       {
        "id": "U9",
        "title": "harness 增加 GLM 与 Claude 两个提供方：密钥只在运行时读取、硬预算、只发公开材料",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "密钥只从 Windows 系统环境变量 GLM_API_KEY / CLAUDE_API_KEY 运行时读取（WSL 经 interop），不打印、不落盘、不进日志/缓存/账本",
@@ -2243,8 +2243,8 @@
         "每个提供方 1 次真实冒烟（公开问题），记录返回模型名与用量",
         "始终校验证书，不关 TLS"
        ],
-       "git_commit": null,
-       "resume_context": "用户 10-31：Claude API 每月刷新、两周内给 80 美元；GLM 新手包：GLM-5.3-Flash 1500 万 tokens、FlashX 300 万、通用推理 200 万、搜索 100 次、图片/视频 20 次",
+       "git_commit": "f27e53c",
+       "resume_context": "测试修复 cbd7a1c（8d4cbfa 改测试别名时漏改一处，DeepSeek 金标准测试 NameError；已修，24 passed）；合并 1599a9d",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -2260,9 +2260,26 @@
          "status": "pending",
          "commit": null,
          "note": "用户提供 key 与额度"
+        },
+        {
+         "at": "2026-11-01T02:46:28+11:00",
+         "status": "in_progress",
+         "commit": null,
+         "note": "Beta 开工"
+        },
+        {
+         "at": "2026-11-01T02:46:28+11:00",
+         "status": "verifying",
+         "commit": "f27e53c",
+         "note": "harness/llm.py 追加 ExternalLLM（GLM / Claude）+ ProviderBudget，DeepSeek 路径逐字节回归；llm_keys.py 只读 GLM_API_KEY / CLAUDE_API_KEY（Machine 级 interop，不读 ANTHROPIC_API_KEY）；llm_budget.yaml：Claude 80 美元（至 11-14，官方价）、GLM 免费包按 tokens，调用前按最坏情况拒绝；24 条离线测试（假密钥 0 命中、预算拒绝 0 请求、私密标记与金丝雀）；真实冒烟各 1 次：glm-5.3-flash 279 tokens，claude-sonnet-5-5 0.001524 美元，密钥在账本 + 缓存 0 命中；提案 docs/v2/llm_providers.md（8d4cbfa）；合并 27b8b6f"
+        },
+        {
+         "at": "2026-11-01T02:46:51+11:00",
+         "status": "verifying",
+         "commit": "f27e53c",
+         "note": "测试修复 cbd7a1c（8d4cbfa 改测试别名时漏改一处，DeepSeek 金标准测试 NameError；已修，24 passed）；合并 1599a9d"
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     }
