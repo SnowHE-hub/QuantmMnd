@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-10-31T11:36:02+11:00",
+ "updated_at": "2026-10-31T11:36:53+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1263,7 +1263,7 @@
       {
        "id": "D1",
        "title": "盘前作战：态势定调、推荐风格、持仓操作清单、精选候选（四维拆解、买入逻辑、风险、建议仓位与挂单区间）",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Delta",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
@@ -1272,8 +1272,8 @@
         "仓位来自波动目标 / 凯利上限的显式公式；挂单区间来自 ATR / 支撑位",
         "每条建议附证据编号"
        ],
-       "git_commit": "0b1ea82",
-       "resume_context": "Judge: 两项小阻塞——test_real_inputs_point_in_time 对数据状态的脆弱假设；ruff 9 条。核心计算、时点、隐私全部通过",
+       "git_commit": "315624f",
+       "resume_context": "Delta 返工（Judge P4.2-D1 B1 PIT 测试、B2 ruff 9 条；顺手 S1 措辞、S2 本金走请求头 + no-store、S5）；合并 204fc8a；E2E d 组待后端恢复后复跑",
        "depends_on": [
         "A3",
         "A4",
@@ -1324,6 +1324,12 @@
          "status": "rework",
          "commit": null,
          "note": "Judge: 两项小阻塞——test_real_inputs_point_in_time 对数据状态的脆弱假设；ruff 9 条。核心计算、时点、隐私全部通过"
+        },
+        {
+         "at": "2026-10-31T11:36:53+11:00",
+         "status": "verifying",
+         "commit": "315624f",
+         "note": "Delta 返工（Judge P4.2-D1 B1 PIT 测试、B2 ruff 9 条；顺手 S1 措辞、S2 本金走请求头 + no-store、S5）；合并 204fc8a；E2E d 组待后端恢复后复跑"
         }
        ]
       },
