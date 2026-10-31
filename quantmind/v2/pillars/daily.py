@@ -59,6 +59,48 @@ def roundtrip(df: pd.DataFrame) -> pd.DataFrame:
     return pd.read_parquet(b)
 
 
+def diff_summary(old: pd.DataFrame, new: pd.DataFrame) -> str:
+    """只用于冲突报错的文案：列出有差异的列（与不同的行数）、形状 / 列 / 索引的差别。不参与判定。"""
+    try:
+        parts = []
+        if old.shape != new.shape:
+            parts.append(f"shape {old.shape} -> {new.shape}")
+        gone = [c for c in old.columns if c not in new.columns]
+        added = [c for c in new.columns if c not in old.columns]
+        if gone:
+            parts.append(f"columns only in existing file: {gone}")
+        if added:
+            parts.append(f"columns only in new result: {added}")
+        if old.index.equals(new.index):
+            a, b = old, new
+        elif old.index.is_unique and new.index.is_unique:
+            idx = old.index.intersection(new.index)
+            parts.append(f"rows only in existing file: {len(old.index.difference(new.index))}, only in new result: {len(new.index.difference(old.index))}")
+            a, b = old.loc[idx], new.loc[idx]
+        else:
+            parts.append("index differs (not unique; values not compared row by row)")
+            a = b = None
+        if a is not None:
+            cols = []
+            for c in [c for c in old.columns if c in new.columns]:
+                x, y = a[c].reset_index(drop=True), b[c].reset_index(drop=True)
+                if x.dtype != y.dtype:
+                    cols.append(f"{c} (dtype {x.dtype} -> {y.dtype})")
+                    continue
+                try:
+                    eq = (x == y)
+                    eq = eq.fillna(False).astype(bool) if hasattr(eq, "fillna") else eq
+                    n = int((~(eq | (x.isna() & y.isna()))).sum())
+                except Exception:  # noqa: BLE001  比较不了的列（如列表）只报列名
+                    n = -1
+                if n:
+                    cols.append(f"{c} ({n} rows)" if n > 0 else f"{c} (not comparable)")
+            parts.append(f"differing columns: {', '.join(cols) if cols else 'none by value (dtype / index / metadata only)'}")
+        return "; ".join(parts)
+    except Exception as e:  # noqa: BLE001  文案生成失败不影响冲突判定
+        return f"(diff summary unavailable: {type(e).__name__})"
+
+
 def write_or_compare(path: Path, df: pd.DataFrame) -> str:
     """不存在 → 写，返回 written；存在且逐位相同 → identical；不同 → 另存 conflict 文件并抛错（两份都保留）。"""
     if not path.exists():
@@ -72,7 +114,9 @@ def write_or_compare(path: Path, df: pd.DataFrame) -> str:
     except AssertionError as e:
         c = path.with_name(path.name.replace(".parquet", f".conflict-{time.strftime('%Y%m%dT%H%M%S')}.parquet"))
         write_parquet(c, df)
-        raise RuntimeError(f"{path.name} exists and differs; new result kept as {c.name}: {str(e)[:300]}") from e
+        raise RuntimeError(f"{path.name} exists and differs; new result kept as {c.name}; {diff_summary(old, df)}"
+                           f" (re-running a past date: usually upstream event-snapshot revisions, see docs/v2/daily_v2.md);"
+                           f" first difference: {str(e)[:300]}") from e
 
 
 # ---------------------------------------------------------------- 步骤
