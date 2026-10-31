@@ -1,7 +1,10 @@
-# 外部模型提供方的硬预算（U9）。quantmind.line_a.harness.llm.ProviderBudget 读取。改动后改 version。
-# 每次调用之前读 ledger_dir 里的全部账本，按最坏情况（输入 = 请求体 UTF-8 字节数，输出 = max_tokens）估算本次费用，
-# 超过上限就拒绝、不发请求。缓存命中与失败的请求不计。没有配这个预算的真实调用一律拒绝。
-version: llm-budget-v1-2026-11-01
+# 外部模型提供方的硬预算（U9，U12 加固）。quantmind.line_a.harness.llm.ProviderBudget 读取。改动后改 version。
+# 每次调用之前，在锁里（进程内锁 + ledger_dir/.budget.lock 的 fcntl.flock）读 ledger_dir 里的全部账本，按最坏情况
+# （输入 = 请求体 UTF-8 字节数 × 各类输入单价中最高的一档，输出 = max_tokens）估算本次费用，超过上限就拒绝、不发请求；
+# 通过就先在 ledger_dir/reservations.jsonl 写一条 reserve 行占住最坏额度，调用结束由调用行结算（或写 release 行）。
+# 缓存命中与服务端明确报错的请求不计；结果不明（进程崩溃、读超时）的占额一直按最坏计。
+# 账本里任何一行无法解析、费用 / token 数为 NaN / 无穷 / 负数 / 非数字，一律拒绝调用。没有配这个预算的真实调用一律拒绝。
+version: llm-budget-v2-2026-11-01
 ledger_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/ledger
 cache_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/llm_cache
 
@@ -11,14 +14,16 @@ claude:
   window: {start: "2026-10-31", end: "2026-11-14"}   # 按账本 utc 日期计；窗口之外一律拒绝，需人工续期
   default_model: claude-sonnet-5-5 # 主力；便宜的用 claude-haiku-5-5；不默认用 Opus
   default_effort: low
-  # 美元 / 百万 tokens。来源：platform.claude.com/docs/en/about-claude/pricing（docs.anthropic.com 跳转，2026-11-01 查阅），
+  # 美元 / 百万 tokens。来源：platform.claude.com/docs/en/about-claude/pricing（docs.anthropic.com 跳转，2026-11-01 查阅；
+  # 表格各列：输入 | 5 分钟缓存写入 | 1 小时缓存写入 | 缓存命中 | 输出，原文行见 docs/v2/judge/P6.4-U9.md §2.2），
   # 全球路由（默认）标准价；不用 inference_geo=us（1.1 倍）、不用 Batch、不用 fast mode。
+  # 缓存写入按写入价计（不按普通输入价）；当前请求体不发 cache_control，正常不会产生缓存写入。
   models:
-    claude-sonnet-5-5: {input: 2.0, cache_write_5m: 2.5, cache_read: 0.10, output: 10.0}
+    claude-sonnet-5-5: {input: 2.0, cache_write_5m: 2.5, cache_write_1h: 4.0, cache_read: 0.10, output: 10.0}
     claude-haiku-5-5:
       tiers:                       # Haiku 5.5 按提示词长度分两档
-        - {max_prompt_tokens: 100000, input: 0.10, cache_write_5m: 0.125, cache_read: 0.01, output: 0.50}
-        - {max_prompt_tokens: null, input: 0.50, cache_write_5m: 0.625, cache_read: 0.05, output: 2.50}
+        - {max_prompt_tokens: 100000, input: 0.10, cache_write_5m: 0.125, cache_write_1h: 0.20, cache_read: 0.01, output: 0.50}
+        - {max_prompt_tokens: null, input: 0.50, cache_write_5m: 0.625, cache_write_1h: 1.0, cache_read: 0.05, output: 2.50}
 
 glm:
   key_env: GLM_API_KEY
@@ -26,8 +31,12 @@ glm:
   # 对话补全 /chat/completions，Authorization: Bearer；GLM-5.3-Flash/FlashX 页面：模型编码 glm-5.3-flash / glm-5.3-flashx，
   # thinking.type 只支持 enabled），2026-11-01 查阅。
   default_model: glm-5.3-flash
-  packs:                           # 只用免费资源包（用户 10-31 告知），按 tokens 计（prompt + completion，含思考）
-    glm-5.3-flash: 15000000
-    glm-5.3-flashx: 3000000
+  # 只用免费资源包（用户 10-31 告知），按 tokens 计（prompt + completion，含思考）。
+  # expires_on：资源包到期日（YYYY-MM-DD，按北京时间日期，当天仍可用、次日起拒绝）。
+  #   null = 未登记：调用一律拒绝。用户还没有提供到期日——请在智谱后台确认资源包到期日并登记，
+  #   同时确认该资源包确实覆盖 glm-5.3-flash / glm-5.3-flashx（见 docs/v2/llm_providers.md §5）。
+  packs:
+    glm-5.3-flash: {tokens: 15000000, expires_on: null}
+    glm-5.3-flashx: {tokens: 3000000, expires_on: null}
   # 未接入：通用推理 200 万 tokens（对应的模型编码文档里没有确认，确认前不登记，调用会被拒绝）；
   #         搜索 100 次、图片 / 视频生成 20 次（不是对话补全接口）。

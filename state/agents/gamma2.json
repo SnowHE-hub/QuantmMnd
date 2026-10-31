@@ -1,0 +1,25 @@
+{
+ "agent": "Gamma2",
+ "updated_at": "2026-11-01T08:30:00+11:00",
+ "worktree": "/home/lenovo/projects/qmv2-gamma",
+ "branch": "v2/gamma",
+ "tasks": {
+  "U12": {
+   "status": "verifying",
+   "commits": [],
+   "notes": [
+    "来源 Judge P6.4-U9 非阻塞 N1/N2/N3/N6，顺手 N4（M11/M13）与 N5（transport 只用于离线测试的说明）。",
+    "N1：ProviderBudget.reserve() 在进程内锁 + ledger_dir/.budget.lock 的 fcntl.flock 里做 读账本→预检→写 reserve 行（ledger_dir/reservations.jsonl）；调用行带 reservation 编号结算，非 200 / 请求确定没发出写 release 行；读超时、进程崩溃等结果不明不释放（按最坏计）。调用账本必须在预算目录下（否则拒绝）。",
+    "N2：任何一行无法解析、cost_usd/tokens/worst_usd/worst_tokens 为 NaN/无穷/负数/非数字/null、provider 或 kind 不认识、Claude 计费行 utc 日期无法解析，一律 BudgetExceededError。",
+    "N3：llm_budget.yaml packs 改为 {tokens, expires_on}，两个包都是 null（用户未提供）→ GLM 调用全部拒绝，报错含'请在智谱后台确认资源包到期日并登记'；到期按北京时间日期，当天可用、次日起拒绝。docs/v2/llm_providers.md §5 写了要用户确认的两件事。",
+    "N6：llm_keys.check_name：[A-Z0-9_]+ 且在 ALLOWED 里，read_machine_env 与 get_key 都先校验；字符不合格的名字不回显。",
+    "N4/M11：claude_cost 原本已按 cache_write_5m 计价（M11 是没被测试抓住的变异，不是现网 bug）；补了断言，并新增 1 小时缓存写入价（cache_write_1h，来自 Judge 记录的官方价格表）；预检最坏的输入单价改为各类输入单价里最高的一档（原来按普通输入价，是真实的低估缺口）。M13 恰好用满边界已补测试。",
+    "DeepSeek 路径：head -263 llm.py 与 f27e53c^ 版本 cmp 相同（前 265 行与 U9 版本也相同）。",
+    "测试：tests/v2/test_llm_providers.py 65 passed（U9 24 + U12 41）；依赖 harness.llm 的 15 个测试文件 337 passed；并发测试连跑 10 次全过；副本上 16 个变异全部被抓住。tests/v2 全量在 1200M 上限下 OOM（不是失败，没跑完），未作为证据。"
+   ],
+   "blockers": [
+    "GLM 资源包到期日与适用模型需要用户在智谱后台确认（llm_providers.md §5）；登记前 GLM 调用全部拒绝。"
+   ]
+  }
+ }
+}
