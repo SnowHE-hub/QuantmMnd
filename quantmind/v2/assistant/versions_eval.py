@@ -17,8 +17,15 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from quantmind.v2.assistant.answer import PASS, compose
-from quantmind.v2.assistant.versions import FIN, OLD_LABEL, STMT, Versions, table_of, version_financials, version_forecasts, version_pool
+from quantmind.v2.assistant.answer import compose
+from quantmind.v2.assistant.versions import (
+    OLD_LABEL,
+    Versions,
+    table_of,
+    version_financials,
+    version_forecasts,
+    version_pool,
+)
 
 EVAL = Path("/home/lenovo/projects/quantmind/data/line_a_v2/eval")
 LAKE = Path("/home/lenovo/projects/quantmind/data/lake")
@@ -30,6 +37,12 @@ SEED = 20261101
 def _d(s: str) -> str:
     s = str(s)
     return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+
+
+def _same_val(a, b) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(float(a) - float(b)) <= 1e-6 * max(1.0, abs(float(a)), abs(float(b)))
 
 
 # ---------------------------------------------------------------------------- 2.1 配对重放
@@ -67,9 +80,23 @@ def replay(n_boot: int = 10000, max_chars_per_call: int = 60000, max_chars_per_a
                 stale0 = bool(old_ids or look) and not labeled
                 # 版本化之后：仍被保留、并且显示的仍是旧版 / 前视值（旧版不在池里、前视记录已换成当时的值，正常应为 0）
                 stale1 = c["local_id"] in kept1 and bool(old_ids & set(new)) and not labeled
+                # 字段级（事后加的细化口径，见结果文件）：所引字段的值在新旧版本之间确实不同才算
+                fstale = False
+                for r in c.get("evidence") or []:
+                    e, fld = r.get("evidence_id"), r.get("field")
+                    if not fld or e not in ev:
+                        continue
+                    if e in look and not _same_val(ev[e].get(fld), new[e].get(fld)):
+                        fstale = True
+                    if e in old_ids:
+                        cur = new.get(sup[e]) or {}
+                        cf = {"n_income": "n_income_attr_p"}.get(fld, fld) if table_of(e) == "express" else fld
+                        if table_of(e) == "forecast" or not _same_val(ev[e].get(fld), cur.get(cf)):
+                            fstale = True
                 rows.append({"case": sizes[-1]["case"], "local_id": c["local_id"], "text": c["text"], "labeled_old": labeled,
                              "cites_superseded": sorted(old_ids), "cites_pit_corrected": sorted(look),
-                             "stale_base": stale0, "stale_post": stale1, "kept_post": c["local_id"] in kept1})
+                             "stale_base": stale0, "stale_post": stale1, "stale_base_field": fstale and not labeled,
+                             "kept_post": c["local_id"] in kept1})
     df = pd.DataFrame(rows)
     n = len(df)
     r0 = float(df["stale_base"].mean()) if n else float("nan")
@@ -87,6 +114,8 @@ def replay(n_boot: int = 10000, max_chars_per_call: int = 60000, max_chars_per_a
     return {"cases": cases, "n_claims": n, "stale_rate_base": r0, "stale_rate_post": r1, "drop_pp": (r0 - r1) * 100 if n else None,
             "drop_ci95_pp": [float(np.percentile(boots, 2.5)) * 100, float(np.percentile(boots, 97.5)) * 100] if boots else None,
             "n_stale_base": int(df["stale_base"].sum()) if n else 0,
+            "stale_rate_base_field_level": float(df["stale_base_field"].mean()) if n else None,
+            "n_stale_base_field_level": int(df["stale_base_field"].sum()) if n else 0,
             "n_stale_base_superseded": int((df["stale_base"] & (df["cites_superseded"].map(len) > 0)).sum()) if n else 0,
             "n_stale_base_lookahead": int((df["stale_base"] & (df["cites_pit_corrected"].map(len) > 0)).sum()) if n else 0,
             "labeled_old_claims": int(len(lab)), "labeled_old_removed_post": int((~lab["kept_post"]).sum()) if len(lab) else 0,
@@ -104,6 +133,8 @@ def _has_values(out, eid: str, fields: list[str], vals: dict) -> bool:
     def walk(o):
         nonlocal hit
         if isinstance(o, dict):
+            if "superseded_by" in o and "_version" not in o:     # superseded 摘要（只有编号、公告日，没有数值）不算记录
+                return
             if o.get("evidence_id") == eid and all(f in o and o[f] is not None and abs(float(o[f]) - float(vals[f])) <= 1e-6 * max(1, abs(float(vals[f])))
                                                    for f in fields):
                 hit = True
@@ -213,19 +244,30 @@ def exposure() -> dict:
                 rec = next((x for o in ver for t in (o.get("tables") or {}).values() for x in t if x.get("evidence_id") == s["new_id"]), None)
                 row["current_post_pit_corrected"] = bool(rec and (rec.get("_version") or {}).get("pit_corrected"))
                 row["current_post"] = row["current_post_pit_corrected"]
+        # 现值保留率的分母（事后细化，见结果文件）：原始工具结果里本来就有这条现值记录（取数窗口 periods=8 之外的不算），
+        # 并且 as_of 时有已生效的版本（lake_pit 只有更晚的版本时，这一期 as_of 的数在数据里不存在，版本化后不给数值 = withheld）
+        row["current_in_raw"] = _has_values(raw, s["new_id"], [], {})
+        sup_ids = {x["evidence_id"] for o in ver for x in o.get("superseded", [])}
+        row["withheld"] = bool(row["current_in_raw"] and not _has_values(ver, s["new_id"], [], {}) and s["new_id"] not in sup_ids
+                               and s["kind"] != "forecast_revision")
         res.append(row)
     df = pd.DataFrame(res)
+    elig = df[df["current_in_raw"] & ~df["withheld"]]
     summ = {}
     for k, g in df.groupby("kind"):
+        e = g[g["current_in_raw"] & ~g["withheld"]]
         summ[k] = {"n": int(len(g)), "exposed_base": float(g["stale_base"].mean()), "exposed_post": float(g["stale_post"].mean()),
-                   "current_retained_post": float(g["current_post"].mean())}
+                   "current_retained_post_all": float(g["current_post"].mean()), "n_current_in_raw": int(g["current_in_raw"].sum()),
+                   "n_withheld": int(g["withheld"].sum()), "current_retained_post": float(e["current_post"].mean()) if len(e) else None}
     stale = df[df["kind"] != "restatement_lookahead"]
     look = df[df["kind"] == "restatement_lookahead"]
     return {"n": int(len(df)), "by_kind": summ,
             "stale_exposure_base": float(stale["stale_base"].mean()), "stale_exposure_post": float(stale["stale_post"].mean()),
             "lookahead_exposure_base": float(look["stale_base"].mean()) if len(look) else None,
             "lookahead_exposure_post": float(look["stale_post"].mean()) if len(look) else None,
-            "current_retained_post": float(df["current_post"].mean()), "rows": res}
+            "current_retained_post_all": float(df["current_post"].mean()),
+            "current_retained_post": float(elig["current_post"].mean()) if len(elig) else None,
+            "n_withheld": int(df["withheld"].sum()), "rows": res}
 
 
 def main():

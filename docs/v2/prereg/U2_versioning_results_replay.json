@@ -1,0 +1,6193 @@
+{
+ "cases": 160,
+ "n_claims": 489,
+ "stale_rate_base": 0.09406952965235174,
+ "stale_rate_post": 0.0,
+ "drop_pp": 9.406952965235174,
+ "drop_ci95_pp": [
+  6.862745098039216,
+  12.040816326530612
+ ],
+ "n_stale_base": 46,
+ "stale_rate_base_field_level": 0.014314928425357873,
+ "n_stale_base_field_level": 7,
+ "n_stale_base_superseded": 0,
+ "n_stale_base_lookahead": 46,
+ "labeled_old_claims": 103,
+ "labeled_old_removed_post": 103,
+ "budget": {
+  "max_chars_per_call": 60000,
+  "max_chars_per_ask": 200000,
+  "cases_over": 0,
+  "max_evidence_chars": 26085,
+  "max_step_chars": 189
+ },
+ "rows": [
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c7",
+   "text": "2022年年报营业收入5.73亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c8",
+   "text": "2022年年报归属于上市公司股东的净利润为亏损12.07亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c9",
+   "text": "2021年年报营业收入18.70亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c11",
+   "text": "2021年年报归属于上市公司股东的净利润2.81亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c15",
+   "text": "2022年年报经营活动产生的现金流量净额为-1.39亿元，全年经营现金流为净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:000976.SZ:20221231:20230429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/000976.SZ",
+   "local_id": "c20",
+   "text": "2023年1月31日披露2022年度业绩预告，类型为“首亏”，预计归母净利润亏损17亿元至15亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:000976.SZ:20221231:20230131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20230710/002267.SZ",
+   "local_id": "c13",
+   "text": "2022年年报（2023-04-11披露）营业收入85.06亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/002267.SZ",
+   "local_id": "c14",
+   "text": "2022年年报归母净利润6.16亿元，净利润6.33亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/002267.SZ",
+   "local_id": "c15",
+   "text": "2023-01-20公司发布2022年度业绩预告：类型为预增，预计净利润6.36亿元，同比增幅51.01%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002267.SZ:20221231:20230120"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300176.SZ",
+   "local_id": "c9",
+   "text": "2022年年报营业收入15.19亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300176.SZ",
+   "local_id": "c10",
+   "text": "2022年年报归属于上市公司股东的净利润1063.03万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300176.SZ",
+   "local_id": "c17",
+   "text": "2023-01-30公司披露2022年度业绩预告，类型为扭亏，预计归母净利润850万元至1200万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300176.SZ:20221231:20230130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300377.SZ",
+   "local_id": "c5",
+   "text": "2022年年报（20221231）营业收入13.73亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300377.SZ",
+   "local_id": "c6",
+   "text": "2022年年报归属于上市公司股东的净利润6149.97万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/300377.SZ",
+   "local_id": "c9",
+   "text": "上年同期（20220331）经营活动现金流量净额为-2.14亿元，显示一季度现金流为负存在季节性。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/600400.SH",
+   "local_id": "c13",
+   "text": "2022年全年经营活动现金流量净额1.07亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/600469.SH",
+   "local_id": "c7",
+   "text": "2022年年报营业收入49.88亿元（4,987,894,009.26元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/600469.SH",
+   "local_id": "c10",
+   "text": "2022年年报归母净利润8452.14万元（84,521,408.26元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/603355.SH",
+   "local_id": "c16",
+   "text": "2022年年报营业收入89.10亿元、归母净利润9.83亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/603967.SH",
+   "local_id": "c10",
+   "text": "2022年年报经营活动产生的现金流量净额3.45亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/603967.SH",
+   "local_id": "c20",
+   "text": "2022年三季报归母净利润1.94亿元（2022-10-28披露）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c1",
+   "text": "2023年一季度营业收入5.18亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c3",
+   "text": "2023年一季度归属于母公司股东的净利润6037.35万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c11",
+   "text": "公司在2023年4月18日披露2023年一季度业绩预告，类型为预增，预计净利润5700万元至6100万元，同比增幅47%至57%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688106.SH:20230331:20230418"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c16",
+   "text": "2022年全年营业收入19.67亿元，归母净利润2.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c17",
+   "text": "2022年全年经营活动现金流量净额3.85亿元（385390745.46元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c21",
+   "text": "2023年一季度自由现金流为-9807.65万元，2022年全年自由现金流为-2.44亿元，投资性支出规模较大。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688106.SH",
+   "local_id": "c23",
+   "text": "2023年2月28日发布的2022年业绩快报显示营业收入19.78亿元、净利润2.30亿元、加权净资产收益率8.37%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688106.SH:20221231:20230228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688333.SH",
+   "local_id": "c7",
+   "text": "2022年年报营业收入9.18亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688333.SH",
+   "local_id": "c8",
+   "text": "2022年年报归属于母公司股东的净利润7949.88万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688333.SH",
+   "local_id": "c9",
+   "text": "2022年年报经营活动产生的现金流量净额为-1.08亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20230710/688333.SH",
+   "local_id": "c18",
+   "text": "2023年1月31日发布的2022年度业绩预告类型为“扭亏”，预计净利润7600万元，同比变动242.5744%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688333.SH:20221231:20230131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002175.SZ",
+   "local_id": "c7",
+   "text": "2023年年报营业收入2.75亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002175.SZ",
+   "local_id": "c8",
+   "text": "2023年年报归母净利润4393.64万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002207.SZ",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动产生的现金流量净额为1137.95万元（11379466.72元），为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002207.SZ",
+   "local_id": "c10",
+   "text": "2023年全年归属于上市公司股东的净利润为-1857.91万元（-18579078.48元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002207.SZ",
+   "local_id": "c15",
+   "text": "2024年3月末资产负债率73.20%，负债合计2.01亿元，归母权益仅7217.36万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002207.SZ",
+   "local_id": "c16",
+   "text": "2024年一季度毛利率为-22.93%，收入增长的同时毛利仍为负。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002207.SZ",
+   "local_id": "c19",
+   "text": "2024年1月27日业绩预告：2023年全年净利润-2300至-1800万元，类型为续亏。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002207.SZ:20231231:20240127"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/002368.SZ",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动产生的现金流量净额-15.45亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002368.SZ:20240331:20240430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/300489.SZ",
+   "local_id": "c7",
+   "text": "2023年年度营业收入10.11亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/300489.SZ",
+   "local_id": "c8",
+   "text": "2023年年度归母净利润为-2.41亿元，全年亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/300489.SZ",
+   "local_id": "c11",
+   "text": "2024年一季度经营活动现金流量净额为-1.96亿元，由上年同期的正流入转为大额净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/300489.SZ",
+   "local_id": "c18",
+   "text": "2024年1月30日披露2023年度业绩预告，类型为续亏，预计净利润-2.55亿元至-1.70亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300489.SZ:20231231:20240130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/600052.SH",
+   "local_id": "c7",
+   "text": "2023年年报：营业收入4.08亿元，归母净利润1.13亿元，公告日20240426。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/600602.SH",
+   "local_id": "c17",
+   "text": "工具中最近一次业绩预告发布于2023-09-28，针对2023年三季报，类型为略增、预计净利润15600万元、同比+2%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600602.SH:20230930:20230928"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/600729.SH",
+   "local_id": "c8",
+   "text": "2024年一季度经营活动现金流量净额6.79亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:600729.SH:20240331:20240430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/600729.SH",
+   "local_id": "c10",
+   "text": "2023年年报（20231231）归母净利润13.15亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/600729.SH",
+   "local_id": "c16",
+   "text": "20240117披露2023年度业绩预告，类型为预增，预计净利润12.50亿–13.70亿元，同比增幅41.50%–55.09%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600729.SH:20231231:20240117"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c7",
+   "text": "2023年年报（2024-03-28披露）营业收入32.73亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c8",
+   "text": "2023年年报归属于母公司股东的净利润为-2499.36万元，全年亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c11",
+   "text": "2024年一季报经营活动产生的现金流量净额4571.09万元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c13",
+   "text": "2023年年报经营活动产生的现金流量净额4.31亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c21",
+   "text": "2024-01-30公司曾发布2023年年度业绩预告，类型为首亏，预计净利润-2750万至-2300万元；该公告距as_of超过120天，仅作背景。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688183.SH:20231231:20240130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688183.SH",
+   "local_id": "c22",
+   "text": "2023年业绩快报（2024-02-24）披露净利润-2499.36万元、营业收入32.73亿元，与年报数据一致，差异很小。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688183.SH:20231231:20240224"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688425.SH",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动产生的现金流量净额为1.99亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688425.SH:20240331:20240430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688425.SH",
+   "local_id": "c9",
+   "text": "2023年年报营业收入100.27亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688425.SH",
+   "local_id": "c10",
+   "text": "2023年年报归属于母公司股东的净利润为15.93亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688425.SH",
+   "local_id": "c13",
+   "text": "2023年经营活动产生的现金流量净额为7.04亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688425.SH:20231231:20240329"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20240710/688425.SH",
+   "local_id": "c21",
+   "text": "2023年度业绩快报（披露于20240224）净利润为15.93亿元，属初步核算数而非经审计年报数。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688425.SH:20231231:20240224"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20250310/000572.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为-7705.93万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/000572.SZ",
+   "local_id": "c18",
+   "text": "2024年上半年归母净利润为-1.52亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002177.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额2595.80万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002177.SZ",
+   "local_id": "c13",
+   "text": "2024-07-09披露2024年半年度业绩预告，类型为预减，预计净利润900万元至1350万元，同比-71.2%至-56.8%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002177.SZ:20240630:20240709"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002177.SZ",
+   "local_id": "c14",
+   "text": "2024年半年度实际归母净利润961.67万元，营业收入3396.01万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002177.SZ",
+   "local_id": "c23",
+   "text": "2024年前三季度投资支付现金7.36亿元，而购建固定资产等支出仅1202.76万元，资金主要投向投资类资产。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002535.SZ",
+   "local_id": "c1",
+   "text": "2024年前三季度营业收入13.23亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002535.SZ",
+   "local_id": "c2",
+   "text": "2024年前三季度归母净利润1.41亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/002535.SZ",
+   "local_id": "c8",
+   "text": "2024年前三季度净利润（含少数股东）1.40亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/300425.SZ",
+   "local_id": "c10",
+   "text": "2024年前三季度经营活动现金流量净额9922.28万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/301028.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动现金流量净额1.52亿元（151,968,666.90元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/301028.SZ",
+   "local_id": "c9",
+   "text": "2024年前三季度自由现金流-3.41亿元（-340,996,849.31元），同期购建固定资产等支付1.94亿元（193,978,318.22元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20250310/688510.SH",
+   "local_id": "c20",
+   "text": "2024年一季报业绩预告类型为预增，预计净利润2500-3300万元，公告日20240311。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688510.SH:20240331:20240311"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20250310/688658.SH",
+   "local_id": "c17",
+   "text": "2023年度（最近已披露年报期）营业收入41.96亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/002072.SZ",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动现金流量净额为-107.39万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/002072.SZ",
+   "local_id": "c16",
+   "text": "2025年半年度业绩预告（发布于20250714）类型为“首亏”，预计净利润-2200万元至-1500万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002072.SZ:20250630:20250714"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/002072.SZ",
+   "local_id": "c17",
+   "text": "2025年上半年实际归母净利润为-2040.75万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/002922.SZ",
+   "local_id": "c9",
+   "text": "上年同期（2024-09-30）经营活动现金流量净额1.14亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/301185.SZ",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额为3863.86万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600569.SH",
+   "local_id": "c8",
+   "text": "2025年前三季度经营活动产生的现金流量净额10.82亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600569.SH",
+   "local_id": "c10",
+   "text": "2024年度归属于上市公司股东的净利润为亏损32.71亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600569.SH",
+   "local_id": "c11",
+   "text": "2024年度经营活动产生的现金流量净额为-13.05亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:600569.SH:20241231:20250430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600569.SH",
+   "local_id": "c18",
+   "text": "最近一次业绩预告为2025-07-15披露的2025年半年度预告，类型为扭亏，预计净利润3810万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600569.SH:20250630:20250715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600569.SH",
+   "local_id": "c20",
+   "text": "2025-01-24披露的2024年度业绩预告类型为续亏，预计净利润-29.50亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600569.SH:20241231:20250124"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600571.SH",
+   "local_id": "c7",
+   "text": "2025年上半年（截至20250630）归母净利润为亏损5263.50万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600571.SH",
+   "local_id": "c9",
+   "text": "2025年前三季度经营活动现金流量净额为-5.63亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600571.SH",
+   "local_id": "c15",
+   "text": "2025年7月15日公司披露2025年半年度业绩预告，类型为续亏，预计净利润-6700万元至-4700万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600571.SH:20250630:20250715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/600571.SH",
+   "local_id": "c20",
+   "text": "2024年全年经营活动现金流量净额仅127.20万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/603689.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额4.24亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动现金流量净额7280.84万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c8",
+   "text": "2025年前三季度购建固定资产等长期资产支付现金9468.80万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c11",
+   "text": "2025年上半年（20250630）归母净利润1427.65万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c12",
+   "text": "2025年上半年经营活动现金流量净额仅413.38万元，同期free_cashflow为-8158.68万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c19",
+   "text": "2024年年报（20241231）营业收入25.14亿元，归母净利润816.52万元，收入同比-10.08%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/605567.SH",
+   "local_id": "c24",
+   "text": "最近一次业绩预告为20250715的2025年半年报预告，类型为扭亏，预计净利润1380-1600万元（该预告在120天窗口之外）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:605567.SH:20250630:20250715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688199.SH",
+   "local_id": "c14",
+   "text": "2024年年报营业收入14.88亿元，归母净利润为亏损5376.08万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688199.SH",
+   "local_id": "c15",
+   "text": "2024年年报合并净利润为-5547.20万元（-55472033.33元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688199.SH",
+   "local_id": "c16",
+   "text": "2024年度业绩快报（公告日2025-02-27）披露净利润为-5326.78万元（-53267765.19元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688199.SH:20241231:20250227"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688199.SH",
+   "local_id": "c18",
+   "text": "2024年度业绩预告（公告日2025-01-18）类型为续亏，预计净利润-5500万元至-4600万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688199.SH:20241231:20250118"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688300.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额1.32亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688300.SH",
+   "local_id": "c9",
+   "text": "2024年全年经营活动产生的现金流量净额2.55亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688300.SH",
+   "local_id": "c10",
+   "text": "2024年全年归属于母公司股东的净利润2.51亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688300.SH",
+   "local_id": "c13",
+   "text": "2024年业绩快报（20250215）披露营收9.60亿元、净利2.51亿元，与2024年年报数据一致，快报与年报无差异。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688300.SH:20241231:20250215"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout4/20260112/688300.SH",
+   "local_id": "c17",
+   "text": "2025年前三季度自由现金流为-2.82亿元，同期购建固定资产等支付7832.55万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/000885.SZ",
+   "local_id": "c10",
+   "text": "2022年年报营业收入63.56亿元、归母净利润10.56亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/000885.SZ",
+   "local_id": "c14",
+   "text": "20230130业绩预告类型为“略增”，预计2022年净利润10.00亿–12.00亿元，同比+3.87%~+24.64%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:000885.SZ:20221231:20230130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002069.SZ",
+   "local_id": "c1",
+   "text": "2023年上半年营业收入为8.42亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002069.SZ",
+   "local_id": "c3",
+   "text": "2023年上半年归属于母公司股东的净利润为441.22万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c1",
+   "text": "2023年上半年营业收入7119.95万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c3",
+   "text": "2023年上半年归属于上市公司股东的净利润为-7421.88万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c7",
+   "text": "2023年上半年经营活动产生的现金流量净额为-4303.37万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c8",
+   "text": "2023年上半年净利润（含少数股东损益）为-9983.87万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c14",
+   "text": "公司在2023年7月15日披露2023年半年报业绩预告，类型为“续亏”，预计净利润-9000万元至-7000万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002621.SZ:20230630:20230715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002621.SZ",
+   "local_id": "c18",
+   "text": "2022年度营业收入1.54亿元，归属于上市公司股东的净利润-4.40亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002663.SZ",
+   "local_id": "c1",
+   "text": "2023年上半年营业收入8.56亿元（855,581,758.99元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002663.SZ",
+   "local_id": "c2",
+   "text": "2023年上半年归母净利润-2240.70万元（-22,407,010.57元），仍为亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002663.SZ",
+   "local_id": "c17",
+   "text": "2022年营业收入24.71亿元（2,470,606,775.09元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002663.SZ",
+   "local_id": "c18",
+   "text": "2022年归母净利润-2.48亿元（-247,947,984.09元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002981.SZ",
+   "local_id": "c1",
+   "text": "2023年上半年营业收入5.69亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/002981.SZ",
+   "local_id": "c2",
+   "text": "2023年上半年归母净利润3055.66万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/300507.SZ",
+   "local_id": "c17",
+   "text": "2022年年报归属于母公司股东的净利润2.77亿元（277169203.44元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/300507.SZ",
+   "local_id": "c20",
+   "text": "2023-01-09披露2022年度业绩预告，类型为“预增”，预计归母净利润2.76亿–3.05亿元，同比+180%~+210%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300507.SZ:20221231:20230109"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/300545.SZ",
+   "local_id": "c13",
+   "text": "2022年年报（截至20221231）归属于母公司股东的净利润为7,688.46万元，即76,884,595.16元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c1",
+   "text": "2023年上半年（截至20230630）营业收入4902.90万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c4",
+   "text": "2023年上半年归属于母公司股东的净利润为-8946.32万元，仍为亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c7",
+   "text": "2023年上半年经营活动产生的现金流量净额为-3493.95万元，自由现金流-5214.49万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c9",
+   "text": "2023年上半年销售毛利率2.29%、净利率-183.03%，毛利率极低、收入远不足以覆盖费用。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:fina_indicator_full:600076.SH:20230630:20230830"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c14",
+   "text": "2023年上半年流动比率为2.69，短期偿债指标尚可。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:fina_indicator_full:600076.SH:20230630:20230830"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c15",
+   "text": "as_of前120天内最近一次业绩预告（20230713）为2023年半年报“续亏”型，预计净利润-8900.00万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600076.SH:20230630:20230713"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c17",
+   "text": "上述续亏预告给出的净利润同比变动为+3.55%，即预告层面已指向前期亏损小幅收窄。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600076.SH:20230630:20230713"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/600076.SH",
+   "local_id": "c18",
+   "text": "2022年全年营业收入4.47亿元、归母净利润-1.94亿元，为上市后由盈转亏的一年。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688036.SH",
+   "local_id": "c1",
+   "text": "2023年前三季度（截至20230930）营业收入430.22亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688036.SH",
+   "local_id": "c2",
+   "text": "2023年前三季度（截至20230930）归属于母公司股东的净利润38.84亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688036.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额113.88亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688036.SH:20230930:20231018"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688036.SH",
+   "local_id": "c11",
+   "text": "20230927发布2023年前三季度业绩预告，类型为预增，预计归母净利润38.82亿元，同比增幅71.91%，这是as_of前最近一次预告。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688036.SH:20230930:20230927"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688036.SH",
+   "local_id": "c19",
+   "text": "2023年前三季度自由现金流63.90亿元（工具按经营现金流减资本开支口径给出）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688036.SH:20230930:20231018"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688089.SH",
+   "local_id": "c20",
+   "text": "2022年度业绩快报（20230228）营业收入4.33亿元（433,424,477.65元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688089.SH:20221231:20230228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688089.SH",
+   "local_id": "c21",
+   "text": "2022年度业绩快报净利润6381.14万元（63,811,399.40元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688089.SH:20221231:20230228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20231018/688089.SH",
+   "local_id": "c22",
+   "text": "2022年年报归母净利润6437.29万元（64,372,884.91元），营业收入4.33亿元与快报一致。",
+   "labeled_old": true,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/000012.SZ",
+   "local_id": "c11",
+   "text": "2024年前三季度经营活动产生的现金流量净额13.53亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/000012.SZ",
+   "local_id": "c13",
+   "text": "2024年前三季度自由现金流为-10.54亿元，同期购建长期资产支付现金18.52亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/000514.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为1.92亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/000514.SZ",
+   "local_id": "c13",
+   "text": "2024年7月11日发布2024年半年度业绩预告，类型为续亏，预计净利润区间-3900万元至-2000万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:000514.SZ:20240630:20240711"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/002927.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为2587.16万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/300771.SZ",
+   "local_id": "c16",
+   "text": "2023年年报营业收入4.10亿元、归母净利润2454.21万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/300771.SZ",
+   "local_id": "c22",
+   "text": "公司在2023年度业绩预告中说明，业绩下滑主因国内客户订单需求下降及国外客户临时性战略调整。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300771.SZ:20231231:20240130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/300842.SZ",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动现金流净额5.80亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/300842.SZ",
+   "local_id": "c10",
+   "text": "2023年度归母净利润3.86亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/300842.SZ",
+   "local_id": "c19",
+   "text": "公司于2024-01-31披露2023年度业绩预告，类型为扭亏，预计净利润3.60亿–4.00亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300842.SZ:20231231:20240131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/601077.SH",
+   "local_id": "c14",
+   "text": "2024年一季度归母净利润同比-10.81%，营收同比-2.88%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/601077.SH",
+   "local_id": "c16",
+   "text": "上年同期（20230930）净利润率46.3215%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/603171.SH",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为-1.04亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/603229.SH",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为8390.35万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/603229.SH",
+   "local_id": "c11",
+   "text": "2024年前三季度自由现金流为-1.24亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/603229.SH",
+   "local_id": "c12",
+   "text": "2024年前三季度购建固定资产、无形资产和其他长期资产支付的现金为9491.70万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c7",
+   "text": "2024年前三季度经营活动产生的现金流量净额为4972.05万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c9",
+   "text": "2024年前三季度自由现金流为-5938.28万元，主要受购建长期资产支出5172.10万元影响。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c10",
+   "text": "2024年上半年（2024-06-30）归母净利润为766.20万元，已实现盈利。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c16",
+   "text": "2024-09-30资产负债率为30.09%，较2023年末的27.34%上升。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:fina_indicator_full:688108.SH:20240930:20241030"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c17",
+   "text": "2024年前三季度销售毛利率为61.29%，上年同期为58.65%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:fina_indicator_full:688108.SH:20240930:20241030"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c18",
+   "text": "最近一份业绩预告（2024-07-30公告，报告期2024-06-30）类型为扭亏，预计净利润766万元，同比变动125.88%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688108.SH:20240630:20240730"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c19",
+   "text": "2024-01-30公告的2023年业绩预告类型为续亏，预计净利润-5700万元至-4700万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688108.SH:20231231:20240130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c20",
+   "text": "2023年年报（2023-12-31）营业收入3.43亿元，归母净利润-3963.00万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688108.SH",
+   "local_id": "c21",
+   "text": "2024-02-28披露的2023年业绩快报：营业收入3.43亿元，净利润-3963.00万元，摊薄ROE为-4.75%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688108.SH:20231231:20240228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688733.SH",
+   "local_id": "c14",
+   "text": "2024-01-31披露的2023年度业绩预告类型为“预减”，预告净利润下限2100.00万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688733.SH:20231231:20240131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688733.SH",
+   "local_id": "c15",
+   "text": "该预告净利润上限2700.00万元，同比变动区间为-85.70%至-81.62%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688733.SH:20231231:20240131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688733.SH",
+   "local_id": "c16",
+   "text": "2023年年报归母净利润2452.37万元（营业收入4.65亿元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20241216/688733.SH",
+   "local_id": "c17",
+   "text": "2024-02-24业绩快报披露2023年营业收入4.65亿元、净利润2452.37万元，与随后年报数据一致。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688733.SH:20231231:20240224"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/001317.SZ",
+   "local_id": "c8",
+   "text": "2025年一季度经营活动产生的现金流量净额为-6434.29万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/001317.SZ",
+   "local_id": "c10",
+   "text": "2024年全年经营活动产生的现金流量净额为-1.35亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:001317.SZ:20241231:20250428"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/001317.SZ",
+   "local_id": "c11",
+   "text": "2024年全年归母净利润为859.24万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/001317.SZ",
+   "local_id": "c13",
+   "text": "2024年全年营业收入为11.82亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/001317.SZ",
+   "local_id": "c22",
+   "text": "2025年1月25日披露的2024年度业绩预告类型为“预减”，预计净利润650万元至950万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:001317.SZ:20241231:20250125"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002713.SZ",
+   "local_id": "c7",
+   "text": "2024年年报营业收入12.96亿元，归母净利润-11.71亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002713.SZ",
+   "local_id": "c8",
+   "text": "2024年年报经营活动产生的现金流量净额-1.05亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002713.SZ:20241231:20250429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002713.SZ",
+   "local_id": "c10",
+   "text": "2025年一季度经营活动产生的现金流量净额-3858.45万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002748.SZ",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动现金流净额1788.47万元",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002748.SZ",
+   "local_id": "c9",
+   "text": "2024年年报经营活动现金流净额1.72亿元",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002748.SZ:20241231:20250426"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002748.SZ",
+   "local_id": "c18",
+   "text": "20240713披露2024年半年度业绩预告，类型为扭亏，预计净利润360-520万元",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002748.SZ:20240630:20240713"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/002748.SZ",
+   "local_id": "c19",
+   "text": "2024年半年报实际归母净利润514.90万元",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/300235.SZ",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动产生的现金流量净额为683.38万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/300235.SZ",
+   "local_id": "c22",
+   "text": "2024年度经营活动产生的现金流量净额为2146.22万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:300235.SZ:20241231:20250425"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/600756.SH",
+   "local_id": "c12",
+   "text": "2024年年报归母净利润1362.73万元（营业收入18.70亿元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/600756.SH",
+   "local_id": "c18",
+   "text": "2025年1月16日披露2024年年度业绩预告，类型为“预减”，预计净利润1200.00万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600756.SH:20241231:20250116"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/600756.SH",
+   "local_id": "c20",
+   "text": "2024年半年报（20240630）归母净利润-8859.84万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/603398.SH",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动现金流净额为-453.40万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/603398.SH",
+   "local_id": "c17",
+   "text": "2024年度业绩预告（20250124）类型为首亏，预计归母净利润-5.20亿元至-4.20亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603398.SH:20241231:20250124"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/603398.SH",
+   "local_id": "c18",
+   "text": "2024年营业收入为2.77亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:income:603398.SH:20241231:20250430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/603398.SH",
+   "local_id": "c19",
+   "text": "2024年归母净利润为-11.48亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:income:603398.SH:20241231:20250430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/605098.SH",
+   "local_id": "c10",
+   "text": "2025年一季度经营活动产生的现金流量净额为-5061.73万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/605098.SH",
+   "local_id": "c12",
+   "text": "2024年年报经营活动产生的现金流量净额4.00亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:605098.SH:20241231:20250415"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/605098.SH",
+   "local_id": "c21",
+   "text": "最近一次业绩预告为20240703披露的2024年半年度预告，类型为“略增”，预计净利润1.30-1.50亿元，同比增23.32%-42.29%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:605098.SH:20240630:20240703"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20250715/605098.SH",
+   "local_id": "c22",
+   "text": "2024年半年度实际归母净利润1.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c1",
+   "text": "2025年一季度营业收入2.30亿元（230147954.70元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c2",
+   "text": "2025年一季度归属于母公司股东的净利润1179.37万元（11793702.69元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c7",
+   "text": "2024年年度营业收入7.92亿元（792386864.21元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c8",
+   "text": "2024年年度归母净利润3023.76万元（30237631.65元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c11",
+   "text": "2025年一季度经营活动产生的现金流量净额为-1133.75万元（-11337507.36元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688103.SH:20250331:20250429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c13",
+   "text": "2024年年度经营活动现金流量净额3590.64万元（35906397.24元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688103.SH",
+   "local_id": "c15",
+   "text": "2024年年度自由现金流为-4935.38万元（-49353824.02元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688393.SH",
+   "local_id": "c7",
+   "text": "2024年年报营业收入4.71亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688393.SH",
+   "local_id": "c8",
+   "text": "2024年年报归属于母公司股东的净利润为2129.13万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688393.SH",
+   "local_id": "c11",
+   "text": "2025年一季度经营活动产生的现金流量净额为388.87万元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688393.SH",
+   "local_id": "c13",
+   "text": "2024年年报经营活动产生的现金流量净额为354.33万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20250715/688393.SH",
+   "local_id": "c19",
+   "text": "2024年度业绩快报（公告日2025-02-26）净利润为2203.69万元，营业收入4.71亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688393.SH:20241231:20250226"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c1",
+   "text": "2026年上半年营业收入230.97亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c2",
+   "text": "2026年上半年归属于上市公司股东的净利润42.57亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动产生的现金流量净额13.28亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c13",
+   "text": "2025年全年归属于上市公司股东的净利润16.13亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c14",
+   "text": "2025年全年经营活动产生的现金流量净额29.45亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c16",
+   "text": "as_of前120天内最近一次预告为2026-07-15发布的半年度预告，类型为扭亏，预告归母净利润下限36.50亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002460.SZ:20260630:20260715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c17",
+   "text": "上述半年度扭亏预告的归母净利润上限为46.00亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002460.SZ:20260630:20260715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/002460.SZ",
+   "local_id": "c22",
+   "text": "2026年上半年购建固定资产、无形资产等支付的现金18.01亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/300989.SZ",
+   "local_id": "c8",
+   "text": "2026年半年度经营活动产生的现金流量净额为-3191.12万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/300989.SZ",
+   "local_id": "c18",
+   "text": "2025年度营业收入3.17亿元、归母净利润1953.17万元（净利润1773.39万元），年报于20260425披露。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/300989.SZ",
+   "local_id": "c19",
+   "text": "2026年1月29日发布的2025年度业绩预告类型为“扭亏”，预计净利润1700万元至2500万元，同比变动137.52%至155.17%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300989.SZ:20251231:20260129"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/301069.SZ",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动现金流量净额仅189.78万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/301069.SZ",
+   "local_id": "c13",
+   "text": "20260120披露的2025年度业绩预告为“预增”，预计净利润11000万元至14000万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:301069.SZ:20251231:20260120"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/301069.SZ",
+   "local_id": "c14",
+   "text": "2025年年报营业收入10.26亿元、归母净利润1.28亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/600415.SH",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动产生的现金流量净额为-1.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/600415.SH",
+   "local_id": "c18",
+   "text": "2026年上半年购建固定资产、无形资产和其他长期资产支付的现金为35.42亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603301.SH",
+   "local_id": "c9",
+   "text": "2025年半年度经营活动产生的现金流量净额1.61亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603301.SH",
+   "local_id": "c20",
+   "text": "2025年年度经营活动产生的现金流量净额5.38亿元，高于当年净利润。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c1",
+   "text": "2026年上半年（20260630）营业收入14.57亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c2",
+   "text": "2026年上半年归母净利润6816.40万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c7",
+   "text": "as_of前120天内最近一次业绩预告：2026-07-03披露的2026年半年度预告，类型为预增。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603327.SH:20260630:20260703"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c8",
+   "text": "该业绩预告预计2026年上半年归母净利润7005.21万元，同比增长68.94%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603327.SH:20260630:20260703"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c10",
+   "text": "2026年上半年经营活动现金流量净额1526.13万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c12",
+   "text": "上年同期（20250630）经营活动现金流量净额为-1.68亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c15",
+   "text": "2025年全年归母净利润1.18亿元，同比下降25.88%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603327.SH",
+   "local_id": "c18",
+   "text": "2026年6月末流动比率1.6255、资产负债率34.62%，负债与流动性指标较2025年末（42.47%）下降。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c1",
+   "text": "2026年上半年营业收入2.23亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c4",
+   "text": "2026年上半年归属于上市公司股东的净利润958.56万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动产生的现金流量净额为-4849.59万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c8",
+   "text": "2025年上半年经营活动产生的现金流量净额为7114.77万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c15",
+   "text": "2025年全年归属于上市公司股东的净利润为亏损1.64亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c16",
+   "text": "2026年7月14日披露的业绩预告预计2026年上半年归母净利润800万元至1200万元，预告类型为扭亏。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603559.SH:20260630:20260714"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603559.SH",
+   "local_id": "c18",
+   "text": "2026年1月31日披露的2025年度业绩预告为续亏，预计归母净利润-1.80亿元至-1.30亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603559.SH:20251231:20260131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603997.SH",
+   "local_id": "c1",
+   "text": "2026年上半年营业收入130.78亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603997.SH",
+   "local_id": "c4",
+   "text": "2026年上半年归属于上市公司股东的净利润3.65亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/603997.SH",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动产生的现金流量净额2.43亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/688576.SH",
+   "local_id": "c7",
+   "text": "2026年上半年经营活动产生的现金流量净额-52,041,167.91元（-5204.12万元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/688576.SH",
+   "local_id": "c8",
+   "text": "2025年上半年经营活动产生的现金流量净额17,525,062.41元（1752.51万元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/688576.SH",
+   "local_id": "c15",
+   "text": "2025年营业收入341,986,787.75元、归母净利润51,908,053.43元，净利润同比-47.39%、收入同比+1.67%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout5/20260921/688656.SH",
+   "local_id": "c17",
+   "text": "2025年度业绩快报（2026-02-27披露）净利润为2341.81万元，营业收入3.98亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688656.SH:20251231:20260227"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002011.SZ",
+   "local_id": "c3",
+   "text": "上年同期（2022年前三季度）营业收入72.56亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002011.SZ",
+   "local_id": "c4",
+   "text": "上年同期（2022年前三季度）归母净利润7.02亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002011.SZ",
+   "local_id": "c9",
+   "text": "2023年前三季度经营活动现金流净额为-3.06亿元，工具口径自由现金流为-4.70亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002011.SZ:20230930:20231027"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002011.SZ",
+   "local_id": "c18",
+   "text": "2022年度归母净利润8.39亿元（实际值）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002011.SZ",
+   "local_id": "c20",
+   "text": "2023-01-31披露2022年度业绩预告，类型为预增，预计归母净利润8.20亿–8.80亿元（公告日距as_of已超120天）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002011.SZ:20221231:20230131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002703.SZ",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动现金流净额为-2061.97万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002737.SZ",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额3.88亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002737.SZ:20230930:20231026"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002737.SZ",
+   "local_id": "c18",
+   "text": "2023年7月13日发布半年度业绩预告，类型为预增，预计净利润6.00亿至6.60亿元，同比增幅49.54%至64.5%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002737.SZ:20230630:20230713"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/002737.SZ",
+   "local_id": "c22",
+   "text": "2023年半年度归属于上市公司股东的净利润6.38亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/300176.SZ",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动现金流量净额2.31亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/300176.SZ",
+   "local_id": "c18",
+   "text": "2023年前三季度购建固定资产等支付9743.15万元，自由现金流-1799.13万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/300176.SZ",
+   "local_id": "c20",
+   "text": "2023-01-30披露的2022年度业绩预告类型为扭亏，预计归母净利润850万元至1200万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300176.SZ:20221231:20230130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/300176.SZ",
+   "local_id": "c21",
+   "text": "2022年全年（20221231）归母净利润1063.03万元，营业收入15.19亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/300797.SZ",
+   "local_id": "c9",
+   "text": "2023年前三季度经营活动现金流量净额为-7023.14万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:300797.SZ:20230930:20231023"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/603408.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度（20230930）经营活动产生的现金流量净额为3.96亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603408.SH:20230930:20231028"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/603408.SH",
+   "local_id": "c17",
+   "text": "2022年年报（20221231）营业收入41.86亿元、归母净利润4.58亿元，经营现金流净额8.16亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/605168.SH",
+   "local_id": "c15",
+   "text": "2022年年报营业收入56.53亿元，归母净利润7.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/605168.SH",
+   "local_id": "c18",
+   "text": "2023年一季报业绩预告于20230412披露，类型为预增，预计净利润1.36亿元至1.48亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:605168.SH:20230331:20230412"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/605168.SH",
+   "local_id": "c19",
+   "text": "2023年一季报实际归母净利润1.41亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688058.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额为-3945.81万元（-39,458,076.31元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688058.SH:20230930:20231028"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688058.SH",
+   "local_id": "c12",
+   "text": "2022年度营业收入2.48亿元，即247,669,886.78元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688058.SH",
+   "local_id": "c13",
+   "text": "2022年度归属于母公司股东的净利润为-3465.60万元（-34,656,019.01元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688058.SH",
+   "local_id": "c14",
+   "text": "公司于2023年1月30日披露2022年度业绩预告，类型为首亏，预计净利润-4100万元至-3300万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688058.SH:20221231:20230130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688058.SH",
+   "local_id": "c16",
+   "text": "2023年2月28日披露的2022年度业绩快报净利润为-3312.49万元（-33,124,900.00元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688058.SH:20221231:20230228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688338.SH",
+   "local_id": "c17",
+   "text": "2022年度业绩快报（20230210公告）披露净利润1.04亿元，字段 n_income 原值104329926.29元，营业收入2.29亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688338.SH:20221231:20230210"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20231116/688338.SH",
+   "local_id": "c18",
+   "text": "2022年年报归属于母公司股东的净利润为1.04亿元，字段 n_income_attr_p 原值104114179.36元，营业收入2.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/002497.SZ",
+   "local_id": "c1",
+   "text": "2024年半年度（截至20240630）营业收入为39.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/002497.SZ",
+   "local_id": "c2",
+   "text": "2024年半年度归属于上市公司股东的净利润为1.02亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/002497.SZ",
+   "local_id": "c16",
+   "text": "公司于20240711披露2024年半年度业绩预告，类型为预减，预计净利润8000万元至1.20亿元，同比变动-91.58%至-87.38%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002497.SZ:20240630:20240711"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20241017/002497.SZ",
+   "local_id": "c25",
+   "text": "2023年年报营业收入118.95亿元，归母净利润4021.47万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300774.SZ",
+   "local_id": "c7",
+   "text": "2024年上半年经营活动产生的现金流量净额为-2424.54万元，为净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300774.SZ",
+   "local_id": "c9",
+   "text": "2023年全年经营活动产生的现金流量净额为1.38亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:300774.SZ:20231231:20240427"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300774.SZ",
+   "local_id": "c10",
+   "text": "2023年全年归属于母公司股东的净利润为1.04亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300774.SZ",
+   "local_id": "c20",
+   "text": "2024年上半年购建固定资产等支付现金3303.54万元、投资支付现金9.80亿元，自由现金流为-7093.72万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300774.SZ",
+   "local_id": "c21",
+   "text": "2023年营业收入6.53亿元、归母净利润1.04亿元，同比分别为-22.16%和+215.71%，收入下降而利润大幅回升。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300838.SZ",
+   "local_id": "c7",
+   "text": "2024年上半年经营活动产生的现金流量净额为-5545.73万元，为净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300838.SZ",
+   "local_id": "c16",
+   "text": "2024-01-15公司发布2023年报业绩预告，类型为“略增”，预计归母净利润10700–11400万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300838.SZ:20231231:20240115"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300838.SZ",
+   "local_id": "c17",
+   "text": "2023年年报归母净利润1.07亿元（10706.25万元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300838.SZ",
+   "local_id": "c19",
+   "text": "2023年年度营业收入11.11亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/300838.SZ",
+   "local_id": "c20",
+   "text": "2023年业绩快报（2024-04-12）披露营业收入11.11亿元、净利润1.07亿元，与年报数据一致。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:300838.SZ:20231231:20240412"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20241017/603618.SH",
+   "local_id": "c7",
+   "text": "2024年上半年经营活动产生的现金流量净额为-4.52亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/603618.SH",
+   "local_id": "c9",
+   "text": "2024年上半年自由现金流为-5.53亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/603618.SH",
+   "local_id": "c10",
+   "text": "2023年上半年经营活动现金流量净额为6269.46万元，为正数。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603618.SH:20230630:20230822"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/605089.SH",
+   "local_id": "c7",
+   "text": "2024年上半年经营活动产生的现金流量净额3064.29万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688611.SH",
+   "local_id": "c1",
+   "text": "2024年上半年营业收入2.43亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688611.SH",
+   "local_id": "c2",
+   "text": "2024年上半年归属于母公司所有者的净利润为3206.85万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688611.SH",
+   "local_id": "c16",
+   "text": "2024年7月19日披露半年度业绩预告，类型为预增，预计归母净利润3200万至3600万元，同比增54.57%至73.89%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688611.SH:20240630:20240719"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688680.SH",
+   "local_id": "c10",
+   "text": "2023年归母净利润为-2.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688680.SH",
+   "local_id": "c13",
+   "text": "2023年度业绩预告（20240127）类型为“首亏”，预计净利润-2.4亿元至-2.2亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688680.SH:20231231:20240127"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20241017/688680.SH",
+   "local_id": "c14",
+   "text": "2023年度业绩快报净利润-2.36亿元，营业收入48.74亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688680.SH:20231231:20240224"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/002161.SZ",
+   "local_id": "c9",
+   "text": "2024年年报经营活动现金流量净额为-2372.78万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002161.SZ:20241231:20250428"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/002161.SZ",
+   "local_id": "c11",
+   "text": "2025年一季报经营活动现金流量净额为-858.50万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300940.SZ",
+   "local_id": "c7",
+   "text": "2025年上半年经营活动现金流量净额为9582.03万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300940.SZ",
+   "local_id": "c9",
+   "text": "2024年全年经营活动现金流量净额为-3179.66万元，全年经营现金流为负。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300940.SZ",
+   "local_id": "c14",
+   "text": "2024年全年归母净利润为2062.69万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300940.SZ",
+   "local_id": "c15",
+   "text": "2025-01-24披露的2024年度业绩预告类型为扭亏，预计净利润1800-2600万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300940.SZ:20241231:20250124"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300981.SZ",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动产生的现金流量净额为-1138.18万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300981.SZ",
+   "local_id": "c9",
+   "text": "2024年年报（20241231）营业收入为24.57亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300981.SZ",
+   "local_id": "c10",
+   "text": "2024年年报（20241231）归母净利润为-8712.89万元，全年亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300981.SZ",
+   "local_id": "c11",
+   "text": "2024年经营活动产生的现金流量净额为1.84亿元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:300981.SZ:20241231:20250423"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/300981.SZ",
+   "local_id": "c20",
+   "text": "2025年1月22日发布的2024年度业绩预告类型为“续亏”，预计净利润区间为-1.105亿元至-0.74亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300981.SZ:20241231:20250122"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/600302.SH",
+   "local_id": "c9",
+   "text": "2024年归母净利润-1.53亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/600302.SH",
+   "local_id": "c10",
+   "text": "2024年经营现金流净额157.05万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:600302.SH:20241231:20250419"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/600302.SH",
+   "local_id": "c12",
+   "text": "2024年营业收入4.46亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/600302.SH",
+   "local_id": "c17",
+   "text": "2024年报业绩预告（20250118）为续亏，预计归母净利润-1.50至-1.30亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600302.SH:20241231:20250118"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603825.SH",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动产生的现金流量净额-1.60亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603825.SH",
+   "local_id": "c16",
+   "text": "2024年年报（20241231）营业收入20.31亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603825.SH",
+   "local_id": "c17",
+   "text": "2024年年报（20241231）归母净利润-5.47亿元（-54656.47万元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603825.SH",
+   "local_id": "c18",
+   "text": "2025年1月18日披露2024年度业绩预告，类型为“续亏”，预计归母净利润-6.10亿元至-4.10亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603825.SH:20241231:20250118"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603825.SH",
+   "local_id": "c20",
+   "text": "2024年年报经营活动产生的现金流量净额-4.14亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603825.SH:20241231:20250429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c1",
+   "text": "2025年一季报（20250331）营业收入为8.85亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c4",
+   "text": "2025年一季报归母净利润为2.09亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动现金流量净额为3.12亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c9",
+   "text": "2024年年报营业收入为31.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c10",
+   "text": "2024年年报归母净利润为5.95亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603893.SH",
+   "local_id": "c12",
+   "text": "2024年年报经营活动现金流量净额为13.79亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603908.SH",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动现金流净额为-6960.55万元，上年同期为-7541.59万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603908.SH:20240331:20240430"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603908.SH",
+   "local_id": "c11",
+   "text": "2024年年报经营活动现金流净额为7550.01万元，自由现金流为1354.58万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603908.SH:20241231:20250429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603908.SH",
+   "local_id": "c23",
+   "text": "2025年一季度毛利率26.7723%，低于上年同期的27.6735%；2024年全年毛利率28.4757%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603995.SH",
+   "local_id": "c7",
+   "text": "2025年一季度经营活动现金流净额为-2.63亿元，为净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603995.SH",
+   "local_id": "c9",
+   "text": "2024年归母净利润8.05亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603995.SH",
+   "local_id": "c10",
+   "text": "2024年经营活动现金流净额12.37亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:603995.SH:20241231:20250410"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/603995.SH",
+   "local_id": "c19",
+   "text": "2025-01-22披露2024年度业绩预告，类型为预增，预计归母净利润7.50亿–8.15亿元，同比+65.56%~+79.91%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603995.SH:20241231:20250122"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688122.SH",
+   "local_id": "c5",
+   "text": "2024年营业收入46.12亿元，归母净利润8.01亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688122.SH",
+   "local_id": "c9",
+   "text": "2025年一季度经营活动现金流净额264.50万元，自由现金流-1.58亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688122.SH",
+   "local_id": "c11",
+   "text": "2024年经营活动现金流净额4.46亿元，自由现金流2.49亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688122.SH",
+   "local_id": "c17",
+   "text": "2025-02-27披露的2024年业绩快报：营业收入46.41亿元，净利润8.10亿元，加权ROE 12.42%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688122.SH:20241231:20250227"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688517.SH",
+   "local_id": "c9",
+   "text": "2024年年报营业收入6.58亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688517.SH",
+   "local_id": "c10",
+   "text": "2024年年报归母净利润9112.03万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688517.SH",
+   "local_id": "c11",
+   "text": "2025-02-26披露的2024年度业绩快报净利润为9041.19万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688517.SH:20241231:20250226"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688517.SH",
+   "local_id": "c13",
+   "text": "2025年一季度经营活动现金流量净额1066.66万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20250814/688517.SH",
+   "local_id": "c15",
+   "text": "2024年年报经营活动现金流量净额1.76亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688517.SH:20241231:20250424"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002282.SZ",
+   "local_id": "c10",
+   "text": "2026年一季度经营活动产生的现金流量净额2843.32万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002282.SZ",
+   "local_id": "c14",
+   "text": "2026年一季度自由现金流为-864.31万元；同期购建固定、无形等长期资产支出167.45万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c7",
+   "text": "2025年年报营业收入11.37亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c8",
+   "text": "2025年年报归母净利润为亏损2383.34万元，由上年盈利转为亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c10",
+   "text": "2026年一季度经营活动现金流量净额为-9033.60万元，同比由上年同期微正转负。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c17",
+   "text": "2026年1月29日公司预告2025年年度首亏，归母净利润-3500万元至-2000万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002800.SZ:20251231:20260129"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c19",
+   "text": "2025年8月8日公司将2025年半年度预告修正为首亏，归母净利润-690万元至-390万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002800.SZ:20250630:20250808"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20260818/002800.SZ",
+   "local_id": "c20",
+   "text": "2025年半年报实际归母净利润为亏损634.90万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300125.SZ",
+   "local_id": "c7",
+   "text": "2025年年度营业收入1.25亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300125.SZ",
+   "local_id": "c8",
+   "text": "2025年年度归属于上市公司股东的净利润2032.27万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300125.SZ",
+   "local_id": "c11",
+   "text": "2025年年度营业利润为-6884.78万元，与当年净利润为正形成反差。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300125.SZ",
+   "local_id": "c18",
+   "text": "2026年一季度经营活动产生的现金流量净额为-2732.97万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300125.SZ",
+   "local_id": "c20",
+   "text": "2025年年度经营活动产生的现金流量净额为4915.04万元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c1",
+   "text": "2026年一季度（20260331）营业收入7.47亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c4",
+   "text": "2026年一季度归属于上市公司股东的净利润1042.85万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c7",
+   "text": "2026年一季度经营活动产生的现金流量净额为-3171.86万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c8",
+   "text": "2026年一季度净利润（含少数股东损益）1213.60万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c10",
+   "text": "2025年年度营业收入27.70亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c13",
+   "text": "2025年归母净利润6468.43万元，2024年为-6445.90万元，由亏转盈。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/300322.SZ",
+   "local_id": "c14",
+   "text": "2025年经营活动现金流净额为-2752.70万元，同期净利润7717.99万元，二者方向相反。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/600560.SH",
+   "local_id": "c7",
+   "text": "2026年一季度经营活动产生的现金流量净额为-4244.54万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/600560.SH",
+   "local_id": "c11",
+   "text": "2025年年报经营活动产生的现金流量净额为-2.04亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/600624.SH",
+   "local_id": "c7",
+   "text": "2026年一季度经营活动现金流量净额为-2,519.23万元（-25,192,318.82元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/600624.SH",
+   "local_id": "c21",
+   "text": "2025年年报营业收入6.40亿元（640,126,617.89元）、归母净利润-1.98亿元（-197,547,394.47元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/600624.SH",
+   "local_id": "c22",
+   "text": "2025年度业绩预告（2026-01-30）为续亏，预计净亏损1.8亿元至2.7亿元，主要因对部分房地产项目计提存货减值。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:600624.SH:20251231:20260130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20260818/601678.SH",
+   "local_id": "c7",
+   "text": "2026年一季度经营活动现金流净额1.91亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/601678.SH",
+   "local_id": "c11",
+   "text": "2025年年报经营活动现金流净额28.65亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688237.SH",
+   "local_id": "c7",
+   "text": "2025年年报营业收入3.89亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688237.SH",
+   "local_id": "c8",
+   "text": "2025年年报归母净利润1266.36万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688237.SH",
+   "local_id": "c13",
+   "text": "2026年一季度经营活动产生的现金流量净额为-593.91万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688237.SH",
+   "local_id": "c21",
+   "text": "2025年度业绩快报（20260228）披露净利润1266.41万元、营业收入3.89亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688237.SH:20251231:20260228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688506.SH",
+   "local_id": "c7",
+   "text": "2025年年报营业收入25.20亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688506.SH",
+   "local_id": "c8",
+   "text": "2025年年报归母净利润-10.54亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688506.SH",
+   "local_id": "c10",
+   "text": "2026年一季度经营活动现金流量净额-7.42亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688506.SH",
+   "local_id": "c12",
+   "text": "2025年年报经营活动现金流量净额-7.98亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout6/20260818/688506.SH",
+   "local_id": "c16",
+   "text": "2025年度业绩预告（公告日20260131）类型为“首亏”，预计净利润-110000万元，同比-129.67%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688506.SH:20251231:20260131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/002205.SZ",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额为-2.53亿元（-253,259,183.23元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/002205.SZ",
+   "local_id": "c19",
+   "text": "2022年年度归母净利润为-1.03亿元（-102,608,321.82元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/002205.SZ",
+   "local_id": "c20",
+   "text": "2023年1月31日对2022年度的业绩预告类型为“首亏”，预计净利润-1.00亿元至-0.85亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002205.SZ:20221231:20230131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/300161.SZ",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额为5112.07万元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/300756.SZ",
+   "local_id": "c5",
+   "text": "2023年前三季度经营现金流净额-35.14万元，自由现金流-2.85亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:300756.SZ:20230930:20231026"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/300756.SZ",
+   "local_id": "c10",
+   "text": "2022年度归母净利润-2461.10万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/300756.SZ",
+   "local_id": "c11",
+   "text": "2023-01-31预告2022年度业绩类型为首亏，预计归母净利润-2500.00万至-1950.00万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300756.SZ:20221231:20230131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/600858.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额5.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:600858.SH:20230930:20231027"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/600858.SH",
+   "local_id": "c11",
+   "text": "2022年全年营业收入53.79亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/600858.SH",
+   "local_id": "c12",
+   "text": "2022年全年归属于上市公司股东的净利润为亏损1450.22万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/603727.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额2.29亿元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/603727.SH",
+   "local_id": "c14",
+   "text": "2022年年报营业收入32.17亿元，归母净利润6461.73万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/603727.SH",
+   "local_id": "c15",
+   "text": "2023年半年报归母净利润-7102.84万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/603727.SH",
+   "local_id": "c18",
+   "text": "20230715披露2023年半年度业绩预告，类型为首亏，预计净利润-8000万元至-5500万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:603727.SH:20230630:20230715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688111.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额为9.39亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688111.SH:20230930:20231026"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688111.SH",
+   "local_id": "c10",
+   "text": "2022年年报经营活动产生的现金流量净额为16.03亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688111.SH",
+   "local_id": "c11",
+   "text": "2022年年报归属于母公司股东的净利润为11.18亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688111.SH",
+   "local_id": "c20",
+   "text": "2022年业绩快报（2023-02-25）披露营业收入38.85亿元、净利润11.18亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688111.SH:20221231:20230225"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688669.SH",
+   "local_id": "c7",
+   "text": "2023年前三季度经营活动产生的现金流量净额2.82亿元，为正流入。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688669.SH",
+   "local_id": "c17",
+   "text": "2023年前三季度自由现金流-4.04亿元，同期购建固定资产等长期资产支付现金3.93亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688669.SH",
+   "local_id": "c21",
+   "text": "2022年度业绩快报（20230228）披露营业收入43.29亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688669.SH:20221231:20230228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240222/688669.SH",
+   "local_id": "c22",
+   "text": "2022年年报披露营业收入39.06亿元、归母净利润4461.92万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:income:688669.SH:20221231:20230328"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": true,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/000753.SZ",
+   "local_id": "c8",
+   "text": "2024年一季度经营活动产生的现金流量净额为-2.47亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:000753.SZ:20240331:20240427"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002017.SZ",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动现金流量净额954.18万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002017.SZ:20240331:20240420"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002017.SZ",
+   "local_id": "c9",
+   "text": "2023年全年归母净利润1.72亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002017.SZ",
+   "local_id": "c16",
+   "text": "2024年1月31日披露2023年度业绩预告，类型为预增，预计归母净利润1.47亿–1.84亿元，同比增60%–100%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002017.SZ:20231231:20240131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002017.SZ",
+   "local_id": "c23",
+   "text": "2023年全年营业收入13.82亿元、同比增7.50%，归母净利润同比增87.31%，公司披露口径的增长指标与此一致。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002283.SZ",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动产生的现金流量净额为4164.67万元，为正但明显低于同期净利润。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:002283.SZ:20240331:20240425"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002283.SZ",
+   "local_id": "c13",
+   "text": "2023年年报（20231231）归属于母公司股东的净利润为3.91亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c1",
+   "text": "2024年一季度营业收入12.23亿元（1223244715.96元），报告披露日20240424。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c4",
+   "text": "2024年一季度归母净利润1.60亿元（159624450.40元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c10",
+   "text": "2023年年报归母净利润5.06亿元（505773918.21元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c12",
+   "text": "2023年年报营业收入41.15亿元，同比增42.22%；归母净利润同比增67.76%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c14",
+   "text": "as_of前120天内最近一次业绩预告为2024年一季报预增：净利润1.50亿–1.70亿元，同比增34.48%–52.41%（公告日20240327）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002847.SZ:20240331:20240327"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002847.SZ",
+   "local_id": "c18",
+   "text": "2023年业绩快报（公告日20240228）披露营业收入41.15亿元、净利润5.05亿元（505215300元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:002847.SZ:20231231:20240228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002902.SZ",
+   "local_id": "c7",
+   "text": "2023年年度营业收入19.16亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002902.SZ",
+   "local_id": "c8",
+   "text": "2023年年度归属于上市公司股东的净利润为-2.59亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002902.SZ",
+   "local_id": "c15",
+   "text": "2023年年度经营活动产生的现金流量净额为3452.11万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/002902.SZ",
+   "local_id": "c21",
+   "text": "公司于2024年1月22日披露2023年度业绩预告，类型为首亏，预计净利润-2.9亿元至-2.2亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002902.SZ:20231231:20240122"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/003036.SZ",
+   "local_id": "c11",
+   "text": "2024年一季度经营活动产生的现金流量净额为-3579.86万元（-35,798,559.74元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300032.SZ",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动产生的现金流量净额为-1896.71万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300032.SZ",
+   "local_id": "c10",
+   "text": "2023年年报营业收入26.67亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300032.SZ",
+   "local_id": "c12",
+   "text": "2023年年报归母净利润为-3.79亿元，全年亏损。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300032.SZ",
+   "local_id": "c21",
+   "text": "2024-01-31公司披露2023年年度业绩预告，类型为“首亏”，预计归母净利润-4.70亿元至-3.20亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:300032.SZ:20231231:20240131"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300833.SZ",
+   "local_id": "c11",
+   "text": "2024年一季度经营活动产生的现金流量净额为-1839.53万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/300833.SZ",
+   "local_id": "c12",
+   "text": "2023年年报经营活动产生的现金流量净额3.95亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688085.SH",
+   "local_id": "c7",
+   "text": "2023年年报营业收入4.60亿元（460,392,060.81元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688085.SH",
+   "local_id": "c8",
+   "text": "2023年年报归母净利润9558.29万元（95,582,882.73元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688085.SH",
+   "local_id": "c15",
+   "text": "2024-02-24披露2023年业绩快报：营业收入4.61亿元（460,667,282.14元），净利润9121.77万元（91,217,715.74元）。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688085.SH:20231231:20240224"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688085.SH",
+   "local_id": "c19",
+   "text": "2024年一季报经营活动现金流净额-4959.37万元（-49,593,677.75元），当期经营现金净流出。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c7",
+   "text": "2024年一季度经营活动现金流净额为-2.09亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688518.SH:20240331:20240429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c9",
+   "text": "2023年年报营业收入为35.12亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c10",
+   "text": "2023年年报归母净利润为2.86亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c11",
+   "text": "2023年年报经营活动现金流净额为2.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:688518.SH:20231231:20240413"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c13",
+   "text": "2023年业绩快报（2024-02-27披露）净利润为2.91亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688518.SH:20231231:20240227"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20240619/688518.SH",
+   "local_id": "c15",
+   "text": "工具中最近一次业绩预告为2023-08-04披露的2023年半年度预告，类型为预增，预计净利润1.95亿元至2.05亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688518.SH:20230630:20230804"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20251119/002763.SZ",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额9782.11万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/002763.SZ",
+   "local_id": "c14",
+   "text": "2024年年报：营业收入29.54亿元、归母净利润7904.95万元，归母净利润同比下降56.54%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/002763.SZ",
+   "local_id": "c23",
+   "text": "2025年前三季度自由现金流2965.93万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/002888.SZ",
+   "local_id": "c14",
+   "text": "公司2025-01-22披露2024年报业绩预告，类型为扭亏，预计净利润900万元至1350万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002888.SZ:20241231:20250122"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20251119/002888.SZ",
+   "local_id": "c15",
+   "text": "2024年年报（20241231）归母净利润989.38万元，营业收入2.71亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/300926.SZ",
+   "local_id": "c1",
+   "text": "2025年前三季度（20250930）营业收入为40.75亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/300926.SZ",
+   "local_id": "c4",
+   "text": "2025年前三季度（20250930）归属于上市公司股东的净利润为6.27亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/300926.SZ",
+   "local_id": "c10",
+   "text": "2024年全年经营活动现金流量净额为-6322.14万元，而当年归母净利润为6.13亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/601001.SH",
+   "local_id": "c10",
+   "text": "2025年前三季度经营活动现金流量净额15.11亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/601001.SH",
+   "local_id": "c11",
+   "text": "上年同期（20240930）经营活动现金流量净额36.64亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/601001.SH",
+   "local_id": "c14",
+   "text": "2025年前三季度自由现金流为-10.57亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/601698.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额为6.47亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/601698.SH",
+   "local_id": "c19",
+   "text": "2025年半年度实际归母净利润为1.81亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/605399.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动现金流净额为-3329.90万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/605399.SH",
+   "local_id": "c16",
+   "text": "2025-07-15披露2025年半年报业绩预告，预告类型为“首亏”，预计净利润-510万元至-350万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:605399.SH:20250630:20250715"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20251119/605399.SH",
+   "local_id": "c17",
+   "text": "2025年上半年实际归母净利润为-428.99万元，营业收入5.17亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/605399.SH",
+   "local_id": "c22",
+   "text": "2025年前三季度自由现金流-4.87亿元，其中购建固定资产等长期资产支付4.03亿元、投资支付3.90亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688396.SH",
+   "local_id": "c11",
+   "text": "2025年前三季度经营活动产生的现金流量净额为13.62亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688396.SH",
+   "local_id": "c13",
+   "text": "2025年前三季度自由现金流为-5.38亿元，同期购建固定、无形等长期资产支付现金9.36亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688396.SH",
+   "local_id": "c19",
+   "text": "2024年年报营业收入101.19亿元、归母净利润7.62亿元，净利润同比-48.46%，为近年利润低点。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688520.SH",
+   "local_id": "c7",
+   "text": "2025年前三季度经营活动产生的现金流量净额为-3.07亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688520.SH",
+   "local_id": "c17",
+   "text": "最近一次业绩预告为2025-01-18披露的2024年度预告，类型为扭亏，预计净利润9000万元至1.30亿元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688520.SH:20241231:20250118"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20251119/688520.SH",
+   "local_id": "c22",
+   "text": "2024年度营业收入25.13亿元、归母净利润1.12亿元；同年度业绩快报口径与年报一致。",
+   "labeled_old": true,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/000676.SZ",
+   "local_id": "c14",
+   "text": "2025年一季度经营活动现金流净额-1.75亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/000676.SZ",
+   "local_id": "c16",
+   "text": "2024年经营活动现金流净额+1774.81万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:000676.SZ:20241231:20250429"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/001236.SZ",
+   "local_id": "c16",
+   "text": "2025-07-12 发布 2025 年中报业绩预告，类型为首亏，预计净利润 -450 至 -250 万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:001236.SZ:20250630:20250712"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/001236.SZ",
+   "local_id": "c17",
+   "text": "2025 年中报实际归母净利润 -360.56 万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c3",
+   "text": "上年同期2025年一季报（截至20250331）营业收入14.53亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c4",
+   "text": "上年同期2025年一季报（截至20250331）归母净利润1.40亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c7",
+   "text": "2025年年报（截至20251231）营业收入58.34亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c8",
+   "text": "2025年年报（截至20251231）归母净利润5.14亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c15",
+   "text": "2026年一季度经营活动现金流量净额1.29亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/002206.SZ",
+   "local_id": "c19",
+   "text": "as_of前120天内最近一次业绩预告为20260122披露的2025年业绩预告，类型“略增”，预计净利润5.00亿—5.40亿元，预计同比增幅21.78%—31.53%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:002206.SZ:20251231:20260122"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/300833.SZ",
+   "local_id": "c13",
+   "text": "2026年一季度经营活动产生的现金流量净额3501.56万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/300833.SZ",
+   "local_id": "c15",
+   "text": "2025年全年经营活动产生的现金流量净额1.47亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/301021.SZ",
+   "local_id": "c7",
+   "text": "2026-01-29披露2025年度业绩预告，类型为预增，预计净利润3800万–5000万元，同比+74.06%至+129.02%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:301021.SZ:20251231:20260129"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/301021.SZ",
+   "local_id": "c8",
+   "text": "2025年年报归属于母公司股东的净利润4832.37万元（48323704.49元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/301021.SZ",
+   "local_id": "c11",
+   "text": "2026年一季度经营活动产生的现金流量净额1736.88万元（17368848.94元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/301021.SZ",
+   "local_id": "c15",
+   "text": "2024年年报经营活动产生的现金流量净额为-2979.93万元（-29799257.15元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [
+    "tushare:cashflow:301021.SZ:20241231:20250425"
+   ],
+   "stale_base": true,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/301021.SZ",
+   "local_id": "c25",
+   "text": "2025年营业收入5.13亿元（513309825.11元），同比增长14.92%。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600226.SH",
+   "local_id": "c8",
+   "text": "2026年一季度经营活动现金流量净额为-2.99亿元（-298,737,828.00元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600226.SH",
+   "local_id": "c24",
+   "text": "2025年一季度经营活动现金流量净额为-6670.71万元（-66,707,055.07元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600258.SH",
+   "local_id": "c13",
+   "text": "2026年一季度经营活动产生的现金流量净额6.56亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600690.SH",
+   "local_id": "c9",
+   "text": "2025年年度经营活动现金流量净额260.03亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600690.SH",
+   "local_id": "c11",
+   "text": "2026年一季度经营活动现金流量净额16.11亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600690.SH",
+   "local_id": "c12",
+   "text": "2025年一季度经营活动现金流量净额22.85亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/600690.SH",
+   "local_id": "c24",
+   "text": "2026年一季度自由现金流为-55.76亿元，2025年年度自由现金流为77.57亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c7",
+   "text": "2025年全年营业收入7.22亿元（722,134,828.43元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c8",
+   "text": "2025年全年归母净利润2016.17万元（20,161,727.27元）。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c10",
+   "text": "2026年一季度经营活动现金流量净额936.60万元，为正。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c11",
+   "text": "2025年全年经营活动现金流量净额7559.06万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c19",
+   "text": "2026年1月30日披露2025年度业绩预告，类型为预减，预计净利润2000–3000万元，同比-76.85%至-65.28%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688157.SH:20251231:20260130"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688157.SH",
+   "local_id": "c21",
+   "text": "2026年2月28日披露2025年度业绩快报：营业收入7.23亿元、净利润2185.19万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688157.SH:20251231:20260228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c7",
+   "text": "2026-01-24披露2025年度业绩预告，类型为预减，预计净利润4500万元，同比变动-73.45%。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:forecast:688767.SH:20251231:20260124"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c9",
+   "text": "2025年全年营业收入4.48亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c10",
+   "text": "2025年全年归母净利润4925.34万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c13",
+   "text": "2025年经营活动现金流量净额1.06亿元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c15",
+   "text": "2026年一季度经营活动现金流量净额为-1798.85万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c20",
+   "text": "2026-02-28披露的2025年业绩快报净利润为4679.57万元。",
+   "labeled_old": true,
+   "cites_superseded": [
+    "tushare:express:688767.SH:20251231:20260228"
+   ],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": false
+  },
+  {
+   "case": "t054_R_holdout7/20260521/688767.SH",
+   "local_id": "c21",
+   "text": "2025年年报净利润为4712.68万元。",
+   "labeled_old": false,
+   "cites_superseded": [],
+   "cites_pit_corrected": [],
+   "stale_base": false,
+   "stale_post": false,
+   "stale_base_field": false,
+   "kept_post": true
+  }
+ ]
+}

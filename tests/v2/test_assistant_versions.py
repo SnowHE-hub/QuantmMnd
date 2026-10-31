@@ -8,7 +8,13 @@ import pandas as pd
 from quantmind.v2.assistant import engine as en
 from quantmind.v2.assistant.answer import compose
 from quantmind.v2.assistant.tools import Sources, build_tools
-from quantmind.v2.assistant.versions import NoVersions, Versions, version_financials, version_forecasts, version_pool
+from quantmind.v2.assistant.versions import (
+    NoVersions,
+    Versions,
+    version_financials,
+    version_forecasts,
+    version_pool,
+)
 
 T = "600000.SH"
 
