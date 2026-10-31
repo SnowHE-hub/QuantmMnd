@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from quantmind.v2.assistant import engine as en
 from quantmind.v2.assistant.answer import compose
@@ -50,7 +52,7 @@ def test_two_announced_versions_only_latest_in_context():
     res = version_financials(out, T, "2026-10-23", NoVersions())
     assert [r["evidence_id"] for r in res["tables"]["income"]] == [f"tushare:income:{T}:20250630:20250829"]
     assert "2294488789.2" not in json.dumps(res)                              # 旧值不进上下文
-    assert res["superseded"] == [{"evidence_id": f"tushare:income:{T}:20250630:20250808", "ann_date": "20250808",
+    assert res["superseded"] == [{"id": f"tushare:income:{T}:20250630:20250808", "ann_date": "20250808",
                                   "superseded_by": f"tushare:income:{T}:20250630:20250829", "reason": "同一报告期有更晚生效的版本"}]
     cur = res["tables"]["income"][0]["_version"]
     assert cur["ann_date"] == "20250829" and cur["supersedes"] == [f"tushare:income:{T}:20250630:20250808"]
@@ -93,6 +95,11 @@ def test_not_yet_effective_record_is_withheld():
     res = version_financials({"ticker": T, "tables": {"income": [inc("20260331", "20260428", 1.0, 2.0)]}}, T, "2026-05-01",
                              FakeVersions(stmt={"income": pit}))
     assert res["tables"]["income"] == []
+    # 不静默丢掉：withheld 里告诉模型这一期有公告记录、但当时的数值不可考；不带数值，也不写出未来的生效日
+    assert [w["id"] for w in res["withheld"]] == [f"tushare:income:{T}:20260331:20260428"]
+    assert res["withheld"][0]["ann_date"] == "20260428" and "不可考" in res["withheld"][0]["reason"]
+    s = json.dumps(res["withheld"], ensure_ascii=False)
+    assert "20260509" not in s and "n_income_attr_p" not in s and "evidence_id" not in s
 
 
 def fc(end, ann, lo, hi, typ="预增"):
@@ -111,14 +118,14 @@ def test_forecast_revision_express_and_report_supersede():
     vs = FakeVersions(reports={"20251231": (f"tushare:income:{T}:20251231:20260428", "20260428")})
     r1 = version_forecasts(out, T, "2026-08-13", vs)
     assert [x["evidence_id"].split(":")[-1] for x in r1["forecast"]] == ["20260812"] and r1["express"] == []
-    why = {s["evidence_id"].split(":", 2)[1] + ":" + s["evidence_id"].split(":")[-1]: s["reason"] for s in r1["superseded"]}
+    why = {s["id"].split(":", 2)[1] + ":" + s["id"].split(":")[-1]: s["reason"] for s in r1["superseded"]}
     assert why == {"forecast:20260715": "同一报告期有更晚生效的版本", "forecast:20260120": "同期正式利润表已公告",
                    "express:20260301": "同期正式利润表已公告"}
     assert "2516.92" not in json.dumps(r1)
     # 年报公告之前：2025 年度的预告被快报取代，快报仍是现值
     r0 = version_forecasts(out, T, "2026-03-05", vs)
     assert [x["evidence_id"].split(":")[-1] for x in r0["express"]] == ["20260301"]
-    assert {s["superseded_by"] for s in r0["superseded"] if "20251231" in s["evidence_id"]} == {f"tushare:express:{T}:20251231:20260301"}
+    assert {s["superseded_by"] for s in r0["superseded"] if "20251231" in s["id"]} == {f"tushare:express:{T}:20251231:20260301"}
 
 
 def test_versioned_pool_removes_claims_citing_superseded_values():
@@ -157,3 +164,163 @@ def test_evidence_budget_per_call_and_per_ask():
                                              max_chars_per_ask=n + n // 2)}
     assert "tables" in tools["financials"].fn(ticker=T)                       # 第一次放得下
     assert "证据预算" in tools["financials"].fn(ticker=T, periods=2)["error"]   # 第二次超出整次上限
+
+
+# ---------------------------------------------------------------------------- U2 返工（Judge P6.1-U2：B2、B3、非阻塞项）
+CF_FIELDS = ("n_cashflow_act", "c_paid_invest", "c_pay_acq_const_fiolta", "free_cashflow")
+
+
+def cf(tk, end, ann, vals):
+    return {"evidence_id": f"tushare:cashflow:{tk}:{end}:{ann}", "end_date": end, "ann_date": ann, **dict(zip(CF_FIELDS, vals, strict=True)),
+            "_units": dict.fromkeys(CF_FIELDS, "元")}
+
+
+def pit_rows(tk, end, ann, rows, fields):
+    """rows：[(f_ann_date, update_flag, _row, 取值…)]，排列与 Versions.stmt 一致（按生效日、_row）。"""
+    df = pd.DataFrame([{"ts_code": tk, "end_date": end, "ann_date": ann, "f_ann_date": f, "eff": f, "update_flag": u, "_row": n,
+                        **dict(zip(fields, v, strict=True))} for f, u, n, *v in rows])
+    return df.sort_values(["eff", "_row"], kind="mergesort").reset_index(drop=True)
+
+
+NAN = float("nan")
+# 000637.SZ 2025H1 现金流量表（lake / lake_pit 实际取值，Judge §3.3）：首发版（生效 20250830）free_cashflow 为空，
+# 更正版（生效 20260806）有值；数据湖挂在 ann 20250830 下的这一行 free_cashflow = 225529633.36（两版都不是）
+P637 = pit_rows("000637.SZ", "20250630", "20250830",
+                [("20250830", "0", 6, 13312216.53, NAN, 27086980.85, NAN),
+                 ("20260806", "1", 5, -95436391.72, NAN, 27086980.85, 222768370.04)], CF_FIELDS)
+L637 = cf("000637.SZ", "20250630", "20250830", (13312216.53, None, 27086980.85, 225529633.36))
+
+
+def test_b2_field_empty_in_first_version_is_not_filled_from_lake():
+    vs = FakeVersions(stmt={"cashflow": P637})
+    out = {"ticker": "000637.SZ", "tables": {"cashflow": [L637]}}
+    r = version_financials(out, "000637.SZ", "2025-08-30", vs)["tables"]["cashflow"][0]
+    assert r["free_cashflow"] is None                                  # 当时版本没有这个字段 → 置空，不回落到数据湖值
+    assert r["n_cashflow_act"] == 13312216.53 and r["_version"]["effective_from"] == "20250830"
+    assert r["_version"]["pit_corrected"] is True
+    s = json.dumps(r)
+    assert "225529633" not in s and "222768370" not in s and "20260806" not in s
+    # 更正版生效之后：显示更正版（数据湖值 225529633.36 是更晚的重算，两版都不是，同样不出现）
+    r2 = version_financials(out, "000637.SZ", "2026-08-10", vs)["tables"]["cashflow"][0]
+    assert r2["free_cashflow"] == 222768370.04 and r2["n_cashflow_act"] == -95436391.72 and r2["_version"]["effective_from"] == "20260806"
+    assert "225529633" not in json.dumps(r2)
+
+
+LAKE_PIT = Path("/home/lenovo/projects/quantmind/data/lake_pit")
+
+
+@pytest.mark.skipif(not (LAKE_PIT / "cashflow.parquet").exists(), reason="没有 lake_pit（真实数据）")
+def test_b2_real_data_000637_as_of_20250830():
+    from quantmind.line_a.harness.tools_data import DataTools
+    from quantmind.v2.assistant.tools import LAKE
+    snap = DataTools(lake=LAKE, as_of="20250830").financial_snapshot("000637.SZ", periods=1)
+    out = {"ticker": "000637.SZ", "tables": {"cashflow": snap["tables"]["cashflow"]}}
+    raw = next(x for x in out["tables"]["cashflow"] if x["evidence_id"].endswith(":20250630:20250830"))
+    assert raw["free_cashflow"] is not None                           # 原始数据湖：有值（前视 / 重算）
+    r = version_financials(out, "000637.SZ", "2025-08-30", Versions())["tables"]["cashflow"]
+    rec = next(x for x in r if x["evidence_id"] == raw["evidence_id"])
+    assert rec["free_cashflow"] is None and rec["_version"]["effective_from"] == "20250830"
+
+
+# 000976.SZ 2022 年报现金流量表：同一 f_ann_date（20230429）两行，update_flag 1 / 0，只差 free_cashflow（Judge §3.2）
+P976 = pit_rows("000976.SZ", "20221231", "20230429",
+                [("20230429", "1", 5, -139129596.75, NAN, 1985955.13, -342266370.54),
+                 ("20230429", "0", 6, -139129596.75, NAN, 1985955.13, -230624606.47)], CF_FIELDS)
+
+
+def test_b3_same_day_update_flag_rows_are_one_version():
+    vs = FakeVersions(stmt={"cashflow": P976})
+    for fcf in (-342266370.54, -230624606.47):                        # 数据湖等于同日任何一行：都不是"另一个版本"
+        lake = cf("000976.SZ", "20221231", "20230429", (-139129596.75, None, 1985955.13, fcf))
+        r = version_financials({"ticker": "000976.SZ", "tables": {"cashflow": [lake]}}, "000976.SZ", "2023-05-05", vs)["tables"]["cashflow"][0]
+        assert r["free_cashflow"] == fcf and "pit_corrected" not in r["_version"]
+        assert r["_version"]["effective_from"] == "20230429" and r["_version"]["supersedes"] == []
+    # 同日重复 + 之后一次真正的更正：版本只有两个（不是三个）；更正前显示代表行（update_flag = 1）
+    p = pit_rows("000976.SZ", "20221231", "20230429",
+                 [("20230429", "1", 5, -139129596.75, NAN, 1985955.13, -342266370.54),
+                  ("20230429", "0", 6, -139129596.75, NAN, 1985955.13, -230624606.47),
+                  ("20240420", "1", 4, -100000000.0, NAN, 1985955.13, -300000000.0)], CF_FIELDS)
+    vs2 = FakeVersions(stmt={"cashflow": p})
+    lake = cf("000976.SZ", "20221231", "20230429", (-100000000.0, None, 1985955.13, -300000000.0))
+    before = version_financials({"ticker": "000976.SZ", "tables": {"cashflow": [lake]}}, "000976.SZ", "2023-05-05", vs2)["tables"]["cashflow"][0]
+    assert before["free_cashflow"] == -342266370.54 and before["_version"]["pit_corrected"] is True
+    after = version_financials({"ticker": "000976.SZ", "tables": {"cashflow": [lake]}}, "000976.SZ", "2024-05-01", vs2)["tables"]["cashflow"][0]
+    assert after["_version"]["supersedes"] == ["tushare:cashflow:000976.SZ:20221231:20230429@20230429"]
+    assert "pit_corrected" not in after["_version"] and after["free_cashflow"] == -300000000.0
+
+
+def test_absolute_tolerance_keeps_versions_that_differ_by_a_few_hundred_yuan():
+    # 002245.SZ 2022 年报：两版归母净利润只差 346 元（1e-6 相对容差下会被当成同一版）
+    fields = ("n_income_attr_p", "revenue")
+    p = pit_rows("002245.SZ", "20221231", "20230425",
+                 [("20230425", "0", 21, 378343919.83, 6285116746.33), ("20240403", "1", 20, 378344266.18, 6285116746.33)], fields)
+    vs = FakeVersions(stmt={"income": p})
+    lake = {"evidence_id": "tushare:income:002245.SZ:20221231:20230425", "end_date": "20221231", "ann_date": "20230425",
+            "n_income_attr_p": 378344266.18, "revenue": 6285116746.33, "_units": dict.fromkeys(fields, "元")}
+    r = version_financials({"ticker": "002245.SZ", "tables": {"income": [lake]}}, "002245.SZ", "2023-04-25", vs)["tables"]["income"][0]
+    assert r["n_income_attr_p"] == 378343919.83 and r["_version"]["pit_corrected"] is True
+    r2 = version_financials({"ticker": "002245.SZ", "tables": {"income": [lake]}}, "002245.SZ", "2024-04-03", vs)["tables"]["income"][0]
+    assert r2["n_income_attr_p"] == 378344266.18 and "pit_corrected" not in r2["_version"]
+
+
+def test_eval_has_values_uses_absolute_tolerance():
+    from quantmind.v2.assistant.versions_eval import _has_values
+    rec = {"evidence_id": "e", "n_income_attr_p": 378343919.83, "roe": 2.2556}
+    assert _has_values([rec], "e", ["n_income_attr_p"], {"n_income_attr_p": 378343919.83})
+    assert not _has_values([rec], "e", ["n_income_attr_p"], {"n_income_attr_p": 378344266.18})       # 差 346 元：不是同一个值
+    assert not _has_values([rec], "e", ["roe"], {"roe": 2.2557}, units={"roe": "%"})
+    assert _has_values([rec], "e", ["roe"], {"roe": 2.25560001}, units={"roe": "%"})
+
+
+def test_pit_guard_checks_version_effective_from():
+    """guards.AVAIL_KEYS 含 effective_from（Judge 变异 M5 去掉它时没有测试失败）。"""
+    from quantmind.v2.assistant.guards import pit_checked, pit_violations
+    rec = {"evidence_id": f"tushare:income:{T}:20260331:20260428", "ann_date": "20260428", "n_income_attr_p": 1.0,
+           "_version": {"ann_date": "20260428", "effective_from": "20260509", "source": "lake_pit", "supersedes": []}}
+    res = {"ticker": T, "tables": {"income": [rec]}}
+    assert pit_violations(res, "2026-05-01") == [("tables.income[0]._version.effective_from", "20260509")]
+    blocked = pit_checked("financials", res, "2026-05-01")
+    assert "tables" not in blocked and "effective_from" in blocked["error"] and "20260509" not in blocked["error"]
+    assert pit_checked("financials", res, "2026-05-09") is res
+
+
+def test_wants_superseded_keywords():
+    from quantmind.v2.assistant.versions import wants_superseded
+    for q in ("业绩预告兑现了吗", "和快报比差多少", "预告修正了多少", "三季报更正前后", "有没有预期差"):
+        assert wants_superseded(q), q
+    assert not wants_superseded("浦发银行2025年半年报利润多少？")
+
+
+OLD = f"tushare:income:{T}:20250630:20250808"
+
+
+def _ask(tmp_path, make_ref, tr, q):
+    deps = en.AskDeps(cfg=en.load_cfg(), ref=make_ref(), transport=tr, base_dir=tmp_path / "a",
+                      sources_fn=lambda d: Sources(as_of=d, data_tools=TwoVersionDataTools()))
+    return en.ask(q, deps)
+
+
+def _final(claims):
+    return {"content": json.dumps({"as_of": "2026-10-23", "tickers": [T], "answer": "", "claims": claims}, ensure_ascii=False)}
+
+
+OLD_CLAIM = {"local_id": "c1", "claim_type": "reported_fact", "text": "2025年半年报首次披露的归母净利润22.94亿元", "value": 2294488789.2,
+             "unit": "元", "subject": T, "period": "20250630", "evidence": [{"evidence_id": OLD, "field": "n_income_attr_p"}]}
+
+
+def test_question_about_forecast_or_express_includes_superseded_by_default(tmp_path, make_ref, scripted, make_tool_call):
+    tr = scripted([{"tool_calls": [make_tool_call("financials", 1, ticker=T)]}, _final([OLD_CLAIM])])
+    res = _ask(tmp_path, make_ref, tr, "浦发银行2025年半年报和快报相比修正了多少？")
+    sent = json.dumps(tr.bodies, ensure_ascii=False)
+    assert "2294488789" in sent and "superseded_by" in sent               # 旧版随第一次调用返回，每条带 superseded_by
+    assert [c["local_id"] for c in res["claims"]] == ["c1"]
+
+
+def test_include_superseded_on_second_call_reaches_the_evidence_pool(tmp_path, make_ref, scripted, make_tool_call):
+    """默认调用的 superseded 摘要不能占住旧版的 evidence_id：之后 include_superseded=true 取回的完整旧版要能核对。"""
+    tr = scripted([{"tool_calls": [make_tool_call("financials", 1, ticker=T)]},
+                   {"tool_calls": [make_tool_call("financials", 2, ticker=T, include_superseded=True)]}, _final([OLD_CLAIM])])
+    res = _ask(tmp_path, make_ref, tr, "浦发银行2025年半年报利润多少？")
+    assert [c["local_id"] for c in res["claims"]] == ["c1"] and res["claims"][0]["status"] == "verified"
+    first = [m["content"] for m in tr.bodies[1]["messages"] if m["role"] == "tool"]
+    assert "2294488789" not in "".join(first)                             # 第一次（默认）仍然不带旧值

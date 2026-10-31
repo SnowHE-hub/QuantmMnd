@@ -22,6 +22,7 @@ from quantmind.v2.assistant.versions import (
     OLD_LABEL,
     Versions,
     table_of,
+    tol_of,
     version_financials,
     version_forecasts,
     version_pool,
@@ -39,10 +40,10 @@ def _d(s: str) -> str:
     return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
 
 
-def _same_val(a, b) -> bool:
+def _same_val(a, b, unit: str | None = None) -> bool:
     if a is None or b is None:
         return a is None and b is None
-    return abs(float(a) - float(b)) <= 1e-6 * max(1.0, abs(float(a)), abs(float(b)))
+    return abs(float(a) - float(b)) <= tol_of(unit)
 
 
 # ---------------------------------------------------------------------------- 2.1 配对重放
@@ -104,7 +105,7 @@ def replay(n_boot: int = 10000, max_chars_per_call: int = 60000, max_chars_per_a
     rng = np.random.default_rng(SEED)
     boots = []
     if n:
-        by_case = {k: g for k, g in df.groupby("case")}
+        by_case = dict(iter(df.groupby("case")))
         keys = list(by_case)
         for _ in range(n_boot):
             s = pd.concat([by_case[keys[i]] for i in rng.integers(0, len(keys), len(keys))])
@@ -126,16 +127,21 @@ def replay(n_boot: int = 10000, max_chars_per_call: int = 60000, max_chars_per_a
 
 
 # ---------------------------------------------------------------------------- 2.2 暴露率
-def _has_values(out, eid: str, fields: list[str], vals: dict) -> bool:
-    """结果里有没有编号为 eid、且字段取值等于 vals 的记录。"""
+def _has_values(out, eid: str, fields: list[str], vals: dict, units: dict | None = None) -> bool:
+    """结果里有没有编号为 eid、且字段取值等于 vals 的记录。
+    取值相同用绝对容差（tol_of：% 字段 1e-4 个百分点，金额 0.01 元；单位取 units，没给就用记录自己的 _units）。
+    第 1 轮用的是 1e-6 相对容差，002245.SZ 两版只差 346 元被误判为"同一个值"（Judge P6.1-U2 §3.1）。"""
     hit = False
+
+    def tol(o, f):
+        return tol_of((units or {}).get(f) or (o.get("_units") or {}).get(f))
 
     def walk(o):
         nonlocal hit
         if isinstance(o, dict):
             if "superseded_by" in o and "_version" not in o:     # superseded 摘要（只有编号、公告日，没有数值）不算记录
                 return
-            if o.get("evidence_id") == eid and all(f in o and o[f] is not None and abs(float(o[f]) - float(vals[f])) <= 1e-6 * max(1, abs(float(vals[f])))
+            if o.get("evidence_id") == eid and all(f in o and o[f] is not None and abs(float(o[f]) - float(vals[f])) <= tol(o, f)
                                                    for f in fields):
                 hit = True
             for v in o.values():
@@ -235,7 +241,7 @@ def exposure() -> dict:
         row["stale_base"] = _has_values(raw, s["old_id"], s["fields"], s["old_vals"])
         row["stale_post"] = _has_values(ver, s["old_id"], s["fields"], s["old_vals"])
         if s["kind"] == "forecast_revision":
-            sup_by = next((x.get("superseded_by") for o in ver for x in o.get("superseded", []) if x["evidence_id"] == s["new_id"]), None)
+            sup_by = next((x.get("superseded_by") for o in ver for x in o.get("superseded", []) if x["id"] == s["new_id"]), None)
             row["current_post"] = _has_values(ver, s["new_id"], [], {}) or bool(sup_by and _has_values(ver, sup_by, [], {}))
         else:
             row["current_post"] = _has_values(ver, s["new_id"], nf, s["new_vals"]) if nf else _has_values(ver, s["new_id"], [], {})
@@ -247,7 +253,7 @@ def exposure() -> dict:
         # 现值保留率的分母（事后细化，见结果文件）：原始工具结果里本来就有这条现值记录（取数窗口 periods=8 之外的不算），
         # 并且 as_of 时有已生效的版本（lake_pit 只有更晚的版本时，这一期 as_of 的数在数据里不存在，版本化后不给数值 = withheld）
         row["current_in_raw"] = _has_values(raw, s["new_id"], [], {})
-        sup_ids = {x["evidence_id"] for o in ver for x in o.get("superseded", [])}
+        sup_ids = {x["id"] for o in ver for x in o.get("superseded", [])}
         row["withheld"] = bool(row["current_in_raw"] and not _has_values(ver, s["new_id"], [], {}) and s["new_id"] not in sup_ids
                                and s["kind"] != "forecast_revision")
         res.append(row)
