@@ -2,12 +2,12 @@
 // 原版本只记录“按钮点到了没有、页面有没有报错”，功能结果从不断言。
 // 用法：先启动后端（8780）和前端（5173），再 node scripts/test_e2e_browser.mjs
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
-// QM_E2E_ONLY=v,w,d,a,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 占位页 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；a：多策略赛马 F3；
+// QM_E2E_ONLY=v,w,d,a,p,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；a：多策略赛马 F3；p：盘后复盘 F4；
 //   h：我的持仓顾问台；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
 // 我的持仓（H 系列）会在后端的持仓库里新建、修改、删除一个测试账户：只能对测试库跑，必须显式设 QM_E2E_HOLDINGS_WRITE=1；
 //   后端没有 /api/v2/holdings（例如 8780 的生产服务）时只检查页面如实说明“没有接口”，写入项记为失败并说明原因。
 //   开发用法：后端 QM_V2_HOLDINGS_DB=<测试库> 起在 8790，前端 QM_API_TARGET=http://127.0.0.1:8790 npx vite --port 5181。
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -15,6 +15,17 @@ import os from 'os';
 const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const DEBUG_PORT = Number(process.env.QM_E2E_CDP_PORT || 9223);
 const APP = (process.env.QM_E2E_APP || 'http://localhost:5173').replace(/\/$/, '');
+// Edge 的配置目录：固定在 <QM_E2E_PROFILE_ROOT>\<CDP 端口>（默认 D:\MCS_26S2课程资料\quantmind\e2e_profiles），
+// 运行前清空、结束后删除。原来每次在 %TEMP% 下新建 edge-e2e-*，被杀掉的运行删不掉，累积占满 C 盘（10-31：91 个、21 GB）。
+const PROFILE_ROOT = process.env.QM_E2E_PROFILE_ROOT || 'D:\\MCS_26S2课程资料\\quantmind\\e2e_profiles';
+const PROFILE_DIR = path.join(PROFILE_ROOT, String(DEBUG_PORT));
+// 结束所有用这个配置目录的 Edge 进程：msedge 启动器常常很快退出、把浏览器进程留成孤儿，taskkill /T 找不到它们，
+// 它们会一直占着目录里的文件（删不掉），无头的还会一直占着 CDP 端口。按命令行里的目录匹配，只会碰到本脚本起的 Edge。
+const killProfileEdges = () => {
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${PROFILE_DIR.replace(/'/g, "''")}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+  try { spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'ignore', timeout: 30000 }); } catch {}
+};
+const rmProfile = () => fs.rmSync(PROFILE_DIR, { recursive: true, force: true, maxRetries: 40, retryDelay: 500 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const api = async (p) => {
   const r = await fetch(`${APP}/api${p}`);
@@ -229,16 +240,7 @@ async function premarketChecks({ d, dates, formal, ev, waitFor, text, apiRespons
   check('V13b. 最新运行日：页面只请求现有接口，没有 404', miss.length === 0 && apiResponses.length > 0,
     miss.length ? `404：${miss.slice(0, 4).join('、')}` : `${apiResponses.length} 个请求，接口：${premarketEps.join(' ')}`);
 
-  // V14 占位页：如实写明在等什么；除日期、任务编号（如 D2）和路径里的 “v2” 外不出现任何数字；没有表格或图
-  // （“我的持仓”已由 F2 接入真实接口，见 H 系列；“多策略赛马”已由 F3 接入，见 A 系列；剩下的占位页只有盘后复盘）
-  for (const [k, must] of [['postmarket', '待后端 D2 完成']]) {
-    await ev(`document.querySelector('[data-testid="nav-${k}"]').click(), true`);
-    await waitFor(`document.querySelector('[data-testid="placeholder-${k}"]')`, 8000);
-    const ph = await ev(`(() => { const el = document.querySelector('[data-testid="placeholder-${k}"]'); return { t: el.innerText, tables: el.querySelectorAll('table, canvas').length }; })()`);
-    const stripped = ph.t.replace(/\d{4}-\d{2}-\d{2}/g, '').replace(/\b[A-Z]\d{1,2}\b/g, '').replace(/\b[vV]2\b/g, '');
-    const digits = stripped.match(/.{0,8}\d.{0,8}/g);
-    check(`V14 ${k}. 占位页写明“${must}”，没有任何示意数字、表格或图`, ph.t.includes(must) && !digits && ph.tables === 0, digits ? `出现数字：${digits.slice(0, 3).join(' | ')}` : '除任务编号与 v2 外没有数字');
-  }
+  // V14（已删）：占位页都已接入真实接口（我的持仓 F2、多策略赛马 F3、盘后复盘 F4），见 H / A / P 系列
 
   // V15 缺数据的历史日期：没有正式日报 → 如实说明、不出现任何委托行；态势横幅换成那一天的 /api/market
   const d0 = dates.runs.find((x) => !(dates.formal || []).includes(x));
@@ -406,6 +408,237 @@ async function rewriteChecks({ d, formal, ev, waitFor, send, setRewrite }) {
   }
 }
 
+// ================================================================ P 系列：盘后复盘中心（F4）——页面数字 = /api/v2/postmarket/*；构造无接口 / 接口出错 / 缺数据 / 恒等式不通过
+// 期望独立写在这里：红涨绿跌；“昨日建议”写明按当时数据重算、不是当时页面实际展示的版本、样本小只给计数、描述性；命中率样本不足只给计数；赛马只展示；账户只用数字 id 进 URL。
+async function postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses }) {
+  const tx = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.innerText ?? null`);
+  const dvv = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.dataset.value ?? null`);
+  const cls = (tid) => ev(`document.querySelector('[data-testid="${tid}"]')?.className ?? ''`);
+  const setSel = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(String(v))});
+    el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const open = async () => {
+    await send('Page.navigate', { url: APP + '/' });
+    await waitFor(`document.querySelector('[data-testid="nav-postmarket"]')`, 20000);
+    await ev(`document.querySelector('[data-testid="nav-postmarket"]').click(), true`);
+    await waitFor(`document.querySelector('[data-testid="postmarket-view"]')`, 15000);
+  };
+  // 页面只调用整页接口一次（D2 Judge：每次请求都重建参考数据）；这里也用整页结果逐项核对
+  const mR = await fetch(`${APP}/api/v2/postmarket/${d}`);
+  await open();
+  if (mR.status === 404) {
+    const ok = await waitFor(`document.querySelector('[data-testid="pmr-market"]')?.innerText.includes('404')`, 15000);
+    check('P0. 后端没有盘后复盘接口：页面如实说明 404，不显示任何复盘数字', ok);
+    check('P*. 盘后复盘的数值核对需要挂载了 /api/v2/postmarket 的 V2 后端', false, '在 V2 后端上重跑');
+    return;
+  }
+  const pg = await mR.json();
+  const mk = pg.market;
+
+  // P1 市场回顾 = /market：指数收盘 / 当日 / 20 日（红涨绿跌）、广度、涨跌停、态势（含态势自己的日期）
+  await waitFor(`document.querySelectorAll('[data-testid="pmr-index-row"]').length === ${Array.isArray(mk.indices) ? mk.indices.length : 0} && document.querySelector('[data-testid="pmr-regime"]')`, 30000);
+  const idxBad = [];
+  for (const x of Array.isArray(mk.indices) ? mk.indices : []) {
+    const c = await dvv(`pmr-idx-close-${x.code}`);
+    const r1 = await dvv(`pmr-idx-1d-${x.code}`);
+    const r20 = await dvv(`pmr-idx-20d-${x.code}`);
+    const t1 = toneOf(await cls(`pmr-idx-1d-${x.code}`));
+    const t20 = toneOf(await cls(`pmr-idx-20d-${x.code}`));
+    if (c !== sv(x.close) || r1 !== sv(x.ret_1d) || r20 !== sv(x.ret_20d) || t1 !== sgn(x.ret_1d) || t20 !== sgn(x.ret_20d)) idxBad.push(x.code);
+  }
+  const br = mk.breadth?.status === 'missing' ? null : mk.breadth;
+  const brOk = !br || ['up_share_pct', 'above_ma20_share_pct', 'new_high_20d', 'new_low_20d', 'margin_chg_5d_pct'].every((k) => true) && (await dvv('pmr-breadth-up_share_pct')) === sv(br.up_share_pct)
+    && (await dvv('pmr-breadth-new_low_20d')) === sv(br.new_low_20d) && (await dvv('pmr-breadth-margin_chg_5d_pct')) === sv(br.margin_chg_5d_pct) && toneOf(await cls('pmr-breadth-margin_chg_5d_pct')) === sgn(br.margin_chg_5d_pct);
+  const lm = mk.limits?.status === 'missing' ? null : mk.limits;
+  const lmOk = !lm || ((await dvv('pmr-limit-up')) === sv(lm.limit_up_close) && (await dvv('pmr-limit-down')) === sv(lm.limit_down_close) && (await dvv('pmr-suspended')) === sv(lm.suspended));
+  const rg = await ev(`({ s: document.querySelector('[data-testid="pmr-regime"]')?.dataset.state ?? null, d: document.querySelector('[data-testid="pmr-regime"]')?.dataset.date ?? null, t: document.querySelector('[data-testid="pmr-regime"]')?.innerText ?? '' })`);
+  const rgOk = !mk.regime || mk.regime.status === 'missing' ? rg.t.includes(mk.regime?.reason ?? '—') : rg.s === mk.regime.state && rg.d === mk.regime.date && (mk.regime.date === mk.date || rg.t.includes(`态势标注只算到 ${mk.regime.date}`));
+  check('P1. 市场回顾 = /api/v2/postmarket/{date}/market：指数收盘 / 当日 / 近 20 日（红涨绿跌）、广度、涨跌停与停牌家数、市场态势（态势日期早于复盘日时写明只算到哪天）',
+    idxBad.length === 0 && brOk && lmOk && rgOk && (await tx('pmr-date')) === mk.date,
+    `${(mk.indices || []).length} 个指数${idxBad.length ? '，不符：' + idxBad.join('、') : ''} · 广度 ${brOk ? '一致' : '不符'} · 涨跌停 ${lmOk ? '一致' : '不符'} · 态势 ${rg.t.slice(0, 50)}`);
+
+  // P2 命中率 = /hitrates：样本不足只给计数（命中率 —）
+  await waitFor(`document.querySelector('[data-testid="pmr-hitrates"] [data-testid="provenance"] [data-endpoint]') && !document.querySelector('[data-testid="pmr-hitrates"]').innerText.includes('读取命中率')`, 120000);
+  const hr = pg.hitrates;
+  const hBad = [];
+  const rateCheck = async (prefix, s, label) => {
+    const n = await dvv(`${prefix}-n`), h = await dvv(`${prefix}-hits`), r = await dvv(`${prefix}-rate`), rt = await tx(`${prefix}-rate`);
+    if (n !== sv(s.n) || h !== sv(s.hits) || r !== sv(s.rate) || (s.rate === null && String(rt).trim() !== '—')) hBad.push(label);
+  };
+  if (hr.pillars && hr.pillars.status !== 'missing') for (const [i, r] of (hr.pillars.rows || []).entries()) await rateCheck(`pmr-hit-p${i}`, r, `四维 ${r.pillar}`);
+  else if (!String(await tx('pmr-hit-pillars-missing')).includes(hr.pillars?.reason ?? '')) hBad.push('四维缺失说明');
+  if (hr.agents && hr.agents.status !== 'missing') for (const [k, r] of Object.entries(hr.agents.rules || {})) await rateCheck(`pmr-hit-a-${k}`, r, `规则 ${k}`);
+  if (Array.isArray(hr.f7_by_role)) for (const r of hr.f7_by_role) await rateCheck(`pmr-hit-f-${r.role}`, r, `F7 ${r.role}`);
+  const small = [...(hr.pillars?.rows || []), ...Object.values(hr.agents?.rules || {}), ...(Array.isArray(hr.f7_by_role) ? hr.f7_by_role : [])].filter((r) => r.rate === null).length;
+  check('P2. 命中率 = /hitrates：四维、红队 / 大脑规则、F7 各角色的样本数、命中数、命中率逐项一致；样本不足的只给计数（命中率显示 —）',
+    hBad.length === 0, hBad.slice(0, 4).join('、') || `样本不足只给计数的 ${small} 项`);
+
+  // P3 赛马 = /postmarket/arena：只展示，除资金档切换外没有按钮
+  const ar = pg.arena;
+  const lb = ar.leaderboard && ar.leaderboard.status !== 'missing' ? ar.leaderboard : null;
+  const k0 = lb ? Object.keys(lb.tiers || {}).sort((a, b) => Number(a) - Number(b))[0] : null;
+  let arOk = true;
+  if (k0) {
+    await waitFor(`document.querySelector('[data-testid="pmr-arena-table"]')?.dataset.tier === '${k0}'`, 20000);
+    const got = await ev(`[...document.querySelectorAll('[data-testid="pmr-arena-row"]')].map((r, i) => [r.dataset.style, r.dataset.exit, document.querySelector('[data-testid="pmr-arena-ret-' + i + '"]')?.dataset.value, document.querySelector('[data-testid="pmr-arena-ret-' + i + '"]')?.className ?? ''])`);
+    arOk = got.length === lb.tiers[k0].rows.length && lb.tiers[k0].rows.every((r, i) => got[i][0] === r.style && got[i][1] === r.exit && got[i][2] === sv(r.ret_mean) && toneOf(got[i][3]) === sgn(r.ret_mean));
+  }
+  const arBtns = await ev(`[...document.querySelectorAll('[data-testid="pmr-arena"] button')].map(b => b.dataset.testid ?? b.innerText)`);
+  check('P3. 赛马近期排名 = /api/v2/postmarket/arena（红涨绿跌）；只展示：面板里除资金档切换外没有任何按钮',
+    arOk && arBtns.every((x) => String(x).startsWith('pmr-arena-tab-')), `${k0 ?? '无排行'} · 按钮 ${arBtns.length} 个`);
+
+  // P4–P6 带账户的部分（写测试库，需 QM_E2E_HOLDINGS_WRITE=1）：建测试账户、录两笔 → 选中 → 归因 / 昨日建议 / 明日观察 = 接口；URL 里只有数字 id
+  if (process.env.QM_E2E_HOLDINGS_WRITE === '1') {
+    const nm = `E2E-F4-${Date.now() % 100000}`;
+    const acc = await apiw('POST', '/v2/holdings/accounts', { name: nm, style_preference: '均衡', capital: 300000, boards: ['MAIN', 'CHINEXT', 'STAR', 'BSE'] });
+    const id = acc.body?.id;
+    try {
+      const buy = dates.runs[0];
+      for (const [t, n] of [['600000.SH', 1000], ['300750.SZ', 100]]) {
+        const px = (await api(`/stock/${t}/prices?start=${buy}&end=${buy}`)).slice(-1)[0]?.close;
+        await apiw('POST', `/v2/holdings/lots?account=${id}`, { ticker: t, buy_date: buy, shares: n, price: px, fees: 5 });
+      }
+      const n0 = apiResponses.length;
+      await open();
+      await waitFor(`[...(document.querySelector('[data-testid="pmr-account-select"]')?.options ?? [])].some(o => o.value === '${id}')`, 30000);
+      const n1 = apiResponses.length;
+      await setSel('pmr-account-select', id);
+      await waitFor(`document.querySelector('[data-testid="pmr-attr-total"]') && (document.querySelector('[data-testid="pmr-attribution"] [data-testid="provenance"] [data-endpoint]')?.dataset.endpoint ?? '').includes('account=${id}')`, 120000);
+      await sleep(1500);
+      const pmCalls = apiResponses.slice(n1).map((r) => r.url.replace(/^https?:\/\/[^/]+/, '')).filter((u) => u.startsWith('/api/v2/postmarket'));
+      const fa = await api(`/v2/postmarket/${d}?account=${id}`);
+      const at = fa.attribution;
+      const rows = await ev(`[...document.querySelectorAll('[data-testid="pmr-attr-row"]')].map(r => [r.dataset.ticker, document.querySelector('[data-testid="pmr-attr-pnl-' + r.dataset.ticker + '"]')?.dataset.value, document.querySelector('[data-testid="pmr-attr-pnl-' + r.dataset.ticker + '"]')?.className ?? ''])`);
+      const groups = await ev(`Object.fromEntries([...document.querySelectorAll('[data-testid^="pmr-group-by_"]')].filter(x => !x.dataset.testid.startsWith('pmr-group-check')).map(x => [x.dataset.testid.slice(10), [...x.querySelectorAll('[data-testid="pmr-group-row"]')].map(r => [r.dataset.group, r.querySelector('[data-value]')?.dataset.value])]))`);
+      const checks = await ev(`Object.fromEntries([...document.querySelectorAll('[data-testid^="pmr-group-check-"]')].map(x => [x.dataset.testid.slice(16), x.dataset.value]))`);
+      const ckEl = await ev(`({ p: document.querySelector('[data-testid="pmr-attr-checks"]')?.dataset.passed, t: document.querySelector('[data-testid="pmr-attr-checks"]')?.innerText ?? '' })`);
+      const rowsOk = rows.length === at.rows.length && at.rows.every((r) => { const g = rows.find((x) => x[0] === r.ticker); return g && g[1] === sv(r.day_pnl) && toneOf(g[2]) === sgn(r.day_pnl); });
+      const grpOk = Object.entries(at.groups || {}).every(([g, rs]) => JSON.stringify(groups[g]) === JSON.stringify(rs.map((x) => [x.group, sv(x.day_pnl)])) && checks[g] === sv(at.checks?.[`${g}_sum_minus_total`]));
+      const totalOk = (await dvv('pmr-attr-total')) === sv(at.total_day_pnl) && toneOf(await cls('pmr-attr-total')) === sgn(at.total_day_pnl);
+      check('P4. 持仓当日盈亏归因（本机账户）= /attribution：总盈亏与每只股票的当日盈亏（红涨绿跌）、三种分组的各组盈亏、每种分组“各组之和 − 总盈亏”的接口核对值与通过与否都在页面上',
+        at.rows.length > 0 && rowsOk && grpOk && totalOk && ckEl.p === String(at.checks?.passed) && ckEl.t.includes(at.checks?.passed ? '通过' : '未通过'),
+        `总 ${at.total_day_pnl} · ${at.rows.length} 只 · 分组 ${Object.keys(at.groups || {}).join('/')} · 核对 ${ckEl.t.slice(0, 40)}`);
+
+      await waitFor(`document.querySelector('[data-testid^="pmr-sugg-h-"]') && !document.querySelector('[data-testid="pmr-suggestions"]').innerText.includes('读取昨日建议')`, 300000);
+      const sg = fa.suggestions;
+      const label = (await tx('pmr-sugg-label')) ?? '';
+      const sBad = [];
+      for (const hb of sg.by_horizon) for (const k of ['holdings', 'premarket', 'formal']) {
+        const b = hb[k];
+        if (!b) continue;
+        const tid = `pmr-sugg-${hb.horizon_td}-${k}`;
+        if (b.status === 'missing') { if (!String(await tx(`${tid}-reason`)).includes(b.reason)) sBad.push(`${tid} 缺失原因`); continue; }
+        const s = await ev(`(() => { const e = document.querySelector('[data-testid="${tid}-summary"]'); return e ? { n: e.dataset.n, h: e.dataset.hits, r: e.dataset.rate, t: e.innerText } : null; })()`);
+        if (!s || s.n !== sv(b.summary?.n) || s.h !== sv(b.summary?.hits) || s.r !== sv(b.summary?.rate) || (b.summary?.rate === null && /%/.test(s.t)) || (b.summary?.note && !s.t.includes(b.summary.note))) sBad.push(`${tid} 计数`);
+        if (b.recomputed && !String(await tx(`${tid}-recomputed`)).includes(b.recomputed_note)) sBad.push(`${tid} 重算说明`);
+        const nRows = await ev(`document.querySelectorAll('[data-testid="${tid}-row"]').length`);
+        if (nRows !== (b.rows || []).length) sBad.push(`${tid} 行数`);
+      }
+      check('P5. 昨日建议 = /suggestions：页面写明“按当时数据重算，不是当时页面实际展示的版本；样本小只给计数；描述性”；每个周期 × 来源的算对数 / 样本数（样本不足不给比例并写明门槛）、重算说明、逐条结果、缺失原因 = 接口',
+        /按当时数据重算，不是当时页面实际展示的版本/.test(label) && /样本小只给计数/.test(label) && /描述性/.test(label) && sBad.length === 0,
+        sBad.slice(0, 3).join('、') || `${sg.by_horizon.length} 个周期一致`);
+
+      await waitFor(`document.querySelector('[data-testid="pmr-watch-items"], [data-testid="pmr-watch-empty"], [data-testid="pmr-watch-missing"]')`, 120000);
+      const wt = fa.watch;
+      const items = await ev(`[...document.querySelectorAll('[data-testid="pmr-watch-item"]')].map(x => [x.dataset.ticker, x.dataset.kind, x.innerText])`);
+      const wItems = wt.holdings?.items || [];
+      check('P6. 明日观察 = /watch：下一交易日、观察窗口、态势与每条持仓相关事项（代码、类型、原文）',
+        items.length === wItems.length && wItems.every((x, i) => items[i][0] === x.ticker && items[i][1] === x.kind && items[i][2].includes(x.text)) && String(await tx('pmr-watch')).includes(wt.next_session ?? '—'),
+        `${wItems.length} 条 · 下一交易日 ${wt.next_session}`);
+
+      const pmUrls = apiResponses.slice(n0).map((r) => r.url).filter((u) => u.includes('/api/v2/postmarket/') && u.includes('account='));
+      const badUrl = pmUrls.filter((u) => !/[?&]account=\d+(&|$)/.test(u) || u.includes(encodeURIComponent(nm)) || u.includes('E2E-F4'));
+      // 进页面到这里的全部盘后复盘请求：只能是整页接口（不调分部分接口）；进页面按默认账户 1 次 + 选中测试账户 1 次，不重复
+      const allPm = apiResponses.slice(n0).map((r) => r.url.replace(/^https?:\/\/[^/]+/, '')).filter((u) => u.startsWith('/api/v2/postmarket'));
+      const partCalls = allPm.filter((u) => !/^\/api\/v2\/postmarket\/[^/?]+(\?account=\d+)?$/.test(u));
+      const mine = allPm.filter((u) => u === `/api/v2/postmarket/${d}?account=${id}`);
+      check('P8. 盘后复盘页只调用整页接口：进页面 1 次（默认账户）、选中账户后 1 次，不调分部分接口、不重复（D2 Judge：每次请求都重建参考数据、重复做 B4 诊断与 D1 重算）',
+        partCalls.length === 0 && mine.length === 1 && allPm.length <= 2 && pmCalls.length >= 1, allPm.join('、') || '没有请求');
+      check('P7. 带账户的复盘请求在 URL 里只有账户的数字 id（账户名不进地址栏 / 访问日志）', pmUrls.length >= 1 && badUrl.length === 0, `${pmUrls.length} 个带账户的请求${badUrl.length ? '，违规：' + badUrl[0] : ''}`);
+    } finally {
+      if (id) await apiw('DELETE', `/v2/holdings/accounts/${id}?confirm=true`);
+    }
+  } else {
+    check('P4. 持仓归因 / 昨日建议 / 明日观察的核对需要 QM_E2E_HOLDINGS_WRITE=1（确认后端用的是测试库）', false, '未设置，没有执行');
+  }
+
+  // PW 构造：没有接口（404）、接口出错（500）、缺数据与恒等式不通过
+  const pat = { patterns: [{ urlPattern: '*/api/v2/postmarket/*', requestStage: 'Response' }] };
+  for (const [code, must, name] of [[404, '404', 'PW1. 构造后端没有盘后复盘接口（404）'], [500, '读取', 'PW2. 构造盘后复盘接口出错（500）']]) {
+    setRewrite((url) => (/\/api\/v2\/postmarket\//.test(url) ? { __status: code, body: { detail: code === 404 ? 'Not Found' : '测试构造的内部错误' } } : undefined));
+    await send('Fetch.enable', pat);
+    let u = null;
+    try {
+      await open();
+      await waitFor(`['pmr-market', 'pmr-hitrates', 'pmr-arena'].every(t => /失败|404/.test(document.querySelector('[data-testid="' + t + '"]')?.innerText ?? ''))`, 30000);
+      u = await ev(`({ txt: ['pmr-market', 'pmr-hitrates', 'pmr-arena'].map(t => document.querySelector('[data-testid="' + t + '"]')?.innerText ?? ''),
+        vals: [...document.querySelectorAll('[data-testid="postmarket-view"] [data-value]')].filter(x => x.dataset.value !== '').length,
+        rows: document.querySelectorAll('[data-testid="pmr-index-row"], [data-testid="pmr-attr-row"], [data-testid="pmr-arena-row"]').length })`);
+    } finally {
+      setRewrite(null);
+      await send('Fetch.disable');
+    }
+    const okTxt = u && (code === 404 ? u.txt.every((t) => t.includes('这一天没有') || t.includes('404')) : u.txt.every((t) => t.includes('失败') && t.includes('500')));
+    check(`${name}：每个面板如实说明（${code === 404 ? '404 没有这项' : '读取失败 + 500'}），没有任何带数值的格子或结果行`, !!okTxt && u.vals === 0 && u.rows === 0,
+      u ? `带数值 ${u.vals} · 结果行 ${u.rows} · ${u.txt[0].slice(0, 50)}` : '没有出现');
+  }
+  // PW3 缺数据 / 恒等式不通过：市场回顾的广度与涨跌停缺失、态势缺失；命中率四维缺失、F7 缺失、规则全部样本不足；赛马没有排行
+  setRewrite((url, j) => {
+    if (!/\/api\/v2\/postmarket\/[^/?]+(\?|$)/.test(url) || !j.market) return undefined;
+    const m = j.market;
+    const h = j.hitrates || {};
+    return { ...j,
+      market: { ...m, breadth: { status: 'missing', reason: '构造：没有广度' }, limits: { status: 'missing', reason: '构造：没有涨跌停' }, regime: { status: 'missing', reason: '构造：没有态势' }, indices: m.indices.map((x, i) => (i === 0 ? { ...x, ret_1d: null, close: null } : x)) },
+      hitrates: { ...h, pillars: { status: 'missing', reason: '构造：那天没有四维评分' }, f7_by_role: { status: 'missing', reason: '构造：没有 F7 声明' }, agents: { ...h.agents, rules: Object.fromEntries(Object.entries(h.agents?.rules || { r: {} }).map(([k, v]) => [k, { ...v, n: 3, hits: 2, rate: null, note: '构造：样本 3 < 30，只给计数' }])) } },
+      arena: { ...(j.arena || {}), leaderboard: { status: 'missing', reason: '构造：还没有赛马报告' } } };
+  });
+  await send('Fetch.enable', pat);
+  let w3 = null;
+  const first = Array.isArray(mk.indices) && mk.indices[0] ? mk.indices[0].code : '';
+  try {
+    await open();
+    await waitFor(`document.querySelector('[data-testid="pmr-breadth-missing"]') && document.querySelector('[data-testid="pmr-hit-pillars-missing"]') && document.querySelector('[data-testid="pmr-arena-missing"]')`, 60000);
+    w3 = await ev(`(() => { const q = (t) => document.querySelector('[data-testid="' + t + '"]')?.innerText ?? null;
+      return { br: q('pmr-breadth-missing'), lm: q('pmr-limits-missing'), rg: q('pmr-regime'), close: q('pmr-idx-close-${first}'), r1: q('pmr-idx-1d-${first}'), r1c: document.querySelector('[data-testid="pmr-idx-1d-${first}"]')?.className ?? '',
+        pil: q('pmr-hit-pillars-missing'), f7: q('pmr-hit-f7-missing'), arena: q('pmr-arena-missing'),
+        rates: [...document.querySelectorAll('[data-testid^="pmr-hit-a-"][data-testid$="-rate"]')].map(x => x.innerText.trim()), notes: document.querySelector('[data-testid="pmr-hit-agents"]')?.innerText ?? '' }; })()`);
+  } finally {
+    setRewrite(null);
+    await send('Fetch.disable');
+  }
+  check('PW3. 构造缺数据：广度 / 涨跌停 / 态势 / 四维命中率 / F7 / 赛马缺失都照写原因；缺收盘与当日涨跌的指数显示 — 且不着色；规则样本不足只显示计数（命中率 —）和门槛说明',
+    !!w3 && w3.br.includes('构造：没有广度') && w3.lm.includes('构造：没有涨跌停') && w3.rg.includes('构造：没有态势') && w3.close?.trim() === '—' && w3.r1?.trim() === '—' && toneOf(w3.r1c) === 0
+      && w3.pil.includes('构造：那天没有四维评分') && w3.f7.includes('构造：没有 F7 声明') && w3.arena.includes('构造：还没有赛马报告') && w3.rates.length > 0 && w3.rates.every((x) => x === '—') && w3.notes.includes('只给计数'),
+    w3 ? JSON.stringify(w3).slice(0, 260) : '没有出现');
+  // PW4 恒等式不通过（构造）：页面照接口显示“未通过”和各组之和的偏差，不自己改数
+  if (process.env.QM_E2E_HOLDINGS_WRITE === '1') {
+    const acc = await apiw('POST', '/v2/holdings/accounts', { name: `E2E-F4b-${Date.now() % 100000}`, style_preference: '均衡', capital: 100000, boards: ['MAIN'] });
+    const id = acc.body?.id;
+    try {
+      const px = (await api(`/stock/600000.SH/prices?start=${dates.runs[0]}&end=${dates.runs[0]}`)).slice(-1)[0]?.close;
+      await apiw('POST', `/v2/holdings/lots?account=${id}`, { ticker: '600000.SH', buy_date: dates.runs[0], shares: 1000, price: px, fees: 5 });
+      setRewrite((url, j) => (/\/api\/v2\/postmarket\/[^/?]+\?account=/.test(url) && j.attribution?.checks ? { ...j, attribution: { ...j.attribution, checks: { ...j.attribution.checks, by_board_sum_minus_total: 12.34, passed: false } } } : undefined));
+      await send('Fetch.enable', pat);
+      let w4 = null;
+      try {
+        await open();
+        await waitFor(`[...(document.querySelector('[data-testid="pmr-account-select"]')?.options ?? [])].some(o => o.value === '${id}')`, 30000);
+        await setSel('pmr-account-select', id);
+        await waitFor(`document.querySelector('[data-testid="pmr-attr-checks"]')?.dataset.passed === 'false'`, 120000);
+        w4 = await ev(`({ t: document.querySelector('[data-testid="pmr-attr-checks"]')?.innerText ?? '', cls: document.querySelector('[data-testid="pmr-attr-checks"]')?.className ?? '', b: document.querySelector('[data-testid="pmr-group-check-by_board"]')?.dataset.value ?? null })`);
+      } finally {
+        setRewrite(null);
+        await send('Fetch.disable');
+      }
+      check('PW4. 构造归因恒等式不通过：页面照接口写“未通过”（红色）并显示按板块“各组之和 − 总盈亏 = 12.34”，不自己改数', !!w4 && w4.t.includes('未通过') && /rose/.test(w4.cls) && w4.b === '12.34', w4 ? `${w4.t.slice(0, 40)} · 偏差 ${w4.b}` : '没有出现');
+    } finally {
+      if (id) await apiw('DELETE', `/v2/holdings/accounts/${id}?confirm=true`);
+    }
+  }
+  await send('Page.navigate', { url: APP + '/' });
+  await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
+}
+
 // ================================================================ A 系列：策略实验室 · 多策略赛马（F3）——页面数字 = /api/v2/arena/*；措辞照登记；构造空矩阵 / 单档 / 缺字段
 // 期望按 V2-G2 的登记原文与 Judge P3.2-G3 独立写在这里：结论只用“检测到 / 未检测到”，不写“无效 / 更差 / 最优”之类；描述性部分每一块都带“未校正多重比较”提示；排行榜不提供任何操作。
 const FORBIDDEN_WORDS = /无效|更差|最优|胜出|胜率|赢家|切换到|采用这个|采用第一/;
@@ -536,6 +769,7 @@ async function arenaChecks({ ev, waitFor, send, setRewrite, apiResponses }) {
     const r = runs.runs.find((x) => want(x.config) && !pickKeys.includes(x.key));
     if (r) pickKeys.push(r.key);
   }
+  await waitFor(`document.querySelector('[data-testid="ar-nav-picker"]')`, 120000);
   for (const k of pickKeys) {
     const c = runs.runs.find((x) => x.key === k).config;
     for (const f of ['window', 'style', 'exit', 'n', 'step', 'phase']) await setVal(`ar-pick-${f}`, c[f]);
@@ -1266,17 +1500,34 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResp
 
 async function main() {
   if (!fs.existsSync(EDGE_PATH)) throw new Error(`Edge not found at ${EDGE_PATH}`);
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-e2e-'));
+  // 同一端口同一时间只有一个 E2E（端口本身就互斥），所以按端口用固定目录；先结束上一次留下的 Edge、清空残留
+  killProfileEdges();
+  rmProfile();
+  // CDP 端口已经有人在用（别的 E2E / 别的 Edge）：报错退出，不能接到别人的浏览器上
+  const busy = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/version`).then(() => true).catch(() => false);
+  if (busy) {
+    console.error(`E2E: CDP 端口 ${DEBUG_PORT} 已被占用（别的 Edge / E2E 在用），换 QM_E2E_CDP_PORT 或先结束那个进程`);
+    process.exit(2);
+  }
+  fs.mkdirSync(PROFILE_DIR, { recursive: true });
+  const profile = PROFILE_DIR;
   const edge = spawn(
     EDGE_PATH,
     ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, '--window-size=1600,1000', '--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`, 'about:blank'],
     { stdio: 'ignore' }
   );
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    // 先结束整棵 Edge 进程树（只 kill 主进程时子进程还占着配置目录里的文件，删不掉）
+    try { if (edge.pid) spawnSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
     try { edge.kill(); } catch {}
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+    killProfileEdges();
+    try { rmProfile(); } catch (e) { console.error('E2E: 删除 Edge 配置目录失败', PROFILE_DIR, String(e).slice(0, 120)); }
   };
   process.on('exit', cleanup);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => { cleanup(); process.exit(130); });
 
   let targets = null;
   for (let i = 0; i < 25 && !targets; i++) {
@@ -1393,6 +1644,8 @@ async function main() {
   if (inGroup('d')) await premarketD1Checks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 策略实验室 · 多策略赛马（F3）：页面 = /api/v2/arena；措辞照登记；构造空矩阵 / 单档 / 缺字段
   if (inGroup('a')) await arenaChecks({ ev, waitFor, send, setRewrite, apiResponses });
+  // ---------------------------------------------------------------- 盘后复盘中心（F4）：页面 = /api/v2/postmarket；构造无接口 / 出错 / 缺数据 / 恒等式不通过
+  if (inGroup('p')) await postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
   if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   if (!inGroup('legacy')) finish();
@@ -1428,12 +1681,17 @@ async function main() {
     const price = num(row.children[5].innerText);   // 0 推演 1 方向 2 代码 3 板块 4 股数 5 参考价
     return { t, s0, s1: sharesOf(), c0, c1: cash(), price };
   })()`);
+  if (!sb?.t) {
+    // 这一天没有可推演的委托（例如正式日报当天 0 笔开盘委托）：如实判 FAIL，不让脚本崩掉、后面的检查照常跑
+    check('4. 推演沙盒：加一档后股数合法、现金按成交额 + 费用减少', false, '沙盒里没有可推演的委托（当天正式日报没有开盘委托）');
+  } else {
   const lot = sb.t.startsWith('688') || sb.t.startsWith('689') ? rules.lot.STAR : rules.lot.MAIN;
   const legal = sb.s1 >= lot.min && (sb.s1 - lot.min) % lot.step === 0;
   const dShares = sb.s1 - sb.s0;
   const gross = dShares * sb.price;
   check('4a. 沙盒加一档后股数符合最小申报单位', legal && dShares > 0, JSON.stringify(sb));
   check('4b. 沙盒现金减少 ≈ 新增成交额（误差 < 成交额 0.2% + 1 元，含佣金与过户费）', sb.c0 - sb.c1 >= gross - 1 && sb.c0 - sb.c1 <= gross * 1.002 + 1, `${sb.c0 - sb.c1} vs ${gross}`);
+  }
 
   // 5. 拓扑页：漏斗数量 = /api/funnel
   await clickText('全景沙盘与拓扑');

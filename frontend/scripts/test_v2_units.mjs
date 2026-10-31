@@ -184,6 +184,30 @@ for (const [f, s] of Object.entries(arenaCode)) for (const m of s.matchAll(/useA
 check('U25. 赛马页源码：只经 api/arena.ts 的 arenaPaths 取数，不直接 fetch、不写死日期或兜底数字，没有“无效 / 更差 / 最优 / 切换到”之类超出登记的措辞，不用过时的 spec.success / spec.interval',
   arenaBad.length === 0 && Object.keys(arenaCode).length >= 2, arenaBad.join('；') || `${Object.keys(arenaCode).length} 个文件`);
 
+// ---------------------------------------------------------------- 8. F4 盘后复盘：取数只经 api/postmarket.ts、账户只用数字 id、页面源码不写死数字与日期、措辞
+const PM = await import('../src/api/postmarket.ts');
+const pmUrls = [PM.postmarketPaths.attribution('2026-10-30', 7), PM.postmarketPaths.suggestions('latest', 7), PM.postmarketPaths.watch('latest', null), PM.postmarketPaths.market('latest'), PM.postmarketPaths.full('2026-10-30', 7), PM.postmarketPaths.full('latest', null)];
+check('U26. 盘后复盘的接口路径：账户参数是数字 id（不带账户名），没有账户时不带 account；日期做 URL 编码',
+  pmUrls[0] === '/v2/postmarket/2026-10-30/attribution?account=7' && pmUrls[1] === '/v2/postmarket/latest/suggestions?account=7' && pmUrls[2] === '/v2/postmarket/latest/watch'
+    && pmUrls[3] === '/v2/postmarket/latest/market' && pmUrls[4] === '/v2/postmarket/2026-10-30?account=7' && pmUrls[5] === '/v2/postmarket/latest' && PM.isMissing({ status: 'missing', reason: 'x' }) && !PM.isMissing({ status: 'ok' }) && !PM.isMissing(null),
+  pmUrls.join(' | '));
+const pmFiles = fs.readdirSync(path.join(src, 'components', 'postmarket')).map((f) => path.join(src, 'components', 'postmarket', f));
+const pmCode = Object.fromEntries(pmFiles.map((f) => [path.relative(src, f).replace(/\\/g, '/'), strip(fs.readFileSync(f, 'utf8'))]));
+const pmBad = [];
+for (const [f, s] of Object.entries(pmCode)) {
+  if (/\bfetch\(|['"`]\/api\//.test(s)) pmBad.push(`${f}：直接 fetch 或手写 /api 路径`);
+  if (/\b20\d\d-\d\d-\d\d\b/.test(s)) pmBad.push(`${f}：写死日期`);
+  if (/\?\?\s*-?\d+(\.\d+)?\s*[)}]|\|\|\s*-?\d*\.\d+/.test(s.replace(/\?\?\s*0\b/g, ''))) pmBad.push(`${f}：兜底数字`);
+  if (/(\?\?|\|\||[?:])\s*['"`]\d+(\.\d+)?%?['"`]/.test(s)) pmBad.push(`${f}：字符串兜底数字`);
+  if (/\.name\b[^;\n]*postmarketPaths|postmarketPaths\.[a-z]+\([^)]*\.name/.test(s)) pmBad.push(`${f}：账户名进了 URL`);
+  if (/最优|胜率|切换到|采用(这个|该|第一)/.test(s)) pmBad.push(`${f}：超出登记的措辞`);
+  for (const m of s.matchAll(/useApi<[^>]*>\(\s*([^)]*?)\)/g)) if (!/postmarketPaths\.|holdingsApi\.paths\.accounts/.test(m[1])) pmBad.push(`${f}：useApi(${m[1].slice(0, 40)}) 不经 api/postmarket.ts`);
+}
+const pmTxt = Object.values(pmCode).join('\n');
+check('U27. 盘后复盘页源码：只经 api/postmarket.ts 取数（账户列表经 api/holdings.ts），不直接 fetch、不写死日期或兜底数字、账户名不进 URL；写明“按当时数据重算，不是当时页面实际展示的版本”“样本小只给计数”“描述性”',
+  pmBad.length === 0 && Object.keys(pmCode).length >= 1 && /按当时数据重算，不是当时页面实际展示的版本/.test(pmTxt) && /样本小只给计数/.test(pmTxt) && /描述性/.test(pmTxt),
+  pmBad.join('；') || `${Object.keys(pmCode).length} 个文件`);
+
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

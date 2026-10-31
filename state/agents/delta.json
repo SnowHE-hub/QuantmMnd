@@ -1,6 +1,6 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-31T09:30:00+11:00",
+ "updated_at": "2026-10-31T22:20:00+11:00",
  "tasks": {
   "F1": {
    "status": "completed",
@@ -77,10 +77,15 @@
    "blockers": []
   },
   "F4": {
-   "status": "paused",
+   "status": "verifying",
+   "commits": [
+    "556ccaf (盘后复盘页 + E2E P 组 + unit U26–U27 + 侧栏徽标 + 注释 /* + E2E 的 Edge 配置目录与启动)"
+   ],
    "notes": [
-    "主控 10-31 要求暂停；工作区里有未提交的 F4 草稿：frontend/src/components/postmarket/PostmarketView.tsx、api/postmarket.ts、App / Sidebar 接线、删除 Placeholders.tsx、E2E P 组、unit U26–U27。E2E P 组在 5182 / 9226 → 8791 上跑过一轮：P1–P3、P5–P7 通过，P4 与 PW 系列因 vite 被外部结束而中断，需复跑。",
-    "运行副本改用 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev_delta（Judge 用 frontend_v2dev 做变异，不能同步过去）。"
+    "页面只调用一次整页接口 /api/v2/postmarket/{date}?account=<id>（D2 Judge：每次请求都重建 RefData）；默认账户同步算出、等日期选择器给出截面再请求，进页面只发 1 次",
+    "验证（5182 → 8791，测试库）：tsc / build 0 错误；unit 27/27；E2E P 组 14/14（多次）；全套 95/105——失败的 W0、2、4、6、10j、11 ×2、12、14 是当天数据状态（10-30 正式日报 0 笔委托、影子账本 nav 为空、K 线 / 事后 IC 画布）与 H1（测试库里已有别的账户，F2 Judge S7 已知），不是 F4 改动；契约 39/39；tests/v2 600 passed、6 errors（test_arena_engine 的 T-052 等价性缺 /home/lenovo/qm_fwd_root/20261023/main/data/gpu_v1/panel/base/2026-03.parquet，数据环境，不是本次改动）；同步脚本 42/42",
+    "变异 11/11 抓到（MP1、MP3–MP12；日志 scratchpad/mutation_f4.log）",
+    "E2E 的 Edge 配置目录改为 D:\\MCS_26S2课程资料\\quantmind\\e2e_profiles\\<端口>，开始前与结束时结束用这个目录的 Edge（含孤儿子进程）并删目录；CDP 端口被占用时报错退出"
    ]
   }
  }

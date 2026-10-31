@@ -17,7 +17,7 @@ import { ResearchReaderView } from './components/research_reader/ResearchReaderV
 import { RunbookView } from './components/runbook/RunbookView';
 import { BrokerageView } from './components/brokerage/BrokerageView';
 import { PremarketView } from './components/premarket/PremarketView';
-import { PlaceholderView } from './components/v2/Placeholders';
+import { PostmarketView } from './components/postmarket/PostmarketView';
 import { ArenaLabView } from './components/arena/ArenaLabView';
 import { HoldingsAdvisorView } from './components/holdings/HoldingsAdvisorView';
 import { Swords, X } from 'lucide-react';
@@ -216,7 +216,7 @@ export const App: React.FC = () => {
               {activeTab === 'premarket' && (
                 <PremarketView selectedDate={selectedDate} latestDate={latestDate} dates={dates} onSelectTicker={handleInspectTicker} />
               )}
-              {activeTab === 'postmarket' && <PlaceholderView kind="postmarket" />}
+              {activeTab === 'postmarket' && <PostmarketView selectedDate={selectedDate} />}
               {activeTab === 'holdings' && <HoldingsAdvisorView selectedDate={selectedDate} />}
               {activeTab === 'arena' && <ArenaLabView />}
 
