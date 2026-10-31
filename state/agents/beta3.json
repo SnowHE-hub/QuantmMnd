@@ -1,0 +1,14 @@
+{
+ "agent": "Beta3",
+ "updated_at": "2026-11-01",
+ "branch": "v2/beta",
+ "worktree": "/home/lenovo/projects/qmv2-beta",
+ "tasks": {
+  "U11": {
+   "status": "verifying",
+   "commits": ["b1f3a42", "68c45fc", "a57ad4f", "ed73d1a"],
+   "notes": "U1 第 4 轮（Judge P6.1-U1 复验三 N1-N4）。预登记 b1f3a42 → 代码 68c45fc（冻结）→ 测试集一次（种子 20261039）。测试集：九类合并 1340/1350 = 99.26%，每类最低 98.00%（单位），误拒 11/1401 = 0.79%（第 3 轮 14 条去掉 603825 c13、600624 c12、688520 c13，无新增）；Judge 42 探针：误拒探针 20/20 放行（第 3 轮 9 条误拒），漏检探针 22/22 检出（第 3 轮 14）；S1 冒烟 10 条全保留；tests/v2/test_assistant_*.py 231 passed。结果文件第 8 节。",
+   "blockers": []
+  }
+ }
+}
