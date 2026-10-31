@@ -229,7 +229,9 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
               transport=deps.transport)
     src = deps.sources_fn(as_of_s)
     evc = cfg.get("evidence") or {}
-    tools = build_tools(src, tk, max_chars_per_call=evc.get("max_chars_per_call"), max_chars_per_ask=evc.get("max_chars_per_ask"))
+    from quantmind.v2.assistant.versions import wants_superseded
+    tools = build_tools(src, tk, max_chars_per_call=evc.get("max_chars_per_call"), max_chars_per_ask=evc.get("max_chars_per_ask"),
+                        include_superseded_default=wants_superseded(q))
     role = RoleSpec(name="assistant", system=SYSTEM, tools=tools, output_model=AssistantOutput,
                     max_steps=int(lc["max_steps"]), thinking=lc["thinking"], max_tokens=int(lc["max_tokens"]),
                     max_tool_calls=int(lc["max_tool_calls"]), max_same_call=int(lc["max_same_call"]),

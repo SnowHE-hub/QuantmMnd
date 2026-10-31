@@ -163,10 +163,17 @@ _SUP = {"type": "boolean", "description": "true 时也返回被更正 / 取代�
 
 
 def build_tools(src: Sources, tickers: list[str], *, max_chars_per_call: int | None = None,
-                max_chars_per_ask: int | None = None) -> list[Tool]:
-    """max_chars_per_call / max_chars_per_ask：证据预算（U2），单次工具结果与一次提问全部工具结果序列化后的字数上限；None 不限。"""
+                max_chars_per_ask: int | None = None, include_superseded_default: bool = False) -> list[Tool]:
+    """max_chars_per_call / max_chars_per_ask：证据预算（U2），单次工具结果与一次提问全部工具结果序列化后的字数上限；None 不限。
+    include_superseded_default：模型没传 include_superseded 时用的默认值（问题在问预告 / 快报 / 修正 / 兑现时 engine 传 True，
+    versions.wants_superseded；预登记 U2 第 2 轮 R2.1）。"""
     from quantmind.v2.assistant.versions import version_financials, version_forecasts
     allowed = set(tickers)
+    sup_schema = dict(_SUP, description=_SUP["description"] + ("；这次提问默认 true（问题在问预告 / 快报 / 修正 / 兑现）"
+                                                               if include_superseded_default else ""))
+
+    def sup(v) -> bool:
+        return bool(include_superseded_default) if v is None else bool(v)
 
     def guard(fn):
         def inner(ticker: str, **kw):
@@ -193,13 +200,13 @@ def build_tools(src: Sources, tickers: list[str], *, max_chars_per_call: int | N
         Tool("financials", "最近几期财报（利润表、资产负债表、现金流量表、财务指标），按公告日取；金额单位元，比率单位 %；"
                            "同一期有更正时只给 as_of 当时生效的一版（_version）",
              {"type": "object", "properties": {"ticker": _T, "periods": {"type": "integer", "minimum": 1, "maximum": 8},
-                                               "include_superseded": _SUP}, "required": ["ticker"]},
-             guard(lambda t, periods=4, include_superseded=False: version_financials(
-                 src.dt().financial_snapshot(t, periods=min(int(periods), 8)), t, src.as_of, src.vs(), bool(include_superseded)))),
+                                               "include_superseded": sup_schema}, "required": ["ticker"]},
+             guard(lambda t, periods=4, include_superseded=None: version_financials(
+                 src.dt().financial_snapshot(t, periods=min(int(periods), 8)), t, src.as_of, src.vs(), sup(include_superseded)))),
         Tool("forecasts", "业绩预告与业绩快报（as_of 前 400 天）；被修正预告、快报或正式财报取代的默认不给数值",
-             {"type": "object", "properties": {"ticker": _T, "include_superseded": _SUP}, "required": ["ticker"]},
-             guard(lambda t, include_superseded=False: version_forecasts(
-                 src.dt().forecasts_and_express(t), t, src.as_of, src.vs(), bool(include_superseded)))),
+             {"type": "object", "properties": {"ticker": _T, "include_superseded": sup_schema}, "required": ["ticker"]},
+             guard(lambda t, include_superseded=None: version_forecasts(
+                 src.dt().forecasts_and_express(t), t, src.as_of, src.vs(), sup(include_superseded)))),
         Tool("audit_pledge", "审计意见与股权质押", one, guard(lambda t: src.dt().audit_and_pledge(t))),
         Tool("announcements", "按时点列出公告标题（带分类、阶段、重要性）",
              {"type": "object", "properties": {"ticker": _T, "lookback_days": {"type": "integer", "minimum": 1, "maximum": 365},

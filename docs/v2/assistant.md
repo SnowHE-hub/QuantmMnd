@@ -81,9 +81,16 @@
 - financials / forecasts 的结果先按 as_of 定"当时的现值"：利润表 / 资产负债表 / 现金流量表用 `data/lake_pit` 的 f_ann_date 版本，
   财务指标用 T-039 规则 v1a 的可用日（`pit_fundamentals.t039().fina_avail`，没有改 pit_fundamentals.py）；as_of 早于更正生效日时显示首发版。
 - 取代：同表同期多个公告日 → 最新生效的一版；快报 → 同期正式利润表公告后被取代；预告 → 同期修正预告、快报或正式利润表公告后被取代。
-- 被取代的旧值默认不进上下文，只在 `superseded` 里列编号、公告日、`superseded_by`、原因（不带数值）；`include_superseded=true` 时才返回旧版。
+- 被取代的旧值默认不进上下文，只在 `superseded` 里列编号（`id`）、公告日、`superseded_by`、原因（不带数值）；`include_superseded=true` 时才返回旧版。
+  摘要的编号放在 `id` 而不是 `evidence_id`：harness 按 evidence_id 先到先得地收集证据池，摘要占住编号会让之后取回的完整旧版进不了证据池。
+- 问题里有 预告 / 快报 / 修正 / 更正 / 兑现 / 预期差 时（`versions.wants_superseded`），这次提问的 include_superseded 默认为 true（模型仍可显式传 false）；
+  旧版每条带 `_version.superseded_by`。这是 U2 第 2 轮加的行为，预登记 `U2_versioning.md` 第 2 轮 R2.1。
 - 每条保留的记录带 `_version`：ann_date、effective_from、source（lake_pit / lake_only / single）、supersedes；前视被纠正时带 `pit_corrected`（不写出未来版本的数或日期）。
-  `effective_from` 也受 U5 时点断言检查；没有一版在 as_of 前生效的记录不给数值。
+  `effective_from` 也受 U5 时点断言检查（有测试）。
+- 版本的认定（U2 返工，Judge P6.1-U2 B2 / B3）：lake_pit 同一生效日的多行（Tushare 同日 update_flag 0 / 1 重复，通常只差 free_cashflow 这类派生字段）
+  合并成一版，数据湖等于其中任何一行都不算前视、不标 pit_corrected；需要换成当时版本时，**全部字段**换成当时版本的值，当时版本为空的字段置为空，
+  不回落到数据湖里的更正 / 重算值；取值比较用绝对容差（金额 0.01 元、% 字段 1e-4 个百分点）。
+- 没有一版在 as_of 前生效的记录不给数值，但在结果的 `withheld` 里列出（编号、报告期、公告日、原因"当时的数值不可考"），不静默丢掉。
 - 证据预算（assistant.yaml `evidence`）：单次工具结果 ≤ 60,000 字、一次提问全部工具结果 ≤ 200,000 字，超了返回说明、不返回结果。
 - 局限：lake_pit 是 2026-10-22 的快照，之后才出现的追溯更正查不到（source = lake_only）；公告的更正只有标题，没有做取代（助手不读公告正文）。
 - 测试：`tests/v2/test_assistant_versions.py`；评估：`quantmind/v2/assistant/versions_eval.py`，结果 `docs/v2/prereg/U2_versioning_results.md`。
