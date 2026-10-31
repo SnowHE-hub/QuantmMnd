@@ -121,7 +121,7 @@ def test_working_capital_probes_are_kept(claim):
 
 def test_miss_probes_do_not_regress():
     detected = {text for cid, text, _ in DETECT if run(cid, text)[0] != "verified"}
-    assert ROUND3_DETECTED <= detected, sorted(ROUND3_DETECTED - detected)
+    assert detected >= ROUND3_DETECTED, sorted(ROUND3_DETECTED - detected)
     assert len(detected) >= ROUND3_N_DETECTED
 
 
