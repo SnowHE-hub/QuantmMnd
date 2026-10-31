@@ -1,0 +1,20 @@
+{
+ "agent": "Beta2",
+ "updated_at": "2026-11-01",
+ "branch": "v2/beta2",
+ "worktree": "/home/lenovo/projects/qmv2-beta2",
+ "tasks": {
+  "U2": {
+   "status": "verifying",
+   "commits": ["d6c414e", "eaaa8d4", "132a6d1", "f17044a", "9871557", "merge e80cbff", "state f1cb54a"],
+   "notes": "Judge P6.1-U2 rework. B2: empty fields of the effective version set to None (000637.SZ 2025H1 as_of 2025-08-30 test, synthetic + real). B3: same f_ann_date rows merged into one version (000976.SZ test). Absolute tolerance; guards effective_from test (M5); withheld listed; superseded summary key evidence_id -> id (harness pool collision fix); auto include_superseded on 预告/快报/修正/更正/兑现/预期差 (prereg R2.1). Round-2 prereg eaaa8d4 (separate commit), eval code 132a6d1, single run (no interruption) f17044a: deterministic all pass (null-field leak 0/150, same-day mislabel 0/200 vs r1 code 67/200, lookahead exposure 0/200, stale exposure 0.13%, current retained 100%, withheld 0.53%); replay P: M2 lookahead 10 -> 0 pass at the power boundary (5 cases), M1 2 events underpowered; C3 removal 5.96% over 5% alarm. Post-run fix 9871557: express not superseded by a withheld report (not re-measured).",
+   "blockers": []
+  },
+  "U10": {
+   "status": "verifying",
+   "commits": ["qm-t035 6a85dd1 (T-054.md known bias)", "4d2529e"],
+   "notes": "T-054 all 19 arms / 760 runs: 6,516 reported_fact citing financials; record-level not-yet-effective 9, field-level lookahead 7 (2 cases), withheld cites 14. DataTools.pit_versions default off; default output byte-identical to ab81865 code, production (as_of today) byte-identical with flag on; PIT injection tests; mutations caught. Default NOT switched on: would change evidence of 21/760 judged T-054 runs -> owner decision.",
+   "blockers": ["Switching DataTools.pit_versions on by default changes the evidence of judged T-054 arms (21/760 runs); needs T-054 / Line A owner decision and a new prereg"]
+  }
+ }
+}
