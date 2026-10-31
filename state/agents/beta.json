@@ -83,6 +83,14 @@
    ],
    "notes": "预登记 518aeeb（先于评估）；实现 29320a1（binding.py 五字段绑定、computed 分子分母分别绑定、AssistantClaim 可选 subject/scope、compose bind 开关）冻结后才跑测试集；结果 1fbd944：测试集检出 888/900=98.67%（97.7–99.2%），误拒 12/1401=0.86%（0.49–1.49%），每类 ≥97.3%，基线只拒 1.78%；S1 冒烟重放 10 条全保留。开发集调了三轮 + 新种子复核。文档 docs/v2/assistant.md。",
    "blockers": []
+  },
+  "U5": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "147b8a1"
+   ],
+   "notes": "guards.py：工具结果时点断言（可得时间 ≤ as_of，否则整份不返回）、持仓行级 account_id 断言 + 跨账户记录不重叠；接入 tools / privacy / engine（失效 → 500 不外发）/ local。金丝雀：临时库 30 个标记，真实 harness.llm 发送路径（httpx.post 记录、socket 禁用、假密钥），出站 0 命中；本机段落有标记；磁盘无标记。9 条新测试，5 个变异全杀；助手 + 持仓测试 218 passed。",
+   "blockers": []
   }
  }
 }
