@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import ssl
 from datetime import datetime
@@ -434,7 +435,125 @@ def test_external_fetch_waits_until_0530_beijing(tmp_path):
     with pytest.raises(xd.EarlyFetch):
         xd.fetch_series("index_global", "2026-11-01", "2026-11-02", CFG, fx)
     res = xd.run(["index_global", "fx_daily"], "2026-11-01", "2026-11-02", CFG, fx, root=tmp_path, log=lambda *a: None)
-    assert all("skipped" in v for v in res["series"].values()) and not fx.log
+    assert res["status"] == "early" and res["written"] is False and xd.RC[res["status"]] == 3 and not fx.log
+    assert not list(tmp_path.glob("index_global/*")) and not list(tmp_path.glob("fx_daily/*"))
+
+
+# ---------------------------------------------------------------- Judge P6.2 建议的修订（2026-11-01）
+def test_rate_limit_default_constant_and_margin():
+    lim = xd.RateLimiter()
+    assert xd.MAX_CALLS_PER_MIN == 12 and lim.max_calls == 12
+    assert lim.window >= 61.0                                  # 60 秒 + 1 秒余量
+    assert xd.Fetcher(call=lambda api, **kw: None).limiter.max_calls == 12
+
+
+def test_retries_go_through_limiter_and_are_logged_ms():
+    t = [0.0]
+    waits = []
+
+    class Lim(xd.RateLimiter):
+        def wait(self):
+            d = super().wait()
+            waits.append(d)
+            return d
+    n = {"k": 0}
+
+    def flaky(api, **kw):
+        n["k"] += 1
+        if n["k"] < 3:
+            raise RuntimeError("read timed out")
+        return pd.DataFrame({"x": [1]})
+    lim = Lim(12, 61.0, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+    fx = xd.Fetcher(call=flaky, limiter=lim, clock_bj=lambda: datetime(2026, 11, 2, 6, 0, 0, 123000, tzinfo=BJ), sleep=lambda s: None)
+    df = fx.call("shibor")
+    assert len(waits) == 3 and [r["attempt"] for r in fx.log] == [1, 2, 3]
+    assert fx.log[0]["request_at"].endswith(".123+08:00") and "error" in fx.log[0] and fx.log[2]["rows"] == 1
+    assert df["fetched_at"].iloc[0] == "2026-11-02T06:00:00.123+08:00"
+    assert {"monotonic", "limiter_waited_s", "calls_in_window_before"} <= set(fx.log[0])
+
+
+def test_run_all_or_nothing_and_manifest(tmp_path):
+    def call(api, **kw):
+        if api == "shibor":
+            raise RuntimeError("bad request: no permission")
+        return pd.DataFrame({"ts_code": ["000985.CSI"], "trade_date": ["20261030"], "close": [1.0]})
+    fx = xd.Fetcher(call=call, limiter=xd.RateLimiter(1000), clock_bj=lambda: datetime(2026, 10, 31, 20, 0, tzinfo=BJ),
+                    sleep=lambda s: None)
+    res = xd.run(["index_daily", "shibor"], "2026-10-20", "2026-10-31", CFG, fx, root=tmp_path, log=lambda *a: None)
+    assert res["status"] == "error" and res["written"] is False and xd.RC["error"] == 1
+    assert not list(tmp_path.glob("index_daily/*.parquet"))                # 第一个序列成功了也不写：全部或全不
+    man = list((tmp_path / "_runs").glob("fetch_*.json"))
+    assert len(man) == 1
+    j = json.loads(man[0].read_text(encoding="utf-8"))
+    assert j["status"] == "error" and j["rate_limit"]["max_calls"] == 1000 and j["rate_limit"]["window_s"] == 61.0
+
+
+def test_probe_writes_manifest(tmp_path):
+    fx = xd.Fetcher(call=lambda api, **kw: pd.DataFrame({"ts_code": ["A"]}), limiter=xd.RateLimiter(1000),
+                    clock_bj=lambda: datetime(2026, 10, 31, 8, 54, tzinfo=BJ))
+    xd.probe(CFG, fx, root=tmp_path)
+    ms = list((tmp_path / "_runs").glob("probe_*.json"))
+    assert len(ms) == 1 and "calls" in json.loads(ms[0].read_text(encoding="utf-8"))
+
+
+def test_load_series_mixed_second_and_ms_timestamps(tmp_path):
+    a = pd.DataFrame({"date": ["20261030"], "on": [1.2], "fetched_at": ["2026-10-31T08:55:51+08:00"]})
+    b = pd.DataFrame({"date": ["20261030"], "on": [1.3], "fetched_at": ["2026-11-02T06:00:00.123+08:00"]})
+    xd.write_snapshot("shibor", a, "T1", tmp_path)
+    xd.write_snapshot("shibor", b, "T2", tmp_path)
+    assert xd.load_series("shibor", tmp_path)["on"].tolist() == [1.3]
+
+
+def test_ew_ret_independent_of_start():
+    """ew_ret_10d / 20d = 窗口内 (1 + r) 的乘积 − 1：从更晚的起点算，重叠行逐位相同。"""
+    rng = np.random.default_rng(7)
+    d = pd.bdate_range("2026-01-01", periods=120)
+    b = pd.DataFrame({"n_up": 100, "n_down": 100, "ew_ret_1d": rng.normal(0, 0.02, len(d)), "sh_mvw_ret_1d": 0.0,
+                      "sh_ew_ret_1d": 0.0}, index=d)
+    full = ft.breadth_derived(b, CFG)
+    tail = ft.breadth_derived(b.iloc[37:], CFG)
+    for c in ("ew_ret_10d", "ew_ret_20d"):
+        assert full[c].iloc[37 + 20:].equals(tail[c].iloc[20:]), c
+    assert np.isclose(full["ew_ret_10d"].iloc[50], np.prod(1 + b["ew_ret_1d"].iloc[41:51]) - 1)
+
+
+def test_label_files_exact_match(tmp_path):
+    from quantmind.v2.regime_v4.build import label_date, label_files
+    for n in ("regime_v4_2026-10-30.parquet", "regime_v4_2026-10-30.conflict-20261101T070000.parquet",
+              "regime_v4_2026-10-29.tmp.parquet", "regime_v4_2026-10-29.parquet"):
+        (tmp_path / n).write_bytes(b"")
+    fs = label_files(CFG, tmp_path)
+    assert [f.name for f in fs] == ["regime_v4_2026-10-29.parquet", "regime_v4_2026-10-30.parquet"]
+    assert label_date(fs[-1]) == pd.Timestamp("2026-10-30")
+
+
+def test_check_inputs_refuses_missing_index_or_stale_repo():
+    from quantmind.v2.regime_v4.build import check_inputs
+    d = pd.Timestamp("2026-11-03")
+    m = pd.DataFrame({"csi_all_vs_ma20": [0.01], "hs300_vs_ma60": [0.01], "funding_obs_date": [pd.Timestamp("2026-11-02")]}, index=[d])
+    check_inputs(d, m, CFG, repo_max=pd.Timestamp("2026-11-02"))
+    with pytest.raises(RuntimeError, match="repo_daily"):
+        check_inputs(d, m, CFG, repo_max=pd.Timestamp("2026-10-30"))
+    with pytest.raises(RuntimeError, match="csi_all"):
+        check_inputs(d, m.assign(csi_all_vs_ma20=np.nan), CFG, repo_max=pd.Timestamp("2026-11-02"))
+
+
+def test_holm_family_m4_includes_g():
+    rng = np.random.default_rng(1)
+    n = 300
+    nul = (rng.normal(0, 0.01, n), (rng.random(n) < 0.2).astype(float))
+    data = {"H_e1": nul, "H_p1": nul, "H_p2": nul}
+    small = {**CFG, "hypotheses": {**CFG["hypotheses"], "n_boot": 300, "block_sensitivity": [4]}}
+    assert small["hypotheses"]["holm_m"] == 4
+    g = {"verdict": pl.DETECTED, "placebo_pass": True, "p_family": 0.03}
+    out = pl.family_tests(g, data, small, n_days=n)
+    assert out["_family"]["holm_m"] == 4 and out["G"]["verdict"] == pl.NOT_DETECTED   # 0.03 > 0.05 / 4
+    assert out["G"]["holm_rejected"] is False and "Holm" in out["G"]["note"]
+    assert pl.family_tests({**g, "p_family": 0.001}, data, small, n_days=n)["G"]["verdict"] == pl.DETECTED
+    nogate = pl.family_tests({"verdict": pl.NOT_YET}, data, small, n_days=n)
+    assert nogate["G"]["verdict"] == pl.NOT_YET and nogate["_family"]["p"][0] is None
+    with pytest.raises(ValueError):
+        pl.family_tests(g, {"H_e1": nul}, small, n_days=n)                       # 族大小必须 = 4
 
 
 def test_snapshots_append_only_and_pit_load(tmp_path):

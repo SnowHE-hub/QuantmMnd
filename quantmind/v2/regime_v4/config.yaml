@@ -8,7 +8,8 @@ forward_start: "2026-10-26"          # 样本外 = 2026-10-23 之后的交易日
 data:
   start: "2019-01-01"
   margin_lag_trading_days: 1
-  daily_price_lookback_td: 160       # 每日增量：价格 / 跌停 / 两融只读最近 160 个交易日（窗口最长 60 日），其余从上一份文件拼接
+  daily_price_lookback_td: 160       # 每日增量：价格 / 跌停 / 两融只读最近 160 个交易日（窗口最长 60 日），其余从上一份文件拼接；
+                                     # 上一份文件与 D 之间最多相隔 160 − 60 − 40 + 1 = 61 个交易日，否则报错要求 --backfill
   daily_overlap_check_td: 40         # 拼接核对：重算的最近 40 个交易日（不含 D）与上一份文件逐位比较（数值允许 1e-9 的浮点差，标签必须相同）
 
 # v3 market_metrics 的输入（v4 多一个中证全指；中证 1000 / 2000 只展示）
@@ -158,7 +159,7 @@ hypotheses:
   n_boot: 50000
   seed: 0
   alpha: 0.05
-  holm_m: 3
+  holm_m: 4                          # 预登记 §12 修订（2026-11-01）：族 = G + H_e1 + H_p1 + H_p2；原为 3
   fwd_horizon_td: 20
 gates:
   min_forward_days: 250

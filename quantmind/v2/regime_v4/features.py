@@ -139,9 +139,11 @@ def breadth_derived(b: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     B, W = cfg["breadth"], cfg["windows"]
     out = b.copy()
     out["down_up_ratio"] = np.where(b["n_up"] > 0, b["n_down"] / b["n_up"].where(b["n_up"] > 0), np.nan)
-    ew = (1 + b["ew_ret_1d"]).cumprod()
+    g = 1 + b["ew_ret_1d"]
     for k in W["ew_ret"]:
-        out[f"ew_ret_{k}d"] = ew / ew.shift(int(k)) - 1
+        # 窗口内 k 个 (1 + r) 的乘积 − 1：只依赖窗口内的值，与读取起点无关（短窗口增量与全量重算逐位相同）；
+        # 窗口里有空值 → 空（预登记 §11.12；之前用全程连乘的比值，起点不同时最后一位舍入不同）
+        out[f"ew_ret_{k}d"] = g.rolling(int(k), min_periods=int(k)).apply(np.prod, raw=True) - 1
     du, er = out["down_up_ratio"], out["ew_ret_1d"]
     day = (du >= float(B["collapse_down_up_ratio"])) & (er <= float(B["collapse_ew_ret"]))
     out["breadth_collapse_day"] = day.astype(float).where(du.notna() & er.notna())

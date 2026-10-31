@@ -126,8 +126,12 @@ def g_test(cap4, cap3, r, states_v4: pd.Series, cfg: dict, blocks: list[int] | N
     shift_pass = np.quantile(gs, q) < G
     main = by_block[int(blocks[0])]
     sens_ok = all(v["pass"] for v in by_block.values())
+    p_shift = float((1 + np.sum(gs >= G)) / (B + 1))
     res.update({"G": G, "G2": G2, "block_placebo": by_block, "shift_placebo": {"q": float(np.quantile(gs, q)),
-                "p": float((1 + np.sum(gs >= G)) / (B + 1)), "pass": bool(shift_pass)}})
+                "p": p_shift, "pass": bool(shift_pass)}})
+    # 进 Holm 族（m = 4，预登记 §12）的 G 的 p：两种安慰剂都要过，取两者较大者
+    res["p_family"] = max(main["p"], p_shift)
+    res["placebo_pass"] = bool(main["pass"] and shift_pass and sens_ok)
     if main["pass"] and shift_pass and sens_ok:
         res["verdict"] = DETECTED
     else:
@@ -168,11 +172,29 @@ def group_diff_boot(y: np.ndarray, flag: np.ndarray, block: int, n_boot: int, se
             "ci95": [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))]}
 
 
-def hypothesis_tests(data: dict[str, tuple[np.ndarray, np.ndarray]], cfg: dict, n_days: int, blocks_extra: dict | None = None) -> dict:
-    """data：假设名 → (y, flag)。门槛：前瞻日 ≥ 250 且触发日 ≥ 20，否则该假设不下结论。Holm m = 3（缺 p 按 1）。"""
+def family_tests(g_res: dict, data: dict[str, tuple[np.ndarray, np.ndarray]], cfg: dict, n_days: int,
+                 blocks_extra: dict | None = None) -> dict:
+    """确认性判定的唯一入口（预登记 §12 修订：Holm m = 4，族 = G + H_e1 + H_p1 + H_p2，族错误率 ≤ 5%）。
+    g_res：g_test 的结果；data：叠加层假设名 → (y, flag)。只在 G 的门槛（≥ 250 前瞻日、≥ 12 次切换）首次通过的那天判定一次；
+    门槛未到 / 无法可靠推断 / 触发日不足的成员以 p = 1 留在族里（不从族里拿掉）。
+    G "检测到" = 安慰剂条件全部满足（g_test 的 placebo_pass）且在 Holm 族里被拒绝；H 同 §6（块长敏感性另需全部 ≤ α）。"""
+    Hc = cfg["hypotheses"]
+    m = int(Hc["holm_m"])
+    if 1 + len(data) != m:
+        raise ValueError(f"Holm family must have {m} members (G + {m - 1} hypotheses), got G + {len(data)}")
+    return hypothesis_tests(data, cfg, n_days, blocks_extra, g_res=g_res)
+
+
+def hypothesis_tests(data: dict[str, tuple[np.ndarray, np.ndarray]], cfg: dict, n_days: int, blocks_extra: dict | None = None,
+                     g_res: dict | None = None) -> dict:
+    """data：假设名 → (y, flag)。门槛：前瞻日 ≥ 250 且触发日 ≥ 20，否则该假设不下结论（p 按 1 留在族里）。
+    g_res 给定时 G 作为族的第一个成员（p = g_res["p_family"]）；确认性判定请用 family_tests（会核对族大小 = holm_m）。"""
     from quantmind.v2.pillars.weights import holm, politis_white
     Hc, g = cfg["hypotheses"], cfg["gates"]
     out, ps = {}, []
+    if g_res is not None:
+        gp = g_res.get("p_family") if g_res.get("verdict") not in (NOT_YET, UNRELIABLE) else None
+        ps.append(gp)
     for name, (y, f) in data.items():
         ntr = int(np.nansum(np.asarray(f, float) == 1))
         ok = n_days >= int(g["min_forward_days"]) and ntr >= int(g["min_trigger_days"])
@@ -190,7 +212,17 @@ def hypothesis_tests(data: dict[str, tuple[np.ndarray, np.ndarray]], cfg: dict, 
             ps.append(None)
         out[name] = r
     rej = holm(ps, float(Hc["alpha"]))
-    for r, rj in zip(out.values(), rej, strict=True):
+    if g_res is not None:
+        gr = dict(g_res)
+        gr["holm_rejected"] = bool(rej[0])
+        if gr.get("verdict") not in (NOT_YET, UNRELIABLE):
+            gr["verdict"] = DETECTED if (gr.get("placebo_pass") and rej[0]) else NOT_DETECTED
+            if gr.get("placebo_pass") and not rej[0]:
+                gr["note"] = f"安慰剂条件满足，但 Holm（m = {len(ps)}）未拒绝"
+        rej = rej[1:]
+        out = {"G": gr, **out}
+        out["_family"] = {"holm_m": len(ps), "alpha": float(Hc["alpha"]), "p": ps}
+    for r, rj in zip([v for k, v in out.items() if k not in ("G", "_family")], rej, strict=True):
         if not r["gate_passed"]:
             r["verdict"] = NOT_YET
         elif rj:

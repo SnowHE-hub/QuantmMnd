@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 router = APIRouter(prefix="/api/v2/regime-v4", tags=["v2-regime-v4"])
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+OVERLAY_HIST_RE = re.compile(r"^overlay_v4_history_\d{4}-\d{2}-\d{2}\.parquet$")   # 精确匹配：不读 .conflict-… 文件
 SHADOW = {"shadow": True, "status": "影子运行 · 待验证",
           "note": "regime-v4 只作影子：不进盘前计划、A5 与竞技场；确认之前所有参与判断的新特征都是“待验证”"}
 PENDING = "待验证"
@@ -38,7 +39,8 @@ class Store:
         self.v3_root = v3_root
 
     def label_files(self):
-        return sorted(self.root.glob("regime_v4_2*.parquet")) if self.root.exists() else []
+        from quantmind.v2.regime_v4.build import label_files
+        return label_files(self.cfg, self.root) if self.root.exists() else []
 
     def labels(self) -> pd.DataFrame | None:
         fs = self.label_files()
@@ -48,7 +50,7 @@ class Store:
         p = self.root / f"overlay_v4_{d_next.date()}.parquet"
         if p.exists():
             return pd.read_parquet(p).assign(_source="live")
-        hs = sorted(self.root.glob("overlay_v4_history_*.parquet"))
+        hs = sorted(f for f in self.root.glob("overlay_v4_history_*.parquet") if OVERLAY_HIST_RE.match(f.name))
         if hs:
             h = pd.read_parquet(hs[-1])
             h = h[pd.to_datetime(h["decision_date"]) == d_next]
@@ -131,14 +133,21 @@ def history(start: str | None = Query(None), end: str | None = Query(None), stor
     lab = store.labels()
     if lab is None:
         raise HTTPException(404, "还没有 regime-v4 产物（先运行 python -m quantmind.v2.regime_v4.build --backfill）")
-    for v in (start, end):
-        if v is not None and not DATE.match(v):
+    ts = {}
+    for k, v in (("start", start), ("end", end)):
+        if v is None:
+            continue
+        if not DATE.match(v):
             raise HTTPException(400, "start / end 应为 YYYY-MM-DD")
+        try:
+            ts[k] = pd.Timestamp(v)
+        except ValueError:
+            raise HTTPException(400, f"{k}={v} 不是合法日期") from None
     x = lab
-    if start:
-        x = x.loc[pd.Timestamp(start):]
-    if end:
-        x = x.loc[: pd.Timestamp(end)]
+    if "start" in ts:
+        x = x.loc[ts["start"]:]
+    if "end" in ts:
+        x = x.loc[: ts["end"]]
     if not start and not end:
         x = x.iloc[-250:]
     cols = [c for c in HISTORY_COLS if c in x.columns]
