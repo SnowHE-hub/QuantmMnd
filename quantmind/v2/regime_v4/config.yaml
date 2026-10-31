@@ -158,7 +158,7 @@ hypotheses:
   n_boot: 50000
   seed: 0
   alpha: 0.05
-  holm_m: 3
+  holm_m: 4                          # 预登记 §12 修订（2026-11-01）：族 = G + H_e1 + H_p1 + H_p2；原为 3
   fwd_horizon_td: 20
 gates:
   min_forward_days: 250

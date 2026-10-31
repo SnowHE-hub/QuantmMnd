@@ -485,3 +485,21 @@ def test_short_window_features_pit_real_data():
     b, _ = ft.metrics_v4(end2, CFG, ft.V4Source(start=start))
     assert a.index[-1] == d
     pd.testing.assert_frame_equal(a, b.loc[:d], check_exact=True, check_freq=False)
+
+
+def test_holm_family_m4_includes_g():
+    rng = np.random.default_rng(1)
+    n = 300
+    nul = (rng.normal(0, 0.01, n), (rng.random(n) < 0.2).astype(float))
+    data = {"H_e1": nul, "H_p1": nul, "H_p2": nul}
+    small = {**CFG, "hypotheses": {**CFG["hypotheses"], "n_boot": 300, "block_sensitivity": [4]}}
+    assert small["hypotheses"]["holm_m"] == 4
+    g = {"verdict": pl.DETECTED, "placebo_pass": True, "p_family": 0.03}
+    out = pl.family_tests(g, data, small, n_days=n)
+    assert out["_family"]["holm_m"] == 4 and out["G"]["verdict"] == pl.NOT_DETECTED   # 0.03 > 0.05 / 4
+    assert out["G"]["holm_rejected"] is False and "Holm" in out["G"]["note"]
+    assert pl.family_tests({**g, "p_family": 0.001}, data, small, n_days=n)["G"]["verdict"] == pl.DETECTED
+    nogate = pl.family_tests({"verdict": pl.NOT_YET}, data, small, n_days=n)
+    assert nogate["G"]["verdict"] == pl.NOT_YET and nogate["_family"]["p"][0] is None
+    with pytest.raises(ValueError):
+        pl.family_tests(g, {"H_e1": nul}, small, n_days=n)                       # 族大小必须 = 4
