@@ -45,6 +45,7 @@ class Sources:
     risk_cards_fn: Callable | None = None                    # as_of -> DataFrame | None（index = ticker）
     pillars_fn: Callable | None = None                       # (ticker, as_of) -> dict
     regime_fn: Callable | None = None                        # as_of -> dict
+    versions: object | None = None                           # versions.Versions（U2）；None：真实数据湖用 lake_pit，替身数据源不用
     notes: list[str] = field(default_factory=list)
 
     def dt(self):
@@ -52,6 +53,15 @@ class Sources:
             from quantmind.line_a.harness.tools_data import DataTools
             self.data_tools = DataTools(lake=self.lake, as_of=self.as_of.replace("-", ""))
         return self.data_tools
+
+    def vs(self):
+        """真实 DataTools（读数据湖）配 lake_pit 版本；测试替身配 NoVersions（只按证据包内部的公告日取代）。"""
+        if self.versions is None:
+            from quantmind.line_a.harness.tools_data import DataTools
+            from quantmind.v2.assistant.versions import NoVersions, Versions
+            real = self.data_tools is None or isinstance(self.data_tools, DataTools)
+            self.versions = Versions(lake=self.lake) if real else NoVersions()
+        return self.versions
 
 
 # ---------------------------------------------------------------------------- 本模块自己算的三类记录
@@ -149,7 +159,13 @@ def default_regime(as_of: str) -> dict:
 
 
 # ---------------------------------------------------------------------------- 工具清单
-def build_tools(src: Sources, tickers: list[str]) -> list[Tool]:
+_SUP = {"type": "boolean", "description": "true 时也返回被更正 / 取代的旧版本（每条带 _version.superseded_by）；默认只给 as_of 当时的现值"}
+
+
+def build_tools(src: Sources, tickers: list[str], *, max_chars_per_call: int | None = None,
+                max_chars_per_ask: int | None = None) -> list[Tool]:
+    """max_chars_per_call / max_chars_per_ask：证据预算（U2），单次工具结果与一次提问全部工具结果序列化后的字数上限；None 不限。"""
+    from quantmind.v2.assistant.versions import version_financials, version_forecasts
     allowed = set(tickers)
 
     def guard(fn):
@@ -174,11 +190,16 @@ def build_tools(src: Sources, tickers: list[str]) -> list[Tool]:
 
     one = {"type": "object", "properties": {"ticker": _T}, "required": ["ticker"]}
     tools = [
-        Tool("financials", "最近几期财报（利润表、资产负债表、现金流量表、财务指标），按公告日取；金额单位元，比率单位 %",
-             {"type": "object", "properties": {"ticker": _T, "periods": {"type": "integer", "minimum": 1, "maximum": 8}},
-              "required": ["ticker"]},
-             guard(lambda t, periods=4: src.dt().financial_snapshot(t, periods=min(int(periods), 8)))),
-        Tool("forecasts", "业绩预告与业绩快报（as_of 前 400 天）", one, guard(lambda t: src.dt().forecasts_and_express(t))),
+        Tool("financials", "最近几期财报（利润表、资产负债表、现金流量表、财务指标），按公告日取；金额单位元，比率单位 %；"
+                           "同一期有更正时只给 as_of 当时生效的一版（_version）",
+             {"type": "object", "properties": {"ticker": _T, "periods": {"type": "integer", "minimum": 1, "maximum": 8},
+                                               "include_superseded": _SUP}, "required": ["ticker"]},
+             guard(lambda t, periods=4, include_superseded=False: version_financials(
+                 src.dt().financial_snapshot(t, periods=min(int(periods), 8)), t, src.as_of, src.vs(), bool(include_superseded)))),
+        Tool("forecasts", "业绩预告与业绩快报（as_of 前 400 天）；被修正预告、快报或正式财报取代的默认不给数值",
+             {"type": "object", "properties": {"ticker": _T, "include_superseded": _SUP}, "required": ["ticker"]},
+             guard(lambda t, include_superseded=False: version_forecasts(
+                 src.dt().forecasts_and_express(t), t, src.as_of, src.vs(), bool(include_superseded)))),
         Tool("audit_pledge", "审计意见与股权质押", one, guard(lambda t: src.dt().audit_and_pledge(t))),
         Tool("announcements", "按时点列出公告标题（带分类、阶段、重要性）",
              {"type": "object", "properties": {"ticker": _T, "lookback_days": {"type": "integer", "minimum": 1, "maximum": 365},
@@ -199,8 +220,23 @@ def build_tools(src: Sources, tickers: list[str]) -> list[Tool]:
     # 时点过滤确实生效（U5）：每个工具的结果都检查可得时间不晚于 as_of，不通过就整份不返回
     from quantmind.v2.assistant.guards import pit_checked
 
+    used = {"chars": 0}
+
+    def budgeted(name, res):
+        """证据预算（U2）：超出单次或整次上限时如实说明，不返回这份结果。"""
+        if max_chars_per_call is None and max_chars_per_ask is None:
+            return res
+        import json
+        n = len(json.dumps(res, ensure_ascii=False, default=str))
+        if max_chars_per_call is not None and n > max_chars_per_call:
+            return {"error": f"{name} 的结果有 {n} 字，超过单次证据上限 {max_chars_per_call} 字；请缩小范围（例如减少 periods）再取"}
+        if max_chars_per_ask is not None and used["chars"] + n > max_chars_per_ask:
+            return {"error": f"这次提问的证据预算 {max_chars_per_ask} 字已用 {used['chars']} 字，{name} 的结果（{n} 字）放不下；请用已有证据回答"}
+        used["chars"] += n
+        return res
+
     def pit(name, fn):
-        return lambda **kw: pit_checked(name, fn(**kw), src.as_of)
+        return lambda **kw: budgeted(name, pit_checked(name, fn(**kw), src.as_of))
     for t in tools:
         t.fn = pit(t.name, t.fn)
     return tools

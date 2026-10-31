@@ -1,5 +1,5 @@
 # V2 个人 Agent 助手（S1）参数。quantmind/v2/assistant/ 读取。改动后改 version。
-version: assistant-v1.1-2026-10-26   # v1.1：隐私检查 v2（本地对账等）、预算预留最坏一次调用、F7 句子级收紧（Judge P5.1）
+version: assistant-v1.2-2026-10-31   # v1.2：F7 五字段绑定（U1）、过滤生效断言（U5）、证据版本化与证据预算（U2）；v1.1：隐私检查 v2、预算预留、F7 句子级收紧
 
 llm:
   model: deepseek-flash          # 必须在 quantmind.line_a.harness.llm.PRICES 里有价格，否则 load_cfg 拒绝启动
@@ -19,6 +19,10 @@ budget:                          # 估算费用（元，按 harness.llm.estimate
   # - 每日：可用额度 = 当日剩余 − w，所以当日累计不超过 daily_rmb（剩余不够预留 w 时直接拒绝）。
   per_request_rmb: 0.30
   daily_rmb: 3.00                # 北京时间自然日上限（读当天账本累计）
+
+evidence:                        # 证据预算（U2）：工具结果序列化后的字数（JSON，中文按字计）
+  max_chars_per_call: 60000      # 单次工具结果上限（8 期财报约 1–2 万字）
+  max_chars_per_ask: 200000      # 一次提问全部工具结果上限（约 6–7 万 token，模型上下文 131072）
 
 input:
   max_question_chars: 500
