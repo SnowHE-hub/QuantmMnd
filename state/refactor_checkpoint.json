@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T07:42:40+11:00",
+ "updated_at": "2026-11-01T07:47:17+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2325,15 +2325,15 @@
       {
        "id": "U8",
        "title": "T-054 9B 后端 MTP 投机解码新臂（unsloth Qwen3.5-9B Q4_K_M，sha256 e8dd9481，已含 blk.32.nextn）",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "T054",
        "acceptance_criteria": [
         "预登记先行：同一冻结案例集，temperature 0；对照现有 Ollama Q4_K_M 无 MTP；主指标端到端每案耗时中位数，门槛提速 ≥ 1.3 倍",
         "守门：F7 通过率与覆盖深度不下降、逐案输出一致率报告（社区报告 MTP 下贪心输出不一致）",
         "S5 判定不变"
        ],
-       "git_commit": null,
-       "resume_context": "模型在 /mnt/d/LocalLLM/models/qwen35_9b_mtp_unsloth/；服务端用 Windows 侧 llama.cpp-prism llama-server.exe（--spec-type draft-mtp）",
+       "git_commit": "16501a3",
+       "resume_context": "T054：预登记 b549094 → 判定 16501a3（qm-t035）；MTP 1.42×（U8 vs U8-noMTP，同 server 同 GGUF），守门全过；换 server+GGUF 覆盖变浅（描述），不建议直接替换 S5",
        "depends_on": [
         "U7"
        ],
@@ -2348,9 +2348,14 @@
          "status": "pending",
          "commit": null,
          "note": "用户 10-31 同意下载；下载与校验完成"
+        },
+        {
+         "at": "2026-11-01T07:47:17+11:00",
+         "status": "verifying",
+         "commit": "16501a3",
+         "note": "T054：预登记 b549094 → 判定 16501a3（qm-t035）；MTP 1.42×（U8 vs U8-noMTP，同 server 同 GGUF），守门全过；换 server+GGUF 覆盖变浅（描述），不建议直接替换 S5"
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     },
