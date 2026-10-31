@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T02:55:30+11:00",
+ "updated_at": "2026-11-01T02:59:05+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2144,14 +2144,14 @@
       {
        "id": "U4",
        "title": "态势：资金面维度（DR001−政策利率，11-02 框架切换）、广度/集中度、指数口径断点、安慰剂检验",
-       "status": "completed",
+       "status": "verifying",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "先出只读方案与预登记（数据可得性、断点表、10-23 标签复核方法）",
         "实现只用前瞻数据判定；不改 regime-v3 已登记口径，新版本另起 regime-v4"
        ],
-       "git_commit": "f0af680",
-       "resume_context": "Judge P6.2-U4 pass",
+       "git_commit": "beaa48f",
+       "resume_context": "完成后追加：预登记 §12 Holm m=4（e306b56）、Judge 非阻塞 1–9（152ce54）、每日接入脚本（beaa48f）；需复验二",
        "depends_on": [
         "A4"
        ],
@@ -2185,13 +2185,14 @@
          "status": "completed",
          "commit": null,
          "note": "Judge P6.2-U4 pass"
+        },
+        {
+         "at": "2026-11-01T02:59:05+11:00",
+         "status": "verifying",
+         "commit": "beaa48f",
+         "note": "完成后追加：预登记 §12 Holm m=4（e306b56）、Judge 非阻塞 1–9（152ce54）、每日接入脚本（beaa48f）；需复验二"
         }
-       ],
-       "judge": {
-        "verdict": "pass",
-        "report": "docs/v2/judge/P6.2-U4.md",
-        "at": "2026-10-31T22:18:49+11:00"
-       }
+       ]
       }
      ]
     },
