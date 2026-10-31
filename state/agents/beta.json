@@ -1,6 +1,6 @@
 {
  "agent": "Beta",
- "updated_at": "2026-10-31",
+ "updated_at": "2026-11-01",
  "branch": "v2/beta",
  "worktree": "/home/lenovo/projects/qmv2-beta",
  "tasks": {
@@ -107,6 +107,15 @@
    "blockers": [
     "主要指标（过时值选择率下降 ≥ 20pp）未达到：基线只有 9.41%，数学上不可能；请 Judge 判定"
    ]
+  },
+  "U9": {
+   "status": "done_awaiting_judge",
+   "commits": [
+    "f27e53c",
+    "8d4cbfa"
+   ],
+   "notes": "ExternalLLM（GLM / Claude）与 ProviderBudget 追加到 harness/llm.py（DeepSeek 路径逐字节回归）；llm_keys.py 只读 GLM_API_KEY / CLAUDE_API_KEY（Windows Machine 级，interop，命令行只有变量名）；llm_budget.yaml（Claude 80 美元 / 窗口至 11-14，官方价格；GLM 免费包按 tokens）；24 条离线测试；真实冒烟各 1 次：glm-5.3-flash 279 tokens、claude-sonnet-5-5 0.001524 美元，账本 + 缓存密钥 0 命中；提案 docs/v2/llm_providers.md（8d4cbfa）。",
+   "blockers": []
   }
  }
 }
