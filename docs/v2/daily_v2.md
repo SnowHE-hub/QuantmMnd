@@ -32,7 +32,7 @@
    某天生产还没完成（之后也没有 done 的日子）就停在那一天，rc 3。
 6. **单实例**：`flock -n`（锁文件 `~/t030_scratch/locks/daily_v2.lock`，持有者写在 `daily_v2.pid`）。已有实例在跑时立刻以 **rc 75** 退出并写明，什么也不做。
 7. **内存**：每个单元 `MemoryMax` 缺省 **4G**（`--mem` 或 `QM_DAILY_MEM` 可改）。3G 不够：10-31 三次 cgroup OOM 都在态势步骤（anon-rss 3.11–3.13 GB，
-   特征步骤约 1.9 GB 峰值释放不干净再叠全市场价格面板）；4G 下 10-27～10-30 均跑通（实测见 §实跑记录）。
+   特征步骤约 1.9 GB 峰值释放不干净再叠全市场价格面板）；4G 下 10-27～10-30 均跑通，新入口实测采样峰值 3086 MB（见 §实跑记录）。
    开跑前要求 `MemAvailable ≥ 门槛`：缺省 = **上限 − 600 MB**（4G → 3496 MB；`QM_DAILY_NEED_MB` 可改；不用"上限 + 余量"——6 GB 机器上开着别的后端时
    4G 任务会常年等不到，主控 heavy_run.sh 10-31 就这样堵了 8 小时）。不够就放开全局锁排队，最多等 `QM_DAILY_MEM_WAIT_SEC`（3600 s），等不到 rc 121 并写明可用 / 门槛。
 8. 任一天遇到运行器失败（OOM 137、超时 124、起不来 125、无 rc 128、锁 / 内存等待超时 120 / 121）就**停在那一天**，后面的日子不跑；
@@ -128,6 +128,26 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
 - `qm-alpha-daily-v2-20261026T123447` rc 0；ann 缓存已全、features / scores / veto / regime 全部 `identical`（与回填逐位相同）。当时数据湖更小、不加载模型，3G 能过；10-31 起不再成立（见规则 7）。
 
 <!-- d3-rework-runs:begin -->
+### D3 返工后（2026-10-31）
+- **4G 下的旧入口实跑**（主控，`heavy_run.sh ... 4G` 逐日 `--as-of`）：10-27、10-28、10-29、10-30 四份当日清单 rc 全为 0
+  （`daily/2026-10-2{7,8,9}/manifest_20261031T1127..1132*.json`、`daily/2026-10-30/manifest_20261031T113817.json`）；同样的日子在 3G 下 OOM。
+- **新入口实跑**（Ops，19:31，提交 44924ec）：cron 一样的干净环境（`env -i` + 两个总线变量），外层 `heavy_run.sh ops-e2e-daily 4G` 套着
+  `daily_v2.sh --as-of 2026-10-30`；里层 `run_unit.sh` 起 `qm-v2-daily-20261030-20261031T193107`（MemoryMax=4G，门槛 3496 MB，开跑时可用 3639 MB）。
+  rc 0；当日清单 `daily/2026-10-30/manifest_20261031T194125.json`：ann 0 天（缓存已全）、features / scores / veto / regime 全部 `identical`、
+  regime 前缀 1896 天逐位相同、state high_vol_defense；运行清单 `daily/_runs/run_20261031T193107.json`。
+  **采样峰值 `peak_sampled_mb = 3086`**（每 5 s 采 `MemoryCurrent`，真实峰值可能略高；3G 下 anon-rss 3.11–3.13 GB 被杀），4G 留约 1 GB 余量。
+  耗时 10 分 24 秒（特征步骤 549 s，正常约 40 s）：当时机器上另有约 2.3 GB 的后端在跑，可用内存紧，换页拖慢；不影响结果。
+- 同一环境紧接着：`heavy_run.sh ops-e2e-pre 4G` 套 `premarket_ann.sh --date 2026-10-26`，单元 `qm-v2-premarket-ann-20261031T194234`，rc 0，83 s，
+  模型模式（开跑时可用 3846 MB）；1750 条、否决 4 条，`latest_fetch_bj` 2026-10-23 22:51:46，与 10-26 当时的产物一致（只追加一组新文件）。
+  再跑一次无参数的 `daily_v2.sh`：`up to date: last built 2026-10-30 >= last production done 2026-10-30`，rc 0，没有起单元。
+- **还没在新入口上实跑的路径**：需要补公告缓存（加载 MacBERT）的日子。10-31 时缓存已补到 10-30，下一个这样的日子是 11-02（11-03 04:30 的 cron）；
+  届时看 `~/t030_scratch/logs/capped/v2-daily-20261102-*.result` 的 `peak_sampled_mb`，超过约 3700 MB 就该把上限调到 4.5G 或拆步骤。
+- **2026-10-26（生产 FAILED，事后补算）**：生产运行 10-27 01:29 在 fin_queues 步骤失败（`cron.log`：`FAILED 2026-10-26`，`status` 停在 `fin_queues start`），
+  `done 2026-10-26` 不存在。研究池 F2 与数据湖行情都在，失败的财报队列只影响"lake_pit 覆盖末日之后从 lake 补的新报告"，所以补算：
+  19:25 `heavy_run.sh ops-bf-20261026 4G ... scripts/v2/build_pillars.py --as-of 2026-10-26`，rc 0，写出 `features/.../2026-10-26.parquet`（1467 行）+ 清单、
+  `scores/.../2026-10-26.parquet` / `.veto.parquet` + 清单。记录：`daily/2026-10-26/production_status_<时间>-ops.json` 与 `daily/_runs/run_<时间>-ops.json`（`production_status: FAILED`、
+  `note: 生产当日 FAILED，事后补算`）。第一份记录（`…_20261031T193107.json`）指向的运行清单被同一秒起名的 `daily_v2.sh --as-of 2026-10-30` 清单覆盖了
+  （缺陷：清单用普通写入；已改为独占创建、重名加序号，见测试 `test_daily_run_manifest_never_overwrites`），所以另写了一份 `-ops` 记录取代它，`supersedes` 字段写明原因。没有写 10-26 的当日 `manifest_*.json` 与 `regime_2026-10-26`，没有改 `cron.log`。
 <!-- d3-rework-runs:end -->
 
 # 早盘公告增量刷新（D3b）

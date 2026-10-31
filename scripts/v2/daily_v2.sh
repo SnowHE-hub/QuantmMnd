@@ -27,7 +27,7 @@ NEED_MB=${QM_DAILY_NEED_MB:-}
 MEM_WAIT=${QM_DAILY_MEM_WAIT_SEC:-3600}
 LOCK_WAIT=${QM_DAILY_LOCK_WAIT_SEC:-3600}
 TIMEOUT=${QM_DAILY_TIMEOUT_SEC:-2700}
-TS=$(date +%Y%m%dT%H%M%S)
+TS=${QM_RUN_TS:-$(date +%Y%m%dT%H%M%S)}   # QM_RUN_TS 只给测试用（固定时间戳，检查同名不覆盖）
 ORIG_ARGS="$*"
 
 say() { echo "$(date '+%F %T') daily_v2 $*"; }
@@ -245,16 +245,23 @@ man = {"kind": "daily_v2 run", "started_at": e["STARTED_AT"], "finished_at": tim
        "last_production_done": None if e["LAST_DONE"] == "-" else e["LAST_DONE"],
        "production_log_dir": e["LOG_DIR"], "git_head": git("rev-parse", "HEAD"),
        "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no")), "rc": int(e["FINAL"]), "days": days}
-p = out / "_runs" / f"run_{e['TS']}.json"
-p.parent.mkdir(parents=True, exist_ok=True)
-p.write_text(json.dumps(man, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+def write_new(d: Path, stem: str, obj: dict) -> Path:
+    """只新建、不覆盖：同名已存在（同一秒的另一次运行或手工记录）就加序号 -1、-2 …（独占创建）。"""
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(1000):
+        q = d / (f"{stem}.json" if i == 0 else f"{stem}-{i}.json")
+        try:
+            with open(q, "x", encoding="utf-8") as f:
+                f.write(json.dumps(obj, ensure_ascii=False, indent=1) + "\n")
+            return q
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"cannot find a free name for {d / stem}")
+p = write_new(out / "_runs", f"run_{e['TS']}", man)
 print(p)
 for r in days:
     if r["production_status"] != "done":
-        q = out / r["date"] / f"production_status_{e['TS']}.json"
-        q.parent.mkdir(parents=True, exist_ok=True)
-        q.write_text(json.dumps({**r, "run_manifest": str(p)}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        print(q)
+        print(write_new(out / r["date"], f"production_status_{e['TS']}", {**r, "run_manifest": str(p)}))
 EOF
 )
 say "run manifest: $(echo "$MAN" | tr '\n' ' ')"

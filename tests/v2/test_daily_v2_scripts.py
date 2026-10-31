@@ -400,6 +400,27 @@ def test_daily_single_instance_lock(daily_env):
     assert "another daily_v2.sh instance is running" in out and e["calls"]() == []
 
 
+def test_daily_run_manifest_never_overwrites(daily_env):
+    """10-31 19:31:07 实况：同一秒里先有一份手工的运行清单，之后 daily_v2 的清单同名——必须另起名字，不能覆盖。"""
+    e = daily_env
+    e["built"]("2026-10-23")
+    e["cron"](CRON_WITH_FAILED)
+    runs = e["out"] / "daily" / "_runs"
+    runs.mkdir(parents=True)
+    (runs / "run_20261031T193107.json").write_text('{"keep": 1}\n', encoding="utf-8")
+    (e["out"] / "daily" / "2026-10-26").mkdir(parents=True)
+    (e["out"] / "daily" / "2026-10-26" / "production_status_20261031T193107.json").write_text('{"keep": 2}\n', encoding="utf-8")
+    env = {**e["env"], "QM_RUN_TS": "20261031T193107"}
+    rc, out, _ = _run([DAILY, "--from", "2026-10-26", "--to", "2026-10-27"], env)
+    assert rc == 4, out
+    assert json.loads((runs / "run_20261031T193107.json").read_text()) == {"keep": 1}
+    assert json.loads((e["out"] / "daily/2026-10-26/production_status_20261031T193107.json").read_text()) == {"keep": 2}
+    m = json.loads((runs / "run_20261031T193107-1.json").read_text(encoding="utf-8"))
+    assert [r["date"] for r in m["days"]] == ["2026-10-26", "2026-10-27"]
+    q = json.loads((e["out"] / "daily/2026-10-26/production_status_20261031T193107-1.json").read_text(encoding="utf-8"))
+    assert q["run_manifest"].endswith("run_20261031T193107-1.json")
+
+
 def test_daily_usage_errors(daily_env):
     env = daily_env["env"]
     assert _run([DAILY, "--as-of", "2026-10-27", "--from", "2026-10-27"], env)[0] == 2
