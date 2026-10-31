@@ -124,7 +124,8 @@ def manifest(lab: pd.DataFrame, cfg: dict, src: V4Source, p: Path, mode: str, t0
             "git_dirty": git_dirty(), "end": str(lab.index[-1].date()), "first": str(lab.index[0].date()), "n_days": int(len(lab)),
             "path": str(p), "config_sha256": _sha(CFG_PATH), "policy_rate_sha256": _sha(POLICY_PATH), "breaks_sha256": _sha(BREAKS_PATH),
             "inputs": {k: (file_sig(v) if Path(str(v)).is_file() else {"path": str(v)}) for k, v in sorted(src.used.items())},
-            "market_ext": str(MARKET_EXT), "shadow": True, "status": "影子运行 · 待验证（不进线上计划）",
+            "market_ext": str(MARKET_EXT), "ew_ret_formula": cfg.get("ew_ret_formula"),
+            "shadow": True, "status": "影子运行 · 待验证（不进线上计划）",
             "pit": "收盘后可得数据；回购利率用前一交易日；两融用前一交易日；滞后只依赖过去的原始态势；外盘 / 汇率只进 D' 叠加层",
             "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "seconds": round(time.time() - t0, 1), **(extra or {})}
 

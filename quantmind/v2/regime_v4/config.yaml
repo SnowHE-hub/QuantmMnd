@@ -4,6 +4,10 @@
 rule_version: regime-v4-2026-10-31
 prereg: docs/v2/prereg/U4_regime_v4.md
 forward_start: "2026-10-26"          # 样本外 = 2026-10-23 之后的交易日（预登记 §7）
+# ew_ret_10d / 20d 的写法（预登记 §11.12）：152ce54 起为窗口内乘积；2026-10-30 及以前的已写行保留旧写法（全程连乘的比值）的值，
+# 2026-11-02（10-30 之后第一个交易日）起的新行用新写法。清单里原样记录这一段。
+ew_ret_formula: {current: window_product, since_commit: 152ce54, first_row_new_formula: "2026-11-02",
+                 earlier_rows: cumprod_ratio, max_abs_diff_earlier_rows: 1.3e-15}
 
 data:
   start: "2019-01-01"
@@ -75,6 +79,7 @@ overlay:
     USDCNH.FXCM: {tz: "America/New_York", time: "17:00"}
   avail_delay_minutes: 30
   decision_cutoff_bj: "09:15"
+  live_start: "2026-11-02"          # 第一个 live 叠加层的决策日（预登记 §11.10）；更早的决策日不补 live 叠加层
   shock_a50_ret: -0.03
   shock_spx_ret: -0.025
   shock_cnh_chg: 0.008

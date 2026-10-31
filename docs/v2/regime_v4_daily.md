@@ -7,42 +7,50 @@ v4 只作影子：不进盘前计划、A5、竞技场；接口 `/api/v2/regime-v
 
 | 模式 | 什么时候 | 做什么 | 单元 |
 |---|---|---|---|
-| `close`（a） | 生产日运行 done 之后（读 `~/t030_scratch/logs/daily/cron.log` 的 `done <D>` 或 `<YYYYMMDD>/status` 的 `ALL DONE`） | ① 拉收盘类数据：`ext_data --series index_daily repo_daily shibor new_share --start <首个待建日 − 20 天> --end <北京时间今天>`；② 逐日 `build --as-of D` | 取数 `qm-regime-v4-fetch-close-<时间>`（1G）；每天 `qm-regime-v4-<YYYYMMDD>-<时间>`（2G，实测峰值 1.06 GB） |
-| `premarket`（b） | 决策日 D′ 北京时间 **05:30 ≤ 现在 < 09:15** | ① 拉外盘 / 汇率：`ext_data --series index_global fx_daily`；② `build --overlay-for D′` | `qm-regime-v4-fetch-premarket-<时间>`（1G）、`qm-regime-v4-overlay-<YYYYMMDD>-<时间>`（2G） |
+| `close`（a） | 生产日运行 done 之后（读 `~/t030_scratch/logs/daily/cron.log` 的 `done <D>` 或 `<YYYYMMDD>/status` 的 `ALL DONE`） | ① 拉收盘类数据：`ext_data --series index_daily repo_daily shibor new_share --start <首个待建日 − 20 天> --end <北京时间今天>`；② 逐日 `build --as-of D`；③ 补建迟到的叠加层（见下） | 取数 `qm-regime-v4-fetch-close-<时间>`（1G）；每天 `qm-regime-v4-<YYYYMMDD>-<时间>`（2G，实测峰值 1.06 GB）；叠加层 `qm-regime-v4-overlay-<YYYYMMDD>-<时间>`（2G） |
+| `premarket`（b） | 决策日 D′ 北京时间 **05:30 ≤ 现在 < 09:15** | ① 拉外盘 / 汇率：`ext_data --series index_global fx_daily`；② D 的标签已建 → `build --overlay-for D′`；D 还没建 → 拉完外盘后返回 3 | `qm-regime-v4-fetch-premarket-<时间>`（1G）、`qm-regime-v4-overlay-<YYYYMMDD>-<时间>`（2G） |
 
 - **补缺口**：`close` 不带参数时，建"最后一个已建的 v4 标签之后 → 生产最后 done 日期"之间的每个交易日（已建的跳过，不重算）。
   上一份文件到 D 最多相隔 61 个交易日（`config.yaml` 注释），再长 `build` 报错，要走一次 `--backfill`（≥ 2 GB，heavy_run）。
+- **生产 done 晚的日子**（10-29 的生产 10-30 12:15 才 done）：
+  - 盘前 (b) 时 D 还没建：(b) **照样先把外盘 / 汇率拉下来**（这些记录的 fetched_at 在 D′ 09:15 之前），然后返回 3；
+  - 之后某次 (a) 建好 D，且已过 D′ 09:15、D′ 还没有叠加层 → (a) **补建 D′ 的叠加层**。按 §2.4 的 live 规则只用 fetched_at ≤ D′ 09:15 的记录，
+    所以用的正是 (b) 拉下来的那批时段，不会用到盘前拿不到的数据；
+  - 只补决策日 ≥ `overlay.live_start`（2026-11-02）的；更早的不补（预登记 §11.10）。`premarket` 在 09:15 之后手工运行时也只补建、不再拉取。
 - **取数在前、建标签在后**：取数失败（`ext_data` 非 0：1 错误 / 2 TLS / 3 时间门）就停，不建任何标签；`ext_data` 本身"全部或全不"，失败不写快照。
-  建标签逐日一个单元，某天失败就停在那天；产物都是整文件原子写入。写 D 之前 `build` 还会核对：D 的中证全指 / 沪深 300 收盘有值、
+  建标签逐日一个单元，某天失败就停在那天（后面的日子与迟到的叠加层都不跑）；产物都是整文件原子写入。写 D 之前 `build` 还会核对：D 的中证全指 / 沪深 300 收盘有值、
   回购快照覆盖到 D 的资金面观测日，否则报错不写（避免缺数据时标签静默变错）。
-- **单实例**：`flock -n`（两种模式共用一把锁 `~/t030_scratch/locks/regime_v4_daily.lock`），已有实例在跑时退出码 75。
+- **单实例**：每种模式一把锁（`~/t030_scratch/locks/regime_v4_daily_close.lock` / `_premarket.lock`，`flock -n`），同一模式已有实例在跑时退出码 75；
+  两种模式互不阻塞。两者都可能建同一个 D′ 的叠加层，但单元经同一把全局重任务锁串行，后建的一次只与已有文件比对（相同 → identical）。
 - **全局重任务锁**：单元经 `scripts/v2/run_unit.sh` 起，`QM_HEAVY_LOCK` 的约定与 `daily_v2.sh` 相同（cron 行带
   `QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock`，与手工 heavy_run 任务、V2 每日增量互相排队）。
-- **运行清单**：每次调用写 `data/line_a_v2/v2/regime/regime-v4-2026-10-31/_runs/daily_<模式>_<时间>.json`（只新建、不覆盖；`--dry-run` 不写）；
-  取数另有 `data/line_a_v2/v2/market_ext/_runs/fetch_<北京时间>.json`（每次请求的毫秒时刻、限速决策）。
-- 退出码：0 成功或无事可做；1 某步失败；2 用法 / 计划错误；3 没准备好（生产未 done、时间窗外、D 的标签还没建、叠加层还没有合格的外盘时段）；
-  75 已有实例；120 / 121 / 124 / 125 / 128 / 137 同 `run_unit.sh`。
+- **隔离试跑**：`QM_V2_OUT`（产物根）、`QM_V2_MARKET_EXT`（取数快照根）有值时**会传进单元**（`systemd-run --user` 不继承调用者环境，脚本显式带上；
+  有一条用真 `run_unit.sh` 的测试）。`QM_NOW_BJ`、`QM_V2_TRADE_DAYS` 只影响计划步骤，**不进单元**：单元里用的是真实时钟和真实交易日历，只用于测试。
+- **运行清单**：每次调用写 `data/line_a_v2/v2/regime/regime-v4-2026-10-31/_runs/daily_<模式>_<时间>.json`（只新建、不覆盖；`--dry-run` 不写；
+  记录 `ew_ret_formula`）；取数另有 `data/line_a_v2/v2/market_ext/_runs/fetch_<北京时间>.json`（每次请求的毫秒时刻、限速决策）。
+- 退出码：0 成功或无事可做；1 某步失败；2 用法 / 计划错误；3 没准备好（生产未 done、05:30 之前、D 的标签还没建、叠加层还没有合格的外盘时段）；
+  75 同一模式已有实例；120 / 121 / 124 / 125 / 128 / 137 同 `run_unit.sh`。
 - 其他选项：`close --as-of D`、`close --from D1 --to D2`、`close --fetch-only`（只拉收盘类数据）、`premarket --for D′`、`--dry-run`。
 
 ## 建议的 cron（主控请用户确认后再装）
 时间按悉尼本地时间写。北京时间 = 悉尼夏令时（AEDT，UTC+11）− 3 小时；悉尼标准时（AEST，UTC+10，2027-04-04 起）− 2 小时。
 ```
-# (a) 收盘后：排在 V2 每日增量（04:30 / 07:30）之后；AEDT 07:45 = 北京 04:45
-45 7 * * 2-6 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/regime_v4_daily.sh close >> /home/lenovo/t030_scratch/logs/daily/regime_v4.log 2>&1
-# (b) 盘前：AEDT 09:30 = 北京 06:30（在 06:00～08:30 之间）
-30 9 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/regime_v4_daily.sh premarket >> /home/lenovo/t030_scratch/logs/daily/regime_v4.log 2>&1
+# (a) 收盘后，一天两次：AEDT 07:45 / 09:45 = 北京 04:45 / 06:45（排在 V2 每日增量 04:30 / 07:30 之后；第二次应对生产 done 晚）
+45 7,9 * * 2-6 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/regime_v4_daily.sh close >> /home/lenovo/t030_scratch/logs/daily/regime_v4.log 2>&1
+# (b) 盘前：AEDT 10:30 = 北京 07:30（北京 07:30～08:00 之间；汇率日线大概率已可得）
+30 10 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/regime_v4_daily.sh premarket >> /home/lenovo/t030_scratch/logs/daily/regime_v4.log 2>&1
 ```
-- **4 月夏令时结束后**（AEST）：(a) 07:45 AEST = 北京 05:45，不用改；(b) 改成 `30 8 * * 1-5`（08:30 AEST = 北京 06:30）。
-  不改也行：09:30 AEST = 北京 07:30，仍在 06:00～08:30 之内。也可以在 crontab 里设 `CRON_TZ=Asia/Shanghai` 后写北京时间
-  （(a) `45 4 * * 2-6`、(b) `30 6 * * 1-5`），但要先确认本机 cron 支持 CRON_TZ。
-- (b) 的时刻要考虑汇率日线：FXCM 日线收盘是美东 17:00，美国冬令时（11 月 → 3 月）= 北京 06:00，可得时刻按规则再加 30 分钟 = **06:30**；
-  10-31 那次取数（北京 08:55）时 10-30 的日线还没发布。所以 06:30 这一刻拉，汇率很可能还拿不到（叠加层的 `fx_cnh_chg` 为空，ext_shock 只用有值的项）。
-  如果想让汇率更常进叠加层，把 (b) 放晚到 AEDT 10:30（北京 07:30）；叠加层只写一次（已写过的 D′ 再跑是 rc 0 "already written"），所以不能靠第二次运行补。
-- (a) 只依赖数据湖与价格面板，不依赖 V2 每日增量的产物；生产慢的日子（中午才 done），当天 07:45 是 rc 0"up to date"，第二天的 07:45 补上；
-  这时 D′ 早上的 (b) 会因为 D 的标签还没建而 rc 3（不写叠加层）。
+- **4 月夏令时结束后**（2027-04-04 起 AEST）：(a) 不用改（07:45 / 09:45 AEST = 北京 05:45 / 07:45）；
+  (b) 改成 `30 9 * * 1-5`（09:30 AEST = 北京 07:30）——不改的话 10:30 AEST = 北京 08:30，离 09:15 截止只剩 45 分钟，还来得及但余量小。
+  也可以在 crontab 里设 `CRON_TZ=Asia/Shanghai` 后直接写北京时间（(a) `45 4,6 * * 2-6`、(b) `30 7 * * 1-5`），但要先确认本机 cron 支持 CRON_TZ。
+- 为什么 (b) 放在北京 07:30：FXCM 汇率日线收盘是美东 17:00，美国冬令时（11 月 → 3 月）= 北京 06:00，按规则可得时刻 = 06:30；
+  10-31 北京 08:55 拉取时 10-30 的日线还没发布，所以越早拉越可能拿不到汇率（叠加层的 `fx_cnh_chg` 为空，ext_shock 只用有值的项）。
+  07:30 比 06:30 多 1 小时余量，离 09:15 截止还有 1 小时 45 分钟。叠加层每个 D′ 只写一次（再跑 rc 0 "already written"），不能靠第二次运行补汇率。
+- 三条运行的先后：(a) 07:45 → (a) 09:45 → (b) 10:30（AEDT）。生产在 10:30 之后才 done 的日子：(b) 拉完外盘返回 3；第二天 07:45 的 (a) 建好 D 后，
+  用前一天 (b) 拉到的时段补建 D′ 的叠加层。(a) 只依赖数据湖与价格面板，不依赖 V2 每日增量的产物。
 
 ## 实跑记录
-### 2026-11-01 02:52 AEDT（北京 10-31 23:52），工作树 qmv2-alpha，cron 一样的干净环境
+### 2026-11-01 02:52 AEDT（北京 10-31 23:52），工作树 qmv2-alpha，cron 一样的干净环境（beaa48f 版本）
 `env -i XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash scripts/v2/regime_v4_daily.sh …`
 - `close`：last_built 2026-10-30、生产最后 done 2026-10-30 → "up to date"，rc 0，没有起单元。
 - `close --fetch-only`：`qm-regime-v4-fetch-close-20261101T025217`（MemoryMax 1G，需求 424 MB，可用 5334 MB），rc 0，15 秒；

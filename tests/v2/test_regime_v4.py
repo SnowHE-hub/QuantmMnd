@@ -604,3 +604,75 @@ def test_short_window_features_pit_real_data():
     b, _ = ft.metrics_v4(end2, CFG, ft.V4Source(start=start))
     assert a.index[-1] == d
     pd.testing.assert_frame_equal(a, b.loc[:d], check_exact=True, check_freq=False)
+
+
+# ---------------------------------------------------------------- Judge P6.2 复验二的变异缺口（2026-11-01）
+def test_g_test_p_family_is_max_of_both_placebos():
+    """p_family 必须取块置换主块长 p 与随机切换日 p 的较大者（取 min 会放宽判定）；用两者不相等的情形断言。"""
+    n = 300
+    cap3 = np.full(n, 0.8)
+    pat = (np.arange(n) // 13) % 3 == 0
+    cap4 = np.where(pat, 0.4, 0.8)
+    st = pd.Series(np.where(pat, "x", "y"))
+    small = {**CFG, "placebo": {**CFG["placebo"], "n_boot": 300}}
+    seen_diff = False
+    for s in range(20):
+        r = np.random.default_rng(500 + s).normal(0, 0.02, n)
+        res = pl.g_test(cap4, cap3, r, st, small, blocks=[13])
+        bp, sp = res["block_placebo"][13]["p"], res["shift_placebo"]["p"]
+        assert res["p_family"] == max(bp, sp)
+        seen_diff |= bp != sp
+    assert seen_diff                                                      # 至少有一次两个 p 不相等，min / max 可区分
+
+
+def _run_day_fixture(tmp_path, monkeypatch, nan_csi=False, repo_max=None):
+    from quantmind.v2.regime_v4 import build
+    from quantmind.v2.regime_v4 import features as feat_mod
+    days = pd.bdate_range("2025-06-02", periods=200)
+    cal = Calendar(days)
+    feats = _neutral(200)
+    feats.index = days
+    feats.index.name = "trade_date"
+    feats["funding_obs_date"] = [pd.NaT] + list(days[:-1])
+    for c in ("dr001", "spread_on", "spread_on_std60", "spread_no_info"):
+        feats[c] = np.nan
+    d = days[-1]
+    prev = tmp_path / f"regime_v4_{days[-2].date()}.parquet"
+    cl.classify(feats.iloc[:-1], CFG).to_parquet(prev)
+    m_new = feats.copy()
+    if nan_csi:
+        m_new.loc[d, "csi_all_vs_ma20"] = np.nan
+
+    class _Src:
+        used: dict = {}
+    monkeypatch.setattr(build, "label_files", lambda cfg, root=None: [prev])
+    monkeypatch.setattr(build, "label_path", lambda cfg, x: tmp_path / f"regime_v4_{pd.Timestamp(x).date()}.parquet")
+    monkeypatch.setattr(build.Calendar, "load", staticmethod(lambda *a, **k: cal))
+    monkeypatch.setattr(build, "metrics_v4", lambda end, cfg, src=None: (m_new, _Src()))
+    rs = pd.DataFrame({"dr001": 1.3}, index=[repo_max or days[-2]])
+    monkeypatch.setattr(feat_mod, "repo_series", lambda cfg, *a, **k: rs)
+    return build, d, tmp_path / f"regime_v4_{d.date()}.parquet"
+
+
+def test_run_day_refuses_missing_index_close(tmp_path, monkeypatch):
+    """run_day 必须在写 D 之前调用 check_inputs：D 的中证全指收盘缺失 → 报错，不写文件（去掉这次调用，测试会失败）。"""
+    build, d, out = _run_day_fixture(tmp_path, monkeypatch, nan_csi=True)
+    with pytest.raises(RuntimeError, match="index close for D not available"):
+        build.run_day(d, log=lambda *a: None)
+    assert not out.exists()
+
+
+def test_run_day_refuses_stale_repo_snapshot(tmp_path, monkeypatch):
+    build, d, out = _run_day_fixture(tmp_path, monkeypatch, repo_max=pd.Timestamp("2025-06-02"))
+    with pytest.raises(RuntimeError, match="repo_daily snapshots end"):
+        build.run_day(d, log=lambda *a: None)
+    assert not out.exists()
+
+
+def test_run_day_positive_control_writes(tmp_path, monkeypatch):
+    """同一套合成输入、输入齐全时 run_day 正常写出 D（证明上面两条报错来自 check_inputs，而不是别的地方）。"""
+    build, d, out = _run_day_fixture(tmp_path, monkeypatch)
+    r = build.run_day(d, log=lambda *a: None)
+    assert r["status"] == "written" and out.exists() and r["prefix_identical_days"] == 199
+    man = json.loads(out.with_name(out.name.replace(".parquet", ".manifest.json")).read_text(encoding="utf-8"))
+    assert man["ew_ret_formula"]["current"] == "window_product" and man["ew_ret_formula"]["first_row_new_formula"] == "2026-11-02"
