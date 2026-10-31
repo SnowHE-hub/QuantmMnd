@@ -3,7 +3,9 @@
 // 用法：先启动后端（8780）和前端（5173），再 node scripts/test_e2e_browser.mjs
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
 // QM_E2E_ONLY=v,w,d,a,p,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；a：多策略赛马 F3；p：盘后复盘 F4；
-//   h：我的持仓顾问台；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
+//   h：我的持仓顾问台；s：研究助手侧栏 S2；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
+// 研究助手（S 系列）只在替身后端上提问：WSL 里 QM_V2_HOLDINGS_DB=<测试库> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=.
+//   python frontend/scripts/assistant_mock_backend.py --port 8791（离线重放 S1 冒烟夹具，不调用 DeepSeek）；后端不是替身时 S 系列记为失败、不提问。
 // 我的持仓（H 系列）会在后端的持仓库里新建、修改、删除一个测试账户：只能对测试库跑，必须显式设 QM_E2E_HOLDINGS_WRITE=1；
 //   后端没有 /api/v2/holdings（例如 8780 的生产服务）时只检查页面如实说明“没有接口”，写入项记为失败并说明原因。
 //   开发用法：后端 QM_V2_HOLDINGS_DB=<测试库> 起在 8790，前端 QM_API_TARGET=http://127.0.0.1:8790 npx vite --port 5181。
@@ -1512,6 +1514,235 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResp
   }
 }
 
+// ================================================================ S 系列：研究助手侧栏（S2）——后端必须是替身（frontend/scripts/assistant_mock_backend.py：
+// 离线重放 S1 冒烟夹具，不调用任何外部模型）；不是替身就不发提问，S 系列记为失败并说明。
+// 每一项都拿页面和浏览器实际收到的 /ask 响应（CDP Network.getResponseBody）逐字段比对；隐私硬约束拿浏览器实际发出的请求体（requestWillBeSent 的 postData）断言。
+async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx }) {
+  const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
+    const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(v))});
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  const click = (tid) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false; el.click(); return true; })()`);
+  const nTurns = () => ev(`document.querySelectorAll('[data-testid="as-turn"]').length`);
+  const lastTurn = `[...document.querySelectorAll('[data-testid="as-turn"]')].slice(-1)[0]`;
+  const mockR = await fetch(`${APP}/api/__mock__/assistant/info`).catch(() => null);
+  const mock = mockR && mockR.ok ? await mockR.json().catch(() => null) : null;
+  if (!mock?.mock) {
+    check('S*. 研究助手的 E2E 需要替身后端（frontend/scripts/assistant_mock_backend.py），不在真实后端上提问', false, '这个后端没有 /api/__mock__/assistant/info，S 系列没有执行');
+    return;
+  }
+  // 提问并等这一轮结束（成功或出错），返回浏览器实际发出的请求体和实际收到的响应
+  const ask = async ({ question, tickers = [], asOf = '', include = false, account = '' }) => {
+    for (let i = 0; i < 10 && (await ev(`document.querySelectorAll('[data-testid="as-ticker-remove"]').length`)) > 0; i++) await click('as-ticker-remove');
+    for (const t of tickers) {
+      await setVal('as-ticker-input', t);
+      await click('as-ticker-add');
+    }
+    await waitFor(`document.querySelectorAll('[data-testid="as-ticker-chip"]').length === ${tickers.length}`, 5000);
+    await setVal('as-asof-input', asOf);
+    const inc = await ev(`document.querySelector('[data-testid="as-include-holdings"]').checked`);
+    if (inc !== include) await click('as-include-holdings');
+    if (include) {
+      await waitFor(`[...(document.querySelector('[data-testid="as-account"]')?.options ?? [])].some(o => o.value === ${JSON.stringify(account)})`, 10000);
+      await setVal('as-account', account);
+    }
+    await setVal('as-question-input', question);
+    const before = await nTurns();
+    const n0 = askLog.length;
+    await waitFor(`!document.querySelector('[data-testid="as-submit"]').disabled`, 5000);
+    await click('as-submit');
+    await waitFor(`document.querySelectorAll('[data-testid="as-turn"]').length === ${before + 1} && !${lastTurn}.querySelector('[data-testid="as-pending"]')`, 60000);
+    const t0 = Date.now();
+    while (askLog.length === n0 && Date.now() - t0 < 5000) await sleep(100);
+    const req = askLog[askLog.length - 1];
+    while (req && !req.finished && Date.now() - t0 < 10000) await sleep(100);
+    let resp = null;
+    if (req?.requestId) {
+      try {
+        const b = await send('Network.getResponseBody', { requestId: req.requestId });
+        resp = JSON.parse(b.base64Encoded ? Buffer.from(b.body, 'base64').toString('utf8') : b.body);
+      } catch {}
+    }
+    let body = null;
+    try { body = JSON.parse(req?.postData ?? 'null'); } catch {}
+    return { req, body, rawBody: req?.postData ?? '', resp, status: req?.status ?? null };
+  };
+  const turnDom = () => ev(`(() => { const t = ${lastTurn}; if (!t) return null; const q = (s) => t.querySelector('[data-testid="' + s + '"]');
+    const rows = (s) => [...t.querySelectorAll('[data-testid="' + s + '"]')].map(x => ({ id: x.dataset.localId || null, status: x.dataset.status, badge: x.dataset.badge, text: x.querySelector('[data-testid="as-claim-text"]')?.innerText ?? '',
+      badgeText: x.querySelector('[data-testid="as-badge"]')?.innerText ?? '', notes: [...x.querySelectorAll('[data-testid="as-claim-notes"] li')].map(y => y.innerText), value: x.querySelector('[data-testid="as-claim-value"]')?.innerText ?? null,
+      valueCls: x.querySelector('[data-testid="as-claim-value"]')?.className ?? '', bindingRows: x.querySelectorAll('[data-testid="as-binding-row"]').length, type: x.dataset.claimType }));
+    return { status: q('as-status')?.dataset.status ?? null, statusErr: q('as-status-error')?.innerText ?? null, asof: q('as-asof')?.innerText ?? null, answer: q('as-answer')?.innerText ?? null,
+      tools: [...t.querySelectorAll('[data-testid="as-tool"]')].map(x => ({ name: x.dataset.name, asof: x.dataset.asof, text: x.innerText })),
+      claims: rows('as-claim'), removed: rows('as-removed-item'), n: [q('as-n-claims'), q('as-n-passed'), q('as-n-failed'), q('as-n-sent-removed')].map(x => x?.innerText ?? null),
+      cost: q('as-cost-rmb')?.innerText ?? null, spent: q('as-cost-spent')?.innerText ?? null, sent: q('as-sent')?.innerText ?? null,
+      err: q('as-error') ? { kind: q('as-error').dataset.kind, code: q('as-error').dataset.statusCode, title: q('as-error-title')?.innerText, msgs: [...t.querySelectorAll('[data-testid="as-error-msg"]')].map(x => x.innerText) } : null,
+      local: [...t.querySelectorAll('[data-testid="as-local-section"]')].map(x => ({ status: x.dataset.status, text: x.querySelector('[data-testid="as-local-text"]')?.innerText ?? '' })) }; })()`);
+  // 期望的徽章（按后端语义独立写，不引用前端代码）：verified / minor_mismatch → verified，binding_mismatch → binding_mismatch，其余 → removed
+  const wantBadge = (s) => (['verified', 'minor_mismatch'].includes(s) ? 'verified' : s === 'binding_mismatch' ? 'binding_mismatch' : 'removed');
+  const rowsMatch = (dom, want) => dom.length === want.length && want.every((c, i) => dom[i].status === c.status && dom[i].badge === wantBadge(c.status) && dom[i].text === c.text
+    && (c.status === 'binding_mismatch' ? /binding_mismatch/.test(dom[i].badgeText) : wantBadge(c.status) === 'removed' ? dom[i].badgeText.includes('被删') && dom[i].badgeText.includes(c.status_cn) : /verified/.test(dom[i].badgeText))
+    && JSON.stringify(dom[i].notes) === JSON.stringify(c.notes) && dom[i].bindingRows === (c.binding ?? []).length);
+  const errMsgs = (j) => { const x = j?.detail; if (typeof x === 'string') return [x]; const e = x?.errors ?? x; return Array.isArray(e) ? e.map((y) => (typeof y === 'string' ? y : y.msg)) : []; };
+
+  // S1 打开侧栏：隐私提示、预算 = /api/v2/assistant/budget
+  await send('Page.navigate', { url: APP + '/' });
+  await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
+  await click('hdr-assistant');
+  await waitFor(`document.querySelector('[data-testid="assistant-panel"]')?.dataset.open === 'true' && document.querySelector('[data-testid="as-budget"]')?.dataset.state === 'ok'`, 15000);
+  const bud = await api('/v2/assistant/budget');
+  const bd = await ev(`Object.fromEntries(['spent', 'daily', 'remaining', 'usable', 'per-request', 'per-request-max', 'calls', 'date'].map(k => [k, document.querySelector('[data-testid="as-budget-' + k + '"]')?.innerText ?? null]))`);
+  const hint = (await ev(`document.querySelector('[data-testid="as-privacy-hint"]')?.innerText ?? ''`)) || '';
+  const budOk = near(bd.spent, bud.spent_rmb) && near(bd.daily, bud.daily_rmb) && near(bd.remaining, bud.remaining_rmb) && near(bd.usable, bud.usable_rmb) && near(bd['per-request'], bud.per_request_rmb) && near(bd['per-request-max'], bud.per_request_max_rmb) && Number(bd.calls) === bud.n_llm_calls && bd.date === bud.date_bj;
+  check('S1. 侧栏打开：预算（已用 / 日上限 / 剩余 / 可用 / 单次上限与上界 / 调用次数 / 北京日期）= /api/v2/assistant/budget；隐私提示说明不要写自己的股数、成本、持有哪只，持仓诊断走本机',
+    budOk && /股数/.test(hint) && /持有哪只/.test(hint) && /本机/.test(hint), `${JSON.stringify(bd)} vs ${bud.spent_rmb}/${bud.daily_rmb}/${bud.remaining_rmb}`);
+  // S2 侧栏上没有“带入 / 导入持仓”一类的按钮；输入框不是预先填好的
+  const ui = await ev(`(() => { const p = document.querySelector('[data-testid="assistant-panel"]'); return { buttons: [...p.querySelectorAll('button, [role=button], a')].map(b => (b.innerText || b.title || '').trim()),
+    leak: /带入|一键|导入.{0,4}持仓|填入/.test(p.innerText), q: document.querySelector('[data-testid="as-question-input"]').value, chips: p.querySelectorAll('[data-testid="as-ticker-chip"]').length }; })()`);
+  check('S2. 侧栏没有“带入 / 导入我的持仓”之类的按钮，问题框和代码框都是空的（不预先填持仓）', !ui.leak && !ui.buttons.some((b) => /持仓|自选/.test(b)) && ui.q === '' && ui.chips === 0, ui.buttons.join(' | '));
+  // S3 代码框：不合法的不加入，说明原因
+  await setVal('as-ticker-input', '600519');
+  await click('as-ticker-add');
+  const terr = await waitFor(`document.querySelector('[data-testid="as-ticker-error"]')?.innerText.includes('600519')`, 5000);
+  check('S3. 代码框输入缺后缀的 600519：不加入，提示格式', terr && (await ev(`document.querySelectorAll('[data-testid="as-ticker-chip"]').length`)) === 0);
+  await setVal('as-ticker-input', '');
+
+  let accA = null;
+  let accB = null;
+  try {
+    // S4 夹具重放：请求体 = 用户输入；页面的工具轨迹、声明徽章、计数、回答、费用 = 浏览器收到的响应
+    // 问题末尾加本次运行的字母标记：请求哈希每次不同，不命中 llm_cache（命中时费用为 0，费用显示错了也看不出来）
+    const nonce = Date.now().toString(36).replace(/\d/g, (x) => 'abcdefghij'[Number(x)]);
+    const q1 = `贵州茅台最近一期财报怎么样？（${nonce}）`;
+    const r1 = await ask({ question: q1, tickers: ['600519.SH'], asOf: '2026-10-26' });
+    const t1 = await turnDom();
+    const R1 = r1.resp;
+    check('S4a. 用户输入代码 600519.SH 与 as_of：浏览器发出的请求体只有问题、这只代码、as_of、include_holdings=false',
+      JSON.stringify(r1.body) === JSON.stringify({ question: q1, tickers: ['600519.SH'], include_holdings: false, as_of: '2026-10-26' }), r1.rawBody);
+    const toolsOk = !!R1 && t1.tools.length === R1.tools_used.length && R1.tools_used.length > 0 && R1.tools_used.every((n, i) => t1.tools[i].name === n && t1.tools[i].asof === R1.as_of && t1.tools[i].text.includes(n) && t1.tools[i].text.includes(R1.as_of));
+    check('S4b. 工具调用轨迹：每一步的工具名与 as_of = 响应的 tools_used / as_of（按顺序）', toolsOk, R1 ? `${t1.tools.map((x) => `${x.name}@${x.asof}`).join(' ')} vs ${R1.tools_used.join(',')}@${R1.as_of}` : '没有拿到响应');
+    check('S4c. 每条声明的核验徽章、正文、绑定行、原因 = 响应的 claims（10 条 verified）；回答正文、状态、as_of = 响应',
+      !!R1 && rowsMatch(t1.claims, R1.claims) && t1.removed.length === 0 && R1.claims.length === 10 && t1.answer === R1.answer && t1.status === R1.status && t1.asof === R1.as_of,
+      R1 ? `${t1.claims.map((c) => `${c.id}:${c.badge}`).join(' ')}` : '');
+    const v = R1?.verification ?? {};
+    check('S4d. 核对计数（声明 / 通过 / 没通过 / 删句）与本次估算费用（没命中缓存，> 0）、今日已用 = 响应',
+      !!R1 && t1.n.map(Number).join() === [v.n_claims, v.n_passed, v.n_failed, v.n_answer_sentences_removed].join() && R1.cost_rmb > 0 && near(t1.cost, R1.cost_rmb) && near(t1.spent, R1.budget.spent_rmb),
+      `${t1.n.join('/')} · ${t1.cost} vs ${R1?.cost_rmb} · ${t1.spent} vs ${R1?.budget?.spent_rmb}`);
+    const byId = Object.fromEntries((t1.claims || []).map((c) => [c.id, c]));
+    const toneWant = (c) => (c.claim_type === 'computed' || /%/.test(c.unit ?? '') ? sgn(c.value) : 0);
+    const toneBad = (R1?.claims || []).filter((c) => toneOf(byId[c.local_id]?.valueCls) !== toneWant(c) || !near(byId[c.local_id]?.value, c.value));
+    check('S4e. 声明数值 = 响应原值；差额 / 增速（computed 或单位 %）红涨绿跌，营收、利润这类水平值中性', !!R1 && toneBad.length === 0,
+      toneBad.length ? JSON.stringify(toneBad.slice(0, 2).map((c) => [c.local_id, c.value, byId[c.local_id]])) : (R1?.claims || []).filter((c) => toneWant(c)).map((c) => `${c.local_id} ${byId[c.local_id].value}${toneOf(byId[c.local_id].valueCls) > 0 ? '红' : '绿'}`).join(' '));
+    // S5 核验演示：binding_mismatch、被删的声明与句子
+    const r2 = await ask({ question: `贵州茅台财报核验演示（${nonce}）`, tickers: ['600519.SH'], asOf: '2026-10-26' });
+    const t2 = await turnDom();
+    const R2 = r2.resp;
+    const bm = (R2?.removed || []).filter((c) => c.status === 'binding_mismatch');
+    check('S5. 核验演示：被删列表 = 响应 removed（binding_mismatch 徽章单独一类并显示绑定行与原因，mismatch 与没出处的句子标“被删”），保留的声明 = 响应 claims，工具轨迹 = financials、forecasts',
+      !!R2 && bm.length > 0 && rowsMatch(t2.removed, R2.removed) && rowsMatch(t2.claims, R2.claims) && t2.removed.some((x) => x.badge === 'removed' && x.type === 'answer_sentence') && t2.tools.map((x) => x.name).join() === R2.tools_used.join() && R2.tools_used.join() === 'financials,forecasts',
+      R2 ? t2.removed.map((x) => `${x.id || '句'}:${x.badge}`).join(' ') : '没有拿到响应');
+    // S5b 第二问：今日已用（两问之和）> 本次费用，页面的“本次估算费用”必须是本次的、不是今日累计
+    check('S5b. 第二次提问：本次估算费用 = 响应 cost_rmb（> 0），今日已用 = 响应 budget.spent_rmb（大于本次费用，两者不能混）',
+      !!R2 && R2.cost_rmb > 0 && R2.budget.spent_rmb > R2.cost_rmb && near(t2.cost, R2.cost_rmb) && near(t2.spent, R2.budget.spent_rmb),
+      `${t2.cost} vs ${R2?.cost_rmb} · ${t2.spent} vs ${R2?.budget?.spent_rmb}`);
+    // S6 422 隐私拦截：原因逐条照后端
+    const r3 = await ask({ question: '我持有 1200 股宁德时代，成本 56.78 元，现在怎么办？' });
+    const t3 = await turnDom();
+    const want3 = errMsgs(r3.resp);
+    check('S6. 问题里写了自己的股数与成本 → 422 隐私拦截：页面标明“隐私拦截（422）”，原因逐条 = 后端返回', r3.status === 422 && t3.err?.kind === 'privacy' && t3.err.code === '422' && /隐私拦截/.test(t3.err.title) && JSON.stringify(t3.err.msgs) === JSON.stringify(want3) && want3.length >= 2,
+      t3.err ? `${t3.err.title}：${t3.err.msgs.join(' | ').slice(0, 120)}` : `状态 ${r3.status}，页面没有错误块`);
+
+    // S7 隐私硬约束（Judge P5.1-S1）：录入持仓（两个测试账户各一笔），持仓页加载过这些持仓之后，勾选“附上本机持仓诊断”问“大盘怎么样”
+    if (process.env.QM_E2E_HOLDINGS_WRITE !== '1') {
+      check('S7*. 录入持仓后的隐私断言需要 QM_E2E_HOLDINGS_WRITE=1（确认后端用的是测试库）', false, '未设置');
+    } else {
+      const stamp = Date.now() % 100000;
+      accA = (await apiw('POST', '/v2/holdings/accounts', { name: `E2E-S2A-${stamp}`, style_preference: '均衡', capital: 200000, boards: ['MAIN'] })).body;
+      accB = (await apiw('POST', '/v2/holdings/accounts', { name: `E2E-S2B-${stamp}`, style_preference: '均衡', capital: 150000, boards: ['MAIN'] })).body;
+      const lotA = await apiw('POST', `/v2/holdings/lots?account=${accA?.id}`, { ticker: '600036.SH', buy_date: d, shares: 1300, price: 41.37 });
+      const lotB = await apiw('POST', `/v2/holdings/lots?account=${accB?.id}`, { ticker: '000858.SZ', buy_date: d, shares: 700, price: 118.26 });
+      check('S7a. 测试库里录入两个账户的持仓（600036.SH、000858.SZ）', !!accA?.id && !!accB?.id && lotA.status === 201 && lotB.status === 201, `${accA?.id} ${lotA.status} / ${accB?.id} ${lotB.status}`);
+      // 先让持仓页把账户 A 的持仓读进页面（前端内存里有持仓数据），再去侧栏提问
+      await click('as-close');
+      await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+      await waitFor(`document.querySelector('[data-testid="hv-account-select"]')`, 15000);
+      await setVal('hv-account-select', String(accA.id));
+      const posShown = await waitFor(`[...document.querySelectorAll('[data-testid="hv-pos-row"]')].some(r => r.innerText.includes('600036.SH'))`, 30000);
+      await click('hdr-assistant');
+      await waitFor(`document.querySelector('[data-testid="assistant-panel"]')?.dataset.open === 'true'`, 5000);
+      const r4 = await ask({ question: '大盘怎么样', include: true, account: accA.name });
+      const t4 = await turnDom();
+      const raw = r4.rawBody || '';
+      // 账户名是勾选诊断时必须带的（只到本机后端）；除它之外的请求体里不能有任何持仓代码、股数、成本、本金
+      const { account: sentAccount, ...rest } = r4.body || {};
+      const rest4 = JSON.stringify(rest);
+      const leaks = ['600036', '000858', '1300', '41.37', '700', '118.26', '200000', '150000'].filter((x) => rest4.includes(x));
+      check('S7b. 录入持仓、持仓页已显示持仓之后，勾选“附上本机持仓诊断”问“大盘怎么样”：浏览器发出的 /ask 请求体 tickers 为空，请求体里没有任何持仓代码、股数、成本、本金（只多一个账户名）',
+        posShown && Array.isArray(r4.body?.tickers) && r4.body.tickers.length === 0 && leaks.length === 0 && !/600036|000858/.test(raw) && sentAccount === accA.name
+          && JSON.stringify(Object.keys(r4.body).sort()) === JSON.stringify(['account', 'include_holdings', 'question', 'tickers']) && r4.body.include_holdings === true && r4.body.question === '大盘怎么样',
+        `持仓页显示 ${posShown ? '是' : '否'} · 请求体 ${raw}${leaks.length ? ' · 泄露 ' + leaks.join(',') : ''}`);
+      const R4 = r4.resp;
+      check('S7c. 本机持仓诊断只来自响应的 local_sections：页面原样显示后端的段落（含持仓代码，只在本机），状态与弃答原因 = 响应',
+        !!R4 && Array.isArray(R4.local_sections) && t4.local.length === R4.local_sections.length && R4.local_sections.length === 1 && t4.local[0].text === R4.local_sections[0].text && t4.local[0].status === R4.local_sections[0].status && t4.local[0].text.includes('600036.SH') && t4.status === R4.status && t4.statusErr === R4.error,
+        R4 ? `${t4.local[0]?.status} · ${String(t4.local[0]?.text).slice(0, 60)}…` : '没有拿到响应');
+      // S7d 后端兜底（S2 保险）：用户自己在代码框里放了持仓代码、问题里却没写到 → 后端 422，页面照样说明
+      const r5 = await ask({ question: '大盘怎么样', tickers: ['600036.SH'], include: true, account: accA.name });
+      const t5 = await turnDom();
+      check('S7d. 用户自己把持有的 600036.SH 放进代码框、问题里没写 → 后端 S2 保险 422，页面归为隐私拦截、原因 = 后端', r5.status === 422 && t5.err?.kind === 'privacy' && JSON.stringify(t5.err.msgs) === JSON.stringify(errMsgs(r5.resp)),
+        t5.err ? t5.err.msgs.join(' | ').slice(0, 120) : `状态 ${r5.status}`);
+      // S8 500 过滤未生效：替身的故障开关让持仓库的 list_lots 不按账户过滤 → 后端 U5 断言拒绝提问
+      await apiw('POST', '/__mock__/assistant/fault', { filter_dropped: true });
+      expect5xx(true);
+      let r6 = null;
+      let t6 = null;
+      try {
+        r6 = await ask({ question: '大盘怎么样' });
+        t6 = await turnDom();
+      } finally {
+        expect5xx(false);
+        await apiw('POST', '/__mock__/assistant/fault', { filter_dropped: false });
+      }
+      check('S8. 持仓过滤未生效（替身故障开关）→ 后端 500：页面标明“持仓过滤未生效（500）”，原因 = 后端返回', r6?.status === 500 && t6?.err?.kind === 'filter' && t6.err.code === '500' && /过滤未生效/.test(t6.err.title) && JSON.stringify(t6.err.msgs) === JSON.stringify(errMsgs(r6.resp)),
+        t6?.err ? `${t6.err.title}：${t6.err.msgs.join(' | ').slice(0, 100)}` : `状态 ${r6?.status}`);
+    }
+    // S9 构造 429 / 503（改写浏览器收到的响应）：页面说明预算用完 / 没有密钥
+    for (const [code, kind, word, detail] of [[429, 'budget', '预算', { errors: [{ field: 'budget', msg: '测试构造：今天的助手预算已用完' }] }], [503, 'no_key', '密钥', '测试构造：没有配置模型密钥（DEEPSEEK_API_KEY），助手不可用']]) {
+      setRewrite((url) => (/\/api\/v2\/assistant\/ask/.test(url) ? { __status: code, body: { detail } } : undefined));
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/assistant/ask', requestStage: 'Response' }] });
+      let t = null;
+      try {
+        await ask({ question: '贵州茅台最近一期财报怎么样？', tickers: ['600519.SH'], asOf: '2026-10-26' });
+        t = await turnDom();
+      } finally {
+        setRewrite(null);
+        await send('Fetch.disable');
+      }
+      const msgs = typeof detail === 'string' ? [detail] : detail.errors.map((x) => x.msg);
+      check(`S9 ${code}. 构造 ${code}：页面归为 ${kind}，标题写明${word}与状态码，原因照原样`, t?.err?.kind === kind && t.err.code === String(code) && t.err.title.includes(word) && t.err.title.includes(String(code)) && JSON.stringify(t.err.msgs) === JSON.stringify(msgs),
+        t?.err ? `${t.err.title}：${t.err.msgs.join(' | ')}` : '没有错误块');
+    }
+    // S10 每次提问之后预算条重新读取 = 接口；整个 S 系列没有任何外发请求
+    const bud2 = await api('/v2/assistant/budget');
+    await waitFor(`document.querySelector('[data-testid="as-budget-calls"]')?.innerText === ${JSON.stringify(String(bud2.n_llm_calls))}`, 10000);
+    const sp2 = await ev(`document.querySelector('[data-testid="as-budget-spent"]')?.innerText ?? null`);
+    const info2 = await (await fetch(`${APP}/api/__mock__/assistant/info`)).json();
+    check('S10. 提问之后预算条重新读取（已用、调用次数 = /api/v2/assistant/budget）；替身后端记录的外发请求 = 0', near(sp2, bud2.spent_rmb) && (await ev(`document.querySelector('[data-testid="as-budget-calls"]')?.innerText`)) === String(bud2.n_llm_calls) && info2.outbound_calls === 0,
+      `${sp2} vs ${bud2.spent_rmb} · 调用 ${bud2.n_llm_calls} · 外发 ${info2.outbound_calls}`);
+    // S11 关上再打开，对话还在
+    const nBefore = await nTurns();
+    await click('as-close');
+    const closed = await ev(`document.querySelector('[data-testid="assistant-panel"]').dataset.open === 'false' && getComputedStyle(document.querySelector('[data-testid="assistant-panel"]')).display === 'none'`);
+    await click('hdr-assistant');
+    check('S11. 侧栏关上后不可见，再打开对话还在', closed && (await nTurns()) === nBefore && nBefore > 0, `${nBefore} 轮`);
+  } finally {
+    for (const a of [accA, accB]) {
+      if (a?.id) {
+        const r = await apiw('DELETE', `/v2/holdings/accounts/${a.id}?confirm=true`);
+        console.log(`  （清理：删除测试账户 #${a.id} → ${r.status}）`);
+      }
+    }
+  }
+}
+
 async function main() {
   if (!fs.existsSync(EDGE_PATH)) throw new Error(`Edge not found at ${EDGE_PATH}`);
   // 同一端口同一时间只有一个 E2E（端口本身就互斥），所以按端口用固定目录；先结束上一次留下的 Edge、清空残留
@@ -1564,6 +1795,10 @@ async function main() {
   let rewriteFn = null;
   const constructedUrls = new Set(); // 改写构造的非 200 响应：不算进“无 5xx”检查（是测试自己造的）
   const setRewrite = (fn) => { rewriteFn = fn; };
+  // S 系列：浏览器发出的每个 /api/v2/assistant/ask（请求体、状态码、是否收完）；替身故障开关构造的 500 不算进“无 5xx”
+  const askLog = [];
+  let allowAsk5xx = false;
+  const expect5xx = (on) => { allowAsk5xx = on; };
   const onPaused = async (p) => {
     const rid = p.requestId;
     try {
@@ -1596,9 +1831,18 @@ async function main() {
       exceptions.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
     } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
       consoleErrors.push((m.params.args || []).map((a) => a.value || a.description || '').join(' '));
+    } else if (m.method === 'Network.requestWillBeSent') {
+      const q = m.params.request;
+      if (q.method === 'POST' && /\/api\/v2\/assistant\/ask(\?|$)/.test(q.url)) askLog.push({ requestId: m.params.requestId, url: q.url, postData: q.postData ?? null, status: null, finished: false });
+    } else if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed') {
+      const a = askLog.find((x) => x.requestId === m.params.requestId);
+      if (a) a.finished = true;
     } else if (m.method === 'Network.responseReceived') {
       const r = m.params.response;
-      if (r.url.includes('/api/') && r.status >= 500 && !constructedUrls.has(r.url)) badResponses.push(`${r.status} ${r.url}`);
+      const a = askLog.find((x) => x.requestId === m.params.requestId);
+      if (a) a.status = r.status;
+      const allowed = allowAsk5xx && /\/api\/v2\/assistant\/ask/.test(r.url);
+      if (r.url.includes('/api/') && r.status >= 500 && !constructedUrls.has(r.url) && !allowed) badResponses.push(`${r.status} ${r.url}`);
       if (/^https?:\/\/[^/]+\/api\//.test(r.url)) apiResponses.push({ status: r.status, url: r.url }); // 只算接口请求，不算 /src/api/*.ts 模块
     }
   };
@@ -1668,6 +1912,8 @@ async function main() {
   if (inGroup('p')) await postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
   if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
+  // ---------------------------------------------------------------- 研究助手侧栏（S2）：替身后端离线重放；隐私硬约束断言浏览器实际发出的请求体
+  if (inGroup('s')) await assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx });
   if (!inGroup('legacy')) finish();
 
   // 2. 委托表行数 = 正式日报 10 万档委托数（V2 默认进入盘前作战室，这里先切到工作台）
