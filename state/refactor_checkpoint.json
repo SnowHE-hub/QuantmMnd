@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T07:47:17+11:00",
+ "updated_at": "2026-11-01T07:50:48+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2025,14 +2025,14 @@
       {
        "id": "U2",
        "title": "证据版本化：被更正或取代的旧值默认不进上下文",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "先只读排查：现有证据包里能否同时出现旧值与更正值，给出实例或证明不会出现",
         "如会出现：证据带公告日/superseded_by，预登记配对评估（过时值选择率下降 ≥ 20pp）"
        ],
-       "git_commit": "608dbba",
-       "resume_context": "Judge P6.1-U2 rework：主指标未达 20pp；B2 首发空字段漏网（121 组 free_cashflow 前视）；B3 同日 update_flag 重复被当版本（真前视 3/489）；须修复后重新预登记、新样本评估",
+       "git_commit": "e80cbff",
+       "resume_context": "U2 返工（Beta2）：B2 首发空字段置空、B3 同日 update_flag 合并（d6c414e）；第 2 轮预登记 eaaa8d4（相对下降≥90%且残留≤0.5%，功效 N=10，前视单列，新样本=R160 之外 160 键）；评估代码 132a6d1；只跑一次 f17044a：确定性全合格（字段漏网 0、同日误标 0 vs 第1轮代码 33.5%、前视暴露 0、过时暴露 0.13%、现值保留 100%）；M2 前视 10→0 合格（恰在功效门槛、集中 5 案例），M1 旧版并存 2 条样本不足；C3 总删除率 5.96% 超 5% 警戒线；运行后修复快报被 withheld 报表取代（9871557）；合并 e80cbff，280 passed",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta2",
        "files_domain": [
@@ -2066,6 +2066,12 @@
          "status": "rework",
          "commit": null,
          "note": "Judge P6.1-U2 rework：主指标未达 20pp；B2 首发空字段漏网（121 组 free_cashflow 前视）；B3 同日 update_flag 重复被当版本（真前视 3/489）；须修复后重新预登记、新样本评估"
+        },
+        {
+         "at": "2026-11-01T07:50:48+11:00",
+         "status": "verifying",
+         "commit": "e80cbff",
+         "note": "U2 返工（Beta2）：B2 首发空字段置空、B3 同日 update_flag 合并（d6c414e）；第 2 轮预登记 eaaa8d4（相对下降≥90%且残留≤0.5%，功效 N=10，前视单列，新样本=R160 之外 160 键）；评估代码 132a6d1；只跑一次 f17044a：确定性全合格（字段漏网 0、同日误标 0 vs 第1轮代码 33.5%、前视暴露 0、过时暴露 0.13%、现值保留 100%）；M2 前视 10→0 合格（恰在功效门槛、集中 5 案例），M1 旧版并存 2 条样本不足；C3 总删除率 5.96% 超 5% 警戒线；运行后修复快报被 withheld 报表取代（9871557）；合并 e80cbff，280 passed"
         }
        ]
       },
