@@ -54,6 +54,7 @@ SYSTEM = """你是用户本机的 A 股投研助手。只根据工具返回的�
    由两个数算出的增速、差额、比值写成 computed（formula 用输入声明的 local_id，inputs 列出它们）。
    每条数字声明填 subject（股票代码）、period（报告期 YYYYMMDD）、unit，口径特殊时填 scope（归母 / 扣非 / 单季 / 同比 / 环比）；
    text 里写的公司、科目、期间、单位、口径必须与所引记录一致，代码会逐项比对。
+   同一期有更正或预告 / 快报被正式财报取代时，工具只给 as_of 当时的现值（_version）；要比较新旧版本才用 include_superseded。
 3. answer 里出现的数字必须与某条通过核对的声明一致；代码会逐条核对，核不上的声明和句子会被删掉。
 4. 不给买卖建议、不写目标价；你看不到用户的持仓，也不要询问持仓、成本或资金。
 5. 只研究本次允许的股票代码；as_of 之后的信息不存在。
@@ -226,7 +227,9 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
               budget_rmb=min(float(cfg["budget"]["per_request_rmb"]), b["usable_rmb"]), timeout_s=float(lc["timeout_s"]),
               transport=deps.transport)
     src = deps.sources_fn(as_of_s)
-    role = RoleSpec(name="assistant", system=SYSTEM, tools=build_tools(src, tk), output_model=AssistantOutput,
+    evc = cfg.get("evidence") or {}
+    tools = build_tools(src, tk, max_chars_per_call=evc.get("max_chars_per_call"), max_chars_per_ask=evc.get("max_chars_per_ask"))
+    role = RoleSpec(name="assistant", system=SYSTEM, tools=tools, output_model=AssistantOutput,
                     max_steps=int(lc["max_steps"]), thinking=lc["thinking"], max_tokens=int(lc["max_tokens"]),
                     max_tool_calls=int(lc["max_tool_calls"]), max_same_call=int(lc["max_same_call"]),
                     wall_clock_s=float(lc["wall_clock_s"]), defaults={"as_of": as_of_s, "tickers": tk})

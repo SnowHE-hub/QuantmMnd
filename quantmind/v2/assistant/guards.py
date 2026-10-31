@@ -15,7 +15,7 @@ import re
 
 # 表示"这条记录什么时候可以看到"的字段（end_date、pre_date 不在内：报告期末、预约披露日可以晚于 as_of，是合法的）
 AVAIL_KEYS = ("ann_date", "f_ann_date", "trade_date", "score_date", "date", "actual_date", "available_at", "publish_ts_bj",
-              "opened_at", "updated_at")
+              "opened_at", "updated_at", "effective_from")
 
 
 class FilterNotAppliedError(RuntimeError):
