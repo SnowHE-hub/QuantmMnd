@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T02:52:14+11:00",
+ "updated_at": "2026-11-01T02:54:03+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2007,14 +2007,14 @@
       {
        "id": "U2",
        "title": "证据版本化：被更正或取代的旧值默认不进上下文",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Beta",
        "acceptance_criteria": [
         "先只读排查：现有证据包里能否同时出现旧值与更正值，给出实例或证明不会出现",
         "如会出现：证据带公告日/superseded_by，预登记配对评估（过时值选择率下降 ≥ 20pp）"
        ],
        "git_commit": "608dbba",
-       "resume_context": "排查：会出现（财报多版本、快报 vs 正式财报、预告修正；数据湖追溯更正前视）。预登记 1f9a8ef；实现 608dbba；结果 eaccba1：上下文过时值暴露 99.6%→0.14%、前视 100%→0.5%、现值保留 100%（合格）；主要指标过时值选择率 9.41%→0，下降 9.4pp（CI 6.9–12.0），未达 ≥20pp（基线只有 9.41%，DeepSeek 旧版无标注选择 0 条）——如实报告未达标，请 Judge 判定；未改 pit_fundamentals.py；合并 0bf2435",
+       "resume_context": "Judge P6.1-U2 rework：主指标未达 20pp；B2 首发空字段漏网（121 组 free_cashflow 前视）；B3 同日 update_flag 重复被当版本（真前视 3/489）；须修复后重新预登记、新样本评估",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-integration",
        "files_domain": [
@@ -2042,6 +2042,12 @@
          "status": "verifying",
          "commit": "608dbba",
          "note": "排查：会出现（财报多版本、快报 vs 正式财报、预告修正；数据湖追溯更正前视）。预登记 1f9a8ef；实现 608dbba；结果 eaccba1：上下文过时值暴露 99.6%→0.14%、前视 100%→0.5%、现值保留 100%（合格）；主要指标过时值选择率 9.41%→0，下降 9.4pp（CI 6.9–12.0），未达 ≥20pp（基线只有 9.41%，DeepSeek 旧版无标注选择 0 条）——如实报告未达标，请 Judge 判定；未改 pit_fundamentals.py；合并 0bf2435"
+        },
+        {
+         "at": "2026-11-01T02:54:03+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge P6.1-U2 rework：主指标未达 20pp；B2 首发空字段漏网（121 组 free_cashflow 前视）；B3 同日 update_flag 重复被当版本（真前视 3/489）；须修复后重新预登记、新样本评估"
         }
        ]
       }
