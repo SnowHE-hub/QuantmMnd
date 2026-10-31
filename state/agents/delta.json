@@ -1,6 +1,6 @@
 {
  "agent": "Delta",
- "updated_at": "2026-10-31T22:20:00+11:00",
+ "updated_at": "2026-11-01T00:30:00+11:00",
  "tasks": {
   "F1": {
    "status": "completed",
@@ -63,18 +63,21 @@
    "judge": "P4.2-D1：rework（B1、B2）→ 已修，等待复验"
   },
   "F3": {
-   "status": "done_awaiting_judge",
+   "status": "verifying",
    "commits": [
-    "7150af8"
+    "7150af8",
+    "6e3f4ec (Judge P4.3-F3 返工：B1 选择器选项来自 /configs、用户选择不被覆盖、E2E A6 失败即判 FAIL；S1 排行榜来源与 as_of；S3 分段表行键；S4 CDP 超时；S4b 在 556ccaf)"
    ],
    "notes": [
     "前端 frontend/src/components/arena/ArenaLabView.tsx + api/arena.ts + align.ts：确认性比较、指标表、市场阶段分段、近20日排行榜、同屏净值（页面数字全来自 /api/v2/arena/*，红涨绿跌）",
     "修复：同屏净值面板在接口后台刷新时清空已选组合（重置依赖改为批次/资金档/矩阵大小）",
     "验证：build 0 错误；unit 25/25；E2E 115/115（组 a 14/14，含空矩阵/单档/缺字段构造）；契约 39/39",
     "E2E 在 WSL 用 Windows 的 node.exe 跑（Edge CDP 在 Windows 本地）；frontend/node_modules 为 npm ci 新装（已 gitignore）",
-    "10-31 对账：无人值守会话提交的 7150af8 与我 10-26 的 F3 工作逐文件一致（arena.ts / align.ts / ArenaLabView.tsx / E2E / units / App / Placeholders），只多了一处它自己的改动：同屏净值重置选择的依赖从 [runs.data] 改成 [aum, batch, n]（接口后台刷新不清掉已选组合），是改进，保留。"
+    "10-31 对账：无人值守会话提交的 7150af8 与我 10-26 的 F3 工作逐文件一致（arena.ts / align.ts / ArenaLabView.tsx / E2E / units / App / Placeholders），只多了一处它自己的改动：同屏净值重置选择的依赖从 [runs.data] 改成 [aum, batch, n]（接口后台刷新不清掉已选组合），是改进，保留。",
+    "返工验证：QM_E2E_ONLY=a 连跑 3 次都是 14/14（scratchpad/e2e_f3r_a_run1..3.log）；build 0 错误、unit 27/27、契约 39/39；变异 MR1（默认值覆盖用户选择）、MR2（排行榜不显示来源）、MR3（分段行键退回去重）都抓到。MR1 第一次跑时 node 进程以 0xC0000409 异常退出、0 项失败，单独重跑抓到——这种 node 异常退出 10-26 的 MA14 也出现过一次，原因未查明"
    ],
-   "blockers": []
+   "blockers": [],
+   "judge": "P4.3-F3：rework（B1 A6/A6b）→ 已修，等待复验"
   },
   "F4": {
    "status": "verifying",
