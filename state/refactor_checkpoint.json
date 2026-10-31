@@ -2,7 +2,7 @@
   "version": 1,
   "project": "QuantMind V2 个人 AI 量化助手",
   "created_at": "2026-10-25T02:06:59+11:00",
-  "updated_at": "2026-11-01T07:53:21+11:00",
+  "updated_at": "2026-11-01T07:57:28+11:00",
   "orchestrator_only_writes_this_file": true,
   "paths": {
     "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1653,7 +1653,7 @@
             {
               "id": "F4",
               "title": "盘后复盘中心",
-              "status": "verifying",
+              "status": "completed",
               "assigned_subagent": "Delta",
               "acceptance_criteria": [
                 "单元测试全部通过（pytest，离线）",
@@ -1661,7 +1661,7 @@
                 "只写新路径，不删除、不覆盖任何已有数据"
               ],
               "git_commit": "556ccaf",
-              "resume_context": "Delta：盘后复盘页（一次整页请求）、E2E P 组 14/14、变异 11/11；E2E 的 Edge 配置目录改为 e2e_profiles；合并 d1df5a5",
+              "resume_context": "Judge P4.3-F4 pass",
               "depends_on": [
                 "F1",
                 "D2"
@@ -1694,8 +1694,25 @@
                   "status": "verifying",
                   "commit": "556ccaf",
                   "note": "Delta：盘后复盘页（一次整页请求）、E2E P 组 14/14、变异 11/11；E2E 的 Edge 配置目录改为 e2e_profiles；合并 d1df5a5"
+                },
+                {
+                  "at": "2026-11-01T07:57:28+11:00",
+                  "status": "verifying",
+                  "commit": null,
+                  "note": "Judge pass: docs/v2/judge/P4.3-F4.md；Judge P4.3-F4 pass：2 日期×2 账户逐格 0 不符、红涨绿跌、措辞、单请求、隐私（URL/日志）、空错态、变异 3/3；非阻塞：后端带账户响应缺 no-store"
+                },
+                {
+                  "at": "2026-11-01T07:57:28+11:00",
+                  "status": "completed",
+                  "commit": null,
+                  "note": "Judge P4.3-F4 pass"
                 }
-              ]
+              ],
+              "judge": {
+                "verdict": "pass",
+                "report": "docs/v2/judge/P4.3-F4.md",
+                "at": "2026-11-01T07:57:28+11:00"
+              }
             }
           ]
         }
@@ -2187,6 +2204,41 @@
                   "status": "pending",
                   "commit": null,
                   "note": "由 U11 Judge 登记"
+                }
+              ],
+              "judge": null
+            },
+            {
+              "id": "U14",
+              "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案",
+              "status": "pending",
+              "assigned_subagent": "TBD",
+              "acceptance_criteria": [
+                "postmarket.py 带 account 的响应 Cache-Control: no-store（与 premarket 一致），有测试",
+                "整页接口缓存后长时间 E2E 下后端常驻内存不再单调增长（给出前后曲线），结果逐字节不变",
+                "E2E PW3/PW4 waitFor 失败判 FAIL 不崩溃",
+                "前端 accounts 只请求一次；GROUP_CN 读接口字段"
+              ],
+              "git_commit": null,
+              "resume_context": "来源 Judge P4.3-F4 §8 与 P4.2-D2 非阻塞",
+              "depends_on": [
+                "F4",
+                "D2"
+              ],
+              "worktree": "/home/lenovo/projects/qmv2-integration",
+              "files_domain": [
+                "quantmind/v2/api/postmarket.py",
+                "quantmind/v2/postmarket/",
+                "frontend/src/",
+                "frontend/scripts/test_e2e_browser.mjs",
+                "tests/v2/"
+              ],
+              "history": [
+                {
+                  "at": "2026-11-01T07:57:28+11:00",
+                  "status": "pending",
+                  "commit": null,
+                  "note": "由 F4 Judge 登记"
                 }
               ],
               "judge": null
