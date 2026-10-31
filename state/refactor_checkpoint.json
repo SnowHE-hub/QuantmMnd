@@ -2,7 +2,7 @@
   "version": 1,
   "project": "QuantMind V2 个人 AI 量化助手",
   "created_at": "2026-10-25T02:06:59+11:00",
-  "updated_at": "2026-11-01T03:01:56+11:00",
+  "updated_at": "2026-11-01T03:13:11+11:00",
   "orchestrator_only_writes_this_file": true,
   "paths": {
     "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2339,7 +2339,7 @@
             {
               "id": "U9",
               "title": "harness 增加 GLM 与 Claude 两个提供方：密钥只在运行时读取、硬预算、只发公开材料",
-              "status": "verifying",
+              "status": "completed",
               "assigned_subagent": "Beta",
               "acceptance_criteria": [
                 "密钥只从 Windows 系统环境变量 GLM_API_KEY / CLAUDE_API_KEY 运行时读取（WSL 经 interop），不打印、不落盘、不进日志/缓存/账本",
@@ -2348,8 +2348,8 @@
                 "每个提供方 1 次真实冒烟（公开问题），记录返回模型名与用量",
                 "始终校验证书，不关 TLS"
               ],
-              "git_commit": "f27e53c",
-              "resume_context": "测试修复 cbd7a1c（8d4cbfa 改测试别名时漏改一处，DeepSeek 金标准测试 NameError；已修，24 passed）；合并 1599a9d",
+              "git_commit": "cbd7a1c",
+              "resume_context": "Judge P6.4-U9 pass；最终提交 cbd7a1c",
               "depends_on": [],
               "worktree": "/home/lenovo/projects/qmv2-integration",
               "files_domain": [
@@ -2383,8 +2383,58 @@
                   "status": "verifying",
                   "commit": "f27e53c",
                   "note": "测试修复 cbd7a1c（8d4cbfa 改测试别名时漏改一处，DeepSeek 金标准测试 NameError；已修，24 passed）；合并 1599a9d"
+                },
+                {
+                  "at": "2026-11-01T03:13:11+11:00",
+                  "status": "verifying",
+                  "commit": null,
+                  "note": "Judge pass: docs/v2/judge/P6.4-U9.md；Judge P6.4-U9 pass：密钥 0 命中（25,391 文件）、预算边界 17 条、隐私变异抓住、DeepSeek 前 263 行逐字节相同、TLS 不重试；7 条非阻塞（并发竞争、NaN fail-open 须在启用前修）"
+                },
+                {
+                  "at": "2026-11-01T03:13:11+11:00",
+                  "status": "completed",
+                  "commit": "cbd7a1c",
+                  "note": "Judge P6.4-U9 pass；最终提交 cbd7a1c"
                 }
-              ]
+              ],
+              "judge": {
+                "verdict": "pass",
+                "report": "docs/v2/judge/P6.4-U9.md",
+                "at": "2026-11-01T03:13:11+11:00"
+              }
+            },
+            {
+              "id": "U12",
+              "title": "外部模型预算加固（启用任何真实用途之前必须完成）：并发预留锁、NaN/非有限费用 fail-closed、read_machine_env 白名单与字符校验、GLM 资源包到期登记",
+              "status": "pending",
+              "assigned_subagent": "TBD",
+              "acceptance_criteria": [
+                "两并发调用在预算边界时至多一个放行（进程内锁 + 文件锁或先写 reserved 行），有测试",
+                "账本出现 NaN/无法解析费用时拒绝调用，有测试",
+                "read_machine_env 只接受白名单名字且字符校验，有测试",
+                "llm_budget.yaml 登记 GLM 资源包到期日，窗口外拒绝"
+              ],
+              "git_commit": null,
+              "resume_context": "来源 Judge P6.4-U9 非阻塞 N1/N2/N3/N6",
+              "depends_on": [
+                "U9"
+              ],
+              "worktree": "/home/lenovo/projects/qmv2-integration",
+              "files_domain": [
+                "quantmind/line_a/harness/llm.py",
+                "quantmind/v2/llm_keys.py",
+                "configs/v2/llm_budget.yaml",
+                "tests/v2/"
+              ],
+              "history": [
+                {
+                  "at": "2026-11-01T03:13:11+11:00",
+                  "status": "pending",
+                  "commit": null,
+                  "note": "由 U9 Judge 登记"
+                }
+              ],
+              "judge": null
             }
           ]
         }
