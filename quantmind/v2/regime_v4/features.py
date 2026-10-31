@@ -287,7 +287,10 @@ def funding_features(dates: pd.DatetimeIndex, cfg: dict, cal: Calendar, repo: pd
     table = policy_table() if table is None else table
     rs = repo_series(cfg, repo, ext_root)
     lag = int(cfg["funding"]["lag_trading_days"])
-    obs_day = pd.DatetimeIndex([cal.shift(d, -lag) for d in dates])
+    i = np.searchsorted(cal.days.to_numpy(dtype="datetime64[ns]"), pd.DatetimeIndex(dates).to_numpy(dtype="datetime64[ns]"),
+                        side="left") - lag
+    obs_day = pd.DatetimeIndex(np.where(i >= 0, cal.days.to_numpy(dtype="datetime64[ns]")[np.maximum(i, 0)],
+                                        np.datetime64("NaT")))          # 日历起点之前：空
     out = pd.DataFrame(index=dates)
     out["funding_obs_date"] = obs_day
     if rs.empty:

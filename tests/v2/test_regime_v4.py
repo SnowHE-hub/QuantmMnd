@@ -94,6 +94,13 @@ def test_funding_uses_previous_trading_day_only():
     assert f1.at[d, "funding_obs_date"] == days[k - 1]
 
 
+def test_funding_first_calendar_day_is_empty():
+    cal = _cal("2026-10-01", 10)
+    f = ft.funding_features(cal.days, CFG, cal, repo=_repo(cal.days, [1.4] * 10), shibor=EMPTY_SHIBOR)
+    assert pd.isna(f["funding_obs_date"].iloc[0]) and np.isnan(f["dr001"].iloc[0])
+    assert f["funding_obs_date"].iloc[1] == cal.days[0]
+
+
 def test_funding_future_rows_do_not_change_past():
     cal = _cal("2026-10-01", 40)
     days = cal.days
