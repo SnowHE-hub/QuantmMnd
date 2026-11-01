@@ -73,7 +73,8 @@ def test_historical_as_of_gets_the_version_effective_then(tmp_path):
                       {"f_ann_date": "20260509", "update_flag": "1", "_row": 2, **inc_vals(184563912.14)}])
     before = DataTools(lake=lake, as_of="20260506", pit_versions=True).financial_snapshot(T)
     r = before["tables"]["income"][0]
-    assert r["n_income_attr_p"] == 199100742.14 and r["_version"] == {"effective_from": "20260428", "pit_corrected": True}
+    assert r["n_income_attr_p"] == 199100742.14 and r["_version"] == {
+        "ann_date": "20260428", "effective_from": "20260428", "source": "lake_pit", "supersedes": [], "pit_corrected": True}
     assert "20260509" not in dump(before).decode() and "184563912" not in dump(before).decode()
     off = DataTools(lake=lake, as_of="20260506").financial_snapshot(T)
     assert off["tables"]["income"][0]["n_income_attr_p"] == 184563912.14              # 默认关闭：原行为（前视）不变
@@ -110,6 +111,32 @@ def test_record_with_only_later_versions_is_withheld(tmp_path):
     assert "20260901" not in dump(out).decode()
     from quantmind.v2.assistant.guards import pit_violations
     assert pit_violations(out, "2026-05-01") == []
+
+
+def test_version_shape_matches_the_assistant_layer(tmp_path):
+    """打开开关后被换版的记录，_version 与助手层（assistant.versions.as_of_view）逐键相同（Judge P6.1-U10 §4 建议 2）。"""
+    from quantmind.v2.assistant.versions import Versions, as_of_view
+    # 三版：0428 首发、0505 更正、0601 再更正；as_of 0510 → 当时生效 0505 版，supersedes 0428 版；数据湖是 0601 版（前视）
+    lake = lake_with(tmp_path, inc_vals(3.0),
+                     [{"f_ann_date": "20260428", "update_flag": "1", "_row": 1, **inc_vals(1.0)},
+                      {"f_ann_date": "20260505", "update_flag": "1", "_row": 2, **inc_vals(2.0)},
+                      {"f_ann_date": "20260601", "update_flag": "1", "_row": 3, **inc_vals(3.0)}])
+    dt = DataTools(lake=lake, as_of="20260510", pit_versions=True).financial_snapshot(T)["tables"]["income"][0]
+    raw = DataTools(lake=lake, as_of="20260510").financial_snapshot(T)["tables"]["income"][0]
+    vs = Versions(lake=lake, lake_pit=lake.parent / "lake_pit", frozen_fina=tmp_path / "none.parquet")
+    av = as_of_view(raw, "income", T, "2026-05-10", vs)
+    assert dt["_version"] == av["_version"] == {"ann_date": "20260428", "effective_from": "20260505", "source": "lake_pit",
+                                                "supersedes": [f"tushare:income:{T}:20260331:20260428@20260428"], "pit_corrected": True}
+    assert dt["n_income_attr_p"] == av["n_income_attr_p"] == 2.0
+
+
+def test_line_a_does_not_import_the_assistant_module():
+    """Line A harness 不反向依赖 V2 助手：版本认定从中立模块 quantmind.v2.pit_versions 取（Judge P6.1-U10 §4 建议 1）。"""
+    src = (ROOT / "quantmind/line_a/harness/tools_data.py").read_text(encoding="utf-8")
+    assert "quantmind.v2.assistant" not in src and "from quantmind.v2.pit_versions import" in src
+    from quantmind.v2 import pit_versions as pv
+    from quantmind.v2.assistant import versions as av
+    assert av.Versions is pv.Versions and av.pit_versions is pv.pit_versions and av.tol_of is pv.tol_of   # 助手层用的是同一份实现
 
 
 def test_display_amounts_follow_the_corrected_value(tmp_path):
