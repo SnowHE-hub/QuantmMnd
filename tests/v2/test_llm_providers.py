@@ -876,3 +876,49 @@ def test_u16_claude_finish_reason_mapped(tmp_path, offline):
     data["stop_reason"] = "max_tokens"
     offline(Net("claude", data=data))
     assert _llm("claude", tmp_path).chat(PUBLIC, max_tokens=64).finish_reason == "length"
+
+
+@pytest.mark.parametrize("provider", ["claude", "glm"])
+@pytest.mark.parametrize("usage", [None, {}, {"input_tokens": 10}, {"output_tokens": "5", "input_tokens": 1},
+                                   {"prompt_tokens": 10}, {"total_tokens": -1}, "garbage"])
+def test_u16_n1_missing_usage_settles_at_worst_not_zero(provider, usage, tmp_path, offline):
+    """U16 Judge N1：200 但没有完整的用量（或返回体不是 JSON）时，这次调用按占额的最坏值结算，不按 0；meta 标 usage_missing。"""
+    data = _reply(provider)
+    if usage is None:
+        data.pop("usage")
+    else:
+        data["usage"] = usage
+    offline(Net(provider, data=data))
+    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    _llm(provider, tmp_path, guard=g).chat(PUBLIC, max_tokens=256)
+    rows = _rows(tmp_path)
+    res = [r for r in rows if r.get("kind") == "reserve"]
+    call = [r for r in rows if r.get("kind", "call") == "call"][0]
+    assert call["meta"].get("usage_missing") is True and call["reservation"] == res[0]["reservation"]
+    if provider == "claude":
+        assert call["cost_usd"] == pytest.approx(res[0]["worst_usd"]) and g.claude_spent() == pytest.approx(res[0]["worst_usd"])
+    else:
+        assert call["tokens"] == res[0]["worst_tokens"] and g.glm_used(MODEL["glm"]) == res[0]["worst_tokens"]
+
+
+def test_u16_n1_non_json_200_claude_settles_at_worst(tmp_path, offline, monkeypatch):
+    """返回 200 但正文不是 JSON（_post 包成 error 对象）：Claude 侧没有 usage → 按最坏结算。"""
+    class R:
+        status_code, text = 200, "<html>gateway</html>"
+
+        def json(self):
+            raise ValueError("not json")
+    offline(Net("claude"))
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: R())
+    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    _llm("claude", tmp_path, guard=g).chat(PUBLIC, max_tokens=256)
+    worst = [r for r in _rows(tmp_path) if r.get("kind") == "reserve"][0]["worst_usd"]
+    assert g.claude_spent() == pytest.approx(worst) and worst > 0
+
+
+def test_u16_n1_complete_usage_still_settles_actual(tmp_path, offline):
+    offline(Net("glm"))
+    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    _llm("glm", tmp_path, guard=g).chat(PUBLIC, max_tokens=256)
+    call = [r for r in _rows(tmp_path) if r.get("kind", "call") == "call"][0]
+    assert call["tokens"] == 1200 and "usage_missing" not in call["meta"]

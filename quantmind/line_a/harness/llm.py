@@ -598,6 +598,23 @@ _GLM_MSG_KEYS = ("role", "content", "tool_calls", "tool_call_id", "name")
 _CLAUDE_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
 
 
+def _usage_dict(data: Any) -> dict:
+    """返回体里的 usage；不是对象（缺失、null、字符串……）就当作空的（随后按最坏值结算）。"""
+    u = data.get("usage") if isinstance(data, dict) else None
+    return u if isinstance(u, dict) else {}
+
+
+def _usage_complete(provider: str, usage: Any) -> bool:
+    """服务端返回的用量是否完整（计费字段都在、都是非负整数）。"""
+    def ok(v: Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    if not isinstance(usage, dict):
+        return False
+    if provider == "claude":
+        return ok(usage.get("input_tokens")) and ok(usage.get("output_tokens"))
+    return ok(usage.get("total_tokens")) or (ok(usage.get("prompt_tokens")) and ok(usage.get("completion_tokens")))
+
+
 def _glm_messages(messages: list[dict]) -> list[dict]:
     """OpenAI 兼容：只保留标准字段（去掉 reasoning_content 与本模块的私有字段）。纯文本消息原样不变。"""
     out = []
@@ -800,7 +817,7 @@ class ExternalLLM(LLM):
             if tool_calls:                          # 下一轮原样带回（Messages API 要求带工具调用的回合保留 thinking 块与签名）
                 tool_calls[0][CLAUDE_BLOCKS_KEY] = blocks
             stop = data.get("stop_reason", "") or ""
-            finish, usage = _CLAUDE_FINISH.get(stop, stop), data.get("usage", {}) or {}
+            finish, usage = _CLAUDE_FINISH.get(stop, stop), _usage_dict(data)
             try:
                 cost_usd = self.guard.claude_cost(self.model, usage) if self.guard is not None else float("nan")
             except BudgetExceededError:
@@ -811,9 +828,16 @@ class ExternalLLM(LLM):
             ch = data["choices"][0]
             m = ch.get("message", {})
             content, reasoning = m.get("content") or "", m.get("reasoning_content") or ""
-            tool_calls, finish, usage = m.get("tool_calls") or [], ch.get("finish_reason", ""), data.get("usage", {}) or {}
+            tool_calls, finish, usage = m.get("tool_calls") or [], ch.get("finish_reason", ""), _usage_dict(data)
             cost_usd = 0.0
             tokens = int(usage.get("total_tokens") or (int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))))
+        if est is not None and not _usage_complete(self.provider, usage):
+            # U16 Judge N1：200 但没有完整的用量（或返回体不是 JSON）：按占额的最坏值结算，不按 0（否则是预算唯一会少记的地方）
+            if self.provider == "claude":
+                cost_usd = float(est["worst_usd"])
+            else:
+                tokens = int(est["worst_tokens"])
+            meta = {**(meta or {}), "usage_missing": True}
         self.spent_usd += cost_usd if cost_usd == cost_usd else 0.0
         self.spent_tokens += tokens
         res = LLMResult(content=content, reasoning=reasoning, tool_calls=tool_calls, finish_reason=finish, model=self.model,

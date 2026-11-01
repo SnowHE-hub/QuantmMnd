@@ -321,3 +321,180 @@ def test_batch_script_uses_transient_unit_not_cron():
     assert "systemd-run --user" in src and "crontab" not in src and "MemoryMax=" in src
     body = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
     assert "cron" not in body
+    # 不写死工作树：代码位置由脚本自身所在的仓库决定（主控在 qmv2-integration 下放量）
+    assert "qmv2-gamma" not in src and "qmv2-integration" not in src and 'REPO=$(cd "$(dirname "$0")/../.." && pwd)' in src
+    # 优雅停止（U16 Judge N3）：stop 写 STOP 文件；systemctl stop 时等在途一案；启动时清掉旧 STOP
+    assert 'touch "$OUTD/STOP"' in src and "TimeoutStopSec=" in src and 'trap ":" TERM' in src and 'rm -f "$OUTD/STOP"' in src
+
+
+def test_batch_wrapper_waits_for_child_on_sigterm_and_records_rc(tmp_path):
+    """启动脚本里 systemd 单元的外层 bash：收到 SIGTERM 时等子进程跑完，再照常写 .rc（用替身子进程，不起单元）。"""
+    src = (ROOT / "scripts/v2/t054_ext_batch.sh").read_text(encoding="utf-8")
+    line = next(ln for ln in src.splitlines() if ln.strip().startswith("/bin/bash -c 'trap"))
+    body = line.strip()[len("/bin/bash -c '"):-1]
+    child = tmp_path / "child.py"
+    child.write_text(textwrap.dedent("""
+        import signal, sys, time
+        got = []
+        signal.signal(signal.SIGTERM, lambda *a: got.append(1))
+        open(sys.argv[-1], "w").write("started")
+        end = time.time() + 2.0
+        while time.time() < end:          # "在途的一案"：收到 SIGTERM 也要跑完
+            time.sleep(0.05)
+        open(sys.argv[-1], "w").write("finished" + ("-after-term" if got else ""))
+        sys.exit(0)
+    """), encoding="utf-8")
+    marker = tmp_path / "marker"
+    py = "/home/lenovo/miniforge3/envs/qm-gpu/bin/python"
+    body = body.replace('"\'"$PY"\'" scripts/v2/t054_ext.py run --mode "$U16_MODE" --arms "$U16_ARMS" --approval "$U16_APPROVAL"',
+                        f'{py} {child} {marker}')
+    assert str(child) in body
+    log = tmp_path / "w.log"
+    import os
+    import signal
+    import time as _t
+    p = subprocess.Popen(["/bin/bash", "-c", body], env={**os.environ, "U16_LOG": str(log)}, start_new_session=True)
+    for _ in range(100):
+        if marker.exists():
+            break
+        _t.sleep(0.05)
+    os.killpg(p.pid, signal.SIGTERM)                                           # systemd 的做法：整组发 SIGTERM
+    p.wait(timeout=20)
+    assert marker.read_text() == "finished-after-term"
+    assert (tmp_path / "w.log.rc").read_text().strip() == "0"
+
+
+# ---------------------------------------------------------------------------- U16 Judge 的跟进
+def test_n3_stop_request_exits_between_cases_and_records_state(tmp_path):
+    """优雅停止：只在两案之间检查；在途的一案跑完、记账后才退出；runner_state.json 记下停止原因（健康检查读）。"""
+    fake, flag = Fake(), {"v": False}
+
+    def run_case(arm, c):
+        rec = fake.run_case(arm, c)
+        flag["v"] = True                                                       # 跑这一案的过程中收到停止请求
+        return rec
+    r = tx.Runner([_arm("RC", cap=100.0), _arm("RG", unit="tokens", cap=100.0)], _cases(), tmp_path, fake.used_fn, run_case,
+                  mode="full", start=T0 - timedelta(hours=20), now_fn=Clock().now, sleep_fn=lambda s: None,
+                  log=lambda s: None, stop_fn=lambda: flag["v"])
+    res = r.run()
+    assert fake.calls == [("RC", "c000")] and res["RC"]["done"] == 1
+    assert all("停止请求" in v["stopped"] for v in res.values())
+    st = json.loads((tmp_path / "runner_state.json").read_text(encoding="utf-8"))
+    assert st["arms"]["RC"]["done"] == 1 and "停止请求" in st["arms"]["RG"]["stopped"]
+    assert len((tmp_path / "t054_RC_holdout8" / "results.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_n6_case_log_line_has_no_metrics(tmp_path):
+    lines = []
+    fake = Fake()
+    tx.Runner([_arm("RC")], _cases(), tmp_path, fake.used_fn, fake.run_case, mode="pilot", now_fn=Clock().now,
+              sleep_fn=lambda s: None, log=lines.append).run()
+    case_lines = [json.loads(x) for x in lines if x.startswith("{")]
+    assert len(case_lines) == 2
+    for x in case_lines:
+        assert set(x) == {"arm", "case_id", "cost_usd", "tokens", "secs", "used_after"}
+
+
+def test_n2_pilot_cases_capped_and_stop_file_blocks_start(tmp_path, monkeypatch):
+    (tmp_path / "holdout8").mkdir()
+    (tmp_path / "holdout8" / "cases.json").write_text(json.dumps(_cases(3)), encoding="utf-8")
+    monkeypatch.setattr(tx, "OUT", tmp_path)
+    monkeypatch.setattr(tx, "real_parts", lambda *a, **k: pytest.fail("不该走到真实调用"))
+    monkeypatch.setattr(tx, "u12_completed", lambda path=None: True)
+    for n in ("6", "1200", "0"):
+        with pytest.raises(SystemExit, match="试跑每臂"):
+            tx.main(["run", "--mode", "pilot", "--pilot-cases", n])
+    (tmp_path / tx.STOP_FILE).write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit, match="STOP"):
+        tx.main(["run", "--mode", "pilot", "--pilot-cases", "2"])
+    assert not (tmp_path / "runs_manifest.jsonl").exists() and not (tmp_path / "pacing.json").exists()
+
+
+def test_status_progress_has_no_metrics(tmp_path, monkeypatch):
+    d = tmp_path / "t054_RC_holdout8"
+    d.mkdir(parents=True)
+    d.joinpath("results.jsonl").write_text(json.dumps({"case_id": "a", "status": "ok", "recall": 0.9, "cost_usd": 0.07}) + "\n"
+                                           + json.dumps({"case_id": "b", "status": "error: X", "recall": 0.0, "cost_usd": 0.0}) + "\n",
+                                           encoding="utf-8")
+    p = tx.progress(tmp_path)
+    assert p["arms"]["RC"] == {"done": 2, "n_error": 1, "cost_usd": 0.07, "tokens": 0, "max_cases": 1020}
+    assert "recall" not in json.dumps(p) and p["stop_file"] is False
+    monkeypatch.setattr(tx, "OUT", tmp_path)                                  # `t054_ext.py status` 的输出也一样
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert tx.main(["status"]) == 0
+    out = buf.getvalue()
+    assert json.loads(out)["arms"]["RC"]["done"] == 2
+    for k in ("recall", "verified", "problem", "abstain", "mean_"):
+        assert k not in out
+
+
+def test_summary_separates_errors_from_abstentions():
+    rows = [{"status": "ok", "recall": 1.0, "verified_share": 1, "problem_share": 0, "secs": 1},
+            {"status": "abstain", "abstained": True, "recall": 0.0, "secs": 1},
+            {"status": "error: ConnectError", "abstained": True, "recall": 0.0, "secs": 1}]
+    s = tx.summarize(rows, tx.ARMS["RG"])
+    assert (s["n_error"], s["n_abstain"], s["abstain_rate"]) == (1, 1, pytest.approx(2 / 3))      # 主口径与 R7 相同
+    assert s["excluding_errors"] == {"n_cases": 2, "abstain_rate": 0.5, "mean_recall": 1.0}
+
+
+# ---------------------------------------------------------------------------- N12：real_parts（替身 run_slice、临时账本、真 ProviderBudget）
+def _real(tmp_path, monkeypatch, behaviours, pins):
+    from quantmind.line_a.harness import evalset, slices
+
+    def pin():
+        pins.append(1)
+        return tmp_path / "pit"
+    monkeypatch.setattr(tx, "pinned_lake_pit", pin)
+    monkeypatch.setattr(evalset, "gold_facts_a1", lambda lake, t, d: [])
+
+    def fake_run_slice(llm, dt, ticker, role, out_root, **kw):
+        assert dt.pit_versions is True and dt.lake_pit == tmp_path / "pit" and role == "A1" and kw["aids"] == frozenset()
+        b = behaviours.pop(0)
+        if b is not None:
+            raise b
+        return {"output": None, "checks": [], "status": "abstain", "cost_rmb": 0.0, "errors": [], "steps": [],
+                "evidence": {"e1": {"evidence_id": "e1", "v": 1}}, "path": None}
+    monkeypatch.setattr(slices, "run_slice", fake_run_slice)
+    return tx.real_parts(tmp_path / "lake", tmp_path / "out", ledger_dir=tmp_path / "ledger",
+                         key_fn_for=lambda env: (lambda: "FAKE-KEY"))
+
+
+def test_n12_real_parts_reraises_budget_and_tls_m4c(tmp_path, monkeypatch):
+    behaviours, pins = [], []
+    used, run_case = _real(tmp_path, monkeypatch, behaviours, pins)
+    c = {"case_id": "c1", "as_of": "20240101", "ticker": "600000.SH"}
+    for exc in (hl.BudgetExceededError("Claude 已用 … > 上限"), hl.TLSInterceptionError("cert")):
+        behaviours.append(exc)
+        with pytest.raises(type(exc)):
+            run_case(tx.ARMS["RC"], c)                                       # 不能当作"该案出错"吞掉
+    for exc in (RuntimeError("boom"), hl.PrivateContentError("marker"), hl.ProviderNotSentError("no key")):
+        behaviours.append(exc)
+        rec = run_case(tx.ARMS["RG"], c)
+        assert rec["status"] == f"error: {type(exc).__name__}"
+    behaviours.append(None)
+    rec = run_case(tx.ARMS["RC"], c)
+    assert rec["status"] == "abstain" and rec["pit_versions"] is True and rec["lake_pit"] == "20261022"
+    assert rec["evidence_sha256"] == hl._sha(hl.canonical({"e1": {"evidence_id": "e1", "v": 1}}))
+    assert rec["cost_usd"] == 0.0 and used(tx.ARMS["RC"]) == 0.0
+
+
+def test_n12_real_parts_pins_lake_pit_every_case_m10(tmp_path, monkeypatch):
+    behaviours, pins = [None, None, None], []
+    _, run_case = _real(tmp_path, monkeypatch, behaviours, pins)
+    for i in range(3):
+        run_case(tx.ARMS["RG"], {"case_id": f"c{i}", "as_of": "20240101", "ticker": "600000.SH"})
+    assert len(pins) == 3                                                      # 每案都核对一次
+    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: (_ for _ in ()).throw(tx.SnapshotError("gone")))
+    behaviours.append(None)
+    with pytest.raises(tx.SnapshotError):
+        run_case(tx.ARMS["RG"], {"case_id": "c9", "as_of": "20240101", "ticker": "600000.SH"})
+    assert behaviours == [None]                                                # 快照不对：run_slice 一次都没调
+
+
+def test_v2_health_script_syntax_and_u16_section():
+    src = (ROOT / "scripts/v2/v2_health.sh").read_text(encoding="utf-8")
+    assert subprocess.run(["bash", "-n", str(ROOT / "scripts/v2/v2_health.sh")]).returncode == 0
+    assert "qm-u16-t054ext" in src and "runner_state.json" in src and "recall" not in src
