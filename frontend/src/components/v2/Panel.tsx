@@ -1,5 +1,6 @@
 import React from 'react';
 import { DataProvenance, ProvenanceSource } from './DataProvenance';
+import { notFoundDetail } from './format';
 
 // V2 面板外框：标题、副标题、右上角操作区、内容、出处脚注。
 export const Panel: React.FC<{
@@ -38,7 +39,10 @@ export const Panel: React.FC<{
 /** 读取中 / 缺数据 / 出错时的统一提示（不显示任何数字）。 */
 export const PanelState: React.FC<{ status: string; error?: string | null; what: string }> = ({ status, error, what }) => {
   if (status === 'loading') return <div className="text-xs text-slate-400 py-3">读取{what}…</div>;
-  if (status === 'missing') return <div className="text-xs text-amber-300 py-3">这一天没有{what}（接口返回 404{error ? `：${error}` : ''}）。</div>;
+  if (status === 'missing') {
+    const d = notFoundDetail(error);
+    return <div className="text-xs text-amber-300 py-3">这一天没有{what}（接口返回 404{d ? `：${d}` : ''}）。</div>;
+  }
   if (status === 'error') return <div className="text-xs text-rose-300 py-3">读取{what}失败：{error}</div>;
   return null;
 };

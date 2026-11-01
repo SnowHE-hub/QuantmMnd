@@ -14,6 +14,7 @@
 只有 POST（新建）会在库不存在时建库；GET / PUT / DELETE 用只读打开：库不存在时列表返回空（响应头
 X-QM-Holdings-DB: absent），针对具体账户 / 记录的返回 404 并说明"本机持仓库尚未创建"；/meta 不打开账本。
 行情用进程内缓存的 holdings.prices.market_prices()（价格面板变了才重建）。
+全部响应（含错误）Cache-Control: no-store（NoStoreRoute，U14）；助手接口 api/assistant.py 用同一个路由类。
 """
 from __future__ import annotations
 
@@ -24,7 +25,10 @@ import sqlite3
 
 import pandas as pd
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.routing import APIRoute
 
 from quantmind.v2.exits.schema import clean
 from quantmind.v2.holdings.store import (
@@ -110,7 +114,31 @@ def require_json(request: Request) -> None:
         raise HTTPException(415, "写接口只接受 application/json")
 
 
-router = APIRouter(prefix="/api/v2/holdings", tags=["v2-holdings"], dependencies=[Depends(require_local)])
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+class NoStoreRoute(APIRoute):
+    """路由的每一个响应都带 Cache-Control: no-store（U14，Judge P5.1-S2 §7.1 / P4.3-F4 §8.1）：成功的、HTTPException 的
+    （含依赖里抛的 403 / 415）、请求体校验失败的 422 都算——个人持仓、本金、助手的持仓诊断不进浏览器或代理的缓存。
+    写法与 premarket.py 带账户 / 本金时的 no-store 一致，只是放在路由层，错误响应也不漏。"""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def no_store(request: Request):
+            try:
+                resp = await handler(request)
+            except HTTPException as e:
+                e.headers = {**(e.headers or {}), **NO_STORE}
+                raise
+            except RequestValidationError as e:
+                return JSONResponse(status_code=422, content={"detail": jsonable_encoder(e.errors())}, headers=NO_STORE)
+            resp.headers.update(NO_STORE)
+            return resp
+        return no_store
+
+
+router = APIRouter(prefix="/api/v2/holdings", tags=["v2-holdings"], dependencies=[Depends(require_local)], route_class=NoStoreRoute)
 W = [Depends(require_json)]
 
 

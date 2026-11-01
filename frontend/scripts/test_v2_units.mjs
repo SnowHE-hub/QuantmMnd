@@ -224,7 +224,7 @@ const pt = AS.parseTickerInput('600519.sh，000858.SZ 600519 abc、830799.BJ');
 check('U29. 代码输入：合法的转大写去重，不合法的（缺后缀、乱写）单列出来、不加入', JSON.stringify(pt.tickers) === JSON.stringify(['600519.SH', '000858.SZ', '830799.BJ']) && JSON.stringify(pt.invalid) === JSON.stringify(['600519', 'abc']), JSON.stringify(pt));
 const badges = ['verified', 'minor_mismatch', 'binding_mismatch', 'mismatch', 'unsourced_number', 'missing_evidence'].map((s) => AS.claimBadge({ status: s, status_cn: `cn-${s}` }));
 check('U30. 核验徽章：verified / minor_mismatch → verified；binding_mismatch 单独一类；其余 → 被删（文字带后端的 status_cn）',
-  JSON.stringify(badges.map((x) => x.kind)) === JSON.stringify(['verified', 'verified', 'binding_mismatch', 'removed', 'removed', 'removed']) && badges[3].label.includes('被删') && badges[3].label.includes('cn-mismatch') && badges[2].label.includes('binding_mismatch'),
+  JSON.stringify(badges.map((x) => x.kind)) === JSON.stringify(['verified', 'verified', 'binding_mismatch', 'removed', 'removed', 'removed']) && badges[3].label.includes('被删') && badges[3].label.includes('cn-mismatch') && badges[2].label.includes('binding_mismatch') && badges[2].label.includes('cn-binding_mismatch') && badges[1].label.includes('cn-minor_mismatch'),
   badges.map((x) => x.label).join(' | '));
 const tr = AS.toolTrace({ tools_used: ['financials', 'forecasts', 'financials'], as_of: '2026-10-26' });
 check('U31. 工具调用轨迹：按调用顺序、重复调用各占一行，每一步带响应的 as_of；没有调用时为空',
@@ -246,17 +246,23 @@ const seenAs = [];
 globalThis.fetch = async (url, init = {}) => {
   seenAs.push({ url: String(url), method: init.method, headers: init.headers ?? {}, body: init.body ?? null });
   const json = (obj, status) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
-  return seenAs.length === 1 ? json({ request_id: 'r', status: 'ok', tools_used: [] }, 200) : json({ detail: { errors: [{ field: 'question', msg: '问题里出现了本机持仓库的账户名' }] } }, 422);
+  return seenAs.length === 1 ? json({ request_id: 'r', status: 'ok', tools_used: [] }, 200)
+    : json({ detail: { errors: MANY.map((msg) => ({ field: 'question', msg })) } }, 422);
 };
+// 多条拒绝原因（S2 Judge M3b：只显示第一条的变异原来抓不到）：三条都要原样、按顺序保留
+const MANY = ['问题里出现了本机持仓库的账户名', '问题里写了具体的股数（"… 股 / 手 / shares"），可能是自己的持仓', '按隐私规则这段问题不会发给外部模型'];
 const ok1 = await AS.assistantApi.ask(b2);
 const ng1 = await AS.assistantApi.ask(b1);
 globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
 const net = await AS.assistantApi.ask(b2);
 const s0 = seenAs[0];
-check('U33. /ask 调用：POST 相对路径 /api/v2/assistant/ask、带 X-QM-Local: 1 与 JSON、请求体 = buildAskBody 的结果；422 返回分类后的原因；网络错误不抛异常',
+const turnSrc = strip(fs.readFileSync(path.join(src, 'components', 'assistant', 'AssistantTurn.tsx'), 'utf8'));
+const errBlock = turnSrc.slice(turnSrc.indexOf('const ErrorBlock'), turnSrc.indexOf('export const AssistantTurn'));
+check('U33. /ask 调用：POST 相对路径 /api/v2/assistant/ask、带 X-QM-Local: 1 与 JSON、请求体 = buildAskBody 的结果；422 的多条原因全部按顺序保留、错误块逐条显示（不截断）；网络错误不抛异常',
   s0.url === '/api/v2/assistant/ask' && s0.method === 'POST' && s0.headers['X-QM-Local'] === '1' && s0.headers['Content-Type'] === 'application/json' && s0.body === JSON.stringify(b2)
-    && ok1.ok && ok1.data.request_id === 'r' && !ng1.ok && ng1.error.kind === 'privacy' && !net.ok && net.error.kind === 'network' && net.error.status === 0,
-  `${s0.method} ${s0.url} ${s0.headers['X-QM-Local']} · ${ng1.ok ? '' : ng1.error.kind} · ${net.ok ? '' : net.error.kind}`);
+    && ok1.ok && ok1.data.request_id === 'r' && !ng1.ok && ng1.error.kind === 'privacy' && JSON.stringify(ng1.error.messages) === JSON.stringify(MANY)
+    && /e\.messages\.map\(/.test(errBlock) && !/messages\.(slice|filter|find)\(|messages\[0\]/.test(errBlock) && !net.ok && net.error.kind === 'network' && net.error.status === 0,
+  `${s0.method} ${s0.url} ${s0.headers['X-QM-Local']} · ${ng1.ok ? '' : `${ng1.error.kind} ${ng1.error.messages.length} 条`} · ${net.ok ? '' : net.error.kind}`);
 // 源码约束：侧栏组件不直接 fetch、不手写 /api 路径；只读助手预算与账户名列表，不读持仓 / 流水 / 估值 / 诊断 / 自选；
 // 不写浏览器存储；没有“带入 / 导入持仓”一类的按钮；不写死日期或兜底数字。
 const asDir = path.join(src, 'components', 'assistant');
@@ -284,6 +290,34 @@ const sbUse = appSrc.match(/<AssistantSidebar\b[\s\S]*?\/>/)?.[0] ?? '';
 if (!sbUse || /holding|position|watch|ticker|account/i.test(sbUse)) asBad.push(`App.tsx：侧栏收到了开关以外的东西：${sbUse}`);
 check('U34. 助手侧栏源码：只经 api/assistant.ts 取数、只读预算与账户名；不读持仓 / 诊断 / 自选、不写浏览器存储、没有“带入持仓”按钮；请求体只由 buildAskBody 生成、tickers 只来自代码框；App 只传开关；不写死日期或兜底数字',
   asBad.length === 0 && Object.keys(asCode).length >= 3, asBad.join('；') || `${Object.keys(asCode).length} 个文件；${sbUse}`);
+
+// ---------------------------------------------------------------- 10. U14：归因分组标题读接口、404 文案不重复状态码、账户列表全站只读一次
+const PM2 = await import('../src/api/postmarket.ts');
+const gt = [PM2.groupTitle('by_pillar', { pillar_score_date: '2026-10-27', style_definition: '60 日年化波动在研究池截面（2026-10-29）的三分位' }),
+  PM2.groupTitle('by_style', { pillar_score_date: '2026-10-27', style_definition: '60 日年化波动在研究池截面（2026-10-29）的三分位' }),
+  PM2.groupTitle('by_pillar', { pillar_score_date: null, style_definition: null }), PM2.groupTitle('by_style', {}), PM2.groupTitle('by_board', null), PM2.groupTitle('by_x', null)];
+const pvSrc = strip(fs.readFileSync(path.join(src, 'components', 'postmarket', 'PostmarketView.tsx'), 'utf8'));
+check('U35. 归因分组标题：四维用接口的 pillar_score_date、风格用接口的 style_definition（评分滞后时照实写那一天）；接口没给就说没给；页面源码不再写死“前一交易日”“60 日”“五分位”',
+  gt[0].includes('2026-10-27') && !gt[0].includes('前一交易日') && gt[1].includes('60 日年化波动在研究池截面（2026-10-29）') && gt[2].includes('没有给出') && gt[3].includes('没有给出') && gt[4] === '按板块' && gt[5] === 'by_x'
+    && !/GROUP_CN|前一交易日、研究池五分位|60 日年化波动三分位/.test(pvSrc) && /groupTitle\(g, a\)/.test(pvSrc),
+  gt.join(' | '));
+const { notFoundDetail } = await import('../src/components/v2/format.ts');
+const panelSrc = strip(fs.readFileSync(path.join(src, 'components', 'v2', 'Panel.tsx'), 'utf8'));
+check('U36. 404 文案：去掉 useApi 错误里重复的“404：”与没有信息量的 Not Found，只留后端给的原因；Panel 用它',
+  notFoundDetail('404：Not Found') === '' && notFoundDetail('404 Not Found') === '' && notFoundDetail('404：2026-10-12 没有正式日报') === '2026-10-12 没有正式日报' && notFoundDetail(null) === '' && notFoundDetail('其他说明') === '其他说明'
+    && /notFoundDetail\(error\)/.test(panelSrc),
+  [notFoundDetail('404：Not Found'), notFoundDetail('404：2026-10-12 没有正式日报')].join(' | '));
+const allSrc = [];
+const walk = (dir) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.(tsx?|jsx?)$/.test(f.name)) allSrc.push(p); } };
+walk(src);
+const accUsers = allSrc.filter((f) => !f.endsWith(path.join('api', 'holdings.ts')) && /holdingsApi\s*\.accounts\(|holdingsApi\s*\.paths\s*\.accounts|\/v2\/holdings\/accounts['"`]/.test(strip(fs.readFileSync(f, 'utf8'))))
+  .map((f) => path.relative(src, f).replace(/\\/g, '/'));
+const appSrc2 = strip(fs.readFileSync(path.join(src, 'App.tsx'), 'utf8'));
+const consumers = allSrc.filter((f) => /useAccounts\(/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith('AccountsContext.tsx')).map((f) => path.basename(f));
+check('U37. 账户列表只在 AccountsContext 里读（App 层的 AccountsProvider 包住全站），盘前 / 持仓 / 盘后 / 助手都用 useAccounts',
+  JSON.stringify(accUsers) === JSON.stringify(['components/v2/AccountsContext.tsx']) && /<AccountsProvider>/.test(appSrc2)
+    && ['D1Plan.tsx', 'HoldingsAdvisorView.tsx', 'PostmarketView.tsx', 'AssistantSidebar.tsx'].every((x) => consumers.includes(x)),
+  `读取处：${accUsers.join(', ')} · 使用处：${consumers.join(', ')}`);
 
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

@@ -250,6 +250,85 @@ def test_api(client):
     assert TestClient(client.app, client=("10.0.0.2", 1)).get("/api/v2/postmarket/2026-10-23/market").status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/api/v2/postmarket/2026-10-23", "/api/v2/postmarket/2026-10-23/attribution",
+                                  "/api/v2/postmarket/2026-10-23/suggestions", "/api/v2/postmarket/2026-10-23/watch"])
+def test_account_responses_are_no_store(client, path):
+    """U14（Judge P4.3-F4 §8.1）：带 account 的响应 Cache-Control: no-store（与 premarket 一致）。"""
+    r = client.get(path, params={"account": "复盘账户"})
+    assert r.status_code == 200 and r.headers.get("cache-control") == "no-store"
+    if not path.endswith("/attribution"):                                   # 归因必须带 account
+        r0 = client.get(path)
+        assert r0.status_code == 200 and "no-store" not in (r0.headers.get("cache-control") or "")
+
+
+def test_full_page_cache_hits_are_byte_identical_and_keyed(client, deps, monkeypatch):
+    """U14：整页按 (交易日, 账户, 输入文件指纹) 缓存；命中时不重算、逐字节相同；换账户 / 日期 / 指纹 / 过期都重算。"""
+    from quantmind.v2.postmarket.cache import PageCache
+    now = [0.0]
+    monkeypatch.setattr(papi, "_PAGE", PageCache(4, 600, clock=lambda: now[0]))
+    fp = [("v1",)]
+    deps.fingerprint_fn = lambda: fp[0]
+    n = [0]
+    real = deps.index_closes_fn
+
+    def counted(codes):
+        n[0] += 1
+        return real(codes)
+    deps.index_closes_fn = counted
+    get = lambda p=None, d="2026-10-23": client.get(f"/api/v2/postmarket/{d}", params=p)  # noqa: E731
+    a1, a2 = get({"account": "复盘账户"}), get({"account": "复盘账户"})
+    assert (a1.headers["x-qm-page-cache"], a2.headers["x-qm-page-cache"]) == ("miss", "hit") and n[0] == 1
+    assert a1.content == a2.content and a2.headers.get("cache-control") == "no-store"       # 命中的个人结果同样 no-store
+    assert get().headers["x-qm-page-cache"] == "miss" and n[0] == 2                          # 不带账户是另一个键
+    assert get(d="latest").headers["x-qm-page-cache"] == "hit" and n[0] == 2                 # latest → 10-23：同一个交易日键
+    assert get(d="2026-10-22").headers["x-qm-page-cache"] == "miss" and n[0] == 3            # 另一个交易日
+    fp[0] = ("v2",)                                                                          # 数据文件变了：全部作废
+    a3 = get({"account": "复盘账户"})
+    assert a3.headers["x-qm-page-cache"] == "miss" and a3.content == a1.content
+    now[0] = 601.0                                                                           # 过期
+    assert get({"account": "复盘账户"}).headers["x-qm-page-cache"] == "miss"
+    deps.fingerprint_fn = None                                                               # 注入数据源、没有指纹：不缓存
+    assert "x-qm-page-cache" not in get({"account": "复盘账户"}).headers
+
+
+def test_page_cache_lru_and_fingerprint_change_drop_entries():
+    from quantmind.v2.postmarket.cache import PageCache
+    c = PageCache(2, 600, clock=lambda: 0.0)
+    calls = []
+    f = lambda k: lambda: calls.append(k) or {"k": k}  # noqa: E731
+    for k in ("a", "b", "a", "c", "b"):                                      # a 用过之后 b 最久没用：c 进来时丢 b
+        c.get_or_compute("2026-10-23", k, ("fp",), f(k))
+    assert calls == ["a", "b", "c", "b"] and c.hits == 1
+    c.get_or_compute("2026-10-23", "a", ("fp2",), f("a"))
+    assert calls[-1] == "a" and len(c._d) == 1                              # 指纹变了：旧条目（含旧的个人结果）全部丢掉
+
+
+def test_input_stamp_tracks_inputs(tmp_path):
+    from quantmind.v2.postmarket.cache import input_stamp
+    data, repo, db = tmp_path / "data", tmp_path / "repo", tmp_path / "h.sqlite"
+    (data / "lake" / "events").mkdir(parents=True)
+    (data / "line_a_v2" / "runs" / "2026-10-23").mkdir(parents=True)
+    (repo / "configs" / "v2").mkdir(parents=True)
+    (data / "line_a_v2" / "runs" / "2026-10-23" / "day_1.json").write_text("{}")
+    db.write_bytes(b"x")
+    fp = lambda: input_stamp(db, data, repo)  # noqa: E731
+    f0 = fp()
+    assert fp() == f0                                                         # 没变就相同
+    (data / "line_a_v2" / "runs" / "2026-10-23" / "f7.parquet").write_bytes(b"12")
+    f1 = fp()
+    assert f1 != f0                                                           # 深层目录里新文件
+    with db.open("ab") as fh:
+        fh.write(b"y")
+    f2 = fp()
+    assert f2 != f1                                                           # 持仓库写入
+    (data / "lake" / "events" / "dividend_20261023.parquet").write_bytes(b"1")
+    f3 = fp()
+    assert f3 != f2
+    (repo / "configs" / "v2" / "exits.yaml").write_text("a: 1")
+    assert fp() != f3
+    assert input_stamp(None, data, repo)[0] == ("holdings", ())
+
+
 def test_access_log_redacts_postmarket_queries():
     from quantmind.v2.api.holdings import redact_path
     assert redact_path("/api/v2/postmarket/2026-10-23?account=%E5%A4%8D") == "/api/v2/postmarket/2026-10-23?***"

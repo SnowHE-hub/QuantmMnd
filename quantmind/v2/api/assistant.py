@@ -7,15 +7,17 @@
 本模块另要求 JSON、拒绝未知字段，并且读写都只接受本机客户端（与持仓接口同一个检查）。
 错误如实返回：输入 / 隐私检查不通过 422，预算用完 429，模型服务出错或网络（含证书校验失败）502，没有密钥 503；
 本次提问中途超预算或超时会返回 200 且 status = budget，附已花费用。
+全部响应 Cache-Control: no-store（holdings.NoStoreRoute，U14）。
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from quantmind.v2.api.holdings import _only, require_json, require_local
+from quantmind.v2.api.holdings import NoStoreRoute, _only, require_json, require_local
 from quantmind.v2.holdings.store import parse_date
 
-router = APIRouter(prefix="/api/v2/assistant", tags=["v2-assistant"], dependencies=[Depends(require_local)])
+# 全部响应（200 / 4xx / 5xx）Cache-Control: no-store（U14，Judge P5.1-S2 §7.1）：/ask 勾选本机持仓诊断时带股数与成本
+router = APIRouter(prefix="/api/v2/assistant", tags=["v2-assistant"], dependencies=[Depends(require_local)], route_class=NoStoreRoute)
 ASK_F = ("question", "tickers", "as_of", "include_holdings", "account")
 
 

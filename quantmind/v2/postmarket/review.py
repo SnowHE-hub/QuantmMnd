@@ -114,6 +114,7 @@ class PMDeps:
     prices_fn: Callable | None = None
     lake: Path = LAKE
     notes: list = field(default_factory=list)
+    fingerprint_fn: Callable | None = None                           # () → 输入文件指纹；None = 整页不缓存（注入数据源的测试）
 
     def forward(self, tickers, d, horizons, pool=None):
         if self.forward_fn is None:
@@ -351,9 +352,13 @@ def full_review(deps: PMDeps, d, account: str | None = None) -> dict:
 
 
 def default_deps() -> PMDeps:
+    """真实数据源。load_refdata 按数据湖文件指纹缓存（refdata._load 的 lru_cache），这里每次构造只是一个轻量包装；
+    整页结果按 (交易日, 账户, 输入文件指纹) 缓存（cache.py，U14）。"""
     from quantmind.v2.holdings.refdata import load_refdata
-    from quantmind.v2.holdings.store import HoldingsStore
-    return PMDeps(cfg=load_cfg(), ref=load_refdata(), store_fn=HoldingsStore.open_existing)
+    from quantmind.v2.holdings.store import HoldingsStore, db_path
+    from quantmind.v2.postmarket.cache import input_stamp
+    return PMDeps(cfg=load_cfg(), ref=load_refdata(), store_fn=HoldingsStore.open_existing,
+                  fingerprint_fn=lambda: input_stamp(db_path()))
 
 
 def main(argv=None) -> None:

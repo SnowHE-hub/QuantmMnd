@@ -21,6 +21,7 @@ import { PostmarketView } from './components/postmarket/PostmarketView';
 import { ArenaLabView } from './components/arena/ArenaLabView';
 import { HoldingsAdvisorView } from './components/holdings/HoldingsAdvisorView';
 import { AssistantSidebar } from './components/assistant/AssistantSidebar';
+import { AccountsProvider } from './components/v2/AccountsContext';
 import { Swords, X } from 'lucide-react';
 import {
   HealthInfo,
@@ -176,6 +177,8 @@ export const App: React.FC = () => {
   };
 
   return (
+    // 本机账户列表在 App 层只读一次，盘前 / 我的持仓 / 盘后复盘 / 研究助手共用（U14）
+    <AccountsProvider>
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans">
       {/* 1. Top Global Header (Time Machine & Rituals) */}
       <Header
@@ -398,5 +401,6 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </AccountsProvider>
   );
 };
