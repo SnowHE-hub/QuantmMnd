@@ -1,0 +1,251 @@
+"""V2 U15：lake_pit 刷新（只写新快照、全部取完才发布、限速、TLS 就停）与"当前快照"指针（符号链接，路径不变则输出逐字节不变）.
+
+全部用临时目录与替身接口，不访问网络、不读 token 文件以外的东西（token 文件是临时目录里的假文件）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import ssl
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from quantmind.data.tushare_provider import DataProviderError  # noqa: E402
+from scripts.v2 import lake_pit_pointer as ptr  # noqa: E402
+from scripts.v2 import refresh_lake_pit as rl  # noqa: E402
+
+TICKERS = ["000001.SZ", "000002.SZ", "600000.SH"]
+
+
+def fake_root(tmp_path: Path, with_current: bool = True) -> Path:
+    root = tmp_path / "qm"
+    lake = root / "data/lake"
+    lake.mkdir(parents=True)
+    for t in ("income", "balancesheet", "cashflow", "fina_indicator_full", "stock_basic_full"):
+        pd.DataFrame({"ts_code": TICKERS}).to_parquet(lake / f"{t}.parquet")
+    (root / "api_key.txt").write_text("TUSHARE_TOKEN：fake-token-for-tests\n", encoding="utf-8")
+    if with_current:
+        cur = root / "data/lake_pit"
+        cur.mkdir()
+        (cur / "income.parquet").write_bytes(b"old-income")
+        (cur / "manifest.json").write_text(json.dumps({"built": "2026-10-22T12:53:29", "tables": {
+            api: {"rows": 3, "tickers": 3, "sha256": "x"} for api in rl.ffv.SPEC}}), encoding="utf-8")
+    return root
+
+
+def rows_for(api: str, ts: str) -> pd.DataFrame:
+    cols = rl.ffv.SPEC[api].split(",")
+    r = dict.fromkeys(cols, None)
+    r.update(ts_code=ts, ann_date="20261028", end_date="20260930")
+    for c in cols:
+        if c not in ("ts_code", "ann_date", "f_ann_date", "end_date", "report_type", "comp_type", "end_type", "update_flag"):
+            r[c] = 1.0
+    if "f_ann_date" in r:
+        r.update(f_ann_date="20261028", report_type="1", update_flag="1")
+    return pd.DataFrame([r])
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """替身 tushare_provider._call：记录每次调用；behaviour(api, ts) 返回 DataFrame 或抛异常。"""
+    from quantmind.data import tushare_provider as tp
+    monkeypatch.setattr(tp, "_MIN_INTERVAL", tp._MIN_INTERVAL)       # 结束后还原
+    monkeypatch.setenv("TUSHARE_TOKEN", "restore-me")
+    monkeypatch.delenv("TUSHARE_HI_URL", raising=False)
+    calls = []
+    state = {"behaviour": lambda api, ts: rows_for(api, ts)}
+
+    def fake(api_name, max_attempts=4, **kw):
+        calls.append((api_name, kw["ts_code"], max_attempts))
+        return state["behaviour"](api_name, kw["ts_code"])
+    monkeypatch.setattr(tp, "_call", fake)
+    return tp, calls, state
+
+
+def run(root, *extra):
+    return rl.main(["--data-root", str(root), "--date", "20261101", "--retry-wait", "0", *extra])
+
+
+def test_full_refresh_publishes_a_new_snapshot_and_leaves_current_untouched(tmp_path, provider):
+    tp, calls, _ = provider
+    root = fake_root(tmp_path)
+    before = (root / "data/lake_pit/income.parquet").read_bytes()
+    assert run(root) == 0
+    snap = root / "data/lake_pit_snapshots/20261101"
+    man = json.loads((snap / "manifest.json").read_text(encoding="utf-8"))
+    assert {k: v["rows"] for k, v in man["tables"].items()} == dict.fromkeys(rl.ffv.SPEC, 3)
+    prov = json.loads((snap / "_provenance.json").read_text(encoding="utf-8"))
+    assert prov["snapshot_date"] == "20261101" and prov["runs"][-1]["params"]["rate_per_min"] == 12.0
+    assert not (root / "data/lake_pit_snapshots/.staging_20261101").exists()
+    assert (root / "data/lake_pit/income.parquet").read_bytes() == before                # 当前快照没动
+    assert not (root / "data/lake_pit").is_symlink()
+    # 限速：provider 全局最小间隔 = 60 / 12 = 5 秒；每次调用只尝试一次（重试由脚本做，先判 TLS）
+    assert tp._MIN_INTERVAL >= 5.0 and {m for *_, m in calls} == {1}
+    assert len(calls) == len(TICKERS) * len(rl.ffv.SPEC)
+    assert "fake-token" not in json.dumps(prov)
+    # 不覆盖：同一天再跑一次直接退出
+    assert run(root) == 2
+
+
+def test_rate_above_12_per_minute_is_refused(tmp_path, provider):
+    with pytest.raises(SystemExit):
+        run(fake_root(tmp_path), "--rate-per-min", "13")
+
+
+def test_tls_error_stops_at_once_and_publishes_nothing(tmp_path, provider):
+    _, calls, state = provider
+    root = fake_root(tmp_path)
+
+    def bad(api, ts):
+        if ts == "000002.SZ":
+            raise DataProviderError(
+                "tushare income failed: HTTPSConnectionPool: Max retries exceeded (Caused by SSLError(SSLCertVerificationError("
+                "1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed')))")
+        return rows_for(api, ts)
+    state["behaviour"] = bad
+    assert run(root) == 4
+    assert not (root / "data/lake_pit_snapshots/20261101").exists()
+    assert calls[-1][1] == "000002.SZ" and not any(t == "600000.SH" for _, t, _ in calls)      # 停在第一次 TLS 错误，后面不再调用
+    runs = json.loads((root / "data/lake_pit_snapshots/.staging_20261101/_runs.json").read_text(encoding="utf-8"))["runs"]
+    assert "tls_stop" in runs[-1]
+
+
+def test_incomplete_fetch_is_not_published_and_can_resume(tmp_path, provider):
+    _, calls, state = provider
+    root = fake_root(tmp_path)
+
+    def flaky(api, ts):
+        if ts == "600000.SH" and api == "cashflow":
+            raise RuntimeError("read timed out")
+        return rows_for(api, ts)
+    state["behaviour"] = flaky
+    assert run(root) == 3
+    assert not (root / "data/lake_pit_snapshots/20261101").exists()                     # 一条都不进快照目录
+    n_first = len(calls)
+    state["behaviour"] = lambda api, ts: rows_for(api, ts)
+    assert run(root) == 0                                                                # 续跑：只补缺的那一份
+    assert len(calls) - n_first == 1 and calls[-1][:2] == ("cashflow", "600000.SH")
+
+
+def test_trial_run_never_publishes(tmp_path, provider):
+    root = fake_root(tmp_path)
+    with pytest.raises(SystemExit):
+        run(root, "--max-tickers", "1")                                                  # 试跑必须 --no-publish
+    assert run(root, "--max-tickers", "1", "--no-publish") == 6
+    assert not (root / "data/lake_pit_snapshots/20261101").exists()
+
+
+def test_completeness_gate_against_current_snapshot():
+    prev = {"tables": {api: {"rows": 1000, "tickers": 100} for api in rl.ffv.SPEC}}
+    ok = {"tables": {api: {"rows": 1010, "tickers": 100} for api in rl.ffv.SPEC}}
+    assert rl.check_complete(ok, prev) == []
+    shrunk = {"tables": {**ok["tables"], "income": {"rows": 500, "tickers": 60}}}
+    assert len(rl.check_complete(shrunk, prev)) == 2
+
+
+def test_tls_detection():
+    assert rl.is_tls_error(ssl.SSLCertVerificationError("certificate verify failed"))
+    try:
+        try:
+            raise ssl.SSLError("bad handshake")
+        except ssl.SSLError as e:
+            raise RuntimeError("tushare income failed") from e
+    except RuntimeError as wrapped:
+        assert rl.is_tls_error(wrapped)
+    assert not rl.is_tls_error(TimeoutError("read timed out")) and not rl.is_tls_error(RuntimeError("抱歉，您每分钟最多访问该接口"))
+
+
+# ---------------------------------------------------------------------------- 指针
+def snapshot(root: Path, date: str, payload: bytes) -> Path:
+    d = root / "data/lake_pit_snapshots" / date
+    d.mkdir(parents=True)
+    (d / "income.parquet").write_bytes(payload)
+    (d / "manifest.json").write_text(json.dumps({"built": "x", "tables": {}}), encoding="utf-8")
+    (d / "_provenance.json").write_text(json.dumps({"snapshot_date": date}), encoding="utf-8")
+    return d
+
+
+def test_pointer_defaults_to_1022_and_switch_is_reversible(tmp_path):
+    root = fake_root(tmp_path)
+    cur = root / "data/lake_pit"
+    st0 = ptr.status(root)
+    assert st0["current_snapshot"] == "20261022" and not st0["is_symlink"]
+    m0 = os.stat(cur / "income.parquet").st_mtime_ns
+    snapshot(root, "20261101", b"new-income")
+    ptr.switch(root, "20261101", dry_run=True, log=lambda *a: None)
+    assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"       # 试运行不动
+    ptr.switch(root, "20261101", log=lambda *a: None)
+    assert cur.is_symlink() and os.readlink(cur) == os.path.join("lake_pit_snapshots", "20261101")
+    assert (cur / "income.parquet").read_bytes() == b"new-income"
+    old = root / "data/lake_pit_snapshots/20261022"
+    assert (old / "income.parquet").read_bytes() == b"old-income" and os.stat(old / "income.parquet").st_mtime_ns == m0   # rename：字节与 mtime 不变
+    ptr.switch(root, "20261022", log=lambda *a: None)                                             # 回退
+    assert (cur / "income.parquet").read_bytes() == b"old-income" and ptr.status(root)["current_snapshot"] == "20261022"
+    log = (root / "data/lake_pit_snapshots/_pointer_log.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["to"] for x in log] == ["20261101", "20261022"]
+    with pytest.raises(SystemExit):
+        ptr.switch(root, "20991231", log=lambda *a: None)
+
+
+def test_unpublished_staging_cannot_be_switched_to(tmp_path):
+    root = fake_root(tmp_path)
+    (root / "data/lake_pit_snapshots/.staging_20261101").mkdir(parents=True)
+    with pytest.raises(SystemExit):
+        ptr.switch(root, ".staging_20261101", log=lambda *a: None)
+    assert not (root / "data/lake_pit").is_symlink()
+
+
+# ---------------------------------------------------------------------------- 只换快照路径、数据相同 → 助手 / DataTools 逐字节不变
+REAL = Path("/home/lenovo/projects/quantmind/data")
+real = pytest.mark.skipif(not (REAL / "lake_pit/manifest.json").exists(), reason="没有真实 lake_pit")
+
+
+def sandbox(tmp_path: Path, layout: str) -> Path:
+    """data/ 下除 lake_pit 外都链接到真实目录；lake_pit 在两个布局下是同一个路径字符串：
+    A = 链接到真实的 10-22 目录（现状）；B = 链接到 lake_pit_snapshots/20261022（copy2 复制，字节与 mtime 相同，模拟切换后）。"""
+    s = tmp_path / "sb" / "data"
+    s.mkdir(parents=True, exist_ok=True)
+    for name in ("lake",):
+        if not (s / name).exists():
+            os.symlink(REAL / name, s / name)
+    if layout == "A":
+        os.symlink(REAL / "lake_pit", s / "lake_pit")
+    else:
+        snap = s / "lake_pit_snapshots/20261022"
+        snap.mkdir(parents=True)
+        for f in (REAL / "lake_pit").iterdir():
+            if f.is_file():
+                shutil.copy2(f, snap / f.name)
+        os.symlink("lake_pit_snapshots/20261022", s / "lake_pit")
+    return s
+
+
+def digest_assistant_and_datatools(data: Path) -> str:
+    from quantmind.line_a.harness.tools_data import DataTools
+    from quantmind.v2.assistant.versions import Versions, version_financials, version_forecasts
+    h = hashlib.sha256()
+    for tk, as_of in (("000928.SZ", "20260506"), ("000637.SZ", "20250830"), ("688981.SH", "20261030"), ("002089.SZ", "20190430")):
+        vs = Versions(lake=data / "lake", lake_pit=data / "lake_pit", frozen_fina=data / "lake/_backup_20261019/fina_indicator_full.parquet")
+        dt = DataTools(lake=data / "lake", as_of=as_of)
+        d = f"{as_of[:4]}-{as_of[4:6]}-{as_of[6:]}"
+        for x in (version_financials(dt.financial_snapshot(tk, periods=4), tk, d, vs),
+                  version_forecasts(dt.forecasts_and_express(tk), tk, d, vs),
+                  DataTools(lake=data / "lake", as_of=as_of, pit_versions=True).financial_snapshot(tk, periods=4)):
+            h.update(json.dumps(x, ensure_ascii=False, default=str).encode())
+    return h.hexdigest()
+
+
+@real
+def test_switching_path_with_identical_data_keeps_assistant_and_datatools_byte_identical(tmp_path):
+    a = digest_assistant_and_datatools(sandbox(tmp_path / "a", "A"))
+    b = digest_assistant_and_datatools(sandbox(tmp_path / "b", "B"))
+    # 两个沙盒的 data 路径不同（tmp/a/sb vs tmp/b/sb），结果里若带路径会不同；这里的输出不含路径，直接比
+    assert a == b
