@@ -189,10 +189,14 @@ FIELD_FAMILY = {t: f for f, ts in TERMS.items() for t in ts if re.fullmatch(r"[a
 FIELD_FAMILY.update({"p_change_min": "net_profit", "p_change_max": "net_profit", "beta_252": "beta",
                      "vol_60_ann_pct": "volatility", "mom_20_pct": "return", "mom_60_pct": "return", "mom_250_pct": "return"})
 # 泛称：正文写"质押 3 笔""质押比例"都可能，泛称"质押"与两个字段都相容
-COMPAT = {"pledge": {"pledge_ratio", "pledge_count"},
-          # 第 6 轮（Judge P6.1-U13 k12）：合并列报项目"吸收存款及同业存放"（depos_ib_deposits）包含这两部分，
-          # 正文写其中一部分的名称时无法区分，算相容；反方向不相容
-          "depos_oth_bfi": {"depos_ib_deposits"}, "depos": {"depos_ib_deposits"}}
+COMPAT = {"pledge": {"pledge_ratio", "pledge_count"}}
+# 合并列报项目 vs 子项（第 7 轮 = U13 返工，Judge P6.1-U13 复验二；替换第 6 轮无条件的 k12 相容）：
+# 正文科目是子项、所引字段是它的合并项目时，看同一条记录里那个子项字段——缺失 / None → 相容（只披露了合并数，无法区分）；
+# 有数值且等于合并值 → 相容；有数值且不等于合并值 → 不相容（记录本身证明正文科目不是这个数）。反方向、子项之间都不相容。
+MERGED_FIELDS = {"depos_ib_deposits": ("depos", "depos_oth_bfi"),          # 吸收存款及同业存放 = 吸收存款 + 同业和其它金融机构存放款项
+                 "accounts_receiv_bill": ("accounts_receiv", "notes_receiv"),  # 应收票据及应收账款
+                 "accounts_pay": ("acct_payable", "notes_payable")}           # 应付票据及应付账款
+MERGED = {m: {FIELD_FAMILY[c]: c for c in comps} for m, comps in MERGED_FIELDS.items()}
 # 派生科目 = 分子字段 − 分母字段（第 3 轮，Judge 复验二 N2；第 4 轮 = U11 加营运资本，Judge 复验三 N3）
 DIFF_DEF = {"minority": ({"n_income"}, {"n_income_attr_p"}),
             "working_capital": ({"total_cur_assets"}, {"total_cur_liab"})}
@@ -336,6 +340,7 @@ class Slot:
     formula_kind: str | None = None       # growth / ratio / diff / other
     partial: bool = False                 # computed：公式里有对不上任何证据的数，叶子不全（不做科目核对）
     label: str = ""
+    recs: dict[str, list[dict]] = field(default_factory=dict)   # 所引字段 → 它所在的记录（合并项目 vs 子项的记录级判断用）
 
 
 def _table(eid: str) -> str:
@@ -464,7 +469,7 @@ def slots_of(c: dict, claims: dict, evidence: dict) -> list[Slot]:
             r = next(x for x in c.get("evidence") or [] if x.get("evidence_id") == eid and x.get("field") == f)
             s, p, d = _rec_meta(eid, rec)
             out.append(Slot(float(rec[f]), _field_unit(f, rec, r.get("unit") or c.get("unit")), [f], s, p, d, {_table(eid)},
-                            label=f"{f}@{eid}"))
+                            label=f"{f}@{eid}", recs={f: [rec]}))
     elif c["claim_type"] == "computed" and c.get("value") is not None:
         inputs = list(c.get("inputs") or [])
         lits, lit_leaf = {}, {}
@@ -493,10 +498,13 @@ def slots_of(c: dict, claims: dict, evidence: dict) -> list[Slot]:
         for _f, rec, eid in cur:
             per |= _rec_meta(eid, rec)[1]
         den_per = {p for _f, rec, eid in den for p in _rec_meta(eid, rec)[1]}
+        recs: dict[str, list[dict]] = {}
+        for f, rec, _eid in allv:
+            recs.setdefault(f, []).append(rec)
         out.append(Slot(float(c["value"]), c.get("unit"), list(dict.fromkeys(f for f, _, _ in allv)), subj, per, dates, tabs,
                         kind="computed", num_fields=[f for f, _, _ in num], den_fields=[f for f, _, _ in den],
                         den_periods=den_per, formula_kind=fk, partial=unmatched or not allv,
-                        label=f"computed {c.get('formula')}"))
+                        label=f"computed {c.get('formula')}", recs=recs))
     return out
 
 
@@ -833,8 +841,23 @@ def _scope_problems(local: str, wide: str, slot: Slot, period: str | None, per_t
     return out
 
 
-def _fam_ok(fam: str, fams: set[str]) -> bool:
-    return fam in fams or bool(COMPAT.get(fam, set()) & fams)
+def _merged_ok(fam: str, slot: Slot | None) -> bool:
+    """正文科目是子项、所引字段是它的合并项目：同一条记录里子项字段缺失 / None / 等于合并值时相容（第 7 轮）。"""
+    if slot is None:
+        return False
+    for f in slot.fields:
+        comp = MERGED.get(f, {}).get(fam)
+        if comp is None:
+            continue
+        recs = slot.recs.get(f) or []
+        if recs and all(_num(r.get(comp)) is None or
+                        abs(_num(r.get(comp)) - float(r[f])) <= 1e-6 * max(1.0, abs(float(r[f]))) for r in recs):
+            return True
+    return False
+
+
+def _fam_ok(fam: str, fams: set[str], slot: Slot | None = None) -> bool:
+    return fam in fams or bool(COMPAT.get(fam, set()) & fams) or _merged_ok(fam, slot)
 
 
 def _item_problem(fam: str, slot: Slot) -> str | None:
@@ -844,8 +867,11 @@ def _item_problem(fam: str, slot: Slot) -> str | None:
     if fam.startswith("?"):                            # 名单外的"X收入"（第 5 轮）：与任何字段都不相容
         return f"正文科目「{fam[1:]}」不在名单里，无法与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）对应"
     if slot.kind == "reported":
-        return None if _fam_ok(fam, fams) else f"正文科目「{fam}」与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）不符"
-    if _fam_ok(fam, fams):
+        if _fam_ok(fam, fams, slot):
+            return None
+        why = "（同一条记录里这个子项另有数值）" if any(fam in MERGED.get(f, {}) for f in slot.fields) else ""
+        return f"正文科目「{fam}」与所引字段 {'、'.join(slot.fields)}（{'、'.join(sorted(fams))}）不符{why}"
+    if _fam_ok(fam, fams, slot):
         return None
     if fam in DIFF_DEF and slot.formula_kind in ("diff", "growth"):
         want_n, want_d = DIFF_DEF[fam]                 # 字段级：少数股东损益 = n_income − n_income_attr_p
