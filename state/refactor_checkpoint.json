@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T18:12:32+11:00",
+ "updated_at": "2026-11-01T18:24:06+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2228,7 +2228,7 @@
       {
        "id": "U13",
        "title": "F7 绑定：金融业（银行/保险/证券）专用科目名单；“收入”泛词只在营业/主营业务/销售前缀下归 revenue；reported 向前找科目分句；括号内科目过滤；归属于少数股东的权益",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "预登记追加 → 开发集 → 新种子测试集一次",
@@ -2236,7 +2236,7 @@
         "新写一批金融业留出探针（开发者未见）由 Judge 评估"
        ],
        "git_commit": "c42ce34",
-       "resume_context": "Beta3 rework (Judge P6.1-U13 review 2, k12): prereg ef1e5bd -> code f0f0db9 (frozen) -> test set once seed 20261048 (95a4f08), merge c42ce34. Record-level conditional compat for 3 merged-vs-component pairs replaces unconditional k12; short forms for interbank deposits. Test: nine-class 1343/1350=99.48%, min class 98.67%, misreject 11/1401=0.79% (same 11). Review-2 26 cases: b1 detected, a2 kept, rest as expected; U13 70, U11 79+22, round-4 42 no regression; 370 tests. Results U1_binding_results.md s11.",
+       "resume_context": "Judge P6.1-U13 复验三 pass；后续 N1–N5 未做（见报告）",
        "depends_on": [
         "U11"
        ],
@@ -2283,8 +2283,25 @@
          "status": "verifying",
          "commit": "c42ce34",
          "note": "Beta3 rework (Judge P6.1-U13 review 2, k12): prereg ef1e5bd -> code f0f0db9 (frozen) -> test set once seed 20261048 (95a4f08), merge c42ce34. Record-level conditional compat for 3 merged-vs-component pairs replaces unconditional k12; short forms for interbank deposits. Test: nine-class 1343/1350=99.48%, min class 98.67%, misreject 11/1401=0.79% (same 11). Review-2 26 cases: b1 detected, a2 kept, rest as expected; U13 70, U11 79+22, round-4 42 no regression; 370 tests. Results U1_binding_results.md s11."
+        },
+        {
+         "at": "2026-11-01T18:24:06+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U13.md；Judge P6.1-U13 复验三 pass：b1 检出、a2 放行；新探针 71 条误拒 2.6%、漏检 0%；r7 逐字节复现；扰动集无退步；规则在当前 financials 字段下生产休眠。非阻塞 N1–N5 登记为后续（computed 比率误拒 c2、NaN 当有值、all→any 变异漏网、扩字段时重跑探针）"
+        },
+        {
+         "at": "2026-11-01T18:24:06+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U13 复验三 pass；后续 N1–N5 未做（见报告）"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U13.md",
+        "at": "2026-11-01T18:24:06+11:00"
+       }
       },
       {
        "id": "U14",
