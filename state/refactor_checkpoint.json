@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T23:11:43+11:00",
+ "updated_at": "2026-11-01T23:29:54+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2886,7 +2886,7 @@
       {
        "id": "U16",
        "title": "外部模型额度使用：Claude Sonnet 5.5 与 GLM-5.3-Flash 作为 A1 参照臂在新留出集上批跑（一周后台、按预算节奏）",
-       "status": "rework",
+       "status": "completed",
        "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "ExternalLLM 支持工具循环（Claude tool_use / GLM OpenAI 兼容），DeepSeek 路径逐字节不变",
@@ -2894,8 +2894,8 @@
         "批跑脚本按预算节奏：Claude 累计 ≤ 80 美元且 11-13 前用到约 75 美元；GLM Flash ≤ 1500 万、FlashX ≤ 300 万 tokens 且 11-28 前用完；超限即停；transient 单元，不装 cron",
         "只发公开材料（assert_public），U12 通过前 0 真实调用；先小规模真实试跑经主控确认再放量"
        ],
-       "git_commit": "4a468e9",
-       "resume_context": "Judge P6.4-U16 rework：代码四条全过；B1 须在 T-054 预登记下追加变更（RC 1,020 停止规则、试跑日志打印 recall 的披露、证据漂移与错误/弃答分计）；放量前需用户确认智谱资源包（P1）与 Claude 控制台花费（P2）",
+       "git_commit": "959881a",
+       "resume_context": "开发与放量完成；批跑单元 qm-u16-t054ext 持续到约 11-28；分析须按预登记（含变更 a–f）",
        "depends_on": [
         "U9",
         "U12"
@@ -2926,8 +2926,31 @@
          "status": "rework",
          "commit": null,
          "note": "Judge P6.4-U16 rework：代码四条全过；B1 须在 T-054 预登记下追加变更（RC 1,020 停止规则、试跑日志打印 recall 的披露、证据漂移与错误/弃答分计）；放量前需用户确认智谱资源包（P1）与 Claude 控制台花费（P2）"
+        },
+        {
+         "at": "2026-11-01T23:29:54+11:00",
+         "status": "verifying",
+         "commit": "959881a",
+         "note": "B1 e5fd27c/e457eb8/ef8f6e5（qm-t035）+ 跟进修复 d972fa2（合并 959881a）"
+        },
+        {
+         "at": "2026-11-01T23:29:54+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.4-U16.md；Judge P6.4-U16 复验二 pass：B1 纯追加且早于放量；d972fa2 未引入少记或多跑；在线核对单价、日志无指标、无异常挂账（RGX 一次超时按设计虚占）。批跑 11-01 23:04 起在跑"
+        },
+        {
+         "at": "2026-11-01T23:29:54+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "开发与放量完成；批跑单元 qm-u16-t054ext 持续到约 11-28；分析须按预登记（含变更 a–f）"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.4-U16.md",
+        "at": "2026-11-01T23:29:54+11:00"
+       }
       }
      ]
     }
