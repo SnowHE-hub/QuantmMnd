@@ -203,6 +203,24 @@ def test_unpublished_staging_cannot_be_switched_to(tmp_path):
     assert not (root / "data/lake_pit").is_symlink()
 
 
+# ---------------------------------------------------------------------------- 快照差异
+def test_snapshot_diff_classifies_new_versions():
+    from scripts.v2.lake_pit_diff import diff_table
+    base = {"report_type": "1", "update_flag": "1", "n_income_attr_p": 1.0, "_row": 0, "_fetched_at": "t0"}
+    old = pd.DataFrame([{"ts_code": "A", "end_date": "20251231", "ann_date": "20260420", "f_ann_date": "20260420", **base},
+                        {"ts_code": "B", "end_date": "20260630", "ann_date": "20260820", "f_ann_date": "20260820", **base}])
+    new = pd.DataFrame([
+        {"ts_code": "A", "end_date": "20251231", "ann_date": "20260420", "f_ann_date": "20260420", **{**base, "_row": 5, "_fetched_at": "t1"}},
+        {"ts_code": "A", "end_date": "20251231", "ann_date": "20260420", "f_ann_date": "20261028", **{**base, "n_income_attr_p": 2.0}},
+        {"ts_code": "B", "end_date": "20260630", "ann_date": "20261029", "f_ann_date": "20261029", **{**base, "n_income_attr_p": 3.0}},
+        {"ts_code": "C", "end_date": "20260930", "ann_date": "20261030", "f_ann_date": "20261030", **base}])
+    r = diff_table(old, new, "income")
+    assert r["by_kind"] == {"restated_same_ann": 1, "new_ann": 1, "new_period": 1}       # 只差 _row / _fetched_at 的不算新版本
+    assert r["correction_versions"] == 2 and r["groups_affected_by_corrections"] == 2 and r["groups_restated_same_ann"] == 1
+    assert r["removed_versions"] == 1 and r["groups_with_removed_versions"] == 1              # B 的原版本在新快照里没了
+    assert r["corrections_effective_after_old_max_f_ann"] == 2
+
+
 # ---------------------------------------------------------------------------- 只换快照路径、数据相同 → 助手 / DataTools 逐字节不变
 REAL = Path("/home/lenovo/projects/quantmind/data")
 real = pytest.mark.skipif(not (REAL / "lake_pit/manifest.json").exists(), reason="没有真实 lake_pit")
