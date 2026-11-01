@@ -37,6 +37,22 @@ BJ = timezone(timedelta(hours=8))
 DATA = Path("/home/lenovo/projects/quantmind/data")
 LAKE = DATA / "lake"
 LAKE_PIT = DATA / "lake_pit"
+# 预登记的 lake_pit 快照：2026-10-22（manifest.json 的 sha256）。U15 以后可能把 data/lake_pit 指针切到新快照
+# （第一次切换时原目录整体改名为 lake_pit_snapshots/20261022/），所以每案都按 sha256 找这一份，找不到就全部停。
+LAKE_PIT_SNAPSHOT, LAKE_PIT_MANIFEST_SHA256 = "20261022", "4f09e721594d5ec2f95af242198a273be2d60ac3de229cc622c57d2d2a0340eb"
+
+
+class SnapshotError(RuntimeError):
+    """登记的 lake_pit 快照找不到或内容变了：证据口径会变，全部停。"""
+
+
+def pinned_lake_pit(data: Path = DATA) -> Path:
+    import hashlib
+    for p in (data / "lake_pit_snapshots" / LAKE_PIT_SNAPSHOT, data / "lake_pit"):
+        m = p / "manifest.json"
+        if m.is_file() and hashlib.sha256(m.read_bytes()).hexdigest() == LAKE_PIT_MANIFEST_SHA256:
+            return p.resolve()
+    raise SnapshotError(f"找不到登记的 lake_pit 快照 {LAKE_PIT_SNAPSHOT}（manifest sha256 {LAKE_PIT_MANIFEST_SHA256[:12]}…）")
 EVAL = DATA / "line_a_v2" / "eval"
 DISTILL_CASES = DATA / "line_a_v2" / "p4" / "t054_distill" / "cases.parquet"
 OUT = DATA / "line_a_v2" / "v2" / "u16_t054"
@@ -316,6 +332,10 @@ class Runner:
             for s in self.state.values():
                 s.stopped = s.stopped or f"证书校验失败，全部停止：{e}"
             return
+        except SnapshotError as e:
+            for s in self.state.values():
+                s.stopped = s.stopped or f"lake_pit 快照不对，全部停止：{e}"
+            return
         self._write(a, rec)
         st.done.add(c["case_id"])
         st.ran += 1
@@ -391,11 +411,12 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
         llm = ExternalLLM(model=arm.model, provider=arm.provider, effort=arm.effort,
                           ledger=Path(cfg["ledger_dir"]) / f"u16_{arm.name}.jsonl", cache_dir=d / "_llm_cache",
                           key_fn=key_fn_for(arm.key_env), guard=guard(), timeout_s=900.0, max_retries=4)
+        pit = pinned_lake_pit()                     # 每案核对：仍是登记的 10-22 快照（找不到抛 SnapshotError，全部停）
         before = used(arm)
         t0 = time.time()
         raw: dict = {}
         try:
-            r = slices.run_slice(llm, ResearchTools(lake, c["as_of"], pit_versions=True, lake_pit=LAKE_PIT), c["ticker"], "A1",
+            r = slices.run_slice(llm, ResearchTools(lake, c["as_of"], pit_versions=True, lake_pit=pit), c["ticker"], "A1",
                                  d / "runs", single=True, v3=True, structured_a1=True, aids=frozenset(), raw_out=raw)
         except Exception as e:  # noqa: BLE001  其他错误（含私密标记命中：没有发出）记为该案出错，与 run_t054 相同
             from quantmind.line_a.harness.llm import BudgetExceededError, TLSInterceptionError
@@ -406,6 +427,7 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
         rec = case_record(c, r, time.time() - t0, gold_facts_a1(lake, c["ticker"], c["as_of"]))
         delta = used(arm) - before
         rec.update({"arm": arm.name, "provider": arm.provider, "model": arm.model, "pit_versions": True,
+                    "lake_pit": LAKE_PIT_SNAPSHOT,
                     "cost_usd": round(delta, 6) if arm.unit == "usd" else 0.0, "tokens": int(delta) if arm.unit == "tokens" else 0,
                     "n_withheld": sum(len(v.get("withheld", [])) for v in raw.values() if isinstance(v, dict))})
         return rec

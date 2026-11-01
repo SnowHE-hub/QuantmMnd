@@ -188,6 +188,39 @@ def test_tls_failure_stops_all_arms(tmp_path):
     assert all("证书" in v["stopped"] for v in res.values()) and len(fake.calls) == 1
 
 
+def test_lake_pit_pinned_to_registered_snapshot_across_pointer_switch(tmp_path, monkeypatch):
+    """预登记的 lake_pit 是 10-22 快照：指针切换前读 data/lake_pit，切换后（原目录改名到 lake_pit_snapshots/20261022）读那里；
+    两处都不是登记的那份就 SnapshotError。"""
+    import hashlib
+    man = b'{"built": "2026-10-22T12:53:29"}'
+    monkeypatch.setattr(tx, "LAKE_PIT_MANIFEST_SHA256", hashlib.sha256(man).hexdigest())
+    (tmp_path / "lake_pit").mkdir()
+    (tmp_path / "lake_pit" / "manifest.json").write_bytes(man)
+    assert tx.pinned_lake_pit(tmp_path) == (tmp_path / "lake_pit").resolve()
+    snap = tmp_path / "lake_pit_snapshots"
+    snap.mkdir()
+    (tmp_path / "lake_pit").rename(snap / "20261022")                          # 切换：原目录改名
+    (snap / "20261101").mkdir()
+    (snap / "20261101" / "manifest.json").write_bytes(b'{"built": "2026-11-01"}')
+    (tmp_path / "lake_pit").symlink_to(snap / "20261101")                    # 指针指向新快照
+    assert tx.pinned_lake_pit(tmp_path) == (snap / "20261022").resolve()
+    (snap / "20261022" / "manifest.json").write_bytes(b"changed")
+    with pytest.raises(tx.SnapshotError):
+        tx.pinned_lake_pit(tmp_path)
+
+
+def test_snapshot_error_stops_all_arms(tmp_path):
+    fake = Fake(raise_at=1, exc=tx.SnapshotError("gone"))
+    res = _runner(tmp_path, [_arm("RC", cap=100.0), _arm("RG", unit="tokens", cap=100.0)], fake, Clock(),
+                  mode="full", start=T0 - timedelta(hours=20)).run()
+    assert all("lake_pit" in v["stopped"] for v in res.values()) and len(fake.calls) == 1
+
+
+@pytest.mark.skipif(not (tx.DATA / "lake_pit" / "manifest.json").exists(), reason="没有真实 lake_pit")
+def test_registered_sha_matches_current_lake_pit_snapshot():
+    assert tx.pinned_lake_pit().name in ("lake_pit", "20261022")
+
+
 def test_three_consecutive_errors_stop_the_arm(tmp_path):
     fake = Fake(error_at={"c001", "c002", "c003"})
     res = _runner(tmp_path, [_arm("RC", cap=100.0)], fake, Clock(), mode="full", start=T0 - timedelta(hours=20)).run()
