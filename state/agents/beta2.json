@@ -6,15 +6,43 @@
  "tasks": {
   "U2": {
    "status": "completed",
-   "commits": ["d6c414e", "eaaa8d4", "132a6d1", "f17044a", "9871557", "merge e80cbff", "state f1cb54a", "follow-up b69bad1"],
+   "commits": [
+    "d6c414e",
+    "eaaa8d4",
+    "132a6d1",
+    "f17044a",
+    "9871557",
+    "merge e80cbff",
+    "state f1cb54a",
+    "follow-up b69bad1"
+   ],
    "notes": "Judge P6.1-U2 review 2 pass (fb752ac). Round 2: deterministic all pass; M2 lookahead 10 -> 0 pass at the power boundary; M1 underpowered. Follow-up b69bad1: merged-code numbers after 9871557 (stale exposure 0.90%, (b) 3.0%, from Judge rerun, checked against its JSON); M1 registered as known open item (re-evaluate M1 / C2 / C3 / R2.1 when assistant caches with question text exist).",
    "blockers": []
   },
   "U10": {
    "status": "completed",
-   "commits": ["qm-t035 6a85dd1", "4d2529e", "follow-up 514a979", "qm-t035 0c96431"],
+   "commits": [
+    "qm-t035 6a85dd1",
+    "4d2529e",
+    "follow-up 514a979",
+    "qm-t035 0c96431"
+   ],
    "notes": "Judge P6.1-U10 pass (fb752ac). Follow-up 514a979: shared version logic in quantmind/v2/pit_versions.py (Line A no longer imports the assistant; assistant re-exports the same objects); _version shape of corrected records unified with the assistant layer (test). qm-t035 0c96431: T-054.md notes that the 7 look-ahead claims all passed the verifier (checked in cached checks) and the three conditions for turning pit_versions on next round.",
-   "blockers": ["Turning DataTools.pit_versions on is an owner decision for the next T-054 round (conditions written in T-054.md)"]
+   "blockers": [
+    "Turning DataTools.pit_versions on is an owner decision for the next T-054 round (conditions written in T-054.md)"
+   ]
+  },
+  "U15": {
+   "status": "in_progress",
+   "commits": [
+    "fc4f7f7",
+    "df89b7b",
+    "63934e6"
+   ],
+   "notes": "refresh script (new snapshot dir only, publish when complete, <=12/min, stop on TLS, blackout windows for production, STOP file), pointer = symlink at data/lake_pit (default 10-22, not switched), switch check A/B byte-identical for four-dim / v4 / assistant. Real refresh qm-beta2-lakepit: first run 17:53 (fc4f7f7) stopped 18:09:40 after a ticker to add blackout windows; resumed 18:09:43 same date 20261101 (63934e6), ETA main pass ~2026-11-03 15:30 AEDT.",
+   "blockers": [
+    "real refresh still running; diff vs 10-22 and doc section 6 after it publishes"
+   ]
   }
  }
 }
