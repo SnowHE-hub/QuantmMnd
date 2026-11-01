@@ -174,6 +174,20 @@ def first_day_closes(codes_dates: pd.DataFrame) -> pd.Series:
 
 def build_overlay(dates, labels: pd.DataFrame, cfg: dict, cal: Calendar, live: bool, ext_root=None,
                   series=None, ipo: pd.DataFrame | None = None, first_close: pd.Series | None = None) -> pd.DataFrame:
+    """live：每个 D' 先按 fetched_at ≤ D' 09:15 截取快照**再**去重（load_series(as_of_fetch=cutoff)）。
+    不能先去重再过滤：截止之后的重拉会在去重时顶掉截止之前的同主键记录，随后又被 live 规则滤掉，补建出来的叠加层就成了空行。
+    backfilled：用全部快照（同主键取最晚拉到的），整行标 backfilled。"""
+    if live and series is None:
+        rows = []
+        for d in dates:
+            cut = cutoff_bj(cal.shift(pd.Timestamp(d), 1), cfg)
+            s = prep_global(cfg, ext_root, glob=load_series("index_global", ext_root, as_of_fetch=cut),
+                            fx=load_series("fx_daily", ext_root, as_of_fetch=cut))
+            ip = load_series("new_share", ext_root, as_of_fetch=cut) if ipo is None else ipo
+            fc = first_close if first_close is not None else \
+                first_day_closes(ip[["ts_code", "issue_date"]] if len(ip) else pd.DataFrame())
+            rows.append(overlay_row(d, labels, cfg, cal, s, ip, fc, live))
+        return pd.DataFrame(rows).set_index("decision_date")
     series = series if series is not None else prep_global(cfg, ext_root)
     ipo = load_series("new_share", ext_root) if ipo is None else ipo
     if first_close is None:

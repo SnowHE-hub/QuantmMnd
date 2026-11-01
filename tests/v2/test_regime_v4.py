@@ -676,3 +676,29 @@ def test_run_day_positive_control_writes(tmp_path, monkeypatch):
     assert r["status"] == "written" and out.exists() and r["prefix_identical_days"] == 199
     man = json.loads(out.with_name(out.name.replace(".parquet", ".manifest.json")).read_text(encoding="utf-8"))
     assert man["ew_ret_formula"]["current"] == "window_product" and man["ew_ret_formula"]["first_row_new_formula"] == "2026-11-02"
+
+
+# ---------------------------------------------------------------- Judge P6.2 复验三（2026-11-01）：live 叠加层先截取再去重
+def test_live_overlay_uses_pre_cutoff_snapshot_when_refetched_after_cutoff(tmp_path):
+    """快照 A（截止前 06:10 拉到）+ 快照 B（截止后 10:00 重拉，同主键、值不同）：补建 D' 叠加层必须用 A。
+    旧写法先去重（B 顶掉 A）再按 fetched_at 过滤（B 被滤掉）→ 空行。"""
+    cal = Calendar(pd.bdate_range("2026-10-01", "2026-11-30"))
+    d = pd.Timestamp("2026-11-05")                                     # D' = 11-06，截止 11-06 09:15 北京
+    lab = _labels(cal.between("2026-10-01", "2026-11-05"), "offense")
+    a = pd.DataFrame({"ts_code": "SPX", "trade_date": ["20261104", "20261105"], "close": [100.0, 96.0],
+                      "fetched_at": "2026-11-06T06:10:00.000+08:00"})
+    b = a.assign(close=[100.0, 90.0], fetched_at="2026-11-06T10:00:00.000+08:00")
+    xd.write_snapshot("index_global", a, "A", tmp_path)
+    xd.write_snapshot("index_global", b, "B", tmp_path)
+    ov_ = ov.build_overlay([d], lab, CFG, cal, live=True, ext_root=tmp_path, first_close=pd.Series(dtype=float))
+    row = ov_.iloc[0]
+    assert np.isclose(row["ext_spx_ret"], -0.04)                       # A 的 96 / 100 − 1，不是 B 的 −10%，也不是空
+    assert row["ext_shock"] == 1.0 and row["overlay_state"] == "range_rotation"
+    assert not bool(row["backfilled"])
+    back = ov.build_overlay([d], lab, CFG, cal, live=False, ext_root=tmp_path, first_close=pd.Series(dtype=float))
+    assert np.isclose(back.iloc[0]["ext_spx_ret"], -0.10)             # 回填（描述性）用最晚拉到的 B，并标 backfilled
+    assert bool(back.iloc[0]["backfilled"]) is True
+    only_b = tmp_path / "only_b"
+    xd.write_snapshot("index_global", b, "B", only_b)                    # 只有截止后的拉取 → live 为空（盘前拿不到）
+    assert np.isnan(ov.build_overlay([d], lab, CFG, cal, live=True, ext_root=only_b,
+                                     first_close=pd.Series(dtype=float)).iloc[0]["ext_spx_ret"])
