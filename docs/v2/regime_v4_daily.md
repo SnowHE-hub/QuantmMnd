@@ -21,7 +21,11 @@ v4 只作影子：不进盘前计划、A5、竞技场；接口 `/api/v2/regime-v
   建标签逐日一个单元，某天失败就停在那天（后面的日子与迟到的叠加层都不跑）；产物都是整文件原子写入。写 D 之前 `build` 还会核对：D 的中证全指 / 沪深 300 收盘有值、
   回购快照覆盖到 D 的资金面观测日，否则报错不写（避免缺数据时标签静默变错）。
 - **单实例**：每种模式一把锁（`~/t030_scratch/locks/regime_v4_daily_close.lock` / `_premarket.lock`，`flock -n`），同一模式已有实例在跑时退出码 75；
-  两种模式互不阻塞。两者都可能建同一个 D′ 的叠加层，但单元经同一把全局重任务锁串行，后建的一次只与已有文件比对（相同 → identical）。
+  两种模式互不阻塞。两者都可能建同一个 D′ 的叠加层（close 补迟到的、premarket 09:15 之后手工补）。
+  **「两种模式的单元串行运行」「同一个叠加层第二次建只做比对（write_or_compare：相同 → identical，不同 → 另存 conflict 并报错）」这两点
+  都依赖两种模式用同一把 `QM_HEAVY_LOCK`**：两条 cron 都带 `QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock`；
+  手工运行时也要带同一个值——不带的话 run_unit 用缺省锁 `~/t030_scratch/locks/heavy.lock`，和 cron 起的单元不是同一把锁，
+  两个单元可能同时建同一个叠加层（两边都是 tmp → replace 原子写，结果相同，但不再保证「第二次只做比对」）。
 - **全局重任务锁**：单元经 `scripts/v2/run_unit.sh` 起，`QM_HEAVY_LOCK` 的约定与 `daily_v2.sh` 相同（cron 行带
   `QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock`，与手工 heavy_run 任务、V2 每日增量互相排队）。
 - **隔离试跑**：`QM_V2_OUT`（产物根）、`QM_V2_MARKET_EXT`（取数快照根）有值时**会传进单元**（`systemd-run --user` 不继承调用者环境，脚本显式带上；
@@ -32,7 +36,7 @@ v4 只作影子：不进盘前计划、A5、竞技场；接口 `/api/v2/regime-v
   75 同一模式已有实例；120 / 121 / 124 / 125 / 128 / 137 同 `run_unit.sh`。
 - 其他选项：`close --as-of D`、`close --from D1 --to D2`、`close --fetch-only`（只拉收盘类数据）、`premarket --for D′`、`--dry-run`。
 
-## 建议的 cron（主控请用户确认后再装）
+## cron（2026-11-01 用户同意后由主控安装，下面是装上的两行）
 时间按悉尼本地时间写。北京时间 = 悉尼夏令时（AEDT，UTC+11）− 3 小时；悉尼标准时（AEST，UTC+10，2027-04-04 起）− 2 小时。
 ```
 # (a) 收盘后，一天两次：AEDT 07:45 / 09:45 = 北京 04:45 / 06:45（排在 V2 每日增量 04:30 / 07:30 之后；第二次应对生产 done 晚）
@@ -40,6 +44,7 @@ v4 只作影子：不进盘前计划、A5、竞技场；接口 `/api/v2/regime-v
 # (b) 盘前：AEDT 10:30 = 北京 07:30（北京 07:30～08:00 之间；汇率日线大概率已可得）
 30 10 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/regime_v4_daily.sh premarket >> /home/lenovo/t030_scratch/logs/daily/regime_v4.log 2>&1
 ```
+- **运维提醒：2027-04-04 起 premarket 那行改为 `30 9 * * 1-5`**（crontab 里已加注释）。
 - **4 月夏令时结束后**（2027-04-04 起 AEST）：(a) 不用改（07:45 / 09:45 AEST = 北京 05:45 / 07:45）；
   (b) 改成 `30 9 * * 1-5`（09:30 AEST = 北京 07:30）——不改的话 10:30 AEST = 北京 08:30，离 09:15 截止只剩 45 分钟，还来得及但余量小。
   也可以在 crontab 里设 `CRON_TZ=Asia/Shanghai` 后直接写北京时间（(a) `45 4,6 * * 2-6`、(b) `30 7 * * 1-5`），但要先确认本机 cron 支持 CRON_TZ。
@@ -50,6 +55,11 @@ v4 只作影子：不进盘前计划、A5、竞技场；接口 `/api/v2/regime-v
   用前一天 (b) 拉到的时段补建 D′ 的叠加层。(a) 只依赖数据湖与价格面板，不依赖 V2 每日增量的产物。
 
 ## 实跑记录
+### 2026-11-01 修复：live 叠加层先按截止时刻截取快照、再去重（Judge P6.2 复验三）
+之前 live 模式先把所有快照去重（同主键取最晚拉到的）、再按 fetched_at ≤ D′ 09:15 过滤：截止之后的重拉会顶掉截止之前的记录，
+随后又被过滤掉，补建出来的叠加层成了空行。现在每个 D′ 用 `load_series(..., as_of_fetch=D′ 09:15)` 先截取再去重；
+测试 `test_live_overlay_uses_pre_cutoff_snapshot_when_refetched_after_cutoff`（快照 A 截止前 + 快照 B 截止后 → 用 A）。第一次真实的 premarket 是 11-02 AEDT 10:30，修复在那之前合并。
+
 ### 2026-11-01 02:52 AEDT（北京 10-31 23:52），工作树 qmv2-alpha，cron 一样的干净环境（beaa48f 版本）
 `env -i XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash scripts/v2/regime_v4_daily.sh …`
 - `close`：last_built 2026-10-30、生产最后 done 2026-10-30 → "up to date"，rc 0，没有起单元。
