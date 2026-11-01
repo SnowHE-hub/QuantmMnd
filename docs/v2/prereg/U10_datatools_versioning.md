@@ -32,3 +32,14 @@ T-054 全部 19 个完整臂（760 次运行，含 U7 / U8）里引用财报类�
 - 没有改调用方：Line A 每日运行（as_of = 当日）打开与否输出都一样，所以不需要改；助手继续用自己的版本化（Sources 构造的 DataTools 是默认关闭的）。
 - lake_pit 是 2026-10-22 的快照，之后的更正查不到；需要例行刷新 lake_pit（Judge §3.4），否则历史 as_of 的版本化随时间退化。
 - `pit_fundamentals.py` 没有改（四维不受影响）。
+
+## 5. 验收后的跟进（Judge `docs/v2/judge/P6.1-U10.md` §4，11-01）
+- **分层**：`Versions`、`pit_versions`、`tol_of`、`_same`、`version_tag`、`WITHHELD_REASON` 挪到中立模块 `quantmind/v2/pit_versions.py`；
+  `tools_data._pit_view` 改为从那里 import，不再 import `quantmind.v2.assistant`。`assistant/versions.py` 从同一模块 re-export，助手层用的是同一份实现，
+  快报 / 预告取代与 superseded 摘要仍留在助手模块。代码是原样搬移，没有改逻辑。
+  测试 `test_line_a_does_not_import_the_assistant_module` 检查 tools_data 的源码里没有 `quantmind.v2.assistant`，并检查助手层的 `Versions` / `pit_versions` 与中立模块是同一个对象。
+- **`_version` 形状统一**：打开开关后被换版的记录，`_version` 与助手层相同：ann_date、effective_from、source = lake_pit、supersedes（同一记录更早生效的版本，"编号@生效日"）、pit_corrected。
+  没被改动的记录仍然不加 `_version`，这样生产输出才能逐字节不变。withheld 的说明与助手层用同一段文字。
+  测试 `test_version_shape_matches_the_assistant_layer` 用一个三版本的例子，比对两层的 `_version` 与数值逐键相同。
+- 回归：默认关闭仍与 ab81865 的代码逐字节相同，生产打开仍逐字节相同，这两组测试照常通过；
+  `tests/v2/test_assistant*.py`、`test_datatools_versions.py`、`tests/test_line_a_*.py` 等 407 条全过。

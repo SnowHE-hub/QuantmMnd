@@ -108,13 +108,21 @@ class DataTools:
         return out
 
     def _pit_view(self, table: str, ticker: str, recs: list[dict]) -> tuple[list[dict], list[dict]]:
-        """pit_versions = True 时：每条财报记录换成 as_of 时已生效的版本（版本认定与 V2 助手同一套：quantmind.v2.assistant.versions.pit_versions，
+        """pit_versions = True 时：每条财报记录换成 as_of 时已生效的版本（版本认定在中立模块 quantmind.v2.pit_versions，与 V2 助手同一套：
         同日 update_flag 重复合并成一版、取值绝对容差、当时版本为空的字段置空）。只在 lake_pit 里存在生效日 > as_of 的版本时才改：
         - 数据湖这一行等于当时生效版本的某一行：原样保留；
-        - 否则全部工具字段换成当时版本的值，并加 _version = {effective_from, pit_corrected}（不写出未来版本的数或日期）；
+        - 否则全部工具字段换成当时版本的值，并加 _version（与助手层同一形状：ann_date、effective_from、source、supersedes、pit_corrected；
+          不写出未来版本的数或日期）；
         - 全部版本都在 as_of 之后才生效：不给这条记录，在 withheld 里列出（id、报告期、公告日、原因；不用 evidence_id 键，免得进证据池）。
         生效日未知（财务指标的 T-039 可用日为空）的版本不参与判断；lake_pit 里没有这一份的记录原样保留。"""
-        from quantmind.v2.assistant.versions import Versions, _same, pit_versions, tol_of
+        from quantmind.v2.pit_versions import (
+            WITHHELD_REASON,
+            Versions,
+            _same,
+            pit_versions,
+            tol_of,
+            version_tag,
+        )
         if not hasattr(self, "_vs"):
             pit = self.lake_pit or (self.lake.parent / "lake_pit")
             self._vs = Versions(lake=self.lake, lake_pit=pit, frozen_fina=self.lake / "_backup_20261019" / "fina_indicator_full.parquet")
@@ -134,8 +142,7 @@ class DataTools:
                 out.append(rec)
                 continue
             if not vis:
-                held.append({"id": rec["evidence_id"], "end_date": rec["end_date"], "ann_date": rec["ann_date"],
-                             "reason": "lake_pit 里这一期只有 as_of 之后才生效的版本，as_of 当时的数值不可考，不给数值"})
+                held.append({"id": rec["evidence_id"], "end_date": rec["end_date"], "ann_date": rec["ann_date"], "reason": WITHHELD_REASON})
                 continue
             eff, rep, rows = vis[-1]
             if any(all(_same(rec.get(f), rv[f], tol) for f in fields) for rv in rows):
@@ -143,7 +150,7 @@ class DataTools:
                 continue
             new = dict(rec)
             new.update({f: rep[f] for f in fields})
-            new["_version"] = {"effective_from": eff, "pit_corrected": True}
+            new["_version"] = version_tag(rec["evidence_id"], rec["ann_date"], eff, [e for e, _, _ in vis[:-1]], corrected=True)
             out.append(new)
         return out, held
 
