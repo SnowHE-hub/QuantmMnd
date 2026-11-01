@@ -24,4 +24,23 @@ for p in glob.glob('/home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_extern
         prov=o.get('provider','?'); c[prov]+=float(o.get('cost_usd') or 0); t[prov]+=int(o.get('tokens') or (o.get('usage') or {}).get('total_tokens') or 0)
 for k in sorted(set(c)|set(t)): print(f"   {k}: 费用 ${c[k]:.4f}，tokens {t[k]:,}")
 PY
+echo "== U16 批跑（qm-u16-t054ext）：单元 $(systemctl --user is-active qm-u16-t054ext 2>/dev/null || true)"
+U16_ACTIVE=$(systemctl --user is-active qm-u16-t054ext 2>/dev/null || true) python3 - <<'PY' 2>/dev/null
+import json, os
+O='/home/lenovo/projects/quantmind/data/line_a_v2/v2/u16_t054'
+try: st=json.load(open(O+'/runner_state.json'))
+except Exception: st={}
+act=os.environ.get('U16_ACTIVE')=='active'
+for a in ('RC','RG','RGX'):
+    p=f'{O}/t054_{a}_holdout8/results.jsonl'
+    rows=[json.loads(x) for x in open(p) if x.strip()] if os.path.exists(p) else []
+    s=(st.get('arms') or {}).get(a)
+    if s and s.get('stopped'): how='已停：'+s['stopped']
+    elif s and act: how='在跑'
+    elif s: how='没在跑（单元未运行、也没记停止原因：可能被杀或中断，要人工重起）'
+    else: how='未启动'
+    err=sum(str(r.get('status','')).startswith('error') for r in rows)
+    print(f"   {a}: 已完成 {len(rows)} 案（出错 {err}）；{how}"[:220])
+print(f"   进度更新于 {st.get('updated','—')}；STOP 文件{'有' if os.path.exists(O+'/STOP') else '无'}")
+PY
 echo "== GPU：$(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader 2>/dev/null)"

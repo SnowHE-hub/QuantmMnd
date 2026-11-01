@@ -85,10 +85,16 @@ U12：两个线程 / 两个进程在预算边界同时调用最多放行一个�
 
 Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"来自账户里的资源包，代理不能登录智谱后台核对。请在智谱后台（资源包 / 费用页面）确认：
 
-1. **资源包的到期日**：✔ 已由用户 11-01 提供 **2026-11-29**，两个包都已登记（`configs/v2/llm_budget.yaml` v3）。
-   如果后台显示的到期时刻不是当天 23:59，请告知，改登记前一天更稳妥。
-2. **资源包是否覆盖 `glm-5.3-flash` 和 `glm-5.3-flashx`**：**仍待确认**。资源包的适用模型列表里要有这两个模型编码。
-   不覆盖的那个，请把它从 `packs` 里删掉（删掉后该模型的调用会因"没有登记免费资源包"被拒绝），否则会按付费计费而本地预算不知道。
+用户 11-01 已在后台核对，两件事都成立：
+
+1. **资源包的到期日**：✔ 两个包都在 **2026-11-29 11:11:04**（北京时间）到期，已登记 `expires_on: 2026-11-29`（`configs/v2/llm_budget.yaml` v3）。
+   - 代码按日期比较，11-29 当天全天放行，**不拦 11:11 以后的调用**。
+   - 所以批跑的 GLM 截止时间定在 **11-28 00:00**（北京时间），早于 11-29 11:11，不会在到期之后发请求。
+   - 其他用法如果要在 11-29 当天调用 GLM，必须自己在 11:11 之前停。
+2. **资源包是否覆盖 `glm-5.3-flash` 和 `glm-5.3-flashx`**：✔ 覆盖。
+   - Flash 包余量 14,952,612，正好少了本地账本记的 47,388 tokens（冒烟 279 + 试跑 47,109）。
+   - FlashX 包写明"适用于 glm-5.3-flashx"，余量 3,000,000，未动。
+   - Claude 控制台本月支出 US$0.14，与账本的 0.145116 美元一致。
 
 `expires_on: null` 视为未登记，调用一律拒绝（报错"请在智谱后台确认资源包到期日并登记"）。
 
@@ -103,14 +109,46 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
 | 臂 | 软上限 | 截止 | 硬上限 |
 |---|---|---|---|
 | RC | 75 美元 | 11-13 | 80 美元，窗口到 11-14 |
-| RG | 1,485 万 tokens | 11-28 | 1,500 万，11-29 到期 |
-| RGX | 297 万 tokens | 11-28 | 300 万，11-29 到期 |
+| RG | 1,485 万 tokens | 11-28 00:00 | 1,500 万，11-29 11:11 到期 |
+| RGX | 297 万 tokens | 11-28 00:00 | 300 万，11-29 11:11 到期 |
 
 - **RC 的案例数上限 1,020**（含试跑的 2 案）：这是预登记写的 RC 区间上界。试跑实测每案约 0.072 美元，只按预算会跑到约 1,040 案，
   超出预登记范围，所以写死上限（约 73.4 美元，主控 11-01 决定，预登记不改）。RG / RGX 只由预算决定。
 - 每跑完一案就记账；超限、到案例数上限、连续 3 案出错或到截止，该臂立即停。
 - 启动：`bash scripts/v2/t054_ext_batch.sh pilot`（RC、RG 各前 2 案）→ 主控确认费用 →
   `bash scripts/v2/t054_ext_batch.sh full RC,RG,RGX "<确认说明>"`。
-  - 用 transient systemd 用户单元 `qm-u16-t054ext`，不装 cron；`status` 只读汇总，`stop` 停单元。
+  - 脚本按自己所在的仓库定位代码，在 qmv2-integration 或 qmv2-gamma 下都能跑。
+  - 用 transient systemd 用户单元 `qm-u16-t054ext`，不装 cron。
+  - `status`：只读，显示单元状态、各臂完成数、出错数、费用 / tokens 和停止原因，**不显示任何指标**。每日健康检查 `scripts/v2/v2_health.sh` 里也有这一项。
   - 断点续跑：已完成的案例跳过，节奏起点存在 `pacing.json`。
-- 真实调用前代码检查 U12 已 completed。
+- **停止**（U16 Judge N3）：
+  - `stop`：写 `u16_t054/STOP`，当前这一案跑完后退出，不留按最坏计的占额。
+  - `stop-now`：`systemctl stop`。发 SIGTERM，同样等当前这一案跑完，单元最多等 40 分钟。
+  - 再次 `full` 启动时会删掉旧的 STOP 文件。直接调 `t054_ext.py` 时如果 STOP 还在，会拒绝启动。
+- 试跑每臂最多 5 案；超过 5 案要带 approval（U16 Judge N2）。
+- 逐案日志行只打印费用、tokens 和耗时，不打印指标。逐案记录另存 `evidence_sha256`（两臂证据相同才配对）。
+  `runs_manifest.jsonl` 记代码版本（git commit 加文件 sha256）。
+- 真实调用前代码检查 U12 已 completed。每案运行前按 manifest 的 sha256 核对 lake_pit 仍是 10-22 快照，不是就全部停。
+- 200 但没有完整用量（或返回体不是 JSON）时，这次调用按占额的最坏值结算，不按 0（U16 Judge N1），账本 meta 里标 `usage_missing`。
+
+### 人工释放占额（结果不明的调用）
+读超时、连接中途断开、进程被杀（kill -9、断电）时，那次调用的 reserve 行不会结算，会一直按最坏值计（Claude 约 0.43 美元，GLM 约 6 万 tokens），预算里能用的余量会因此变少。确认没有多扣之后，可以人工释放：
+
+1. 停掉批跑（`stop`），等单元结束（`status` 显示 inactive）。确认没有别的进程在写账本目录。
+2. 列出还没结算的占额（只读）：
+   ```
+   cd /home/lenovo/projects/qmv2-integration && PYTHONPATH=. python -c "
+   import yaml; from quantmind.line_a.harness.llm import ProviderBudget
+   g = ProviderBudget(yaml.safe_load(open('configs/v2/llm_budget.yaml')))
+   for p in ('claude', 'glm'):
+       for r in g._entries(p)[1]: print(p, r['utc'], r['model'], r['reservation'], r.get('worst_usd', r.get('worst_tokens')))"
+   ```
+3. 逐条核对账单（Claude 控制台的用量明细、智谱后台的资源包余量）：
+   - 看那个时刻有没有对应的计费；
+   - 有计费的：**不要释放**，最坏值本来就不少于实际；
+   - 能确认没有计费的：才释放。
+4. 释放：往 `ledger/reservations.jsonl` 追加一行，**只追加，不改不删**，provider、model、reservation 与 reserve 行相同：
+   `{"utc": "<当前 UTC 时间>", "provider": "...", "kind": "release", "model": "...", "reservation": "<编号>", "reason": "manual: <核对依据>"}`
+   - 追加前后用第 2 步的命令复核；
+   - 账本里任何一行写坏，所有调用都会被拒绝（fail-closed），写坏了就改正那一行。
+5. 重新 `full` 启动；断点续跑会跳过已完成的案例。

@@ -222,11 +222,18 @@ def case_record(c: dict, r: dict, secs: float, gold: list[dict]) -> dict:
             "errors": r.get("errors", [])[:3], "path": r.get("path")}
 
 
+def is_error(r: dict) -> bool:
+    """出错（没有得到模型的有效回答：网络、服务端报错、私密标记命中等）；与弃答（回答不合格 / 超长）分开计（预登记变更 (d)）。"""
+    return str(r.get("status", "")).startswith("error")
+
+
 def summarize(rows: list[dict], arm: Arm) -> dict:
-    """与 run_t054.py 的 summary 同口径，另加费用 / tokens 与 withheld 单列。"""
+    """与 run_t054.py 的 summary 同口径，另加费用 / tokens、withheld 单列、出错与弃答分开计数。"""
     ok = [r for r in rows if not r.get("abstained")]
     n = max(1, len(ok))
     wh = [r for r in rows if r.get("n_withheld", 0) > 0]
+    errs = [r for r in rows if is_error(r)]
+    no_err = [r for r in rows if not is_error(r)]
     return {"arm": arm.name, "set": SET_NAME, "aids": [], "model": arm.model, "provider": arm.provider,
             "n_cases": len(rows), "n_ok": len(ok), "abstain_rate": 1 - len(ok) / max(1, len(rows)),
             "mean_recall": sum(r["recall"] for r in ok) / n,
@@ -240,6 +247,11 @@ def summarize(rows: list[dict], arm: Arm) -> dict:
             "cost_usd_total": sum(r.get("cost_usd", 0.0) for r in rows), "tokens_total": sum(r.get("tokens", 0) for r in rows),
             "withheld": {"cases": len(wh), "problem_claims_in_those_cases":
                          sum(round(r.get("problem_share", 0) * r.get("n_claims", 0)) for r in wh)},
+            "n_error": len(errs), "n_abstain": sum(bool(r.get("abstained")) and not is_error(r) for r in rows),
+            "excluding_errors": {"n_cases": len(no_err),
+                                 "abstain_rate": sum(bool(r.get("abstained")) for r in no_err) / max(1, len(no_err)),
+                                 "mean_recall": sum(r["recall"] for r in no_err if not r.get("abstained"))
+                                 / max(1, sum(not r.get("abstained") for r in no_err))},
             "seed": SEED, "pit_versions": True}
 
 
@@ -280,6 +292,7 @@ class Runner:
     sleep_fn: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = lambda s: print(s, flush=True)
     max_sleep_s: float = 1800.0
+    stop_fn: Callable[[], bool] = lambda: False         # 优雅停止：STOP 文件或 SIGTERM；只在两案之间检查，在途的一案跑完再退
 
     def __post_init__(self):
         self.state = {a.name: ArmState(a) for a in self.arms}
@@ -308,6 +321,15 @@ class Runner:
         span = (end - self.start).total_seconds()
         t_ok = self.start + timedelta(seconds=span * min(1.0, (used - 2 * st.est()) / st.arm.soft_cap))
         return max(1.0, (t_ok - now).total_seconds())
+
+    def save_state(self) -> None:
+        """各臂进度（健康检查读）：完成数、是否已停与原因。只有进度，没有指标。"""
+        self.out.mkdir(parents=True, exist_ok=True)
+        st = {"updated": datetime.now(BJ).isoformat(timespec="seconds"), "mode": self.mode,
+              "arms": {k: {"done": len(s.done), "ran": s.ran, "stopped": s.stopped} for k, s in self.state.items()}}
+        tmp = self.out / ".runner_state.json.tmp"
+        tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.out / "runner_state.json")
 
     def _write(self, arm: Arm, rec: dict) -> None:
         d = self.out / f"t054_{arm.name}_{SET_NAME}"
@@ -349,9 +371,9 @@ class Runner:
         st.ran += 1
         st.costs.append(rec.get("cost_usd", 0.0) if a.unit == "usd" else rec.get("tokens", 0))
         st.consec_errors = st.consec_errors + 1 if str(rec.get("status", "")).startswith("error") else 0
-        self.log(json.dumps({"arm": a.name, "case_id": c["case_id"], "status": rec.get("status"), "recall": rec.get("recall"),
-                             "cost_usd": rec.get("cost_usd"), "tokens": rec.get("tokens"), "secs": rec.get("secs"),
-                             "used_after": round(self.used_fn(a), 6)}, ensure_ascii=False))
+        # 逐案日志只有费用、tokens、耗时（U16 Judge N6：不打印 recall / status 等指标）
+        self.log(json.dumps({"arm": a.name, "case_id": c["case_id"], "cost_usd": rec.get("cost_usd"), "tokens": rec.get("tokens"),
+                             "secs": rec.get("secs"), "used_after": round(self.used_fn(a), 6)}, ensure_ascii=False))
         if st.consec_errors >= MAX_CONSEC_ERRORS:
             st.stopped = f"连续 {MAX_CONSEC_ERRORS} 案出错"
 
@@ -360,6 +382,10 @@ class Runner:
             raise ValueError("full 模式要有节奏起点 start")
         while True:
             live = [s for s in self.state.values() if not s.stopped]
+            if live and self.stop_fn():
+                for s in live:
+                    s.stopped = "收到停止请求（两案之间退出，没有在途调用）"
+                live = []
             now = self.now_fn()
             for s in live:
                 if self.mode == "pilot" and len(s.done) >= self.pilot_cases:   # 试跑 = 固定顺序里的前 N 案（重跑不再多跑）
@@ -372,13 +398,17 @@ class Runner:
             waits = {s.arm.name: self._due(s, now) for s in live}
             ran = False
             for s in live:
+                if self.stop_fn():
+                    break                                           # 下一轮开头统一标记停止
                 if waits[s.arm.name] == 0.0 and not s.stopped:
                     self.step(s)
+                    self.save_state()
                     ran = True
-            if not ran:
+            if not ran and not self.stop_fn():
                 w = min(min(waits.values()), self.max_sleep_s)
                 self.log(f"节奏：各臂都超前，等 {w:.0f} 秒（{', '.join(f'{k} {v:.0f}s' for k, v in waits.items())}）")
                 self.sleep_fn(w)
+        self.save_state()
         return {k: {"stopped": s.stopped, "ran": s.ran, "done": len(s.done)} for k, s in self.state.items()}
 
 
@@ -434,8 +464,11 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
                  "errors": [str(e)[:300]], "steps": []}
         rec = case_record(c, r, time.time() - t0, gold_facts_a1(lake, c["ticker"], c["as_of"]))
         delta = used(arm) - before
+        from quantmind.line_a.harness.llm import _sha, canonical
         rec.update({"arm": arm.name, "provider": arm.provider, "model": arm.model, "pit_versions": True,
                     "lake_pit": LAKE_PIT_SNAPSHOT,
+                    # 证据包指纹（预登记变更 (c)：配对只用两臂证据完全相同的案例）
+                    "evidence_sha256": _sha(canonical(r.get("evidence") or {})) if r.get("evidence") is not None else None,
                     "cost_usd": round(delta, 6) if arm.unit == "usd" else 0.0, "tokens": int(delta) if arm.unit == "tokens" else 0,
                     "n_withheld": sum(len(v.get("withheld", [])) for v in raw.values() if isinstance(v, dict))})
         return rec
@@ -453,6 +486,36 @@ def _single_instance(out: Path):
     return fh
 
 
+PILOT_MAX = 5                    # 试跑每臂最多几案不用确认说明（U16 Judge N2：防止用 pilot 绕过 approval 与节奏）
+STOP_FILE = "STOP"               # 输出目录下有这个文件就在两案之间停（t054_ext_batch.sh stop 写它）
+
+
+def progress(out: Path | None = None) -> dict:
+    """只读进度（不含任何指标）：各臂完成数、出错数、费用 / tokens 合计，加 runner_state.json。"""
+    out = out or OUT
+    arms = {}
+    for arm in ARMS.values():
+        p = out / f"t054_{arm.name}_{SET_NAME}" / "results.jsonl"
+        rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
+        arms[arm.name] = {"done": len(rows), "n_error": sum(is_error(r) for r in rows),
+                          "cost_usd": round(sum(r.get("cost_usd", 0.0) for r in rows), 6), "tokens": sum(r.get("tokens", 0) for r in rows),
+                          "max_cases": arm.max_cases}
+    st = out / "runner_state.json"
+    return {"arms": arms, "runner_state": json.loads(st.read_text(encoding="utf-8")) if st.exists() else None,
+            "stop_file": (out / STOP_FILE).exists()}
+
+
+def _code_version() -> dict:
+    import hashlib
+    import subprocess
+    try:
+        head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        head = ""
+    return {"git": head, **{p: hashlib.sha256((REPO / p).read_bytes()).hexdigest()[:16]
+                            for p in ("scripts/v2/t054_ext.py", "quantmind/line_a/harness/llm.py", "configs/v2/llm_budget.yaml")}}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -467,19 +530,36 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "plan":
         print(json.dumps(build_plan(), ensure_ascii=False, indent=1))
         return 0
-    cases = load_cases()
-    if a.cmd == "status":
-        for arm in ARMS.values():
-            p = OUT / f"t054_{arm.name}_{SET_NAME}" / "results.jsonl"
-            rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
-            print(json.dumps(summarize(rows, arm), ensure_ascii=False))
+    if a.cmd == "status":                       # 只有进度和费用，不打印召回等指标（批跑期间不看指标）
+        print(json.dumps(progress(), ensure_ascii=False, indent=1))
         return 0
+    cases = load_cases()
     arms = [ARMS[x] for x in a.arms.split(",") if x]
     if not u12_completed():
         raise SystemExit("状态机里 U12 还没有 completed：U12 通过验收之前不做任何真实调用")
     if a.mode == "full" and not a.approval.strip():
         raise SystemExit("full 模式要 --approval（主控确认试跑费用后才放量）")
+    if a.mode == "pilot" and not 1 <= a.pilot_cases <= PILOT_MAX and not a.approval.strip():
+        raise SystemExit(f"试跑每臂 1–{PILOT_MAX} 案；超过 {PILOT_MAX} 要 --approval")
+    if (OUT / STOP_FILE).exists():
+        raise SystemExit(f"{OUT / STOP_FILE} 存在（上次的停止请求）：确认后删掉再起（t054_ext_batch.sh 启动时会删）")
     lock = _single_instance(OUT)
+    import signal
+    stop_flag = {"v": False}
+
+    def on_term(signum, frame):                 # systemctl stop / kill：两案之间退出，在途的一案跑完（不留最坏占额）
+        stop_flag["v"] = True
+        print(f"收到信号 {signum}：当前这一案跑完后退出", flush=True)
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+
+    def stop_requested() -> bool:
+        return stop_flag["v"] or (OUT / STOP_FILE).exists()
+
+    def sleep_interruptibly(s: float) -> None:
+        end = time.time() + s
+        while time.time() < end and not stop_requested():
+            time.sleep(min(5.0, max(0.0, end - time.time())))
     manifest = OUT / "runs_manifest.jsonl"
     start = None
     if a.mode == "full":
@@ -492,10 +572,11 @@ def main(argv: list[str] | None = None) -> int:
                             encoding="utf-8")
     with manifest.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"utc": datetime.now(UTC).isoformat(timespec="seconds"), "mode": a.mode, "arms": a.arms,
-                            "pilot_cases": a.pilot_cases, "approval": a.approval, "start": start and start.isoformat()},
-                           ensure_ascii=False) + "\n")
+                            "pilot_cases": a.pilot_cases, "approval": a.approval, "start": start and start.isoformat(),
+                            "code": _code_version()}, ensure_ascii=False) + "\n")
     used, run_case = real_parts(LAKE, OUT)
-    res = Runner(arms, cases, OUT, used, run_case, mode=a.mode, pilot_cases=a.pilot_cases, start=start).run()
+    res = Runner(arms, cases, OUT, used, run_case, mode=a.mode, pilot_cases=a.pilot_cases, start=start,
+                 stop_fn=stop_requested, sleep_fn=sleep_interruptibly).run()
     for arm in arms:
         p = OUT / f"t054_{arm.name}_{SET_NAME}" / "results.jsonl"
         rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
