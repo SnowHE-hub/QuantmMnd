@@ -1,9 +1,24 @@
 {
  "agent": "Gamma2",
- "updated_at": "2026-11-01T18:40:00+11:00",
+ "updated_at": "2026-11-02T01:30:00+11:00",
  "worktree": "/home/lenovo/projects/qmv2-gamma",
  "branch": "v2/gamma",
  "tasks": {
+  "U19": {
+   "status": "verifying",
+   "commits": [],
+   "notes": [
+    "G0 llm_budget.yaml v4：claude_agent_eval（20 美元，11-01～11-30，独立账本 / 缓存目录）+ claude_global（所有 Claude 桶合计 ≤ 100）；ProviderBudget(bucket=…) 显式指定；非默认桶预检时读所有桶合计，默认桶 claude（U16）只查自己、口径不变。运行中用新旧代码读真实账本三轮：claude_spent / GLM 两包 / t054_ext status 完全相同。",
+    "G3 EFFORT_TABLE（厂商 × 型号）+ resolve_effort（strict 报错 / degrade 就近降级、warning 日志、账本记 {requested, applied, degraded, reason}）；消除三处悄悄降级（本机压成开关、ExternalLLM 忽略 thinking、GLM 丢 effort）；删掉没人读的 default_effort。Claude 档位依据 claude-api skill 的模型表（Sonnet 5.5 low–max 默认 high，不能 disabled；Haiku 5.5 默认 medium）。",
+    "G4 账本 effort / tool_names、loop meta effort、steps 的 elapsed_s / is_error、A6 meta bucket=review 与 run_case 的 cost_rmb_review、asks.jsonl removed_by_status / stop_reason / steps / n_tool_errors。",
+    "G5 StopReason 六种；ProviderError / ContextTooLong / RateLimited（继承 RuntimeError、文字不变）；loop 按类型捕获超长。",
+    "G6 RoleSpec.tool_contract / assistant.yaml tool_contract（默认关闭）：jsonschema 校验、is_error 信封、可操作报错（schema + 示例调用）、工具超时、工具前查墙钟、公告 offset 分页。打开会改变发给模型的内容。",
+    "G8 缓存临时文件唯一名；助手日预算锁内占额 / 释放；spent_on 只容忍末行半行。",
+    "对拍（改动前 a84774b vs 改动后，离线）：DeepSeek 直接调用 9 种、工具循环、助手一次提问、U16 RC/RG 请求体——请求体 / LLMResult / 缓存逐字节相同；账本 / steps / 响应只多新增字段。R7 生产路径回放 40/40 缓存命中、请求哈希相同、40 个 runs 文件逐字节相同。",
+    "测试：test_u19_agent_hardening.py 57 条；变异 27 个全部抓到。没有任何真实调用。"
+   ],
+   "blockers": []
+  },
   "U12": {
    "status": "completed",
    "commits": [

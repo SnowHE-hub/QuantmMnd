@@ -94,3 +94,17 @@
 - 证据预算（assistant.yaml `evidence`）：单次工具结果 ≤ 60,000 字、一次提问全部工具结果 ≤ 200,000 字，超了返回说明、不返回结果。
 - 局限：lake_pit 是 2026-10-22 的快照，之后才出现的追溯更正查不到（source = lake_only）；公告的更正只有标题，没有做取代（助手不读公告正文）。
 - 测试：`tests/v2/test_assistant_versions.py`；评估：`quantmind/v2/assistant/versions_eval.py`，结果 `docs/v2/prereg/U2_versioning_results.md`。
+
+## U19 加固（细节见 `docs/v2/llm_providers.md` 第 7 节）
+- **日预算加锁**：在锁里读当天账本和未释放的占额，检查通过后写占额（本次上限 + 一次最坏调用）。并发提问不会同时通过检查。
+  - 占额文件：`ledger/<北京日期>.reserve`；
+  - 提问结束（不论成败）写释放；
+  - `budget` 里多一个字段 `reserved_rmb`。
+- **停止原因**：响应和 asks.jsonl 里都有 `stop_reason`，取值 final / model_abstain / invalid_output / max_steps / wall_clock / context_overflow。
+  循环没跑完时（预算、网络、隐私拒绝）为 null，看 `status`。
+- **asks.jsonl 新增字段**：`removed_by_status`（按原因的删除分布，例如 `{unsourced_number: 1}`）、`steps`、`effort`、`n_tool_errors`、`tool_contract`。
+- **工具契约 v2**：assistant.yaml 里写 `tool_contract: true` 才打开，默认关闭；打开会改变发给模型的工具定义和报错文字。打开后：
+  - 参数按 schema 校验；
+  - 报错带错误码、参数 schema 和示例调用；
+  - 工具调用有超时；
+  - 公告工具支持 `offset` 翻页，每页 40 条，结果带 `next_offset`。
