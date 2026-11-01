@@ -71,7 +71,77 @@ def provider(monkeypatch):
 
 
 def run(root, *extra):
-    return rl.main(["--data-root", str(root), "--date", "20261101", "--retry-wait", "0", *extra])
+    # 端到端测试不受禁跑时段影响（否则在禁跑时段里跑测试会真的 sleep）；禁跑时段另有测试
+    return rl.main(["--data-root", str(root), "--date", "20261101", "--retry-wait", "0", "--blackout", "none", *extra])
+
+
+def test_blackout_windows_default_and_wait():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Australia/Sydney")
+    w = rl.parse_blackout(rl.BLACKOUT_DEFAULT)
+    assert w == [(15, 210), (260, 330), (440, 495), (575, 605), (620, 660), (700, 750)]
+    assert rl.parse_blackout("none") == []
+    at = lambda h, m, s=0: datetime(2026, 11, 2, h, m, s, tzinfo=tz)            # noqa: E731
+    assert rl.blackout_wait(at(0, 14, 59), w) == 0
+    assert rl.blackout_wait(at(0, 15), w) == (210 - 15) * 60                      # 00:15 → 03:30
+    assert rl.blackout_wait(at(3, 29), w) == 60
+    assert rl.blackout_wait(at(3, 30), w) == 0 and rl.blackout_wait(at(12, 30), w) == 0
+    assert rl.blackout_wait(at(10, 30), w) == 30 * 60                             # v4 premarket 10:30 落在 10:20–11:00
+    # 跨午夜、相邻时段连着等
+    w2 = rl.parse_blackout("23:00-01:00,01:00-01:30")
+    assert rl.blackout_wait(at(23, 30), w2) == (30 + 60 + 30) * 60
+    with pytest.raises(ValueError):
+        rl.parse_blackout("25:00-26:00")
+
+
+def test_gate_pauses_before_a_call_and_lets_the_current_call_finish(tmp_path):
+    """每次调用之前检查：落在禁跑时段就 sleep 到时段结束；已经开始的调用不被打断（检查只在调用之前）。"""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Australia/Sydney")
+    clock = {"t": datetime(2026, 11, 2, 0, 14, 55, tzinfo=tz)}
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        clock["t"] += timedelta(seconds=s)
+    gate = rl.Gate(rl.parse_blackout(rl.BLACKOUT_DEFAULT), clock=lambda: clock["t"], sleep=sleep, log=lambda *a: None)
+    times = []
+
+    def call(api, **kw):
+        times.append(clock["t"])
+        clock["t"] += timedelta(seconds=10)                                       # 一次调用 10 秒：第一次从 00:14:55 做到 00:15:05
+        return rows_for(api, kw["ts_code"])
+    has = {api: set() for api in rl.ffv.SPEC}
+    f = rl.Fetcher(tmp_path, call, has, "20190101", "20261231", retries=0, retry_wait=0, sleep=sleep, log=lambda *a: None, gate=gate)
+    assert f.run(["000001.SZ"]) == []
+    assert times[0].strftime("%H:%M:%S") == "00:14:55"                            # 时段开始前发起的那一次照常做完
+    assert all(t.strftime("%H:%M") >= "03:30" for t in times[1:])                 # 之后的调用都等到 03:30
+    assert gate.pauses == 1 and slept[0] == pytest.approx((3 * 60 + 30) * 60 - (15 * 60 + 5))
+
+
+def test_stop_file_stops_after_the_current_ticker_and_resume_continues(tmp_path, provider):
+    _, calls, state = provider
+    root = fake_root(tmp_path)
+    stage = root / "data/lake_pit_snapshots/.staging_20261101"
+
+    def after_first(api, ts):
+        if ts == "000001.SZ" and api == "fina_indicator":
+            stage.mkdir(parents=True, exist_ok=True)
+            (stage / "STOP").touch()                                              # 第一只取到最后一个接口时请求停止
+        return rows_for(api, ts)
+    state["behaviour"] = after_first
+    assert run(root) == 7
+    assert {t for _, t, _ in calls} == {"000001.SZ"} and len(calls) == len(rl.ffv.SPEC)     # 第一只取完才停
+    runs = json.loads((stage / "_runs.json").read_text(encoding="utf-8"))["runs"]
+    assert "stopped_by_request" in runs[-1] and not (root / "data/lake_pit_snapshots/20261101").exists()
+    state["behaviour"] = lambda api, ts: rows_for(api, ts)
+    assert run(root, "--note", "中途停过一次：加禁跑时段") == 0                     # 续拉：只补剩下的两只
+    assert len(calls) == len(TICKERS) * len(rl.ffv.SPEC)
+    prov = json.loads((root / "data/lake_pit_snapshots/20261101/_provenance.json").read_text(encoding="utf-8"))
+    assert prov["runs"][-1]["note"] == "中途停过一次：加禁跑时段" and prov["runs"][-1]["stop_file_cleared_at_start"] is True
+    assert prov["runs"][-1]["resumed_with_existing_raw_files"] == len(rl.ffv.SPEC)
 
 
 def test_full_refresh_publishes_a_new_snapshot_and_leaves_current_untouched(tmp_path, provider):
