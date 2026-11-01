@@ -316,10 +316,37 @@ def test_round6_list_side_synonyms_keep_strict_distinctions():
     assert "净利润" not in SYNONYM_VARIANTS and "利润" not in SYNONYM_VARIANTS
 
 
-def test_round6_combined_deposit_line_compat_is_one_directional():
-    from quantmind.v2.assistant.binding import _TERM_FAMILY, COMPAT, FIELD_FAMILY
-    assert FIELD_FAMILY["depos_ib_deposits"] in COMPAT[_TERM_FAMILY["吸收存款"]]
-    assert FIELD_FAMILY["depos"] not in COMPAT.get(_TERM_FAMILY["吸收存款及同业存放"], set())
+def _merged_status(field, text, value, rec_extra):
+    eid = "tushare:balancesheet:600036.SH:20260630:20260829"
+    rec = {"evidence_id": eid, "end_date": "20260630", "ann_date": "20260829", field: value, **rec_extra}
+    rec["_units"] = dict.fromkeys([k for k in rec if k not in ("evidence_id", "end_date", "ann_date")], "元")
+    c = {"local_id": "x", "claim_type": "reported_fact", "text": text, "value": value, "unit": "元",
+         "evidence": [{"evidence_id": eid, "field": field}]}
+    r = compose({"answer": "", "claims": [c]}, {eid: rec})
+    return r["claims"][0]["status"] if r["claims"] else r["removed"][0]["status"]
+
+
+# 第 7 轮 = U13 返工（Judge P6.1-U13 复验二）：合并列报项目 vs 子项的记录级条件相容，三对同一口径
+@pytest.mark.parametrize("merged,comp,text", [
+    ("depos_ib_deposits", "depos", "2026年6月末吸收存款95000.00亿元。"),
+    ("depos_ib_deposits", "depos_oth_bfi", "2026年6月末同业存放款项95000.00亿元。"),
+    ("accounts_receiv_bill", "accounts_receiv", "2026年6月末应收账款95000.00亿元。"),
+    ("accounts_receiv_bill", "notes_receiv", "2026年6月末应收票据95000.00亿元。"),
+    ("accounts_pay", "acct_payable", "2026年6月末应付账款95000.00亿元。"),
+    ("accounts_pay", "notes_payable", "2026年6月末应付票据95000.00亿元。"),
+])
+def test_round7_component_name_for_merged_field_depends_on_the_record(merged, comp, text):
+    v = 9.5e12
+    assert _merged_status(merged, text, v, {}) == "verified"                       # 子项缺失：只披露了合并数
+    assert _merged_status(merged, text, v, {comp: None}) == "verified"
+    assert _merged_status(merged, text, v, {comp: v}) == "verified"                # 子项等于合并值
+    assert _merged_status(merged, text, v, {comp: 8.9e12}) == "binding_mismatch"  # 记录证明子项不是这个数
+
+
+def test_round7_merged_name_for_component_field_is_not_compatible():
+    assert _merged_status("depos", "2026年6月末吸收存款及同业存放89000.00亿元。", 8.9e12, {}) == "binding_mismatch"
+    assert _merged_status("accounts_receiv", "2026年6月末应收票据及应收账款89000.00亿元。", 8.9e12, {}) == "binding_mismatch"
+    assert _merged_status("depos", "2026年6月末同业存放款项89000.00亿元。", 8.9e12, {}) == "binding_mismatch"   # 子项之间
 
 
 def test_round6_system_prompt_asks_for_explicit_revenue_wording():

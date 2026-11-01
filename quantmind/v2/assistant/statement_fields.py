@@ -124,6 +124,7 @@ MANUAL_ITEMS: dict[str, list[str]] = {
 FINANCIAL_ITEMS: dict[str, list[str]] = {
     # 银行
     "n_int_income": ["利息净收入", "净利息收入"], "decr_in_disbur": ["发放贷款和垫款", "贷款和垫款"], "depos": ["存款总额"],
+    "depos_oth_bfi": ["同业存放款项", "同业存放"],                 # 第 7 轮（Judge P6.1-U13 复验二 a2）：短写法
     "nim": ["净息差"], "nis": ["净利差"], "npl_ratio": ["不良贷款率"], "npl": ["不良贷款余额"], "provision_coverage": ["拨备覆盖率"],
     "provision_loan_ratio": ["拨贷比"], "car": ["资本充足率"], "tier1_car": ["一级资本充足率"], "cet1_car": ["核心一级资本充足率"],
     "ldr": ["存贷比"], "total_loans": ["贷款总额"],
