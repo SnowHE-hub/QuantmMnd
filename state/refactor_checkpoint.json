@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-02T00:15:10+11:00",
+ "updated_at": "2026-11-02T00:23:32+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -3000,15 +3000,15 @@
       {
        "id": "U20",
        "title": "G1 pass^k 一致性框架 + DeepSeek A1 40 案 × 5 次（约 ¥9，主控批准）+ 评分器宽松项（evalset.py:106 field 为空算命中）修正以只报告方式并入",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "预登记先行（qm-t035 T-054 新节）：k、样本、温度/缓存绕过方式、报告口径",
         "缓存绕过只在评测用，不影响生产与已判定结果",
         "结果只报告，不改已有判定"
        ],
-       "git_commit": null,
-       "resume_context": "来源 docs/v2/proposals/agent_design_gap_20261101.md（用户 11-01 提供 agent 设计讲解；单独批 20 美元 Claude）",
+       "git_commit": "de6b050",
+       "resume_context": "Beta2：预登记 qm-t035 6d6dad9（T-054「pass^k 一致性预登记」：k=5，留出集 7 全部 40 案，R7 设置，每次重复独立缓存目录、请求字节不变，只报告）；框架 scripts/line_a/passk.py（ccb007b）+ mock 测试 7 条；开跑前离线门槛 replay-check：R7 缓存副本 40/40 命中、0 次联网、评分逐案与 R7 相同；0 次真实调用，等主控确认用户已切手机热点且 U19 验收通过后开跑（约 ¥8.3，上限 ¥12）",
        "depends_on": [
         "U19"
        ],
@@ -3026,9 +3026,14 @@
          "status": "pending",
          "commit": null,
          "note": "登记"
+        },
+        {
+         "at": "2026-11-02T00:23:32+11:00",
+         "status": "in_progress",
+         "commit": "de6b050",
+         "note": "Beta2：预登记 qm-t035 6d6dad9（T-054「pass^k 一致性预登记」：k=5，留出集 7 全部 40 案，R7 设置，每次重复独立缓存目录、请求字节不变，只报告）；框架 scripts/line_a/passk.py（ccb007b）+ mock 测试 7 条；开跑前离线门槛 replay-check：R7 缓存副本 40/40 命中、0 次联网、评分逐案与 R7 相同；0 次真实调用，等主控确认用户已切手机热点且 U19 验收通过后开跑（约 ¥8.3，上限 ¥12）"
         }
-       ],
-       "judge": null
+       ]
       },
       {
        "id": "U21",
