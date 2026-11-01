@@ -36,6 +36,13 @@ export const toneCls = (v: unknown): string => (!isNum(v) || v === 0 ? 'text-sla
 export const BREADTH_RULE = '过半上涨为红、过半下跌为绿、恰好一半为中性';
 export const breadthTone = (upShare: unknown): string => (isNum(upShare) ? toneCls(upShare - 0.5) : toneCls(null));
 
+/** 404 的说明文字：useApi 给的错误常是“404：Not Found”或“404 Not Found”，面板文案里已经写了“接口返回 404”，
+ *  这里去掉重复的状态码和没有信息量的 Not Found，只留后端给的原因（U14，F4 Judge §8.5）。 */
+export const notFoundDetail = (error: string | null | undefined): string => {
+  const s = String(error ?? '').replace(/^404\s*[：:]?\s*/, '').trim();
+  return /^(Not Found)?$/i.test(s) ? '' : s;
+};
+
 export const BOARD_CN: Record<string, string> = { MAIN: '主板', CHINEXT: '创业板', STAR: '科创板', BSE: '北交所' };
 
 /** YYYY-MM-DD 加减 n 个自然日（按 UTC 算，不受本地时区影响）；输入不合法返回空串。用于由所选截面推出 K 线窗口。 */

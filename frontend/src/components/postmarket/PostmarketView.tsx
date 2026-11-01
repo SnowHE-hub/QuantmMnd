@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Moon, BarChart3, PieChart, History, Target, Eye, Swords, Lock } from 'lucide-react';
-import { holdingsApi, type Account } from '../../api/holdings';
 import {
+  groupTitle,
   isMissing,
   postmarketPaths,
   type Attribution,
@@ -18,6 +18,7 @@ import {
 import { Panel, PanelState } from '../v2/Panel';
 import { DASH, fmtInt, fmtNum, fmtPct, fmtYuan, isNum, toneCls } from '../v2/format';
 import { useApi, type ApiState } from '../v2/useApi';
+import { useAccounts } from '../v2/AccountsContext';
 
 // 盘后复盘中心（F4）：市场回顾 → 持仓盈亏归因（本机）→ 昨日建议对错 → 各维 / 各 Agent 命中率 → 明日观察 → 赛马近期排名（只展示）。
 // 全部数字来自 /api/v2/postmarket/ 下的接口（D2）；前端不计算任何盈亏、命中率或价位，缺数据显示 “—” 和接口给的原因。
@@ -54,7 +55,7 @@ const part = <K extends keyof FullReview>(full: ApiState<FullReview>, k: K): Api
 export const PostmarketView: React.FC<{ selectedDate: string }> = ({ selectedDate }) => {
   // 等顶部日期选择器给出截面再请求（页面刚打开时日期还是空的；先按 latest 请求一次再按选中日期重来一次，会重复做整页计算）
   const date = selectedDate;
-  const accs = useApi<Account[]>(holdingsApi.paths.accounts);
+  const accs = useAccounts(); // App 层共享的账户列表（U14：全站只读一次）
   // 用户没选过时默认第一个账户（与“我的持仓”页一致）。同步算出，不用 effect：否则会先按“无账户”请求一次整页、再按默认账户重来一次
   const [picked, setPicked] = useState<{ id: number | null } | null>(null);
   const acct = picked ? picked.id : (accs.data?.[0]?.id ?? null);
@@ -227,7 +228,7 @@ const MarketPanel: React.FC<{ api: ApiState<MarketSection> }> = ({ api }) => {
 };
 
 // ---------------------------------------------------------------------------- 持仓盈亏归因
-const GROUP_CN: Record<string, string> = { by_pillar: '按四维综合分（前一交易日、研究池五分位）', by_style: '按风格（60 日年化波动三分位）', by_board: '按板块' };
+// 分组标题的口径来自接口的 pillar_score_date / style_definition（api/postmarket.ts 的 groupTitle），不写死“前一交易日”“60 日”
 
 const AttributionPanel: React.FC<{ api: ApiState<Attribution>; hasAccount: boolean }> = ({ api, hasAccount }) => {
   const a = api.data;
@@ -301,7 +302,7 @@ const AttributionPanel: React.FC<{ api: ApiState<Attribution>; hasAccount: boole
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             {Object.entries(a.groups ?? {}).map(([g, rows]) => (
               <div key={g} className="rounded border border-slate-800 p-2" data-testid={`pmr-group-${g}`}>
-                <div className="text-[11px] text-slate-300 font-semibold">{GROUP_CN[g] ?? g}</div>
+                <div className="text-[11px] text-slate-300 font-semibold">{groupTitle(g, a)}</div>
                 <table className="w-full text-[11px] mt-1">
                   <tbody>
                     {rows.map((x) => (

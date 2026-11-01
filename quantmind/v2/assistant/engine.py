@@ -232,6 +232,9 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
     from quantmind.v2.assistant.versions import wants_superseded
     tools = build_tools(src, tk, max_chars_per_call=evc.get("max_chars_per_call"), max_chars_per_ask=evc.get("max_chars_per_ask"),
                         include_superseded_default=wants_superseded(q))
+    seen_versions: dict[str, list[dict]] = {"superseded": [], "withheld": []}
+    for t in tools:                            # 只旁听工具结果里的 superseded / withheld 摘要，工具结果本身原样交给模型
+        t.fn = _tap_versions(t.fn, seen_versions)
     role = RoleSpec(name="assistant", system=SYSTEM, tools=tools, output_model=AssistantOutput,
                     max_steps=int(lc["max_steps"]), thinking=lc["thinking"], max_tokens=int(lc["max_tokens"]),
                     max_tool_calls=int(lc["max_tool_calls"]), max_same_call=int(lc["max_same_call"]),
@@ -258,7 +261,7 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
            "verification": out.get("verification"), "local_sections": [],
            "tools_used": [tc["name"] for s in (rec.steps if rec else []) for tc in s.get("tool_calls", [])],
            "cost_rmb": round(llm.spent_rmb, 6), "budget": None, "model": lc["model"], "config_version": cfg.get("version"),
-           "latency_s": round(time.time() - t0, 3),
+           "latency_s": round(time.time() - t0, 3), "evidence_versions": version_summary(seen_versions),
            "disclaimer": "研究辅助，不构成投资建议；数字经代码核对（F7），没通过的已删除并列在 removed 里"}
     if include_holdings:                       # 模型调用全部结束之后才在本机生成，只进 local_sections
         from quantmind.v2.assistant.local import holdings_section
@@ -271,6 +274,39 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
                     "n_claims": (out.get("verification") or {}).get("n_claims"),
                     "n_passed": (out.get("verification") or {}).get("n_passed"), "tools": res["tools_used"]})
     return res
+
+
+VERSION_KEYS = ("id", "ann_date", "superseded_by", "reason")      # 摘要只留这几项：编号、公告日、取代它的编号、原因，不带任何数值
+VERSIONS_NOTE = ("本次工具结果里被更正 / 取代（superseded）或 as_of 当时还没有已生效版本（withheld）的证据，只列编号、公告日、"
+                 "取代它的编号与原因，不带数值；模型只拿到 as_of 当时的现值（quantmind/v2/assistant/versions.py，U2）")
+
+
+def _tap_versions(fn: Callable, acc: dict[str, list[dict]]) -> Callable:
+    """包一层工具函数：结果原样返回，只把结果里的 superseded / withheld 摘要记进 acc（U14，Judge P5.1-S2 §7.2）。"""
+    def inner(**kw):
+        res = fn(**kw)
+        if isinstance(res, dict):
+            for k in acc:
+                for x in res.get(k) or []:
+                    if isinstance(x, dict) and x.get("id"):
+                        acc[k].append(x)
+        return res
+    return inner
+
+
+def version_summary(acc: dict[str, list[dict]]) -> dict:
+    """{superseded: [...], withheld: [...], note}：每条只取 VERSION_KEYS（字符串或 None），按编号去重、保持首次出现的顺序。"""
+    out: dict = {}
+    for k, rows in acc.items():
+        seen, keep = set(), []
+        for x in rows:
+            if x["id"] in seen:
+                continue
+            seen.add(x["id"])
+            keep.append({f: (None if x.get(f) is None else str(x[f])) for f in VERSION_KEYS if f in x})
+        out[k] = keep
+    out["note"] = VERSIONS_NOTE
+    return out
 
 
 def _diagnose(store, account, as_of):

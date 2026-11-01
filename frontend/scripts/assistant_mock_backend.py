@@ -9,7 +9,7 @@
 
 场景（按问题文字选；E2E 与契约测试按这里的说明构造输入）：
 - 默认：本次允许的股票里有 600519.SH → 调 financials(600519.SH, periods=8)，再返回夹具 model_output 原文（10 条声明全部核实）。
-- 问题里有“核验演示”：调 financials 和 forecasts，再返回改过的输出：c1 正文把“亿元”改成“万元”（→ binding_mismatch）、
+- 问题里有“核验演示”：调 financials 和 forecasts（两份同期预告，首发版被修正版取代 → evidence_versions.superseded 有一条），再返回改过的输出：c1 正文把“亿元”改成“万元”（→ binding_mismatch）、
   c3 的 value 与它引用的证据值一起偏 10%（→ mismatch，被删；依赖 c3 的计算声明随之被删）、answer 末尾加一句数字找不到出处的话（→ 句子被删）。
 - 没有任何股票：调 market_regime（替身返回“没有态势数据”的说明），然后弃答（status = abstain）。
 故障开关（只在本替身里有）：POST /api/__mock__/assistant/fault {"filter_dropped": true|false}
@@ -35,7 +35,7 @@ from pathlib import Path
 # Request / Body 必须在模块顶层导入：本文件用了 `from __future__ import annotations`，FastAPI 按模块全局变量解析注解
 from fastapi import Body, HTTPException, Request
 
-REPO =Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 FIXTURE = REPO / "tests" / "v2" / "fixtures" / "assistant_s1_smoke_600519_20261026.json"
@@ -95,7 +95,14 @@ class FixtureDataTools:
         return {"ticker": ticker, "tables": tables}
 
     def forecasts_and_express(self, ticker):
-        return {"ticker": ticker, "forecasts": [], "express": []}
+        """“核验演示”才会调。两份同期业绩预告（首发与修正，替身构造、不是真实公告）：版本化后只给修正版，
+        首发版进响应的 evidence_versions.superseded（只有编号、公告日、取代它的编号与原因，不带数值）。"""
+        if ticker != FX_TICKER:
+            return {"ticker": ticker, "forecast": [], "express": []}
+        u = {"p_change_min": "%", "p_change_max": "%"}
+        rec = lambda ann, lo, hi: {"evidence_id": f"tushare:forecast:{ticker}:20260630:{ann}", "ann_date": ann,  # noqa: E731
+                                   "end_date": "20260630", "type": "替身构造", "p_change_min": lo, "p_change_max": hi, "_units": u}
+        return {"ticker": ticker, "forecast": [rec("20260720", -3.0, 1.0), rec("20260710", -5.0, 0.0)], "express": []}
 
     def audit_and_pledge(self, ticker):
         return {"ticker": ticker, "audit": [], "pledge": []}

@@ -1,19 +1,31 @@
 {
  "agent": "Delta2",
- "updated_at": "2026-11-01T08:30:00+11:00",
+ "updated_at": "2026-11-01T19:20:00+11:00",
  "tasks": {
   "S2": {
-   "status": "verifying",
+   "status": "completed",
    "commits": [
     "e161d9f (S2：研究助手侧栏 + 替身后端 + unit / 契约 / E2E)"
    ],
    "notes": [
-    "接手时：qmv2-delta 工作树干净（git status 无改动），HEAD = b38db9e（checkpoint: F3 verifying），log 里没有 S2 提交；Windows 运行副本 frontend_v2dev_delta 与仓库同步一致（清单 10-31 22:11 push、两边 0 改动），src 里没有任何 assistant 相关文件；state/agents/delta.json 没有 S2 记录。结论：原 Delta 没有留下 S2 改动，从头做",
-    "前端：frontend/src/api/assistant.ts（请求体只由 buildAskBody 生成：question / 用户输入的 tickers / as_of / include_holdings / account；徽章、工具轨迹、拒绝原因分类）、components/assistant/{AssistantSidebar,AssistantTurn}.tsx（页头“研究助手”按钮打开的右侧侧栏）、Header.tsx 加按钮、App.tsx 只传开关",
-    "替身后端 frontend/scripts/assistant_mock_backend.py：真实 api_server，只把 /ask 的 transport 换成 S1 冒烟夹具的离线重放、公开数据换成夹具证据；故障开关 /api/__mock__/assistant/fault 模拟持仓过滤被丢（真实 U5 断言 → 500）；read_key 与 httpx.post 换成报错函数",
-    "验证（5182 → 8791 替身，测试库）：tsc / build 0 错误；unit 34/34（新增 U28–U34）；契约 49/49（新增 10 项助手）；E2E s 组 22/22；全套 134/139，失败 W0、2、4、6、10j 与基线（App/Header 换回 HEAD、不含 S2）完全相同，是当天数据状态（10-30 正式日报 0 笔委托等）；变异 5/5 抓到（M5 第一次没抓到：首问命中 llm_cache 费用为 0，加了问题随机标记与 S5b 后抓到）",
-    "后端 8791 第一次用 capped 2G 跑全套时在 legacy 组被 OOM 杀（03:07），之后改用 heavy_run.sh 3G；WSL 的 wslrelay 留下了卡住的 8791 连接，停掉自己的 vite 与后端后释放",
-    "how_to_run：后端 bash /home/lenovo/c3_scratch/heavy_run.sh delta2_mockapi 3G bash /home/lenovo/c3_scratch/delta2_mockapi.sh（测试库 /home/lenovo/c3_scratch/delta2_dev/holdings.sqlite，助手目录 delta2_dev/assistant）；前端 D:\\MCS_26S2课程资料\\quantmind\\frontend_v2dev_delta 下 QM_API_TARGET=http://127.0.0.1:8791 npx vite --port 5182 --strictPort --host 127.0.0.1；E2E QM_E2E_APP=http://127.0.0.1:5182 QM_E2E_CDP_PORT=9226 QM_E2E_HOLDINGS_WRITE=1 QM_E2E_ONLY=s node scripts/test_e2e_browser.mjs；契约 QM_E2E_APP=http://127.0.0.1:5182 node scripts/test_runtime_audit.mjs；单元 node scripts/test_v2_units.mjs"
+    "接手时：qmv2-delta 工作树干净，HEAD = b38db9e，没有 S2 提交；运行副本与仓库同步一致，没有 assistant 相关文件；原 Delta 没有留下 S2 改动，从头做",
+    "Judge P5.1-S2 pass（主控已标 completed）；Judge 的跟进项（no-store、evidence_versions、M2b / M3b 测试缺口、binding_mismatch 徽章文字）并入 U14"
+   ],
+   "blockers": []
+  },
+  "U14": {
+   "status": "verifying",
+   "commits": [
+    "见 v2/delta 上 827a13b 之后的 U14 提交"
+   ],
+   "notes": [
+    "后端 no-store：quantmind/v2/api/holdings.py 新增 NoStoreRoute（成功、HTTPException（含依赖里的 403 / 415）、请求体校验 422 全部加 Cache-Control: no-store），持仓与助手两个路由都用它；盘后复盘带 account 的 4 个接口（整页 / 归因 / 建议 / 观察）按 premarket 写法加 no-store",
+    "整页缓存：quantmind/v2/postmarket/cache.py + cache.yaml（不改 postmarket.yaml 的 version）；键 = (交易日, 账户参数, 今天, 输入文件指纹)；指纹 = 持仓库(+wal/shm)、数据湖顶层与 events、data/raw、data/line_a_v2 整棵树（3.5 万文件，约 0.15 s）、configs/v2、postmarket.yaml；指纹变了整个清空；TTL 600 s；响应头 X-QM-Page-Cache",
+    "逐字节：修改前（integration 5561e6a）与修改后同一请求的整页响应 sha256 相同（e3074349…）；修改后 24 次请求里命中的与重算的 sha 相同",
+    "内存曲线（/home/lenovo/c3_scratch/delta2_dev/rss_*.csv、*.png）：进程内探针 24 次整页请求，修改前每次 4–9 s、RSS 600–1000 MB 来回，修改后命中 0.56 s、RSS 平稳 630 MB；E2E P 组 ×4（每轮写测试库、缓存按设计失效）前后峰值都约 1.57 GB、都没有单调增长；全套 E2E 后端涨到 2.7–2.85 GB 来自 legacy 组的其他接口（加载即停在平台），不是整页接口",
+    "evidence_versions：engine.py 旁听工具结果里的 superseded / withheld，响应里只给 id / ann_date / superseded_by / reason（全是字符串，按编号去重），工具结果原样交给模型；S1 冒烟 10 条照常通过（tests/v2 全量 1098 passed）",
+    "前端：账户列表提升到 App 层（components/v2/AccountsContext.tsx，一次页面加载只读一次）；归因分组标题用接口的 pillar_score_date / style_definition；Panel 404 文案不再重复状态码；侧栏显示证据版本摘要；binding_mismatch 徽章用 status_cn；E2E PW3 / PW4 等不到就判 FAIL 并结束 P 组",
+    "测试：pytest tests/v2 1098 passed；unit 37/37；契约 51/51；E2E s,p 38/38；全套 136/144（W0、2、4、6、10j 与修改前基线相同；11、12、14 只在全套末尾失败、单跑 legacy 通过，后端此时 2.85 GB 接近 3G 上限）；变异：盘后后端 6/6、no-store / 版本摘要后端 6/6、前端 6/6 全部抓到"
    ],
    "blockers": []
   }

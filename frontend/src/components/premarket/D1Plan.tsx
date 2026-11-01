@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Compass, ListChecks, Target, ShieldAlert } from 'lucide-react';
-import { ACTION_TONE, holdingsApi, type Account } from '../../api/holdings';
+import { ACTION_TONE, type Account } from '../../api/holdings';
+import { useAccounts } from '../v2/AccountsContext';
 import { capitalHeaders, premarketPaths, type Candidate, type PremarketMeta, type PremarketPlan } from '../../api/premarket';
 import { Panel, PanelState } from '../v2/Panel';
 import { PriceLevelBadge } from '../v2/PriceLevelBadge';
@@ -17,30 +18,19 @@ const pct0 = (v: unknown, d = 1) => fmtPct(v, d, false);
 export const D1Plan: React.FC<{ date: string; onSelectTicker: (t: string) => void }> = ({ date, onSelectTicker }) => {
   const meta = useApi<PremarketMeta>(premarketPaths.meta);
   const routeOk = meta.status === 'ok' || !!meta.data;
-  // 账户（可选）：本机持仓库里的账户；持仓接口不可用时只能不指定账户
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [accErr, setAccErr] = useState<string | null>(null);
-  const [acct, setAcct] = useState<number | null>(null);
+  // 账户（可选）：本机持仓库里的账户（App 层共享的列表，U14：全站只读一次）；持仓接口不可用时只能不指定账户
+  const accs = useAccounts(routeOk);
+  const accounts: Account[] | null = accs.status === 'ok' ? accs.data : null;
+  const accErr = accs.status === 'error' || accs.status === 'missing' ? accs.error : null;
+  // 用户选过的账户（null + 没选过 = 默认第一个账户，与“我的持仓”页一致；选过“不指定账户”就不再改）。
+  // 默认值同步算出、不用 effect：否则列表到了之后会先按“无账户”请求一次计划、再按默认账户重来一次
+  const [picked, setPicked] = useState<number | null>(null);
   const [acctTouched, setAcctTouched] = useState(false);
   const [capText, setCapText] = useState('');
   const [capital, setCapital] = useState<number | null>(null);
-  useEffect(() => {
-    if (!routeOk) return;
-    let alive = true;
-    holdingsApi
-      .accounts()
-      .then((l) => {
-        if (!alive) return;
-        setAccounts(l);
-        setAccErr(null);
-        // 默认选第一个账户（与“我的持仓”页一致）；用户选过“不指定账户”就不再改
-        setAcct((cur) => (acctTouched ? cur : cur !== null && l.some((a) => a.id === cur) ? cur : l.length ? l[0].id : null));
-      })
-      .catch((e) => alive && setAccErr(String((e as Error)?.message ?? e)));
-    return () => {
-      alive = false;
-    };
-  }, [routeOk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const accList = accounts ?? [];
+  const acct = acctTouched ? picked : accList.length ? accList[0].id : null;
+  const setAcct = setPicked;
 
   const accountsReady = accounts !== null || accErr !== null;
   // 本金放请求头（不进 URL）；账户用数字 id

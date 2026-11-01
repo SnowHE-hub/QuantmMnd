@@ -425,6 +425,26 @@ async function postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiRe
     await ev(`document.querySelector('[data-testid="nav-postmarket"]').click(), true`);
     await waitFor(`document.querySelector('[data-testid="postmarket-view"]')`, 15000);
   };
+  // P9（U14，F4 Judge §8.4）：一次页面加载里，盘前（D1）、盘后复盘、我的持仓、研究助手的账户选择都用到账户列表，
+  // /api/v2/holdings/accounts 只请求 1 次（原来每页各读一次，StrictMode 下再翻倍）
+  // 先离开当前页面（还没返回的请求随之取消），再记起点：否则上一个页面迟到的响应会被算进来
+  const blank = async () => { await send('Page.navigate', { url: 'about:blank' }); await sleep(800); };
+  await blank();
+  const nA0 = apiResponses.length;
+  await open();
+  await waitFor(`document.querySelector('[data-testid="pmr-account-select"]')`, 15000);
+  await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
+  await waitFor(`document.querySelector('[data-testid="holdings-view"]') && (document.querySelector('[data-testid="hv-account-select"]') || document.querySelector('[data-testid="hv-unavailable"]') || document.querySelector('[data-testid="hv-meta-error"]'))`, 20000);
+  await ev(`document.querySelector('[data-testid="hdr-assistant"]')?.click(), true`);
+  await ev(`(() => { const c = document.querySelector('[data-testid="as-include-holdings"]'); if (c && !c.checked) c.click(); return true; })()`);
+  await waitFor(`document.querySelector('[data-testid="as-account"], [data-testid="as-account-none"], [data-testid="as-account-missing"]')`, 10000);
+  await sleep(1500);
+  const accCalls = apiResponses.slice(nA0).filter((r) => /\/api\/v2\/holdings\/accounts(\?|$)/.test(r.url));
+  const pagesSeen = await ev(`({ hold: !!document.querySelector('[data-testid="holdings-view"]'), asAcc: !!document.querySelector('[data-testid="as-account"], [data-testid="as-account-none"]') })`);
+  check('P9. 一次页面加载里进盘前、盘后复盘、我的持仓、打开研究助手的账户选择：/api/v2/holdings/accounts 只请求 1 次（App 层共享）',
+    accCalls.length === 1 && pagesSeen.hold && pagesSeen.asAcc, `${accCalls.length} 次 · 持仓页 ${pagesSeen.hold ? '已显示' : '未显示'} · 助手账户框 ${pagesSeen.asAcc ? '已显示' : '未显示'}`);
+  await ev(`(() => { const c = document.querySelector('[data-testid="as-include-holdings"]'); if (c && c.checked) c.click(); document.querySelector('[data-testid="as-close"]')?.click(); return true; })()`);
+
   // 页面只调用整页接口一次（D2 Judge：每次请求都重建参考数据）；这里也用整页结果逐项核对
   const mR = await fetch(`${APP}/api/v2/postmarket/${d}`);
   await open();
@@ -500,6 +520,7 @@ async function postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiRe
         const px = (await api(`/stock/${t}/prices?start=${buy}&end=${buy}`)).slice(-1)[0]?.close;
         await apiw('POST', `/v2/holdings/lots?account=${id}`, { ticker: t, buy_date: buy, shares: n, price: px, fees: 5 });
       }
+      await blank();                                 // 上一个页面还在算的整页请求先取消，不算进 P8
       const n0 = apiResponses.length;
       await open();
       await waitFor(`[...(document.querySelector('[data-testid="pmr-account-select"]')?.options ?? [])].some(o => o.value === '${id}')`, 30000);
@@ -596,17 +617,23 @@ async function postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiRe
   });
   await send('Fetch.enable', pat);
   let w3 = null;
+  let shown3 = false;
   const first = Array.isArray(mk.indices) && mk.indices[0] ? mk.indices[0].code : '';
   try {
     await open();
-    await waitFor(`document.querySelector('[data-testid="pmr-breadth-missing"]') && document.querySelector('[data-testid="pmr-hit-pillars-missing"]') && document.querySelector('[data-testid="pmr-arena-missing"]')`, 60000);
-    w3 = await ev(`(() => { const q = (t) => document.querySelector('[data-testid="' + t + '"]')?.innerText ?? null;
+    // U14（F4 Judge §8.2）：等不到缺数据说明时判 FAIL 并结束 P 组（原来继续往下读 null，TypeError 让整个脚本崩掉）
+    shown3 = await waitFor(`document.querySelector('[data-testid="pmr-breadth-missing"]') && document.querySelector('[data-testid="pmr-hit-pillars-missing"]') && document.querySelector('[data-testid="pmr-arena-missing"]')`, 60000);
+    if (shown3) w3 = await ev(`(() => { const q = (t) => document.querySelector('[data-testid="' + t + '"]')?.innerText ?? '';
       return { br: q('pmr-breadth-missing'), lm: q('pmr-limits-missing'), rg: q('pmr-regime'), close: q('pmr-idx-close-${first}'), r1: q('pmr-idx-1d-${first}'), r1c: document.querySelector('[data-testid="pmr-idx-1d-${first}"]')?.className ?? '',
         pil: q('pmr-hit-pillars-missing'), f7: q('pmr-hit-f7-missing'), arena: q('pmr-arena-missing'),
         rates: [...document.querySelectorAll('[data-testid^="pmr-hit-a-"][data-testid$="-rate"]')].map(x => x.innerText.trim()), notes: document.querySelector('[data-testid="pmr-hit-agents"]')?.innerText ?? '' }; })()`);
   } finally {
     setRewrite(null);
     await send('Fetch.disable');
+  }
+  if (!shown3 || !w3) {
+    check('PW3. 构造缺数据：广度 / 涨跌停 / 四维命中率 / 赛马的缺失说明', false, '60 s 内页面没有出现缺失说明（广度 / 四维命中率 / 赛马），P 组到此结束');
+    return;
   }
   check('PW3. 构造缺数据：广度 / 涨跌停 / 态势 / 四维命中率 / F7 / 赛马缺失都照写原因；缺收盘与当日涨跌的指数显示 — 且不着色；规则样本不足只显示计数（命中率 —）和门槛说明',
     !!w3 && w3.br.includes('构造：没有广度') && w3.lm.includes('构造：没有涨跌停') && w3.rg.includes('构造：没有态势') && w3.close?.trim() === '—' && w3.r1?.trim() === '—' && toneOf(w3.r1c) === 0
@@ -622,15 +649,23 @@ async function postmarketChecks({ d, dates, ev, waitFor, send, setRewrite, apiRe
       setRewrite((url, j) => (/\/api\/v2\/postmarket\/[^/?]+\?account=/.test(url) && j.attribution?.checks ? { ...j, attribution: { ...j.attribution, checks: { ...j.attribution.checks, by_board_sum_minus_total: 12.34, passed: false } } } : undefined));
       await send('Fetch.enable', pat);
       let w4 = null;
+      let why4 = null;
       try {
         await open();
-        await waitFor(`[...(document.querySelector('[data-testid="pmr-account-select"]')?.options ?? [])].some(o => o.value === '${id}')`, 30000);
-        await setSel('pmr-account-select', id);
-        await waitFor(`document.querySelector('[data-testid="pmr-attr-checks"]')?.dataset.passed === 'false'`, 120000);
-        w4 = await ev(`({ t: document.querySelector('[data-testid="pmr-attr-checks"]')?.innerText ?? '', cls: document.querySelector('[data-testid="pmr-attr-checks"]')?.className ?? '', b: document.querySelector('[data-testid="pmr-group-check-by_board"]')?.dataset.value ?? null })`);
+        // U14：每一步等不到都判 FAIL 并结束（不再带着 null 往下走）
+        if (!(await waitFor(`[...(document.querySelector('[data-testid="pmr-account-select"]')?.options ?? [])].some(o => o.value === '${id}')`, 30000))) why4 = '30 s 内账户下拉框里没有测试账户';
+        else {
+          await setSel('pmr-account-select', id);
+          if (!(await waitFor(`document.querySelector('[data-testid="pmr-attr-checks"]')?.dataset.passed === 'false'`, 120000))) why4 = '120 s 内没有出现“未通过”的恒等式核对';
+          else w4 = await ev(`({ t: document.querySelector('[data-testid="pmr-attr-checks"]')?.innerText ?? '', cls: document.querySelector('[data-testid="pmr-attr-checks"]')?.className ?? '', b: document.querySelector('[data-testid="pmr-group-check-by_board"]')?.dataset.value ?? null })`);
+        }
       } finally {
         setRewrite(null);
         await send('Fetch.disable');
+      }
+      if (why4 || !w4) {
+        check('PW4. 构造归因恒等式不通过：页面照接口写“未通过”', false, `${why4 ?? '没有读到页面'}，P 组到此结束`);
+        return;
       }
       check('PW4. 构造归因恒等式不通过：页面照接口写“未通过”（红色）并显示按板块“各组之和 − 总盈亏 = 12.34”，不自己改数', !!w4 && w4.t.includes('未通过') && /rose/.test(w4.cls) && w4.b === '12.34', w4 ? `${w4.t.slice(0, 40)} · 偏差 ${w4.b}` : '没有出现');
     } finally {
@@ -1517,7 +1552,7 @@ async function holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResp
 // ================================================================ S 系列：研究助手侧栏（S2）——后端必须是替身（frontend/scripts/assistant_mock_backend.py：
 // 离线重放 S1 冒烟夹具，不调用任何外部模型）；不是替身就不发提问，S 系列记为失败并说明。
 // 每一项都拿页面和浏览器实际收到的 /ask 响应（CDP Network.getResponseBody）逐字段比对；隐私硬约束拿浏览器实际发出的请求体（requestWillBeSent 的 postData）断言。
-async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx }) {
+async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx, ccLog }) {
   const setVal = (tid, v) => ev(`(() => { const el = document.querySelector('[data-testid="${tid}"]'); if (!el) return false;
     const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(String(v))});
@@ -1576,7 +1611,15 @@ async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expec
       claims: rows('as-claim'), removed: rows('as-removed-item'), n: [q('as-n-claims'), q('as-n-passed'), q('as-n-failed'), q('as-n-sent-removed')].map(x => x?.innerText ?? null),
       cost: q('as-cost-rmb')?.innerText ?? null, spent: q('as-cost-spent')?.innerText ?? null, sent: q('as-sent')?.innerText ?? null,
       err: q('as-error') ? { kind: q('as-error').dataset.kind, code: q('as-error').dataset.statusCode, title: q('as-error-title')?.innerText, msgs: [...t.querySelectorAll('[data-testid="as-error-msg"]')].map(x => x.innerText) } : null,
-      local: [...t.querySelectorAll('[data-testid="as-local-section"]')].map(x => ({ status: x.dataset.status, text: x.querySelector('[data-testid="as-local-text"]')?.innerText ?? '' })) }; })()`);
+      local: [...t.querySelectorAll('[data-testid="as-local-section"]')].map(x => ({ status: x.dataset.status, text: x.querySelector('[data-testid="as-local-text"]')?.innerText ?? '' })),
+      vstate: q('as-versions')?.dataset.state ?? null, versions: [...t.querySelectorAll('[data-testid="as-version-row"]')].map(x => ({ kind: x.dataset.kind, id: x.dataset.id, text: x.innerText })) }; })()`);
+  // 版本摘要的页面行 = 响应的 evidence_versions（被取代的写明取代它的编号，两类都写公告日与原因）；每条只有允许的字段、没有数值
+  const versionsMatch = (dom, ev) => {
+    const want = [...(ev?.superseded ?? []).map((x) => ['superseded', x]), ...(ev?.withheld ?? []).map((x) => ['withheld', x])];
+    const fieldsOk = want.every(([, x]) => Object.keys(x).every((k) => ['id', 'ann_date', 'superseded_by', 'reason'].includes(k)) && Object.values(x).every((y) => y === null || typeof y === 'string'));
+    return fieldsOk && dom.versions.length === want.length && want.every(([k, x], i) => dom.versions[i].kind === k && dom.versions[i].id === x.id && dom.versions[i].text.includes(x.ann_date ?? '—')
+      && dom.versions[i].text.includes(x.reason ?? '—') && (k !== 'superseded' || dom.versions[i].text.includes(x.superseded_by ?? '—')));
+  };
   // 期望的徽章（按后端语义独立写，不引用前端代码）：verified / minor_mismatch → verified，binding_mismatch → binding_mismatch，其余 → removed
   const wantBadge = (s) => (['verified', 'minor_mismatch'].includes(s) ? 'verified' : s === 'binding_mismatch' ? 'binding_mismatch' : 'removed');
   const rowsMatch = (dom, want) => dom.length === want.length && want.every((c, i) => dom[i].status === c.status && dom[i].badge === wantBadge(c.status) && dom[i].text === c.text
@@ -1640,6 +1683,10 @@ async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expec
     check('S5. 核验演示：被删列表 = 响应 removed（binding_mismatch 徽章单独一类并显示绑定行与原因，mismatch 与没出处的句子标“被删”），保留的声明 = 响应 claims，工具轨迹 = financials、forecasts',
       !!R2 && bm.length > 0 && rowsMatch(t2.removed, R2.removed) && rowsMatch(t2.claims, R2.claims) && t2.removed.some((x) => x.badge === 'removed' && x.type === 'answer_sentence') && t2.tools.map((x) => x.name).join() === R2.tools_used.join() && R2.tools_used.join() === 'financials,forecasts',
       R2 ? t2.removed.map((x) => `${x.id || '句'}:${x.badge}`).join(' ') : '没有拿到响应');
+    // S5c 证据版本摘要（U14）：核验演示里首发预告被修正预告取代 → 页面列出编号、公告日、取代它的编号与原因，不带数值
+    check('S5c. 证据版本摘要 = 响应 evidence_versions：被取代的首发预告写明编号、公告日、取代它的编号与原因；每条只有这几项、没有数值；S4 那问（没有被取代的）写明“没有”',
+      !!R2 && (R2.evidence_versions?.superseded ?? []).length > 0 && t2.vstate === 'ok' && versionsMatch(t2, R2.evidence_versions) && t1.vstate === 'empty',
+      `${t2.versions.map((x) => `${x.kind}:${x.id}`).join(' ')} · S4 ${t1.vstate}`);
     // S5b 第二问：今日已用（两问之和）> 本次费用，页面的“本次估算费用”必须是本次的、不是今日累计
     check('S5b. 第二次提问：本次估算费用 = 响应 cost_rmb（> 0），今日已用 = 响应 budget.spent_rmb（大于本次费用，两者不能混）',
       !!R2 && R2.cost_rmb > 0 && R2.budget.spent_rmb > R2.cost_rmb && near(t2.cost, R2.cost_rmb) && near(t2.spent, R2.budget.spent_rmb),
@@ -1661,8 +1708,10 @@ async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expec
       const lotA = await apiw('POST', `/v2/holdings/lots?account=${accA?.id}`, { ticker: '600036.SH', buy_date: d, shares: 1300, price: 41.37 });
       const lotB = await apiw('POST', `/v2/holdings/lots?account=${accB?.id}`, { ticker: '000858.SZ', buy_date: d, shares: 700, price: 118.26 });
       check('S7a. 测试库里录入两个账户的持仓（600036.SH、000858.SZ）', !!accA?.id && !!accB?.id && lotA.status === 201 && lotB.status === 201, `${accA?.id} ${lotA.status} / ${accB?.id} ${lotB.status}`);
-      // 先让持仓页把账户 A 的持仓读进页面（前端内存里有持仓数据），再去侧栏提问
-      await click('as-close');
+      // 先让持仓页把账户 A 的持仓读进页面（前端内存里有持仓数据），再去侧栏提问。
+      // 账户是经接口直接建的：重新载入页面，App 层共享的账户列表（U14：一次页面加载只读一次）才会有它们
+      await send('Page.navigate', { url: APP + '/' });
+      await waitFor(`document.querySelector('[data-testid="premarket-view"]')`, 20000);
       await ev(`document.querySelector('[data-testid="nav-holdings"]').click(), true`);
       await waitFor(`document.querySelector('[data-testid="hv-account-select"]')`, 15000);
       await setVal('hv-account-select', String(accA.id));
@@ -1720,6 +1769,35 @@ async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expec
       check(`S9 ${code}. 构造 ${code}：页面归为 ${kind}，标题写明${word}与状态码，原因照原样`, t?.err?.kind === kind && t.err.code === String(code) && t.err.title.includes(word) && t.err.title.includes(String(code)) && JSON.stringify(t.err.msgs) === JSON.stringify(msgs),
         t?.err ? `${t.err.title}：${t.err.msgs.join(' | ')}` : '没有错误块');
     }
+    // S9b 构造 200（U14，S2 Judge M2b）：minor_mismatch（应归 verified）、多种被删状态、binding_mismatch、删句、superseded 与 withheld 各一条
+    const fake = (j) => ({ ...j, status: 'ok', error: null, answer: '构造的回答。',
+      claims: [{ local_id: 'k1', claim_type: 'reported_fact', text: '构造：营业收入 1.00 亿元', value: 1e8, unit: '元', evidence_ids: ['tushare:income:X:1'], status: 'verified', status_cn: '已核实', notes: [],
+                 binding: [{ text: '1.00 亿元', fields: ['revenue'], subject: ['600519.SH'], period: ['20260630'], unit: '元', item_text: '营业收入', period_text: '2026年半年报' }] },
+               { local_id: 'k2', claim_type: 'computed', text: '构造：同比增长约 1.5%', value: 1.47, unit: '%', evidence_ids: [], status: 'minor_mismatch', status_cn: '已核实（舍入差异）', notes: ['构造：舍入差 0.03'], binding: [] }],
+      removed: [{ local_id: 'k4', claim_type: 'reported_fact', text: '构造：五粮液营业收入 1.00 亿元', value: 1e8, unit: '元', evidence_ids: ['tushare:income:X:1'], status: 'binding_mismatch', status_cn: '主体 / 科目 / 期间 / 单位 / 口径与证据不符', notes: ['subject：构造的主体不符', 'period：构造的期间不符'],
+                  binding: [{ text: '1.00 亿元', fields: ['revenue'], subject: ['600519.SH'], period: ['20260630'], unit: '元', item_text: '营业收入', period_text: '2026年半年报' }] },
+                { local_id: 'k5', claim_type: 'reported_fact', text: '构造：市盈率 15 倍', value: 15, unit: '倍', evidence_ids: ['made:up:1'], status: 'missing_evidence', status_cn: '证据缺失', notes: ['构造：证据缺失'], binding: [] },
+                { local_id: 'k6', claim_type: 'reported_fact', text: '构造：毛利率 91.5%', value: 91.5, unit: '%', evidence_ids: ['tushare:income:X:1'], status: 'unverifiable', status_cn: '无法核对', notes: ['构造：只引用编号'], binding: [] },
+                { local_id: null, claim_type: 'answer_sentence', text: '构造：净利润 99 亿元。', status: 'unsourced_number', status_cn: '有找不到出处的数字', notes: ['构造：找不到出处'] }],
+      verification: { n_claims: 5, n_passed: 2, n_failed: 3, n_answer_sentences_removed: 1, verifier: '构造' },
+      evidence_versions: { superseded: [{ id: 'tushare:forecast:X:20260630:20260710', ann_date: '20260710', superseded_by: 'tushare:forecast:X:20260630:20260720', reason: '构造：同一报告期有更晚生效的版本' }],
+                           withheld: [{ id: 'tushare:income:X:20250630:20250828', ann_date: '20250828', reason: '构造：as_of 时还没有已生效版本' }], note: '构造的说明' } });
+    let F = null;
+    setRewrite((url, j) => (/\/api\/v2\/assistant\/ask/.test(url) ? (F = fake(j)) : undefined));
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v2/assistant/ask', requestStage: 'Response' }] });
+    let t9 = null;
+    try {
+      await ask({ question: '贵州茅台最近一期财报怎么样？', tickers: ['600519.SH'], asOf: '2026-10-26' });
+      t9 = await turnDom();
+    } finally {
+      setRewrite(null);
+      await send('Fetch.disable');
+    }
+    const k2 = t9?.claims.find((x) => x.id === 'k2');
+    check('S9b. 构造 200：minor_mismatch 显示为 verified（带“舍入差异”与原因），binding_mismatch 徽章带后端 status_cn，证据缺失 / 无法核对 / 删句都标“被删”且原因逐条照写；superseded 与 withheld 各一条照写',
+      !!F && !!t9 && rowsMatch(t9.claims, F.claims) && rowsMatch(t9.removed, F.removed) && k2?.badge === 'verified' && /舍入差异/.test(k2.badgeText)
+        && t9.removed.find((x) => x.id === 'k4')?.badgeText.includes(F.removed[0].status_cn) && t9.removed.filter((x) => x.badge === 'removed').length === 3 && versionsMatch(t9, F.evidence_versions) && t9.versions.length === 2,
+      t9 ? `${t9.claims.map((c) => `${c.id}:${c.badge}`).join(' ')} | ${t9.removed.map((c) => `${c.id || '句'}:${c.badge}`).join(' ')} | 版本 ${t9.versions.length} 行` : '没有出现');
     // S10 每次提问之后预算条重新读取 = 接口；整个 S 系列没有任何外发请求
     const bud2 = await api('/v2/assistant/budget');
     await waitFor(`document.querySelector('[data-testid="as-budget-calls"]')?.innerText === ${JSON.stringify(String(bud2.n_llm_calls))}`, 10000);
@@ -1727,6 +1805,14 @@ async function assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expec
     const info2 = await (await fetch(`${APP}/api/__mock__/assistant/info`)).json();
     check('S10. 提问之后预算条重新读取（已用、调用次数 = /api/v2/assistant/budget）；替身后端记录的外发请求 = 0', near(sp2, bud2.spent_rmb) && (await ev(`document.querySelector('[data-testid="as-budget-calls"]')?.innerText`)) === String(bud2.n_llm_calls) && info2.outbound_calls === 0,
       `${sp2} vs ${bud2.spent_rmb} · 调用 ${bud2.n_llm_calls} · 外发 ${info2.outbound_calls}`);
+    // S12 响应头（U14，S2 Judge N4–N6）：浏览器收到的 /ask（200 / 422 / 500）、/budget、/holdings/accounts 一律 Cache-Control: no-store
+    const want12 = { ask: /\/api\/v2\/assistant\/ask(\?|$)/, budget: /\/api\/v2\/assistant\/budget(\?|$)/, accounts: /\/api\/v2\/holdings\/accounts(\?|$)/ };
+    const seen12 = Object.fromEntries(Object.entries(want12).map(([k, re]) => [k, ccLog.filter((x) => re.test(x.url))]));
+    const bad12 = Object.values(seen12).flat().filter((x) => !/(^|,\s*)no-store\b/i.test(x.cc ?? ''));
+    const codes12 = [...new Set(seen12.ask.map((x) => x.status))].sort();
+    check('S12. 响应头：浏览器收到的 /api/v2/assistant/ask（含 200 / 422 / 500）、/budget、/api/v2/holdings/accounts 全部 Cache-Control: no-store',
+      bad12.length === 0 && Object.values(seen12).every((xs) => xs.length > 0) && [200, 422, 500].every((c) => codes12.includes(c)),
+      `${Object.entries(seen12).map(([k, xs]) => `${k} ${xs.length} 个`).join(' · ')} · /ask 状态 ${codes12.join('/')}${bad12.length ? ' · 缺 no-store：' + bad12.slice(0, 2).map((x) => `${x.status} ${x.url.replace(/^https?:\/\/[^/]+/, '')} [${x.cc}]`).join(' | ') : ''}`);
     // S11 关上再打开，对话还在
     const nBefore = await nTurns();
     await click('as-close');
@@ -1797,6 +1883,7 @@ async function main() {
   const setRewrite = (fn) => { rewriteFn = fn; };
   // S 系列：浏览器发出的每个 /api/v2/assistant/ask（请求体、状态码、是否收完）；替身故障开关构造的 500 不算进“无 5xx”
   const askLog = [];
+  const ccLog = []; // 助手与持仓接口真实响应（不含测试构造的）的 Cache-Control（S12）
   let allowAsk5xx = false;
   const expect5xx = (on) => { allowAsk5xx = on; };
   const onPaused = async (p) => {
@@ -1841,6 +1928,10 @@ async function main() {
       const r = m.params.response;
       const a = askLog.find((x) => x.requestId === m.params.requestId);
       if (a) a.status = r.status;
+      if (/\/api\/v2\/(assistant|holdings)\//.test(r.url) && !rewriteFn) {
+        const h = Object.fromEntries(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+        ccLog.push({ url: r.url, status: r.status, cc: h['cache-control'] ?? null });
+      }
       const allowed = allowAsk5xx && /\/api\/v2\/assistant\/ask/.test(r.url);
       if (r.url.includes('/api/') && r.status >= 500 && !constructedUrls.has(r.url) && !allowed) badResponses.push(`${r.status} ${r.url}`);
       if (/^https?:\/\/[^/]+\/api\//.test(r.url)) apiResponses.push({ status: r.status, url: r.url }); // 只算接口请求，不算 /src/api/*.ts 模块
@@ -1913,7 +2004,7 @@ async function main() {
   // ---------------------------------------------------------------- 我的持仓：录入 → 诊断 → 删除
   if (inGroup('h')) await holdingsChecks({ d, dates, ev, waitFor, send, setRewrite, apiResponses });
   // ---------------------------------------------------------------- 研究助手侧栏（S2）：替身后端离线重放；隐私硬约束断言浏览器实际发出的请求体
-  if (inGroup('s')) await assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx });
+  if (inGroup('s')) await assistantChecks({ d, ev, waitFor, send, setRewrite, askLog, expect5xx, ccLog });
   if (!inGroup('legacy')) finish();
 
   // 2. 委托表行数 = 正式日报 10 万档委托数（V2 默认进入盘前作战室，这里先切到工作台）

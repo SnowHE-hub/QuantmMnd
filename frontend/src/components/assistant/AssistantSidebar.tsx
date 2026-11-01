@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Bot, Send, X } from 'lucide-react';
 import { assistantApi, assistantPaths, buildAskBody, Budget, parseTickerInput } from '../../api/assistant';
-import { Account, holdingsApi } from '../../api/holdings';
 import { useApi } from '../v2/useApi';
+import { useAccounts } from '../v2/AccountsContext';
 import { DASH, isNum } from '../v2/format';
 import { AssistantTurn, Turn, fmtRaw } from './AssistantTurn';
 
@@ -11,7 +11,7 @@ import { AssistantTurn, Turn, fmtRaw } from './AssistantTurn';
 // - 问题只由用户自己输入；股票代码只来自用户在代码框里自己输入的（不从持仓 / 自选 / 诊断里取，也没有“带入持仓”一类的按钮）；
 // - 勾选“附上本机持仓诊断”时只把账户名放进请求体（只到本机后端），持仓代码不进 tickers；诊断由后端在本机生成，
 //   出现在响应的 local_sections 里，这里原样显示；
-// - 账户列表只在勾选之后才读，只显示账户名；对话只在当前页面的内存里，不写浏览器存储。
+// - 账户列表用 App 层共享的那一份（勾选之后才用到），只显示账户名；对话只在当前页面的内存里，不写浏览器存储。
 
 const PRIVACY_HINT =
   '问题会发给外部模型：不要写自己的股数、成本、金额、本金和账户名，也不要写自己买过 / 持有哪只。' +
@@ -48,7 +48,7 @@ const BudgetBar: React.FC<{ version: number }> = ({ version }) => {
 };
 
 const AccountPicker: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
-  const a = useApi<Account[]>(holdingsApi.paths.accounts);
+  const a = useAccounts(); // App 层共享的账户列表（U14：全站只读一次）；只取账户名
   if (a.status === 'missing') return <span data-testid="as-account-missing" className="text-[11px] text-amber-300">后端没有本机持仓接口</span>;
   if (a.status === 'error') return <span className="text-[11px] text-amber-300">账户列表读取出错：{a.error}</span>;
   const accs = a.data ?? [];

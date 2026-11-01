@@ -111,6 +111,17 @@ if (bud.status === 404) {
   check('assistant budget: 剩余 = max(日上限 − 已用, 0)，可用 = max(剩余 − 一次最坏调用, 0)，单次上界 = 单次上限 + 一次最坏调用',
     near6(B.remaining_rmb, Math.max(B.daily_rmb - B.spent_rmb, 0)) && near6(B.usable_rmb, Math.max(B.remaining_rmb - B.worst_call_rmb, 0)) && near6(B.per_request_max_rmb, B.per_request_rmb + B.worst_call_rmb),
     `${B.remaining_rmb} · ${B.usable_rmb} · ${B.per_request_max_rmb}`);
+  // U14：助手与持仓接口的响应（含错误）一律 Cache-Control: no-store（/ask 带持仓诊断时有股数与成本，/accounts 有本金）
+  const cc = async (p, init) => (await fetch(API + p, init)).headers.get('cache-control') ?? '';
+  const ccs = {
+    budget: await cc('/v2/assistant/budget'),
+    accounts: await cc('/v2/holdings/accounts'),
+    ask403: await cc('/v2/assistant/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"question":"x"}' }),
+    ask422: await cc('/v2/assistant/ask', { method: 'POST', headers: { 'X-QM-Local': '1', 'Content-Type': 'application/json' }, body: '{"question":1}' }),
+    ask422v: await cc('/v2/assistant/ask', { method: 'POST', headers: { 'X-QM-Local': '1', 'Content-Type': 'application/json' }, body: '["x"]' }),
+  };
+  check('assistant / holdings 响应头：/budget、/holdings/accounts、/ask 的 403 / 422（字段与请求体校验）都是 Cache-Control: no-store',
+    Object.values(ccs).every((v) => /\bno-store\b/.test(v)), JSON.stringify(ccs));
   const noHdr = await post('/v2/assistant/ask', { question: '大盘怎么样' }, { 'Content-Type': 'application/json' });
   check('assistant ask: 不带 X-QM-Local 的写请求 403，前端归为“本机写请求校验没有通过”', noHdr.status === 403 && AS.classifyAskError(noHdr.status, noHdr.body).kind === 'forbidden', `${noHdr.status}`);
   const badT = await post('/v2/assistant/ask', { question: '大盘怎么样', tickers: '600519.SH' });
@@ -143,6 +154,12 @@ if (bud.status === 404) {
     check('assistant ask（替身，核验演示）: removed 里有 binding_mismatch（带 binding 行与原因）和被删的声明 / 句子，徽章分类对得上',
       !!bm && Array.isArray(bm.binding) && bm.binding.length > 0 && bm.notes.length > 0 && kinds.includes('binding_mismatch') && kinds.includes('removed') && (demo.claims || []).every((c) => AS.claimBadge(c).kind === 'verified'),
       `removed：${(demo.removed || []).map((c) => `${c.local_id ?? '句'}:${c.status}`).join(' ')}`);
+    const evs = demo.evidence_versions || {};
+    const vItems = [...(evs.superseded || []), ...(evs.withheld || [])];
+    check('assistant ask（替身，核验演示）: evidence_versions 里有被取代的首发预告；每条只有编号 / 公告日 / superseded_by / 原因、值都是字符串（不带数值）',
+      (evs.superseded || []).length > 0 && Array.isArray(evs.withheld) && vItems.every((x) => Object.keys(x).every((k) => AS.VERSION_ITEM_FIELDS.includes(k)) && Object.values(x).every((y) => y === null || typeof y === 'string'))
+        && (evs.superseded || []).every((x) => x.superseded_by && x.ann_date && x.reason),
+      JSON.stringify(vItems).slice(0, 200));
     const after = await get('/__mock__/assistant/info');
     check('assistant（替身）: 整个契约测试期间没有任何外发请求', after.body?.outbound_calls === 0, JSON.stringify(after.body));
   }

@@ -5,10 +5,39 @@ import {
   AskResponse,
   BadgeKind,
   ClaimRow,
+  EvidenceVersions,
   RESPONSE_STATUS_CN,
   claimBadge,
   toolTrace,
 } from '../../api/assistant';
+
+// 被更正 / 取代或 as_of 时还不可考的证据（后端 evidence_versions，U14）：只显示编号、公告日、取代它的编号与原因，没有数值
+const VersionsBlock: React.FC<{ v: EvidenceVersions | null | undefined }> = ({ v }) => {
+  const sup = v?.superseded ?? [];
+  const wh = v?.withheld ?? [];
+  if (!v) return <div data-testid="as-versions" data-state="absent" className="text-[11px] text-slate-500">后端没有给出证据版本摘要（evidence_versions）</div>;
+  if (sup.length === 0 && wh.length === 0) return <div data-testid="as-versions" data-state="empty" className="text-[11px] text-slate-500">这次的工具结果里没有被取代或不可考的证据</div>;
+  const rows: [string, string, typeof sup][] = [['superseded', '被更正 / 取代（只给了现值）', sup], ['withheld', 'as_of 时还没有已生效版本（没有给数值）', wh]];
+  return (
+    <div data-testid="as-versions" data-state="ok" className="rounded-lg border border-slate-800 p-2 text-[11px] space-y-1">
+      {rows.filter(([, , xs]) => xs.length > 0).map(([kind, title, xs]) => (
+        <div key={kind}>
+          <div className="text-slate-400">{title}（{xs.length} 条）</div>
+          <ul className="font-mono text-slate-300 space-y-0.5">
+            {xs.map((x) => (
+              <li key={x.id} data-testid="as-version-row" data-kind={kind} data-id={x.id} className="break-all">
+                {x.id} <span className="text-slate-500">公告日</span> {x.ann_date ?? DASH}
+                {kind === 'superseded' && <> <span className="text-slate-500">→ 取代它的</span> {x.superseded_by ?? DASH}</>}
+                <span className="text-slate-500"> · {x.reason ?? DASH}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {v.note && <div className="text-slate-500">{v.note}</div>}
+    </div>
+  );
+};
 import { DASH, fmtNum, isNum, toneCls } from '../v2/format';
 
 // 一轮问答的展示：问题与实际发出的请求、工具调用轨迹（名称 + as_of）、每条声明的核验徽章、被删的声明与句子、
@@ -177,6 +206,8 @@ export const AssistantTurn: React.FC<{ t: Turn }> = ({ t }) => {
               </ul>
             </div>
           )}
+
+          <VersionsBlock v={r.evidence_versions} />
 
           {r.local_sections.map((s, i) => (
             <div key={i} data-testid="as-local-section" data-status={s.status} data-kind={s.kind} className="rounded-lg border border-indigo-800/70 bg-indigo-950/30 p-2">

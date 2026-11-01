@@ -4,6 +4,7 @@ import { holdingsApi, type Account, type Diagnosis, type DiagnosisDetail, type H
 import { DataProvenance } from '../v2/DataProvenance';
 import { DASH } from '../v2/format';
 import { useApi } from '../v2/useApi';
+import { useAccounts } from '../v2/AccountsContext';
 import { AccountBar } from './AccountBar';
 import { CsvPanel } from './CsvPanel';
 import { DiagnosisPanel } from './DiagnosisPanel';
@@ -22,28 +23,25 @@ export const HoldingsAdvisorView: React.FC<{ selectedDate: string }> = ({ select
   const date = selectedDate || undefined;
 
   const meta = useApi<HoldingsMeta>(P.meta, version);
-  // 账户列表自己管（不用 useApi）：新建 / 删除之后要在同一步里拿到新列表并选中目标账户，避免先用旧列表选错账户
-  const [list, setList] = useState<Account[]>([]);
-  const [accErr, setAccErr] = useState<string | null>(null);
-  const [accLoaded, setAccLoaded] = useState(false);
+  // 账户列表来自 App 层共享的 AccountsContext（U14：全站只读一次）；新建 / 删除之后 reload() 拿到新列表，
+  // 在同一步里选中目标账户，避免先用旧列表选错账户
+  const metaOk = meta.status === 'ok' || !!meta.data;
+  const accs = useAccounts(metaOk);
+  const list: Account[] = accs.data ?? [];
+  const accErr = accs.status === 'error' || accs.status === 'missing' ? accs.error : null;
+  const accLoaded = accs.status === 'ok';
+  const pick = (l: Account[], want: number | null) => (want !== null && l.some((a) => a.id === want) ? want : l.length ? l[0].id : null);
+  useEffect(() => {
+    if (accs.data) setAcctId((cur) => pick(accs.data ?? [], cur));
+  }, [accs.data]);
   const loadAccounts = async (select?: number | null) => {
     try {
-      const l = await holdingsApi.accounts();
-      setList(l);
-      setAccErr(null);
-      setAccLoaded(true);
-      setAcctId((cur) => {
-        const want = select !== undefined ? select : cur;
-        return want !== null && l.some((a) => a.id === want) ? want : l.length ? l[0].id : null;
-      });
-    } catch (e) {
-      setAccErr(String((e as Error)?.message ?? e));
+      const l = await accs.reload();
+      setAcctId((cur) => pick(l, select !== undefined ? select : cur));
+    } catch {
+      /* 出错时 accs.status / accs.error 已记下，页面照样显示 */
     }
   };
-  const metaOk = meta.status === 'ok' || !!meta.data;
-  useEffect(() => {
-    if (metaOk) loadAccounts();
-  }, [metaOk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const valPath = acctId !== null && date ? P.valuation(acctId, date) : null;
   const val = useApi<Valuation>(valPath, version);

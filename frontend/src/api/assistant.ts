@@ -125,14 +125,31 @@ export interface AskResponse {
   model: string;
   config_version: string | null;
   latency_s: number;
+  evidence_versions: EvidenceVersions | null;
   disclaimer: string;
+}
+
+/** 被更正 / 取代（superseded）或 as_of 当时还没有已生效版本（withheld）的证据：后端只给编号、公告日、取代它的编号与原因，不带数值（U14）。 */
+export interface VersionItem {
+  id: string;
+  ann_date?: string | null;
+  superseded_by?: string | null;
+  reason?: string | null;
+}
+
+export interface EvidenceVersions {
+  superseded: VersionItem[];
+  withheld: VersionItem[];
+  note?: string;
 }
 
 /** 前端用到的响应字段（契约测试拿它和真实后端的响应比对）。 */
 export const ASK_RESPONSE_FIELDS: (keyof AskResponse)[] = [
   'request_id', 'status', 'error', 'as_of', 'tickers', 'answer', 'claims', 'removed', 'verification',
-  'local_sections', 'tools_used', 'cost_rmb', 'budget', 'model', 'config_version', 'latency_s', 'disclaimer',
+  'local_sections', 'tools_used', 'cost_rmb', 'budget', 'model', 'config_version', 'latency_s', 'evidence_versions', 'disclaimer',
 ];
+/** 版本摘要每一条只允许这几项（不带数值）；契约测试与 E2E 拿它核对后端 */
+export const VERSION_ITEM_FIELDS: (keyof VersionItem)[] = ['id', 'ann_date', 'superseded_by', 'reason'];
 export const CLAIM_FIELDS: (keyof ClaimRow)[] = ['local_id', 'claim_type', 'text', 'status', 'status_cn', 'notes'];
 export const BUDGET_FIELDS: (keyof Budget)[] = [
   'date_bj', 'spent_rmb', 'n_llm_calls', 'daily_rmb', 'per_request_rmb', 'remaining_rmb', 'worst_call_rmb', 'usable_rmb', 'per_request_max_rmb', 'note',
@@ -146,7 +163,7 @@ export type BadgeKind = 'verified' | 'binding_mismatch' | 'removed';
 /** 每条声明的核验徽章：通过 = verified；五字段绑定不符 = binding_mismatch；其余没通过的 = 被删。 */
 export const claimBadge = (c: Pick<ClaimRow, 'status' | 'status_cn'>): { kind: BadgeKind; label: string } => {
   if (PASS_STATUSES.includes(c.status)) return { kind: 'verified', label: `verified · ${c.status_cn}` };
-  if (c.status === 'binding_mismatch') return { kind: 'binding_mismatch', label: `binding_mismatch · 已删除` };
+  if (c.status === 'binding_mismatch') return { kind: 'binding_mismatch', label: `binding_mismatch · ${c.status_cn}` };
   return { kind: 'removed', label: `被删 · ${c.status_cn}` };
 };
 

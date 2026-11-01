@@ -58,11 +58,20 @@ export interface Attribution {
   note?: string | null;
   definition?: string;
   pillar_score_date?: string | null;
-  style_definition?: string;
+  style_definition?: string | null;
   local_only?: boolean;
   status?: string;
   reason?: string;
 }
+
+/** 归因分组的标题：口径来自接口（四维评分实际用的日期 pillar_score_date、风格定义 style_definition），
+ *  不写死“前一交易日”“60 日”——评分滞后时（例如前一交易日没有评分文件、用了更早的一份）标题照实写那一天（U14，F4 Judge §8.3）。 */
+export const groupTitle = (g: string, a: Pick<Attribution, 'pillar_score_date' | 'style_definition'> | null | undefined): string => {
+  if (g === 'by_pillar') return a?.pillar_score_date ? `按四维综合分（${a.pillar_score_date} 的评分，研究池分位）` : '按四维综合分（接口没有给出评分日期）';
+  if (g === 'by_style') return a?.style_definition ? `按风格（${a.style_definition}）` : '按风格（接口没有给出风格定义）';
+  if (g === 'by_board') return '按板块';
+  return g;
+};
 
 export interface RateSummary {
   n: number | null;
