@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T17:55:02+11:00",
+ "updated_at": "2026-11-01T17:58:49+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2684,7 +2684,7 @@
       {
        "id": "U12",
        "title": "外部模型预算加固（启用任何真实用途之前必须完成）：并发预留锁、NaN/非有限费用 fail-closed、read_machine_env 白名单与字符校验、GLM 资源包到期登记",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "两并发调用在预算边界时至多一个放行（进程内锁 + 文件锁或先写 reserved 行），有测试",
@@ -2693,7 +2693,7 @@
         "llm_budget.yaml 登记 GLM 资源包到期日，窗口外拒绝"
        ],
        "git_commit": "a049658",
-       "resume_context": "Gamma2：N1 预留锁（进程内锁+flock+reserve 行）、N2 损坏账本 fail-closed、N3 GLM 资源包 expires_on（现为 null，GLM 全部拒绝，待用户确认）、N6 名字校验、N4/M11；merge 4dcd2ed；test_llm_providers 65 passed，依赖测试 337 passed，16 个变异全抓住",
+       "resume_context": "Judge P6.4-U12 pass",
        "depends_on": [
         "U9"
        ],
@@ -2702,7 +2702,8 @@
         "quantmind/line_a/harness/llm.py",
         "quantmind/v2/llm_keys.py",
         "configs/v2/llm_budget.yaml",
-        "tests/v2/"
+        "tests/v2/",
+        "docs/v2/llm_providers.md"
        ],
        "history": [
         {
@@ -2716,8 +2717,25 @@
          "status": "verifying",
          "commit": "a049658",
          "note": "Gamma2：N1 预留锁（进程内锁+flock+reserve 行）、N2 损坏账本 fail-closed、N3 GLM 资源包 expires_on（现为 null，GLM 全部拒绝，待用户确认）、N6 名字校验、N4/M11；merge 4dcd2ed；test_llm_providers 65 passed，依赖测试 337 passed，16 个变异全抓住"
+        },
+        {
+         "at": "2026-11-01T17:58:49+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.4-U12.md；Judge P6.4-U12 pass：并发边界恰好放行一个（线程/fork×20、kill -9 锁释放 0 半行）、账目恒等、坏行 29 类全拒、名字校验 0 powershell、到期日与价格核对；非阻塞：开发者测试漏 M10（reserve 锁外写）"
+        },
+        {
+         "at": "2026-11-01T17:58:49+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.4-U12 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.4-U12.md",
+        "at": "2026-11-01T17:58:49+11:00"
+       }
       },
       {
        "id": "U16",
