@@ -4,7 +4,7 @@
 # 通过就先在 ledger_dir/reservations.jsonl 写一条 reserve 行占住最坏额度，调用结束由调用行结算（或写 release 行）。
 # 缓存命中与服务端明确报错的请求不计；结果不明（进程崩溃、读超时）的占额一直按最坏计。
 # 账本里任何一行无法解析、费用 / token 数为 NaN / 无穷 / 负数 / 非数字，一律拒绝调用。没有配这个预算的真实调用一律拒绝。
-version: llm-budget-v2-2026-11-01
+version: llm-budget-v3-2026-11-01
 ledger_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/ledger
 cache_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/llm_cache
 
@@ -32,11 +32,11 @@ glm:
   # thinking.type 只支持 enabled），2026-11-01 查阅。
   default_model: glm-5.3-flash
   # 只用免费资源包（用户 10-31 告知），按 tokens 计（prompt + completion，含思考）。
-  # expires_on：资源包到期日（YYYY-MM-DD，按北京时间日期，当天仍可用、次日起拒绝）。
-  #   null = 未登记：调用一律拒绝。用户还没有提供到期日——请在智谱后台确认资源包到期日并登记，
-  #   同时确认该资源包确实覆盖 glm-5.3-flash / glm-5.3-flashx（见 docs/v2/llm_providers.md §5）。
+  # expires_on：资源包到期日（YYYY-MM-DD，按北京时间日期，当天仍可用、次日起拒绝）。null = 未登记：调用一律拒绝。
+  #   2026-11-29：用户 2026-11-01 提供（经主控转达，U16）。资源包是否覆盖 glm-5.3-flash / glm-5.3-flashx 仍以智谱后台为准
+  #   （见 docs/v2/llm_providers.md §5）；不覆盖的模型应从 packs 删掉。
   packs:
-    glm-5.3-flash: {tokens: 15000000, expires_on: null}
-    glm-5.3-flashx: {tokens: 3000000, expires_on: null}
+    glm-5.3-flash: {tokens: 15000000, expires_on: "2026-11-29"}
+    glm-5.3-flashx: {tokens: 3000000, expires_on: "2026-11-29"}
   # 未接入：通用推理 200 万 tokens（对应的模型编码文档里没有确认，确认前不登记，调用会被拒绝）；
   #         搜索 100 次、图片 / 视频生成 20 次（不是对话补全接口）。

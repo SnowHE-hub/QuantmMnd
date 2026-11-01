@@ -145,7 +145,7 @@ def offline(monkeypatch):
     llm_keys.forget()
 
 
-TEST_EXPIRES_ON = "2026-12-31"          # 测试用的资源包到期日（真实 yaml 里是 null = 未登记，见 test_shipped_glm_packs_unregistered_refuse）
+TEST_EXPIRES_ON = "2026-12-31"          # 测试用的资源包到期日（仓库 yaml 的 2026-11-29 见 test_n3_shipped_glm_packs_registered_2026_11_29）
 
 
 def _cfg(tmp_path, expires_on: str | None = TEST_EXPIRES_ON) -> dict:
@@ -343,17 +343,6 @@ class SlowNet(Net):
         return super().__call__(url, json=json, timeout=timeout, headers=headers, **kw)
 
 
-# 预算边界：剩余额度够一次最坏、不够两次最坏；一次结算（按实际用量）后剩余额度又够一次最坏
-EDGE = {"claude": {"prefill": {"cost_usd": 79.5}, "max_tokens": 40_000},          # 最坏 ≈ 0.40 美元/次，剩 0.5
-        "glm": {"prefill": {"tokens": 15_000_000 - 4_000}, "max_tokens": 2_000}}  # 最坏 ≈ 2,400 tokens/次，剩 4,000
-
-
-def _prefill(tmp_path, provider):
-    (tmp_path / "ledger").mkdir(exist_ok=True)
-    (tmp_path / "ledger" / "old.jsonl").write_text(_ledger_row(provider, MODEL[provider], **EDGE[provider]["prefill"]),
-                                                   encoding="utf-8")
-
-
 def _rows(tmp_path):
     out = []
     for p in sorted((tmp_path / "ledger").glob("*.jsonl")):
@@ -361,48 +350,77 @@ def _rows(tmp_path):
     return out
 
 
-@pytest.mark.parametrize("provider", ["glm", "claude"])
-def test_n1_two_threads_at_budget_edge_at_most_one_passes(provider, tmp_path, offline):
-    import threading
-    _prefill(tmp_path, provider)
-    net = offline(SlowNet(provider))
-    mt = EDGE[provider]["max_tokens"]
-    # 单独一次的最坏在额度内，两次合计超出
-    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
-    one = g.check(provider, MODEL[provider], len(hl.canonical(_llm(provider, tmp_path)._body(PUBLIC, None, False, mt)).encode()) + 16, mt)
-    assert one
-    barrier, out = threading.Barrier(2), []
+# 预算边界（U12 Judge N1）：余量 = 单次最坏 + 半次实际用量。于是不论并发调用在时间上怎样交错，最多放行一个：
+# 第一个占额之后余量只剩半次实际（< 最坏）；它结算之后余量是"最坏 − 半次实际"（仍 < 最坏）。结果不依赖替身延迟，只取决于锁。
+N_CONC, MT_EDGE = 3, 1024
+ACTUAL = {"claude": (1000 * 2.0 + 200 * 10.0) / 1e6, "glm": 1200}       # 替身返回的实际用量（_reply）
 
-    def run(i):
-        llm = _llm(provider, tmp_path)
-        barrier.wait()
-        try:
-            llm.chat(PUBLIC + [{"role": "user", "content": f"并发 {i}"}], max_tokens=mt)
-            out.append("ok")
-        except hl.BudgetExceededError:
-            out.append("refused")
-    ts = [threading.Thread(target=run, args=(i,)) for i in range(2)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join(30)
-    assert sorted(out) == ["ok", "refused"] and len(net.calls) == 1
-    rows = _rows(tmp_path)
+
+def _edge_msgs(k):
+    return PUBLIC + [{"role": "user", "content": f"并发{k}"}]          # k 是一位数：各请求体字节数相同、最坏相同
+
+
+def _edge_setup(base, provider):
+    g = hl.ProviderBudget(_cfg(base), today=lambda: "2026-11-01")
+    nbytes = len(hl.canonical(_llm(provider, base)._body(_edge_msgs(0), None, False, MT_EDGE)).encode("utf-8"))
+    assert all(len(hl.canonical(_llm(provider, base)._body(_edge_msgs(k), None, False, MT_EDGE)).encode("utf-8")) == nbytes
+               for k in range(N_CONC))
+    (base / "ledger").mkdir(parents=True, exist_ok=True)
+    if provider == "claude":
+        worst = g.claude_worst(MODEL["claude"], nbytes, MT_EDGE)
+        pre = {"cost_usd": float(g.cfg["claude"]["cap_usd"]) - worst - ACTUAL["claude"] / 2}
+    else:
+        worst = nbytes + MT_EDGE
+        pre = {"tokens": int(g.glm_pack(MODEL["glm"])["tokens"] - worst - ACTUAL["glm"] // 2)}
+    (base / "ledger" / "old.jsonl").write_text(_ledger_row(provider, MODEL[provider], **pre), encoding="utf-8")
+    return g, pre
+
+
+def _edge_assert(base, provider, g, pre, out):
+    assert sorted(out) == ["ok"] + ["refused"] * (N_CONC - 1), out
+    rows = _rows(base)
     res = [r for r in rows if r.get("kind") == "reserve"]
-    assert len(res) == 1                                                           # 被拒的那次连占额都没有写
-    call = [r for r in rows if r.get("kind", "call") == "call" and r.get("reservation")]
-    assert len(call) == 1 and call[0]["reservation"] == res[0]["reservation"]      # 结算
-    # 结算后按实际用量计（不再按最坏）：再来一次最坏仍在额度内，放行
-    _llm(provider, tmp_path).chat(PUBLIC + [{"role": "user", "content": "结算之后"}], max_tokens=mt)
-    assert len(net.calls) == 2
+    calls = [r for r in rows if r.get("kind", "call") == "call" and r.get("reservation")]
+    assert len(res) == 1 and len(calls) == 1 and calls[0]["reservation"] == res[0]["reservation"]   # 被拒的连占额都没写
+    if provider == "claude":
+        assert g.claude_spent() == pytest.approx(pre["cost_usd"] + ACTUAL["claude"])
+    else:
+        assert g.glm_used(MODEL["glm"]) == pre["tokens"] + ACTUAL["glm"]
+    for p in (base / "ledger").glob("*.jsonl"):
+        assert p.read_text(encoding="utf-8").endswith("\n")
 
 
-def _proc_call(ledger_root, provider, i, barrier, q):
-    tmp_path = Path(ledger_root)
-    llm = _llm(provider, tmp_path)
+@pytest.mark.parametrize("provider", ["glm", "claude"])
+def test_n1_three_threads_at_budget_edge_at_most_one_passes_20_rounds(provider, tmp_path, offline):
+    import threading
+    net = offline(SlowNet(provider, delay=0.02))
+    for it in range(20):
+        base = tmp_path / f"it{it}"
+        g, pre = _edge_setup(base, provider)
+        n0, barrier, out = len(net.calls), threading.Barrier(N_CONC), []
+
+        def run(k):
+            llm = _llm(provider, base)
+            barrier.wait()
+            try:
+                llm.chat(_edge_msgs(k), max_tokens=MT_EDGE)
+                out.append("ok")
+            except hl.BudgetExceededError:
+                out.append("refused")
+        ts = [threading.Thread(target=run, args=(k,)) for k in range(N_CONC)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(30)
+        assert len(net.calls) - n0 == 1, it
+        _edge_assert(base, provider, g, pre, out)
+
+
+def _proc_call(base, provider, k, barrier, q):
+    llm = _llm(provider, Path(base))
     barrier.wait()
     try:
-        llm.chat(PUBLIC + [{"role": "user", "content": f"多进程 {i}"}], max_tokens=EDGE[provider]["max_tokens"])
+        llm.chat(_edge_msgs(k), max_tokens=MT_EDGE)
         q.put("ok")
     except hl.BudgetExceededError:
         q.put("refused")
@@ -411,23 +429,31 @@ def _proc_call(ledger_root, provider, i, barrier, q):
 
 
 @pytest.mark.parametrize("provider", ["glm", "claude"])
-def test_n1_two_processes_at_budget_edge_at_most_one_passes(provider, tmp_path, offline):
-    """两个进程（fork，各有自己的进程内锁）同时调用：只有账本目录的 fcntl.flock 能串起来。"""
+def test_n1_three_processes_at_budget_edge_at_most_one_passes_10_rounds(provider, tmp_path, offline):
+    """三个进程（fork，各有自己的进程内锁）同时调用：只有账本目录的 fcntl.flock 能串起来。"""
     import multiprocessing as mp
-    _prefill(tmp_path, provider)
-    offline(SlowNet(provider))                       # fork 后子进程继承替身网络与禁网
+    offline(SlowNet(provider, delay=0.02))           # fork 后子进程继承替身网络与禁网
     ctx = mp.get_context("fork")
-    barrier, q = ctx.Barrier(2), ctx.Queue()
-    ps = [ctx.Process(target=_proc_call, args=(str(tmp_path), provider, i, barrier, q)) for i in range(2)]
-    for p in ps:
-        p.start()
-    for p in ps:
-        p.join(60)
-    out = sorted(q.get(timeout=5) for _ in ps)
-    assert out == ["ok", "refused"], out
-    rows = _rows(tmp_path)
-    assert len([r for r in rows if r.get("kind") == "reserve"]) == 1
-    assert len([r for r in rows if r.get("kind", "call") == "call" and r.get("status") == 200 and r.get("reservation")]) == 1
+    for it in range(10):
+        base = tmp_path / f"it{it}"
+        g, pre = _edge_setup(base, provider)
+        barrier, q = ctx.Barrier(N_CONC), ctx.Queue()
+        ps = [ctx.Process(target=_proc_call, args=(str(base), provider, k, barrier, q)) for k in range(N_CONC)]
+        for p in ps:
+            p.start()
+        for p in ps:
+            p.join(60)
+        _edge_assert(base, provider, g, pre, [q.get(timeout=5) for _ in ps])
+
+
+def test_n1_settled_call_counts_actual_not_worst(tmp_path, offline):
+    """结算之后按实际用量计：余量够两次最坏时，先后两次都放行，已用 = 两次实际。"""
+    net = offline(Net("claude"))
+    (tmp_path / "ledger").mkdir()
+    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    _llm("claude", tmp_path, guard=g).chat(_edge_msgs(0), max_tokens=MT_EDGE)
+    _llm("claude", tmp_path, guard=g).chat(_edge_msgs(1), max_tokens=MT_EDGE)
+    assert len(net.calls) == 2 and g.claude_spent() == pytest.approx(2 * ACTUAL["claude"])
 
 
 def test_n1_reservation_counts_until_settled_and_release_rules(tmp_path, offline, monkeypatch):
@@ -454,6 +480,14 @@ def test_n1_reservation_counts_until_settled_and_release_rules(tmp_path, offline
     with pytest.raises(hl.ProviderNotSentError):
         _llm("claude", tmp_path, guard=g).chat(PUBLIC, max_tokens=mt)
     assert g.claude_spent() == 0.0
+    # 3b) TCP 连接超时：请求也没发出，释放（U12 Judge N4）
+    def connect_timeout(*a, **k):
+        raise httpx.ConnectTimeout("connect timed out")
+    monkeypatch.setattr(httpx, "post", connect_timeout)
+    with pytest.raises(hl.ProviderNotSentError, match="连接超时"):
+        _llm("claude", tmp_path, guard=g).chat(PUBLIC, max_tokens=mt)
+    assert g.claude_spent() == 0.0
+    assert len([r for r in _rows(tmp_path) if r.get("kind") == "release"]) == 4
     # 4) 读超时：服务端可能已经计费，占额不释放，按最坏计
     def read_timeout(*a, **k):
         raise httpx.ReadTimeout("timed out")
@@ -501,12 +535,18 @@ BAD_ROWS = {
     "not_object": '[1, 2, 3]',
     "unknown_provider": '{"utc":"2026-11-01T00:00:00+00:00","provider":"???","status":200,"cost_usd":1.0}',
     "unknown_kind": '{"utc":"2026-11-01T00:00:00+00:00","provider":"claude","kind":"refund","cost_usd":1.0}',
+    # U12 Judge N2：结构检查在 _all_rows 里做，任何一行缺必需字段都拒绝（不论属于哪个提供方）
+    "claude_reserve_no_id": '{"utc":"2026-11-01T00:00:00+00:00","provider":"claude","kind":"reserve","model":"claude-sonnet-5-5","worst_usd":0.1}',
+    "glm_reserve_no_id": '{"utc":"2026-11-01T00:00:00+00:00","provider":"glm","kind":"reserve","model":"glm-5.3-flash","worst_tokens":10}',
+    "glm_reserve_no_worst": '{"utc":"2026-11-01T00:00:00+00:00","provider":"glm","kind":"reserve","model":"glm-5.3-flash","reservation":"r9"}',
+    "claude_reserve_no_worst": '{"utc":"2026-11-01T00:00:00+00:00","provider":"claude","kind":"reserve","model":"claude-sonnet-5-5","reservation":"r8"}',
+    "release_no_id": '{"utc":"2026-11-01T00:00:00+00:00","provider":"glm","kind":"release","model":"glm-5.3-flash"}',
+    "glm_call_no_tokens": '{"utc":"2026-11-01T00:00:00+00:00","provider":"glm","status":200,"cached":false,"model":"glm-5.3-flash","cost_usd":0.0}',
+    "glm_utc_bad": '{"utc":"yesterday","provider":"glm","status":200,"cached":false,"model":"glm-5.3-flash","tokens":5}',
 }
 
 
-# Claude 计费行缺 utc / 缺 cost_usd 只在算 Claude 已用时拒绝（GLM 按 tokens 计，不看这两项），其余对两个提供方都拒绝
-N2_CASES = [(p, b) for b in sorted(BAD_ROWS) for p in ("glm", "claude")
-            if not (p == "glm" and b in ("utc_missing", "cost_missing"))]
+N2_CASES = [(p, b) for b in sorted(BAD_ROWS) for p in ("glm", "claude")]       # 每一类坏行对两个提供方都拒绝
 
 
 @pytest.mark.parametrize(("provider", "bad"), N2_CASES)
@@ -565,19 +605,50 @@ def test_n6_bad_name_not_echoed(monkeypatch):
             assert key not in str(e.value)
 
 
-def test_n3_shipped_glm_packs_unregistered_refuse(tmp_path, offline):
-    """仓库里的 llm_budget.yaml：资源包到期日未登记（null）→ 一律拒绝，提示去智谱后台确认。"""
+def test_n3_shipped_glm_packs_registered_2026_11_29(tmp_path, offline):
+    """仓库里的 llm_budget.yaml：两个资源包都登记到期日 2026-11-29（用户 11-01 提供）→ 当天（北京时间）放行、11-30 起拒绝。
+    未登记（null）仍一律拒绝，提示去智谱后台确认。"""
     raw = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
     assert set(raw["glm"]["packs"]) == {"glm-5.3-flash", "glm-5.3-flashx"}
-    assert all(p == {"tokens": p["tokens"], "expires_on": None} for p in raw["glm"]["packs"].values())
+    assert {m: p for m, p in raw["glm"]["packs"].items()} == {
+        "glm-5.3-flash": {"tokens": 15_000_000, "expires_on": "2026-11-29"},
+        "glm-5.3-flashx": {"tokens": 3_000_000, "expires_on": "2026-11-29"}}
+    assert raw["version"] == "llm-budget-v3-2026-11-01"
     net = offline(Net("glm"))
-    for model in raw["glm"]["packs"]:
+    shipped = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+    shipped["ledger_dir"] = str(tmp_path / "ledger")
+    for i, model in enumerate(raw["glm"]["packs"]):
+        for day, ok in (("2026-11-01", True), ("2026-11-29", True), ("2026-11-30", False)):
+            llm = _llm("glm", tmp_path, guard=hl.ProviderBudget(shipped, today=lambda d=day: d))
+            llm.model = model
+            msgs = PUBLIC + [{"role": "user", "content": f"{model} {day}"}]
+            if ok:
+                llm.chat(msgs, max_tokens=64)
+            else:
+                with pytest.raises(hl.BudgetExceededError, match="已于 2026-11-29 到期"):
+                    llm.chat(msgs, max_tokens=64)
+        assert len(net.calls) == 2 * (i + 1)
         g = hl.ProviderBudget(_cfg(tmp_path, expires_on=None), today=lambda: "2026-11-01")
         llm = _llm("glm", tmp_path, guard=g)
         llm.model = model
         with pytest.raises(hl.BudgetExceededError, match="请在智谱后台确认资源包到期日并登记"):
             llm.chat(PUBLIC, max_tokens=64)
-    assert net.calls == []
+    assert len(net.calls) == 4
+
+
+def test_n5_refusals_that_need_no_ledger_do_not_touch_the_ledger_dir(tmp_path, offline):
+    """不依赖账本的拒绝（GLM 到期 / 未登记，Claude 窗口外 / 价格表外）在锁外先做：账本目录里不建锁文件、不写任何东西。"""
+    net = offline(Net("glm"))
+    cases = [("glm", MODEL["glm"], _cfg(tmp_path, expires_on=None), "2026-11-01"),
+             ("glm", MODEL["glm"], _cfg(tmp_path), "2027-01-01"),
+             ("claude", MODEL["claude"], _cfg(tmp_path), "2026-11-20"),
+             ("claude", "claude-opus-5-5", _cfg(tmp_path), "2026-11-01")]
+    for provider, model, cfg, day in cases:
+        llm = _llm(provider, tmp_path, guard=hl.ProviderBudget(cfg, today=lambda d=day: d))
+        llm.model = model
+        with pytest.raises(hl.BudgetExceededError):
+            llm.chat(PUBLIC, max_tokens=64)
+    assert net.calls == [] and not (tmp_path / "ledger").exists()
 
 
 def test_n3_glm_pack_expiry_window(tmp_path, offline):
@@ -654,3 +725,154 @@ def test_n4_m11_ledger_cost_of_cached_write_call(tmp_path, offline):
     _llm("claude", tmp_path).chat(PUBLIC, max_tokens=64)
     led = [r for r in _rows(tmp_path) if r.get("kind", "call") == "call"][0]
     assert led["cost_usd"] == pytest.approx((100 * 2.0 + 4000 * 2.5 + 50 * 10.0) / 1e6)
+
+
+# ============================================================================ U16：工具循环（Claude tool_use / GLM OpenAI 兼容）
+class ScriptNet(Net):
+    """按顺序返回预先写好的响应体；记录每次请求。"""
+    def __init__(self, provider, replies):
+        super().__init__(provider)
+        self.replies = list(replies)
+
+    def __call__(self, url, json=None, timeout=None, headers=None, **kw):
+        import copy
+        self.calls.append({"url": url, "headers": dict(headers or {}), "body": copy.deepcopy(json), "extra": kw})
+        data = self.replies.pop(0)
+        return type("R", (), {"status_code": 200, "json": lambda self_: data, "text": ""})()
+
+
+FINAL = '{"answer": "营收 1,741 亿元", "ticker": "600519.SH"}'
+CLAUDE_TOOL_TURN = {"model": "claude-sonnet-5-5", "stop_reason": "tool_use",
+                    "content": [{"type": "thinking", "thinking": "先查财报", "signature": "sig-abc"},
+                                {"type": "text", "text": "我先查一下。"},
+                                {"type": "tool_use", "id": "toolu_01", "name": "lookup", "input": {"ticker": "600519.SH", "n": 2}}],
+                    "usage": {"input_tokens": 500, "output_tokens": 60}}
+CLAUDE_FINAL = {"model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": FINAL}],
+                "usage": {"input_tokens": 800, "output_tokens": 40}}
+GLM_TOOL_TURN = {"model": "glm-5.3-flash", "usage": {"prompt_tokens": 500, "completion_tokens": 60, "total_tokens": 560},
+                 "choices": [{"finish_reason": "tool_calls", "message": {
+                     "role": "assistant", "content": "", "reasoning_content": "先查财报",
+                     "tool_calls": [{"id": "call_01", "type": "function", "index": 0,
+                                     "function": {"name": "lookup", "arguments": '{"ticker": "600519.SH", "n": 2}'}}]}}]}
+GLM_FINAL = {"model": "glm-5.3-flash", "usage": {"prompt_tokens": 800, "completion_tokens": 40, "total_tokens": 840},
+             "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": FINAL, "reasoning_content": "好"}}]}
+
+
+def _role():
+    from pydantic import BaseModel
+
+    from quantmind.line_a.harness.loop import RoleSpec, Tool
+
+    class Out(BaseModel):
+        answer: str
+        ticker: str
+    seen = []
+
+    def lookup(ticker: str, n: int = 1):
+        seen.append((ticker, n))
+        return {"evidence_id": "tushare:income:600519.SH:20251231:20260328", "revenue": 1.741e11}
+    tool = Tool("lookup", "按代码取财报", {"type": "object", "properties": {"ticker": {"type": "string"}, "n": {"type": "integer"}},
+                                         "required": ["ticker"]}, lookup)
+    return RoleSpec("A1", "你是 A 股投研助手。", [tool], Out, max_steps=4, thinking="high", max_tokens=2048), seen
+
+
+@pytest.mark.parametrize("provider", ["glm", "claude"])
+def test_u16_tool_loop_runs_through_run_role(provider, tmp_path, offline):
+    """harness.loop.run_role 原样跑两轮：模型调工具 → 工具结果回传 → 最终 JSON。每一轮都过预算（占额 + 结算）与私密检查。"""
+    from quantmind.line_a.harness.loop import DATA_NOTICE, run_role
+    replies = [CLAUDE_TOOL_TURN, CLAUDE_FINAL] if provider == "claude" else [GLM_TOOL_TURN, GLM_FINAL]
+    net = offline(ScriptNet(provider, replies))
+    role, seen = _role()
+    rec = run_role(_llm(provider, tmp_path), role, "贵州茅台 2025 年报营收是多少？", meta={"ticker": "600519.SH"})
+    assert rec.status == "ok" and rec.output == {"answer": "营收 1,741 亿元", "ticker": "600519.SH"}
+    assert seen == [("600519.SH", 2)] and "tushare:income:600519.SH:20251231:20260328" in rec.evidence
+    assert len(net.calls) == 2
+    b1, b2 = net.calls[0]["body"], net.calls[1]["body"]
+    if provider == "claude":
+        assert b1["tools"] == [{"name": "lookup", "description": "按代码取财报", "input_schema": role.tools[0].parameters}]
+        assert b1["messages"] == [{"role": "user", "content": "贵州茅台 2025 年报营收是多少？"}] and "JSON Schema" in b1["system"]
+        m = b2["messages"]
+        assert [x["role"] for x in m] == ["user", "assistant", "user"]
+        assert m[1]["content"] == CLAUDE_TOOL_TURN["content"]                 # 原样带回，含 thinking 块与签名
+        assert len(m[2]["content"]) == 1 and m[2]["content"][0]["type"] == "tool_result"
+        assert m[2]["content"][0]["tool_use_id"] == "toolu_01" and m[2]["content"][0]["content"].startswith(DATA_NOTICE)
+        assert hl.CLAUDE_BLOCKS_KEY not in json.dumps(b2["messages"][2], ensure_ascii=False)
+    else:
+        assert b1["tools"] == [role.tools[0].spec()]
+        m = b2["messages"]
+        assert [x["role"] for x in m] == ["system", "user", "assistant", "tool"]
+        assert m[2] == {"role": "assistant", "content": "", "tool_calls": GLM_TOOL_TURN["choices"][0]["message"]["tool_calls"]}
+        assert "reasoning_content" not in json.dumps(m, ensure_ascii=False)          # 非标准字段不发
+        assert m[3]["tool_call_id"] == "call_01" and m[3]["content"].startswith(DATA_NOTICE)
+    rows = _rows(tmp_path)
+    assert len([r for r in rows if r.get("kind") == "reserve"]) == 2
+    assert len([r for r in rows if r.get("kind", "call") == "call" and r.get("reservation")]) == 2
+    assert [s["finish"] for s in rec.steps] == ["tool_calls", "stop"]
+
+
+@pytest.mark.parametrize("provider", ["glm", "claude"])
+def test_u16_tool_result_with_private_marker_refused(provider, tmp_path, offline):
+    """工具结果里出现私密标记：下一轮发送前 assert_public 拒绝（工具循环也只发公开材料）。"""
+    from quantmind.line_a.harness.loop import run_role
+    replies = [CLAUDE_TOOL_TURN, CLAUDE_FINAL] if provider == "claude" else [GLM_TOOL_TURN, GLM_FINAL]
+    net = offline(ScriptNet(provider, replies))
+    role, _ = _role()
+    role.tools[0].fn = lambda ticker, n=1: {"note": "我的持仓 3700 股"}
+    with pytest.raises(hl.PrivateContentError):
+        run_role(_llm(provider, tmp_path), role, "贵州茅台 2025 年报营收是多少？")
+    assert len(net.calls) == 1
+
+
+def test_u16_claude_message_conversion_rules():
+    msgs = [{"role": "system", "content": "S"},
+            {"role": "user", "content": "问题"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "t1", "type": "function", "function": {"name": "a", "arguments": '{"x": 1}'}},
+                {"id": "t2", "type": "function", "function": {"name": "b", "arguments": "不是 JSON"}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "r1"},
+            {"role": "tool", "tool_call_id": "t2", "content": "r2"},
+            {"role": "user", "content": "工具预算已用完"},
+            {"role": "assistant", "content": ""},                              # 空回答：不发送
+            {"role": "user", "content": "请只输出 JSON"}]
+    out = hl._claude_messages(msgs)
+    assert out == [
+        {"role": "user", "content": "问题"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "a", "input": {"x": 1}},
+                                          {"type": "tool_use", "id": "t2", "name": "b", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "r1"},
+                                     {"type": "tool_result", "tool_use_id": "t2", "content": "r2"},
+                                     {"type": "text", "text": "工具预算已用完"},
+                                     {"type": "text", "text": "请只输出 JSON"}]}]
+    # 纯文字多轮（A1 单次调用的补充轮）：字符串内容，与 U9 相同
+    plain = [{"role": "system", "content": "S"}, {"role": "user", "content": "q"},
+             {"role": "assistant", "content": "{}", "reasoning_content": "想"}, {"role": "user", "content": "补上"}]
+    assert hl._claude_messages(plain) == [{"role": "user", "content": "q"}, {"role": "assistant", "content": "{}"},
+                                          {"role": "user", "content": "补上"}]
+    # 文字在 tool_result 之前进了同一条 user 消息：tool_result 仍排在前面（Messages API 的要求）
+    odd = [{"role": "user", "content": "q"},
+           {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "a", "arguments": "{}"}}]},
+           {"role": "user", "content": "提示"}, {"role": "tool", "tool_call_id": "t1", "content": "r1"}]
+    assert hl._claude_messages(odd)[2]["content"] == [{"type": "tool_result", "tool_use_id": "t1", "content": "r1"},
+                                                      {"type": "text", "text": "提示"}]
+    with pytest.raises(NotImplementedError):
+        hl._claude_messages([{"role": "function", "content": "x"}])
+
+
+def test_u16_plain_text_request_bodies_unchanged_from_u9(tmp_path):
+    """纯文本消息的请求体与 U9 相同（U9 冒烟与缓存的请求哈希不变）。"""
+    for provider in ("glm", "claude"):
+        llm = _llm(provider, tmp_path)
+        body = llm._body(PUBLIC, None, False, 256)
+        if provider == "claude":
+            assert body == {"model": MODEL["claude"], "max_tokens": 256, "system": PUBLIC[0]["content"],
+                            "messages": [{"role": "user", "content": PUBLIC[1]["content"]}]}
+        else:
+            assert body == {"model": MODEL["glm"], "messages": PUBLIC, "max_tokens": 256, "stream": False}
+
+
+def test_u16_claude_finish_reason_mapped(tmp_path, offline):
+    """Claude 的 stop_reason 换成上层认得的 finish_reason：max_tokens → length（loop 据此提示缩短输出）。"""
+    data = _reply("claude")
+    data["stop_reason"] = "max_tokens"
+    offline(Net("claude", data=data))
+    assert _llm("claude", tmp_path).chat(PUBLIC, max_tokens=64).finish_reason == "length"
