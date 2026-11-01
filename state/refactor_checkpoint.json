@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T19:22:00+11:00",
+ "updated_at": "2026-11-01T19:22:33+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2407,7 +2407,7 @@
       {
        "id": "U17",
        "title": "S1 核验缺口：reported_fact 的 value 与所引证据记录不符（偏 10%）仍判 verified，页面显示错误数值",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "先复现：构造与真实夹具各一例，记录 value 与证据字段值的偏差如何流过 harness/answer/binding",
@@ -2415,8 +2415,8 @@
         "S1 冒烟 10 条、U1/U11/U13 全部回归集与测试集结果不变（若有变化逐条归因）",
         "按预登记规矩：改核验代码前先追加预登记并单独提交，新种子测试集一次"
        ],
-       "git_commit": null,
-       "resume_context": "Delta2 在 S2/U14 自检中发现（11-01）",
+       "git_commit": "7cdec25",
+       "resume_context": "Beta3: prereg 527706f -> code 83f9140 (frozen) -> test set once seed 20261051 (a9c417f), merge 7cdec25. Assistant layer answer.value_problem: reported_fact claim value must match a cited evidence value (harness _matches tolerance) else mismatch (与证据不一致); dependents weak_basis. Test: value-drift class 150/150 (baseline 0), nine-class 1339/1350=99.19%, misreject 11/1401 unchanged; frozen-code replay of round-7 test set identical; regression sets and S1 smoke unchanged; 385 tests. Harness-level gap (Line A) not changed. Results U1_binding_results.md s12.",
        "depends_on": [
         "S1",
         "U1"
@@ -2434,9 +2434,14 @@
          "status": "pending",
          "commit": null,
          "note": "登记"
+        },
+        {
+         "at": "2026-11-01T19:22:33+11:00",
+         "status": "verifying",
+         "commit": "7cdec25",
+         "note": "Beta3: prereg 527706f -> code 83f9140 (frozen) -> test set once seed 20261051 (a9c417f), merge 7cdec25. Assistant layer answer.value_problem: reported_fact claim value must match a cited evidence value (harness _matches tolerance) else mismatch (与证据不一致); dependents weak_basis. Test: value-drift class 150/150 (baseline 0), nine-class 1339/1350=99.19%, misreject 11/1401 unchanged; frozen-code replay of round-7 test set identical; regression sets and S1 smoke unchanged; 385 tests. Harness-level gap (Line A) not changed. Results U1_binding_results.md s12."
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     },
