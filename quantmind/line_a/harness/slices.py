@@ -120,6 +120,8 @@ def _task(ticker: str, as_of: str, extra: str = "") -> str:
 # （留出集召回 96.3% vs 95.4%，已核实 97.1% vs 92.5%，有问题声明 0.5% vs 2.1%，费用相近 ¥1.70 vs ¥1.64），
 # 所以 A1 默认单次调用；其他角色仍用工具循环。
 SINGLE_CALL_ROLES = frozenset({"A1"})
+# 审核类角色（U19 G4）：账本 meta 标 bucket = review，run_case 里费用单列
+REVIEW_ROLES = frozenset({"A6"})
 
 
 def _single_call_task(spec: RoleSpec, ticker: str, as_of: str, extra: str, *, compact: bool = False,
@@ -208,7 +210,10 @@ def run_slice(llm: LLM, dt: ResearchTools, ticker: str, role: str, out_root: Pat
                     if render and rec2.output and "claims" in rec2.output:
                         render_info = info2
     else:
-        rec = run_role(llm, spec, _task(ticker, dt.as_of, extra), meta={"ticker": ticker, "as_of": dt.as_of})
+        meta = {"ticker": ticker, "as_of": dt.as_of}
+        if role in REVIEW_ROLES:                 # U19 G4：审核类调用在账本 meta 里标 bucket = review，费用可以单列
+            meta["bucket"] = "review"
+        rec = run_role(llm, spec, _task(ticker, dt.as_of, extra), meta=meta)
     rec.evidence.update(getattr(dt, "side_evidence", {}))     # 公告全文与逐段记录（覆盖工具里截短的版本）
     checks =[asdict(c) for c in verify(rec.output, rec.evidence)] if rec.output and "claims" in rec.output else []
     res = {"ticker": ticker, "as_of": dt.as_of, "role": role, "status": rec.status, "output": rec.output,
@@ -261,6 +266,8 @@ def run_case(llm: LLM, lake: Path, as_of: str, ticker: str, roles: list[str], ou
     case = {"ticker": ticker, "as_of": as_of, "roles": roles,
             "reused": {r: v.get("as_of") for r, v in (reuse or {}).items()},
             "cost_rmb": sum(up[r]["cost_rmb"] for r in roles) + a6["cost_rmb"],
+            # U19 G4：审核类（A6）费用单列；cost_rmb 仍是合计，口径不变
+            "cost_rmb_upstream": sum(up[r]["cost_rmb"] for r in roles), "cost_rmb_review": a6["cost_rmb"],
             "upstream": {r: {"status": v["status"], "path": v.get("path"), "as_of": v.get("as_of"),
                              "check_status": _counts(v["checks"])} for r, v in up.items()},
             "a6": {"status": a6["status"], "path": a6.get("path"),

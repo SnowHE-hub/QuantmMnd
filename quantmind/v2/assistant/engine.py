@@ -95,28 +95,79 @@ def bj_today() -> str:
 
 
 def spent_on(day: str, base: Path | None = None) -> tuple[float, int]:
-    """某个北京日期的累计估算费用（元）与模型调用次数，读 ledger/<day>.jsonl（缓存命中记 0）。"""
+    """某个北京日期的累计估算费用（元）与模型调用次数，读 ledger/<day>.jsonl（缓存命中记 0）。
+    U19 G8：只容忍**最后一行**的半行（另一个提问正在写、还没写完换行）；中间行坏了照样报错。"""
     p = (base or data_dir()) / "ledger" / f"{day}.jsonl"
     if not p.exists():
         return 0.0, 0
+    text = p.read_text(encoding="utf-8")
+    lines = text.splitlines()
     tot, n = 0.0, 0
-    for line in p.read_text(encoding="utf-8").splitlines():
+    for i, line in enumerate(lines):
         if not line.strip():
             continue
-        r = json.loads(line)
+        try:
+            r = json.loads(line)
+        except ValueError:
+            if i == len(lines) - 1 and not text.endswith("\n"):
+                break                                    # 正在写入的最后一行
+            raise
         c = r.get("cost_rmb") or 0.0
         tot += c if c == c else 0.0
         n += 1
     return tot, n
 
 
+# ---------------------------------------------------------------------------- 日预算占额（U19 G8）
+# 原来提问开始时读一次当天账本、不加锁，n 个并发提问会同时通过检查。现在照搬 ProviderBudget 的做法：在锁里（进程内锁 +
+# ledger 目录的 fcntl.flock）读账本与未结束的占额、检查、写一条占额（本次最多能花的钱 = 本次上限 + 一次最坏调用），
+# 提问结束（不论成败）写释放。占额文件 ledger/<北京日期>.reserve（不是 .jsonl，不会被当成账本读）。
+def _reserve_path(base: Path, day: str) -> Path:
+    return base / "ledger" / f"{day}.reserve"
+
+
+def reserved_on(day: str, base: Path | None = None) -> float:
+    """当天还没释放的占额合计（元）。最后一行半行同 spent_on 处理。"""
+    p = _reserve_path(base or data_dir(), day)
+    if not p.exists():
+        return 0.0
+    text = p.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    open_: dict[str, float] = {}
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            if i == len(lines) - 1 and not text.endswith("\n"):
+                break
+            raise
+        if r.get("kind") == "reserve":
+            open_[r["id"]] = float(r["rmb"])
+        elif r.get("kind") == "release":
+            open_.pop(r.get("id"), None)
+    return sum(open_.values())
+
+
+def _append_reserve(base: Path, day: str, rec: dict) -> None:
+    p = _reserve_path(base, day)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(canonical(rec) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def budget_status(cfg: dict, base: Path | None = None) -> dict:
     day = bj_today()
     s, n = spent_on(day, base)
+    r = reserved_on(day, base)
     b = cfg["budget"]
     w = worst_call_rmb(cfg)
-    rem = max(float(b["daily_rmb"]) - s, 0.0)
+    rem = max(float(b["daily_rmb"]) - s - r, 0.0)
     return {"date_bj": day, "spent_rmb": round(s, 6), "n_llm_calls": n, "daily_rmb": b["daily_rmb"],
+            "reserved_rmb": round(r, 6),
             "per_request_rmb": b["per_request_rmb"], "remaining_rmb": round(rem, 6),
             "worst_call_rmb": round(w, 6), "usable_rmb": round(max(rem - w, 0.0), 6),
             "per_request_max_rmb": round(float(b["per_request_rmb"]) + w, 6),
@@ -216,29 +267,48 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
         if sneaked:
             raise AskRefusedError(422, [f"tickers 里有 {len(sneaked)} 只本机持有、但问题里没有写到的股票；按隐私规则不会把持仓代码"
                                         "发给模型。只把这次问题里明确问到的股票放进 tickers，持仓诊断由 include_holdings 在本机生成"])
-    b = budget_status(cfg, base)
-    if b["usable_rmb"] <= 0:
-        raise AskRefusedError(429, [f"今天（北京时间 {b['date_bj']}）的助手预算 {b['daily_rmb']} 元已用完（已用 {b['spent_rmb']} 元，"
-                                    f"剩余 {b['remaining_rmb']} 元不够预留一次最坏调用 {b['worst_call_rmb']} 元），明天再问"])
+    from quantmind.line_a.harness.llm import _budget_lock
+    with _budget_lock(base / "ledger"):          # U19 G8：读账本 + 检查 + 占额在同一把锁里（并发提问不会同时通过）
+        b = budget_status(cfg, base)
+        if b["usable_rmb"] <= 0:
+            raise AskRefusedError(429, [f"今天（北京时间 {b['date_bj']}）的助手预算 {b['daily_rmb']} 元已用完（已用 {b['spent_rmb']} 元，"
+                                        f"剩余 {b['remaining_rmb']} 元不够预留一次最坏调用 {b['worst_call_rmb']} 元），明天再问"])
+        ask_cap = min(float(cfg["budget"]["per_request_rmb"]), b["usable_rmb"])
+        res_id = uuid.uuid4().hex
+        _append_reserve(base, b["date_bj"], {"utc": datetime.now(BJ).isoformat(timespec="seconds"), "kind": "reserve",
+                                             "id": res_id, "rmb": round(ask_cap + b["worst_call_rmb"], 6)})
+    try:
+        res = _ask_reserved(q, deps, cfg, ref, base, b, ask_cap, tk, d, store, names, include_holdings, account)
+    finally:                                     # 不论成败都释放占额（真实花费已经在账本里）
+        with _budget_lock(base / "ledger"):
+            _append_reserve(base, b["date_bj"], {"utc": datetime.now(BJ).isoformat(timespec="seconds"), "kind": "release",
+                                                 "id": res_id})
+    res["budget"] = budget_status(cfg, base)     # 释放之后再读：只含真实花费与别的提问的占额
+    return res
+
+
+def _ask_reserved(q, deps, cfg, ref, base, b, ask_cap, tk, d, store, names, include_holdings, account) -> dict:
     rid = uuid.uuid4().hex[:12]
     as_of_s = str(d.date())
     lc = cfg["llm"]
+    contract = bool(cfg.get("tool_contract", False))     # U19 G6：工具契约 v2，默认关闭（assistant.yaml 不写就是关）
     # 每次调用前检查 spent < budget：budget 取"单次上限"与"当日剩余 − 一次最坏调用"的较小者，当日累计就不会超过日上限
     llm = LLM(model=lc["model"], ledger=base / "ledger" / f"{b['date_bj']}.jsonl", cache_dir=base / "llm_cache",
-              budget_rmb=min(float(cfg["budget"]["per_request_rmb"]), b["usable_rmb"]), timeout_s=float(lc["timeout_s"]),
+              budget_rmb=ask_cap, timeout_s=float(lc["timeout_s"]),
               transport=deps.transport)
     src = deps.sources_fn(as_of_s)
     evc = cfg.get("evidence") or {}
     from quantmind.v2.assistant.versions import wants_superseded
     tools = build_tools(src, tk, max_chars_per_call=evc.get("max_chars_per_call"), max_chars_per_ask=evc.get("max_chars_per_ask"),
-                        include_superseded_default=wants_superseded(q))
+                        include_superseded_default=wants_superseded(q), contract=contract)
     seen_versions: dict[str, list[dict]] = {"superseded": [], "withheld": []}
     for t in tools:                            # 只旁听工具结果里的 superseded / withheld 摘要，工具结果本身原样交给模型
         t.fn = _tap_versions(t.fn, seen_versions)
     role = RoleSpec(name="assistant", system=SYSTEM, tools=tools, output_model=AssistantOutput,
                     max_steps=int(lc["max_steps"]), thinking=lc["thinking"], max_tokens=int(lc["max_tokens"]),
                     max_tool_calls=int(lc["max_tool_calls"]), max_same_call=int(lc["max_same_call"]),
-                    wall_clock_s=float(lc["wall_clock_s"]), defaults={"as_of": as_of_s, "tickers": tk})
+                    wall_clock_s=float(lc["wall_clock_s"]), defaults={"as_of": as_of_s, "tickers": tk},
+                    tool_contract=contract)
     t0 = time.time()
     status, error, out = "ok", None, {}
     try:
@@ -267,12 +337,20 @@ def ask(question: str, deps: AskDeps, *, tickers: list[str] | None = None, as_of
         from quantmind.v2.assistant.local import holdings_section
         res["local_sections"].append(holdings_section(account, as_of_s, store_fn=lambda: store,
                                                       diagnose_fn=deps.diagnose_fn or _diagnose))
-    res["budget"] = budget_status(cfg, base)
+    # U19 G5：停止原因（弃答 / 输出不合格 / 步数用完 / 墙钟 / 上下文超长分开；循环没跑完时为 None，看 status）
+    res["stop_reason"] = rec.stop_reason if rec is not None else None
+    from collections import Counter
+    removed_by_status = dict(Counter(str(x.get("status")) for x in res["removed"]))
     _log_ask(base, {"utc": datetime.now(BJ).isoformat(timespec="seconds"), "request_id": rid, "status": status,
                     "question_sha256": hashlib.sha256(q.encode("utf-8")).hexdigest(), "tickers": tk, "as_of": as_of_s,
                     "include_holdings": bool(include_holdings), "cost_rmb": res["cost_rmb"],
                     "n_claims": (out.get("verification") or {}).get("n_claims"),
-                    "n_passed": (out.get("verification") or {}).get("n_passed"), "tools": res["tools_used"]})
+                    "n_passed": (out.get("verification") or {}).get("n_passed"), "tools": res["tools_used"],
+                    # U19 G4：按原因的删除分布、停止原因、轮数、每次工具调用是否出错
+                    "removed_by_status": removed_by_status, "stop_reason": res["stop_reason"],
+                    "steps": len(rec.steps) if rec is not None else 0, "effort": lc["thinking"] or "none",
+                    "n_tool_errors": sum(bool(tc.get("is_error")) for s in (rec.steps if rec else []) for tc in s.get("tool_calls", [])),
+                    "tool_contract": contract})
     return res
 
 
