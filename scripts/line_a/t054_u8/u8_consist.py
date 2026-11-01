@@ -1,6 +1,6 @@
 """U8 逐案输出一致率：两个 eval 目录（同一案例集）之间.
 
-- 首轮调用一致：ledger 里 (ticker, as_of, mode=single, step=0) 那次调用的 content_sha256 相同；
+- 首轮调用一致：每个 case_id 的首轮调用（mode=single, step=0）content_sha256 相同；
 - 最终输出一致：run json 的 output（结构化后的声明）按规范 JSON 比较相同；
 - 另报首轮输出 token 数之差的分布。
 用法：python u8_consist.py <dirA> <dirB>
@@ -9,7 +9,21 @@ import json
 import sys
 
 
+def case_ids(d):
+    """(ticker, as_of) → case_id（ledger 的 meta 里没有 case_id）；一对多时报错，不静默合并（Judge P6.3-U8 N5）。"""
+    m = {}
+    for x in open(d + "/results.jsonl"):
+        r = json.loads(x)
+        k = (r["ticker"], r["as_of"].replace("-", ""))
+        if k in m:
+            raise SystemExit(f"{d}: (ticker, as_of) {k} maps to more than one case_id")
+        m[k] = r["case_id"]
+    return m
+
+
 def first_calls(d):
+    """按 case_id 去重：每个案例取首轮（mode=single, step=0）那次调用。"""
+    cid = case_ids(d)
     out = {}
     for x in open(d + "/llm_ledger.jsonl"):
         if not x.strip():
@@ -17,7 +31,7 @@ def first_calls(d):
         r = json.loads(x)
         m = r.get("meta") or {}
         if m.get("mode") == "single" and m.get("step") == 0:
-            out.setdefault((m["ticker"], m["as_of"]), r)
+            out.setdefault(cid[(m["ticker"], m["as_of"])], r)
     return out
 
 
