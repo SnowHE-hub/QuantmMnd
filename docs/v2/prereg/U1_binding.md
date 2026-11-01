@@ -236,3 +236,26 @@ reported_fact 的声明值或某条证据的逐条值不为空、且所引字段
 - S1 冒烟的 10 条声明在 bind=True 下必须全部保留；`tests/v2/test_assistant_*.py` 全部通过才提交代码。
 - 第 7 轮执行记录：开发集只跑了一版（种子 20261046，与第 6 轮代码逐条相同，未调整），用 20261047 复核；代码在 f0f0db9 冻结后跑测试集第 7 轮一次（种子 20261048）。
   测试集只改正文的 6 条漏检用第 6 轮代码重放过做归因（只读，未改代码）。结果见结果文件第 11 节。
+
+### 追加：第 8 轮 = U17（S1 核验缺口：reported_fact 的 value 与所引证据不符仍判 verified；本段在改核验代码之前单独提交）
+- 执行者：Beta3。来源：Delta2 在 S2 / U14 自检时发现（11-01）。起点代码 = 第 7 轮冻结的 f0f0db9（当前 v2/integration 上 answer.py / binding.py / harness verifier.py 与之相同）。
+- 复现（只读，`/home/lenovo/c3_scratch/beta3_u17_repro.py`）：
+  - 机制：harness `verify` 对 reported_fact 的每条证据，若证据自己带了 value（多值写法），只拿**证据的 value** 与记录字段比，声明的 value 不再参与（`own is not None` 时不计入 claim_tried）；
+    `answer.claim_sources` 把声明 value 本身算作"出处"，所以正文写错的数也能找到出处；`binding.slots_of` 用记录值作真值，正文数字对不上任何槽位时什么也不查。页面显示的是声明的 value。
+  - 构造例：冒烟 c1 的 value ×1.1、evidence[0].value 等于记录值、正文写对的 907.03 亿元 → verified；正文也写成 997.74 亿元 → 仍 verified。
+  - 真实夹具：S1 冒烟真实输出的 6 条 reported_fact **全部**在证据里带了 value，所以真实输出里声明 value 从来没被核对过；把 c4 的 value ×0.9（证据 value 不变）→ c4 verified，页面显示错误的 408.63 亿元
+    （依赖 c4 的 c7 / c8 因为重算对不上而 mismatch，但只要模型用错的 c4 前后一致地算，computed 也会通过）。
+  - 开发集只读统计（`beta3_u17_devscan.py`）：holdout4+5 带 value 的 reported_fact 997 条，全部是证据带 value 的写法，声明 value 与所引字段值全部一致——新规则预计不改变开发集上任何结论。
+- 新规则（助手层，`answer.compose`；harness `verifier.py` 不改，Line A 不受影响）：
+  1. reported_fact 的声明 value 不为空时，必须与所引证据里至少一处一致：所引数值字段的记录值（按声明单位与记录 `_units` 换算，与 harness 单值路径同一函数 `_matches`：
+     **容差 = 声明 value 末位的半个单位，或相对 1e-6，取大者**），或已核对引文 / 文档正文里的数（`_value_in_quote`）。所引证据里没有任何可比的数（只有文字字段，例如审计意见，value 常为占位）时不查。
+  2. 不一致 → 状态 **mismatch**（页面标签沿用"与证据不一致"，进入"被删"列表），备注 `value_mismatch：声明 value … 与所引证据值（字段=记录值…）都不一致`。
+  3. 依赖它的 computed / inference / counter_evidence（沿 inputs 传递）→ 状态 **weak_basis**（标签"依据未通过"），备注写明是哪条输入 value_mismatch；只从这条新规则传递，其他原因被删的输入不在本轮范围内（不改变既有行为）。
+- 扰动集：第 7 轮的十类照旧；另加两类（同一生成器框架，只另报，不并入九类合格线）：
+  - 2.3a **value 偏离、正文正确**：只改 reported_fact 的声明 value（×(1 ± 10%) 或 ×(1 ± 1%)，按种子随机），证据、正文都不改；
+  - 2.3b **正文偏离、value 正确**：把正文里绑定的那个数 ×(1 ± 10%)（保留原小数位），value、证据不改。
+- 合格线：九类合并检出率 ≥ 90%、每类 ≥ 80%（次要）、测试集误拒 ≤ 5%；**新增：2.3a 检出率 ≥ 95%**（2.3b 另报）。
+  **不变性**（主控要求结果不变）：S1 冒烟 10 条保留；第 4 轮 42、Judge U11 79 + 22、Judge U13 70、Judge U13 复验二 26 条结果全部与第 7 轮相同；
+  另外，冻结后用冻结代码重放第 7 轮测试集（种子 20261048，同一生成器）**只做不变性核对**：前十类的 1,500 条扰动与 1,401 条合格声明的状态必须与 `U1_binding_results_test_r7.json` 逐条相同，有变化逐条归因。
+- 种子：开发集调试 20261049，开发集新种子复核 20261050；**测试集第 8 轮 20261051**，只跑一次（20261031–20261048 已用过）。不合格照实报告，不再改代码重跑。结果写进结果文件第 12 节。
+- `tests/v2/test_assistant_*.py` 全部通过才提交代码。
