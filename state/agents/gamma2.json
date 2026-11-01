@@ -25,7 +25,8 @@
     "U12 Judge 跟进：N1 并发测试改为 3 线程 × 20 轮、3 进程 × 10 轮，余量 = 最坏 + 半次实际，M10（reserve 行写在锁外）3/3 被抓住；N2 结构检查移进 _all_rows（任何一行坏就全拒，含 utc）；N3 两个包 expires_on = 2026-11-29（用户 11-01 提供），yaml v3；N4 ConnectTimeout 释放；N5 不依赖账本的检查在锁外先做。",
     "批跑：scripts/v2/t054_ext.py（plan / run / status）与 t054_ext_batch.sh（transient 单元 qm-u16-t054ext，不装 cron）；留出集 8 已生成（seed 20261115，30 时点 × 40 = 1,200 案，重叠 0）。",
     "离线演练（真实数据湖 + 替身网络 + 临时账本 + 假密钥）：RC / RG 各 1 案跑通，请求体约 27.5 KB，每次调用最坏占额 Claude ≈ 0.43 美元、GLM ≈ 5.95 万 tokens；真实账本未动。",
-    "真实试跑（RC、RG 各前 2 案）等提交与合并之后做，结果报主控；放量要主控确认。"
+    "合并 d973820（v2/integration），U16 → verifying（e83ceb1）。",
+    "真实试跑（11-01 18:29–18:39 AEDT，单元 qm-u16-t054ext，rc=0）：RC、RG 各前 2 案全部 ok，每案 1 次调用，未结算占额 0。RC 0.071694 + 0.071898 = 0.143592 美元（input 11.7k / 12.4k、output 4.8k / 4.7k，约 30 s/案）；RG 22,521 + 24,588 = 47,109 tokens（prompt 7.9k / 8.5k、completion 14.6k / 16.1k，其中思考 11.0k / 13.0k，约 250 s/案）。预算口径：Claude 窗口内总花费 0.145116 美元，Flash 已用 47,388 tokens。只报费用与 tokens，没有看指标。放量等主控确认。"
    ],
    "blockers": [
     "GLM 资源包是否覆盖 glm-5.3-flash / flashx 仍待用户在智谱后台确认（llm_providers.md §5）。"
