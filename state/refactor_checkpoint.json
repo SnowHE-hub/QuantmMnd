@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T18:29:05+11:00",
+ "updated_at": "2026-11-01T18:36:46+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -1862,8 +1862,8 @@
       {
        "id": "S2",
        "title": "前端对话侧边栏（工具调用轨迹、核验徽章）",
-       "status": "verifying",
-       "assigned_subagent": "Delta",
+       "status": "completed",
+       "assigned_subagent": "Delta2",
        "acceptance_criteria": [
         "单元测试全部通过（pytest，离线）",
         "没有硬编码的假数据、写死的日期或兜底数字",
@@ -1871,7 +1871,7 @@
         "隐私硬约束：前端只把用户本次明确输入或选择的代码放进 /ask 的 tickers；持仓 / 自选 / 诊断列表不得自动填入，include_holdings=true 时也不得加入持仓代码；E2E 拦截 /ask 请求体，断言录入持仓后问“大盘怎么样”时 tickers 为空且不含任何持仓代码（Judge P5.1-S1 建议）"
        ],
        "git_commit": "e161d9f",
-       "resume_context": "Delta2: S2 前端助手侧栏（e161d9f，状态 3481820，合并 caecafb）；unit 34/34、契约 49/49、E2E s 22/22、全套 134/139（5 项与基线相同的数据状态失败）、变异 5/5；E2E 用替身后端离线重放 S1 夹具，不调用 DeepSeek",
+       "resume_context": "Judge P5.1-S2 pass",
        "depends_on": [
         "S1",
         "F1"
@@ -1886,8 +1886,25 @@
          "status": "verifying",
          "commit": "e161d9f",
          "note": "Delta2: S2 前端助手侧栏（e161d9f，状态 3481820，合并 caecafb）；unit 34/34、契约 49/49、E2E s 22/22、全套 134/139（5 项与基线相同的数据状态失败）、变异 5/5；E2E 用替身后端离线重放 S1 夹具，不调用 DeepSeek"
+        },
+        {
+         "at": "2026-11-01T18:36:46+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P5.1-S2.md；Judge P5.1-S2 pass（接手上一位、全部重跑）：CDP 截取请求体 tickers 只含用户输入、持仓/自选不进入；展示与接口逐项一致；E2E 无新失败；变异 5/5；后端 no-store 缺口转 U14"
+        },
+        {
+         "at": "2026-11-01T18:36:46+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P5.1-S2 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P5.1-S2.md",
+        "at": "2026-11-01T18:36:46+11:00"
+       }
       }
      ]
     }
@@ -2305,7 +2322,7 @@
       },
       {
        "id": "U14",
-       "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案",
+       "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案；扩展（Judge P5.1-S2）：/api/v2/assistant/ask、/budget、/api/v2/holdings/accounts 也加 no-store；/ask 响应加 superseded/withheld 摘要（不带数值）",
        "status": "pending",
        "assigned_subagent": "Delta2",
        "acceptance_criteria": [
@@ -2326,7 +2343,10 @@
         "quantmind/v2/postmarket/",
         "frontend/src/",
         "frontend/scripts/test_e2e_browser.mjs",
-        "tests/v2/"
+        "tests/v2/",
+        "quantmind/v2/api/assistant.py",
+        "quantmind/v2/api/holdings.py",
+        "quantmind/v2/assistant/engine.py"
        ],
        "history": [
         {
