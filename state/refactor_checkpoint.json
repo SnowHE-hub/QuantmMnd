@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T18:11:04+11:00",
+ "updated_at": "2026-11-01T18:12:32+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2324,15 +2324,15 @@
       {
        "id": "U15",
        "title": "运维：lake_pit 例行刷新（当前 10-22 快照）+ S1 下次真实冒烟记录 superseded/withheld 与追加调用",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "TBD",
        "acceptance_criteria": [
         "lake_pit 刷新脚本只写新快照目录、不覆盖旧快照，记录快照日期；四维 / v4 / 助手读取口径不变（只换快照路径时有逐字节对照）",
         "刷新频率与触发写进 docs，不装 cron 前先问用户",
         "S1 下次真实冒烟（需用户批准费用）记录 superseded/withheld 条目数与 include_superseded 追加调用次数"
        ],
-       "git_commit": null,
-       "resume_context": "来源 Judge P6.1-U2 复验二非阻塞 3/4",
+       "git_commit": "5cf8a66",
+       "resume_context": "Beta2：refresh_lake_pit.py（只写 data/lake_pit_snapshots/<日期>/，全部取完才发布，≤12 次/分钟，TLS 就停，禁跑时段默认 AEDT 00:15–03:30、04:20–05:30、07:20–08:15、09:35–10:05、10:20–11:00、11:40–12:30，STOP 文件可停可续）；指针 lake_pit_pointer.py（data/lake_pit 符号链接，默认仍是 10-22，未切换）；切换对照 lake_pit_switch_check.py：四维 / v4 / 助手 A/B 逐字节相同；文档 docs/v2/lake_pit_refresh.md（频率建议，未装 cron）。真实刷新 qm-beta2-lakepit：17:53 起，18:09:40 在一只股票取完后停（加禁跑时段），18:09:43 同一日期续跑，主轮预计 11-03 15:30 AEDT 取完；完成后报差异再设 verifying。S1 冒烟监控部分待用户批准费用，未做",
        "depends_on": [
         "U2",
         "U10"
@@ -2349,9 +2349,14 @@
          "status": "pending",
          "commit": null,
          "note": "登记"
+        },
+        {
+         "at": "2026-11-01T18:12:32+11:00",
+         "status": "in_progress",
+         "commit": "5cf8a66",
+         "note": "Beta2：refresh_lake_pit.py（只写 data/lake_pit_snapshots/<日期>/，全部取完才发布，≤12 次/分钟，TLS 就停，禁跑时段默认 AEDT 00:15–03:30、04:20–05:30、07:20–08:15、09:35–10:05、10:20–11:00、11:40–12:30，STOP 文件可停可续）；指针 lake_pit_pointer.py（data/lake_pit 符号链接，默认仍是 10-22，未切换）；切换对照 lake_pit_switch_check.py：四维 / v4 / 助手 A/B 逐字节相同；文档 docs/v2/lake_pit_refresh.md（频率建议，未装 cron）。真实刷新 qm-beta2-lakepit：17:53 起，18:09:40 在一只股票取完后停（加禁跑时段），18:09:43 同一日期续跑，主轮预计 11-03 15:30 AEDT 取完；完成后报差异再设 verifying。S1 冒烟监控部分待用户批准费用，未做"
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     },
