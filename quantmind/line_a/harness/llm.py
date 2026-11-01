@@ -384,13 +384,27 @@ class ProviderBudget:
                     r = None
                 if not isinstance(r, dict):
                     raise BudgetExceededError(f"账本 {p.name} 第 {n} 行无法解析，拒绝调用（硬预算遇到损坏的账本一律拒绝，需人工核对）")
-                if r.get("provider") not in PROVIDER_URLS:
-                    raise BudgetExceededError(f"账本 {p.name} 第 {n} 行的 provider {r.get('provider')!r} 不认识，拒绝调用")
-                if r.get("kind", "call") not in ("call", "reserve", "release"):
-                    raise BudgetExceededError(f"账本 {p.name} 第 {n} 行的 kind {r.get('kind')!r} 不认识，拒绝调用")
+                where = f" {p.name} 第 {n} 行"
+                prov, kind = r.get("provider"), r.get("kind", "call")
+                if prov not in PROVIDER_URLS:
+                    raise BudgetExceededError(f"账本{where}的 provider {prov!r} 不认识，拒绝调用")
+                if kind not in ("call", "reserve", "release"):
+                    raise BudgetExceededError(f"账本{where}的 kind {r.get('kind')!r} 不认识，拒绝调用")
+                if not _valid_date(_utc_date(r)):
+                    raise BudgetExceededError(f"账本{where}的 utc 日期 {r.get('utc')!r} 无法解析，拒绝调用")
                 for k in ("cost_usd", "tokens", "worst_usd", "worst_tokens"):
                     if k in r:
-                        _finite_nonneg(r[k], f" {p.name} 第 {n} 行 {k} ")
+                        _finite_nonneg(r[k], f"{where} {k} ")
+                # 结构检查（U12 Judge N2）：任何一行缺必需字段都全部拒绝，不论属于哪个提供方
+                need = {"reserve": ("reservation", "worst_usd" if prov == "claude" else "worst_tokens"),
+                        "release": ("reservation",),
+                        "call": ("cost_usd" if prov == "claude" else "tokens",)}[kind]
+                for k in need:
+                    if k == "reservation":
+                        if not isinstance(r.get(k), str) or not r[k]:
+                            raise BudgetExceededError(f"账本{where}的 {kind} 行缺 reservation 编号，拒绝调用")
+                    elif k not in r:
+                        raise BudgetExceededError(f"账本{where}的 {prov} {kind} 行缺 {k}，拒绝调用")
                 out.append(r)
         return out
 
@@ -402,9 +416,7 @@ class ProviderBudget:
         for r in rows:
             kind = r.get("kind", "call")
             if kind == "reserve":
-                if not r.get("reservation"):
-                    raise BudgetExceededError("账本里有缺 reservation 编号的 reserve 行，拒绝调用")
-                reserves.append(r)
+                reserves.append(r)                       # 编号与最坏额度已在 _all_rows 检查
             elif kind == "release":
                 settled.add(r.get("reservation"))
             else:
@@ -525,12 +537,31 @@ class ProviderBudget:
         lf = Path(ledger)
         return lf.suffix == ".jsonl" and lf.name != RESERVATIONS_NAME and lf.parent.resolve() == self.ledger_dir.resolve()
 
+    def static_check(self, provider: str, model: str, in_tokens_upper: int, max_tokens: int) -> None:
+        """不依赖账本的检查（U12 Judge N5：在锁外先做，被拒时不在数据目录里建锁文件）：
+        Claude 的窗口与价格表，GLM 的资源包登记与到期日。check() 在锁里会再做一遍。"""
+        if provider == "claude":
+            c = self.cfg["claude"]
+            day = self.today()
+            if not (str(c["window"]["start"]) <= day <= str(c["window"]["end"])):
+                raise BudgetExceededError(f"Claude 预算窗口 {c['window']['start']}～{c['window']['end']} 之外（今天 {day}），"
+                                          "拒绝调用；需要人工续期")
+            self.claude_worst(model, in_tokens_upper, max_tokens)
+        elif provider == "glm":
+            pack = self.glm_pack(model)
+            day = self.today_bj()
+            if day > pack["expires_on"]:
+                raise BudgetExceededError(f"GLM {model} 资源包已于 {pack['expires_on']} 到期（今天 {day}，北京时间），拒绝调用")
+        else:
+            raise BudgetExceededError(f"未知提供方 {provider}")
+
     def reserve(self, provider: str, model: str, in_tokens_upper: int, max_tokens: int, ledger: Path | None) -> dict:
         """在锁里：读账本 → 预检 → 写 reserve 行占住最坏额度。返回的估算里带 reservation 编号（调用行用它结算）。"""
+        self.static_check(provider, model, in_tokens_upper, max_tokens)
+        if not self.owns(ledger):
+            raise BudgetExceededError(f"调用账本必须是预算账本目录 {self.ledger_dir} 下的 *.jsonl（否则这次花费不会被计入），拒绝调用")
         with _budget_lock(self.ledger_dir):
             est = self.check(provider, model, in_tokens_upper, max_tokens)
-            if not self.owns(ledger):
-                raise BudgetExceededError(f"调用账本必须是预算账本目录 {self.ledger_dir} 下的 *.jsonl（否则这次花费不会被计入），拒绝调用")
             rid = _uuid.uuid4().hex
             rec = {"utc": datetime.now(UTC).isoformat(timespec="seconds"), "provider": provider, "kind": "reserve",
                    "model": model, "reservation": rid}
@@ -561,11 +592,86 @@ class ProviderBudget:
             os.fsync(f.fileno())
 
 
+# ---------------------------------------------------------------------------- 工具循环的消息转换（U16）
+CLAUDE_BLOCKS_KEY = "x_claude_content"          # Claude 带工具调用的 assistant 回合：服务端原样的内容块（含 thinking 签名）
+_GLM_MSG_KEYS = ("role", "content", "tool_calls", "tool_call_id", "name")
+_CLAUDE_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
+
+
+def _glm_messages(messages: list[dict]) -> list[dict]:
+    """OpenAI 兼容：只保留标准字段（去掉 reasoning_content 与本模块的私有字段）。纯文本消息原样不变。"""
+    out = []
+    for m in messages:
+        mm = {k: m[k] for k in _GLM_MSG_KEYS if k in m}
+        if "tool_calls" in mm and mm["tool_calls"]:
+            mm["tool_calls"] = [{k: v for k, v in tc.items() if k != CLAUDE_BLOCKS_KEY} for tc in mm["tool_calls"]]
+        out.append(mm)
+    return out
+
+
+def _tool_input(tc: dict) -> dict:
+    raw = (tc.get("function") or {}).get("arguments") or "{}"
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        v = {}
+    return v if isinstance(v, dict) else {}
+
+
+def _claude_messages(messages: list[dict]) -> list[dict]:
+    """OpenAI 形式的多轮消息 → Messages API。system 由调用方单独取出，这里跳过。"""
+    out: list[dict] = []
+
+    def push(role: str, blocks: list[dict]) -> None:
+        if not blocks:
+            return
+        if out and out[-1]["role"] == role:
+            out[-1]["content"].extend(blocks)
+        else:
+            out.append({"role": role, "content": list(blocks)})
+
+    for m in messages:
+        role, content = m.get("role"), m.get("content")
+        if role == "system":
+            continue
+        if role == "user":
+            if not isinstance(content, str):
+                raise NotImplementedError("Claude 提供方只接受文字形式的 user 消息")
+            push("user", [{"type": "text", "text": content}] if content else [])
+        elif role == "assistant":
+            tcs = m.get("tool_calls") or []
+            raw = tcs[0].get(CLAUDE_BLOCKS_KEY) if tcs and isinstance(tcs[0], dict) else None
+            if raw:
+                blocks = [dict(b) for b in raw]
+            else:
+                blocks = [{"type": "text", "text": content}] if isinstance(content, str) and content else []
+                blocks += [{"type": "tool_use", "id": tc.get("id"), "name": (tc.get("function") or {}).get("name"),
+                            "input": _tool_input(tc)} for tc in tcs]
+            push("assistant", blocks)
+        elif role == "tool":
+            body = content if isinstance(content, str) else canonical(content)
+            push("user", [{"type": "tool_result", "tool_use_id": m.get("tool_call_id", ""), "content": body}])
+        else:
+            raise NotImplementedError(f"Claude 提供方不认识的消息角色 {role!r}")
+    for m in out:                                   # tool_result 必须排在同一条 user 消息的文字之前
+        if m["role"] == "user":
+            m["content"].sort(key=lambda b: b.get("type") != "tool_result")
+        if len(m["content"]) == 1 and m["content"][0].get("type") == "text":
+            m["content"] = m["content"][0]["text"]      # 纯文字、没有合并：字符串内容（与 U9 相同）
+    return out
+
+
 @dataclass
 class ExternalLLM(LLM):
     """GLM（OpenAI 兼容接口）与 Claude（Messages API）。接口与 LLM.chat 相同，返回 LLMResult。
     费用不按人民币记（cost_rmb = 0）：Claude 记 cost_usd，GLM 记 tokens（免费资源包），都在账本里。
-    本轮只接入纯文本消息与工具定义；含 tool / tool_calls 的多轮消息（工具循环）在 Claude 上还没有转换，会拒绝。
+    工具循环（U16）：上层（harness.loop）始终用 OpenAI 形式的消息（assistant.tool_calls + role=tool / tool_call_id）。
+    - GLM：OpenAI 兼容，原样发送，只去掉非标准字段（reasoning_content、本类的私有字段）；
+    - Claude：转换成 Messages API 的 tool_use / tool_result 内容块。连续同角色的消息合并成一条（多个 tool_result
+      放在同一条 user 消息里、排在文字之前）；纯文字且没有合并的消息仍是字符串内容（与 U9 的请求体相同）。
+      Claude 的 assistant 回合在带工具调用时原样带回服务端返回的内容块（含 thinking 块与签名，存在第一个 tool_call 的
+      CLAUDE_BLOCKS_KEY 里），否则按 text + tool_use 重建；内容为空的 assistant 消息不发送（Messages API 不接受空内容）。
+    - Claude 的 stop_reason 换成上层认得的 finish_reason：end_turn / stop_sequence → stop，max_tokens → length，tool_use → tool_calls。
     transport 只用于离线测试替身（不查预算、不读密钥），不能用来接代理或真实网络。"""
     provider: str = "glm"                   # glm / claude
     key_fn: Any = field(default=None, repr=False)   # () -> str，发送那一刻才调用
@@ -581,19 +687,16 @@ class ExternalLLM(LLM):
     # ---------------------------------------------------------------- 请求体
     def _body(self, messages, tools, json_mode, max_tokens) -> dict:
         if self.provider == "glm":
-            body: dict = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": False}
+            body: dict = {"model": self.model, "messages": _glm_messages(messages), "max_tokens": max_tokens, "stream": False}
             if tools:
                 body["tools"] = tools
             if json_mode:
                 body["response_format"] = {"type": "json_object"}
             return body
-        if any(m.get("role") == "tool" or m.get("tool_calls") or not isinstance(m.get("content"), str) for m in messages):
-            raise NotImplementedError("Claude 提供方本轮只接入纯文本消息（工具循环的多轮消息还没有转换）")
-        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system")
         if json_mode:
             system = (system + "\n\n" if system else "") + "只输出一个 JSON 对象，不要输出其他文字。"
-        body = {"model": self.model, "max_tokens": max_tokens,
-                "messages": [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] in ("user", "assistant")]}
+        body = {"model": self.model, "max_tokens": max_tokens, "messages": _claude_messages(messages)}
         if system:
             body["system"] = system
         if tools:
@@ -627,6 +730,8 @@ class ExternalLLM(LLM):
                 raise TLSInterceptionError(f"TLS certificate verification failed for {host} - the network may be "
                                            "decrypting HTTPS. The API key was not sent.") from None
             raise ProviderNotSentError(f"{self.provider} 连接失败：{type(e).__name__}") from None
+        except httpx.ConnectTimeout as e:           # TCP 连接没建立就超时：请求没有发出（U12 Judge N4）
+            raise ProviderNotSentError(f"{self.provider} 连接超时：{type(e).__name__}") from None
         except httpx.TransportError as e:
             raise RuntimeError(f"{self.provider} 网络错误：{type(e).__name__}") from None
         finally:
@@ -692,7 +797,10 @@ class ExternalLLM(LLM):
             tool_calls = [{"id": b.get("id"), "type": "function",
                            "function": {"name": b.get("name"), "arguments": json.dumps(b.get("input") or {}, ensure_ascii=False)}}
                           for b in blocks if b.get("type") == "tool_use"]
-            finish, usage = data.get("stop_reason", ""), data.get("usage", {}) or {}
+            if tool_calls:                          # 下一轮原样带回（Messages API 要求带工具调用的回合保留 thinking 块与签名）
+                tool_calls[0][CLAUDE_BLOCKS_KEY] = blocks
+            stop = data.get("stop_reason", "") or ""
+            finish, usage = _CLAUDE_FINISH.get(stop, stop), data.get("usage", {}) or {}
             try:
                 cost_usd = self.guard.claude_cost(self.model, usage) if self.guard is not None else float("nan")
             except BudgetExceededError:

@@ -1,0 +1,269 @@
+"""U16：scripts/v2/t054_ext.py（T-054 外部参照臂批跑）——逐案记录与 run_t054 同口径、留出集 8 抽样规则、节奏 / 停止 / 断点续跑、
+真实调用闸门、启动脚本参数校验。全部离线：不联网、不读密钥、不写真实数据目录。"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import socket
+import subprocess
+import textwrap
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("t054_ext", ROOT / "scripts/v2/t054_ext.py")
+tx = importlib.util.module_from_spec(spec)
+import sys  # noqa: E402
+
+sys.modules["t054_ext"] = tx                     # dataclass 要在 sys.modules 里找到模块
+spec.loader.exec_module(tx)
+from quantmind.line_a.harness import llm as hl  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*a, **k):
+        raise OSError("测试里禁止真实联网")
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+# ---------------------------------------------------------------------------- 逐案记录与 run_t054 同口径
+def _run_t054_block() -> str:
+    src = (ROOT / "scripts/line_a/run_t054.py").read_text(encoding="utf-8").splitlines()
+    i = next(k for k, ln in enumerate(src) if ln.strip().startswith("s = score_a1("))
+    j = next(k for k, ln in enumerate(src) if '"path": r.get("path")}' in ln)
+    return textwrap.dedent("\n".join(src[i:j + 1]))
+
+
+def test_case_record_identical_to_run_t054():
+    from quantmind.line_a.harness import evalset
+    gold = [{"fact_id": "income.revenue.latest", "metric": "revenue", "evidence_id": "e1"},
+            {"fact_id": "income.n_income_attr_p.latest", "metric": "n_income_attr_p", "evidence_id": "e2"}]
+    r = {"output": {"claims": [{"local_id": "c1", "evidence": [{"evidence_id": "e1", "field": "revenue"}]},
+                               {"local_id": "c2", "evidence": [{"evidence_id": "e2", "field": "n_income_attr_p"}]},
+                               {"local_id": "c3", "evidence": []}]},
+         "checks": [{"local_id": "c1", "status": "verified"}, {"local_id": "c2", "status": "mismatch"},
+                    {"local_id": "c3", "status": "missing_evidence"}],
+         "status": "ok", "cost_rmb": 0.0, "repair": {"used": False}, "render": {"code_owned": ["c1"], "n": 3},
+         "errors": ["a", "b", "c", "d"], "path": "/x/A1.json"}
+    c = {"case_id": "abc", "as_of": "20240101", "ticker": "600000.SH"}
+    ns = {"score_a1": evalset.score_a1, "gold_facts_a1": lambda lake, t, d: gold, "a": SimpleNamespace(lake=Path("/lake")),
+          "c": c, "r": r, "t0": 88.0, "time": SimpleNamespace(time=lambda: 100.0)}
+    exec(_run_t054_block(), ns)                                                  # run_t054.py 主循环里的原文
+    assert tx.case_record(c, r, 12.0, gold) == ns["rec"]
+    assert ns["rec"]["n_model_claims"] == 2 and ns["rec"]["recall"] == 0.5
+
+
+# ---------------------------------------------------------------------------- 留出集 8 的时点
+def _days(lo="20221201", hi="20261031"):
+    d, out = datetime.strptime(lo, "%Y%m%d"), []
+    while d <= datetime.strptime(hi, "%Y%m%d"):
+        if d.weekday() < 5:
+            out.append(d.strftime("%Y%m%d"))
+        d += timedelta(days=1)
+    return out
+
+
+def test_choose_dates_rules_and_determinism():
+    days = _days()
+    sets = {d.replace("-", "") for d in tx.KNOWN_SET_DATES}
+    distill = {d for d in days if d[6:] in ("02", "03", "04")}
+    a = tx.choose_dates(days, sets, distill)
+    assert a == tx.choose_dates(days, sets, distill) and len(a) == tx.N_DATES == len(set(a))
+    p = lambda s: datetime.strptime(s, "%Y%m%d")  # noqa: E731
+    for d in a:
+        assert tx.DATE_LO <= d <= tx.DATE_HI and d not in distill and d not in sets
+        assert min(abs((p(d) - p(e)).days) for e in sets) >= tx.MIN_GAP_DAYS
+        assert min(abs((p(d) - p(e)).days) for e in a if e != d) >= tx.MIN_GAP_DAYS
+    assert tx.choose_dates(days, sets, distill, seed=tx.SEED + 1) != a        # 种子决定
+    with pytest.raises(RuntimeError, match="不够"):
+        tx.choose_dates(days[:30], set(), set(), lo=days[0], hi=days[29])
+
+
+def test_holdout8_seed_new_and_dates_cover_all_prior_sets():
+    used = {20261021, 20261026, 20261028, 20261029, 20261030, 20261031, 20261101, 20261103, 20261107}
+    assert tx.SEED not in used
+    src = (ROOT / "scripts/line_a/run_t054.py").read_text(encoding="utf-8")
+    for d in ("2023-07-10", "2023-10-18", "2023-11-16"):
+        assert d in src and d in tx.KNOWN_SET_DATES
+
+
+# ---------------------------------------------------------------------------- 调度：节奏、停止、断点续跑
+T0 = datetime.fromisoformat("2026-11-02T00:00:00+08:00")
+
+
+def _arm(name="RC", cap=10.0, est=1.0, hours=10, unit="usd"):
+    return tx.Arm(name, "claude" if unit == "usd" else "glm", "m-" + name, "X", unit, cap,
+                  (T0 + timedelta(hours=hours)).isoformat(), est)
+
+
+def _cases(n=50):
+    return [{"case_id": f"c{i:03d}", "as_of": "20240101", "ticker": "600000.SH", "order": i} for i in range(n)]
+
+
+class Fake:
+    """假的 used / run_case：每案用掉 cost；可按案例编号注入异常或错误状态。"""
+    def __init__(self, cost=1.0, raise_at=None, error_at=(), exc=None, raise_arm=None):
+        self.used, self.calls, self.cost = {}, [], cost
+        self.raise_at, self.error_at, self.exc, self.raise_arm = raise_at, set(error_at), exc, raise_arm
+
+    def used_fn(self, arm):
+        return self.used.get(arm.name, 0.0)
+
+    def run_case(self, arm, c):
+        self.calls.append((arm.name, c["case_id"]))
+        if self.raise_at is not None and self.raise_arm in (None, arm.name) \
+                and len([x for x in self.calls if x[0] == arm.name]) == self.raise_at:
+            raise self.exc
+        self.used[arm.name] = self.used.get(arm.name, 0.0) + self.cost
+        st = "error: ConnectError" if c["case_id"] in self.error_at else "ok"
+        return {"case_id": c["case_id"], "status": st, "recall": 1.0, "secs": 1.0,
+                "cost_usd": self.cost if arm.unit == "usd" else 0.0, "tokens": int(self.cost) if arm.unit == "tokens" else 0}
+
+
+class Clock:
+    def __init__(self, t=T0):
+        self.t, self.sleeps = t, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += timedelta(seconds=s)
+
+
+def _runner(tmp_path, arms, fake, clock, **kw):
+    return tx.Runner(arms, _cases(kw.pop("n", 50)), tmp_path, fake.used_fn, fake.run_case, now_fn=clock.now,
+                     sleep_fn=clock.sleep, log=lambda s: None, **kw)
+
+
+def test_pilot_runs_first_n_cases_in_order_and_rerun_adds_nothing(tmp_path):
+    fake, clock = Fake(), Clock()
+    res = _runner(tmp_path, [_arm("RC"), _arm("RG", unit="tokens", cap=1e6)], fake, clock, mode="pilot").run()
+    assert fake.calls == [("RC", "c000"), ("RG", "c000"), ("RC", "c001"), ("RG", "c001")] and clock.sleeps == []
+    assert res["RC"]["done"] == 2 and "试跑" in res["RC"]["stopped"]
+    rows = (tmp_path / "t054_RC_holdout8" / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["case_id"] for x in rows] == ["c000", "c001"]
+    fake2 = Fake()
+    _runner(tmp_path, [_arm("RC"), _arm("RG", unit="tokens", cap=1e6)], fake2, Clock(), mode="pilot").run()
+    assert fake2.calls == []                                                   # 断点续跑：已完成跳过，试跑不再多跑
+
+
+def test_full_resume_skips_done_cases(tmp_path):
+    fake = Fake()
+    _runner(tmp_path, [_arm("RC", cap=3.0)], fake, Clock(), mode="full", start=T0).run()
+    assert [c for _, c in fake.calls] == ["c000", "c001", "c002"]
+    fake2 = Fake()
+    fake2.used = {"RC": 0.0}
+    _runner(tmp_path, [_arm("RC", cap=5.0)], fake2, Clock(), mode="full", start=T0).run()
+    assert [c for _, c in fake2.calls][:2] == ["c003", "c004"]
+
+
+def test_full_paces_linearly_and_stops_at_soft_cap(tmp_path):
+    fake, clock = Fake(cost=1.0), Clock()
+    res = _runner(tmp_path, [_arm("RC", cap=10.0, est=1.0, hours=10)], fake, clock, mode="full", start=T0).run()
+    assert len(fake.calls) == 10 and "软上限" in res["RC"]["stopped"]
+    assert fake.used["RC"] <= 10.0
+    assert clock.sleeps and clock.t > T0 + timedelta(hours=5)                   # 按节奏摊开，没有一口气跑完
+    assert clock.t <= T0 + timedelta(hours=10)
+
+
+def test_budget_refusal_stops_that_arm_only(tmp_path):
+    fake = Fake(raise_at=2, exc=hl.BudgetExceededError("Claude 已用 … > 上限"), raise_arm="RC")
+    res = _runner(tmp_path, [_arm("RC", cap=100.0), _arm("RG", unit="tokens", cap=5.0)], fake, Clock(),
+                  mode="full", start=T0 - timedelta(hours=20)).run()
+    assert "硬预算" in res["RC"]["stopped"] and res["RC"]["done"] == 1
+    assert "软上限" in res["RG"]["stopped"] and res["RG"]["done"] == 5
+
+
+def test_tls_failure_stops_all_arms(tmp_path):
+    fake = Fake(raise_at=1, exc=hl.TLSInterceptionError("cert"))
+    res = _runner(tmp_path, [_arm("RC", cap=100.0), _arm("RG", unit="tokens", cap=100.0)], fake, Clock(),
+                  mode="full", start=T0 - timedelta(hours=20)).run()
+    assert all("证书" in v["stopped"] for v in res.values()) and len(fake.calls) == 1
+
+
+def test_three_consecutive_errors_stop_the_arm(tmp_path):
+    fake = Fake(error_at={"c001", "c002", "c003"})
+    res = _runner(tmp_path, [_arm("RC", cap=100.0)], fake, Clock(), mode="full", start=T0 - timedelta(hours=20)).run()
+    assert "连续 3 案出错" in res["RC"]["stopped"] and res["RC"]["done"] == 4
+
+
+def test_deadline_and_pool_exhaustion(tmp_path):
+    fake = Fake()
+    res = _runner(tmp_path, [_arm("RC", cap=100.0, hours=1)], fake, Clock(T0 + timedelta(hours=2)), mode="full", start=T0).run()
+    assert "截止" in res["RC"]["stopped"] and fake.calls == []
+    res = _runner(tmp_path / "b", [_arm("RC", cap=100.0)], Fake(), Clock(), mode="full", start=T0 - timedelta(hours=20), n=3).run()
+    assert "案例池跑完" in res["RC"]["stopped"] and res["RC"]["done"] == 3
+    with pytest.raises(ValueError, match="start"):
+        _runner(tmp_path / "c", [_arm("RC")], Fake(), Clock(), mode="full").run()
+
+
+def test_arm_config_matches_budget_plan():
+    rc, rg, rgx = tx.ARMS["RC"], tx.ARMS["RG"], tx.ARMS["RGX"]
+    assert (rc.provider, rc.model, rc.soft_cap, rc.deadline, rc.effort) == ("claude", "claude-sonnet-5-5", 75.0,
+                                                                            "2026-11-13T00:00:00+08:00", "high")
+    assert (rg.model, rg.soft_cap, rg.deadline) == ("glm-5.3-flash", 14_850_000, "2026-11-28T00:00:00+08:00")
+    assert (rgx.model, rgx.soft_cap, rgx.deadline) == ("glm-5.3-flashx", 2_970_000, "2026-11-28T00:00:00+08:00")
+    import yaml
+    cfg = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+    assert rc.soft_cap <= cfg["claude"]["cap_usd"] - 5.0 and rc.deadline[:10] <= cfg["claude"]["window"]["end"]
+    for a in (rg, rgx):
+        p = cfg["glm"]["packs"][a.model]
+        assert a.soft_cap < p["tokens"] and a.deadline[:10] < p["expires_on"]
+
+
+# ---------------------------------------------------------------------------- 真实调用闸门（不会走到联网）
+def _ck(tmp_path, status):
+    p = tmp_path / "ck.json"
+    p.write_text(json.dumps({"epics": [{"phases": [{"tasks": [{"id": "U12", "status": status}]}]}]}), encoding="utf-8")
+    return p
+
+
+def test_u12_gate_and_full_needs_approval(tmp_path, monkeypatch):
+    assert tx.u12_completed(_ck(tmp_path, "completed")) and not tx.u12_completed(_ck(tmp_path, "verifying"))
+    (tmp_path / "holdout8").mkdir()
+    (tmp_path / "holdout8" / "cases.json").write_text(json.dumps(_cases(3)), encoding="utf-8")
+    monkeypatch.setattr(tx, "OUT", tmp_path)
+    monkeypatch.setattr(tx, "real_parts", lambda *a, **k: pytest.fail("不该走到真实调用"))
+    monkeypatch.setattr(tx, "u12_completed", lambda path=None: False)
+    with pytest.raises(SystemExit, match="U12"):
+        tx.main(["run", "--mode", "pilot"])
+    monkeypatch.setattr(tx, "u12_completed", lambda path=None: True)
+    with pytest.raises(SystemExit, match="approval"):
+        tx.main(["run", "--mode", "full"])
+    assert not (tmp_path / "pacing.json").exists() and not (tmp_path / "runs_manifest.jsonl").exists()
+
+
+def test_summary_same_fields_as_run_t054_plus_costs():
+    rows = [{"recall": 1.0, "verified_share": 1.0, "problem_share": 0.0, "n_claims": 20, "secs": 10, "cost_usd": 0.1,
+             "n_withheld": 0}, {"recall": 0.5, "verified_share": 0.9, "problem_share": 0.1, "n_claims": 10, "secs": 20,
+                                "cost_usd": 0.2, "n_withheld": 2}, {"abstained": True, "recall": 0.0, "secs": 5, "cost_usd": 0.05}]
+    s = tx.summarize(rows, tx.ARMS["RC"])
+    src = (ROOT / "scripts/line_a/run_t054.py").read_text(encoding="utf-8")
+    for k in ("n_cases", "n_ok", "abstain_rate", "mean_recall", "mean_verified_share", "mean_problem_share", "repair_used",
+              "mean_n_claims", "mean_n_model_claims", "mean_model_problem_share", "secs_mean"):
+        assert f'"{k}"' in src and k in s
+    assert s["n_ok"] == 2 and s["mean_recall"] == 0.75 and s["cost_usd_total"] == pytest.approx(0.35)
+    assert s["withheld"] == {"cases": 1, "problem_claims_in_those_cases": 1} and s["pit_versions"] is True
+
+
+# ---------------------------------------------------------------------------- 启动脚本（只测参数校验，不起单元）
+@pytest.mark.parametrize("args", [[], ["bogus"], ["full", "RC"], ["pilot", "RC;rm -rf /"], ["full", "RX", "ok"]])
+def test_batch_script_rejects_bad_args_before_starting_anything(args):
+    sh = ROOT / "scripts/v2/t054_ext_batch.sh"
+    assert subprocess.run(["bash", "-n", str(sh)]).returncode == 0
+    r = subprocess.run(["bash", str(sh), *args], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2 and "started" not in r.stdout
+
+
+def test_batch_script_uses_transient_unit_not_cron():
+    src = (ROOT / "scripts/v2/t054_ext_batch.sh").read_text(encoding="utf-8")
+    assert "systemd-run --user" in src and "crontab" not in src and "MemoryMax=" in src
+    body = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+    assert "cron" not in body
