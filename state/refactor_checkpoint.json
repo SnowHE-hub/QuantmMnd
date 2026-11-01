@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T08:11:11+11:00",
+ "updated_at": "2026-11-01T14:18:44+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2323,14 +2323,14 @@
       {
        "id": "U4",
        "title": "态势：资金面维度（DR001−政策利率，11-02 框架切换）、广度/集中度、指数口径断点、安慰剂检验",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Alpha",
        "acceptance_criteria": [
         "先出只读方案与预登记（数据可得性、断点表、10-23 标签复核方法）",
         "实现只用前瞻数据判定；不改 regime-v3 已登记口径，新版本另起 regime-v4"
        ],
        "git_commit": "69d8214",
-       "resume_context": "复验二建议落实：隔离变量传入单元、§11.12 补写、两个存活变异补测试；脚本行为改变（盘前未建 D 先拉外盘、close 补建迟到叠加层、每模式单独锁）→ 复验三",
+       "resume_context": "Judge P6.2-U4 复验三 pass",
        "depends_on": [
         "A4"
        ],
@@ -2388,8 +2388,25 @@
          "status": "verifying",
          "commit": "69d8214",
          "note": "复验二建议落实：隔离变量传入单元、§11.12 补写、两个存活变异补测试；脚本行为改变（盘前未建 D 先拉外盘、close 补建迟到叠加层、每模式单独锁）→ 复验三"
+        },
+        {
+         "at": "2026-11-01T14:18:44+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.2-U4.md；Judge P6.2-U4 复验三 pass：迟到叠加层时点成立、并发串行成立、cron 合理可装；非阻塞（中）overlay.load_series 未带 as_of_fetch，重拉会掩盖截止前记录"
+        },
+        {
+         "at": "2026-11-01T14:18:44+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.2-U4 复验三 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.2-U4.md",
+        "at": "2026-11-01T14:18:44+11:00"
+       }
       }
      ]
     },
@@ -2451,15 +2468,16 @@
       {
        "id": "U8",
        "title": "T-054 9B 后端 MTP 投机解码新臂（unsloth Qwen3.5-9B Q4_K_M，sha256 e8dd9481，已含 blk.32.nextn）",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "T054",
        "acceptance_criteria": [
-        "预登记先行：同一冻结案例集，temperature 0；对照现有 Ollama Q4_K_M 无 MTP；主指标端到端每案耗时中位数，门槛提速 ≥ 1.3 倍",
-        "守门：F7 通过率与覆盖深度不下降、逐案输出一致率报告（社区报告 MTP 下贪心输出不一致）",
-        "S5 判定不变"
+        "（11-01 主控按 Judge P6.3-U8 B1 改写为预登记 b549094 的口径；原文是主控在预登记之前起草的，保留在 superseded_criteria）预登记先行；主指标 U8（MTP）相对 U8-noMTP（同一 prism server、同一 unsloth GGUF）端到端中位数提速 ≥ 1.3×",
+        "守门（U8 − U8-noMTP）：F7 通过率、有问题声明比例、召回、声明数、弃答不劣化（按点估计；区间如实报告）",
+        "逐案输出一致率如实报告",
+        "S5 判定不变；Ollama 对照只作描述，不据此替换 S5"
        ],
        "git_commit": "16501a3",
-       "resume_context": "T054：预登记 b549094 → 判定 16501a3（qm-t035）；MTP 1.42×（U8 vs U8-noMTP，同 server 同 GGUF），守门全过；换 server+GGUF 覆盖变浅（描述），不建议直接替换 S5",
+       "resume_context": "按预登记口径 pass；不是“9B 后端已换成 MTP”；S5 仍现行",
        "depends_on": [
         "U7"
        ],
@@ -2480,8 +2498,30 @@
          "status": "verifying",
          "commit": "16501a3",
          "note": "T054：预登记 b549094 → 判定 16501a3（qm-t035）；MTP 1.42×（U8 vs U8-noMTP，同 server 同 GGUF），守门全过；换 server+GGUF 覆盖变浅（描述），不建议直接替换 S5"
+        },
+        {
+         "at": "2026-11-01T14:18:44+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.3-U8.md；Judge P6.3-U8 pass（预登记口径）：MTP 1.424×，守门点估计全过（verified 区间下界 −3.0pp），一致率 3/40 且重跑逐字确定；结论：MTP 有效，unsloth+prism 不替换 S5，S5 仍为现行口径，待 Ollama-GGUF-on-prism 臂"
+        },
+        {
+         "at": "2026-11-01T14:18:44+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "按预登记口径 pass；不是“9B 后端已换成 MTP”；S5 仍现行"
         }
-       ]
+       ],
+       "superseded_criteria": [
+        "预登记先行：同一冻结案例集，temperature 0；对照现有 Ollama Q4_K_M 无 MTP；主指标端到端每案耗时中位数，门槛提速 ≥ 1.3 倍",
+        "守门：F7 通过率与覆盖深度不下降、逐案输出一致率报告（社区报告 MTP 下贪心输出不一致）",
+        "S5 判定不变"
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.3-U8.md",
+        "at": "2026-11-01T14:18:44+11:00"
+       }
       }
      ]
     },
