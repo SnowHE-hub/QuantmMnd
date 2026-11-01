@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T14:20:53+11:00",
+ "updated_at": "2026-11-01T14:27:28+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2228,15 +2228,15 @@
       {
        "id": "U13",
        "title": "F7 绑定：金融业（银行/保险/证券）专用科目名单；“收入”泛词只在营业/主营业务/销售前缀下归 revenue；reported 向前找科目分句；括号内科目过滤；归属于少数股东的权益",
-       "status": "verifying",
-       "assigned_subagent": "TBD",
+       "status": "completed",
+       "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "预登记追加 → 开发集 → 新种子测试集一次",
         "Judge P6.1-U11 的 79 条留出探针作为回归集：误拒仍 0，金融科目漏检从 10/12 降到 ≤ 2",
         "新写一批金融业留出探针（开发者未见）由 Judge 评估"
        ],
        "git_commit": "6c433ca",
-       "resume_context": "Beta3: prereg 2865ec7 -> code 389b3e5 (frozen) -> test set once seed 20261042 (e308aee), merge 6c433ca. Test: nine-class 1336/1350=98.96%, min class 98.00%, misreject 11/1401=0.79% (same 11 as round 4); financial class 149/150 (reported separately). Regression: round-4 42 probes 20/20 kept 22/22 detected; Judge U11 79 probes misreject 0/39, financial misses 0/19 (was 10), other 1/21; risk probes 22/22. S1 smoke 10 kept; 260 assistant tests. Needs Judge's new held-out financial probes. Results U1_binding_results.md s9.",
+       "resume_context": "Judge P6.1-U13 pass",
        "depends_on": [
         "U11"
        ],
@@ -2258,14 +2258,31 @@
          "status": "verifying",
          "commit": "6c433ca",
          "note": "Beta3: prereg 2865ec7 -> code 389b3e5 (frozen) -> test set once seed 20261042 (e308aee), merge 6c433ca. Test: nine-class 1336/1350=98.96%, min class 98.00%, misreject 11/1401=0.79% (same 11 as round 4); financial class 149/150 (reported separately). Regression: round-4 42 probes 20/20 kept 22/22 detected; Judge U11 79 probes misreject 0/39, financial misses 0/19 (was 10), other 1/21; risk probes 22/22. S1 smoke 10 kept; 260 assistant tests. Needs Judge's new held-out financial probes. Results U1_binding_results.md s9."
+        },
+        {
+         "at": "2026-11-01T14:27:28+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U13.md；Judge P6.1-U13 pass：全新金融业留出探针 70 条，误拒 2/34=5.9%（门槛 10%）、漏检 0/36；字段名 70/70 与 tushare 文档一致；扰动集无退步"
+        },
+        {
+         "at": "2026-11-01T14:27:28+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U13 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U13.md",
+        "at": "2026-11-01T14:27:28+11:00"
+       }
       },
       {
        "id": "U14",
        "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案",
        "status": "pending",
-       "assigned_subagent": "TBD",
+       "assigned_subagent": "Delta2",
        "acceptance_criteria": [
         "postmarket.py 带 account 的响应 Cache-Control: no-store（与 premarket 一致），有测试",
         "整页接口缓存后长时间 E2E 下后端常驻内存不再单调增长（给出前后曲线），结果逐字节不变",
@@ -2634,7 +2651,7 @@
        "id": "U12",
        "title": "外部模型预算加固（启用任何真实用途之前必须完成）：并发预留锁、NaN/非有限费用 fail-closed、read_machine_env 白名单与字符校验、GLM 资源包到期登记",
        "status": "verifying",
-       "assigned_subagent": "TBD",
+       "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "两并发调用在预算边界时至多一个放行（进程内锁 + 文件锁或先写 reserved 行），有测试",
         "账本出现 NaN/无法解析费用时拒绝调用，有测试",
