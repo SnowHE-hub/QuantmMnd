@@ -221,6 +221,27 @@ def test_registered_sha_matches_current_lake_pit_snapshot():
     assert tx.pinned_lake_pit().name in ("lake_pit", "20261022")
 
 
+def test_max_cases_cap_counts_pilot_cases_and_stops(tmp_path):
+    """案例数上限按已完成数算（含试跑的前 2 案）：试跑 2 案后放量，总数到上限就停，预算再多也不跑。"""
+    arm = _arm("RC", cap=1000.0)
+    arm.max_cases = 5
+    _runner(tmp_path, [arm], Fake(), Clock(), mode="pilot").run()
+    fake = Fake()
+    res = _runner(tmp_path, [arm], fake, Clock(), mode="full", start=T0 - timedelta(hours=20)).run()
+    assert [c for _, c in fake.calls] == ["c002", "c003", "c004"]
+    assert res["RC"]["done"] == 5 and "案例数上限 5" in res["RC"]["stopped"]
+    fake2 = Fake()
+    _runner(tmp_path, [arm], fake2, Clock(), mode="full", start=T0 - timedelta(hours=20)).run()
+    assert fake2.calls == []                                                   # 重起也不超过上限
+
+
+def test_rc_case_cap_is_preregistered_upper_bound():
+    """RC 写死 1,020 案（预登记 RC 区间 420–1,020 的上界，主控 11-01 决定）；GLM 两臂只由预算决定。"""
+    assert tx.RC_MAX_CASES == 1020 and tx.ARMS["RC"].max_cases == 1020
+    assert tx.ARMS["RG"].max_cases is None and tx.ARMS["RGX"].max_cases is None
+    assert tx.RC_MAX_CASES * 0.072 < tx.ARMS["RC"].soft_cap                    # 按试跑单价约 73.4 美元，在软上限之内
+
+
 def test_three_consecutive_errors_stop_the_arm(tmp_path):
     fake = Fake(error_at={"c001", "c002", "c003"})
     res = _runner(tmp_path, [_arm("RC", cap=100.0)], fake, Clock(), mode="full", start=T0 - timedelta(hours=20)).run()
