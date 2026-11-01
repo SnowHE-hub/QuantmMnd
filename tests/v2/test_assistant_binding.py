@@ -304,6 +304,29 @@ def test_round5_statement_items_generated_from_field_table():
     assert _TERM_FAMILY["归属于少数股东的权益"] == FIELD_FAMILY["minority_int"]          # N4
 
 
+# ---------------------------------------------------------------------------- 第 6 轮 = U13 后续（Judge P6.1-U13 N1 / N2）
+def test_round6_list_side_synonyms_keep_strict_distinctions():
+    from quantmind.v2.assistant.binding import _TERM_FAMILY, FIELD_FAMILY, SYNONYM_VARIANTS
+    assert SYNONYM_VARIANTS["汇兑收益"] == FIELD_FAMILY["forex_gain"]                         # "净"可省
+    assert SYNONYM_VARIANTS["同业及其他金融机构存放款项"] == FIELD_FAMILY["depos_oth_bfi"]    # 及 / 其他
+    assert SYNONYM_VARIANTS["其它应收款"] == FIELD_FAMILY["oth_receiv"]                      # 其它
+    # 省"净"后是另一个字段的词条：不当同义词
+    assert _TERM_FAMILY["手续费及佣金收入"] == FIELD_FAMILY["comm_income"] != FIELD_FAMILY["n_commis_income"]
+    assert _TERM_FAMILY["利息收入"] == FIELD_FAMILY["int_income"] != _TERM_FAMILY["利息净收入"]
+    assert "净利润" not in SYNONYM_VARIANTS and "利润" not in SYNONYM_VARIANTS
+
+
+def test_round6_combined_deposit_line_compat_is_one_directional():
+    from quantmind.v2.assistant.binding import _TERM_FAMILY, COMPAT, FIELD_FAMILY
+    assert FIELD_FAMILY["depos_ib_deposits"] in COMPAT[_TERM_FAMILY["吸收存款"]]
+    assert FIELD_FAMILY["depos"] not in COMPAT.get(_TERM_FAMILY["吸收存款及同业存放"], set())
+
+
+def test_round6_system_prompt_asks_for_explicit_revenue_wording():
+    from quantmind.v2.assistant.engine import SYSTEM
+    assert "营业收入就写\"营业收入\"" in SYSTEM
+
+
 def test_capex_abbreviation_is_a_known_item():
     eid = "tushare:cashflow:600000.SH:20260331:20260428"
     ev = {eid: {"evidence_id": eid, "end_date": "20260331", "ann_date": "20260428", "c_pay_acq_const_fiolta": 1674500.0,

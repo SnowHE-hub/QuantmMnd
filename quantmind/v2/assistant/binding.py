@@ -135,6 +135,51 @@ STATEMENT_ITEMS = _build_statement_items()
 for _f, _ws in STATEMENT_ITEMS.items():
     TERMS.setdefault(_f, [])
     TERMS[_f] += [w for w in _ws if w not in TERMS[_f]]
+
+# 第 6 轮 = U13 后续（Judge P6.1-U13 N1）：名单一侧的同义写法——"净收益 / 净收入 / 净损失"的"净"可省（前面至少 2 个字），
+# "及 ↔ 和"、"其他 ↔ 其它"互换，词尾"款项 ↔ 款"互换。生成的写法已是别的词条（"手续费及佣金收入"、"利息收入"是另外的字段）或
+# 由两个不同科目族生成同一写法时都不加入，保持严格口径。正文一侧不做任何改写。
+_DROP_JING = (("净收益", "收益"), ("净收入", "收入"), ("净损失", "损失"))
+_SWAPS = (("及", "和"), ("和", "及"), ("其他", "其它"), ("其它", "其他"))
+
+
+def _synonym_variants(w: str) -> set[str]:
+    seen, todo = {w}, [w]
+    while todo and len(seen) < 64:
+        v = todo.pop()
+        nxt = set()
+        for a, b in _DROP_JING:
+            i = v.find(a)
+            if i >= 2:
+                nxt.add(v[:i] + b + v[i + len(a):])
+        for a, b in _SWAPS:
+            if a in v:
+                nxt.add(v.replace(a, b))
+        if v.endswith("款项"):
+            nxt.add(v[:-1])
+        elif v.endswith("款"):
+            nxt.add(v + "项")
+        for x in nxt - seen:
+            seen.add(x)
+            todo.append(x)
+    return seen - {w}
+
+
+def _build_synonyms() -> dict[str, str]:
+    known = {t: f for f, ts in TERMS.items() for t in ts}
+    cand: dict[str, set[str]] = {}
+    for fam, words in STATEMENT_ITEMS.items():
+        for w in words:
+            if re.fullmatch(r"[a-z][a-z0-9_]*", w):
+                continue
+            for v in _synonym_variants(w):
+                cand.setdefault(v, set()).add(fam)
+    return {v: next(iter(fs)) for v, fs in sorted(cand.items()) if v not in known and len(fs) == 1}
+
+
+SYNONYM_VARIANTS = _build_synonyms()                 # 同义写法 → 科目族
+for _v, _f in SYNONYM_VARIANTS.items():
+    TERMS[_f].append(_v)
 _TERM_FAMILY = {t: f for f, ts in TERMS.items() for t in ts}
 # 第 3 轮（Judge 复验二 N3）：字段名（or_yoy、netprofit_yoy…）只用来把所引字段映射到科目族，不当作正文里的科目词
 _IS_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -144,7 +189,10 @@ FIELD_FAMILY = {t: f for f, ts in TERMS.items() for t in ts if re.fullmatch(r"[a
 FIELD_FAMILY.update({"p_change_min": "net_profit", "p_change_max": "net_profit", "beta_252": "beta",
                      "vol_60_ann_pct": "volatility", "mom_20_pct": "return", "mom_60_pct": "return", "mom_250_pct": "return"})
 # 泛称：正文写"质押 3 笔""质押比例"都可能，泛称"质押"与两个字段都相容
-COMPAT = {"pledge": {"pledge_ratio", "pledge_count"}}
+COMPAT = {"pledge": {"pledge_ratio", "pledge_count"},
+          # 第 6 轮（Judge P6.1-U13 k12）：合并列报项目"吸收存款及同业存放"（depos_ib_deposits）包含这两部分，
+          # 正文写其中一部分的名称时无法区分，算相容；反方向不相容
+          "depos_oth_bfi": {"depos_ib_deposits"}, "depos": {"depos_ib_deposits"}}
 # 派生科目 = 分子字段 − 分母字段（第 3 轮，Judge 复验二 N2；第 4 轮 = U11 加营运资本，Judge 复验三 N3）
 DIFF_DEF = {"minority": ({"n_income"}, {"n_income_attr_p"}),
             "working_capital": ({"total_cur_assets"}, {"total_cur_liab"})}
