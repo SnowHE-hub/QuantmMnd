@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T19:22:33+11:00",
+ "updated_at": "2026-11-01T23:11:43+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2407,7 +2407,7 @@
       {
        "id": "U17",
        "title": "S1 核验缺口：reported_fact 的 value 与所引证据记录不符（偏 10%）仍判 verified，页面显示错误数值",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "先复现：构造与真实夹具各一例，记录 value 与证据字段值的偏差如何流过 harness/answer/binding",
@@ -2416,7 +2416,7 @@
         "按预登记规矩：改核验代码前先追加预登记并单独提交，新种子测试集一次"
        ],
        "git_commit": "7cdec25",
-       "resume_context": "Beta3: prereg 527706f -> code 83f9140 (frozen) -> test set once seed 20261051 (a9c417f), merge 7cdec25. Assistant layer answer.value_problem: reported_fact claim value must match a cited evidence value (harness _matches tolerance) else mismatch (与证据不一致); dependents weak_basis. Test: value-drift class 150/150 (baseline 0), nine-class 1339/1350=99.19%, misreject 11/1401 unchanged; frozen-code replay of round-7 test set identical; regression sets and S1 smoke unchanged; 385 tests. Harness-level gap (Line A) not changed. Results U1_binding_results.md s12.",
+       "resume_context": "Judge P6.1-U17 pass",
        "depends_on": [
         "S1",
         "U1"
@@ -2440,8 +2440,58 @@
          "status": "verifying",
          "commit": "7cdec25",
          "note": "Beta3: prereg 527706f -> code 83f9140 (frozen) -> test set once seed 20261051 (a9c417f), merge 7cdec25. Assistant layer answer.value_problem: reported_fact claim value must match a cited evidence value (harness _matches tolerance) else mismatch (与证据不一致); dependents weak_basis. Test: value-drift class 150/150 (baseline 0), nine-class 1339/1350=99.19%, misreject 11/1401 unchanged; frozen-code replay of round-7 test set identical; regression sets and S1 smoke unchanged; 385 tests. Harness-level gap (Line A) not changed. Results U1_binding_results.md s12."
+        },
+        {
+         "at": "2026-11-01T23:11:43+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U17.md；Judge P6.1-U17 pass：修复前后复现；自写探针漏检 0/23、误拒 2/24（均整数元写法）；r7/r8/扰动集/历史探针逐条不变；U16 不经过助手层。harness 层同类缺口另开 U18"
+        },
+        {
+         "at": "2026-11-01T23:11:43+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U17 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U17.md",
+        "at": "2026-11-01T23:11:43+11:00"
+       }
+      },
+      {
+       "id": "U18",
+       "title": "harness 层声明 value 核对（Line A eval / research）：先只报告后强制",
+       "status": "pending",
+       "assigned_subagent": "TBD",
+       "acceptance_criteria": [
+        "单独预登记：verifier 加声明 value 核对，单位表补比例/小数/亿/万/百万元，半单位留浮点余量",
+        "证据只有编号+逐条 value 无 field/quote 时核对或判无法核对（并 U17 N1）",
+        "合计数与区间中值须为 computed",
+        "对全部历史 eval 与 research 出逐臂只报告表，不改历史结论只加脚注；之后仅对新运行强制",
+        "U16 已在放量分析前以预登记追加加入只报告的“声明 value 一致率”次要指标"
+       ],
+       "git_commit": null,
+       "resume_context": "来源 Judge P6.1-U17：Line A eval 12,117 条带 value 的 reported_fact 中 92% harness 不核对声明 value；新规则在 42 条通过声明上触发（约 38 真错），R 臂 0/2,007；召回下降上界 a1_v2_heldout/x7b 2.8pp",
+       "depends_on": [
+        "U17"
+       ],
+       "worktree": "/home/lenovo/projects/qmv2-integration",
+       "files_domain": [
+        "quantmind/line_a/harness/",
+        "tests/v2/",
+        "docs/v2/prereg/"
+       ],
+       "history": [
+        {
+         "at": "2026-11-01T23:11:43+11:00",
+         "status": "pending",
+         "commit": null,
+         "note": "由 U17 Judge 登记"
+        }
+       ],
+       "judge": null
       }
      ]
     },
