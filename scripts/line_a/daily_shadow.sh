@@ -72,15 +72,15 @@ done
 step books $G -u -m quantmind.line_a.pipeline books --as-of "$END" --data-root "$R" --model-root "$FR/main" \
      --prices "$R/data/raw/alpha_prices_panel_v6_$TAG.parquet"
 echo "ALL DONE $(date '+%F %T')" >> "$S"
-# 5 影子研究（软步骤，放在 ALL DONE 之后：研究失败不会让量化部分重跑）
-# 研究要用 DeepSeek：网络在解密 HTTPS（校园网）时证书校验会失败。先等网络，最多 8 小时，每 10 分钟查一次
-for i in $(seq 1 48); do
-  curl -s -o /dev/null --max-time 20 https://api.deepseek.com/ && break
-  [ "$i" = 1 ] && echo "research waiting for network (TLS) $(date '+%F %T')" >> "$S"
-  sleep 600
-done
-soft_step research $G -u -m quantmind.line_a.pipeline research --as-of "$END" --data-root "$R"
-# 6 正式荐股日报（用户 2026-10-24 批准）：正式计划 → Agent 大脑 → 日报（复制到 Windows 的 formal_reports 目录）
-soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R" --with-brain
+# 5 影子研究 + 6 正式荐股日报（用户 2026-10-24 批准）。研究和日报里的 Agent 大脑都要用 DeepSeek，
+# 校园网会解密 HTTPS、证书校验失败。用户 2026-11-02 决定：只查一次网络，不通就跳过研究和大脑，
+# 正式日报（不含大脑部分）和账本照常按时出；不再最多等 8 小时拖住后面的步骤。
+if curl -s -o /dev/null --max-time 20 https://api.deepseek.com/; then
+  soft_step research $G -u -m quantmind.line_a.pipeline research --as-of "$END" --data-root "$R"
+  soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R" --with-brain
+else
+  echo "research skipped: DeepSeek unreachable (TLS/network) $(date '+%F %T')" >> "$S"
+  soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R"
+fi
 # 7 模拟账户账本（正式三档 + L9 影子账本，给前端；T-052 的账户是固定历史，不每天重跑）
 soft_step ledger $G -u -m quantmind.line_a.ledger build --formal --shadow --as-of "$END"
