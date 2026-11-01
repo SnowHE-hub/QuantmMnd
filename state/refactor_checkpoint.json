@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T18:24:06+11:00",
+ "updated_at": "2026-11-01T18:29:05+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2768,7 +2768,7 @@
       {
        "id": "U16",
        "title": "外部模型额度使用：Claude Sonnet 5.5 与 GLM-5.3-Flash 作为 A1 参照臂在新留出集上批跑（一周后台、按预算节奏）",
-       "status": "pending",
+       "status": "verifying",
        "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "ExternalLLM 支持工具循环（Claude tool_use / GLM OpenAI 兼容），DeepSeek 路径逐字节不变",
@@ -2776,8 +2776,8 @@
         "批跑脚本按预算节奏：Claude 累计 ≤ 80 美元且 11-13 前用到约 75 美元；GLM Flash ≤ 1500 万、FlashX ≤ 300 万 tokens 且 11-28 前用完；超限即停；transient 单元，不装 cron",
         "只发公开材料（assert_public），U12 通过前 0 真实调用；先小规模真实试跑经主控确认再放量"
        ],
-       "git_commit": null,
-       "resume_context": "用户 11-01：GLM 资源包 11-29 到期须用完；Claude 每月 80 美元须用完（期限 11-14）",
+       "git_commit": "4a468e9",
+       "resume_context": "Gamma2：ExternalLLM 工具循环（Claude tool_use/tool_result、GLM OpenAI 兼容），DeepSeek 前 263 行 cmp 相同；T-054 RC/RG/RGX 预登记 qm-t035 07eab7b（holdout8 seed 20261115、1200 案、pit_versions=True、lake_pit 10-22 按 sha256 钉住）；批跑 scripts/v2/t054_ext.py + t054_ext_batch.sh（transient 单元、按预算节奏、超限即停、断点续跑）；yaml v3 GLM expires_on 2026-11-29；U12 Judge N1-N5（M10 抓住）；commits 8079aef 4a468e9；112 + 依赖 539 passed；真实试跑待做",
        "depends_on": [
         "U9",
         "U12"
@@ -2796,9 +2796,14 @@
          "status": "pending",
          "commit": null,
          "note": "用户给出额度期限"
+        },
+        {
+         "at": "2026-11-01T18:29:05+11:00",
+         "status": "verifying",
+         "commit": "4a468e9",
+         "note": "Gamma2：ExternalLLM 工具循环（Claude tool_use/tool_result、GLM OpenAI 兼容），DeepSeek 前 263 行 cmp 相同；T-054 RC/RG/RGX 预登记 qm-t035 07eab7b（holdout8 seed 20261115、1200 案、pit_versions=True、lake_pit 10-22 按 sha256 钉住）；批跑 scripts/v2/t054_ext.py + t054_ext_batch.sh（transient 单元、按预算节奏、超限即停、断点续跑）；yaml v3 GLM expires_on 2026-11-29；U12 Judge N1-N5（M10 抓住）；commits 8079aef 4a468e9；112 + 依赖 539 passed；真实试跑待做"
         }
-       ],
-       "judge": null
+       ]
       }
      ]
     }
