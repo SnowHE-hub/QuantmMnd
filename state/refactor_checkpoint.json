@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T14:18:44+11:00",
+ "updated_at": "2026-11-01T14:20:53+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2050,14 +2050,14 @@
       {
        "id": "U2",
        "title": "证据版本化：被更正或取代的旧值默认不进上下文",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "先只读排查：现有证据包里能否同时出现旧值与更正值，给出实例或证明不会出现",
         "如会出现：证据带公告日/superseded_by，预登记配对评估（过时值选择率下降 ≥ 20pp）"
        ],
        "git_commit": "e80cbff",
-       "resume_context": "U2 返工（Beta2）：B2 首发空字段置空、B3 同日 update_flag 合并（d6c414e）；第 2 轮预登记 eaaa8d4（相对下降≥90%且残留≤0.5%，功效 N=10，前视单列，新样本=R160 之外 160 键）；评估代码 132a6d1；只跑一次 f17044a：确定性全合格（字段漏网 0、同日误标 0 vs 第1轮代码 33.5%、前视暴露 0、过时暴露 0.13%、现值保留 100%）；M2 前视 10→0 合格（恰在功效门槛、集中 5 案例），M1 旧版并存 2 条样本不足；C3 总删除率 5.96% 超 5% 警戒线；运行后修复快报被 withheld 报表取代（9871557）；合并 e80cbff，280 passed",
+       "resume_context": "Judge P6.1-U2 复验二 pass",
        "depends_on": [],
        "worktree": "/home/lenovo/projects/qmv2-beta2",
        "files_domain": [
@@ -2098,13 +2098,30 @@
          "status": "verifying",
          "commit": "e80cbff",
          "note": "U2 返工（Beta2）：B2 首发空字段置空、B3 同日 update_flag 合并（d6c414e）；第 2 轮预登记 eaaa8d4（相对下降≥90%且残留≤0.5%，功效 N=10，前视单列，新样本=R160 之外 160 键）；评估代码 132a6d1；只跑一次 f17044a：确定性全合格（字段漏网 0、同日误标 0 vs 第1轮代码 33.5%、前视暴露 0、过时暴露 0.13%、现值保留 100%）；M2 前视 10→0 合格（恰在功效门槛、集中 5 案例），M1 旧版并存 2 条样本不足；C3 总删除率 5.96% 超 5% 警戒线；运行后修复快报被 withheld 报表取代（9871557）；合并 e80cbff，280 passed"
+        },
+        {
+         "at": "2026-11-01T14:20:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U2.md；Judge P6.1-U2 复验二 pass：B1–B3 关闭；M2 10/10 真前视、按事先功效规则检测到（恰在门槛，已记录）；9871557 后过时暴露 0.90% ≤ 1%；M1 无结论登记为已知未决"
+        },
+        {
+         "at": "2026-11-01T14:20:53+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U2 复验二 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U2.md",
+        "at": "2026-11-01T14:20:53+11:00"
+       }
       },
       {
        "id": "U10",
        "title": "财报版本化下沉到 Line A DataTools（lake 存更正版 → 历史 as_of 前视）；T-054 登记已知偏差",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "先只读量化：T-054 各臂/留出集里引用未生效版本的声明数，写进 T-054 已知偏差",
@@ -2112,7 +2129,7 @@
         "历史 as_of 时点注入测试"
        ],
        "git_commit": "46e7b5f",
-       "resume_context": "只读量化：T-054 全部 19 臂 760 次运行、引用财报的 6,516 条声明里记录级未生效版本 9、字段级前视 7（只来自 688669.SH h7、603398.SH h5 两个案例）、引用 withheld 14，已写入 qm-t035 T-054.md 已知偏差（6a85dd1）；DataTools.pit_versions 默认关闭（4d2529e）：默认输出与 ab81865 逐字节相同、生产 as_of=当日打开也逐字节相同、历史 as_of 时点注入测试 19 条、变异全抓到；未把默认改成打开——会改变已判定 T-054 臂 21/760 次运行的证据，需所有者决定；合并 46e7b5f；主控 11-01 决定：pit_versions 默认关闭以保持已判定 T-054 臂可复现；从下一轮 T-054 预登记起一律 pit_versions=True",
+       "resume_context": "Judge P6.1-U10 pass",
        "depends_on": [
         "U2"
        ],
@@ -2134,8 +2151,25 @@
          "status": "verifying",
          "commit": "46e7b5f",
          "note": "只读量化：T-054 全部 19 臂 760 次运行、引用财报的 6,516 条声明里记录级未生效版本 9、字段级前视 7（只来自 688669.SH h7、603398.SH h5 两个案例）、引用 withheld 14，已写入 qm-t035 T-054.md 已知偏差（6a85dd1）；DataTools.pit_versions 默认关闭（4d2529e）：默认输出与 ab81865 逐字节相同、生产 as_of=当日打开也逐字节相同、历史 as_of 时点注入测试 19 条、变异全抓到；未把默认改成打开——会改变已判定 T-054 臂 21/760 次运行的证据，需所有者决定；合并 46e7b5f"
+        },
+        {
+         "at": "2026-11-01T14:20:53+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U10.md；Judge P6.1-U10 pass：量化逐项复算一致；默认关闭与生产 as_of 逐字节不变；决定合理（附三条件）"
+        },
+        {
+         "at": "2026-11-01T14:20:53+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U10 pass"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U10.md",
+        "at": "2026-11-01T14:20:53+11:00"
+       }
       },
       {
        "id": "U11",
