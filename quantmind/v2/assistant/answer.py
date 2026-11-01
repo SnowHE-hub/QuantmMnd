@@ -14,6 +14,8 @@
    比较按绝对值（"减少 8.86 亿元"对 −886081876.24），允许按句中数字的末位四舍五入（半个单位）；允许元 / 万 / 亿与 % 的换算（×1、×1e4、×1e8、×100）；
 4. answer 按句拆开，句子里的数量型数字必须来自通过的声明的出处，找不到的整句删掉，同样列进 removed；
 5. 没有工具证据、模型弃答或输出不合格时，如实返回原因，不拼凑回答。
+7. 声明 value 与证据一致（U17）：reported_fact 的声明 value 必须与所引证据值在 harness 同一容差内一致（见 value_problem），
+   否则判 mismatch（"与证据不一致"）；依赖它的 computed / 推断判 weak_basis（"依据未通过"）。harness 在证据逐条带 value 时不核对声明 value。
 6. 五字段绑定（U1，binding.py）：上面都通过的 reported_fact / computed，再核对正文把每个数说成的主体、科目、期间、单位、口径
    与证据元数据是否一致（比值 / 增速分别绑定分子与分母）；冲突判 binding_mismatch，删除并列出原因。kept 的声明带 binding（每个数的绑定结果）。
 """
@@ -24,7 +26,16 @@ import re
 from pydantic import BaseModel, Field
 
 from quantmind.line_a.harness.roles import ClaimDraft
-from quantmind.line_a.harness.verifier import _DATE, _IDTOK, verify
+from quantmind.line_a.harness.verifier import (
+    _DATE,
+    _IDTOK,
+    MONEY,
+    UNIT,
+    _is_text_value,
+    _matches,
+    _value_in_quote,
+    verify,
+)
 
 PASS = ("verified", "minor_mismatch")
 STATUS_CN = {"verified": "已核实", "minor_mismatch": "已核实（舍入差异）", "mismatch": "与证据不一致",
@@ -81,6 +92,67 @@ def claim_sources(c: dict, evidence: dict[str, dict], claims_by_id: dict[str, di
     return out
 
 
+def value_problem(c: dict, evidence: dict[str, dict]) -> str | None:
+    """U17（预登记 U1_binding.md 第 8 轮）：reported_fact 的声明 value 必须与所引证据里至少一处一致，否则返回原因。
+    harness 在证据逐条带 value 时只核对证据的 value、不核对声明的 value（页面显示的却是声明的 value）。
+    可比的数：所引数值字段的记录值（按声明单位与记录 _units 换算，容差同 harness 单值路径：声明 value 末位半个单位或相对 1e-6），
+    已核对引文 / 文档正文里的数。所引证据里没有可比的数（只有审计意见这类文字字段）时不查。"""
+    if c.get("claim_type") != "reported_fact" or c.get("value") is None:
+        return None
+    try:
+        v = float(c["value"])
+    except (TypeError, ValueError):
+        return None
+    cu = c.get("unit") or ""
+    seen, cands = False, []
+    for r in c.get("evidence") or []:
+        rec = evidence.get(r.get("evidence_id"))
+        if rec is None:
+            continue
+        f = r.get("field")
+        raw = rec.get(f) if f else None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            ru = (rec.get("_units") or {}).get(f, "元" if cu in MONEY else cu)
+            seen = True
+            cands.append(f"{f}={float(raw):g}{ru}")
+            if _matches(v, UNIT.get(cu, 1.0) / UNIT.get(ru, 1.0), float(raw)):
+                return None
+            continue
+        if isinstance(raw, str) and _is_text_value(raw):
+            continue                                   # 文字字段：harness 不看 value（常为占位）
+        texts = [str(r["quote"])] if r.get("quote") else []
+        if f and f not in rec:
+            body = "".join(str(x) for x in rec.values() if isinstance(x, str))
+            if body:
+                texts.append(body)
+        for t in texts:
+            seen = True
+            if _value_in_quote(v, cu, t):
+                return None
+        if texts:
+            cands.append("引文 / 正文")
+    if not seen:
+        return None
+    return f"value_mismatch：声明 value {v:g}{cu} 与所引证据值（{'、'.join(cands)}）都不一致"
+
+
+def _dependents(claims: list[dict], bad: set[str]) -> dict[str, str]:
+    """沿 inputs 传递：依赖 bad 里某条声明（直接或间接）的声明 → 它依赖的那条。"""
+    out: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for c in claims:
+            cid = c["local_id"]
+            if cid in bad or cid in out:
+                continue
+            hit = next((i for i in c.get("inputs") or [] if i in bad or i in out), None)
+            if hit is not None:
+                out[cid] = hit if hit in bad else out[hit]
+                changed = True
+    return out
+
+
 def _dec(x: str) -> int:
     return len(x.split(".")[1]) if "." in x else 0
 
@@ -124,17 +196,29 @@ def unsourced_in(sentence: str, allowed: set[float]) -> list[str]:
     return bad
 
 
-def compose(output: dict, evidence: dict[str, dict], names: dict[str, str] | None = None, bind: bool = True) -> dict:
-    """names：股票简称 → 代码（主体绑定用；None 时只认正文里带后缀的代码）。bind=False 关闭五字段绑定（U1 之前的行为，评估用作基线）。"""
+def compose(output: dict, evidence: dict[str, dict], names: dict[str, str] | None = None, bind: bool = True,
+            check_value: bool = True) -> dict:
+    """names：股票简称 → 代码（主体绑定用；None 时只认正文里带后缀的代码）。bind=False 关闭五字段绑定（U1 之前的行为，评估用作基线）。
+    check_value=False 关闭 U17 的声明 value 核对（只供评估作基线，产品路径总是开着）。"""
     from quantmind.v2.assistant.binding import check_claim
     claims = output.get("claims") or []
     by_id = {c["local_id"]: c for c in claims}
     checks = {c.local_id: c for c in verify({"claims": claims}, evidence)}
+    # U17：声明 value 与所引证据不一致的 reported_fact，以及（沿 inputs）依赖它们的声明
+    value_bad = {c["local_id"]: p for c in claims if check_value and checks[c["local_id"]].status in PASS
+                 for p in [value_problem(c, evidence)] if p}
+    value_dep = _dependents(claims, set(value_bad))
     kept, removed = [], []
     for c in claims:
         ck = checks[c["local_id"]]
         # harness 的 unsourced_number 备注（正文 ≥ 10 的数字，把"20 日""250 日"也算进去）不直接采用：由助手层自己判
         status, notes = ck.status, [n for n in ck.notes if not n.startswith("unsourced_number")]
+        if c["local_id"] in value_bad:
+            status = "mismatch"
+            notes.append(value_bad[c["local_id"]])
+        elif c["local_id"] in value_dep and status in PASS:
+            status = "weak_basis"
+            notes.append(f"依据未通过：输入声明 {value_dep[c['local_id']]} 的 value 与所引证据不一致（value_mismatch）")
         refs = c.get("evidence") or []
         if c["claim_type"] == "reported_fact" and status in PASS and \
                 not any(r.get("field") or r.get("value") is not None or r.get("quote") for r in refs):

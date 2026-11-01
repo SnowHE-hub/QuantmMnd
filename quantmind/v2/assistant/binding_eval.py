@@ -27,7 +27,8 @@ SMOKE = Path(__file__).resolve().parents[3] / "tests" / "v2" / "fixtures" / "ass
 SETS = {"dev": ["t054_R_holdout4", "t054_R_holdout5"], "test": ["t054_R_holdout6", "t054_R_holdout7"]}
 SEED = 20261031
 N_PER_TYPE = 150
-TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov", "item_oov3", "item_fin")
+TYPES = ("subject", "item", "period", "unit", "scope", "denominator", "item_new", "item_oov", "item_oov3", "item_fin",
+         "value_off", "text_off")             # 第 8 轮 = U17：2.3a value 偏离、正文正确；2.3b 正文偏离、value 正确（只另报）
 TYPES_R1 = TYPES[:6]
 TYPES_R2 = TYPES[:8]
 TYPES_R3 = TYPES[:9]                     # 第 3–5 轮的合格线按这九类（第 5 轮 2.2e 金融业一类只另报）
@@ -60,7 +61,7 @@ def load_names() -> tuple[dict[str, str], dict[str, str]]:
 
 
 def run_compose(claims: list[dict], evidence: dict, names, bind: bool) -> dict[str, str]:
-    res = compose({"answer": "", "claims": claims}, evidence, names=names, bind=bind)
+    res = compose({"answer": "", "claims": claims}, evidence, names=names, bind=bind, check_value=bind)   # 基线 = U1 / U17 之前
     st = {c["local_id"]: c["status"] for c in res["claims"]}
     st.update({r["local_id"]: r["status"] for r in res["removed"] if r["local_id"]})
     notes = {r["local_id"]: r["notes"] for r in res["removed"] if r["local_id"]}
@@ -271,6 +272,41 @@ def perturb_period(c, case, rng):
     return None
 
 
+def _decimals_of(v: float) -> int:
+    s = repr(float(v))
+    return 0 if "e" in s or "." not in s else len(s.split(".")[1].rstrip("0"))
+
+
+def perturb_value(c, case, rng):
+    """2.3a（第 8 轮 = U17）：只改 reported_fact 的声明 value（×(1 ± 10%) 或 ×(1 ± 1%)，保留原小数位），证据、正文都不改。"""
+    if c["claim_type"] != "reported_fact" or c.get("value") is None or not g_values(c, case["evidence"]):
+        return None
+    v = float(c["value"])
+    f = rng.choice([1.1, 0.9, 1.01, 0.99])
+    nv = round(v * f, _decimals_of(v))
+    if nv == v:
+        return None
+    return dict(c, value=nv), f"value ×{f}"
+
+
+def perturb_text_number(c, case, rng):
+    """2.3b（第 8 轮 = U17）：把正文里写出绑定数的那个数 ×(1 ± 10%)（保留原小数位），value、证据不改。"""
+    vals = g_values(c, case["evidence"])
+    rng.shuffle(vals)
+    f = rng.choice([1.1, 0.9])
+    for v, _ in vals:
+        hit = g_find_number(c["text"], v)
+        if not hit:
+            continue
+        old = c["text"][hit[0]:hit[1]]
+        dec = len(old.split(".")[1]) if "." in old else 0
+        new = f"{float(old.replace(',', '')) * f:.{dec}f}"
+        if new == old.replace(",", ""):
+            continue
+        return dict(c, text=c["text"][:hit[0]] + new + c["text"][hit[1]:]), f"正文数字 ×{f}"
+    return None
+
+
 def perturb_unit(c, case, rng):
     vals = g_values(c, case["evidence"])
     rng.shuffle(vals)
@@ -448,6 +484,10 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
                 p = perturb_item(c, case, rng, T_MONEY_OOV3, T_RATIO_OOV3, "科目（第3轮新后缀）")
             elif t == "item_fin":
                 p = perturb_item(c, case, rng, T_MONEY_FIN, T_RATIO_FIN, "科目（金融业）")
+            elif t == "value_off":
+                p = perturb_value(c, case, rng)
+            elif t == "text_off":
+                p = perturb_text_number(c, case, rng)
             elif t == "period":
                 p = perturb_period(c, case, rng)
             elif t == "unit":
@@ -456,7 +496,7 @@ def evaluate(which: str, rnd: int = 1, n_per_type: int = N_PER_TYPE, seed: int |
                 p = perturb_scope(c, case, rng)
             else:
                 p = perturb_denominator(c, case, rng, base_ok_by_case[ci])
-            if not p or p[0]["text"] == c["text"] and t != "denominator":
+            if not p or p[0]["text"] == c["text"] and t not in ("denominator", "value_off"):
                 continue
             pc, desc = p
             claims = [pc if x["local_id"] == c["local_id"] else x for x in case["claims"]]
