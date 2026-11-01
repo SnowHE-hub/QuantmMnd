@@ -613,7 +613,7 @@ def test_n3_shipped_glm_packs_registered_2026_11_29(tmp_path, offline):
     assert {m: p for m, p in raw["glm"]["packs"].items()} == {
         "glm-5.3-flash": {"tokens": 15_000_000, "expires_on": "2026-11-29"},
         "glm-5.3-flashx": {"tokens": 3_000_000, "expires_on": "2026-11-29"}}
-    assert raw["version"] == "llm-budget-v3-2026-11-01"
+    assert raw["version"] in ("llm-budget-v3-2026-11-01", "llm-budget-v4-2026-11-02")    # v4：U19 新增 Claude 桶，GLM 两包不变
     net = offline(Net("glm"))
     shipped = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
     shipped["ledger_dir"] = str(tmp_path / "ledger")

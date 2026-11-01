@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -52,6 +53,115 @@ class BudgetExceededError(RuntimeError):
 
 class TLSInterceptionError(RuntimeError):
     """证书校验失败（例如校园网防火墙在解密 HTTPS）：不发送请求、不重试，交给上层停止整个案例。"""
+
+
+# ---------------------------------------------------------------------------- 服务端错误归一化（U19 G5）
+# 都继承 RuntimeError，信息文字与原来相同；上层按类型捕获（不再在异常文字里找 "context"）。
+class ProviderError(RuntimeError):
+    """服务端返回非 200（重试之后仍失败）。status：HTTP 状态码。"""
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = status
+
+
+class ContextTooLong(ProviderError):
+    """输入超出模型上下文（DeepSeek / 本机 llama-server / Claude / GLM 的超长报错归到这一类）。"""
+
+
+class RateLimited(ProviderError):
+    """限流（429）重试之后仍失败。"""
+
+
+# 各家"上下文超长"的报错：DeepSeek / OpenAI 兼容 "maximum context length"；llama-server "exceeds the available context size"；
+# Claude "prompt is too long"；GLM 中文提示。只在 400 / 413 / 422 上判断，其他状态码一律不是超长
+_CONTEXT_PAT = re.compile(r"maximum context length|context (?:length|size|window)|exceeds? the (?:available )?context|"
+                          r"prompt is too long|too many tokens|input is too long|上下文|超长|超过最大长度", re.IGNORECASE)
+
+
+def provider_error(status: int, msg: str, text: str) -> ProviderError:
+    """按状态码与服务端报错归一化成异常类型（信息文字 text 原样保留）。"""
+    if status in (400, 413, 422) and _CONTEXT_PAT.search(str(msg or "")):
+        return ContextTooLong(text, status)
+    if status == 429:
+        return RateLimited(text, status)
+    return ProviderError(text, status)
+
+
+# ---------------------------------------------------------------------------- effort 映射表（U19 G3）
+# 自己的词汇：none / low / medium / high / xhigh / max（none = 不思考）。按"厂商 × 型号"查表得到请求体片段；
+# 表里没有的档位：effort_policy = "strict" 抛 UnsupportedEffort；"degrade"（默认）就近降级，写 warning 日志并在账本里记
+# {requested, applied, degraded, reason}。不再悄悄降级（原来：本机把各档压成开 / 关；外部提供方忽略 thinking；GLM 丢掉 effort）。
+EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
+_PROVIDER_DEFAULT = "provider_default"          # Claude：不发 output_config，由服务端默认（Sonnet 5.5 默认 high，Haiku 5.5 默认 medium）
+
+
+def _claude_effort_row() -> dict:
+    return {lvl: {"output_config": {"effort": lvl}} for lvl in ("low", "medium", "high", "xhigh", "max")} | {_PROVIDER_DEFAULT: {}}
+
+
+# (厂商, 型号) → {档位: 请求体片段}；型号 "*" 表示该厂商的全部型号。片段里键的顺序就是写进请求体的顺序。
+EFFORT_TABLE: dict[tuple[str, str], dict[str, dict]] = {
+    # DeepSeek：thinking 开关 + reasoning_effort（api-docs.deepseek.com；本项目一直只用 low / high / max）
+    ("deepseek", "*"): {"none": {"thinking": {"type": "disabled"}},
+                        **{lvl: {"thinking": {"type": "enabled"}, "reasoning_effort": lvl} for lvl in ("low", "high", "max")}},
+    # 本机 llama-server（Qwen3.5 聊天模板）：只有开 / 关
+    ("local", "*"): {"none": {"chat_template_kwargs": {"enable_thinking": False}},
+                     "on": {"chat_template_kwargs": {"enable_thinking": True}}},
+    # Claude Sonnet / Haiku 5.5：自适应思考，output_config.effort 五档；不能用 disabled 关掉思考（会 400），所以没有 none
+    ("claude", "claude-sonnet-5-5"): _claude_effort_row(),
+    ("claude", "claude-haiku-5-5"): _claude_effort_row(),
+    # GLM-5.3-Flash / FlashX：thinking.type 只支持 enabled，没有档位；请求体不带字段
+    ("glm", "glm-5.3-flash"): {"on": {}},
+    ("glm", "glm-5.3-flashx"): {"on": {}},
+}
+
+
+class UnsupportedEffort(ValueError):
+    """这个厂商 × 型号表达不了请求的档位（effort_policy = strict 时），或档位 / 型号根本没有登记。"""
+
+
+@dataclass(frozen=True)
+class EffortResult:
+    requested: str
+    applied: str
+    degraded: bool
+    reason: str
+    body: dict
+
+    def record(self) -> dict:
+        return {"requested": self.requested, "applied": self.applied, "degraded": self.degraded, "reason": self.reason}
+
+
+def _nearest(requested: str, supported: list[str]) -> str:
+    if supported == ["on"]:
+        return "on"
+    if set(supported) == {"none", "on"}:
+        return "none" if requested == "none" else "on"
+    if requested == "none" and _PROVIDER_DEFAULT in supported:
+        return _PROVIDER_DEFAULT                         # Claude 关不掉思考：交给服务端默认档
+    lv = [s for s in supported if s in EFFORT_LEVELS]
+    i = EFFORT_LEVELS.index(requested)
+    return min(lv, key=lambda s: (abs(EFFORT_LEVELS.index(s) - i), -EFFORT_LEVELS.index(s)))   # 等距取高的一档
+
+
+def resolve_effort(provider: str, model: str, requested: str | None, policy: str = "degrade") -> EffortResult:
+    """requested：None 等于 "none"（不思考）。返回实际用的档位与请求体片段；表达不了时按 policy 报错或降级。"""
+    req = "none" if requested is None else str(requested)
+    if req not in EFFORT_LEVELS:
+        raise UnsupportedEffort(f"effort {requested!r} 不是登记的档位（{', '.join(EFFORT_LEVELS)}）")
+    row = EFFORT_TABLE.get((provider, model)) or EFFORT_TABLE.get((provider, "*"))
+    if row is None:
+        raise UnsupportedEffort(f"{provider} / {model} 没有登记 effort 映射（harness.llm.EFFORT_TABLE），拒绝调用")
+    if req in row:
+        return EffortResult(req, req, False, "", dict(row[req]))
+    if policy == "strict":
+        raise UnsupportedEffort(f"{provider} / {model} 表达不了 effort={req}（支持：{', '.join(row)}）")
+    if policy != "degrade":
+        raise UnsupportedEffort(f"未知的 effort_policy {policy!r}（strict / degrade）")
+    applied = _nearest(req, list(row))
+    reason = f"{provider} / {model} 不支持 {req}，降级为 {applied}（支持：{', '.join(row)}）"
+    logging.getLogger("quantmind.harness.effort").warning(reason)
+    return EffortResult(req, applied, True, reason, dict(row[applied]))
 
 
 @dataclass
@@ -139,6 +249,20 @@ def read_key(name: str = "DEEPSEEK_API_KEY") -> str:
     raise RuntimeError(f"{name} is not set")
 
 
+def _write_cache(cpath: Path, res: LLMResult) -> None:
+    """缓存原子写入：临时文件名唯一（两个相同请求并发时不会写同一个临时文件、写坏缓存，U19 G8），再 os.replace。
+    缓存文件的名字和内容与原来相同。"""
+    import uuid
+    cpath.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cpath.with_name(f"{cpath.stem}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(canonical(res.to_dict()), encoding="utf-8")
+        os.replace(tmp, cpath)
+    finally:
+        if tmp.exists():                    # 只有 replace 之前出错时才会剩下
+            tmp.unlink()
+
+
 @dataclass
 class LLM:
     model: str = "deepseek-flash"
@@ -151,6 +275,7 @@ class LLM:
     local: bool = False                     # True：本机 llama-server（LOCAL_URL），不读密钥，费用记 0
     spent_rmb: float = 0.0
     _key: str | None = field(default=None, repr=False)
+    effort_policy: str = "degrade"          # U19 G3：表达不了的档位 strict = 报错；degrade = 就近降级、写日志并记进账本
 
     def _post(self, body: dict) -> tuple[int, dict]:
         if self.transport is not None:
@@ -194,13 +319,12 @@ class LLM:
                                                                                "strict": True}}
         elif json_mode or schema is not None:
             body["response_format"] = {"type": "json_object"}
-        if self.local:                     # llama-server：Qwen3.5 的思考开关走聊天模板参数
-            body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
-        elif thinking:
-            body["thinking"] = {"type": "enabled"}
-            body["reasoning_effort"] = thinking
-        else:
-            body["thinking"] = {"type": "disabled"}
+        # 思考档位按 EFFORT_TABLE 映射（U19 G3）：DeepSeek 的 none / low / high / max 与原来逐字节相同；
+        # 本机（llama-server，Qwen3.5 聊天模板）只有开 / 关，low / high / max 降级为开时写日志并记进账本 meta.effort
+        eff = resolve_effort("local" if self.local else "deepseek", self.model, thinking or None, self.effort_policy)
+        body.update(eff.body)
+        if eff.degraded:
+            meta = {**(meta or {}), "effort": eff.record()}
         rh = _sha(canonical(body))
         cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
         if cpath is not None and cpath.exists():
@@ -231,7 +355,7 @@ class LLM:
                 time.sleep(min(60, 2 ** attempt * 2))
                 continue
             msg = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
-            raise RuntimeError(f"LLM request failed: HTTP {status} {msg[:200]}")
+            raise provider_error(status, msg, f"LLM request failed: HTTP {status} {msg[:200]}")   # 文字不变，类型归一化（G5）
         ch = data["choices"][0]
         m = ch.get("message", {})
         usage = data.get("usage", {})
@@ -243,10 +367,7 @@ class LLM:
                         model=self.model, model_version=str(data.get("model", "")), usage=usage, cost_rmb=cost,
                         latency_s=round(time.time() - t0, 3), request_hash=rh)
         if cpath is not None:
-            cpath.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cpath.with_suffix(".tmp")
-            tmp.write_text(canonical(res.to_dict()), encoding="utf-8")
-            os.replace(tmp, cpath)
+            _write_cache(cpath, res)
         self._log(res, meta, status)
         return res
 
@@ -259,6 +380,8 @@ class LLM:
                "cached": res.cached, "usage": res.usage, "cost_rmb": 0.0 if res.cached else res.cost_rmb,
                "latency_s": res.latency_s, "finish_reason": res.finish_reason,
                "content_sha256": _sha(res.content), "meta": meta or {}}
+        if res.tool_calls:                  # U19 G4：这一轮模型要调用的工具名（没有工具调用时不加字段，账本行与原来相同）
+            rec["tool_names"] = [(tc.get("function") or {}).get("name") for tc in res.tool_calls]
         with self.ledger.open("a", encoding="utf-8") as f:
             f.write(canonical(rec) + "\n")
 
@@ -356,14 +479,48 @@ class ProviderBudget:
       release 行（服务端明确报错、请求确定没有发出）为止；进程崩溃、网络中断等结果不明的情况，reserve 行一直按最坏计
       （偏安全；人工核对账单后可追加 release 行）；
     - 任何一行无法解析，或费用 / token 数是 NaN、无穷、负数、非数字，provider / kind 不认识，Claude 行的 utc 日期无法解析，
-      一律拒绝调用。"""
+      一律拒绝调用。
 
-    def __init__(self, cfg: dict, ledger_dir: Path | None = None, today: Any = None, today_bj: Any = None):
+    预算桶（U19 G0）：bucket = "claude"（默认，U16 的 80 美元桶：cfg 顶层的 ledger_dir 与 cfg["claude"] 的上限 / 窗口，口径不变）
+    或 yaml 里登记的其他 Claude 桶（例如 claude_agent_eval：自己的 cap_usd / window / ledger_dir，价格表共用 cfg["claude"]）。
+    非默认桶只能用于 Claude，并且每次预检同时检查 cfg["claude_global"] 列出的所有 Claude 桶合计不超过 cap_usd。"""
+
+    DEFAULT_BUCKET = "claude"
+
+    def __init__(self, cfg: dict, ledger_dir: Path | None = None, today: Any = None, today_bj: Any = None,
+                 bucket: str = DEFAULT_BUCKET):
         self.cfg = cfg
-        self.ledger_dir = Path(ledger_dir or cfg["ledger_dir"])
+        self.bucket = bucket
+        if bucket == self.DEFAULT_BUCKET:
+            self.ledger_dir = Path(ledger_dir or cfg["ledger_dir"])
+        else:
+            b = cfg.get(bucket)
+            if not isinstance(b, dict) or not all(k in b for k in ("cap_usd", "window", "ledger_dir")):
+                raise BudgetExceededError(f"预算桶 {bucket} 没有在 llm_budget.yaml 里登记（要有 cap_usd、window、ledger_dir），拒绝调用")
+            self.ledger_dir = Path(ledger_dir or b["ledger_dir"])
+            if self.ledger_dir.resolve() == Path(cfg["ledger_dir"]).resolve():
+                raise BudgetExceededError(f"预算桶 {bucket} 的账本目录不能与默认桶相同（会重复计费），拒绝调用")
         self.today = today or (lambda: datetime.now(UTC).strftime("%Y-%m-%d"))
         # GLM 资源包到期日按北京时间日期比较（智谱后台显示北京时间）；测试只注入 today 时两者取同一个
         self.today_bj = today_bj or today or (lambda: datetime.now(BJ).strftime("%Y-%m-%d"))
+
+    def claude_bucket(self) -> dict:
+        """本桶的上限与窗口（cap_usd、window）。"""
+        return self.cfg["claude"] if self.bucket == self.DEFAULT_BUCKET else self.cfg[self.bucket]
+
+    def global_other_spent(self) -> tuple[float, float]:
+        """(其他 Claude 桶在各自窗口内的已用合计, 全局上限)。只给非默认桶用；读别的桶时拿它的锁（不会读到半行）。"""
+        g = self.cfg.get("claude_global")
+        if not isinstance(g, dict) or "cap_usd" not in g or self.bucket not in (g.get("buckets") or []):
+            raise BudgetExceededError(f"预算桶 {self.bucket} 不在 claude_global.buckets 里（全局合计 ≤ 上限无法检查），拒绝调用")
+        other = 0.0
+        for name in g["buckets"]:
+            if name == self.bucket:
+                continue
+            ob = ProviderBudget(self.cfg, today=self.today, bucket=name)
+            with _budget_lock(ob.ledger_dir):
+                other += ob.claude_spent()
+        return other, float(g["cap_usd"])
 
     # ---------------------------------------------------------------- 读账本（fail-closed）
     def _all_rows(self) -> list[dict]:
@@ -465,7 +622,7 @@ class ProviderBudget:
 
     # ---------------------------------------------------------------- 已用
     def claude_spent(self) -> float:
-        w = self.cfg["claude"]["window"]
+        w = self.claude_bucket()["window"]
         start, end = str(w["start"]), str(w["end"])
         calls, reserves = self._entries("claude")
         total = 0.0
@@ -506,7 +663,7 @@ class ProviderBudget:
         """调用之前：最坏情况下会不会超限。超了抛 BudgetExceededError（请求不发出）；否则返回估算（写进账本）。
         只读不写；真实调用走 reserve()（在锁里预检并占额）。"""
         if provider == "claude":
-            c = self.cfg["claude"]
+            c = self.claude_bucket()
             day = self.today()
             if not (str(c["window"]["start"]) <= day <= str(c["window"]["end"])):
                 raise BudgetExceededError(f"Claude 预算窗口 {c['window']['start']}～{c['window']['end']} 之外（今天 {day}），"
@@ -515,8 +672,17 @@ class ProviderBudget:
             spent = self.claude_spent()
             if spent + worst > float(c["cap_usd"]):
                 raise BudgetExceededError(f"Claude 已用 {spent:.4f} 美元 + 本次最坏 {worst:.4f} 美元 > 上限 {c['cap_usd']} 美元，拒绝调用")
-            return {"worst_usd": worst, "spent_usd_before": round(spent, 6), "cap_usd": float(c["cap_usd"])}
+            est = {"worst_usd": worst, "spent_usd_before": round(spent, 6), "cap_usd": float(c["cap_usd"])}
+            if self.bucket != self.DEFAULT_BUCKET:          # 非默认桶：所有 Claude 桶合计也不能超（U19 G0）
+                other, gcap = self.global_other_spent()
+                if spent + other + worst > gcap:
+                    raise BudgetExceededError(f"所有 Claude 桶合计已用 {spent + other:.4f} 美元 + 本次最坏 {worst:.4f} 美元 > "
+                                              f"全局上限 {gcap} 美元，拒绝调用")
+                est.update({"bucket": self.bucket, "global_spent_usd_before": round(spent + other, 6), "global_cap_usd": gcap})
+            return est
         if provider == "glm":
+            if self.bucket != self.DEFAULT_BUCKET:
+                raise BudgetExceededError(f"预算桶 {self.bucket} 只用于 Claude，GLM 调用拒绝")
             pack = self.glm_pack(model)
             day = self.today_bj()
             if day > pack["expires_on"]:
@@ -541,13 +707,15 @@ class ProviderBudget:
         """不依赖账本的检查（U12 Judge N5：在锁外先做，被拒时不在数据目录里建锁文件）：
         Claude 的窗口与价格表，GLM 的资源包登记与到期日。check() 在锁里会再做一遍。"""
         if provider == "claude":
-            c = self.cfg["claude"]
+            c = self.claude_bucket()
             day = self.today()
             if not (str(c["window"]["start"]) <= day <= str(c["window"]["end"])):
                 raise BudgetExceededError(f"Claude 预算窗口 {c['window']['start']}～{c['window']['end']} 之外（今天 {day}），"
                                           "拒绝调用；需要人工续期")
             self.claude_worst(model, in_tokens_upper, max_tokens)
         elif provider == "glm":
+            if self.bucket != self.DEFAULT_BUCKET:
+                raise BudgetExceededError(f"预算桶 {self.bucket} 只用于 Claude，GLM 调用拒绝")
             pack = self.glm_pack(model)
             day = self.today_bj()
             if day > pack["expires_on"]:
@@ -702,7 +870,13 @@ class ExternalLLM(LLM):
             raise ValueError(f"未知提供方 {self.provider}")
 
     # ---------------------------------------------------------------- 请求体
-    def _body(self, messages, tools, json_mode, max_tokens) -> dict:
+    def _effort(self, thinking: str | None) -> EffortResult:
+        """显式的 effort 字段优先（U16 的 RC 用它），否则用角色的 thinking；按 EFFORT_TABLE 映射（U19 G3）。"""
+        requested = self.effort if self.effort is not None else (thinking or None)
+        return resolve_effort(self.provider, self.model, requested, self.effort_policy)
+
+    def _body(self, messages, tools, json_mode, max_tokens, eff: EffortResult | None = None) -> dict:
+        eff = eff if eff is not None else self._effort(None)
         if self.provider == "glm":
             body: dict = {"model": self.model, "messages": _glm_messages(messages), "max_tokens": max_tokens, "stream": False}
             if tools:
@@ -719,8 +893,7 @@ class ExternalLLM(LLM):
         if tools:
             body["tools"] = [{"name": t["function"]["name"], "description": t["function"].get("description", ""),
                               "input_schema": t["function"].get("parameters") or {"type": "object", "properties": {}}} for t in tools]
-        if self.effort:
-            body["output_config"] = {"effort": self.effort}
+        body.update(eff.body)                       # output_config.effort（或服务端默认：不带字段），与原来同一位置
         return body
 
     # ---------------------------------------------------------------- 发送
@@ -774,15 +947,20 @@ class ExternalLLM(LLM):
     def chat(self, messages: list[dict], *, tools: list[dict] | None = None, json_mode: bool = False,
              thinking: str | None = None, max_tokens: int = 4096, meta: dict | None = None,
              schema: dict | None = None) -> LLMResult:
-        """thinking 在这两个提供方上不改变请求（Claude Sonnet / Haiku 5.5 是自适应思考，GLM-5.3-Flash 只支持开启思考）。"""
+        """档位（U19 G3）：显式 effort 字段优先，否则用 thinking，按 EFFORT_TABLE 映射。Claude Sonnet / Haiku 5.5 发
+        output_config.effort（none 关不掉思考：降级为服务端默认）；GLM-5.3-Flash / FlashX 只有"开"，任何档位都降级为开。
+        降级写 warning 日志，账本每行记 effort = {requested, applied, degraded, reason}；effort_policy = strict 时直接报错。"""
         assert_public(messages)
-        body = self._body(messages, tools, json_mode or schema is not None, max_tokens)
+        if self.transport is None and self.guard is not None and hasattr(self.guard, "static_check"):
+            self.guard.static_check(self.provider, self.model, 0, max_tokens)   # 价格表 / 窗口 / 资源包的拒绝先于档位检查
+        eff = self._effort(thinking)
+        body = self._body(messages, tools, json_mode or schema is not None, max_tokens, eff)
         rh = _sha(canonical({"provider": self.provider, "body": body}))
         cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
         if cpath is not None and cpath.exists():
             res = LLMResult(**json.loads(cpath.read_text(encoding="utf-8")))
             res.cached = True
-            self._log_ext(res, meta, 200, 0.0, 0, None)
+            self._log_ext(res, meta, 200, 0.0, 0, None, eff)
             return res
         est = None
         if self.transport is None:
@@ -806,7 +984,7 @@ class ExternalLLM(LLM):
                 continue
             self._release(rid, f"http_{status}")    # 服务端明确报错：不计费，释放占额
             msg = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
-            raise RuntimeError(f"{self.provider} request failed: HTTP {status} {str(msg)[:200]}")
+            raise provider_error(status, str(msg), f"{self.provider} request failed: HTTP {status} {str(msg)[:200]}")
         if self.provider == "claude":
             blocks = data.get("content") or []
             content = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -844,14 +1022,12 @@ class ExternalLLM(LLM):
                         model_version=str(data.get("model", "")), usage=usage, cost_rmb=0.0,
                         latency_s=round(time.time() - t0, 3), request_hash=rh)
         if cpath is not None:
-            cpath.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cpath.with_suffix(".tmp")
-            tmp.write_text(canonical(res.to_dict()), encoding="utf-8")
-            os.replace(tmp, cpath)
-        self._log_ext(res, meta, status, cost_usd, tokens, est)
+            _write_cache(cpath, res)
+        self._log_ext(res, meta, status, cost_usd, tokens, est, eff)
         return res
 
-    def _log_ext(self, res: LLMResult, meta: dict | None, status: int, cost_usd: float, tokens: int, est: dict | None) -> None:
+    def _log_ext(self, res: LLMResult, meta: dict | None, status: int, cost_usd: float, tokens: int, est: dict | None,
+                 eff: EffortResult | None = None) -> None:
         if self.ledger is None:
             return
         rec = {"utc": datetime.now(UTC).isoformat(timespec="seconds"), "provider": self.provider, "status": status,
@@ -859,6 +1035,10 @@ class ExternalLLM(LLM):
                "cached": res.cached, "usage": res.usage, "cost_usd": 0.0 if res.cached else cost_usd,
                "tokens": 0 if res.cached else tokens, "pre_check": est, "latency_s": res.latency_s,
                "finish_reason": res.finish_reason, "content_sha256": _sha(res.content), "meta": meta or {}}
+        if eff is not None:                                  # U19 G4：每行记档位（含是否降级）
+            rec["effort"] = eff.record()
+        if res.tool_calls:                                   # U19 G4：这一轮模型要调用的工具名
+            rec["tool_names"] = [(tc.get("function") or {}).get("name") for tc in res.tool_calls]
         if est is not None and est.get("reservation"):
             rec["reservation"] = est["reservation"]           # 结算：同一编号的 reserve 行不再按最坏计
         if self.guard is not None and hasattr(self.guard, "owns") and self.guard.owns(self.ledger):

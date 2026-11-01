@@ -162,11 +162,31 @@ def default_regime(as_of: str) -> dict:
 _SUP = {"type": "boolean", "description": "true 时也返回被更正 / 取代的旧版本（每条带 _version.superseded_by）；默认只给 as_of 当时的现值"}
 
 
+ANN_PAGE = 40                    # 公告工具每页条数（原来写死的 limit=40）
+
+
+def announcements_page(dt, t: str, lookback_days: int = 90, min_importance: str = "watch", offset: int = 0,
+                       page: int = ANN_PAGE) -> dict:
+    """公告分页（U19 G6，契约 v2）：按时间倒序，从第 offset 条起取一页；结果带 offset / next_offset，模型自己决定是否翻页。"""
+    off = max(int(offset), 0)
+    r = dt.list_announcements(t, lookback_days=min(int(lookback_days), 365), limit=off + page, min_importance=min_importance)
+    rows = (r.get("announcements") or [])[off:off + page]
+    total = int(r.get("total") or 0)
+    nxt = off + len(rows) if off + len(rows) < total else None
+    out = {**r, "announcements": rows, "offset": off, "next_offset": nxt, "truncated": nxt is not None}
+    out["note"] = (f"这一页是第 {off + 1}–{off + len(rows)} 条，共 {total} 条；下一页用 offset={nxt}" if nxt is not None
+                   else (f"共 {total} 条，已经是最后一页" if total else out.get("note", "")))
+    return out
+
+
 def build_tools(src: Sources, tickers: list[str], *, max_chars_per_call: int | None = None,
-                max_chars_per_ask: int | None = None, include_superseded_default: bool = False) -> list[Tool]:
+                max_chars_per_ask: int | None = None, include_superseded_default: bool = False,
+                contract: bool = False) -> list[Tool]:
     """max_chars_per_call / max_chars_per_ask：证据预算（U2），单次工具结果与一次提问全部工具结果序列化后的字数上限；None 不限。
     include_superseded_default：模型没传 include_superseded 时用的默认值（问题在问预告 / 快报 / 修正 / 兑现时 engine 传 True，
-    versions.wants_superseded；预登记 U2 第 2 轮 R2.1）。"""
+    versions.wants_superseded；预登记 U2 第 2 轮 R2.1）。
+    contract：工具契约 v2（U19 G6，默认关闭）。打开后公告工具多一个 offset 分页参数（改变发给模型的工具定义），
+    关闭时工具清单与原来逐字节相同。"""
     from quantmind.v2.assistant.versions import version_financials, version_forecasts
     allowed = set(tickers)
     sup_schema = dict(_SUP, description=_SUP["description"] + ("；这次提问默认 true（问题在问预告 / 快报 / 修正 / 兑现）"
@@ -224,6 +244,18 @@ def build_tools(src: Sources, tickers: list[str], *, max_chars_per_call: int | N
         Tool("market_regime", "当天的市场态势（规则分类）", {"type": "object", "properties": {}},
              lambda: (src.regime_fn or default_regime)(src.as_of)),
     ]
+    if contract:                                # U19 G6：公告工具加 offset 分页（原来 limit=40 写死、拿不到第 41 条以后）
+        ann = next(t for t in tools if t.name == "announcements")
+        ann.description = "按时点列出公告标题（带分类、阶段、重要性），按时间倒序，每页 40 条；用 offset 翻页（结果里的 next_offset）"
+        ann.parameters = {"type": "object", "properties": {
+            "ticker": _T,
+            "lookback_days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "往回看多少天（默认 90）"},
+            "min_importance": {"type": "string", "enum": ["routine", "watch", "major"],
+                               "description": "最低重要性（默认 watch；routine 包括全部公告）"},
+            "offset": {"type": "integer", "minimum": 0, "description": "从第几条开始（0 起；上一页结果里的 next_offset）"}},
+            "required": ["ticker"]}
+        ann.fn = guard(lambda t, lookback_days=90, min_importance="watch", offset=0: announcements_page(
+            src.dt(), t, lookback_days=lookback_days, min_importance=min_importance, offset=offset))
     # 时点过滤确实生效（U5）：每个工具的结果都检查可得时间不晚于 as_of，不通过就整份不返回
     from quantmind.v2.assistant.guards import pit_checked
 

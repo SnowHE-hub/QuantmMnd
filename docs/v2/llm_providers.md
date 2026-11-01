@@ -8,7 +8,7 @@ A1 与个人助手的默认模型不变（仍是 DeepSeek deepseek-flash）。U1
 |---|---|---|
 | 代码 | `quantmind.line_a.harness.llm.ExternalLLM(provider="glm")` | `ExternalLLM(provider="claude")` |
 | 接口 | `https://open.bigmodel.cn/api/paas/v4/chat/completions`（OpenAI 兼容，`Authorization: Bearer`） | `https://api.anthropic.com/v1/messages`（`x-api-key`，`anthropic-version: 2023-06-01`） |
-| 模型 | `glm-5.3-flash`（默认）、`glm-5.3-flashx` | `claude-sonnet-5-5`（主力，默认 effort = low）、`claude-haiku-5-5`（便宜）；不默认用 Opus |
+| 模型 | `glm-5.3-flash`（默认）、`glm-5.3-flashx` | `claude-sonnet-5-5`（主力）、`claude-haiku-5-5`（便宜）；不默认用 Opus。effort 由调用方显式给出（U16 的 RC 用 high），按第 7 节的映射表 |
 | 计费口径 | 免费资源包，按 tokens（prompt + completion，含思考） | 美元，按官方价格（见 `configs/v2/llm_budget.yaml`） |
 | 依据 | docs.bigmodel.cn：OpenAI 兼容页、HTTP API 页、GLM-5.3-Flash/FlashX 页（`thinking.type` 只支持 enabled） | platform.claude.com：pricing、models overview、get-started（2026-11-01 查阅） |
 
@@ -152,3 +152,96 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
    - 追加前后用第 2 步的命令复核；
    - 账本里任何一行写坏，所有调用都会被拒绝（fail-closed），写坏了就改正那一行。
 5. 重新 `full` 启动；断点续跑会跳过已完成的案例。
+
+## 7. U19 agent 工程加固（依据 `docs/v2/proposals/agent_design_gap_20261101.md`）
+
+### G0 独立的 Claude 预算桶（20 美元）
+- `configs/v2/llm_budget.yaml` v4 新增桶 `claude_agent_eval`：
+  - 上限 20 美元，窗口 2026-11-01～11-30；
+  - 自己的账本和缓存目录：`data/line_a_v2/v2/llm_external_agent_eval/{ledger,llm_cache}`；
+  - 价格表共用 `claude.models`。
+- 调用时显式指定桶：`ProviderBudget(cfg, bucket="claude_agent_eval")`，ExternalLLM 的 `ledger` 要放在这个桶的账本目录下。
+- 全局约束 `claude_global`：所有 Claude 桶合计 ≤ 100 美元（同一个组织余额，12-01 重置）。
+  - 非默认桶每次预检时，同时读所有桶的账本（读别的桶时拿那个桶的锁）检查合计。
+  - 默认桶 `claude`（U16 的 80 美元）只查自己。两个桶各自不超上限时，合计不会超过 80 + 20 = 100。
+  - 所以 **U16 的口径不变**：它的账本目录、上限、窗口和读数都和改动前一样。核对过：在批跑运行中，用改动前后两版代码读真实账本，`claude_spent`、两个 GLM 包的已用和 `t054_ext status` 三轮都完全相同。
+- 新桶只用于 Claude，GLM 调用会被拒绝。新桶的账本目录不能和默认桶相同。
+
+### G3 effort 映射表（厂商 × 型号）
+- 统一用这套档位：none / low / medium / high / xhigh / max，其中 none 表示不思考。
+  映射表是 `harness.llm.EFFORT_TABLE`，入口是 `resolve_effort(provider, model, requested, policy)`。
+
+| 厂商 / 型号 | 支持的档位 | 请求体 |
+|---|---|---|
+| DeepSeek（全部型号） | none / low / high / max | `thinking.type` + `reasoning_effort`（与原来逐字节相同） |
+| 本机 llama-server | none / on | `chat_template_kwargs.enable_thinking` |
+| claude-sonnet-5-5、claude-haiku-5-5 | low / medium / high / xhigh / max，另有"服务端默认" | `output_config.effort`；服务端默认时不带这个字段 |
+| glm-5.3-flash / flashx | on | 不带字段（思考只能开） |
+
+- 表达不了的档位：
+  - `effort_policy = "strict"`：抛 `UnsupportedEffort`，请求不发出；
+  - `"degrade"`（默认）：就近降级，写 warning 日志（logger `quantmind.harness.effort`），并在账本里记 `{requested, applied, degraded, reason}`。
+- 原来三处悄悄降级的处理：
+  - 本机把 low / high / max 压成"开"：现在降级会记进日志和账本；
+  - ExternalLLM 忽略 thinking：现在显式的 `effort` 字段优先（U16 的 RC 不变），没有显式 effort 时用角色的 thinking。
+    Claude 的 none 关不掉思考，降级为服务端默认（Sonnet 5.5 默认 high，Haiku 5.5 默认 medium）；
+  - GLM 丢掉 effort：现在降级为 on，记进账本。
+- 型号或档位没有登记：任何策略下都报错。
+- yaml 里没人读的 `default_effort: low` 已删掉。
+
+### G4 可观测性
+- 账本：
+  - 外部提供方每行记 `effort`；
+  - 两种账本在模型要调工具时都记 `tool_names`。没有工具调用时不加这个字段，所以 DeepSeek 的账本行与原来相同；
+  - 工具循环每轮的 meta 记 `effort`（角色的 thinking，none 表示关）；
+  - 本机后端降级时，meta 里记降级记录。
+- RunRecord.steps 里，每次工具调用都记 `elapsed_s` 和 `is_error`。
+- 审核类：A6 的调用在 meta 里标 `bucket: "review"`；`run_case` 的结果另列 `cost_rmb_review` / `cost_rmb_upstream`，`cost_rmb` 仍是合计。
+- 助手的 asks.jsonl：`removed_by_status`（按原因的删除分布）、`stop_reason`、`steps`、`effort`、`n_tool_errors`、`tool_contract`。
+
+### G5 停止原因与错误类型
+- `RunRecord.stop_reason` 有六种取值：
+
+| 取值 | 含义 | 对应的 status |
+|---|---|---|
+| final | 正常结束 | ok |
+| model_abstain | 模型自己弃答 | ok |
+| invalid_output | 输出两次都不合格 | abstain |
+| max_steps | 步数用完 | abstain |
+| wall_clock | 墙钟超时 | budget |
+| context_overflow | 上下文超长 | budget |
+
+  `status` 保持原值，向后兼容。助手的响应里也带 `stop_reason`。
+- 服务端非 200 的错误归一化成 `ProviderError`，子类有 `ContextTooLong` 和 `RateLimited`；都继承 RuntimeError，报错文字不变。
+  - 判超长只看 400 / 413 / 422 上的超长报错；
+  - 循环按类型捕获，**不再在异常文字里找 "context"**。比如 500 "context deadline exceeded" 现在会照常抛出，不再被当成预算用完吞掉。
+
+### G6 工具契约（默认关闭）
+- 开关：Line A 用 `RoleSpec.tool_contract`，助手用 assistant.yaml 的 `tool_contract`，不写就是关。打开后的行为：
+  - 参数按 JSON Schema 校验（jsonschema）；
+  - 结果带 `is_error`；
+  - 报错带错误码、说明、参数 schema 和一个合法的示例调用；
+  - 每次工具调用设超时（`tool_timeout_s`），超时后线程在后台跑完，结果丢弃；
+  - 每次工具调用之前也检查墙钟；
+  - 助手的公告工具加 `offset` 分页，每页 40 条，结果带 `next_offset`。
+- **打开会改变工具报错时、以及工具定义里发给模型的内容**，所以默认关闭。关闭时工具执行、回填内容和工具定义与原来逐字节相同（对拍见下）。
+
+### G8 并发
+- 缓存的临时文件名唯一（`<hash>.<uuid>.tmp`）。两个相同请求并发时，不会写同一个临时文件、把缓存写坏。缓存文件的名字和内容不变。
+- 助手的日预算按 ProviderBudget 的做法加锁：
+  - 在锁里（进程内锁 + `ledger/.budget.lock`）读账本和未释放的占额，检查后写占额；占额 = 本次上限 + 一次最坏调用；
+  - 提问结束（不论成败）写释放；
+  - 占额文件是 `ledger/<北京日期>.reserve`；
+  - `budget_status` 多一个字段 `reserved_rmb`。
+- `spent_on` 只容忍最后一行的半行（正在写入），中间行坏了照样报错。
+
+### 逐字节对拍（改动前 a84774b 对改动后）
+- 离线场景，旧代码和新代码各跑一遍：
+  - DeepSeek 直接调用：none / low / high / max、json、tools、schema、本机开关，加缓存命中；
+  - 契约关闭的工具循环：未知工具、坏 JSON、参数错、重复调用、次数用完；
+  - 助手一次提问；
+  - U16 的 RC / RG 请求体。
+- 结果：
+  - **请求体、LLMResult、缓存文件全部逐字节相同**；
+  - 账本、steps、助手响应只多了上面 G4 / G5 列出的字段，去掉这些字段后完全相同。
+- R 臂生产路径：用 R7 缓存的副本跑 40 案 A1，两版代码都 40 / 40 命中缓存，请求哈希序列相同，40 个 `runs/A1_*.json` 逐字节相同。
