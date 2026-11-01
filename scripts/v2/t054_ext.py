@@ -87,10 +87,15 @@ class Arm:
     deadline: str                # 节奏截止（北京时间）
     est_case: float              # 每案初始估计（预登记的估算，跑起来后用实测替换）
     effort: str | None = None
+    max_cases: int | None = None  # 案例数上限（含试跑；None = 只由预算决定）
 
 
+# RC 的案例数上限 1,020 = 预登记写的 RC 区间上界（T-054.md，qm-t035 07eab7b）。试跑实测每案约 0.072 美元，只按预算会跑到约 1,040 案，
+# 超出预登记的范围；主控 11-01 决定写死 1,020（约 73.4 美元），不改预登记。
+RC_MAX_CASES = 1020
 ARMS = {
-    "RC": Arm("RC", "claude", "claude-sonnet-5-5", "CLAUDE_API_KEY", "usd", 75.0, "2026-11-13T00:00:00+08:00", 0.114, "high"),
+    "RC": Arm("RC", "claude", "claude-sonnet-5-5", "CLAUDE_API_KEY", "usd", 75.0, "2026-11-13T00:00:00+08:00", 0.114, "high",
+              max_cases=RC_MAX_CASES),
     "RG": Arm("RG", "glm", "glm-5.3-flash", "GLM_API_KEY", "tokens", 15_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
     "RGX": Arm("RGX", "glm", "glm-5.3-flashx", "GLM_API_KEY", "tokens", 3_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
 }
@@ -315,6 +320,9 @@ class Runner:
         """跑这个臂的下一案（调用前已判定该跑）。"""
         from quantmind.line_a.harness.llm import BudgetExceededError, TLSInterceptionError
         a = st.arm
+        if a.max_cases is not None and len(st.done) >= a.max_cases:      # 已完成（含试跑）达到上限就停
+            st.stopped = f"案例数上限 {a.max_cases}（预登记区间上界）"
+            return
         c = self._next(st)
         if c is None:
             st.stopped = "案例池跑完"
