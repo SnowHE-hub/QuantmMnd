@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-01T17:58:49+11:00",
+ "updated_at": "2026-11-01T18:11:04+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2228,15 +2228,15 @@
       {
        "id": "U13",
        "title": "F7 绑定：金融业（银行/保险/证券）专用科目名单；“收入”泛词只在营业/主营业务/销售前缀下归 revenue；reported 向前找科目分句；括号内科目过滤；归属于少数股东的权益",
-       "status": "rework",
+       "status": "verifying",
        "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "预登记追加 → 开发集 → 新种子测试集一次",
         "Judge P6.1-U11 的 79 条留出探针作为回归集：误拒仍 0，金融科目漏检从 10/12 降到 ≤ 2",
         "新写一批金融业留出探针（开发者未见）由 Judge 评估"
        ],
-       "git_commit": "6c433ca",
-       "resume_context": "Judge P6.1-U13 复验二 rework：k12 单向相容无条件放行，子项与合并项同时有值时系统性漏检（b1）；同业存放款项短写法不在范围（a2）；推荐记录级条件相容",
+       "git_commit": "c42ce34",
+       "resume_context": "Beta3 rework (Judge P6.1-U13 review 2, k12): prereg ef1e5bd -> code f0f0db9 (frozen) -> test set once seed 20261048 (95a4f08), merge c42ce34. Record-level conditional compat for 3 merged-vs-component pairs replaces unconditional k12; short forms for interbank deposits. Test: nine-class 1343/1350=99.48%, min class 98.67%, misreject 11/1401=0.79% (same 11). Review-2 26 cases: b1 detected, a2 kept, rest as expected; U13 70, U11 79+22, round-4 42 no regression; 370 tests. Results U1_binding_results.md s11.",
        "depends_on": [
         "U11"
        ],
@@ -2277,6 +2277,12 @@
          "status": "rework",
          "commit": null,
          "note": "Judge P6.1-U13 复验二 rework：k12 单向相容无条件放行，子项与合并项同时有值时系统性漏检（b1）；同业存放款项短写法不在范围（a2）；推荐记录级条件相容"
+        },
+        {
+         "at": "2026-11-01T18:11:04+11:00",
+         "status": "verifying",
+         "commit": "c42ce34",
+         "note": "Beta3 rework (Judge P6.1-U13 review 2, k12): prereg ef1e5bd -> code f0f0db9 (frozen) -> test set once seed 20261048 (95a4f08), merge c42ce34. Record-level conditional compat for 3 merged-vs-component pairs replaces unconditional k12; short forms for interbank deposits. Test: nine-class 1343/1350=99.48%, min class 98.67%, misreject 11/1401=0.79% (same 11). Review-2 26 cases: b1 detected, a2 kept, rest as expected; U13 70, U11 79+22, round-4 42 no regression; 370 tests. Results U1_binding_results.md s11."
         }
        ]
       },
