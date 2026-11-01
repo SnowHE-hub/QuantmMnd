@@ -2,7 +2,7 @@
   "version": 1,
   "project": "QuantMind V2 个人 AI 量化助手",
   "created_at": "2026-10-25T02:06:59+11:00",
-  "updated_at": "2026-11-01T14:29:59+11:00",
+  "updated_at": "2026-11-01T17:52:59+11:00",
   "orchestrator_only_writes_this_file": true,
   "paths": {
     "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2716,6 +2716,41 @@
                   "note": "Gamma2：N1 预留锁（进程内锁+flock+reserve 行）、N2 损坏账本 fail-closed、N3 GLM 资源包 expires_on（现为 null，GLM 全部拒绝，待用户确认）、N6 名字校验、N4/M11；merge 4dcd2ed；test_llm_providers 65 passed，依赖测试 337 passed，16 个变异全抓住"
                 }
               ]
+            },
+            {
+              "id": "U16",
+              "title": "外部模型额度使用：Claude Sonnet 5.5 与 GLM-5.3-Flash 作为 A1 参照臂在新留出集上批跑（一周后台、按预算节奏）",
+              "status": "pending",
+              "assigned_subagent": "Gamma2",
+              "acceptance_criteria": [
+                "ExternalLLM 支持工具循环（Claude tool_use / GLM OpenAI 兼容），DeepSeek 路径逐字节不变",
+                "T-054 预登记新臂 RC（Claude）/ RG（GLM）先行：新留出集（新种子）、pit_versions=True（按 U10 决定）、指标与 R7 同口径",
+                "批跑脚本按预算节奏：Claude 累计 ≤ 80 美元且 11-13 前用到约 75 美元；GLM Flash ≤ 1500 万、FlashX ≤ 300 万 tokens 且 11-28 前用完；超限即停；transient 单元，不装 cron",
+                "只发公开材料（assert_public），U12 通过前 0 真实调用；先小规模真实试跑经主控确认再放量"
+              ],
+              "git_commit": null,
+              "resume_context": "用户 11-01：GLM 资源包 11-29 到期须用完；Claude 每月 80 美元须用完（期限 11-14）",
+              "depends_on": [
+                "U9",
+                "U12"
+              ],
+              "worktree": "/home/lenovo/projects/qmv2-gamma",
+              "files_domain": [
+                "quantmind/line_a/harness/llm.py",
+                "scripts/v2/",
+                "configs/v2/llm_budget.yaml",
+                "tests/v2/",
+                "docs/v2/llm_providers.md"
+              ],
+              "history": [
+                {
+                  "at": "2026-11-01T17:52:59+11:00",
+                  "status": "pending",
+                  "commit": null,
+                  "note": "用户给出额度期限"
+                }
+              ],
+              "judge": null
             }
           ]
         }
