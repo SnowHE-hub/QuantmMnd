@@ -4,16 +4,18 @@
 # 通过就先在 ledger_dir/reservations.jsonl 写一条 reserve 行占住最坏额度，调用结束由调用行结算（或写 release 行）。
 # 缓存命中与服务端明确报错的请求不计；结果不明（进程崩溃、读超时）的占额一直按最坏计。
 # 账本里任何一行无法解析、费用 / token 数为 NaN / 无穷 / 负数 / 非数字，一律拒绝调用。没有配这个预算的真实调用一律拒绝。
-version: llm-budget-v3-2026-11-01
+version: llm-budget-v4-2026-11-02
+# 下面两行是 U16 用的默认 Claude 桶（claude，80 美元）与 GLM 的账本 / 缓存目录；U19 起新增的桶各有自己的目录（见 claude_agent_eval）
 ledger_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/ledger
 cache_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external/llm_cache
 
 claude:
   key_env: CLAUDE_API_KEY          # 只读这个；不读 ANTHROPIC_API_KEY（会影响 Claude Code 自身计费）
-  cap_usd: 80.0                    # 用户 10-31：每月刷新，到下次刷新（约 11-14）之前给 80 美元
+  cap_usd: 80.0                    # 用户 10-31：每月刷新，到下次刷新（约 11-14）之前给 80 美元（U16 用，桶名 claude）
   window: {start: "2026-10-31", end: "2026-11-14"}   # 按账本 utc 日期计；窗口之外一律拒绝，需人工续期
   default_model: claude-sonnet-5-5 # 主力；便宜的用 claude-haiku-5-5；不默认用 Opus
-  default_effort: low
+  # U19：删掉了 default_effort（原值 low，没有任何代码读取；U16 的 RC 显式用 high）。effort 由调用方显式给出，
+  # 按 harness.llm.EFFORT_TABLE（厂商 × 型号）映射，表达不了的档位报错或降级并写账本。
   # 美元 / 百万 tokens。来源：platform.claude.com/docs/en/about-claude/pricing（docs.anthropic.com 跳转，2026-11-01 查阅；
   # 表格各列：输入 | 5 分钟缓存写入 | 1 小时缓存写入 | 缓存命中 | 输出，原文行见 docs/v2/judge/P6.4-U9.md §2.2），
   # 全球路由（默认）标准价；不用 inference_geo=us（1.1 倍）、不用 Batch、不用 fast mode。
@@ -24,6 +26,22 @@ claude:
       tiers:                       # Haiku 5.5 按提示词长度分两档
         - {max_prompt_tokens: 100000, input: 0.10, cache_write_5m: 0.125, cache_write_1h: 0.20, cache_read: 0.01, output: 0.50}
         - {max_prompt_tokens: null, input: 0.50, cache_write_5m: 0.625, cache_write_1h: 1.0, cache_read: 0.05, output: 2.50}
+
+# U19 G0：独立的 Claude 预算桶（用户 11-01 另批 20 美元，用于提升 agent 能力的实验），与 U16 的 claude 桶（80 美元）分开记账：
+# 自己的账本 / 缓存目录、自己的上限和窗口；价格表共用上面的 claude.models。调用时显式指定桶：
+# ProviderBudget(cfg, bucket="claude_agent_eval")。不指定时是 claude 桶（U16 的口径不变）。
+claude_agent_eval:
+  cap_usd: 20.0
+  window: {start: "2026-11-01", end: "2026-11-30"}   # 截止 11-30（用户 11-01；组织余额 12-01 重置）
+  ledger_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external_agent_eval/ledger
+  cache_dir: /home/lenovo/projects/quantmind/data/line_a_v2/v2/llm_external_agent_eval/llm_cache
+
+# 全局约束：同一个 Anthropic 组织余额 100 美元（12-01 重置），所有 Claude 桶合计 ≤ 100 美元。
+# 非默认桶（claude_agent_eval）每次调用之前同时读所有桶的账本检查合计；默认桶 claude 只查自己的 80 美元——
+# 两个桶各自不超上限时合计不会超过 80 + 20 = 100，这样 U16 正在跑的批跑口径不变。
+claude_global:
+  cap_usd: 100.0
+  buckets: [claude, claude_agent_eval]
 
 glm:
   key_env: GLM_API_KEY
