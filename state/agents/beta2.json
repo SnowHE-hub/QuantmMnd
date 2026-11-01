@@ -43,6 +43,16 @@
    "blockers": [
     "real refresh still running; diff vs 10-22 and doc section 6 after it publishes"
    ]
+  },
+  "U20": {
+   "status": "in_progress",
+   "commits": [
+    "qm-t035 6d6dad9 (prereg)"
+   ],
+   "notes": "pass^k framework scripts/line_a/passk.py (per-repetition cache dirs, request bytes unchanged; case-major runner, resume, total budget 12 RMB, TLS stop; report: pass^k / pass@k / single rate / flips, within-case sd, rep-pair diffs, content-hash identity, G7 strict scoring as an extra report). Mock tests 7 passed. Offline replay-check vs R7 cache: 40/40 cache hits, 0 network attempts, 0 score diffs. 0 real DeepSeek calls; waiting for coordinator go-ahead (hotspot + U19 pass).",
+   "blockers": [
+    "real run needs coordinator go-ahead: user on phone hotspot, U19 accepted"
+   ]
   }
  }
 }
