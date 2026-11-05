@@ -312,8 +312,9 @@ def run_role(llm: LLM, role: RoleSpec, task: str, *, meta: dict | None = None,
                                 out = _envelope_result(run_tool_with_timeout(tools[name].fn, args, role.tool_timeout_s))
                             else:
                                 out = tools[name].fn(**args)
-                        except TimeoutError as e:
-                            out = tool_error("timeout", f"{e}；请缩小参数范围后重试，或用已有证据回答", tools[name])
+                        except TimeoutError as e:   # 含 socket.timeout、errno 为 ETIMEDOUT 的 OSError；契约关闭时与其他异常同样回填
+                            out = (tool_error("timeout", f"{e}；请缩小参数范围后重试，或用已有证据回答", tools[name])
+                                   if contract else {"error": f"{type(e).__name__}: {str(e)[:300]}"})
                         except Exception as e:  # noqa: BLE001  工具错误回给模型，不中断
                             out = (tool_error("tool_exception", f"{type(e).__name__}: {str(e)[:300]}", tools[name])
                                    if contract else {"error": f"{type(e).__name__}: {str(e)[:300]}"})

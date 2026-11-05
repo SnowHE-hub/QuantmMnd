@@ -437,6 +437,14 @@ def _finite_nonneg(v: Any, where: str) -> float:
     return float(v)
 
 
+def _valid_cap(v: Any, where: str) -> None:
+    """配置里的预算上限，规则和账本数值相同。NaN 的比较永远为假，不拦住就等于没有上限（Judge P6.5-U19 N1）。"""
+    try:
+        _finite_nonneg(v, where)
+    except BudgetExceededError:
+        raise BudgetExceededError(f"llm_budget.yaml 的 {where} = {v!r} 不是有限的非负数，拒绝调用（需人工核对）") from None
+
+
 def _valid_date(s: str) -> bool:
     if not _DATE_RE.fullmatch(s):
         return False
@@ -500,6 +508,9 @@ class ProviderBudget:
             self.ledger_dir = Path(ledger_dir or b["ledger_dir"])
             if self.ledger_dir.resolve() == Path(cfg["ledger_dir"]).resolve():
                 raise BudgetExceededError(f"预算桶 {bucket} 的账本目录不能与默认桶相同（会重复计费），拒绝调用")
+        for where, sec in ((f"{bucket}.cap_usd", cfg.get(bucket)), ("claude_global.cap_usd", cfg.get("claude_global"))):
+            if isinstance(sec, dict) and "cap_usd" in sec:
+                _valid_cap(sec["cap_usd"], where)
         self.today = today or (lambda: datetime.now(UTC).strftime("%Y-%m-%d"))
         # GLM 资源包到期日按北京时间日期比较（智谱后台显示北京时间）；测试只注入 today 时两者取同一个
         self.today_bj = today_bj or today or (lambda: datetime.now(BJ).strftime("%Y-%m-%d"))
@@ -951,21 +962,25 @@ class ExternalLLM(LLM):
         output_config.effort（none 关不掉思考：降级为服务端默认）；GLM-5.3-Flash / FlashX 只有"开"，任何档位都降级为开。
         降级写 warning 日志，账本每行记 effort = {requested, applied, degraded, reason}；effort_policy = strict 时直接报错。"""
         assert_public(messages)
-        if self.transport is None and self.guard is not None and hasattr(self.guard, "static_check"):
-            self.guard.static_check(self.provider, self.model, 0, max_tokens)   # 价格表 / 窗口 / 资源包的拒绝先于档位检查
-        eff = self._effort(thinking)
+        try:
+            eff = self._effort(thinking)
+        except UnsupportedEffort:                   # 没有请求体，也就没有缓存可查：价格表 / 窗口 / 资源包的拒绝仍先于档位检查
+            if self.transport is None and self.guard is not None and hasattr(self.guard, "static_check"):
+                self.guard.static_check(self.provider, self.model, 0, max_tokens)
+            raise
         body = self._body(messages, tools, json_mode or schema is not None, max_tokens, eff)
         rh = _sha(canonical({"provider": self.provider, "body": body}))
         cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
         if cpath is not None and cpath.exists():
             res = LLMResult(**json.loads(cpath.read_text(encoding="utf-8")))
             res.cached = True
-            self._log_ext(res, meta, 200, 0.0, 0, None, eff)
+            self._log_ext(res, meta, 200, 0.0, 0, None, eff)     # 命中不发送、不计费，所以不查窗口 / 资源包（离线回放可用）
             return res
         est = None
         if self.transport is None:
             if self.guard is None:
                 raise BudgetExceededError(f"{self.provider} 没有配置硬预算（ProviderBudget），拒绝调用")
+            # 未命中：reserve 先做 static_check（窗口 / 价格表 / 资源包，不碰账本目录），再在锁里读账本、检查、占额；任何一步拒绝都 0 次发送
             est = self.guard.reserve(self.provider, self.model, len(canonical(body).encode("utf-8")), max_tokens, self.ledger)
         rid = (est or {}).get("reservation")
         t0, attempt = time.time(), 0

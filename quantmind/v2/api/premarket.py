@@ -6,8 +6,8 @@
 
 只读：只读已经算好的文件（regime-v3 标注、pillars-v4 评分 / 否决 / 特征、ENS 评分、历史超额映射、涨跌停价）与本机持仓库，
 不触发计算、下载或模型调用（不调用 DeepSeek / 任何外部模型）。个人持仓只在本机：整个接口只接受本机请求（与 /api/v2/holdings 同一个检查），
-本金是个人数据：只从请求头 X-QM-Capital 读（不进 URL、浏览器历史、页面出处脚注和访问日志）；带账户或本金的响应 Cache-Control: no-store；
-访问日志里的查询参数（账户 id）脱敏成 ***。
+本金是个人数据：只从请求头 X-QM-Capital 读（不进 URL、浏览器历史、页面出处脚注和访问日志）；
+带账户或本金的响应（含 400 / 404 / 422 错误）Cache-Control: no-store（holdings.AccountNoStoreRoute，U14）；访问日志里的查询参数（账户 id）脱敏成 ***。
 """
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ import threading
 from collections import OrderedDict
 
 import pandas as pd
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
-from quantmind.v2.api.holdings import require_local
+from quantmind.v2.api.holdings import AccountNoStoreRoute, require_local
 
 
 def redact_path(p: str) -> str:
@@ -44,7 +44,8 @@ _ACCESS = logging.getLogger("uvicorn.access")
 if not any(isinstance(f, _RedactAccessLog) for f in _ACCESS.filters):
     _ACCESS.addFilter(_RedactAccessLog())
 
-router =APIRouter(prefix="/api/v2/premarket", tags=["v2-premarket"], dependencies=[Depends(require_local)])
+router = APIRouter(prefix="/api/v2/premarket", tags=["v2-premarket"], dependencies=[Depends(require_local)],
+                   route_class=AccountNoStoreRoute)
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ACCOUNT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 _CACHE: OrderedDict = OrderedDict()           # (date, 输入文件指纹) → PlanInputs；只缓存公共输入，不缓存持仓
@@ -130,15 +131,13 @@ def meta() -> dict:
 
 
 @router.get("/{date}")
-def plan(date: str, response: Response, account: str | None = Query(None),
+def plan(date: str, account: str | None = Query(None),
          x_qm_capital: float | None = Header(None, gt=0, lt=1e10),
          loader=Depends(get_inputs_dep), diag_fn=Depends(get_account_diag_dep)) -> dict:
     from quantmind.v2.premarket.build import build_plan
     if account is not None and not ACCOUNT.match(account):
         raise HTTPException(400, "account 只能是字母、数字、下划线、短横线（≤ 64 个字符）")
     capital = x_qm_capital
-    if capital is not None:
-        response.headers["Cache-Control"] = "no-store"
     d = _resolve(date)
     inp = loader(d)
     if inp.scores is None and inp.regime is None:
@@ -146,7 +145,6 @@ def plan(date: str, response: Response, account: str | None = Query(None),
     acct = diag = None
     hold_reason = None
     if account:
-        response.headers["Cache-Control"] = "no-store"
         acct, diag, hold_reason = diag_fn(account, inp.as_of)
         if acct is None and hold_reason and "尚未创建" not in hold_reason:
             raise HTTPException(404, hold_reason)

@@ -454,6 +454,28 @@ def test_api_validation(client):
     assert "2099-01-02" not in client.calls                                    # 先校验，再读输入
 
 
+@pytest.mark.parametrize("path, code", [("2026-10-23?account=missing", 404),           # 账户不存在
+                                        ("2026-10-24?account=t1", 404),                # 这一天没有数据
+                                        ("2026-13-45?account=t1", 400),                # 日期非法
+                                        ("2026-10-23?account=a%20b", 400)])            # 账户格式
+def test_account_error_responses_are_no_store(client, path, code):
+    """U14（Judge P6.1-U14 N2）：带账户的错误响应同样 no-store。"""
+    r = client.get(f"/api/v2/premarket/{path}")
+    assert r.status_code == code and r.headers.get("cache-control") == "no-store"
+
+
+@pytest.mark.parametrize("day, capital, code", [("2026-10-24", "200000", 404), ("2026-13-45", "200000", 400), ("2026-10-23", "-5", 422)])
+def test_capital_error_responses_are_no_store(client, day, capital, code):
+    r = client.get(f"/api/v2/premarket/{day}", headers={"X-QM-Capital": capital})      # 422 的响应体会回显本金
+    assert r.status_code == code and r.headers.get("cache-control") == "no-store"
+
+
+@pytest.mark.parametrize("day, code", [("2026-10-24", 404), ("2026-13-45", 400)])
+def test_public_error_responses_keep_their_headers(client, day, code):
+    r = client.get(f"/api/v2/premarket/{day}")
+    assert r.status_code == code and "cache-control" not in r.headers
+
+
 def test_api_local_only(client):
     assert client.get("/api/v2/premarket/2026-10-23", headers={"X-Forwarded-For": "8.8.8.8"}).status_code == 403
     assert client.get("/api/v2/premarket/meta", headers={"Forwarded": "for=203.0.113.9"}).status_code == 403

@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-02T00:15:10+11:00",
+ "updated_at": "2026-11-06T04:19:01+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2323,7 +2323,7 @@
       {
        "id": "U14",
        "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案；扩展（Judge P5.1-S2）：/api/v2/assistant/ask、/budget、/api/v2/holdings/accounts 也加 no-store；/ask 响应加 superseded/withheld 摘要（不带数值）",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Delta2",
        "acceptance_criteria": [
         "postmarket.py 带 account 的响应 Cache-Control: no-store（与 premarket 一致），有测试",
@@ -2331,8 +2331,8 @@
         "E2E PW3/PW4 waitFor 失败判 FAIL 不崩溃",
         "前端 accounts 只请求一次；GROUP_CN 读接口字段"
        ],
-       "git_commit": "ddaadf7",
-       "resume_context": "Delta2: U14（ddaadf7，状态 8824818，合并 93bc762）：no-store（持仓 / 助手全部响应含错误、盘后带 account）、整页缓存（逐字节相同；内存曲线见 c3_scratch/delta2_dev/rss_*）、evidence_versions、账户列表 App 层只读一次、分组标题读接口、404 文案、E2E PW3/PW4；pytest tests/v2 1098 passed、unit 37/37、契约 51/51、E2E s,p 38/38、全套 136/144（W0/2/4/6/10j 同基线，11/12/14 只在全套末尾失败）、变异 18/18",
+       "git_commit": "2a4b4cc",
+       "resume_context": "Judge P6.1-U14 复验二 pass；N3–N10、N12 未做（见报告）",
        "depends_on": [
         "F4",
         "D2"
@@ -2350,7 +2350,8 @@
         "frontend/scripts/test_v2_units.mjs",
         "frontend/scripts/test_runtime_audit.mjs",
         "frontend/scripts/assistant_mock_backend.py",
-        "quantmind/v2/postmarket/cache.py"
+        "quantmind/v2/postmarket/cache.py",
+        "quantmind/v2/api/premarket.py"
        ],
        "history": [
         {
@@ -2364,8 +2365,37 @@
          "status": "verifying",
          "commit": "ddaadf7",
          "note": "Delta2: U14（ddaadf7，状态 8824818，合并 93bc762）：no-store（持仓 / 助手全部响应含错误、盘后带 account）、整页缓存（逐字节相同；内存曲线见 c3_scratch/delta2_dev/rss_*）、evidence_versions、账户列表 App 层只读一次、分组标题读接口、404 文案、E2E PW3/PW4；pytest tests/v2 1098 passed、unit 37/37、契约 51/51、E2E s,p 38/38、全套 136/144（W0/2/4/6/10j 同基线，11/12/14 只在全套末尾失败）、变异 18/18"
+        },
+        {
+         "at": "2026-11-06T03:32:26+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge P6.1-U14 rework：B1 整页缓存指纹漏 cninfo _parts（事后补写，最多 600 s 内结果与重算不同）；其余全部通过"
+        },
+        {
+         "at": "2026-11-06T03:43:18+11:00",
+         "status": "verifying",
+         "commit": "2a4b4cc",
+         "note": "U14 rework (Delta2 2a4b4cc, merge 87d04bb): B1 input_stamp covers cninfo _parts; N1 POST /accounts 422; N2 AccountNoStoreRoute on postmarket/premarket; N7 no digits in reason, withheld on real path. 727 passed, page sha256 identical to 18030c0 on real data"
+        },
+        {
+         "at": "2026-11-06T03:58:29+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.1-U14.md；Judge P6.1-U14 复验二 pass：B1 修复（111 个实际读取文件全在指纹内）；N1/N2 真实后端 curl 通过，422 响应体与旧代码 30/30 相同；E2E p,s 38/38；变异 R1–R7 抓到"
+        },
+        {
+         "at": "2026-11-06T03:58:29+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "Judge P6.1-U14 复验二 pass；N3–N10、N12 未做（见报告）"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.1-U14.md",
+        "at": "2026-11-06T03:58:29+11:00"
+       }
       },
       {
        "id": "U15",
@@ -2961,7 +2991,7 @@
       {
        "id": "U19",
        "title": "G0 独立 20 美元 Claude 账本（11-30 截止，两桶合计 ≤ 100 美元）+ G3 effort 按厂商×型号映射表与测试（消除三处悄悄降级）+ G4 账本记 effort/每轮工具名/删除原因分布、审核类费用单列 + G5 停止原因枚举（弃答/输出不合格/步数用完/上下文超长）+ G6 工具契约（schema 校验、is_error、可操作报错、超时）+ G8 并发（助手日预算加锁、缓存临时文件唯一名）",
-       "status": "verifying",
+       "status": "completed",
        "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "DeepSeek 默认路径输出逐字节不变（cmp + 金标准请求体）",
@@ -2970,7 +3000,7 @@
         "effort 表达不了时明确报错或降级并记日志，不再静默"
        ],
        "git_commit": "65bc819",
-       "resume_context": "Gamma2：G0 claude_agent_eval 20 美元独立桶 + claude_global ≤100（U16 默认桶不变，运行中新旧代码读数相同）；G3 EFFORT_TABLE + resolve_effort（strict/degrade，日志 + 账本）；G4 账本 effort/tool_names、steps elapsed/is_error、A6 review 费用单列、asks removed_by_status；G5 StopReason 六种 + ContextTooLong 等类型；G6 工具契约 v2 默认关闭；G8 缓存唯一 tmp + 助手日预算锁内占额。对拍：DeepSeek 请求体/结果/缓存逐字节相同，R7 40/40 命中、runs 逐字节相同。commits 14a4556 0f3a2a9 65bc819；57 新测试、27 变异全抓到；0 真实调用",
+       "resume_context": "review 2 pass; R1 before U16 analysis, R4 before U21 spend",
        "depends_on": [
         "U16"
        ],
@@ -2994,21 +3024,50 @@
          "status": "verifying",
          "commit": "65bc819",
          "note": "Gamma2：G0 claude_agent_eval 20 美元独立桶 + claude_global ≤100（U16 默认桶不变，运行中新旧代码读数相同）；G3 EFFORT_TABLE + resolve_effort（strict/degrade，日志 + 账本）；G4 账本 effort/tool_names、steps elapsed/is_error、A6 review 费用单列、asks removed_by_status；G5 StopReason 六种 + ContextTooLong 等类型；G6 工具契约 v2 默认关闭；G8 缓存唯一 tmp + 助手日预算锁内占额。对拍：DeepSeek 请求体/结果/缓存逐字节相同，R7 40/40 命中、runs 逐字节相同。commits 14a4556 0f3a2a9 65bc819；57 新测试、27 变异全抓到；0 真实调用"
+        },
+        {
+         "at": "2026-11-06T00:09:18+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge rework: docs/v2/judge/P6.5-U19.md；Judge P6.5-U19 rework: B1 TimeoutError contract-off bytes changed; B2 cache hit gated by window; B3 U16 per-case error classification changed mid-batch (11-04 22:27 restart loaded U19 code), doc and T-054 change record needed; B4 test gaps. No overspend path found; U16 keeps running."
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "v2/gamma 94fb3b9 merged after review 2 pass"
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.5-U19.md；Judge P6.5-U19 review 2 pass: B1-B4 resolved; mutants 105/111; merged tree full tests 1356 pass; U16 request bytes and ledger unchanged. Section transcribed by main controller from Judge hand-back because the Judge write was refused by harness."
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "review 2 pass; R1 before U16 analysis, R4 before U21 spend"
         }
-       ]
+       ],
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.5-U19.md",
+        "at": "2026-11-06T04:19:01+11:00"
+       }
       },
       {
        "id": "U20",
        "title": "G1 pass^k 一致性框架 + DeepSeek A1 40 案 × 5 次（约 ¥9，主控批准）+ 评分器宽松项（evalset.py:106 field 为空算命中）修正以只报告方式并入",
-       "status": "pending",
+       "status": "in_progress",
        "assigned_subagent": "Beta2",
        "acceptance_criteria": [
         "预登记先行（qm-t035 T-054 新节）：k、样本、温度/缓存绕过方式、报告口径",
         "缓存绕过只在评测用，不影响生产与已判定结果",
         "结果只报告，不改已有判定"
        ],
-       "git_commit": null,
-       "resume_context": "来源 docs/v2/proposals/agent_design_gap_20261101.md（用户 11-01 提供 agent 设计讲解；单独批 20 美元 Claude）",
+       "git_commit": "de6b050",
+       "resume_context": "Beta2：预登记 qm-t035 6d6dad9（T-054「pass^k 一致性预登记」：k=5，留出集 7 全部 40 案，R7 设置，每次重复独立缓存目录、请求字节不变，只报告）；框架 scripts/line_a/passk.py（ccb007b）+ mock 测试 7 条；开跑前离线门槛 replay-check：R7 缓存副本 40/40 命中、0 次联网、评分逐案与 R7 相同；0 次真实调用，等主控确认用户已切手机热点且 U19 验收通过后开跑（约 ¥8.3，上限 ¥12）",
        "depends_on": [
         "U19"
        ],
@@ -3026,9 +3085,14 @@
          "status": "pending",
          "commit": null,
          "note": "登记"
+        },
+        {
+         "at": "2026-11-02T00:23:32+11:00",
+         "status": "in_progress",
+         "commit": "de6b050",
+         "note": "Beta2：预登记 qm-t035 6d6dad9（T-054「pass^k 一致性预登记」：k=5，留出集 7 全部 40 案，R7 设置，每次重复独立缓存目录、请求字节不变，只报告）；框架 scripts/line_a/passk.py（ccb007b）+ mock 测试 7 条；开跑前离线门槛 replay-check：R7 缓存副本 40/40 命中、0 次联网、评分逐案与 R7 相同；0 次真实调用，等主控确认用户已切手机热点且 U19 验收通过后开跑（约 ¥8.3，上限 ¥12）"
         }
-       ],
-       "judge": null
+       ]
       },
       {
        "id": "U21",

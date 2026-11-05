@@ -164,8 +164,15 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
 - 全局约束 `claude_global`：所有 Claude 桶合计 ≤ 100 美元（同一个组织余额，12-01 重置）。
   - 非默认桶每次预检时，同时读所有桶的账本（读别的桶时拿那个桶的锁）检查合计。
   - 默认桶 `claude`（U16 的 80 美元）只查自己。两个桶各自不超上限时，合计不会超过 80 + 20 = 100。
-  - 所以 **U16 的口径不变**：它的账本目录、上限、窗口和读数都和改动前一样。核对过：在批跑运行中，用改动前后两版代码读真实账本，`claude_spent`、两个 GLM 包的已用和 `t054_ext status` 三轮都完全相同。
-- 新桶只用于 Claude，GLM 调用会被拒绝。新桶的账本目录不能和默认桶相同。
+  - 所以 U16 的**预算口径**不变：它的账本目录、上限、窗口和读数都和改动前一样。核对过：在批跑运行中，用改动前后两版代码读真实账本，`claude_spent`、两个 GLM 包的已用和 `t054_ext status` 三轮都完全相同。
+    **不等于 U16 完全不受影响**：逐案的错误分类变了，见本节最后的"U19 对 U16 批跑的影响"。
+- 新桶只用于 Claude，GLM 调用会被拒绝；缓存已命中时不拒绝（0 发送、0 花费）。新桶的账本目录不能和默认桶相同。
+- `ProviderBudget` 构造时校验本桶和 `claude_global` 的 `cap_usd`：NaN、无穷、负数、非数字一律报 `BudgetExceededError`（默认桶也校验 `claude_global`，配置写坏时一起拒绝）。
+- **缓存命中不查窗口和资源包**（与 yaml 开头"缓存命中不计"一致）：
+  - 命中：不发送、不占额、不读密钥，账本记一行 `cached: true`、费用 0。窗口过了、资源包到期了，离线回放照样能用；
+  - 未命中：`reserve` 先查窗口 / 价格表 / 资源包，再在锁里读账本、检查、占额，任何一步拒绝都是 0 次发送。发送路径上的检查一项也没有少；
+  - 档位表达不了时（strict，或型号没有登记）算不出请求体，没有缓存可查，这时窗口 / 价格表的拒绝仍然先于档位报错。
+  - U19 刚合并时（2026ff1）这里写反了：检查放在读缓存之前，窗口外的命中也被拒。Judge P6.5-U19 B2 后改成上面这样。
 
 ### G3 effort 映射表（厂商 × 型号）
 - 统一用这套档位：none / low / medium / high / xhigh / max，其中 none 表示不思考。
@@ -196,6 +203,7 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - 工具循环每轮的 meta 记 `effort`（角色的 thinking，none 表示关）；
   - 本机后端降级时，meta 里记降级记录。
 - RunRecord.steps 里，每次工具调用都记 `elapsed_s` 和 `is_error`。
+  `elapsed_s` 每次运行都不一样，所以带工具调用的角色，run 文件不再能逐字节复现，比较时要去掉这个字段。A1 单次调用没有工具调用，不受影响。
 - 审核类：A6 的调用在 meta 里标 `bucket: "review"`；`run_case` 的结果另列 `cost_rmb_review` / `cost_rmb_upstream`，`cost_rmb` 仍是合计。
 - 助手的 asks.jsonl：`removed_by_status`（按原因的删除分布）、`stop_reason`、`steps`、`effort`、`n_tool_errors`、`tool_contract`。
 
@@ -214,7 +222,11 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   `status` 保持原值，向后兼容。助手的响应里也带 `stop_reason`。
 - 服务端非 200 的错误归一化成 `ProviderError`，子类有 `ContextTooLong` 和 `RateLimited`；都继承 RuntimeError，报错文字不变。
   - 判超长只看 400 / 413 / 422 上的超长报错；
-  - 循环按类型捕获，**不再在异常文字里找 "context"**。比如 500 "context deadline exceeded" 现在会照常抛出，不再被当成预算用完吞掉。
+  - 循环按类型捕获，**不再在异常文字里找 "context"**。这个改动两个方向都改变了分类，U16 上的对照见本节最后的表：
+    - 从"弃答"移到"出错"：500 "context deadline exceeded" 现在会照常抛出，不再被当成预算用完吞掉；
+    - 从"出错"移到"弃答"：Claude 的 "prompt is too long"、GLM 的中文超长报错，原来抛异常，现在记 `budget`；
+    - 判断比原来窄的地方：400 上的 `context_length_exceeded`、`context limit reached` 原来记 `budget`，现在抛 `ProviderError`（模式里没有这两个词）。本项目真实见过的 llama-server 文案（"exceeds the available context size"）能正确识别，目前是理论风险。
+  - 异常类型名变了：`run_t054`、`t054_ext` 等入口把异常记成 `error: <类型名>`，原来的 `error: RuntimeError` 现在是 `error: ProviderError` / `error: RateLimited`。
 
 ### G6 工具契约（默认关闭）
 - 开关：Line A 用 `RoleSpec.tool_contract`，助手用 assistant.yaml 的 `tool_contract`，不写就是关。打开后的行为：
@@ -224,7 +236,9 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - 每次工具调用设超时（`tool_timeout_s`），超时后线程在后台跑完，结果丢弃；
   - 每次工具调用之前也检查墙钟；
   - 助手的公告工具加 `offset` 分页，每页 40 条，结果带 `next_offset`。
-- **打开会改变工具报错时、以及工具定义里发给模型的内容**，所以默认关闭。关闭时工具执行、回填内容和工具定义与原来逐字节相同（对拍见下）。
+- **打开会改变发给模型的内容**，所以默认关闭：工具报错的文字、工具定义，以及**成功的结果**（dict 结果多一个 `"is_error":false`，非 dict 结果包成 `{"is_error":false,"result":…}`）。
+- 关闭时工具执行、回填内容和工具定义与原来逐字节相同（对拍见下）。工具抛 `TimeoutError`（含 `socket.timeout`、errno 为 ETIMEDOUT 的 `OSError`）也一样，回填 `{"error":"TimeoutError: …"}`，只有打开契约才走 `timeout` 信封。
+  2026ff1 上这个分支没看开关，Judge P6.5-U19 B1 后修正；含这种错误的工具循环运行，在 2026ff1 上跑出的请求字节和缓存键与其他版本不同。
 
 ### G8 并发
 - 缓存的临时文件名唯一（`<hash>.<uuid>.tmp`）。两个相同请求并发时，不会写同一个临时文件、把缓存写坏。缓存文件的名字和内容不变。
@@ -233,9 +247,13 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - 提问结束（不论成败）写释放；
   - 占额文件是 `ledger/<北京日期>.reserve`；
   - `budget_status` 多一个字段 `reserved_rmb`。
-- `spent_on` 只容忍最后一行的半行（正在写入），中间行坏了照样报错。
+- `spent_on`、`reserved_on` 只容忍最后一行的半行（正在写入），中间行坏了照样报错。
 
 ### 逐字节对拍（改动前 a84774b 对改动后）
+- **回归测试**：`tests/v2/test_u19_agent_hardening.py::test_b4_golden_request_bytes_identical_to_a94de23` 把当前代码的输出和 `tests/v2/fixtures/u19_golden/a94de23.json` 逐项比较。
+  - 金标准是在 U19 之前的 a94de23 导出树上跑出来的（`gen_a94de23.py` 核对加载到的 llm.py、loop.py 的 sha256，对不上就拒绝生成），不是当前代码自己生成的；
+  - 覆盖：DeepSeek / 本机请求体、报错文字和重试次数、契约关闭的全部工具回填（含超时类异常）、U16 RC / RG / RGX 的请求体和缓存文件、ExternalLLM 的工具循环、窗口外的缓存命中、助手一次提问；
+  - 这个测试失败说明发给模型的内容变了，不要重新生成金标准来让它通过。
 - 离线场景，旧代码和新代码各跑一遍：
   - DeepSeek 直接调用：none / low / high / max、json、tools、schema、本机开关，加缓存命中；
   - 契约关闭的工具循环：未知工具、坏 JSON、参数错、重复调用、次数用完；
@@ -245,3 +263,22 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - **请求体、LLMResult、缓存文件全部逐字节相同**；
   - 账本、steps、助手响应只多了上面 G4 / G5 列出的字段，去掉这些字段后完全相同。
 - R 臂生产路径：用 R7 缓存的副本跑 40 案 A1，两版代码都 40 / 40 命中缓存，请求哈希序列相同，40 个 `runs/A1_*.json` 逐字节相同。
+
+### U19 对 U16 批跑的影响（Judge P6.5-U19 B3）
+U16 的批跑从 2026-11-04 22:27 AEDT 的续跑起已经在用 U19 的代码（`runs_manifest.jsonl` 的 `code` 字段：959881a 换成 2026ff1）。
+
+**不变的**：RC / RG / RGX 的请求字节和缓存键（断点续跑仍命中）、账本口径（只多 `effort`、`meta.effort` 字段，`cost_usd`、`tokens`、`pre_check` 不变）、预算读数、80 美元上限和窗口。
+
+**变了的**：逐案的错误分类。走 `run_role` 时：
+
+| 服务端返回 | 959881a | 2026ff1 | 影响 |
+|---|---|---|---|
+| Claude 400 "prompt is too long" | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
+| GLM 400 "Prompt 超长" / "输入超过最大长度" | `error: RuntimeError` | `budget` | 同上 |
+| Claude 500 "context deadline exceeded" | `budget` | `error: ProviderError` | 从"弃答"移到"出错" |
+| 422 / 400 "上下文缓存未开启"这类文字（超长误报，N8） | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
+| 其他 | 见下 | 见下 | 这张表不完整，按 T-054 变更 (h) 的通用规则判定 |
+
+- `score_a1` 在这些情况下都是 `abstained=True, recall=0`，所以**召回不变**；
+- 变的是 T-054 预登记变更 (d) 要求分开计的"出错 / 弃答"两个计数，以及 `MAX_CONSEC_ERRORS` 停止规则（超长不再累计连续出错，500 "context deadline exceeded" 开始累计）；
+- 分析时必须用 `runs_manifest.jsonl` 按代码版本分组核对，记录在 qm-t035 `docs/work/tasks/T-054.md` 的变更 (g)、(h)、(i)，三者不一致时以后者为准。B1、B2 的修复合并后如果批跑再次重启，会出现第三个代码版本（llm.py 哈希变），同样按 manifest 分组。B1、B2 不改变 RC / RG / RGX 的请求字节。

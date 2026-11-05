@@ -1,0 +1,3 @@
+{"agent": "ops2", "updated_at": "2026-11-06T03:44:13+11:00", "tasks": {"ops-watchdog": {"status": "done_pending_review", "commits": ["3e36660"],
+ "notes": "scripts/v2/v2_watchdog.sh, tests/v2/test_v2_watchdog.py (91 passed), docs/v2/watchdog.md. crontab not installed; schtasks not run (user executes both). Real-systemd smoke with fake targets ok.",
+ "blockers": "cron install and Windows task need the user"}}}

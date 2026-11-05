@@ -43,4 +43,5 @@ for a in ('RC','RG','RGX'):
     print(f"   {a}: 已完成 {len(rows)} 案（出错 {err}）；{how}"[:220])
 print(f"   进度更新于 {st.get('updated','—')}；STOP 文件{'有' if os.path.exists(O+'/STOP') else '无'}")
 PY
+echo "== 值班告警（最近 5 条 ALERT）："; grep ALERT $L/watchdog.log 2>/dev/null | tail -5 | cut -c1-160
 echo "== GPU：$(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader 2>/dev/null)"

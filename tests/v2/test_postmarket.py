@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -261,6 +262,24 @@ def test_account_responses_are_no_store(client, path):
         assert r0.status_code == 200 and "no-store" not in (r0.headers.get("cache-control") or "")
 
 
+@pytest.mark.parametrize("day", ["2026-13-45", "not-a-date", "2027-01-04"])                  # 日期不合法、不是日期、晚于今天
+@pytest.mark.parametrize("tail", ["", "/attribution", "/suggestions", "/watch"])
+def test_account_error_responses_are_no_store(client, day, tail):
+    """U14（Judge P6.1-U14 N2）：错误响应同样 no-store；不带 account 的公开请求，响应头不变。"""
+    path = f"/api/v2/postmarket/{day}{tail}"
+    r = client.get(path, params={"account": "复盘账户"})
+    assert r.status_code == 422 and r.headers.get("cache-control") == "no-store"
+    assert r.json()["detail"]["errors"][0]["field"] == "date"
+    if tail != "/attribution":
+        r0 = client.get(path)
+        assert r0.status_code == 422 and r0.content == r.content and "cache-control" not in r0.headers
+
+
+def test_account_query_validation_error_is_no_store(client):
+    r = client.get("/api/v2/postmarket/2026-10-23", params={"account": "x" * 65})             # 校验失败的 422 回显了 account
+    assert r.status_code == 422 and r.headers.get("cache-control") == "no-store"
+
+
 def test_full_page_cache_hits_are_byte_identical_and_keyed(client, deps, monkeypatch):
     """U14：整页按 (交易日, 账户, 输入文件指纹) 缓存；命中时不重算、逐字节相同；换账户 / 日期 / 指纹 / 过期都重算。"""
     from quantmind.v2.postmarket.cache import PageCache
@@ -325,8 +344,36 @@ def test_input_stamp_tracks_inputs(tmp_path):
     f3 = fp()
     assert f3 != f2
     (repo / "configs" / "v2" / "exits.yaml").write_text("a: 1")
-    assert fp() != f3
+    f4 = fp()
+    assert f4 != f3
+    parts = data / "lake" / "text" / "cninfo" / "_parts"                      # 巨潮公告（Judge P6.1-U14 B1）：事后补写的是已有的按日文件
+    parts.mkdir(parents=True)
+    (parts / "20261023.parquet").write_bytes(b"12")
+    f5 = fp()
+    assert f5 != f4                                                           # 新增一天
+    (parts / "20261023.parquet").write_bytes(b"34")                           # 同字节数重写
+    os.utime(parts / "20261023.parquet", ns=(2_000_000_000_000_000_000, 2_000_000_000_000_000_000))
+    f6 = fp()
+    assert f6 != f5
+    (parts / "20261023.parquet").write_bytes(b"12345")                        # 改内容（字节数变）
+    assert fp() != f6
     assert input_stamp(None, data, repo)[0] == ("holdings", ())
+
+
+def test_cninfo_part_rewrite_misses_cached_page(client, deps, monkeypatch, tmp_path):
+    """Judge P6.1-U14 B1 的复现：整页缓存住之后替换一个巨潮公告文件，下一次必须重算，不能等 TTL。"""
+    from quantmind.v2.postmarket.cache import PageCache, input_stamp
+    monkeypatch.setattr(papi, "_PAGE", PageCache(4, 600, clock=lambda: 0.0))
+    part = tmp_path / "data" / "lake" / "text" / "cninfo" / "_parts" / "20261023.parquet"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"1")
+    deps.fingerprint_fn = lambda: input_stamp(None, tmp_path / "data", tmp_path / "repo")
+    get = lambda: client.get("/api/v2/postmarket/2026-10-23", params={"account": "复盘账户"})  # noqa: E731
+    a1, a2 = get(), get()
+    assert (a1.headers["x-qm-page-cache"], a2.headers["x-qm-page-cache"]) == ("miss", "hit")
+    part.write_bytes(b"22")
+    a3 = get()
+    assert a3.headers["x-qm-page-cache"] == "miss" and a3.content == a1.content      # deps 不读这个文件：内容不变，只验证重算
 
 
 def test_access_log_redacts_postmarket_queries():
