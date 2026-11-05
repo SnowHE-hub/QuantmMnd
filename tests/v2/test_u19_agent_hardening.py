@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -935,3 +936,68 @@ def test_b4_reserved_on_half_line(tmp_path):
     p.write_text('{"kind": "reserve", "id": "a", "rmb": 0.5}\n{broken}\n', encoding="utf-8")   # 有换行：不是正在写入的半行
     with pytest.raises(ValueError):
         en.reserved_on("2026-11-02", tmp_path)
+
+
+# ---------------------------------------------------------------------------- Judge P6.5-U19 复验二 R3：幸存变异
+@pytest.mark.parametrize("bucket", ["claude", "claude_agent_eval"])
+def test_r3_claude_window_last_day_allowed(tmp_path, bucket):
+    """M106：窗口末日当天放行，check 和 static_check 都是；次日才拒绝。日期取自配置，不依赖今天。"""
+    cfg = _cfg(tmp_path)
+    end = cfg[bucket]["window"]["end"]
+    g = hl.ProviderBudget(cfg, bucket=bucket, today=lambda: end)
+    g.static_check("claude", "claude-sonnet-5-5", 100, 100)
+    assert g.check("claude", "claude-sonnet-5-5", 100, 100)["worst_usd"] > 0
+    late = hl.ProviderBudget(cfg, bucket=bucket, today=lambda: "2026-12-01")
+    with pytest.raises(hl.BudgetExceededError, match="窗口"):
+        late.static_check("claude", "claude-sonnet-5-5", 100, 100)
+    with pytest.raises(hl.BudgetExceededError, match="窗口"):
+        late.check("claude", "claude-sonnet-5-5", 100, 100)
+
+
+@pytest.mark.parametrize("msg", ["prompt is too long: 9 > 8", "input is too long", "Prompt 超长"])
+def test_r3_422_with_context_wording_is_context_too_long(msg):
+    """M110：422 带超长文案算超长，和 400 / 413 一样记 budget，不抛错。"""
+    e = hl.provider_error(422, msg, "text")
+    assert type(e) is hl.ContextTooLong and e.status == 422
+
+    def tr(url, h, body):
+        return 422, {"error": {"message": msg}}
+    rec = run_role(hl.ExternalLLM(provider="claude", model="claude-sonnet-5-5", transport=tr, max_retries=0), _role(), "t")
+    assert (rec.status, rec.stop_reason) == ("budget", StopReason.CONTEXT_OVERFLOW)
+
+
+def test_r3_global_cap_exact_total_allowed(tmp_path):
+    """M004：合计正好等于全局上限时放行（比较是 >，不是 >=）；上限再小一点就拒绝。"""
+    cfg = _cfg(tmp_path)
+    for name, cost in (("u16_ledger", 5.0), ("agent_ledger", 1.0)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "old.jsonl").write_text(_row(cost), encoding="utf-8")
+    g = hl.ProviderBudget(cfg, bucket="claude_agent_eval", today=lambda: "2026-11-02")
+    total = g.claude_spent() + g.global_other_spent()[0] + g.claude_worst("claude-sonnet-5-5", 100, 100)
+    cfg["claude_global"]["cap_usd"] = total
+    assert g.check("claude", "claude-sonnet-5-5", 100, 100)["global_cap_usd"] == total
+    cfg["claude_global"]["cap_usd"] = math.nextafter(total, 0.0)
+    with pytest.raises(hl.BudgetExceededError, match="全局上限"):
+        g.check("claude", "claude-sonnet-5-5", 100, 100)
+
+
+def test_r3_reading_other_bucket_passes_today(tmp_path, monkeypatch):
+    """M015：读别的桶用同一个 today。现在 claude_spent 只按窗口算、不看 today，所以这条只钉接线：以后读数用到 today 时，不会一个用注入值一个用真实日期。"""
+    seen = []
+    monkeypatch.setattr(hl.ProviderBudget, "claude_spent", lambda s: seen.append((s.bucket, s.today)) or 0.0)
+
+    def today():
+        return "2026-11-02"
+    hl.ProviderBudget(_cfg(tmp_path), bucket="claude_agent_eval", today=today).global_other_spent()
+    assert seen == [("claude", today)]
+
+
+def test_r3_cache_write_failure_leaves_no_tmp(tmp_path, monkeypatch):
+    """M087：写缓存在 replace 这一步失败时，异常照常抛出，临时文件要清掉，缓存目录里不留东西。"""
+    def fail(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(hl.os, "replace", fail)
+    res = type("Res", (), {"to_dict": lambda s: {"content": "x"}})()
+    with pytest.raises(OSError, match="disk full"):
+        hl._write_cache(tmp_path / "c" / "abc.json", res)
+    assert list((tmp_path / "c").iterdir()) == []
