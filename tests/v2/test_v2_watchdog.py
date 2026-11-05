@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -28,7 +28,7 @@ echo "$*" >> "$FAKE/systemctl.log"
 shift
 cmd=$1; shift
 case "$cmd" in
-  show-environment) [ -e "$FAKE/nobus" ] && exit 1; exit 0;;
+  show-environment) [ -e "$FAKE/showenv_hangs" ] && exec sleep 20; [ -e "$FAKE/nobus" ] && exit 1; exit 0;;
   is-active)
     [ -e "$FAKE/isactive_hangs" ] && exec sleep 20
     [ -e "$FAKE/isactive_broken" ] && exit 1                 # 真实的总线错误：stdout 没有内容，rc=1
@@ -69,6 +69,9 @@ echo "started qm-beta2-lakepit rc=0"
 FAKE_CURL = """#!/bin/bash
 echo "$*" >> "$FAKE/curl.log"
 [ -e "$FAKE/net_down" ] && exit 7
+[ -e "$FAKE/net_rc" ] && exit "$(cat "$FAKE/net_rc")"
+# 真实结果：api.anthropic.com 根路径是 404。curl 不带 -f 时 rc=0，带 -f 时 rc=22
+for a; do case "$a" in --fail*|-f*|-[a-zA-Z]*f*) for u; do [ "$u" = https://api.anthropic.com/ ] && exit 22; done;; esac; done
 for a; do case "$a" in https://*) grep -qxF "$a" "$FAKE/url_down" 2>/dev/null && exit 28;; esac; done
 exit 0
 """
@@ -184,10 +187,10 @@ class WD:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.touch()
 
-    def status(self, arms, stop_file=False, state=True):
+    def status(self, arms, stop_file=False, state=True, mode="full"):
         """arms：{臂: 停止原因 或 None}；只出现在 runner_state 里的臂（不在 arms 里的不写）。"""
         doc = {"arms": {a: {"done": 1} for a in ("RC", "RG", "RGX")},
-               "runner_state": {"mode": "full", "arms": {k: {"done": 1, "ran": 1, "stopped": v} for k, v in arms.items()}} if state else None,
+               "runner_state": {"mode": mode, "arms": {k: {"done": 1, "ran": 1, "stopped": v} for k, v in arms.items()}} if state else None,
                "stop_file": stop_file}
         (self.fake / "status.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
@@ -1615,6 +1618,9 @@ def test_docs_state_the_side_effects():
     for want in ("¥13–14", "qm-llama9b", "research、formal、ledger", "stop-now", "没有记录时默认不续跑"):
         assert want in doc, want
     assert "还没有读它" not in doc
+    assert "`wsl --shutdown`、`wsl --terminate` 算重启" in doc
+    assert "15 分钟的空窗" not in doc and "`watchdog.pause` 期间或 cron 没运行时" in doc
+    assert "每步都有超时" not in doc
     assert "stop-now" in (REPO / "scripts/v2/t054_ext_batch.sh").read_text(encoding="utf-8")
     assert "先写 `u16_t054/STOP`" in (REPO / "docs/v2/llm_providers.md").read_text(encoding="utf-8")
 
@@ -1734,3 +1740,141 @@ def test_no_probe_before_the_other_gates(u16):
     u16.reboot()
     u16.run("2026-11-09 12:15:00 +0800")            # 退避中
     assert len(u16.read("curl.log").splitlines()) == n
+
+
+# ---------------------------------------------------------------- 复验二 C1 被打断的 pilot 不能放量成 full
+@pytest.mark.parametrize("mode", ["pilot", None, "something-new"])
+@pytest.mark.parametrize("reason", [SIGTERM, None])
+def test_u16_interrupted_non_full_run_is_not_promoted_to_full(u16, mode, reason):
+    u16.status({"RC": reason, "RG": reason}, mode=mode)
+    u16.run(MON_NOON)
+    assert u16.read("batch.log") == "" and u16.read("curl.log") == ""
+    assert any(" ALERT " in x and f"mode={mode}" in x for x in u16.lines("u16"))
+    assert not (u16.state / "attempts_u16.tsv").exists()
+
+
+def test_u16_pilot_error_arm_is_not_restarted_as_full(u16):
+    u16.status({"RC": "连续 3 案出错"}, mode="pilot")
+    u16.run(MON_NOON)
+    assert u16.read("batch.log") == ""
+    assert not (u16.state / "u16_error_restarts.tsv").exists()    # 一生一次的额度也没动
+
+
+def test_u16_full_run_after_pilot_is_resumed_normally(u16):
+    """主控确认放量之后：runner_state 是 full，pilot 留下的记录不挡路。"""
+    u16.status({"RC": SIGTERM}, mode="pilot")
+    u16.run(MON_NOON)
+    u16.status({"RC": SIGTERM, "RG": SIGTERM, "RGX": SIGTERM})
+    u16.run("2026-11-09 12:15:00 +0800")
+    assert u16.read("batch.log").startswith("full RC,RG,RGX|")
+
+
+@pytest.mark.parametrize("mode,resumed", [("pilot", False), ("full", True)])
+def test_real_runner_stop_request_end_to_end(u16, tmp_path, monkeypatch, mode, resumed):
+    """真实 Runner（假 run_case，不调接口）收到停止请求，真实 progress() 的输出喂给值班。full 是对照：字段确实来自 Runner。"""
+    monkeypatch.syspath_prepend(str(REPO))
+    monkeypatch.syspath_prepend(str(REPO / "scripts/v2"))
+    import t054_ext as t
+    out = tmp_path / "o"
+    out.mkdir()
+    cases = [{"case_id": f"c{i}", "order": i} for i in range(3)]
+    now = datetime(2026, 11, 6, tzinfo=t.BJ)
+    rn = t.Runner([t.ARMS["RC"], t.ARMS["RG"]], cases, out, lambda a: 0.0, lambda a, c: {"status": "ok", "cost_usd": 0.0, "tokens": 0}, mode=mode,
+                  start=None if mode == "pilot" else now, now_fn=lambda: now, sleep_fn=lambda s: None, log=lambda s: None, stop_fn=lambda: True)
+    rn.run()
+    (u16.fake / "status.json").write_text("unit: inactive\n" + json.dumps(t.progress(out), ensure_ascii=False), encoding="utf-8")
+    u16.run(MON_NOON)
+    if resumed:
+        assert u16.read("batch.log").startswith("full RC,RG|")
+    else:
+        assert u16.read("batch.log") == ""
+        assert any(" ALERT " in x and "mode=pilot" in x for x in u16.lines("u16"))
+
+
+# ---------------------------------------------------------------- 复验二 超时、网络、覆盖缺口
+def test_hung_show_environment_counts_as_bus_down(wd):
+    everything_due(wd)
+    (wd.fake / "showenv_hangs").touch()
+    t0 = time.time()
+    wd.run(MON_NOON, env={"WD_CTL_TIMEOUT": "1"})
+    assert time.time() - t0 < 15
+    assert " ALERT " in wd.lines("round")[0] and "连不上" in wd.lines("round")[0]
+    for f in ("systemd_run.log", "batch.log", "capped.log"):
+        assert wd.read(f) == ""
+
+
+def test_u16_network_down_alerts_once_a_day(u16):
+    """全天只有 skip 时 health 的告警段看不到，RC 的截止时间很近。"""
+    u16.status({"RC": None, "RG": None, "RGX": None})
+    (u16.fake / "net_down").touch()
+    for now in (MON_NOON, "2026-11-09 12:15:00 +0800", "2026-11-09 12:30:00 +0800"):
+        u16.run(now)
+    alerts = [x for x in u16.lines("u16") if " ALERT " in x]
+    assert len(alerts) == 1 and "API 根路径连不上" in alerts[0]
+    assert len([x for x in u16.lines("u16") if " skip " in x]) == 3     # 每轮还有一行，带 curl 返回码
+    u16.run("2026-11-10 12:00:00 +0800")
+    assert len([x for x in u16.lines("u16") if " ALERT " in x]) == 2
+
+
+def test_u16_network_alert_does_not_change_with_curl_return_code(u16):
+    """断网的表现在 rc 7、28 之间变：ALERT 内容不能跟着变，否则去重失效。"""
+    u16.status({"RC": None, "RG": None, "RGX": None})
+    for now, rc in ((MON_NOON, "7"), ("2026-11-09 12:15:00 +0800", "28")):
+        (u16.fake / "net_rc").write_text(rc, encoding="utf-8")
+        u16.run(now)
+    assert len([x for x in u16.lines("u16") if " ALERT " in x]) == 1
+    assert "rc=7" in u16.lines("u16")[1] and "rc=28" in u16.lines("u16")[-1]
+
+
+def test_u16_no_network_alert_when_reachable(u16):
+    u16.status({"RC": None, "RG": None, "RGX": None})
+    u16.run(MON_NOON)
+    assert not any(" ALERT " in x for x in u16.lines("u16"))
+
+
+def test_u16_probe_counts_a_404_on_the_root_as_reachable(u16):
+    """api.anthropic.com 根路径真实返回 404。探测加 -f 的话 RC 就永远不续跑。"""
+    u16.status({"RC": None})
+    u16.run(MON_NOON)
+    assert u16.read("batch.log").startswith("full RC|")
+
+
+@pytest.mark.parametrize("recorded,arm", [("RGX", "RG"), ("RG", "RGX")])
+def test_u16_error_restart_record_is_per_arm_not_a_prefix(u16, recorded, arm):
+    """RG 是 RGX 的前缀：一个臂用掉的额度不能算到另一个臂头上。"""
+    (u16.state / "u16_error_restarts.tsv").write_text(f"{recorded}\t1\n", encoding="utf-8")
+    u16.status({arm: "连续 3 案出错"})
+    u16.run(MON_NOON)
+    assert u16.read("batch.log").startswith(f"full {arm}|")
+
+
+@pytest.mark.parametrize("reason", [SIGTERM, None])
+def test_failed_u16_unit_after_reboot_counts_as_stopped(u16, reason):
+    """真实 OOM 或被杀时单元是 failed，不是 inactive。"""
+    u16.units({"qm-u16-t054ext": "failed"})
+    u16.status({"RC": reason, "RG": reason, "RGX": reason})
+    u16.run(MON_NOON)
+    assert u16.read("batch.log").startswith("full RC,RG,RGX|")
+
+
+def test_failed_u16_unit_in_the_same_boot_is_held(wd):
+    wd.done("2026-11-06")
+    wd.units({"qm-u16-t054ext": "failed"})
+    wd.status({"RC": None, "RG": None, "RGX": None})
+    wd.seed_boot(wd.boot_key)
+    wd.run(MON_NOON)
+    assert wd.read("batch.log") == ""
+    assert wd.boot_events()[-1] == [wd.boot_key, "held"]
+
+
+def test_failed_lakepit_unit_does_not_block_resume(lp):
+    lp.units({"qm-u16-t054ext": "active", "qm-beta2-lakepit": "failed"})
+    lp.run(MON_NOON)
+    assert lp.read("capped.log") != ""
+
+
+def test_failed_downstream_unit_does_not_block_retry(wd):
+    wd.done("2026-11-06", covered=False)
+    wd.units({"qm-u16-t054ext": "active", "qm-wd-v2-20261106": "failed"})
+    wd.run(MON_NOON)
+    assert "qm-wd-v2-20261106" in wd.read("systemd_run.log")

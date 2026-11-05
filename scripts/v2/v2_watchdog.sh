@@ -23,6 +23,8 @@
 #   尝试记录在 <日志目录>/watchdog_state/，只追加。记录读不出来或写不进去时不起（ALERT），闸门不能失效放行。
 # - U16 的臂：预算 / 截止 / 案例上限 / 案例池跑完 = 不重启；连续出错 = 只重启一次，第二次 ALERT；证书 / 快照 / 其它未知原因 = 不重启，ALERT；
 #   收到停止请求且没有 STOP 文件（Windows 关机的 SIGTERM 也是这个原因）或没有停止原因（被杀）= 只有机器重启过才续跑。
+#   runner_state.mode 不是 full（被打断的 pilot、缺字段）时，上面要续跑或重启的臂一律不起，ALERT：值班只会用 full 续跑，
+#   那等于替主控批准放量（t054_ext_batch.sh 写明 full 要主控确认）。
 #   t054_ext 用子集臂启动时 runner_state.json 只留这次的臂，所以不重启的臂记在 watchdog_state/u16_arm_holds.tsv，
 #   臂不在 runner_state 里时按这份记录判断；两边都没有的臂不启动。
 # - U16 的开机记录（watchdog_state/u16_boot.tsv，只追加）：停止原因分不清 Windows 重启和裸 systemctl stop，只能看机器有没有重启过。
@@ -31,13 +33,14 @@
 #     标识不同 = 重启过，续跑；相同 = 这次开机里停的，不续跑，记 held；
 #     held 一直有效（之后重启也不续跑），人工起过一次、值班看到单元在跑才解除；
 #     没有记录、记录读不出来 = 不续跑。续跑要花钱、要往预登记留出集写结果，不续跑只是晚一点、人工一条命令就能接上。
-# - U16 续跑前对 API 根路径做一次不带密钥的 HEAD：不可达就跳过这一轮，不占重启额度。任一臂的接口不可达就整轮跳过：
+# - U16 续跑前对 API 根路径做一次不带密钥的 HEAD：不可达就跳过这一轮，不占重启额度，每天写一条 ALERT。任一臂的接口不可达就整轮跳过：
 #   只起一部分臂时 runner_state 会丢掉其余的臂（见上），它们之后就不会被续跑。
 # - 生产优先于 lake_pit：E > last_end（生产欠账）时不起 lake_pit，不管生产是否正在运行，生产退避时也一样。
 #   lake_pit 已在运行时生产照起（等它要等几十小时），写 ALERT。值班不替人放 STOP。
 # - lake_pit 单实例：单元名、$LOCK_DIR/lake_pit_refresh.lock、进程命令行（换名手工起的）都查；值班自己起的用 flock 包住。
 # - systemctl --user 连不上时整轮不动：连不上和“单元不在运行”分不清，宁可等下一轮。单个查询没有答案时同样按“不知道”处理，不起。
-# - 每步有超时（STEP_TIMEOUT 秒），超时写 ALERT；上一轮占着值班锁超过 LOCK_ALERT_MIN 分钟写 ALERT。
+# - systemctl、Python、status、full、capped、systemd-run 都有超时，超时写 ALERT 或按“没有答案”处理。
+#   find、pgrep、cp 没有超时，挂住时靠这条：上一轮占着值班锁超过 LOCK_ALERT_MIN 分钟写 ALERT。
 # - 同一天（北京日期）同一步同内容的 ALERT 只写一条，之后写成 repeat，避免 tail 挤掉一次性的 rc=4。
 # - 每轮开始写心跳 watchdog_state/heartbeat（暂停时也写），v2_health.sh 显示它，crontab 没装或 cron 没跑时能看出来。
 # - 不删除任何东西（只追加、覆盖前留副本）；不改 crontab；脚本自己不做任何 DeepSeek 相关的事（它起的生产会，见 docs/v2/watchdog.md）；
@@ -226,7 +229,7 @@ if [ "$DRY" = 0 ]; then
   { printf '%s\t%s\n' "$EPOCH" "$(date '+%F %T %z')" > "$HEARTBEAT"; } 2>/dev/null || say round ALERT "心跳写不进去（$HEARTBEAT）：磁盘满或权限错？"
 fi
 if [ -e "$PAUSE" ]; then say round skip "paused ($PAUSE)"; exit 0; fi
-if ! systemctl --user show-environment >/dev/null 2>&1; then
+if ! timeout -k 5 "$CTL_TIMEOUT" systemctl --user show-environment >/dev/null 2>&1; then
   say round ALERT "systemctl --user 连不上（XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR）：这一轮什么也不动"
   exit 0
 fi
@@ -414,15 +417,15 @@ boot_verdict() {   # 设置 BOOT_V：reboot 重启过；same 这次开机里停�
     *) BOOT_V=unknown;;
   esac
 }
-PROBE_FAIL=""
+PROBE_FAIL=""; PROBE_DOWN=""
 u16_probe() {  # u16_probe <臂>：这些臂用到的 API 根路径都连得上才返回 0。HEAD、不带密钥、不关证书校验；有 HTTP 响应（哪怕 404）就算连得上
   local url urls="" rc
   case ",$1," in *,RC,*) urls+=" $PROBE_CLAUDE";; esac
   case ",$1," in *,RG,*|*,RGX,*) urls+=" $PROBE_GLM";; esac
-  PROBE_FAIL=""
+  PROBE_FAIL=""; PROBE_DOWN=""
   for url in $urls; do
     curl -q -sS -I -o /dev/null --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1; rc=$?
-    [ "$rc" = 0 ] || PROBE_FAIL+=" $url(curl rc=$rc)"
+    [ "$rc" = 0 ] || { PROBE_FAIL+=" $url(curl rc=$rc)"; PROBE_DOWN+=" $url"; }
   done
   [ -z "$PROBE_FAIL" ]
 }
@@ -459,7 +462,9 @@ doc = json.loads(s[s.index("{"):])
 if doc.get("stop_file"):
     print("STOPFILE")
     raise SystemExit(0)
-state = (doc.get("runner_state") or {}).get("arms") or {}
+runner = doc.get("runner_state") or {}
+state = runner.get("arms") or {}
+mode = runner.get("mode")
 holds = {}
 p = Path(os.environ["HOLDS"])
 if p.exists():
@@ -471,6 +476,8 @@ for arm in doc.get("arms") or {}:
     if arm in state:
         why = state[arm].get("stopped")
         cls = classify(why)
+        if mode != "full" and cls in ("resume", "error"):   # 值班只会用 full 续跑：被打断的 pilot 不能替主控放量
+            cls, why = "block", f"mode={mode}：{why or '没有停止原因'}"
     elif arm in holds:                                 # 上一次用子集臂启动，runner_state 没有这个臂：用值班自己的记录
         cls, why = holds[arm]
         cls = cls if cls in ("term", "block") else "block"
@@ -518,7 +525,12 @@ EOF
   if [ "$rc" = 3 ]; then say u16 ALERT "重试记录读不出来（$STATE/attempts_u16.tsv）：闸门失效，这一轮不起"; return 0; fi
   approval="watchdog resume $(date '+%F %T')"
   if [ "$DRY" = 1 ]; then say u16 WOULD_START "t054_ext_batch.sh full $arms \"$approval\"$notes"; return 0; fi
-  if ! u16_probe "$arms"; then say u16 skip "$arms 网络不可达，这一轮不起，不占重启额度:$PROBE_FAIL"; return 0; fi
+  if ! u16_probe "$arms"; then
+    # ALERT 不带 curl 返回码：内容不变，去重后每天一条。返回码在下面的 skip 行里，每轮都有
+    say u16 ALERT "$arms 等着续跑，但 API 根路径连不上:$PROBE_DOWN。各臂有截止时间，持续不可达要人看（网络恢复后值班自动续跑，这段时间不占额度）"
+    say u16 skip "$arms 网络不可达，这一轮不起，不占重启额度:$PROBE_FAIL"
+    return 0
+  fi
   if [ -e "$U16_OUT/STOP" ]; then say u16 skip "STOP file: $U16_OUT/STOP（status 之后才出现）"; return 0; fi   # full 会删 STOP：起之前再看一眼
   if [ -z "$(boot_key)" ] || ! { : >> "$U16_BOOT"; } 2>/dev/null; then say u16 ALERT "开机记录写不进去（$U16_BOOT）：放弃这次启动"; return 0; fi
   if [ -n "$fresh" ] && ! { : >> "$STATE/u16_error_restarts.tsv"; } 2>/dev/null; then
