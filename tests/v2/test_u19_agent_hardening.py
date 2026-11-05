@@ -1001,3 +1001,43 @@ def test_r3_cache_write_failure_leaves_no_tmp(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         hl._write_cache(tmp_path / "c" / "abc.json", res)
     assert list((tmp_path / "c").iterdir()) == []
+
+
+# ---------------------------------------------------------------------------- Judge P6.5-U19 复验二 R4：上限构造时校验（N1）
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), float("-inf"), -1.0, -0.01, True, None, "80", 10 ** 400],
+                         ids=lambda v: str(v)[:8])
+@pytest.mark.parametrize(("section", "bucket"), [("claude", "claude"), ("claude_agent_eval", "claude_agent_eval"),
+                                                 ("claude_global", "claude"), ("claude_global", "claude_agent_eval")])
+def test_r4_bad_cap_refused_at_construction(tmp_path, section, bucket, cap):
+    cfg = _cfg(tmp_path)
+    cfg[section]["cap_usd"] = cap
+    with pytest.raises(hl.BudgetExceededError, match=f"{section}.cap_usd"):
+        hl.ProviderBudget(cfg, bucket=bucket)
+
+
+def test_r4_nan_cap_of_other_bucket(tmp_path, monkeypatch):
+    """默认桶的 cap 是 NaN：新桶读合计时拒绝，0 次发送。新桶的 cap 是 NaN：新桶自己拒绝，默认桶只查自己，不受影响。"""
+    net = ClaudeNet()
+    monkeypatch.setattr(httpx, "post", net)
+    cfg = _cfg(tmp_path)
+    cfg["claude"]["cap_usd"] = float("nan")
+    g = hl.ProviderBudget(cfg, bucket="claude_agent_eval", today=lambda: "2026-11-02")
+    with pytest.raises(hl.BudgetExceededError, match="claude.cap_usd"):
+        _agent_llm(tmp_path, g).chat(PUBLIC, max_tokens=256)
+    assert net.calls == []
+    cfg = _cfg(tmp_path)
+    cfg["claude_agent_eval"]["cap_usd"] = float("nan")
+    assert hl.ProviderBudget(cfg, today=lambda: "2026-11-02").check("claude", "claude-sonnet-5-5", 100, 100)["cap_usd"] == 80.0
+
+
+def test_r4_shipped_and_valid_caps_pass(tmp_path):
+    """现有 yaml 的所有桶都通过；整数可以；0 也通过，但每次调用都超上限。"""
+    cfg = _cfg(tmp_path)
+    assert cfg["claude_global"]["buckets"] == ["claude", "claude_agent_eval"]
+    for b in cfg["claude_global"]["buckets"]:
+        hl.ProviderBudget(cfg, bucket=b)
+    cfg["claude"]["cap_usd"] = 80
+    assert hl.ProviderBudget(cfg, today=lambda: "2026-11-02").check("claude", "claude-sonnet-5-5", 100, 100)["cap_usd"] == 80.0
+    cfg["claude"]["cap_usd"] = 0.0
+    with pytest.raises(hl.BudgetExceededError, match="上限"):
+        hl.ProviderBudget(cfg, today=lambda: "2026-11-02").check("claude", "claude-sonnet-5-5", 100, 100)
