@@ -43,5 +43,16 @@ for a in ('RC','RG','RGX'):
     print(f"   {a}: 已完成 {len(rows)} 案（出错 {err}）；{how}"[:220])
 print(f"   进度更新于 {st.get('updated','—')}；STOP 文件{'有' if os.path.exists(O+'/STOP') else '无'}")
 PY
-echo "== 值班告警（最近 5 条 ALERT）："; grep ALERT $L/watchdog.log 2>/dev/null | tail -5 | cut -c1-160
+# --- watchdog begin（tests/v2/test_v2_watchdog.py 截取这一段来测）
+HB=$(cut -f1 $L/watchdog_state/heartbeat 2>/dev/null)
+if [ -z "$HB" ]; then echo "== 值班心跳：没有（crontab 没装，或值班一轮都没跑过）"
+else
+  AGE=$(( ($(date +%s) - HB) / 60 ))
+  if [ "$AGE" -gt 40 ]; then echo "== 值班心跳：过期 $AGE 分钟（每 15 分钟一轮）：查 crontab -l、cron 服务；下面的告警可能不是最新的"
+  else echo "== 值班心跳：$AGE 分钟前"; fi
+fi
+[ -e $L/watchdog.pause ] && echo "   值班已暂停：$L/watchdog.pause"
+echo "== 值班告警（最近 5 条 ALERT，同一天同内容只记一条）："; grep ' ALERT ' $L/watchdog.log 2>/dev/null | tail -5 | cut -c1-160
+R4=$(grep ' ALERT rc=4' $L/watchdog.log 2>/dev/null | tail -1 | cut -c1-160); [ -z "$R4" ] || echo "   最近一次 rc=4：$R4"
+# --- watchdog end
 echo "== GPU：$(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader 2>/dev/null)"

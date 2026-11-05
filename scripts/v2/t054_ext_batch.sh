@@ -6,7 +6,8 @@
 #   bash scripts/v2/t054_ext_batch.sh full  [ARMS] "<approval>"  # 放量：主控确认后；按节奏跑到各臂截止（默认 ARMS=RC,RG,RGX）
 #   bash scripts/v2/t054_ext_batch.sh status                     # 只读：单元状态 + 各臂进度与费用（不含任何指标）
 #   bash scripts/v2/t054_ext_batch.sh stop                       # 优雅停止：写 STOP 文件，当前这一案跑完后退出（不留最坏占额）
-#   bash scripts/v2/t054_ext_batch.sh stop-now                   # systemctl stop：发 SIGTERM，同样等当前这一案跑完（最多 40 分钟）
+#   bash scripts/v2/t054_ext_batch.sh stop-now                   # 先写 STOP 文件，再 systemctl stop：发 SIGTERM，同样等当前这一案跑完（最多 40 分钟）
+#                                                                # 要立刻发信号时用；STOP 文件让后台值班不会把它续跑起来。不要裸 systemctl stop
 #
 # - 单元名 qm-u16-t054ext；同时只能有一个（脚本里还有输出目录的文件锁）。内存上限 3G、不用交换、不用显卡。
 # - 日志：~/t030_scratch/logs/u16/t054ext_<模式>_<UTC 时间>.log；退出码写 .rc。逐案日志行只有费用、tokens、耗时。
@@ -29,7 +30,11 @@ case "$mode" in
     echo "已写 $OUTD/STOP：$UNIT 会在当前这一案跑完后退出（用 status 看）"
     exit 0 ;;
   stop-now)
+    # 先写 STOP 再停单元：SIGTERM 的停止原因和 Windows 关机相同，没有 STOP 时值班可能把它续跑起来（docs/v2/watchdog.md）。
+    # STOP 写不进去也要停：人要停这个花钱的任务，往往是发现了问题
+    touch "$OUTD/STOP" || echo "警告：$OUTD/STOP 写不进去，只发 SIGTERM；要确认值班没有续跑" >&2
     systemctl --user stop "$UNIT"
+    echo "已写 $OUTD/STOP 并停止 $UNIT；要继续用 full（会删掉 STOP）"
     exit 0 ;;
   pilot) arms=${2:-RC,RG}; approval="" ;;
   full)

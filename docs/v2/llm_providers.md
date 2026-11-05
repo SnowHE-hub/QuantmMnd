@@ -123,7 +123,8 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - 断点续跑：已完成的案例跳过，节奏起点存在 `pacing.json`。
 - **停止**（U16 Judge N3）：
   - `stop`：写 `u16_t054/STOP`，当前这一案跑完后退出，不留按最坏计的占额。
-  - `stop-now`：`systemctl stop`。发 SIGTERM，同样等当前这一案跑完，单元最多等 40 分钟。
+  - `stop-now`：先写 `u16_t054/STOP`，再 `systemctl stop`。发 SIGTERM，同样等当前这一案跑完，单元最多等 40 分钟。
+    **不要裸 `systemctl stop`**：SIGTERM 的停止原因和 Windows 关机相同，没有 STOP 时后台值班只能靠开机记录判断，详见 `docs/v2/watchdog.md`。
   - 再次 `full` 启动时会删掉旧的 STOP 文件。直接调 `t054_ext.py` 时如果 STOP 还在，会拒绝启动。
 - 试跑每臂最多 5 案；超过 5 案要带 approval（U16 Judge N2）。
 - 逐案日志行只打印费用、tokens 和耗时，不打印指标。逐案记录另存 `evidence_sha256`（两臂证据相同才配对）。
