@@ -437,6 +437,14 @@ def _finite_nonneg(v: Any, where: str) -> float:
     return float(v)
 
 
+def _valid_cap(v: Any, where: str) -> None:
+    """配置里的预算上限，规则和账本数值相同。NaN 的比较永远为假，不拦住就等于没有上限（Judge P6.5-U19 N1）。"""
+    try:
+        _finite_nonneg(v, where)
+    except BudgetExceededError:
+        raise BudgetExceededError(f"llm_budget.yaml 的 {where} = {v!r} 不是有限的非负数，拒绝调用（需人工核对）") from None
+
+
 def _valid_date(s: str) -> bool:
     if not _DATE_RE.fullmatch(s):
         return False
@@ -500,6 +508,9 @@ class ProviderBudget:
             self.ledger_dir = Path(ledger_dir or b["ledger_dir"])
             if self.ledger_dir.resolve() == Path(cfg["ledger_dir"]).resolve():
                 raise BudgetExceededError(f"预算桶 {bucket} 的账本目录不能与默认桶相同（会重复计费），拒绝调用")
+        for where, sec in ((f"{bucket}.cap_usd", cfg.get(bucket)), ("claude_global.cap_usd", cfg.get("claude_global"))):
+            if isinstance(sec, dict) and "cap_usd" in sec:
+                _valid_cap(sec["cap_usd"], where)
         self.today = today or (lambda: datetime.now(UTC).strftime("%Y-%m-%d"))
         # GLM 资源包到期日按北京时间日期比较（智谱后台显示北京时间）；测试只注入 today 时两者取同一个
         self.today_bj = today_bj or today or (lambda: datetime.now(BJ).strftime("%Y-%m-%d"))

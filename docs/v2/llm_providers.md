@@ -166,7 +166,8 @@ Judge P6.4-U9 N3：官方价格页上 `glm-5.3-flash` 是付费模型，"免费"
   - 默认桶 `claude`（U16 的 80 美元）只查自己。两个桶各自不超上限时，合计不会超过 80 + 20 = 100。
   - 所以 U16 的**预算口径**不变：它的账本目录、上限、窗口和读数都和改动前一样。核对过：在批跑运行中，用改动前后两版代码读真实账本，`claude_spent`、两个 GLM 包的已用和 `t054_ext status` 三轮都完全相同。
     **不等于 U16 完全不受影响**：逐案的错误分类变了，见本节最后的"U19 对 U16 批跑的影响"。
-- 新桶只用于 Claude，GLM 调用会被拒绝。新桶的账本目录不能和默认桶相同。
+- 新桶只用于 Claude，GLM 调用会被拒绝；缓存已命中时不拒绝（0 发送、0 花费）。新桶的账本目录不能和默认桶相同。
+- `ProviderBudget` 构造时校验本桶和 `claude_global` 的 `cap_usd`：NaN、无穷、负数、非数字一律报 `BudgetExceededError`（默认桶也校验 `claude_global`，配置写坏时一起拒绝）。
 - **缓存命中不查窗口和资源包**（与 yaml 开头"缓存命中不计"一致）：
   - 命中：不发送、不占额、不读密钥，账本记一行 `cached: true`、费用 0。窗口过了、资源包到期了，离线回放照样能用；
   - 未命中：`reserve` 先查窗口 / 价格表 / 资源包，再在锁里读账本、检查、占额，任何一步拒绝都是 0 次发送。发送路径上的检查一项也没有少；
@@ -275,8 +276,9 @@ U16 的批跑从 2026-11-04 22:27 AEDT 的续跑起已经在用 U19 的代码（
 | Claude 400 "prompt is too long" | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
 | GLM 400 "Prompt 超长" / "输入超过最大长度" | `error: RuntimeError` | `budget` | 同上 |
 | Claude 500 "context deadline exceeded" | `budget` | `error: ProviderError` | 从"弃答"移到"出错" |
-| 其他 400 / 429 | `error: RuntimeError` | `error: ProviderError` / `RateLimited` | 只有类型名变 |
+| 422 / 400 "上下文缓存未开启"这类文字（超长误报，N8） | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
+| 其他 | 见下 | 见下 | 这张表不完整，按 T-054 变更 (h) 的通用规则判定 |
 
 - `score_a1` 在这些情况下都是 `abstained=True, recall=0`，所以**召回不变**；
 - 变的是 T-054 预登记变更 (d) 要求分开计的"出错 / 弃答"两个计数，以及 `MAX_CONSEC_ERRORS` 停止规则（超长不再累计连续出错，500 "context deadline exceeded" 开始累计）；
-- 分析时必须用 `runs_manifest.jsonl` 按代码版本分组核对，记录在 qm-t035 `docs/work/tasks/T-054.md` 的变更 (g)。B1、B2 的修复合并后如果批跑再次重启，会出现第三个代码版本（llm.py 哈希变），同样按 manifest 分组。B1、B2 不改变 RC / RG / RGX 的请求字节。
+- 分析时必须用 `runs_manifest.jsonl` 按代码版本分组核对，记录在 qm-t035 `docs/work/tasks/T-054.md` 的变更 (g)、(h)、(i)，三者不一致时以后者为准。B1、B2 的修复合并后如果批跑再次重启，会出现第三个代码版本（llm.py 哈希变），同样按 manifest 分组。B1、B2 不改变 RC / RG / RGX 的请求字节。
