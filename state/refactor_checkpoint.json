@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-06T03:58:29+11:00",
+ "updated_at": "2026-11-06T04:19:01+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2991,7 +2991,7 @@
       {
        "id": "U19",
        "title": "G0 独立 20 美元 Claude 账本（11-30 截止，两桶合计 ≤ 100 美元）+ G3 effort 按厂商×型号映射表与测试（消除三处悄悄降级）+ G4 账本记 effort/每轮工具名/删除原因分布、审核类费用单列 + G5 停止原因枚举（弃答/输出不合格/步数用完/上下文超长）+ G6 工具契约（schema 校验、is_error、可操作报错、超时）+ G8 并发（助手日预算加锁、缓存临时文件唯一名）",
-       "status": "rework",
+       "status": "completed",
        "assigned_subagent": "Gamma2",
        "acceptance_criteria": [
         "DeepSeek 默认路径输出逐字节不变（cmp + 金标准请求体）",
@@ -3000,7 +3000,7 @@
         "effort 表达不了时明确报错或降级并记日志，不再静默"
        ],
        "git_commit": "65bc819",
-       "resume_context": "Gamma2：G0 claude_agent_eval 20 美元独立桶 + claude_global ≤100（U16 默认桶不变，运行中新旧代码读数相同）；G3 EFFORT_TABLE + resolve_effort（strict/degrade，日志 + 账本）；G4 账本 effort/tool_names、steps elapsed/is_error、A6 review 费用单列、asks removed_by_status；G5 StopReason 六种 + ContextTooLong 等类型；G6 工具契约 v2 默认关闭；G8 缓存唯一 tmp + 助手日预算锁内占额。对拍：DeepSeek 请求体/结果/缓存逐字节相同，R7 40/40 命中、runs 逐字节相同。commits 14a4556 0f3a2a9 65bc819；57 新测试、27 变异全抓到；0 真实调用",
+       "resume_context": "review 2 pass; R1 before U16 analysis, R4 before U21 spend",
        "depends_on": [
         "U16"
        ],
@@ -3030,12 +3030,30 @@
          "status": "rework",
          "commit": null,
          "note": "Judge rework: docs/v2/judge/P6.5-U19.md；Judge P6.5-U19 rework: B1 TimeoutError contract-off bytes changed; B2 cache hit gated by window; B3 U16 per-case error classification changed mid-batch (11-04 22:27 restart loaded U19 code), doc and T-054 change record needed; B4 test gaps. No overspend path found; U16 keeps running."
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "v2/gamma 94fb3b9 merged after review 2 pass"
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.5-U19.md；Judge P6.5-U19 review 2 pass: B1-B4 resolved; mutants 105/111; merged tree full tests 1356 pass; U16 request bytes and ledger unchanged. Section transcribed by main controller from Judge hand-back because the Judge write was refused by harness."
+        },
+        {
+         "at": "2026-11-06T04:19:01+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "review 2 pass; R1 before U16 analysis, R4 before U21 spend"
         }
        ],
        "judge": {
-        "verdict": "rework",
+        "verdict": "pass",
         "report": "docs/v2/judge/P6.5-U19.md",
-        "at": "2026-11-06T00:09:18+11:00"
+        "at": "2026-11-06T04:19:01+11:00"
        }
       },
       {
