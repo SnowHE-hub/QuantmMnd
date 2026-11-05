@@ -276,8 +276,9 @@ U16 的批跑从 2026-11-04 22:27 AEDT 的续跑起已经在用 U19 的代码（
 | Claude 400 "prompt is too long" | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
 | GLM 400 "Prompt 超长" / "输入超过最大长度" | `error: RuntimeError` | `budget` | 同上 |
 | Claude 500 "context deadline exceeded" | `budget` | `error: ProviderError` | 从"弃答"移到"出错" |
-| 其他 400 / 429 | `error: RuntimeError` | `error: ProviderError` / `RateLimited` | 只有类型名变 |
+| 422 / 400 "上下文缓存未开启"这类文字（超长误报，N8） | `error: RuntimeError` | `budget` | 从"出错"移到"弃答" |
+| 其他 | 见下 | 见下 | 这张表不完整，按 T-054 变更 (h) 的通用规则判定 |
 
 - `score_a1` 在这些情况下都是 `abstained=True, recall=0`，所以**召回不变**；
 - 变的是 T-054 预登记变更 (d) 要求分开计的"出错 / 弃答"两个计数，以及 `MAX_CONSEC_ERRORS` 停止规则（超长不再累计连续出错，500 "context deadline exceeded" 开始累计）；
-- 分析时必须用 `runs_manifest.jsonl` 按代码版本分组核对，记录在 qm-t035 `docs/work/tasks/T-054.md` 的变更 (g)。B1、B2 的修复合并后如果批跑再次重启，会出现第三个代码版本（llm.py 哈希变），同样按 manifest 分组。B1、B2 不改变 RC / RG / RGX 的请求字节。
+- 分析时必须用 `runs_manifest.jsonl` 按代码版本分组核对，记录在 qm-t035 `docs/work/tasks/T-054.md` 的变更 (g)、(h)、(i)，三者不一致时以后者为准。B1、B2 的修复合并后如果批跑再次重启，会出现第三个代码版本（llm.py 哈希变），同样按 manifest 分组。B1、B2 不改变 RC / RG / RGX 的请求字节。
