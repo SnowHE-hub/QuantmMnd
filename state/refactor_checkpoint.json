@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-06T04:19:01+11:00",
+ "updated_at": "2026-11-06T08:50:00+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -3097,7 +3097,7 @@
       {
        "id": "U21",
        "title": "E1 Claude 语义审核层实验（F7 之后、只标记不删除）：约 143 次 Sonnet + Haiku 对照，≤ 14 美元，从 20 美元桶",
-       "status": "pending",
+       "status": "completed",
        "assigned_subagent": "Beta3",
        "acceptance_criteria": [
         "预登记先行：样本（扰动 R 臂输出、U18 输出、人工标注探针、重跑）、门槛（检出 ≥ 60%、干净声明误拒 ≤ 2%）",
@@ -3105,7 +3105,7 @@
         "只用 20 美元桶，超限即停；只发公开材料"
        ],
        "git_commit": null,
-       "resume_context": "来源 docs/v2/proposals/agent_design_gap_20261101.md（用户 11-01 提供 agent 设计讲解；单独批 20 美元 Claude）",
+       "resume_context": "E1 not supported per prereg; cost 2.518807 USD",
        "depends_on": [
         "U19"
        ],
@@ -3122,9 +3122,31 @@
          "status": "pending",
          "commit": null,
          "note": "登记"
+        },
+        {
+         "at": "2026-11-06T08:49:59+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "full run done, results doc fixed"
+        },
+        {
+         "at": "2026-11-06T08:50:00+11:00",
+         "status": "verifying",
+         "commit": null,
+         "note": "Judge pass: docs/v2/judge/P6.5-U21.md；Judge P6.5-U21: experiment honest and reproducible; E1 not supported (H2 6.56% > 2%); 6.56% is the prereg decision value, not a valid false-reject estimate. Report transcribed by main controller because Judge write was refused by harness."
+        },
+        {
+         "at": "2026-11-06T08:50:00+11:00",
+         "status": "completed",
+         "commit": null,
+         "note": "E1 not supported per prereg; cost 2.518807 USD"
         }
        ],
-       "judge": null
+       "judge": {
+        "verdict": "pass",
+        "report": "docs/v2/judge/P6.5-U21.md",
+        "at": "2026-11-06T08:50:00+11:00"
+       }
       }
      ]
     }
