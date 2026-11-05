@@ -2,7 +2,7 @@
  "version": 1,
  "project": "QuantMind V2 个人 AI 量化助手",
  "created_at": "2026-10-25T02:06:59+11:00",
- "updated_at": "2026-11-06T00:09:18+11:00",
+ "updated_at": "2026-11-06T03:32:26+11:00",
  "orchestrator_only_writes_this_file": true,
  "paths": {
   "integration_worktree": "/home/lenovo/projects/qmv2-integration",
@@ -2323,7 +2323,7 @@
       {
        "id": "U14",
        "title": "盘后复盘加固：后端带账户响应 no-store、整页 RefData 缓存（内存 1.8 GB→）、E2E PW3/PW4 失败即 FAIL、accounts 请求去重、分组标题读接口、404 文案；扩展（Judge P5.1-S2）：/api/v2/assistant/ask、/budget、/api/v2/holdings/accounts 也加 no-store；/ask 响应加 superseded/withheld 摘要（不带数值）",
-       "status": "verifying",
+       "status": "rework",
        "assigned_subagent": "Delta2",
        "acceptance_criteria": [
         "postmarket.py 带 account 的响应 Cache-Control: no-store（与 premarket 一致），有测试",
@@ -2332,7 +2332,7 @@
         "前端 accounts 只请求一次；GROUP_CN 读接口字段"
        ],
        "git_commit": "ddaadf7",
-       "resume_context": "Delta2: U14（ddaadf7，状态 8824818，合并 93bc762）：no-store（持仓 / 助手全部响应含错误、盘后带 account）、整页缓存（逐字节相同；内存曲线见 c3_scratch/delta2_dev/rss_*）、evidence_versions、账户列表 App 层只读一次、分组标题读接口、404 文案、E2E PW3/PW4；pytest tests/v2 1098 passed、unit 37/37、契约 51/51、E2E s,p 38/38、全套 136/144（W0/2/4/6/10j 同基线，11/12/14 只在全套末尾失败）、变异 18/18",
+       "resume_context": "Judge P6.1-U14 rework：B1 整页缓存指纹漏 cninfo _parts（事后补写，最多 600 s 内结果与重算不同）；其余全部通过",
        "depends_on": [
         "F4",
         "D2"
@@ -2364,6 +2364,12 @@
          "status": "verifying",
          "commit": "ddaadf7",
          "note": "Delta2: U14（ddaadf7，状态 8824818，合并 93bc762）：no-store（持仓 / 助手全部响应含错误、盘后带 account）、整页缓存（逐字节相同；内存曲线见 c3_scratch/delta2_dev/rss_*）、evidence_versions、账户列表 App 层只读一次、分组标题读接口、404 文案、E2E PW3/PW4；pytest tests/v2 1098 passed、unit 37/37、契约 51/51、E2E s,p 38/38、全套 136/144（W0/2/4/6/10j 同基线，11/12/14 只在全套末尾失败）、变异 18/18"
+        },
+        {
+         "at": "2026-11-06T03:32:26+11:00",
+         "status": "rework",
+         "commit": null,
+         "note": "Judge P6.1-U14 rework：B1 整页缓存指纹漏 cninfo _parts（事后补写，最多 600 s 内结果与重算不同）；其余全部通过"
         }
        ]
       },
