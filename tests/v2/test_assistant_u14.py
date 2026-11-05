@@ -3,7 +3,9 @@ superseded_by、原因，不带数值）。离线：替身 LLM、合成数据源
 from __future__ import annotations
 
 import json
+import re
 
+import pandas as pd
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -102,22 +104,76 @@ def test_holdings_responses_are_no_store(tmp_path, monkeypatch):
     assert r_404.status_code == 404 and r_bad.status_code == 422
 
 
-def test_evidence_versions_summary_lists_superseded_without_values(make_client, make_tool_call):
+@pytest.mark.parametrize("body, fields", [({"name": "测试账户"}, {"style_preference"}),                  # Judge P6.1-U14 N1：原来是 TypeError → 500
+                                          ({"style_preference": "均衡"}, {"name"}),
+                                          ({}, {"name", "style_preference"}),
+                                          ({"capital": -1}, {"name", "style_preference", "capital"})])   # 错误一次全部返回
+def test_create_account_missing_required_fields_is_422_no_store(tmp_path, monkeypatch, body, fields):
+    monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(tmp_path / "h.sqlite"))
+    app = FastAPI()
+    include(app, hapi.router)
+    c = TestClient(app)
+    r = c.post("/api/v2/holdings/accounts", headers=LOCAL, json=body)
+    assert r.status_code == 422 and _no_store(r)
+    assert {e["field"] for e in r.json()["detail"]["errors"]} == fields
+    assert c.get("/api/v2/holdings/accounts").json() == []                            # 没有建出账户
+
+
+def assert_no_values(ev, *values):
+    """摘要不带任何数值（Judge P6.1-U14 N7）：reason 是固定文案，一个数字都不能有；旧值、现值的任何写法都不出现在摘要文本里。"""
+    assert [x["reason"] for k in ("superseded", "withheld") for x in ev[k] if re.search(r"\d", x["reason"])] == []
+    blob = json.dumps(ev, ensure_ascii=False)
+    for v in values:
+        for s in (str(v), f"{v:.0f}", f"{v / 1e8:.1f}", f"{v / 1e8:.2f}", f"{v / 1e4:.0f}"):
+            assert s not in blob, (v, s)
+
+
+@pytest.mark.parametrize("question", ["600000.SH 三季报利润", "600000.SH 三季报更正前后利润"])    # 第二问走 wants_superseded：旧版数值进工具结果
+def test_evidence_versions_summary_lists_superseded_without_values(make_client, make_tool_call, question):
     from quantmind.v2.assistant.tools import Sources
     claim = {"local_id": "c1", "claim_type": "reported_fact", "text": "2025 年三季报归母净利润 123.5 亿元", "value": 12350000000.0,
              "unit": "元", "evidence": [{"evidence_id": NEW, "field": "n_income_attr_p"}]}
     c, tr = make_client([{"tool_calls": [make_tool_call("financials", 1, ticker=T)]}, final("归母净利润 123.5 亿元。", [claim])],
                         sources=lambda d: Sources(as_of=d, data_tools=TwoVersionTools()))
-    r = c.post("/api/v2/assistant/ask", json={"question": "600000.SH 三季报利润"}, headers=LOCAL).json()
+    r = c.post("/api/v2/assistant/ask", json={"question": question}, headers=LOCAL).json()
     ev = r["evidence_versions"]
     assert [x["id"] for x in ev["superseded"]] == [OLD] and ev["superseded"][0]["superseded_by"] == NEW
     assert set(ev["superseded"][0]) <= set(en.VERSION_KEYS) and ev["superseded"][0]["ann_date"] and ev["superseded"][0]["reason"]
     assert ev["withheld"] == [] and ev["note"]
-    blob = json.dumps(ev, ensure_ascii=False)
-    assert "12340000000" not in blob and "123.4" not in blob                         # 不带被取代版本的数值
+    assert_no_values(ev, 12340000000.0, 12350000000.0)                               # 被取代版本和现值的数都不带
     assert [x["local_id"] for x in r["claims"]] == ["c1"]                            # 现值照常核对通过
     tool_msg = [m["content"] for m in tr.bodies[1]["messages"] if m["role"] == "tool"][0]
     assert '"superseded"' in tool_msg                                                # 工具结果原样交给模型（旁听不改结果）
+
+
+def test_evidence_versions_withheld_on_real_data_path(tmp_path, make_client, make_tool_call):
+    """withheld 走真实路径（Judge P6.1-U14 N7）：真实 DataTools 读合成数据湖、真实 Versions 读合成 lake_pit，经 /ask 到响应。
+    2026 一季报 4-28 公告，但 lake_pit 里只有 5-09 才生效的版本：as_of = 5-06 时公告日已过、工具层不过滤，数值不可考。"""
+    from quantmind.v2.assistant.tools import Sources
+    from quantmind.v2.assistant.versions import Versions
+    from quantmind.v2.pit_versions import WITHHELD_REASON
+    lake, pit = tmp_path / "lake", tmp_path / "lake_pit"
+    lake.mkdir()
+    pit.mkdir()
+    held = f"tushare:income:{T}:20260331:20260428"
+    cur = f"tushare:income:{T}:20251231:20260325"
+    held_v, cur_v = 184563912.14, 998877665.5
+    income = {"ts_code": T, "end_date": ["20260331", "20251231"], "ann_date": ["20260428", "20260325"], "n_income_attr_p": [held_v, cur_v]}
+    pd.DataFrame(income).to_parquet(lake / "income.parquet")
+    for table in ("balancesheet", "cashflow", "fina_indicator_full"):                # 另外三张表：只有别的股票
+        pd.DataFrame({"ts_code": ["000004.SZ"], "end_date": ["20251231"], "ann_date": ["20260325"]}).to_parquet(lake / f"{table}.parquet")
+    pd.DataFrame(income | {"f_ann_date": ["20260509", "20260325"], "report_type": "1", "_row": [1, 2]}).to_parquet(pit / "income.parquet")
+    vs = Versions(lake=lake, lake_pit=pit, frozen_fina=tmp_path / "absent.parquet")
+    c, tr = make_client([{"tool_calls": [make_tool_call("financials", 1, ticker=T)]}, final("2026 一季报的数值当时不可考。", [])],
+                        sources=lambda d: Sources(as_of=d, lake=lake, versions=vs))
+    r = c.post("/api/v2/assistant/ask", json={"question": "600000.SH 一季报利润", "as_of": "2026-05-06"}, headers=LOCAL)
+    assert r.status_code == 200, r.text
+    ev = r.json()["evidence_versions"]
+    assert ev["withheld"] == [{"id": held, "ann_date": "20260428", "reason": WITHHELD_REASON}] and ev["superseded"] == []
+    assert_no_values(ev, held_v, cur_v)
+    assert "20260509" not in json.dumps(ev)                                          # 不写出未来的生效日
+    tool_msg = [m["content"] for m in tr.bodies[1]["messages"] if m["role"] == "tool"][0]
+    assert cur in tool_msg and '"withheld"' in tool_msg and str(held_v) not in tool_msg    # 模型拿到现值和 withheld 说明，拿不到当时不可考的数
 
 
 def test_version_summary_keeps_only_whitelisted_fields_and_dedups():
