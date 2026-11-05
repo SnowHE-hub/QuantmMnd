@@ -142,7 +142,7 @@ def parse_reviews(content: str, ids: list[str]) -> dict[str, Review]:
     m = re.search(r"\{.*\}", text, flags=re.S)
     try:
         data = json.loads(m.group(0) if m else text)
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):    # RecursionError：极深嵌套的括号（U21 Judge 偏差 1，U21b 修）
         for i in ids:
             out[i].error = "parse_error: 不是 JSON"
         return out
@@ -151,10 +151,16 @@ def parse_reviews(content: str, ids: list[str]) -> dict[str, Review]:
         for i in ids:
             out[i].error = "parse_error: 没有 reviews 列表"
         return out
+    seen: dict[str, Any] = {}
     for r in rows:
         if not isinstance(r, dict) or str(r.get("id")) not in out:
             continue
         i, d = str(r.get("id")), r.get("decision")
+        if i in seen:                                       # 重复 id 不覆盖（U21 Judge 偏差 3，U21b 修）：决定不同记无法判断，相同保留第一条
+            if seen[i] != d:
+                out[i] = Review(i, "无法判断", "无", "", "parse_error: 重复 id 的 decision 不一致")
+            continue
+        seen[i] = d
         if d not in DECISIONS:
             out[i] = Review(i, "无法判断", "无", "", f"parse_error: decision {str(d)[:20]!r} 不合法")
             continue
@@ -198,11 +204,12 @@ def review_batch(llm: Any, items: list[dict], meta: dict | None = None) -> Batch
 
 def make_reviewer_llm(cfg: dict, model_key: str, *, key_fn: Any = None, cache_subdir: str = "u21_e1",
                       transport: Any = None, bucket: str = AGENT_EVAL_BUCKET, today: Any = None,
-                      offline_root: Path | None = None) -> ExternalLLM:
+                      offline_root: Path | None = None, ledger_stem: str = "u21_e1") -> ExternalLLM:
     """审核器的 Claude 客户端：只用 claude_agent_eval 桶（U19 G0）。bucket 只为了让测试能证明别的桶会被拒绝。
     transport 不为空时是离线替身（不查预算、不读密钥、不联网），此时必须给 offline_root：账本与缓存写到那里，
     不碰桶的真实账本 / 缓存目录（替身的回答若进了真实缓存，之后的真实运行会命中替身结果）。
-    真实调用（transport 为空）不允许 offline_root：账本必须在桶的 ledger_dir 里，否则花费不会被计入。"""
+    真实调用（transport 为空）不允许 offline_root：账本必须在桶的 ledger_dir 里，否则花费不会被计入。
+    ledger_stem：账本文件名前缀（U21b 用 u21b，软上限只算本轮花费）；账本仍在桶的 ledger_dir 里，桶上限照算。"""
     if bucket != AGENT_EVAL_BUCKET:
         raise ValueError(f"U21 只允许使用 {AGENT_EVAL_BUCKET} 桶（U16 的 claude 桶不能用），收到 {bucket!r}")
     if model_key not in MODELS:
@@ -222,6 +229,6 @@ def make_reviewer_llm(cfg: dict, model_key: str, *, key_fn: Any = None, cache_su
         raise ValueError("claude_agent_eval 桶的账本目录与 U16 的 claude 桶相同，拒绝")
     model = MODELS[model_key]
     return ExternalLLM(model=model, provider="claude", effort=EFFORT, effort_policy="strict",
-                       ledger=guard.ledger_dir / f"u21_e1_{model_key}.jsonl",
+                       ledger=guard.ledger_dir / f"{ledger_stem}_{model_key}.jsonl",
                        cache_dir=cache_root / cache_subdir / model_key,
                        key_fn=key_fn, guard=guard, transport=transport, timeout_s=300.0, max_retries=3)
