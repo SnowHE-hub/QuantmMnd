@@ -1,6 +1,6 @@
 {
  "agent": "Delta2",
- "updated_at": "2026-11-01T19:20:00+11:00",
+ "updated_at": "2026-11-06T03:45:00+11:00",
  "tasks": {
   "S2": {
    "status": "completed",
@@ -16,7 +16,8 @@
   "U14": {
    "status": "verifying",
    "commits": [
-    "见 v2/delta 上 827a13b 之后的 U14 提交"
+    "见 v2/delta 上 827a13b 之后的 U14 提交",
+    "2a4b4cc (U14 返工：Judge P6.1-U14 B1、N1、N2、N7)"
    ],
    "notes": [
     "后端 no-store：quantmind/v2/api/holdings.py 新增 NoStoreRoute（成功、HTTPException（含依赖里的 403 / 415）、请求体校验 422 全部加 Cache-Control: no-store），持仓与助手两个路由都用它；盘后复盘带 account 的 4 个接口（整页 / 归因 / 建议 / 观察）按 premarket 写法加 no-store",
@@ -25,7 +26,13 @@
     "内存曲线（/home/lenovo/c3_scratch/delta2_dev/rss_*.csv、*.png）：进程内探针 24 次整页请求，修改前每次 4–9 s、RSS 600–1000 MB 来回，修改后命中 0.56 s、RSS 平稳 630 MB；E2E P 组 ×4（每轮写测试库、缓存按设计失效）前后峰值都约 1.57 GB、都没有单调增长；全套 E2E 后端涨到 2.7–2.85 GB 来自 legacy 组的其他接口（加载即停在平台），不是整页接口",
     "evidence_versions：engine.py 旁听工具结果里的 superseded / withheld，响应里只给 id / ann_date / superseded_by / reason（全是字符串，按编号去重），工具结果原样交给模型；S1 冒烟 10 条照常通过（tests/v2 全量 1098 passed）",
     "前端：账户列表提升到 App 层（components/v2/AccountsContext.tsx，一次页面加载只读一次）；归因分组标题用接口的 pillar_score_date / style_definition；Panel 404 文案不再重复状态码；侧栏显示证据版本摘要；binding_mismatch 徽章用 status_cn；E2E PW3 / PW4 等不到就判 FAIL 并结束 P 组",
-    "测试：pytest tests/v2 1098 passed；unit 37/37；契约 51/51；E2E s,p 38/38；全套 136/144（W0、2、4、6、10j 与修改前基线相同；11、12、14 只在全套末尾失败、单跑 legacy 通过，后端此时 2.85 GB 接近 3G 上限）；变异：盘后后端 6/6、no-store / 版本摘要后端 6/6、前端 6/6 全部抓到"
+    "测试：pytest tests/v2 1098 passed；unit 37/37；契约 51/51；E2E s,p 38/38；全套 136/144（W0、2、4、6、10j 与修改前基线相同；11、12、14 只在全套末尾失败、单跑 legacy 通过，后端此时 2.85 GB 接近 3G 上限）；变异：盘后后端 6/6、no-store / 版本摘要后端 6/6、前端 6/6 全部抓到",
+    "返工 B1：input_stamp 加 cninfo（lake/text/cninfo/_parts），cache.py 说明与 test_input_stamp_tracks_inputs 已更新；另加 test_cninfo_part_rewrite_misses_cached_page 复现 Judge 的场景",
+    "返工 N2：holdings.AccountNoStoreRoute（NoStoreRoute 的子类），postmarket、premarket 换成这个路由类，带 account 或 X-QM-Capital 的请求，响应（含 400 / 404 / 422）no-store；不带时响应头不变。premarket.py 不在 U14 的 files_domain 内，改动来自返工指令",
+    "返工 N7：断言 reason 不含数字、旧值现值的各种写法不出现在摘要里（含 wants_superseded 路径）；test_evidence_versions_withheld_on_real_data_path 走真实 DataTools + Versions（合成 parquet）经 /ask 到响应",
+    "返工 N1：POST /accounts 缺 name / style_preference 返回 422（错误一次全部返回），no-store；未捕获异常的 500 不带 no-store，说明文字已改准确，行为未改",
+    "字节：真实数据 + 测试库，10-30 带账户、10-30 不带账户、10-29 带账户，18030c0 无缓存、HEAD 无缓存、miss、hit 四方 sha256 相同；变异 B1、M4b、M4b_old、M4b_wh、N1、N2post、N2pre 全部被抓到",
+    "测试：pytest（assistant / holdings / exits / postmarket / premarket / p01_infra）727 passed；未跑前端与 E2E（按返工指令）"
    ],
    "blockers": []
   }
