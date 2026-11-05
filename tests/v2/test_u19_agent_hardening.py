@@ -798,13 +798,17 @@ def test_b3_u16_classification_table(provider, model, status, msg, expected):
 
 
 # ---------------------------------------------------------------------------- B4：G4 真实值、G5 超长判断
-def test_b4_elapsed_s_is_measured():
-    """M044：elapsed_s 是真实耗时，不是占位的 0。"""
+def test_b4_elapsed_s_is_measured(monkeypatch):
+    """M044：elapsed_s 是真实耗时，不是占位的 0。用注入的时钟：真实时钟可能被校时往回调，不能依赖墙钟。"""
+    from quantmind.line_a.harness import loop as lp
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(lp.time, "time", lambda: clock["t"])
+
     def slow():
-        time.sleep(0.05)
+        clock["t"] += 2.5
         return {"v": 1}
     rec, _ = _tool_replies([[_tc(1, "t", "{}")], '{"answer": "x"}'], Tool("t", "d", {"type": "object", "properties": {}}, slow))
-    assert rec.steps[0]["tool_calls"][0]["elapsed_s"] >= 0.04
+    assert rec.steps[0]["tool_calls"][0]["elapsed_s"] == 2.5
 
 
 @pytest.mark.parametrize(("status", "msg", "cls"), [
