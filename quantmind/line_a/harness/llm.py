@@ -951,21 +951,25 @@ class ExternalLLM(LLM):
         output_config.effort（none 关不掉思考：降级为服务端默认）；GLM-5.3-Flash / FlashX 只有"开"，任何档位都降级为开。
         降级写 warning 日志，账本每行记 effort = {requested, applied, degraded, reason}；effort_policy = strict 时直接报错。"""
         assert_public(messages)
-        if self.transport is None and self.guard is not None and hasattr(self.guard, "static_check"):
-            self.guard.static_check(self.provider, self.model, 0, max_tokens)   # 价格表 / 窗口 / 资源包的拒绝先于档位检查
-        eff = self._effort(thinking)
+        try:
+            eff = self._effort(thinking)
+        except UnsupportedEffort:                   # 没有请求体，也就没有缓存可查：价格表 / 窗口 / 资源包的拒绝仍先于档位检查
+            if self.transport is None and self.guard is not None and hasattr(self.guard, "static_check"):
+                self.guard.static_check(self.provider, self.model, 0, max_tokens)
+            raise
         body = self._body(messages, tools, json_mode or schema is not None, max_tokens, eff)
         rh = _sha(canonical({"provider": self.provider, "body": body}))
         cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
         if cpath is not None and cpath.exists():
             res = LLMResult(**json.loads(cpath.read_text(encoding="utf-8")))
             res.cached = True
-            self._log_ext(res, meta, 200, 0.0, 0, None, eff)
+            self._log_ext(res, meta, 200, 0.0, 0, None, eff)     # 命中不发送、不计费，所以不查窗口 / 资源包（离线回放可用）
             return res
         est = None
         if self.transport is None:
             if self.guard is None:
                 raise BudgetExceededError(f"{self.provider} 没有配置硬预算（ProviderBudget），拒绝调用")
+            # 未命中：reserve 先做 static_check（窗口 / 价格表 / 资源包，不碰账本目录），再在锁里读账本、检查、占额；任何一步拒绝都 0 次发送
             est = self.guard.reserve(self.provider, self.model, len(canonical(body).encode("utf-8")), max_tokens, self.ledger)
         rid = (est or {}).get("reservation")
         t0, attempt = time.time(), 0

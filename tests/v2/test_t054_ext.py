@@ -494,6 +494,66 @@ def test_n12_real_parts_pins_lake_pit_every_case_m10(tmp_path, monkeypatch):
     assert behaviours == [None]                                                # 快照不对：run_slice 一次都没调
 
 
+@pytest.mark.parametrize(("arm_name", "outside"), [("RC", "2026-11-15"), ("RG", "2026-11-30"), ("RGX", "2026-11-30")])
+def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_sending(tmp_path, monkeypatch, arm_name, outside):
+    """Judge P6.5-U19 B2：缓存命中不查窗口后，t054_ext 不会多发请求。
+    真实的 real_parts + Runner + ProviderBudget，只替身 httpx.post 和 run_slice。窗口内发 2 次；窗口外重跑：
+    这 2 案命中缓存（0 次发送、0 花费），第 3 案未命中被硬预算拒绝，臂停止，总发送数仍是 2。"""
+    import httpx
+
+    from quantmind.line_a.harness import evalset, slices
+    day = {"v": "2026-11-05"}
+    sends = []
+    arm = tx.ARMS[arm_name]
+
+    def post(url, json=None, timeout=None, headers=None, **kw):
+        sends.append(json)
+        data = ({"model": arm.model, "stop_reason": "end_turn", "content": [{"type": "text", "text": "{}"}],
+                 "usage": {"input_tokens": 100, "output_tokens": 20}} if arm.provider == "claude" else
+                {"model": arm.model, "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}})
+        return SimpleNamespace(status_code=200, json=lambda: data, text="")
+    monkeypatch.setattr(httpx, "post", post)
+
+    class DayBudget(hl.ProviderBudget):
+        def __init__(self, cfg, **kw):
+            super().__init__(cfg, today=lambda: day["v"], today_bj=lambda: day["v"], **kw)
+    monkeypatch.setattr(hl, "ProviderBudget", DayBudget)
+    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: tmp_path / "pit")
+    monkeypatch.setattr(evalset, "gold_facts_a1", lambda lake, t, d: [])
+
+    def fake_run_slice(llm, dt, ticker, role, out_root, **kw):       # 和 A1 单次调用一样，只调一次 llm.chat
+        res = llm.chat([{"role": "user", "content": f"{ticker} {dt.as_of}"}], max_tokens=64, meta={"ticker": ticker})
+        return {"output": None, "checks": [], "status": "abstain", "cost_rmb": 0.0, "errors": [], "steps": [],
+                "evidence": {"cached": res.cached}, "path": None}
+    monkeypatch.setattr(slices, "run_slice", fake_run_slice)
+    used, run_case = tx.real_parts(tmp_path / "lake", tmp_path / "out", ledger_dir=tmp_path / "ledger",
+                                   key_fn_for=lambda env: (lambda: "FAKE-KEY"))
+    cases = [{"case_id": f"c{i}", "as_of": f"2024010{i}", "ticker": "600000.SH", "order": i} for i in range(1, 5)]
+
+    def runner():
+        return tx.Runner([arm], cases, tmp_path / "out", used, run_case, log=lambda s: None)
+    r = runner()
+    st = r.state[arm.name]
+    r.step(st)
+    r.step(st)
+    assert len(sends) == 2 and not st.stopped
+    used_before = used(arm)
+    (tmp_path / "out" / f"t054_{arm.name}_{tx.SET_NAME}" / "results.jsonl").unlink()     # 模拟结果没写下来：这 2 案要重跑
+    day["v"] = outside
+    r = runner()
+    st = r.state[arm.name]
+    r.step(st)
+    r.step(st)
+    assert not st.stopped and len(sends) == 2                        # 2 案都命中缓存，没有发送
+    r.step(st)
+    assert "硬预算拒绝" in st.stopped and len(sends) == 2              # 第 3 案未命中：拒绝，0 次发送，这个臂停
+    rows = [json.loads(x) for x in (tmp_path / "out" / f"t054_{arm.name}_{tx.SET_NAME}" / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [x["case_id"] for x in rows] == ["c1", "c2"] and all(x["cost_usd"] == 0.0 and x["tokens"] == 0 for x in rows)
+    day["v"] = "2026-11-05"
+    assert used(arm) == pytest.approx(used_before)                   # 窗口外回放不写花费
+
+
 def test_v2_health_script_syntax_and_u16_section():
     src = (ROOT / "scripts/v2/v2_health.sh").read_text(encoding="utf-8")
     assert subprocess.run(["bash", "-n", str(ROOT / "scripts/v2/v2_health.sh")]).returncode == 0
