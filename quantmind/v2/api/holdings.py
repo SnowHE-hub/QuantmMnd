@@ -14,7 +14,8 @@
 只有 POST（新建）会在库不存在时建库；GET / PUT / DELETE 用只读打开：库不存在时列表返回空（响应头
 X-QM-Holdings-DB: absent），针对具体账户 / 记录的返回 404 并说明"本机持仓库尚未创建"；/meta 不打开账本。
 行情用进程内缓存的 holdings.prices.market_prices()（价格面板变了才重建）。
-全部响应（含错误）Cache-Control: no-store（NoStoreRoute，U14）；助手接口 api/assistant.py 用同一个路由类。
+响应一律 Cache-Control: no-store（NoStoreRoute，U14）：成功、HTTPException、校验失败的 422 都算；助手接口 api/assistant.py 用同一个路由类。
+未捕获异常的 500 由外层中间件生成，不经过路由类，不带这个头（响应体只有 Internal Server Error，不含私密数据）。
 """
 from __future__ import annotations
 
@@ -120,12 +121,18 @@ NO_STORE = {"Cache-Control": "no-store"}
 class NoStoreRoute(APIRoute):
     """路由的每一个响应都带 Cache-Control: no-store（U14，Judge P5.1-S2 §7.1 / P4.3-F4 §8.1）：成功的、HTTPException 的
     （含依赖里抛的 403 / 415）、请求体校验失败的 422 都算——个人持仓、本金、助手的持仓诊断不进浏览器或代理的缓存。
-    写法与 premarket.py 带账户 / 本金时的 no-store 一致，只是放在路由层，错误响应也不漏。"""
+    放在路由层，错误响应也不漏。未捕获异常的 500 不经过这里（见模块说明）。"""
+
+    def private(self, request: Request) -> bool:
+        """这个请求的响应是否要 no-store；本类全部都要。"""
+        return True
 
     def get_route_handler(self):
         handler = super().get_route_handler()
 
         async def no_store(request: Request):
+            if not self.private(request):
+                return await handler(request)
             try:
                 resp = await handler(request)
             except HTTPException as e:
@@ -136,6 +143,13 @@ class NoStoreRoute(APIRoute):
             resp.headers.update(NO_STORE)
             return resp
         return no_store
+
+
+class AccountNoStoreRoute(NoStoreRoute):
+    """公开与个人共用的接口（盘后、盘前）：请求带 account 或本金头 X-QM-Capital 时，响应（含错误）no-store；不带时是公开数据，响应头不变。"""
+
+    def private(self, request: Request) -> bool:
+        return "account" in request.query_params or "x-qm-capital" in request.headers
 
 
 router = APIRouter(prefix="/api/v2/holdings", tags=["v2-holdings"], dependencies=[Depends(require_local)], route_class=NoStoreRoute)
@@ -242,7 +256,8 @@ def accounts(response: Response, store=Depends(get_store_ro)) -> list[dict]:
 
 @router.post("/accounts", dependencies=W, status_code=201)
 def create_account(body: dict = Body(...), store=Depends(get_store)) -> dict:
-    return _call(store.create_account, **_only(body, ACCOUNT_F))
+    # 必填字段缺失时按 None 传给 store：与其他字段的错误一起以 422 一次返回（不是缺参数的 TypeError → 500）
+    return _call(store.create_account, **({"name": None, "style_preference": None} | _only(body, ACCOUNT_F)))
 
 
 @router.get("/accounts/{account}")
