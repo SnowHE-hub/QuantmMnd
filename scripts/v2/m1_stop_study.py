@@ -3,7 +3,8 @@
 规则与正式纸面账户相同（ENS20、周频网格每 4 期、2N 缓冲、次日开盘、formal.yaml 费用、T-052 模拟器），只多一层止损。
 止损用子类和日终钩子实现，不改 sim_account。结果是探索性的：方案多、样本是看过的研究期，不是确认性结论。
 
-用法：PYTHONPATH=. python scripts/v2/m1_stop_study.py
+用法：PYTHONPATH=. python scripts/v2/m1_stop_study.py            # 相位 0（与纸面账户同相位），写 M1_stop_study.json
+      PYTHONPATH=. python scripts/v2/m1_stop_study.py --phases   # 全部 4 个调仓相位，写 M1_stop_study_phases.json
 """
 from __future__ import annotations
 
@@ -22,11 +23,16 @@ from quantmind.research.gpu.metrics import moving_block_bootstrap, two_sided_ci
 REPO = Path(__file__).resolve().parents[2]
 ROOT = Path("/home/lenovo/projects/quantmind")
 OUT = REPO / "docs/v2/prereg/M1_stop_study.json"
+OUT_PHASES = REPO / "docs/v2/prereg/M1_stop_study_phases.json"
+EVENT = ("2024-01-01", "2024-03-31")                     # 找 2024 年 2 月所在的调仓段
 TIERS = {"10 万档规则（N=10，主板+创业板）": (1e5, 10, ("MAIN", "CHINEXT")),
          "100 万档规则（N=30，全板块）": (1e6, 30, ("MAIN", "CHINEXT", "STAR", "BSE")),
          "1000 万档规则（N=100，全板块）": (1e7, 100, ("MAIN", "CHINEXT", "STAR", "BSE"))}
 OPTIONS = {"无止损（现规则）": {}, "个股 −10%": {"stock": 0.10}, "个股 −15%": {"stock": 0.15}, "个股 −20%": {"stock": 0.20},
            "组合 −10%": {"port": 0.10}, "组合 −15%": {"port": 0.15}, "组合 −20%": {"port": 0.20}}
+
+
+LOAD_INFO: dict = {}
 
 
 class _DayHook(list):
@@ -100,6 +106,7 @@ def _load():
     spec.loader.exec_module(m)
     ep = m._eval_primary()
     _meta, ens, _r = m._scores(ROOT, "20d", ep)
+    LOAD_INFO["rows_label_missing_with_score"] = int((_meta["y"].isna() & ens.notna()).sum())
     s = ens.dropna().rename("score").reset_index()
     del _meta, ens, _r
     start, end = pd.Timestamp(s["as_of"].min()), pd.Timestamp("2026-10-09")
@@ -135,7 +142,93 @@ def _metrics(r: dict) -> dict:
             "end": str(eq.index[-1].date()), "n_cannot_afford": s["n_cannot_afford_one_lot"], "_ret": ret}
 
 
+def _cfg(ex: dict, aum: float, n: int, boards: tuple) -> SimConfig:
+    return SimConfig(aum=aum, top_n=n, rebalance_step=4, buffer_mult=2.0, exec_price=ex["price"], commission_rate=ex["commission_rate"],
+                     min_commission=ex["min_commission"], transfer_rate=ex["transfer_rate"], participation=ex["participation"],
+                     boards=frozenset(boards))
+
+
+def _decompose(eq: pd.Series, base: pd.Series, reb: list[pd.Timestamp]) -> dict:
+    """调仓段上的对数差分解：2024 年 2 月事件所在的段 vs 其余时段。"""
+    ix = [d for d in reb if d in eq.index] + [eq.index[-1]]
+    rows = []
+    for a, b in zip(ix[:-1], ix[1:], strict=True):
+        rows.append({"start": a, "end": b, "d": float(np.log(eq[b] / eq[a]) - np.log(base[b] / base[a]))})
+    t = pd.DataFrame(rows)
+    feb0, feb1 = pd.Timestamp("2024-02-01"), pd.Timestamp("2024-02-29")
+    ev = (t["start"] <= feb1) & (t["end"] >= feb0)
+    tot, e = float(t["d"].sum()), float(t.loc[ev, "d"].sum())
+    rest = t.loc[~ev, "d"]
+    yrs = (eq.index[-1] - eq.index[0]).days / 365.25
+    return {"event_segments": [(str(x.start.date()), str(x.end.date())) for x in t[ev].itertuples()], "event_log_diff": e, "total_log_diff": tot,
+            "event_share": e / tot if tot else None, "rest_log_diff_per_year": float(rest.sum() / yrs),
+            "rest_neg": int((rest < -1e-9).sum()), "rest_pos": int((rest > 1e-9).sum())}
+
+
+def main_phases() -> None:
+    ex = yaml.safe_load((REPO / "configs/line_a_v2/formal.yaml").read_text(encoding="utf-8"))["execution"]
+    s, market, amihud, dv, st, start, end = _load()
+    grid = sorted(pd.to_datetime(s["as_of"].unique()))
+    res: dict = {"note": "探索性：研究期已看过，方案多，只描述。相位 = 周频网格每 4 期调仓时的起点偏移；相位 0 与纸面账户同相位是 go_live 日期的巧合。",
+                 "end": str(end.date()), "load_info": LOAD_INFO, "phases": {}}
+    print(LOAD_INFO, flush=True)
+    detail = None
+    for ph in range(4):
+        sp = s[s["as_of"] >= grid[ph]]
+        res["phases"][str(ph)] = {}
+        for tname, (aum, n, boards) in TIERS.items():
+            base_eq = None
+            cell = {}
+            for oname, opt in OPTIONS.items():
+                sim = StopSim(sp, market, _cfg(ex, aum, n, boards), start=grid[ph], end=end, amihud=amihud, dividends=dv, st_intervals=st, **opt)
+                r = sim.run()
+                m = _metrics(r)
+                m.pop("_ret")
+                eq = r["nav"]["equity"]
+                m |= {"n_stock_stops": sim.n_stock_stops, "n_port_stops": sim.n_port_stops,
+                      "triggered": bool(sim.n_stock_stops or sim.n_port_stops)}
+                if base_eq is None:
+                    base_eq = eq
+                else:
+                    m["ann_diff_vs_none"] = m["ann_return"] - cell["无止损（现规则）"]["ann_return"]
+                    m["max_dd_diff_vs_none"] = m["max_drawdown"] - cell["无止损（现规则）"]["max_drawdown"]
+                    if ph == 0:
+                        m["decomposition"] = _decompose(eq, base_eq, list(sim.rebal))
+                if ph == 0 and tname.startswith("100 万") and oname == "组合 −15%":
+                    t = r["trades"].assign(date=lambda x: pd.to_datetime(x["date"]))
+                    t = t[(t["side"] == "sell") & (t["date"] >= pd.Timestamp("2024-02-01")) & (t["date"] <= pd.Timestamp("2024-02-29"))]
+                    rj = r["rejects"].assign(date=lambda x: pd.to_datetime(x["date"]))
+                    rj = rj[(rj["side"] == "sell") & (rj["date"] >= pd.Timestamp("2024-02-01")) & (rj["date"] <= pd.Timestamp("2024-02-29"))]
+                    nav = r["nav"]
+                    seg0 = max(d for d in sim.rebal if d < pd.Timestamp("2024-02-06"))
+                    w = nav.loc[seg0:pd.Timestamp("2024-02-06"), "equity"]
+                    detail = {"segment_start": str(seg0.date()), "dd_at_trigger_close": float(w.loc[:pd.Timestamp("2024-02-05")].iloc[-1] / w.loc[:pd.Timestamp("2024-02-05")].cummax().iloc[-1] - 1),
+                              "sell_days": {str(k.date()): int(v) for k, v in t.groupby("date").size().items()},
+                              "sell_rejects": {str(k.date()): int(v) for k, v in rj.groupby("date").size().items()}}
+                cell[oname] = m
+            res["phases"][str(ph)][tname] = cell
+            print(ph, tname, {k: round(v["ann_return"] * 100, 1) for k, v in cell.items()}, flush=True)
+    cells = [(p, t, o, m) for p, x in res["phases"].items() for t, y in x.items() for o, m in y.items() if o != "无止损（现规则）"]
+    trig = [c for c in cells if c[3]["triggered"]]
+    p123 = [c for c in cells if c[0] != "0"]
+    res["summary"] = {"n_cells": len(cells), "n_triggered": len(trig), "n_triggered_worse": sum(c[3]["ann_diff_vs_none"] < 0 for c in trig),
+                      "n_triggered_better": sum(c[3]["ann_diff_vs_none"] > 0 for c in trig),
+                      "p123_cells": len(p123), "p123_better": sum(c[3]["ann_diff_vs_none"] > 1e-12 for c in p123),
+                      "p123_dd_smaller": sum(c[3]["max_dd_diff_vs_none"] > 1e-12 for c in p123),
+                      "better_list": [f"{c[0]}|{c[1][:6]}|{c[2]}" for c in trig if c[3]["ann_diff_vs_none"] > 0],
+                      "by_tier_no_stop": {t: {k: [min(res["phases"][p][t]["无止损（现规则）"][k] for p in res["phases"]),
+                                                  max(res["phases"][p][t]["无止损（现规则）"][k] for p in res["phases"])]
+                                              for k in ("ann_return", "max_drawdown", "worst_20d")} for t in TIERS},
+                      "phase0_port15_n30_detail": detail}
+    OUT_PHASES.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str) + "\n", encoding="utf-8")
+    print(json.dumps(res["summary"], ensure_ascii=False, default=str), flush=True)
+
+
 def main() -> None:
+    import sys
+    if "--phases" in sys.argv:
+        main_phases()
+        return
     ex = yaml.safe_load((REPO / "configs/line_a_v2/formal.yaml").read_text(encoding="utf-8"))["execution"]
     s, market, amihud, dv, st, start, end = _load()
     print("loaded", len(s), start, end, flush=True)

@@ -304,3 +304,71 @@ def test_daily_v2_paper_control_is_soft_and_skipped_in_tests():
     i = src.index("paper_control.py")
     block = src[i - 300:i + 200]
     assert "QM_V2_OUT" in block and "|| say" in block and "FINAL=" not in block
+
+
+# ------------------------------------------------------------------ Judge M1 的 D1：堵住存活的变异（M13、M17、M21、M26）
+def test_void_boundary_min_valid_is_inclusive():
+    """M13：有效周数正好等于门槛时这一段不作废。"""
+    ds = pd.date_range("2026-10-14", periods=4, freq="7D")
+    ws = [_w(d, 0.1) for d in ds]
+    ws[0] = _w(ds[0])
+    assert E.build_segments(ws, 4, 3)[0]["void"] is False
+
+
+def test_veto_at_look_uses_segments_ended_by_read_date(tmp_path):
+    """M17：看点的否决只用读取日之前走完的段，之后到期的段不回头改写。"""
+    g = E.forward_grid(CAL, "2026-10-14")
+    d = E.due(g[4 * 8 - 1], 20, CAL)                                  # 过了 K = 4，还没到 K = 12
+    r = E.evaluate(_root(tmp_path, str(d.date())), "ENS20")
+    v = r["verdicts"][0]
+    assert v["K"] == 4
+    read_at = E.due(g[15], 20, CAL)
+    want = [x for x in r["nav"]["segments"] if pd.Timestamp(x["end"]) <= read_at]
+    assert v["K_nav"] == len(want) < r["nav"]["K_nav"]
+
+
+def test_unfinished_nav_segment_not_counted(tmp_path):
+    """M21：还没走到下一个调仓日的净超额段不计入。"""
+    root = _root(tmp_path, "2026-11-20")
+    nav = E.nav_segments(root, "ens_native_20d__all_boards")
+    assert len(nav["rebalance_dates"]) == 2 and len(nav["segments"]) == 1
+
+
+def test_daily_soft_block_skipped_when_qm_v2_out_set(tmp_path):
+    """M26：真的运行这段脚本，QM_V2_OUT 设置时不跑，没设置时跑；只查文本的话注释里有这个词就过了。"""
+    src = (REPO / "scripts/v2/daily_v2.sh").read_text(encoding="utf-8")
+    a, b = src.index("# 旁路（M1）"), src.index('say "finished rc=$FINAL"')
+    mark, pybin, p = tmp_path / "ran", tmp_path / "py.sh", tmp_path / "s.sh"
+    pybin.write_text(f"#!/bin/bash\ntouch {mark}\n", encoding="utf-8")
+    pybin.chmod(0o755)
+    p.write_text('set -u\nsay() { echo "$*"; }\nDRY=0\nREPO=/x\nPY=' + str(pybin) + "\nFINAL=0\n" + src[a:b] + "exit $FINAL\n", encoding="utf-8")
+    assert subprocess.run(["bash", str(p)], env={"PATH": "/usr/bin:/bin", "QM_V2_OUT": "/tmp/x"}).returncode == 0
+    assert not mark.exists()
+    assert subprocess.run(["bash", str(p)], env={"PATH": "/usr/bin:/bin"}).returncode == 0
+    assert mark.exists()
+
+
+# ------------------------------------------------------------------ 增补说明与材料
+ADDENDUM = REPO / "docs/v2/prereg/M1_addendum_20261107.md"
+MATERIALS = REPO / "docs/v2/M1_decision_materials_1125.md"
+
+
+def test_addendum_records_decision_source_and_does_not_change_rule():
+    t = ADDENDUM.read_text(encoding="utf-8")
+    assert "待用户事后确认" in t and "T-034 §D 的偏离" in t and "31.6%" in t and "2026-11-07" in t
+    assert hashlib.sha256(V.CONSTANTS.read_bytes()).hexdigest() in t
+    assert "books_summary" in t and "15 本" in t and "7.1 年" in t and "50 年" in t and "14,858" in t and "E1" in t
+
+
+def test_stop_counts_in_materials_match_phase_results():
+    r = json.loads((REPO / "docs/v2/prereg/M1_stop_study_phases.json").read_text(encoding="utf-8"))["summary"]
+    t = MATERIALS.read_text(encoding="utf-8")
+    assert r["n_cells"] == 72 and f"{r['n_triggered']} 个触发过" in t and f"**{r['n_triggered_worse']} 个年化更低，{r['n_triggered_better']} 个更高**" in t
+    assert all(x.startswith("1|") for x in r["better_list"])
+
+
+def test_materials_judge_a1_to_a4():
+    t = MATERIALS.read_text(encoding="utf-8")
+    assert "不构成投资建议" in t and "beta 约 2.03" in t and "22% ～ 33%" in t and "2.25 × L" in t
+    for bad in ("历史上这是更稳的办法", "历史上没有一个触发过的止损方案", "约 2.4", "25% ～ 33%", "47 年"):
+        assert bad not in t

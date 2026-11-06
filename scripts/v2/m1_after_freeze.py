@@ -2,7 +2,7 @@
 
 子命令：
   ic5    ENS20 5 日 IC 的正式口径，并把红队近似口径逐步换回来，说明差异从哪来；写 docs/v2/prereg/M1_5d_ic_check.json
-  attrib 100 万档纸面账户 7 日回撤的归因和数据核对；写 docs/v2/prereg/M1_paper_1e6_attribution.json
+  attrib 100 万档纸面账户 7 日回撤的归因和数据核对（--end 2026-11-05 固定窗口）；写 docs/v2/prereg/M1_paper_1e6_attribution.json
 
 只读。不算任何 20 日、63 日前瞻标签。
 """
@@ -72,7 +72,7 @@ def cmd_ic5() -> None:
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
 
-def cmd_attrib() -> None:
+def cmd_attrib(end: str | None = None) -> None:
     import pyarrow.dataset as pds
     d = LEDGER / "formal_aum_1e6"
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
@@ -83,7 +83,10 @@ def cmd_attrib() -> None:
     trades = pd.read_parquet(d / "trades.parquet")
     trades["date"] = pd.to_datetime(trades["date"])
     rej = pd.read_parquet(d / "rejects.parquet")
-    print(pos.columns.tolist(), trades.columns.tolist(), rej.columns.tolist())
+    if end:                                             # 账本每天更新；归因固定在 11-05 窗口，才能复现材料里的数
+        daily = daily[daily["date"] <= pd.Timestamp(end)].reset_index(drop=True)
+        pos, trades = pos[pos["date"] <= pd.Timestamp(end)], trades[trades["date"] <= pd.Timestamp(end)]
+        meta["summary"] |= {"total_ret": float(daily["equity"].iloc[-1] / meta["aum"] - 1), "max_drawdown": float(daily["drawdown"].min())}
     start, stop = daily["date"].min(), daily["date"].max()
     tick = sorted(pos["ticker"].unique())
     panel = E.panel_path(ROOT)
@@ -151,9 +154,9 @@ def cmd_attrib() -> None:
     w_ret = ret.loc[start:].iloc[1:]
     cum_h = (1 + w_ret[w_ret.columns.intersection(tick)]).prod() - 1
     # 暴露：对等权池的 beta（持仓部分，日收益）；进场跳空；行业配置与选股
-    held_day = pos.groupby("date")["day_pnl"].sum() / pos.groupby("date")["value"].sum().shift(1)
-    x = rp.mean(axis=1).reindex(held_day.index).iloc[2:]
-    y = held_day.iloc[2:]
+    held_day = (pos.groupby("date")["day_pnl"].sum() / pos.groupby("date")["value"].sum().shift(1)).dropna()   # 成交日之后的 5 个日收益
+    x = rp.mean(axis=1).reindex(held_day.index)
+    y = held_day
     beta = float(np.polyfit(x, y, 1)[0]) if len(x) > 2 else None
     d1 = daily["date"].iloc[1]
     op = t[t["trade_date"] == d1].set_index("ts_code")
@@ -192,7 +195,7 @@ def cmd_attrib() -> None:
     chk["prior20_window"] = [str(raw.index[-21].date()), str(raw.index[-1].date())]
     pdc = t[(t["trade_date"] > raw.index[-21]) & (t["trade_date"] <= start)]
     chk["held_prior20_from_pct_chg"] = float(pdc[pdc["ts_code"].isin(tick)].groupby("ts_code")["pct_chg"].apply(lambda v: (1 + v / 100).prod() - 1).mean())
-    res = {"beta_vs_pool_held_daily": beta, "entry_day": entry, "brinson": br, "tech_cluster": exposure, "meta": {"account": meta["account"], "start": str(start.date()), "end": str(stop.date()), "total_ret": meta["summary"]["total_ret"],
+    res = {"beta_vs_pool_held_daily": beta, "beta_n_daily_returns": len(x), "entry_day": entry, "brinson": br, "tech_cluster": exposure, "meta": {"account": meta["account"], "start": str(start.date()), "end": str(stop.date()), "total_ret": meta["summary"]["total_ret"],
                     "max_drawdown": meta["summary"]["max_drawdown"], "trough": str(trough.date()), "n_trades": meta["summary"]["n_trades"], "n_rejects": meta["summary"]["n_rejects"]},
            "data_checks": chk, "daily": rows, "worst": p.head(10).round(4).to_dict("records"), "best": p.tail(5).round(4).to_dict("records"),
            "by_industry": by_ind.round(4).reset_index().to_dict("records"), "by_board": by_board.round(4).reset_index().to_dict("records"),
@@ -207,8 +210,9 @@ def cmd_attrib() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["ic5", "attrib"])
+    ap.add_argument("--end", default=None, help="attrib：把账本截到这一天")
     a = ap.parse_args()
-    {"ic5": cmd_ic5, "attrib": cmd_attrib}[a.cmd]()
+    cmd_ic5() if a.cmd == "ic5" else cmd_attrib(a.end)
 
 
 if __name__ == "__main__":

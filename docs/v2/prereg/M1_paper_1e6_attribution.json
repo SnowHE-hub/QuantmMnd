@@ -1,5 +1,6 @@
 {
- "beta_vs_pool_held_daily": 2.3957017871541235,
+ "beta_vs_pool_held_daily": 2.029899742022443,
+ "beta_n_daily_returns": 5,
  "entry_day": {
   "date": "2026-10-29",
   "held_gap": -0.0043921709651302725,
