@@ -27,7 +27,7 @@ from quantmind.v2.decision_ledger.freeze import (
     freeze_auto,
     freeze_day,
 )
-from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_clean
+from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_clean, assert_user_text
 from quantmind.v2.decision_ledger.report import (
     DID,
     DID_ALIAS,
@@ -36,7 +36,7 @@ from quantmind.v2.decision_ledger.report import (
     metrics,
     user_status,
 )
-from quantmind.v2.decision_ledger.timing import CST, Calendar, iso
+from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
 
 PERSONAL = str(Path.home() / ".local/share/quantmind")
 
@@ -100,7 +100,7 @@ def cmd_list(a, chain: Chain) -> int:
     return 0
 
 
-def cmd_act(a, chain: Chain) -> int:
+def cmd_act(a, chain: Chain, cal: Calendar) -> int:
     did = DID_ALIAS.get(a.did, a.did)
     if did not in DID:
         print(f"--did 只能是 {'、'.join(DID)}；没做记录就不用记，账本显示“{UNRECORDED}”", file=sys.stderr)
@@ -112,14 +112,21 @@ def cmd_act(a, chain: Chain) -> int:
     if a.item not in items:
         print("账本里没有这条决策（用 list 查 item_id）", file=sys.stderr)
         return 2
-    ev = {"kind": "user_action", "item_id": a.item, "did": did, "falsify": a.falsify, "fraction": a.fraction, "note": a.note}
+    d = items[a.item]["decision_date"]
+    ev = {"kind": "user_action", "item_id": a.item, "decision_date": d, "did": did, "falsify": a.falsify, "fraction": a.fraction, "note": a.note,
+          "act_deadline": iso(close_of(cal.next_session(d)))}
     try:
+        assert_user_text(a.note)
+        assert_user_text(a.falsify)
         assert_clean(ev)
     except PrivacyError:
-        print("备注或证伪条件里有金额、股数或资金规模，账本不存这些。价位写纯数字、不带单位；没有写入。", file=sys.stderr)
+        print("备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
+              "比例、持有天数、三位以内的价位可以写，价位不带单位，也不要跟在持有、成本、买入这类词后面。", file=sys.stderr)
         return 2
     r = chain.append(ev)
-    print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "item_id": a.item, "did": did}, ensure_ascii=False))
+    print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "item_id": a.item, "did": did, "late": r["late"]}, ensure_ascii=False))
+    if r["late"]:
+        print(f"这条晚于截止 {ev['act_deadline']}，标 late=true，只计数，不进照做差。", file=sys.stderr)
     return 0
 
 
@@ -157,7 +164,7 @@ def main(argv=None) -> int:
     if a.cmd == "list":
         return cmd_list(a, chain)
     if a.cmd == "act":
-        return cmd_act(a, chain)
+        return cmd_act(a, chain, cal)
     if a.cmd == "score":
         from quantmind.v2.decision_ledger.score import score_all
         print(json.dumps(score_all(chain, cal), ensure_ascii=False))

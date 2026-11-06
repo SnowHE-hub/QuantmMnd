@@ -28,6 +28,7 @@ from quantmind.v2.decision_ledger.freeze import (
     SECTIONS,
     BackfillRefusedError,
     Sources,
+    check_recent_drift,
     freeze_auto,
     freeze_day,
     make_item,
@@ -36,6 +37,8 @@ from quantmind.v2.decision_ledger.privacy import (
     MASK,
     PrivacyError,
     assert_clean,
+    assert_user_text,
+    find_violation,
     scrub,
     text_sha256,
 )
@@ -183,6 +186,79 @@ def test_head_behind_is_warning_head_ahead_is_error(chain, cal):
     assert not chain.verify(cal)["ok"]
     chain.head_path.unlink()
     assert not chain.verify(cal)["ok"]
+
+
+def test_verify_frozen_at_must_equal_recorded_at(chain, cal, clock):
+    chain.append(freeze_ev("2026-11-06", cal))
+    r = chain.read()[0]
+    _rewrite(chain, [r | {"frozen_at": "2026-11-06T19:00:00.000000+08:00"}])
+    assert any("frozen_at" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_head_hash_mismatch(chain, cal):
+    _three(chain)
+    chain.head_path.write_text(json.dumps({"seq": 3, "hash": "f" * 64}))
+    assert any("head 的 hash" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_orphan_user_action(chain, cal):
+    chain.append({"kind": "user_action", "item_id": "没有这条", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+    assert any("没有的决策" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_reconstructed_must_match_time(chain, cal, clock):
+    clock.t = cst("2026-11-10T10:00:00")
+    chain.append(freeze_ev("2026-11-06", cal, computed_at_freeze=True))
+    r = chain.read()[0]
+    assert r["reconstructed"] is True
+    _rewrite(chain, [r | {"reconstructed": False}])
+    assert any("reconstructed" in e for e in chain.verify(cal)["errors"])
+
+
+def act_ev(d="2026-11-06", did="照做", item="i", cal=None):
+    return {"kind": "user_action", "item_id": item, "decision_date": d, "did": did, "act_deadline": iso(close_of(cal.next_session(d)))}
+
+
+@pytest.mark.parametrize(("t", "late"), [("2026-11-09T14:59:59", False), ("2026-11-09T15:00:00", True), ("2026-11-12T10:00:00", True)])
+def test_late_is_set_by_clock_at_e_close(chain, cal, clock, t, late):
+    """决策日 11-06 周五，下一交易日 11-09 收盘是截止；周末不算。"""
+    freeze_items(chain, cal, [make_item("2026-11-06", "veto", "A", "v", "sell", "none", suffix="x") | {"item_id": "i"}], d="2026-11-06")
+    clock.t = cst(t)
+    assert chain.append(act_ev(cal=cal))["late"] is late
+    assert chain.verify(cal)["ok"]
+
+
+def test_late_cannot_be_passed_in(chain, cal):
+    with pytest.raises(ChainError):
+        chain.append(act_ev(cal=cal) | {"late": False})
+
+
+def test_forged_late_and_deadline_fail_verify(chain, cal, clock):
+    freeze_items(chain, cal, [make_item("2026-11-06", "veto", "A", "v", "sell", "none") | {"item_id": "i"}], d="2026-11-06")
+    clock.t = cst("2026-11-12T10:00:00")
+    chain.append(act_ev(cal=cal))
+    rows = chain.read()
+    _rewrite(chain, [rows[0], rows[1] | {"late": False}])
+    assert any("late" in e for e in chain.verify(cal)["errors"])
+    _rewrite(chain, [rows[0], rows[1] | {"late": False, "act_deadline": "2026-11-20T15:00:00+08:00"}])
+    assert any("act_deadline" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_waits_for_writer_lock(chain, cal):
+    """verify 持共享锁：不和写入交错，不会误报 head 超前。"""
+    import fcntl
+    _three(chain)
+    code = ("import sys,time\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\n"
+            f"t=time.time();r=Chain(Path({str(chain.root)!r})).verify();print(r['ok'],time.time()-t)")
+    with open(chain.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, stdout=subprocess.PIPE, text=True)
+        import time
+        time.sleep(1.5)
+        assert p.poll() is None                                       # 还在等锁
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    out = p.communicate(timeout=30)[0]
+    assert out.startswith("True") and float(out.split()[1]) >= 1.0
 
 
 def _rewrite(c: Chain, rows: list[dict]):
@@ -467,6 +543,59 @@ def test_premarket_without_regime_is_not_frozen_then_retried(chain, cal, src, cl
     assert chain.verify(cal)["ok"]
 
 
+def _all_ok_day(chain, cal, src, clock):
+    live(clock)
+    assert set(freeze_day(chain, cal, src, D).values()) == {"ok"}
+    build_out(src.out, D2)
+    clock.t = cst("2026-11-10T10:00:00")                             # 已过 11-05 的截止，最新决策日是 11-09
+    build_out(src.out, "2026-11-09")
+    freeze_auto(chain, cal, src)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_file_drift_after_day_passed_all_sections_ok(chain, cal, src, clock):
+    """五段都 ok 的决策日过去之后，生产补跑改了源文件，也要写 drift。"""
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).write_text(json.dumps(report(D, orders=False)), encoding="utf-8")
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    freeze_auto(chain, cal, src)
+    dr = [r for r in chain.read() if r["kind"] == "drift"]
+    assert [(r["decision_date"], r["section"]) for r in dr] == [(D, "paper_orders")]
+    assert chain.verify(cal)["ok"]
+
+
+def test_file_drift_covers_veto_and_brain_after_day_passed(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    src.memo_path(D).write_text(json.dumps(memo(D) | {"summary": "改过"}, ensure_ascii=False), encoding="utf-8")
+    pd.DataFrame({"as_of": [D], "ticker": ["000001.SZ"], "rule": ["veto_st"], "evidence_id": ["e"]}).to_parquet(src.veto_path(D))
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert {r["section"] for r in chain.read() if r["kind"] == "drift"} == {"veto", "brain"}
+
+
+def test_recent_drift_is_read_only_no_recompute(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    calls = []
+    src.plan_fn = lambda d: calls.append(d) or plan(d)
+    check_recent_drift(chain, cal, src, "2026-11-09")
+    assert calls == []
+
+
+def test_recent_drift_window_is_catchup_td(chain, cal, src, clock):
+    """窗口外的日子不查。"""
+    from quantmind.v2.decision_ledger import freeze as fz
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).write_text(json.dumps(report(D, orders=False)), encoding="utf-8")
+    edge = cal.days[cal.index(D) + fz.CATCHUP_TD - 1]
+    clock.t += timedelta(hours=1)
+    check_recent_drift(chain, cal, src, edge)
+    assert len([r for r in chain.read() if r["kind"] == "drift"]) == 1
+    src.formal_path(D).write_text(json.dumps(report(D)) + " ", encoding="utf-8")
+    check_recent_drift(chain, cal, src, cal.next_session(edge))
+    assert len([r for r in chain.read() if r["kind"] == "drift"]) == 1
+
+
 def test_plan_change_before_cutoff_appends_drift_once(chain, cal, src, clock):
     live(clock)
     freeze_day(chain, cal, src, D)
@@ -525,6 +654,15 @@ def test_veto_dedup_and_public_name(chain, cal, src, clock):
     r = sec(chain, "veto")
     assert [i["item_id"] for i in r["items"]] == [f"{D}:veto:000002.SZ:veto_audit_nonstd", f"{D}:veto:000410.SZ:veto_unlock"]
     assert r["items"][0]["evidence_ids"] == ["e1", "e2"] and r["items"][0]["name"] == "万科A"
+
+
+def test_veto_is_not_marked_shown(chain, cal, src, clock):
+    """页面只折叠显示只数和几个例子，不是逐条展示。"""
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "veto")
+    assert r["shown_to_user"] is False and "只数" in r["context"]["display_note"]
+    assert sec(chain, "paper_orders")["shown_to_user"] is True and sec(chain, "premarket")["shown_to_user"] is True
 
 
 def test_unknown_action_is_recorded_as_missing_not_guessed(chain, cal, src, clock, tmp_path):
@@ -600,6 +738,41 @@ def test_scrub_masks_amounts(t):
         assert_clean({"a": [{"b": f"x {t}"}]})
 
 
+JUDGE_LEAKS = ["持有五万元", "五万元", "两万股", "三亿", "三千股", "五百股", "两手", "1.5个亿", "300w", "300W", "50k", "1,000,000", "$3000", "RMB3000", "rmb 3000",
+               "3000块", "AUM_100000", "aum 100000", "1E6", "壹佰万", "三百万", "持有 300 万"]
+
+
+@pytest.mark.parametrize("t", JUDGE_LEAKS)
+def test_judge_measured_leaks_are_blocked(t):
+    assert find_violation({"a": f"前缀 {t} 后缀"}) is not None
+    assert find_violation({"a": scrub(f"前缀 {t} 后缀")}) is None
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["跌破 10.5", "止损价 10.07", "20 日内不跌破 10.5", "跌 8% 就证伪", "亏 5% 就走", "亏 50% 就走", "持有 40 个交易日后没跑赢", "买入后 20 日跑输",
+                               "持有一周", "2026-11-20 前不涨", "减仓 3 成"])
+def test_user_text_allows_ratios_days_prices(t):
+    assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["持有 5000", "成本 10.5", "本金 20", "买了 800", "持有五千", "账户 12", "1500", "跌破 1500", "12345", "仓位市值 88"])
+def test_user_text_rejects_bare_money_context(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+def test_user_text_none_is_fine():
+    assert_user_text(None)
+    assert_user_text("")
+
+
+def test_scrub_keeps_feature_names_and_hashes():
+    assert scrub("p_pos_52w = 0.8") == "p_pos_52w = 0.8"
+    h = "1e6" + "a" * 61
+    assert_clean({"sha256": h, "x": "a1e7b"})
+
+
 @pytest.mark.parametrize("t", ["解禁合计 51.07%", "前 10 大股东", "5 股东减持", "10 股票", "2 手续费", "beta 2.14", "止损价 10.07", "2026-10-22 大单", "持有 40 个交易日"])
 def test_scrub_keeps_public_ratios(t):
     assert scrub(t) == t
@@ -663,11 +836,21 @@ def test_cli_act_appends_never_edits(cli_env, capsys):
 
 @pytest.mark.parametrize("args", [["--did", "也许"], ["--did", "未记录"], ["--did", "照做", "--note", "买了 1000 股"],
                                   ["--did", "照做", "--falsify", "亏 5000 元就走"], ["--did", "照做", "--fraction", "0.5"],
-                                  ["--did", "部分照做", "--fraction", "1.5"]])
+                                  ["--did", "部分照做", "--fraction", "1.5"], ["--did", "照做", "--note", "持有五万元"],
+                                  ["--did", "照做", "--falsify", "持有 300w"], ["--did", "照做", "--note", "成本 10.5"]])
 def test_cli_act_rejects_bad_input(cli_env, args, capsys):
     n = len(cli_env.read())
     assert cli(["act", "--item", IID, *args]) == 2
     assert len(cli_env.read()) == n
+
+
+def test_cli_act_marks_late_and_says_so(cli_env, capsys):
+    """真实时钟晚于决策日 11-05 的下一交易日收盘：记得进去，但标 late。"""
+    assert cli(["act", "--item", IID, "--did", "照做"]) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out.splitlines()[-1])["late"] is True and "late=true" in cap.err
+    r = [x for x in cli_env.read() if x["kind"] == "user_action"][0]
+    assert r["decision_date"] == D and r["act_deadline"].startswith("2026-11-06T15:00")
 
 
 def test_cli_act_unknown_item(cli_env):
@@ -848,6 +1031,62 @@ def test_score_entry_price_is_adjusted_too(chain, cal, clock, deps, mkt):
     assert row(chain, a["item_id"], 5)["ret"] == approx(0.10)
 
 
+def test_score_exit_day_suspended_uses_last_close(chain, cal, clock, deps, mkt):
+    """退出日停牌：沿用最后一个收盘，不是空值。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    t, x5 = "A0002.SZ", BAR_DAYS[5]
+    for k in ("open", "close", "high", "low"):
+        mkt[k].loc[x5, t] = np.nan
+    mkt["vol"].loc[x5, t] = 0.0
+    a = it(t, "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    r = row(chain, a["item_id"], 5)
+    assert r["status"] == "ok" and r["ret"] == approx(0.05)
+
+
+def test_score_entry_date_must_match_calendar(chain, cal, clock, deps):
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    clock.t = cst("2026-12-20T20:00:00")
+
+    def wrong_entry(tk, d, hs, pool):
+        f = sc.default_forward(tk, d, hs, pool)
+        f["meta"]["entry_date"] = "2026-11-04"
+        return f
+    deps.forward_fn = wrong_entry
+    res = sc.score_all(chain, cal, deps)
+    assert res["written"] == 0 and any("入场日" in p for p in res["pending"])
+
+
+@pytest.mark.parametrize(("names", "note"), [(TK[:5], "industry_thin"), (TK[:6], None)])
+def test_score_industry_needs_5_peers(chain, cal, clock, deps, names, note):
+    """本股之外 4 只不够，5 只够。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    deps.industry_fn = lambda d: pd.Series(dict.fromkeys(names, "电子"))
+    a = it("A0001.SZ", "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-04T20:00:00")
+    sc.score_all(chain, cal, deps)
+    r = row(chain, a["item_id"], 1)
+    assert r["note"] == note and (r["ex_industry"] is None) == (note is not None)
+
+
+def test_score_point_in_time_inputs_use_decision_date(chain, cal, clock, deps):
+    """研究池、行业、ST 都按决策日取，不能用入场日（未来函数）。"""
+    seen = {"pool": [], "ind": [], "st": []}
+    pool, ind, st = deps.pool_fn, deps.industry_fn, deps.st_fn
+    deps.pool_fn = lambda d: seen["pool"].append(d) or pool(d)
+    deps.industry_fn = lambda d: seen["ind"].append(d) or ind(d)
+    deps.st_fn = lambda d: seen["st"].append(d) or st(d)
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    clock.t = cst("2026-12-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    assert seen == {"pool": [D0], "ind": [D0], "st": [D0]}
+
+
 def test_score_only_when_matured_and_once(chain, cal, clock, deps):
     clock.t = cst("2026-11-02T20:00:00")
     freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
@@ -879,7 +1118,7 @@ def test_score_panel_shorter_than_exit_stays_pending(chain, cal, clock, deps, mk
     mkt["dates"] = mkt["close"].index
     clock.t = cst("2026-12-20T20:00:00")
     res = sc.score_all(chain, cal, deps)
-    assert res["written"] == 1 and len(res["pending"]) == 2
+    assert res["written"] == 1 and len(res["pending"]) == 2 and all("行情到" in p for p in res["pending"])
 
 
 def test_score_matches_forward_for_buys(chain, scored, deps):
@@ -909,8 +1148,7 @@ def fake_events(cal, n, *, side="sell", section="veto", backfilled=False, ret=-0
     for d, x in items:
         exit_ = cal.nth_after(d, 1)
         if did:
-            t = close_of(exit_) + (timedelta(hours=1) if late else -timedelta(hours=1))
-            ev_.append({"kind": "user_action", "item_id": x["item_id"], "did": did, "recorded_at": iso(t)})
+            ev_.append({"kind": "user_action", "item_id": x["item_id"], "did": did, "late": late})
         ev_.append({"kind": "score", "h": 1, "exit_date": exit_, "decision_date": d, "section": section,
                     "rows": [{"item_id": x["item_id"], "status": "ok", "ex_hs300": ret, "ex_pool": ret, "ex_industry": None, "mae": 0.02}]})
     return ev_
@@ -997,12 +1235,85 @@ def test_p2_unrecorded_never_guessed(cal):
     assert r["counts"]["user_action"] == {"未记录": 30}
 
 
-def test_last_record_before_cutoff_wins():
-    acts = {"i": [{"did": "照做", "recorded_at": "2026-11-03T10:00:00+08:00"}, {"did": "不照做", "recorded_at": "2026-11-03T14:00:00+08:00"},
-                  {"did": "照做", "recorded_at": "2026-11-03T16:00:00+08:00"}]}
-    assert rp.did_for_horizon("i", "2026-11-03", acts) == "不照做"
-    assert rp.did_for_horizon("i", "2026-11-09", acts) == "照做"
+def test_last_valid_record_wins():
+    acts = {"i": [{"did": "照做", "late": False}, {"did": "不照做", "late": False}, {"did": "照做", "late": True}]}
+    assert rp.did_valid("i", acts) == "不照做"
+    assert rp.did_valid("j", acts) == "未记录"
+    assert rp.did_valid("k", {"k": [{"did": "照做", "late": True}]}) == "late"
     assert rp.user_status("i", acts) == "照做" and rp.user_status("j", acts) == "未记录"
+
+
+def overlap(cal, a_did=None, b_did=None, n=30, late_a=False, late_b=False):
+    """同一天 n 只同时在 veto、brain 两段，都卖出类。"""
+    return fake_events(cal, n, same_day=True, did=a_did, late=late_a) + fake_events(cal, n, same_day=True, section="brain", did=b_did, late=late_b)
+
+
+def p2(res):
+    return res["primary"]["1"]["P2_followed_diff"]["counts"]
+
+
+def test_p2_sees_action_recorded_on_merged_away_section(cal):
+    """合并只留第一段时，记在另一段上的动作不能变成未记录。两个方向都试：结果不能依赖冻结顺序。"""
+    assert p2(rp.metrics(overlap(cal, b_did="照做"), cal))["照做"] == 30
+    c = p2(rp.metrics(overlap(cal, a_did="照做"), cal))
+    assert c["照做"] == 30 and c["未记录"] == 0
+
+
+def test_p2_sees_action_on_section_blocked_at_entry(cal):
+    """同一只票：veto 段 ok，paper_orders 段开盘跌停被挡。动作记在被挡的那段也算数。"""
+    a = fake_events(cal, 30, same_day=True)
+    b = fake_events(cal, 30, same_day=True, section="paper_orders", did="照做")
+    for r in b:
+        if r["kind"] == "score":
+            r["rows"][0]["status"] = "blocked_limit_down"
+    assert p2(rp.metrics(a + b, cal))["照做"] == 30
+
+
+def test_p2_conflict_goes_to_neither_group(cal):
+    c = p2(rp.metrics(overlap(cal, "照做", "不照做"), cal))
+    assert c["冲突"] == 30 and c["照做"] == 0 and c["不照做"] == 0
+
+
+def test_p2_same_answer_on_both_sections_counts_once(cal):
+    assert p2(rp.metrics(overlap(cal, "照做", "照做"), cal))["照做"] == 30
+
+
+def test_p2_valid_record_beats_late_on_other_section(cal):
+    c = p2(rp.metrics(overlap(cal, "照做", "不照做", late_a=True), cal))
+    assert c["不照做"] == 30 and c["冲突"] == 0 and c["late"] == 0
+
+
+def test_p2_all_late_is_late(cal):
+    assert p2(rp.metrics(overlap(cal, "照做", "照做", late_a=True, late_b=True), cal))["late"] == 30
+
+
+def _shown(events, section, val):
+    for r in events:
+        if r["kind"] == "freeze" and r["section"] == section:
+            r["shown_to_user"] = val
+    return events
+
+
+def test_p1_splits_shown_and_not_shown(cal):
+    r = rp.metrics(_shown(fake_events(cal, 30, section="brain"), "brain", True) + _shown(fake_events(cal, 30, start=60), "veto", False), cal)
+    c = r["primary"]["1"]["P1_sell_excess"]
+    assert c["shown"]["hs300"]["n"] == 30 and c["not_shown"]["hs300"]["n"] == 30 and c["pooled"]["hs300"]["n"] == 60
+
+
+def test_old_veto_record_marked_shown_reads_as_not_shown(cal):
+    """主链 seq 7 写的是 shown_to_user=true，不能改；report 按段纠正。"""
+    r = rp.metrics(_shown(fake_events(cal, 30), "veto", True), cal)
+    c = r["primary"]["1"]["P1_sell_excess"]
+    assert c["shown"]["hs300"]["n"] == 0 and c["not_shown"]["hs300"]["n"] == 30
+
+
+def test_ticker_in_shown_and_unshown_section_counts_as_shown(cal):
+    r = rp.metrics(_shown(fake_events(cal, 30, same_day=True), "veto", False) + _shown(fake_events(cal, 30, same_day=True, section="brain"), "brain", True), cal)
+    assert r["primary"]["1"]["P1_sell_excess"]["shown"]["hs300"]["n"] == 30
+
+
+def test_report_says_it_is_a_rule_ledger(cal):
+    assert any("规则表现账本" in x for x in rp.metrics([], cal)["notes"])
 
 
 def test_pgr_not_computed(cal):
@@ -1179,6 +1490,28 @@ def test_daily_passes_ledger_dir_into_unit(tmp_path):
     env = {**os.environ, "QM_RUN_UNIT": str(fu), "QM_PY": str(fp), "QM_LOCK_DIR": str(tmp_path / "locks"), "QM_DECISION_LEDGER_DIR": "/x/y"}
     assert subprocess.run(["bash", str(REPO / "scripts/v2/decision_ledger_daily.sh")], env=env, capture_output=True, text=True).returncode == 0
     assert seen.read_text().split() == ["/x/y"] * 3
+
+
+def test_daily_score_lock_held_skips_scoring_but_still_freezes(tmp_path):
+    """前一次卡在打分时，赶截止的这一次冻结不能被挡住。"""
+    import fcntl
+    (tmp_path / "locks").mkdir()
+    log = tmp_path / "calls"
+    with open(tmp_path / "locks/decision_ledger_score.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        r = run_daily(tmp_path, f'echo "$*" >> {log}\nexit 0\n')
+    assert r.returncode == 0 and "score skipped" in r.stdout
+    calls = log.read_text()
+    assert "freeze" in calls and "verify" in calls and " score" not in calls
+
+
+def test_daily_freeze_lock_released_before_scoring(tmp_path):
+    """打分期间另一个实例能拿到冻结锁。"""
+    locks = tmp_path / "locks"
+    probe = tmp_path / "probe"
+    body = (f'case "$*" in *" score"*) flock -n {locks}/decision_ledger.lock true && echo free > {probe} || echo held > {probe};; esac\nexit 0\n')
+    assert run_daily(tmp_path, body).returncode == 0
+    assert probe.read_text().strip() == "free"
 
 
 def test_daily_single_instance(tmp_path):

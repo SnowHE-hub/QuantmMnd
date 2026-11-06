@@ -1,7 +1,7 @@
 """只追加的哈希链.
 
 每行一条事件，hash = sha256(prev_hash + 规范化 JSON(除 hash 外的全部字段))。
-recorded_at、frozen_at、backfilled、reconstructed 都在这里、在锁内用系统时钟定下，调用方传不进来。
+recorded_at、frozen_at、backfilled、reconstructed、late 都在这里、在锁内用系统时钟定下，调用方传不进来。
 唯一键 key：同一个 key 只能写一次（freeze:D:段、score:D:段:h、drift:...）。
 """
 from __future__ import annotations
@@ -15,12 +15,12 @@ from datetime import datetime
 from pathlib import Path
 
 from quantmind.v2.decision_ledger.privacy import assert_clean
-from quantmind.v2.decision_ledger.timing import Calendar, iso, parse_ts, utcnow
+from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
 
 GENESIS = "0" * 64
 SCHEMA = 1
 KINDS = ("freeze", "drift", "user_action", "score")
-PROTECTED = ("seq", "prev_hash", "hash", "recorded_at", "frozen_at", "backfilled", "reconstructed", "schema")
+PROTECTED = ("seq", "prev_hash", "hash", "recorded_at", "frozen_at", "backfilled", "reconstructed", "late", "schema")
 
 
 class ChainError(RuntimeError):
@@ -77,6 +77,8 @@ class Chain:
                 rec["frozen_at"] = rec["recorded_at"]
                 rec["backfilled"] = now >= parse_ts(rec["result_visible_at"])
                 rec["reconstructed"] = bool(rec["backfilled"] and rec.get("computed_at_freeze"))
+            elif event["kind"] == "user_action":
+                rec["late"] = now >= parse_ts(rec["act_deadline"])
             rec["hash"] = record_hash(rec["prev_hash"], rec)
             if self.path.exists():
                 os.chmod(self.path, 0o644)
@@ -93,7 +95,14 @@ class Chain:
             return rec
 
     def verify(self, cal: Calendar | None = None) -> dict:
-        """逐行复核。cal 给出时再按日历重算 result_visible_at 与 backfilled。"""
+        """逐行复核。cal 给出时再按日历重算 result_visible_at、backfilled、用户动作的截止。持共享锁，不和写入交错。"""
+        if not self.root.exists():
+            return self._verify(cal)
+        with open(self.lock_path, "a+", encoding="utf-8") as lk:
+            fcntl.flock(lk, fcntl.LOCK_SH)
+            return self._verify(cal)
+
+    def _verify(self, cal: Calendar | None) -> dict:
         errors: list[str] = []
         warnings: list[str] = []
         try:
@@ -128,8 +137,10 @@ class Chain:
             if r.get("kind") == "freeze":
                 errors += self._check_freeze(where, r, cal)
                 items |= {x["item_id"] for x in r.get("items", [])}
-            elif r.get("kind") == "user_action" and r.get("item_id") not in items:
-                errors.append(f"{where}：用户动作指向账本里没有的决策")
+            elif r.get("kind") == "user_action":
+                if r.get("item_id") not in items:
+                    errors.append(f"{where}：用户动作指向账本里没有的决策")
+                errors += self._check_action(where, r, cal)
         if self.head_path.exists():
             head = json.loads(self.head_path.read_text(encoding="utf-8"))
             n = len(rows)
@@ -142,6 +153,16 @@ class Chain:
         elif rows:
             errors.append("链有内容但没有 head.json")
         return {"ok": not errors, "n": len(rows), "errors": errors, "warnings": warnings, "head": rows[-1]["hash"] if rows else None}
+
+    @staticmethod
+    def _check_action(where: str, r: dict, cal: Calendar | None) -> list[str]:
+        out = []
+        due = parse_ts(r["act_deadline"])
+        if cal is not None and due != close_of(cal.next_session(r["decision_date"])):
+            out.append(f"{where}：act_deadline 与日历不符")
+        if bool(r.get("late")) != (parse_ts(r["recorded_at"]) >= due):
+            out.append(f"{where}：late 与时间不符")
+        return out
 
     @staticmethod
     def _check_freeze(where: str, r: dict, cal: Calendar | None) -> list[str]:

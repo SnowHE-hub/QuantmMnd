@@ -209,7 +209,8 @@ def sec_veto(d: str, src: Sources) -> Frozen:
     for (tk, rule), g in sorted(v.groupby(["ticker", "rule"], sort=True)):
         items.append(make_item(d, "veto", tk, rule, "sell", "none", name=names.get(tk), rationale=f"四维否决规则 {rule} 命中",
                                evidence_ids=list(g["evidence_id"])))
-    return Frozen(items=items, source=file_source(p, src.out))
+    return Frozen(items=items, source=file_source(p, src.out), shown_to_user=False,
+                  context={"display_note": "页面没有逐条展示：盘前计划只折叠显示“没进候选的（按原因）”的只数和几个例子，接口和助手可按单只查"})
 
 
 def sec_brain(d: str, src: Sources) -> Frozen:
@@ -328,6 +329,17 @@ def _check_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sou
                       "old_sha256": s["sha256"], "new_sha256": now_sha, "note": "源文件在冻结后变了，账本保留冻结时的版本"})
 
 
+def check_recent_drift(chain: Chain, cal: Calendar, src: Sources, latest: str) -> None:
+    """最近 CATCHUP_TD 个交易日冻结过的文件型来源，只读比对，不重算。生产补跑会重写过去几天的文件。"""
+    i = cal.index(latest)
+    recent = set(cal.days[max(0, i - CATCHUP_TD + 1):i + 1])
+    rows = chain.read()
+    for d in sorted({r["decision_date"] for r in rows if r["kind"] == "freeze" and r["decision_date"] in recent}):
+        ok, _miss, drift = _index(rows, d)
+        for sec, rec in ok.items():
+            _check_drift(chain, d, sec, rec, drift, src)
+
+
 def _check_plan_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sources) -> None:
     """现算的盘前计划：截止之前再算一遍，和冻结版不同就追加 drift。冻结版不动。"""
     try:
@@ -394,4 +406,5 @@ def freeze_auto(chain: Chain, cal: Calendar, src: Sources) -> tuple[str, dict]:
     res = {}
     for x in dict.fromkeys(todo):
         res[x] = freeze_day(chain, cal, src, x, allow_backfill=True)
+    check_recent_drift(chain, cal, src, latest)
     return latest, res

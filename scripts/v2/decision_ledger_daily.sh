@@ -3,7 +3,8 @@
 # 用法：bash scripts/v2/decision_ledger_daily.sh
 # 规则：
 # - 只读现有产物，只写 data/line_a_v2/v2/decision_ledger/；不碰生产、不改纸面委托、不读个人持仓库、不调用外部模型；
-# - 单实例 flock -n，已有实例在跑时退出码 75；
+# - 冻结单实例 flock -n，已有实例在冻结时退出码 75；冻结完立刻放锁，打分用另一把锁，
+#   所以前一次卡在等全局锁打分时，赶截止的下一次冻结不会被挡住。打分已有实例在跑就跳过，下次再打；
 # - 冻结有时限（下一交易日 09:25 北京时间），所以不排全局重任务锁，受限单元上限 2G（实测峰值约 0.8 GB）；
 #   打分要读全部行情，排全局锁，错过也只是推迟到下次，不影响冻结时点；
 # - 可重复运行：每段每个决策日只写一次，缺源文件的段下次再试。
@@ -40,11 +41,19 @@ say "freeze start"
 step freeze --mem 2G --need-mb 900 --mem-wait-sec 300 --timeout-sec 600 --no-lock -- freeze --auto
 RC_FREEZE=$?
 say "freeze rc=$RC_FREEZE"
+exec 7>&-
 
-say "score start"
-step score --mem 3G --need-mb 1500 --mem-wait-sec 900 --lock-wait-sec 900 --timeout-sec 900 -- score
-RC_SCORE=$?
-say "score rc=$RC_SCORE"
+exec 8>>"$LOCK_DIR/decision_ledger_score.lock"
+if flock -n 8; then
+  say "score start"
+  step score --mem 3G --need-mb 1500 --mem-wait-sec 900 --lock-wait-sec 900 --timeout-sec 900 -- score
+  RC_SCORE=$?
+  say "score rc=$RC_SCORE"
+  exec 8>&-
+else
+  RC_SCORE=0
+  say "score skipped: another instance is scoring"
+fi
 
 step verify --mem 1G --need-mb 400 --mem-wait-sec 300 --timeout-sec 300 --no-lock -- verify
 RC_VERIFY=$?

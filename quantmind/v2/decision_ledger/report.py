@@ -1,4 +1,6 @@
-"""账本指标（规则版本 dl-metrics-v1，口径见预登记第 8 节）.
+"""账本指标（规则版本 dl-metrics-v2，口径见预登记第 8 节和文末事后改动）.
+
+这是规则表现账本，不是用户决策账本：回答不了用户屏幕上当时看到什么，也回答不了照做是否更好。
 
 主指标是少犯错：被否决或建议卖出的标的之后的超额（P1）、照做与否的差（P2）。次要指标是超额（S1）与最大不利波动（S2）。
 一格样本不足 30 笔只给计数，不给任何均值、比率或胜率。默认只用 backfilled=false 的记录。
@@ -8,13 +10,16 @@ from __future__ import annotations
 import statistics
 from collections import Counter
 
-from quantmind.v2.decision_ledger.timing import Calendar, close_of, parse_ts
+from quantmind.v2.decision_ledger.timing import Calendar
 
-RULE = "dl-metrics-v1"
+RULE = "dl-metrics-v2"
 MIN_N = 30
 DEDUP_TD = 20
 BENCH = {"hs300": "ex_hs300", "pool": "ex_pool", "industry": "ex_industry"}
 UNRECORDED = "未记录"
+CONFLICT = "冲突"
+# 这些段页面只给计数，不是逐条展示。写在这里而不是只靠记录的字段：链上旧记录（主链 seq 7）不能改
+SUMMARY_ONLY = frozenset({"veto"})
 DID = ("照做", "不照做", "部分照做")
 DID_ALIAS = {"followed": "照做", "not_followed": "不照做", "partial": "部分照做"}
 SUPPRESSED = "样本不足 30 笔，只计数"
@@ -29,7 +34,8 @@ def load(events: list[dict]) -> tuple[dict, list[dict], dict]:
     for r in events:
         if r["kind"] == "freeze" and r["status"] == "ok":
             for it in r.get("items", []):
-                items[it["item_id"]] = it | {"backfilled": r["backfilled"], "frozen_at": r["frozen_at"]}
+                items[it["item_id"]] = it | {"backfilled": r["backfilled"], "frozen_at": r["frozen_at"],
+                                             "shown_to_user": bool(r.get("shown_to_user")) and r["section"] not in SUMMARY_ONLY}
         elif r["kind"] == "user_action":
             acts.setdefault(r["item_id"], []).append(r)
         elif r["kind"] == "score":
@@ -59,14 +65,24 @@ def user_status(item_id: str, acts: dict) -> str:
     return a[-1]["did"] if a else UNRECORDED
 
 
-def did_for_horizon(item_id: str, exit_date: str, acts: dict) -> str:
-    """h 的结果可见之前的最后一条记录；只有之后才记的算 late；没记过是未记录。"""
+def did_valid(item_id: str, acts: dict) -> str:
+    """决策日后 1 个交易日收盘之前的最后一条记录；只有之后才记的算 late；没记过是未记录。"""
     a = acts.get(item_id)
     if not a:
         return UNRECORDED
-    cut = close_of(exit_date)
-    ok = [x for x in a if parse_ts(x["recorded_at"]) < cut]
+    ok = [x for x in a if not x["late"]]
     return ok[-1]["did"] if ok else "late"
+
+
+def merged_did(ids: list[str], acts: dict) -> str:
+    """跨段合并后的一条：同一 (决策日, 代码) 的所有段都看。有效记录一致就用它，互相矛盾记冲突，不进任何一组，不猜。"""
+    st = {did_valid(i, acts) for i in ids}
+    real = st & set(DID)
+    if len(real) > 1:
+        return CONFLICT
+    if real:
+        return real.pop()
+    return "late" if "late" in st else UNRECORDED
 
 
 def cell(rows: list[dict], key: str) -> dict:
@@ -83,22 +99,26 @@ def _bench_cells(rows: list[dict]) -> dict:
     return {b: cell(rows, k) for b, k in BENCH.items()}
 
 
-def _pool_sell(rows: list[dict]) -> list[dict]:
-    """跨段合并：同一 (决策日, 代码, h) 只算一次。"""
+def _pool_sell(rows: list[dict], ids_by_day: dict, items: dict) -> list[dict]:
+    """跨段合并：同一 (决策日, 代码, h) 只算一笔，但带上这只票当天全部卖出类决策，查用户动作和是否展示时都看全部。
+
+    ids_by_day 不按状态和新事件过滤：涨跌停挡住的那段上的用户动作也算数。
+    """
     seen, out = set(), []
     for r in rows:
         k = (r["decision_date"], r["ticker"], r["h"])
         if k not in seen:
             seen.add(k)
-            out.append(r)
+            ids = ids_by_day[(r["decision_date"], r["ticker"])]
+            out.append(r | {"item_ids": ids, "shown": any(items[i]["shown_to_user"] for i in ids)})
     return out
 
 
 def _p2(rows: list[dict], acts: dict) -> dict:
     groups: dict = {}
     for r in rows:
-        groups.setdefault(did_for_horizon(r["item_id"], r["exit_date"], acts), []).append(r)
-    out: dict = {"counts": {k: len(groups.get(k, [])) for k in (*DID, "late", UNRECORDED)}}
+        groups.setdefault(merged_did(r["item_ids"], acts), []).append(r)
+    out: dict = {"counts": {k: len(groups.get(k, [])) for k in (*DID, "late", CONFLICT, UNRECORDED)}}
     for b, k in BENCH.items():
         a, c = cell(groups.get("照做", []), k), cell(groups.get("不照做", []), k)
         cur = {"followed": a, "not_followed": c, "partial": cell(groups.get("部分照做", []), k)}
@@ -127,15 +147,25 @@ def metrics(events: list[dict], cal: Calendar, *, include_backfilled: bool = Fal
                             "user_action": dict(Counter(user_status(k, acts) for k in use)),
                             "score_status": dict(status), "item_horizons_pending": pending},
                  "primary": {}, "secondary": {}, "pgr_plr": PGR,
-                 "notes": ["样本不足 30 笔的格子只给计数", "持有期重叠、同日同向，样本不独立，不做显著性结论"]}
+                 "notes": ["样本不足 30 笔的格子只给计数", "持有期重叠、同日同向，样本不独立，不做显著性结论",
+                           "这是规则表现账本，不是用户决策账本：回答不了用户当时看到什么、照做是否更好",
+                           "P1 的 shown 指任一段逐条展示过；veto 页面只给计数，paper_diagnosis 没有展示过",
+                           "P2 只用决策日后 1 个交易日收盘前的记录，其余算 late 只计数（待用户事后确认）"]}
+    sell_ids: dict = {}
+    for k, v in use.items():
+        if v["side_class"] == "sell":
+            sell_ids.setdefault((v["decision_date"], v["ticker"]), []).append(k)
+    sell_ids = {k: sorted(v) for k, v in sell_ids.items()}
     sections = sorted({r["section"] for r in rows if r["side_class"] == "sell"})
     buys = sorted({r["section"] for r in rows if r["side_class"] == "buy"})
     for h in (1, 5, 20):
         hr = [r for r in rows if r["h"] == h]
         sell, buy = [r for r in hr if r["side_class"] == "sell"], [r for r in hr if r["side_class"] == "buy"]
-        pooled = _pool_sell(sell)
+        pooled = _pool_sell(sell, sell_ids, use)
         res["primary"][str(h)] = {
-            "P1_sell_excess": {"pooled": _bench_cells(pooled), "by_section": {s: _bench_cells([r for r in sell if r["section"] == s]) for s in sections}},
+            "P1_sell_excess": {"pooled": _bench_cells(pooled), "shown": _bench_cells([r for r in pooled if r["shown"]]),
+                               "not_shown": _bench_cells([r for r in pooled if not r["shown"]]),
+                               "by_section": {s: _bench_cells([r for r in sell if r["section"] == s]) for s in sections}},
             "P2_followed_diff": _p2(pooled, acts)}
         res["secondary"][str(h)] = {
             "S1_buy_excess": {"all": _bench_cells(buy), "by_section": {s: _bench_cells([r for r in buy if r["section"] == s]) for s in buys}},
