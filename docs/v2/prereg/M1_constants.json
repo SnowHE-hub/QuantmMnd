@@ -1,0 +1,85 @@
+{
+ "prereg": "docs/v2/prereg/M1_ens_forward_verdict.md",
+ "alpha_one_sided": 0.0125,
+ "z_downgrade": 1.645,
+ "objects": {
+  "ENS20": {
+   "horizon": "20d",
+   "h_td": 20,
+   "segment_weeks": 4,
+   "boot_block_weeks": 13,
+   "looks": [
+    4,
+    8,
+    12,
+    16
+   ],
+   "min_valid_weeks": 3,
+   "ens_key": "ens_20d",
+   "ridge_key": "ridge_20d",
+   "book": "ens_native_20d__all_boards",
+   "bundle": "data/gpu_v1/forward_models/20d_fold18",
+   "first_as_of": "2026-10-14",
+   "theta_R": 0.14543403626126128,
+   "theta_BE": 0.114,
+   "theta_BE_raw": 0.11369823781035038,
+   "theta_BE_boot_95": [
+    0.0693518233969454,
+    0.1669580403598349
+   ],
+   "nav_ic_slope": 0.18980682477778887,
+   "nav_ic_intercept": -0.021580701501612544,
+   "nav_ic_corr": 0.6306877679474882,
+   "sigma_segment": 0.1772487084677388,
+   "sigma_segment_raw": 0.15610198873944015,
+   "sigma_segment_d": 0.15765522576245103,
+   "nav_mean_segment": 0.005962290181818183,
+   "nav_sd_segment": 0.04697922542648437,
+   "obf_c": 2.2938637333027287,
+   "z_look": {
+    "4": 4.5877274666054575,
+    "8": 3.2440132018724994,
+    "12": 2.6487256878133008,
+    "16": 2.2938637333027287
+   },
+   "d_min_weeks": 26
+  },
+  "ENS63": {
+   "horizon": "63d",
+   "h_td": 63,
+   "segment_weeks": 13,
+   "boot_block_weeks": 26,
+   "looks": [
+    4,
+    8
+   ],
+   "min_valid_weeks": 10,
+   "ens_key": "ens_63d",
+   "ridge_key": "ridge_63d",
+   "book": "ens_native_63d__all_boards",
+   "bundle": "data/gpu_v1/forward_models/63d_fold8",
+   "first_as_of": "2026-10-14",
+   "theta_R": 0.1547512847089947,
+   "theta_BE": 0.081,
+   "theta_BE_raw": 0.0809604615527212,
+   "theta_BE_boot_95": [
+    -0.08193223689924718,
+    0.33100298773240555
+   ],
+   "nav_ic_slope": 0.16647380025121286,
+   "nav_ic_intercept": -0.013477795704773707,
+   "nav_ic_corr": 0.4632060778180729,
+   "sigma_segment": 0.16173779192919419,
+   "sigma_segment_raw": 0.16173779192919419,
+   "sigma_segment_d": 0.16014594819821107,
+   "nav_mean_segment": 0.01281843866666666,
+   "nav_sd_segment": 0.056907674145044024,
+   "obf_c": 2.2496742246163914,
+   "z_look": {
+    "4": 3.1815197993736777,
+    "8": 2.2496742246163914
+   },
+   "d_min_weeks": 26
+  }
+ }
+}
