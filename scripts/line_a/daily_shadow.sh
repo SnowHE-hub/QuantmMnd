@@ -20,19 +20,41 @@ G=/home/lenovo/miniforge3/envs/qm-gpu/bin/python
 Q=/home/lenovo/miniforge3/envs/qlib_bakeoff/bin/python
 EV=stk_limit,suspend_d,namechange,forecast,express,disclosure_date,stk_holdernumber,stk_holdertrade,repurchase,share_float,moneyflow,top_list,top_inst,block_trade,index_weight,pledge_stat
 cd "$W" || exit 1
+# 可靠性模式（QM_REL_MODE，缺省读 <日志目录>/reliability_mode，再缺省 shadow）：
+#   off    与改动前完全相同（含重跑时覆盖步骤日志）；
+#   shadow 判定和执行序列不变，只把新规则会怎么判记到 <日志目录>/rel_shadow.log，重跑时保留旧的步骤日志。
+# 判定在 scripts/line_a/rel_gate.py。影子记录失败不影响运行（timeout + 忽略退出码）。
+RD=${L%/*}; RL=$RD/rel_shadow.log; REL=$W/scripts/line_a/rel_gate.py; REL_PY=${QM_REL_PY:-$P}
+REL_MODE=${QM_REL_MODE:-$(cat "$RD/reliability_mode" 2>/dev/null || echo shadow)}
+case "$REL_MODE" in off|shadow) ;; *) REL_MODE=shadow;; esac
+keep_log() {  # 重跑不覆盖失败日志：旧文件改名，带上它最后写入的时间
+  [ "$REL_MODE" = off ] && return 0
+  [ -s "$L/$1.log" ] || return 0
+  mv -n "$L/$1.log" "$L/$1.log.$(date -r "$L/$1.log" +%Y%m%dT%H%M%S)"
+}
+rel_shadow() {  # 影子记录：追加一行到 rel_shadow.log，永远不影响调用方
+  [ "$REL_MODE" = shadow ] || return 0
+  { echo "$(date '+%F %T') $END $*"; timeout 60 "$REL_PY" "$REL" "$@"; } >> "$RL" 2>&1 || true
+}
 step() {  # name, command...
   local n=$1; shift
   if grep -q "^$n exit 0" "$S" 2>/dev/null; then echo "$n skip (done)" >> "$S"; return 0; fi
   echo "$n start $(date '+%F %T')" >> "$S"
+  keep_log "$n"
   PYTHONPATH=. WRITE_MODE=parquet_only "$@" > "$L/$n.log" 2>&1
   local rc=$?
   echo "$n exit $rc $(date '+%F %T')" >> "$S"
-  [ $rc -eq 0 ] || { echo "STOP at $n" >> "$S"; exit $rc; }
+  if [ $rc -ne 0 ]; then
+    rel_shadow step --name "$n" --rc "$rc"
+    [ "$n" = events ] && rel_shadow events --events-dir "$R/data/lake/events" --apis "$EV" --end "$END" --rc "$rc"
+    echo "STOP at $n" >> "$S"; exit $rc
+  fi
 }
 soft_step() {  # 同 step，但失败只记录、继续往下走
   local n=$1; shift
   if grep -q "^$n exit 0" "$S" 2>/dev/null; then echo "$n skip (done)" >> "$S"; return 0; fi
   echo "$n start $(date '+%F %T')" >> "$S"
+  keep_log "$n"
   PYTHONPATH=. WRITE_MODE=parquet_only "$@" > "$L/$n.log" 2>&1
   echo "$n exit $? $(date '+%F %T') (soft)" >> "$S"
 }
