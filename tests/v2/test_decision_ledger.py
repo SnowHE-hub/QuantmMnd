@@ -449,6 +449,65 @@ def test_premarket_whitelist_no_capital_no_shares(chain, cal, src, clock):
     assert "200000" not in s and "cash_needed" not in s
 
 
+def plan_no_regime(d):
+    return plan(d) | {"regime": {"state": None, "reason": "没有 as_of 的态势标注"}, "notes": ["态势标注里没有当天"]}
+
+
+def test_premarket_without_regime_is_not_frozen_then_retried(chain, cal, src, clock):
+    """真实运行踩到的竞态：评分先落地、态势后落地。缺态势的计划不能记 ok，否则一次写入把它锁死。"""
+    live(clock)
+    src.plan_fn = plan_no_regime
+    assert freeze_day(chain, cal, src, D)["premarket"] == "missing"
+    r = next(x for x in chain.read() if x["section"] == "premarket")
+    assert "态势" in r["reason"] and "items" not in r
+    src.plan_fn = plan
+    clock.t += timedelta(minutes=5)
+    assert freeze_day(chain, cal, src, D)["premarket"] == "ok"
+    assert sec(chain, "premarket")["context"]["regime"]["state"] == "x"
+    assert chain.verify(cal)["ok"]
+
+
+def test_plan_change_before_cutoff_appends_drift_once(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    before = sec(chain, "premarket")
+    src.plan_fn = lambda d: plan(d) | {"notes": ["晚到的说明"]}
+    freeze_day(chain, cal, src, D)
+    freeze_day(chain, cal, src, D)
+    dr = [r for r in chain.read() if r["kind"] == "drift"]
+    assert len(dr) == 1 and dr[0]["section"] == "premarket" and dr[0]["old_sha256"] == before["source"]["sha256"]
+    assert sec(chain, "premarket") == before
+    assert chain.verify(cal)["ok"]
+
+
+def test_plan_unchanged_no_drift(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    freeze_day(chain, cal, src, D)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_plan_not_recomputed_after_cutoff(chain, cal, src, clock):
+    """截止之后结果已可见，再算没有意义，也不写 drift。"""
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    clock.t = cal.result_visible_at(D)
+    calls = []
+    src.plan_fn = lambda d: calls.append(d) or plan(d) | {"notes": ["截止后才变"]}
+    freeze_day(chain, cal, src, D, allow_backfill=True)
+    assert calls == [] and not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_plan_recompute_crash_does_not_stop_freeze(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+
+    def boom(d):
+        raise RuntimeError("坏了")
+    src.plan_fn = boom
+    assert set(freeze_day(chain, cal, src, D).values()) == {"already"}
+
+
 def test_paper_diagnosis_not_shown_and_no_position(chain, cal, src, clock):
     live(clock)
     freeze_day(chain, cal, src, D)

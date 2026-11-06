@@ -240,6 +240,8 @@ def sec_premarket(d: str, src: Sources) -> Frozen:
     plan = src.plan_fn(d)
     if plan is None:
         return missing(f"{d} 既没有态势标注也没有四维评分")
+    if not (plan.get("regime") or {}).get("state"):       # 评分先落地、态势后落地：这时冻结会把缺态势的计划锁死，等下次
+        return missing("盘前计划还没有当日态势：" + "；".join(plan.get("notes") or []))
     cands = plan.get("candidates") or {}
     items = []
     for r in cands.get("rows") or []:
@@ -326,6 +328,18 @@ def _check_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sou
                       "old_sha256": s["sha256"], "new_sha256": now_sha, "note": "源文件在冻结后变了，账本保留冻结时的版本"})
 
 
+def _check_plan_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sources) -> None:
+    """现算的盘前计划：截止之前再算一遍，和冻结版不同就追加 drift。冻结版不动。"""
+    try:
+        fr = EXTRACT[sec](d, src)
+    except Exception:  # noqa: BLE001  这是附带检查，不能挡住冻结
+        return
+    sha = fr.source.get("sha256")
+    if fr.status == "ok" and sha != rec["source"]["sha256"] and sha not in drift:
+        chain.append({"kind": "drift", "key": f"drift:{d}:{sec}:{sha}", "decision_date": d, "section": sec, "old_sha256": rec["source"]["sha256"],
+                      "new_sha256": sha, "note": "截止前重算的盘前计划与冻结版不同，账本保留冻结时的版本"})
+
+
 def freeze_day(chain: Chain, cal: Calendar, src: Sources, d: str, *, allow_backfill: bool = False, sections=SECTIONS) -> dict:
     if not cal.is_trading(d):
         raise ValueError(f"{d} 不是交易日")
@@ -341,6 +355,8 @@ def freeze_day(chain: Chain, cal: Calendar, src: Sources, d: str, *, allow_backf
     for sec in sections:
         if sec in ok:
             _check_drift(chain, d, sec, ok[sec], drift, src)
+            if sec == "premarket" and now < vis:
+                _check_plan_drift(chain, d, sec, ok[sec], drift, src)
             out[sec] = "already"
             continue
         try:
