@@ -55,4 +55,13 @@ fi
 echo "== 值班告警（最近 5 条 ALERT，同一天同内容只记一条）："; grep ' ALERT ' $L/watchdog.log 2>/dev/null | tail -5 | cut -c1-160
 R4=$(grep ' ALERT rc=4' $L/watchdog.log 2>/dev/null | tail -1 | cut -c1-160); [ -z "$R4" ] || echo "   最近一次 rc=4：$R4"
 # --- watchdog end
+# --- ens_forward begin（tests/v2/test_m1_forward.py 截取这一段来测）
+FR=${QM_FORWARD_REPO:-/home/lenovo/projects/qmv2-integration}
+echo "== ENS 前瞻（预登记 M1：到期才显示，写清段数；看点之外不判定）："
+if [ -f "$FR/scripts/v2/ens_forward_status.py" ]; then
+  PYTHONPATH="$FR" PYTHONDONTWRITEBYTECODE=1 timeout 120 /home/lenovo/miniforge3/envs/quantmind/bin/python "$FR/scripts/v2/ens_forward_status.py" 2>&1 | cut -c1-240
+else
+  echo "   未部署：$FR 里没有 scripts/v2/ens_forward_status.py"
+fi
+# --- ens_forward end
 echo "== GPU：$(nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader 2>/dev/null)"
