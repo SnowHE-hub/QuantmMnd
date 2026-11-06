@@ -777,7 +777,7 @@ def build_packet(x_rows: list[dict], r_rows: list[dict], arm: str, blind: Path, 
 
 
 def unblind(key: dict, verdicts: dict[str, str], min_gap: int = 4) -> dict:
-    """verdicts：{id: correct / wrong / unsure}。wrong 差 ≥ 4 否决；unsure 全算 wrong 时结论不同，也按否决。"""
+    """verdicts：{id: correct / wrong / unsure}。wrong 差 ≥ 4 否决；只把候选一侧的 unsure 算成 wrong（R 一侧不加，单边读法，f24e3af 冻结）后差 ≥ 4，也按否决。"""
     arm = key["arm"]
     n = Counter()
     for cid, src in key["key"].items():
