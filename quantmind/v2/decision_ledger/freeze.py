@@ -321,9 +321,12 @@ def _check_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sou
     if s.get("kind") != "file":
         return
     p = src.out / s["path"]
-    if not p.exists():
+    if not p.is_file():                     # 删了或变成目录：这是附带检查，不能挡住冻结
         return
-    now_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    try:
+        now_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return
     if now_sha != s["sha256"] and now_sha not in drift:
         chain.append({"kind": "drift", "key": f"drift:{d}:{sec}:{now_sha}", "decision_date": d, "section": sec,
                       "old_sha256": s["sha256"], "new_sha256": now_sha, "note": "源文件在冻结后变了，账本保留冻结时的版本"})

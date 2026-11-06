@@ -49,6 +49,15 @@ class Chain:
         self.clock = clock
 
     def read(self) -> list[dict]:
+        """给锁外的调用方：持共享锁读，不会读到写了一半的行。"""
+        if not self.root.exists():
+            return []
+        with open(self.lock_path, "a+", encoding="utf-8") as lk:
+            fcntl.flock(lk, fcntl.LOCK_SH)
+            return self._read()
+
+    def _read(self) -> list[dict]:
+        """调用方已经持锁。"""
         if not self.path.exists():
             return []
         return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -64,7 +73,7 @@ class Chain:
         self.root.mkdir(parents=True, exist_ok=True)
         with open(self.lock_path, "a+", encoding="utf-8") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            rows = self.read()
+            rows = self._read()
             key = event.get("key")
             if key is not None and any(r.get("key") == key for r in rows):
                 raise DuplicateKeyError(key)
@@ -106,7 +115,7 @@ class Chain:
         errors: list[str] = []
         warnings: list[str] = []
         try:
-            rows = self.read()
+            rows = self._read()
         except json.JSONDecodeError as e:
             return {"ok": False, "n": 0, "errors": [f"有一行不是合法 JSON：{e.msg}"], "warnings": [], "head": None}
         prev, last_t = GENESIS, None

@@ -244,6 +244,45 @@ def test_forged_late_and_deadline_fail_verify(chain, cal, clock):
     assert any("act_deadline" in e for e in chain.verify(cal)["errors"])
 
 
+def test_read_waits_for_writer_lock(chain):
+    """read 持共享锁：写入期间不读，不会读到写了一半的行。"""
+    import fcntl
+    import time
+    _three(chain)
+    code = ("from pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\n"
+            f"print(len(Chain(Path({str(chain.root)!r})).read()))")
+    with open(chain.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, stdout=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert p.poll() is None
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    assert p.communicate(timeout=30)[0].strip() == "3"
+
+
+def test_read_on_missing_ledger_creates_nothing(tmp_path):
+    assert Chain(tmp_path / "没有").read() == []
+    assert not (tmp_path / "没有").exists()
+
+
+def test_concurrent_writers_and_readers(chain, cal):
+    """3 个写进程、2 个读进程并发：不丢、不乱、读不到半行。"""
+    chain.root.mkdir(parents=True)
+    w = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(30): c.append({'kind':'drift','key':f'{sys.argv[2]}:{i}','decision_date':'2026-11-06','section':'veto','old_sha256':'0','new_sha256':'x'*2000})")
+    r = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(60): c.read()\nprint('ok')")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", w, str(chain.root), str(i)], cwd=REPO, env=env) for i in range(3)]
+    rs = [subprocess.Popen([sys.executable, "-c", r, str(chain.root)], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    assert all(p.wait(timeout=60) == 0 for p in ps)
+    for q in rs:
+        o, e = q.communicate(timeout=60)
+        assert o.strip() == "ok", e[-300:]
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 90
+
+
 def test_verify_waits_for_writer_lock(chain, cal):
     """verify 持共享锁：不和写入交错，不会误报 head 超前。"""
     import fcntl
@@ -595,6 +634,31 @@ def test_file_drift_covers_veto_and_brain_after_day_passed(chain, cal, src, cloc
     assert {r["section"] for r in chain.read() if r["kind"] == "drift"} == {"veto", "brain"}
 
 
+def test_auto_survives_source_turned_into_directory(chain, cal, src, clock):
+    """源路径变成目录：不崩，其他段照查。"""
+    _all_ok_day(chain, cal, src, clock)
+    p = src.formal_path(D)
+    p.unlink()
+    p.mkdir()
+    pd.DataFrame({"as_of": [D], "ticker": ["000001.SZ"], "rule": ["veto_st"], "evidence_id": ["e"]}).to_parquet(src.veto_path(D))
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert [r["section"] for r in chain.read() if r["kind"] == "drift"] == ["veto"]
+    assert chain.verify(cal)["ok"]
+
+
+def test_auto_survives_unreadable_source(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    p = src.formal_path(D)
+    os.chmod(p, 0o000)
+    try:
+        clock.t += timedelta(hours=1)
+        freeze_auto(chain, cal, src)
+    finally:
+        os.chmod(p, 0o644)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
 def test_recent_drift_is_read_only_no_recompute(chain, cal, src, clock):
     _all_ok_day(chain, cal, src, clock)
     calls = []
@@ -796,6 +860,35 @@ def test_frozen_text_masks_fuzzy_amounts(t):
 
 @pytest.mark.parametrize("t", ["3 百分点", "涨幅 5 百分位"])
 def test_frozen_text_keeps_percentile_words(t):
+    assert scrub(t) == t
+
+
+JUDGE_RECHECK = ["账上 3 000 000", "3 000 000", "1 000", "五十w", "十w", "三十k", "两k", "三kw", "3m", "3M", "3 mil", "3.5kw", "1.2m", "100 shares", "1 share"]
+
+
+@pytest.mark.parametrize("t", JUDGE_RECHECK)
+def test_recheck_forms_blocked_on_both_gates(t):
+    assert find_violation({"a": t}) is not None and find_violation({"a": scrub(t)}) is None
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["按计划执行", "等回调再说", "跌破 12.5", "跌破 12.50 离场", "跌破 20 日线", "站上 5 日线加仓", "周五收盘前看", "持有到下周一", "持有到周三", "持有到星期三", "持有到礼拜三",
+                               "持有两周", "持有 5 天", "持有十二天", "持有二十个交易日", "持有一段时间", "持有至二季度", "持有到三季", "卖出一半", "减仓一半", "减仓三成", "减仓 30%", "卖出 50%",
+                               "买入后看量能", "成本线附近止损", "亏 5% 走", "亏损超过 8%", "盈利 20% 了结", "浮亏一点", "沪深 300 破 380", "三季报", "一季报不及预期", "第一次放量", "三日不涨就走",
+                               "十日线", "二十日线", "两连板", "第三天", "T+1", "1.5 倍量", "PE 15", "ROE 12%", "跌破 99.5", "放量 2 倍", "分两段卖出", "2026年11月", "2026-11-20 前"])
+def test_user_text_natural_phrases_allowed(t):
+    assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["成本 12.5", "买入价 12.5", "持有二十", "资金十二", "卖出300", "持有 5 ", "买入十二"])
+def test_user_text_anchoring_still_rejects(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["p_ret_3m", "p_pos_52w", "x_1m = 3", "3 months", "5 min"])
+def test_frozen_text_keeps_names_with_unit_letters(t):
     assert scrub(t) == t
 
 
@@ -1474,6 +1567,21 @@ def test_status_lists_drift(cli_env, cal, src, clock, capsys):
     freeze_day(cli_env, cal, src, D)
     from quantmind.v2.decision_ledger.__main__ import write_status
     assert write_status(cli_env.root, cli_env, cal, D, None)["drift"] == ["premarket"]
+
+
+def test_status_writers_do_not_collide(cli_env, cal):
+    """两个进程同时写 status.json：临时文件带 pid，不互相抢。"""
+    code = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nfrom quantmind.v2.decision_ledger.timing import Calendar\n"
+            "from quantmind.v2.decision_ledger.__main__ import write_status\nimport pandas as pd\n"
+            "cal=Calendar(str(d.date()) for d in pd.bdate_range('2026-10-01','2027-04-30'))\nc=Chain(Path(sys.argv[1]))\n"
+            "for i in range(40): write_status(c.root,c,cal,'2026-11-05',None)\nprint('ok')")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", code, str(cli_env.root)], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    for q in ps:
+        o, e = q.communicate(timeout=60)
+        assert o.strip() == "ok", e[-300:]
+    assert json.loads((cli_env.root / "status.json").read_text(encoding="utf-8"))["decision_date"] == D
+    assert not list(cli_env.root.glob("*.tmp"))
 
 
 def test_health_syntax():

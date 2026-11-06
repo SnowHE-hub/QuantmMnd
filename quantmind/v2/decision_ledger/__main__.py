@@ -66,7 +66,7 @@ def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict |
           "drift": sorted({r["section"] for r in rows if r["kind"] == "drift" and r["decision_date"] == d}),
           "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]}}
     root.mkdir(parents=True, exist_ok=True)
-    tmp = root / "status.tmp"
+    tmp = root / f"status.{os.getpid()}.tmp"      # 冻结和校验不再共用一把锁，可能同时写
     tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, root / "status.json")
     return st
