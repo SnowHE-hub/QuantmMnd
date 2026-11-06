@@ -1,4 +1,5 @@
 """U18 只报告：声明 value 核对（预登记 docs/v2/prereg/U18_value_check.md）。全部离线，不调模型。"""
+import ast
 import copy
 import hashlib
 import importlib.util
@@ -65,6 +66,20 @@ def test_not_applicable(claim, reason):
     r = check_claim(claim, EV)
     assert (r["verdict"], r["reason"]) == ("not_applicable", reason)
     assert r["rule_version"] == "u18-v1" and r["tier"] is None
+
+
+def test_record_without_units_defaults_like_harness():
+    ev = {"e": {"rev": REV, "n": 12.0}}
+    assert check_claim(rf(907.03, "亿元", ref("e", "rev")), ev)["verdict"] == "consistent"         # 金额：记录按元
+    assert check_claim(rf(12, "家", ref("e", "n")), ev)["verdict"] == "consistent"                 # 其他：按声明单位
+
+
+def test_record_not_a_dict_is_treated_as_absent():
+    assert check_claim(rf(1.0, "元", ref("e", "x")), {"e": "not-a-dict"})["reason"] == "evidence_absent"
+
+
+def test_inject_seed_is_the_preregistered_one():
+    assert vc.INJECT_SEED == 20261118 and set(vc.INJECT_DELTAS) == {0.10, -0.10, 0.01, -0.01, 0.005, -0.005}
 
 
 def test_string_number_value_is_applicable():
@@ -153,6 +168,11 @@ def test_percent_claim_decimal_record_needs_ratio_own_unit():
 def test_percent_record_declared_blocks_decimal_conversion():
     r = check_claim(rf(0.014699, "%", ref(FI, "or_yoy", unit="比例")), EV)
     assert r["verdict"] == "inconsistent" and "percent_vs_decimal" in r["tags"]
+
+
+def test_ratio_claim_without_percent_record_has_no_conversion():
+    ev = {"e": {"x": 1.4699}}                                  # 记录没写单位，没有依据做 ×100
+    assert check_claim(rf(0.014699, "比例", ref("e", "x")), ev)["verdict"] == "inconsistent"
 
 
 def test_money_never_uses_ratio_conversion():
@@ -338,16 +358,18 @@ def test_only_the_script_imports_module():
     assert sorted(hits) == ["quantmind/line_a/harness/value_report.py", "scripts/v2/u18_value_check.py"]
 
 
-def test_module_has_no_assistant_or_llm_dependency():
-    src = (ROOT / "quantmind/line_a/harness/value_report.py").read_text(encoding="utf-8")
-    for word in ("from quantmind.v2", "import httpx", "harness.llm", "harness.slices", "harness.evalset", "open("):
-        assert word not in src
+def test_module_imports_only_verifier_and_stdlib():
+    tree = ast.parse((ROOT / "quantmind/line_a/harness/value_report.py").read_text(encoding="utf-8"))
+    mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    mods |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert mods == {"__future__", "math", "re", "unicodedata", "itertools", "typing", "quantmind.line_a.harness.verifier"}
 
 
 # ---------------------------------------------------------------- 离线脚本：排除、标签、输出
 @pytest.mark.parametrize("rel,bad", [
     ("eval/t054_R_holdout7/runs/x/y/A1_1.json", False), ("research/daily/2026-10-22/a.json", False),
-    ("v2/u16_t054/t054_RC_holdout8/results.jsonl", True), ("eval/t054_R_holdout8/runs/a.json", True), ("eval/x_holdout8_y/a.json", True),
+    ("v2/u16_t054/t054_RC_holdout8/results.jsonl", True), ("v2/u16_t054/runs_manifest.jsonl", True),
+    ("eval/t054_R_holdout8/runs/a.json", True), ("eval/x_holdout8_y/a.json", True),
     ("v2/personal/a.json", True), ("v2/llm_external/ledger/a.jsonl", True), ("v2/assistant/asks.jsonl", True),
     ("research/_llm_cache/a.json", True), ("eval/a/_llm_cache/b.json", True)])
 def test_denied(rel, bad):
@@ -367,7 +389,8 @@ def _data(tmp_path):
     d = tmp_path / "line_a_v2"
     ev = {INC: EV[INC]}
     claims = [rf(997.73, "亿元", ref(value=REV, unit="元"), lid="c1"), rf(907.03, "亿元", ref(), lid="c2"),
-              {"local_id": "c3", "claim_type": "inference", "text": "t", "inputs": ["c1"], "evidence": []}]
+              {"local_id": "c3", "claim_type": "inference", "text": "t", "inputs": ["c1"], "evidence": []},
+              rf(999.0, "亿元", ref(value=999.0, unit="亿元"), lid="c4")]             # harness 已判 mismatch，不算触发
     _write(d / "eval/t054_R_holdout7/runs/20240222/600000.SH/A1_aa.json", _run_doc(claims, ev))
     _write(d / "eval/x7_local/runs/20240222/600000.SH/A1_bb.json", _run_doc(claims, ev))
     _write(d / "eval/t051_V_aborted/runs/20240222/600000.SH/A1_cc.json", _run_doc(claims, ev))
