@@ -648,6 +648,21 @@ def test_packet_is_blind_and_only_has_passed_non_questions(tmp_path):
     assert a == (tmp_path / "b2" / "packet.jsonl").read_text(encoding="utf-8")
 
 
+def test_packet_carries_formula_and_inputs_with_their_evidence(tmp_path):
+    p = tmp_path / "run.json"
+    claims = [{"local_id": "c1", "claim_type": "reported_fact", "text": "收入", "value": 2, "evidence": [{"evidence_id": "e1", "field": "x"}]},
+              {"local_id": "c2", "claim_type": "reported_fact", "text": "去年", "value": 1, "evidence": [{"evidence_id": "e2", "field": "x"}]},
+              {"local_id": "c3", "claim_type": "computed", "text": "增长", "value": 100, "formula": "(c1-c2)/c2*100", "evidence": []},
+              {"local_id": "c4", "claim_type": "inference", "text": "判断", "inputs": ["c3"], "evidence": []}]
+    p.write_text(json.dumps({"checks": [{"local_id": c["local_id"], "status": "verified"} for c in claims], "evidence": {"e1": {"v": 2}, "e2": {"v": 1}},
+                             "output": {"claims": claims}}), encoding="utf-8")
+    pool = {c["text"]: c for c in M.claim_pool([{"path": str(p), "ticker": "t", "as_of": "a"}], "R")}
+    assert pool["增长"]["formula"] == "(c1-c2)/c2*100"
+    assert [i["ref"] for i in pool["增长"]["inputs"]] == ["c1", "c2"] and pool["增长"]["inputs"][0]["evidence"][0]["record"] == {"v": 2}
+    assert [i["ref"] for i in pool["判断"]["inputs"]] == ["c3", "c1", "c2"]          # 间接依赖也带上
+    assert pool["收入"]["inputs"] == []
+
+
 def test_packet_refuses_a_model_name_in_the_text(tmp_path):
     with pytest.raises(ValueError):
         M.build_packet([_run_file(tmp_path, "x", "由 Claude 写的")], [_run_file(tmp_path, "r", "乙")], "HH", tmp_path / "b", n=1)

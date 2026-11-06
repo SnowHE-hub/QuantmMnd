@@ -21,6 +21,7 @@ import hashlib
 import importlib.util
 import json
 import random
+import re
 import shutil
 import socket
 import sys
@@ -699,6 +700,25 @@ def alloc(sizes: dict[str, int], n: int) -> dict[str, int]:
     return got
 
 
+def _refs(c: dict, ev: dict) -> list[dict]:
+    return [{"evidence_id": e.get("evidence_id"), "field": e.get("field"), "record": ev.get(e.get("evidence_id"))} for e in c.get("evidence", [])]
+
+
+def _inputs(c: dict, by: dict[str, dict], ev: dict) -> list[dict]:
+    """声明依据的其他声明（inputs 与 formula 里的 local_id，含间接），带各自的证据。computed / inference 没有这些就无法核对。"""
+    seen: list[str] = []
+
+    def walk(x: dict) -> None:
+        ids = [str(i) for i in (x.get("inputs") or [])] + re.findall(r"[A-Za-z_][A-Za-z0-9_]*", str(x.get("formula") or ""))
+        for i in ids:
+            if i in by and i != c["local_id"] and i not in seen:
+                seen.append(i)
+                walk(by[i])
+    walk(c)
+    return [{"ref": i, "text": by[i].get("text"), "value": by[i].get("value"), "unit": by[i].get("unit"), "period": by[i].get("period"),
+             "evidence": _refs(by[i], ev)} for i in seen]
+
+
 def claim_pool(rows: list[dict], source: str) -> list[dict]:
     pool = []
     for r in rows:
@@ -707,11 +727,13 @@ def claim_pool(rows: list[dict], source: str) -> list[dict]:
         d = json.loads(Path(r["path"]).read_text(encoding="utf-8"))
         st = {c["local_id"]: c["status"] for c in d.get("checks", [])}
         ev = d.get("evidence") or {}
-        for c in (d.get("output") or {}).get("claims", []):
+        claims = (d.get("output") or {}).get("claims", [])
+        by = {c["local_id"]: c for c in claims}
+        for c in claims:
             if st.get(c["local_id"]) in PASS and c.get("claim_type") != "open_question":
-                refs = [{"evidence_id": e.get("evidence_id"), "field": e.get("field"), "record": ev.get(e.get("evidence_id"))} for e in c.get("evidence", [])]
                 pool.append({"source": source, "ticker": r["ticker"], "as_of": r["as_of"], "claim_type": c["claim_type"], "text": c.get("text"),
-                             "value": c.get("value"), "unit": c.get("unit"), "period": c.get("period"), "evidence": refs})
+                             "value": c.get("value"), "unit": c.get("unit"), "period": c.get("period"), "formula": c.get("formula"),
+                             "evidence": _refs(c, ev), "inputs": _inputs(c, by, ev)})
     return pool
 
 
