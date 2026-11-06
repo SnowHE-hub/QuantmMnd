@@ -65,7 +65,7 @@ def replay_day(end: str, text: str | None, cron: str) -> dict:
     tail, data = expected(end)
     r = gate.evaluate(text, None, tail=tail, data_steps=data)
     fa = first_attempt(text)
-    actual = f"done {done_at}" if done_at else ("ALL DONE（status）" if r["kind"] != "failed" else "回放时还没有 done")
+    actual = f"done {done_at}" if done_at else ("ALL DONE（status）" if r["kind"] != "failed" else "没有 done")
     if fa["ok"]:
         if r["kind"] == "full":
             return {"end": end, "actual": actual, "new_rule": "full", "no_cron": "不需要", "with_cron": "不需要",

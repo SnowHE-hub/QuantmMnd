@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +34,7 @@ TAG = END.replace("-", "")
 FAKE_PY = r"""#!/bin/bash
 echo "$(basename "$0") $*" >> "$FAKE_LOG"
 [ "$1" = "-" ] && { cat > /dev/null; echo "${FAKE_OPEN-1}"; exit 0; }
-[ "$1" = "-c" ] && { case "$*" in *trade_cal_sse_future*) echo "${FAKE_OPEN_LOCAL:-1}";; *) echo "${FAKE_DAYS:-2026-11-06}";; esac; exit 0; }
+[ "$1" = "-c" ] && { case "$*" in *trade_cal_sse_future*) echo "${FAKE_OPEN_LOCAL:-1}";; *) echo "${FAKE_DAYS-2026-11-06}";; esac; exit 0; }
 pick() {
   local key=$1 seq=FAKE_RCS_$1 rc=FAKE_RC_$1
   if [ -n "${!seq:-}" ]; then
@@ -45,7 +46,7 @@ pick() {
 case "$*" in
   *update_lake_latest*) pick lake;;
   *download_events.py*--compact*) pick events_cmp;;
-  *download_events.py*report_rc*) pick report_rc;;
+  *download_events.py*--apis\ report_rc*) pick report_rc;;
   *download_events.py*) pick events;;
   *stock-basic-only*) pick stock_basic;;
   *queues-since*) pick fin_queues;;
@@ -55,7 +56,7 @@ case "$*" in
   *build_price_panels*) pick prices;;
   *pipeline\ day*) [ -n "${FAKE_DAY_SKIPPED:-}" ] && echo '{"skipped": ["stk_limit: no rows"]}'; pick day;;
   *pipeline\ books*) pick books;;
-  *pipeline\ research*) pick research;;
+  *pipeline\ research*) [ -n "${FAKE_RESEARCH_HANG:-}" ] && /bin/sleep 30; pick research;;
   *quantmind.line_a.formal*) pick formal;;
   *quantmind.line_a.ledger*) pick ledger;;
 esac
@@ -88,8 +89,15 @@ def current(path: str) -> str:
 class Rig:
     """一个临时世界：假解释器、假日志目录、假数据湖。两个脚本都换成指向这里的副本。"""
 
-    def __init__(self, tmp: Path, daily: str, cron: str | None = None, env: dict | None = None):
+    def __init__(self, tmp: Path, daily: str, cron: str | None = None, env: dict | None = None, bus: bool = False):
         self.tmp = tmp
+        if bus:                                                  # 假的用户总线：走 systemd-run 分支（相对路径绑定，避开 socket 路径长度上限）
+            d = tmp / "run" / str(os.getuid())
+            d.mkdir(parents=True)
+            cwd = os.getcwd()
+            os.chdir(d)
+            socket.socket(socket.AF_UNIX).bind("bus")
+            os.chdir(cwd)
         self.bin, self.w, self.sc = tmp / "bin", tmp / "W", tmp / "sc"
         self.logs = self.sc / "logs/daily"
         self.events = tmp / "R/data/lake/events"
@@ -116,7 +124,7 @@ class Rig:
             .replace("/home/lenovo/miniforge3/envs/qlib_bakeoff/bin/python", f"{self.bin}/py_qlib") \
             .replace("/home/lenovo/projects/quantmind", str(t / "R")).replace("/home/lenovo/projects/qm-t035", str(self.w)) \
             .replace("/home/lenovo/qm_fwd_root", str(t / "fr")).replace("/home/lenovo/t030_scratch", str(self.sc)) \
-            .replace("/tmp/qm_", str(t / "lock_"))
+            .replace("/tmp/qm_", str(t / "lock_")).replace("/run/user/", str(t / "run") + "/")
         assert "/home/lenovo" not in text and "/tmp/qm_" not in text
         return text
 
@@ -191,10 +199,11 @@ def test_daily_same_as_baseline(tmp_path, mode, sc):
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("bus", [False, True])
 @pytest.mark.parametrize("sc", [{}, {"FAKE_RC_events": "2"}, {"FAKE_OPEN": "0"}, {"FAKE_FLOCK_N_RC": "1"}])
-def test_cron_same_as_baseline(tmp_path, mode, sc):
-    base = Rig(tmp_path / "base", git_show(DAILY), git_show(CRON))
-    new = Rig(tmp_path / "new", current(DAILY))
+def test_cron_same_as_baseline(tmp_path, mode, sc, bus):
+    base = Rig(tmp_path / "base", git_show(DAILY), git_show(CRON), bus=bus)
+    new = Rig(tmp_path / "new", current(DAILY), bus=bus)
     new.world("stk_holdernumber")
     for r in (base, new):
         r.set_last_end()
@@ -240,10 +249,11 @@ def test_mode_file_and_garbage_fall_back_to_shadow(tmp_path):
 
 
 # ---------------------------------------------------------------- 失败日志
-@pytest.mark.parametrize("mode", ["shadow"])
+@pytest.mark.parametrize("mode", ["shadow", "on"])
 def test_rerun_keeps_the_failed_log(tmp_path, mode):
     r = Rig(tmp_path, current(DAILY))
     log = r.logs / TAG / "events.log"
+    r.world("namechange")                                        # on 模式下关键接口失败才会停
     p = r.daily(FAKE_RC_events="2", QM_REL_MODE=mode)
     assert p["rc"] == 2
     log.write_text("Read timed out\n")
@@ -440,3 +450,329 @@ def test_replay_rules():
     assert r["with_cron"] == "救不了"
     r = replay.replay_day("2026-10-27", status("lake start t", "ALL DONE 2026-10-28 03:41:18", "research start t"), cron)
     assert r["new_rule"].startswith("partial") and "KEY=formal:missing" in r["new_rule"]
+
+
+# ---------------------------------------------------------------- on 模式：V2 读这些行的口径（quantmind/v2/pillars/daily.py、daily_v2.sh）
+def production_done(r: Rig, end: str = END) -> bool:
+    st = r.logs / end.replace("-", "") / "status"
+    if st.exists() and re.search(r"^ALL DONE", st.read_text(), re.M):
+        return True
+    return any(re.search(rf" done {end}$", ln) for ln in (r.logs / "cron.log").read_text().splitlines())
+
+
+def cron_done(r: Rig) -> set[str]:
+    return set(re.findall(r" done (\d{4}-\d{2}-\d{2})\s*$", (r.logs / "cron.log").read_text(), re.M))
+
+
+def cron_failed(r: Rig) -> set[str]:
+    return set(re.findall(r" FAILED (\d{4}-\d{2}-\d{2})\b", (r.logs / "cron.log").read_text()))
+
+
+def on_rig(tmp: Path, *bad: str, days: tuple[str, ...] | None = None, bus: bool = False) -> Rig:
+    r = Rig(tmp, current(DAILY), env={"QM_REL_MODE": "on"}, bus=bus)
+    r.world(*bad, **({"days": days} if days else {}))
+    r.set_last_end()
+    return r
+
+
+def waits(seq: list[str]) -> list[str]:
+    return [x for x in seq if x.startswith("sleep ")]
+
+
+def test_on_all_good_keeps_the_exact_lines(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron()
+    assert "ALL DONE TS" in b["status"] and b["status"][-1].startswith("RESULT full")
+    assert b["cron"][-1] == f"TS done {END}" and r.last_end() == END
+    assert (r.logs / "freshness").read_text() == f"{END} full\n"
+    assert production_done(r) and cron_done(r) == {END} and not cron_failed(r)
+
+
+def test_on_nov6_stale_api_runs_through_to_done(tmp_path):
+    """11-06 的情形：stk_holdernumber 一个分块读超时。"""
+    r = on_rig(tmp_path, "stk_holdernumber")
+    b = r.cron(FAKE_RC_events="2")
+    assert any(x.startswith("events stale rc=2 TS (decision=stale apis=stk_holdernumber@2026-11-05") for x in b["status"])
+    assert "STOP at events" not in b["status"] and "books exit 0 TS" in b["status"]
+    assert "ALL DONE TS PARTIAL stale=stk_holdernumber@2026-11-05" in b["status"]
+    assert any("pipeline research" in x for x in b["seq"])       # stk_holdernumber 不是 F6 证据，研究照跑
+    assert f"TS done {END}" in b["cron"] and b["cron"][-1] == f"TS STALE {END} partial stale=stk_holdernumber@2026-11-05"
+    assert production_done(r) and END in cron_done(r) and not cron_failed(r) and r.last_end() == END
+    assert (r.logs / "freshness").read_text() == f"{END} partial stale=stk_holdernumber@2026-11-05\n"
+    doc = json.loads((r.logs / TAG / "events_stale.json").read_text())
+    assert doc["apis"]["stk_holdernumber"]["errors"] == ["ReadTimeout: Read timed out"]
+    assert waits(b["seq"]) == ["sleep 600", "sleep 1200"]        # 本次运行里先再试两次
+
+
+def test_on_stale_line_is_safe_for_health_and_v2(tmp_path):
+    r = on_rig(tmp_path, "stk_holdernumber")
+    b = r.cron(FAKE_RC_events="2")
+    line = b["cron"][-1]
+    assert "FAILED" not in line and "Traceback" not in line and not re.search(r" done [0-9-]+$", line)
+
+
+def test_on_retry_inside_the_run_can_clear_it(tmp_path):
+    r = on_rig(tmp_path, "stk_holdernumber")
+    b = r.daily(FAKE_RCS_events="2,0")
+    assert "events exit 0 TS" in b["status"] and "ALL DONE TS" in b["status"]
+    assert waits(b["seq"]) == ["sleep 600"]
+    assert "events retry rc=2 wait=600 TS" in b["status"]
+
+
+def test_on_lake_retried_then_fails_hard(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_lake="1")
+    assert waits(b["seq"]) == ["sleep 600", "sleep 1200"] and b["status"][-2:] == ["STOP at lake", "RESULT failed stop=lake TS"]
+    assert END in cron_failed(r) and r.last_end() == LAST and not production_done(r)
+    assert (r.logs / "freshness").read_text() == f"{END} failed stop=lake\n"
+    assert not any("download_events" in x for x in b["seq"])
+
+
+@pytest.mark.parametrize("api", ["namechange"])
+def test_on_critical_api_stops(tmp_path, api):
+    r = on_rig(tmp_path, api)
+    b = r.cron(FAKE_RC_events="2")
+    assert any(x.startswith("events gate: decision=critical") for x in b["status"])
+    assert "STOP at events" in b["status"] and END in cron_failed(r) and r.last_end() == LAST
+    assert not any("--compact" in x for x in b["seq"])
+
+
+def test_on_stk_limit_end_chunk_stops(tmp_path):
+    r = on_rig(tmp_path)
+    r.ckpt("stk_limit", **{"20261105": {"state": "done"}, "20261106": {"state": "failed", "error": "x"}})
+    b = r.daily(FAKE_RC_events="2")
+    assert b["rc"] == 2 and "STOP at events" in b["status"]
+
+
+def test_on_gate_crash_is_critical(tmp_path):
+    r = on_rig(tmp_path, "stk_holdernumber")
+    (r.w / "scripts/line_a/rel_gate.py").write_text("raise SystemExit(99)\n")
+    b = r.daily(FAKE_RC_events="2")
+    assert b["rc"] == 2 and "STOP at events" in b["status"]
+
+
+@pytest.mark.parametrize("api", ["stk_holdertrade", "share_float"])
+def test_on_veto_data_stale_holds_v2_only(tmp_path, api):
+    r = on_rig(tmp_path, api)
+    b = r.cron(FAKE_RC_events="2")
+    assert any(x.startswith("CORE DONE TS HOLD_V2") for x in b["status"]) and not any(x.startswith("ALL DONE") for x in b["status"])
+    assert any("quantmind.line_a.formal" in x for x in b["seq"]) and any("quantmind.line_a.ledger" in x for x in b["seq"])
+    assert not any("pipeline research" in x for x in b["seq"])   # F6 证据缺失：不跑
+    assert any(x.startswith("research skipped: F6 evidence stale") for x in b["status"])
+    assert r.last_end() == END and not production_done(r) and END not in cron_done(r) and END not in cron_failed(r)
+    assert any(x.startswith(f"TS HELD {END}") for x in b["cron"]) and b["cron"][-1].startswith(f"TS STALE {END} core_only")
+
+
+def test_on_held_day_is_followed_by_a_normal_day(tmp_path):
+    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
+    r.cron(FAKE_RC_events="2")
+    r.ckpt("share_float", **{"202610": {"state": "done"}})
+    r.manifest("share_float", "20261106", {"202610": {"state": "failed"}})
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
+    assert "ALL DONE TS" in b["status"] and r.last_end() == "2026-11-09" and production_done(r, "2026-11-09")
+    assert not production_done(r, END)                           # V2 看到 not_done：走已有的 rc 4 路径
+
+
+def test_on_claude_research_skipped_when_evidence_stale(tmp_path):
+    r = on_rig(tmp_path, "forecast")
+    (r.sc / "research_claude.json").write_text("{}")
+    b = r.daily(FAKE_RC_events="2", FAKE_CURL_RC="7")
+    assert not any("claude_research" in x for x in b["seq"])
+
+
+def test_on_fin_queues_soft_and_window_recovers(tmp_path):
+    r = on_rig(tmp_path)
+    (r.logs / "20261105").mkdir()
+    (r.logs / "20261105/status").write_text("fin_queues exit 0 t\n")
+    b = r.cron(FAKE_RC_fin_queues="3")
+    assert "fin_queues exit 3 TS (soft)" in b["status"] and "ALL DONE TS PARTIAL soft=fin_queues:rc=3" in b["status"]
+    assert r.last_end() == END and any("--queues-since 2026-11-05" in x for x in b["seq"])
+    (r.tmp / "exec.log").unlink()
+    r.ckpt("stk_limit", **{d: {"state": "done"} for d in ("20261105", "20261106", "20261109")})
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
+    assert any("--queues-since 2026-11-05" in x for x in b["seq"])     # 不是 LAST=11-06：上次三队列失败
+    assert any(x.startswith("fin_queues window from 2026-11-05") for x in b["status"])
+
+
+def test_on_stale_trigger_widens_the_window(tmp_path):
+    r = on_rig(tmp_path, "forecast")
+    r.manifest("forecast", "20261104")
+    r.manifest("forecast", "20261105", {"202610": {"state": "failed"}})
+    b = r.daily(FAKE_RC_events="2")
+    assert any("--queues-since 2026-11-04" in x for x in b["seq"])
+
+
+def test_on_index_extra_soft(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.daily(FAKE_RC_index_extra="1")
+    assert "ALL DONE TS PARTIAL soft=index_extra:rc=1" in b["status"]
+
+
+def test_on_cninfo_failure_holds_v2(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_cninfo="1")
+    assert any(x.startswith("CORE DONE TS HOLD_V2 soft=cninfo:rc=1") for x in b["status"]) and not production_done(r)
+
+
+def test_on_report_rc_failure_is_partial_not_hold(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_report_rc="3")
+    assert "ALL DONE TS PARTIAL soft=report_rc:rc=3" in b["status"] and production_done(r)
+
+
+@pytest.mark.parametrize("step,env", [("snapshot", {"FAKE_DATA_READY": "false"}), ("day_2026-11-06", {"FAKE_DAY_SKIPPED": "1"})])
+def test_on_silent_exit_0_without_data_is_a_failure(tmp_path, step, env):
+    r = on_rig(tmp_path)
+    b = r.cron(**env)
+    assert f"{step} exit 65 TS" in b["status"] and f"STOP at {step}" in b["status"] and r.last_end() == LAST and END in cron_failed(r)
+    assert not any("pipeline books" in x for x in b["seq"])
+
+
+@pytest.mark.parametrize("step,env", [("prices", "FAKE_RC_prices"), ("day_2026-11-06", "FAKE_RC_day"), ("books", "FAKE_RC_books"), ("events_cmp", "FAKE_RC_events_cmp")])
+def test_on_critical_steps_still_fail(tmp_path, step, env):
+    r = on_rig(tmp_path)
+    b = r.cron(**{env: "1"})
+    assert f"STOP at {step}" in b["status"] and END in cron_failed(r) and r.last_end() == LAST
+
+
+def test_on_day_list_without_end_is_a_failure(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_DAYS="")
+    assert "STOP at days" in b["status"] and r.last_end() == LAST
+
+
+def test_on_key_tail_failure_is_marked(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_formal="1")
+    assert production_done(r) and b["cron"][-1] == f"TS STALE {END} partial KEY=formal:rc=1" and r.last_end() == END
+
+
+def test_on_killed_in_the_tail_is_not_full(tmp_path):
+    """10-27：单元死在 research，formal、ledger 没跑。cron 入口看到 ALL DONE，但最终判定不是 full。"""
+    bus = on_rig(tmp_path, bus=True)
+    (bus.bin / "systemd-run").write_text(FAKE_SYSTEMD_RUN.replace(
+        'exec "$@"', 'setsid "$@" & p=$!; while ! grep -q "^research start" "$STATUS" 2>/dev/null; do /bin/sleep 0.05; done; kill -9 -- -$p; exit 1'))
+    b = bus.cron(STATUS=str(bus.logs / TAG / "status"), FAKE_RESEARCH_HANG="1")
+    assert any(x.startswith("research start") for x in b["status"])
+    assert f"TS done {END}" in b["cron"] and b["cron"][-1].startswith(f"TS STALE {END} partial tail=research:no-exit KEY=formal:missing")
+
+
+# ---------------------------------------------------------------- 重试与日期
+EPOCH = {"aedt_0030": "2026-11-07T00:30:00+11:00", "aedt_0130": "2026-11-07T01:30:00+11:00", "aedt_0259": "2026-11-07T02:59:00+11:00",
+         "aedt_0300": "2026-11-07T03:00:00+11:00", "aedt_0330": "2026-11-07T03:30:00+11:00", "bj_1959": "2026-11-07T19:59:00+08:00",
+         "bj_2000": "2026-11-07T20:00:00+08:00", "aest_0130": "2027-05-07T01:30:00+10:00", "aest_0200": "2027-05-07T02:00:00+10:00"}
+WANT = {"aedt_0030": "2026-11-06", "aedt_0130": "2026-11-06", "aedt_0259": "2026-11-06", "aedt_0300": "2026-11-06", "aedt_0330": "2026-11-06",
+        "bj_1959": "2026-11-06", "bj_2000": "2026-11-07", "aest_0130": "2027-05-06", "aest_0200": "2027-05-06"}
+
+
+@pytest.mark.parametrize("name", sorted(EPOCH))
+def test_on_end_never_runs_ahead_of_beijing_close(tmp_path, name):
+    from datetime import datetime
+    r = on_rig(tmp_path)
+    r.set_last_end("2027-12-31")                                 # 只看日期，不运行
+    b = r.cron(None, QM_REL_NOW=str(int(datetime.fromisoformat(EPOCH[name]).timestamp())))
+    assert any(f"END={WANT[name]} " in x for x in b["cron"])
+    assert not (r.logs / WANT[name].replace("-", "")).exists()
+
+
+def test_baseline_end_jumps_after_beijing_midnight_but_on_does_not(tmp_path):
+    """基线在 AEDT 03:30 的日期是下一个北京日；on 模式留在已收盘的那一天。"""
+    from datetime import datetime
+    now = int(datetime.fromisoformat("2026-11-07T03:30:00+11:00").timestamp())
+    day = subprocess.run(["date", "-d", f"@{now}", "+%F"], env={**os.environ, "TZ": "Asia/Shanghai"}, capture_output=True, text=True).stdout.strip()
+    assert day == "2026-11-07"
+    t = subprocess.run(["date", "-d", f"@{now - 72000}", "+%F"], env={**os.environ, "TZ": "Asia/Shanghai"}, capture_output=True, text=True).stdout.strip()
+    assert t == "2026-11-06"
+
+
+def test_on_retry_after_failure_resumes_at_the_failed_step(tmp_path):
+    """重试 cron 的情形：第一次在 lake 之后失败，第二次跳过成功的步骤，LAST 不变。"""
+    r = on_rig(tmp_path, "namechange")
+    r.cron(FAKE_RC_events="2")
+    assert r.last_end() == LAST
+    (r.tmp / "exec.log").unlink()
+    r.ckpt("namechange", **{"202610": {"state": "done"}})
+    b = r.cron()
+    assert "lake skip (done)" in b["status"] and "ALL DONE TS" in b["status"]
+    assert not any("update_lake_latest" in x for x in b["seq"]) and sum("--refresh-recent 2" in x for x in b["seq"]) == 1
+    assert any(f"END={END} LAST={LAST} " in x for x in b["cron"]) and r.last_end() == END
+    assert production_done(r)
+
+
+def test_on_rerun_after_soft_event_does_not_refetch(tmp_path):
+    """events 已判陈旧、下游又失败：重跑时 events 跳过，否则 compact 不会重做，陈旧清单却会变空。"""
+    r = on_rig(tmp_path, "stk_holdernumber")
+    r.cron(FAKE_RC_events="2", FAKE_RC_prices="1")
+    (r.tmp / "exec.log").unlink()
+    b = r.cron()
+    assert "events skip (done)" in b["status"] and not any("--refresh-recent 2" in x for x in b["seq"])
+    assert "ALL DONE TS PARTIAL stale=stk_holdernumber@2026-11-05" in b["status"]
+
+
+def test_on_retry_with_nothing_owed_is_a_no_op(tmp_path):
+    """没有失败时重试行什么也不做；有没有这一行，第一次运行的结果都一样。"""
+    r = on_rig(tmp_path)
+    first = r.cron()
+    n = len(first["seq"])
+    b = r.cron()
+    assert not any("update_lake_latest" in x for x in b["seq"][n:]) and not any("systemd-run" in x for x in b["seq"][n:])
+    assert r.last_end() == END and sum(x.endswith(f"done {END}") for x in b["cron"]) == 1
+
+
+def test_on_retry_during_a_running_day_exits(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_FLOCK_N_RC="1")
+    assert b["cron"] == ["TS already running"] and not b["seq"]
+
+
+def test_on_retry_when_unit_still_running_is_not_failed(tmp_path):
+    r = on_rig(tmp_path, bus=True)
+    b = r.cron(FAKE_ACTIVE_RC="0")
+    assert b["cron"][-1] == f"TS qm-daily-{TAG} still running: nothing to do" and not cron_failed(r)
+    assert not any(x.startswith("systemd-run") for x in b["seq"])
+
+
+@pytest.mark.parametrize("content", [None, "", "garbage\n", "2026-11\n"])
+def test_on_unreadable_last_end_does_not_guess(tmp_path, content):
+    r = on_rig(tmp_path)
+    (r.logs / "last_end").unlink()
+    if content is not None:
+        (r.logs / "last_end").write_text(content)
+    b = r.cron()
+    assert b["rc"] == 1 and "last_end unreadable" in b["cron"][-1] and not b["seq"]
+
+
+def test_on_last_end_write_is_atomic_and_never_goes_back(tmp_path):
+    r = on_rig(tmp_path)
+    r.cron()
+    assert not (r.logs / "last_end.tmp").exists() and r.last_end() == END
+    r.cron("2026-11-05")                                         # 更早的 END：不运行、不回退
+    assert r.last_end() == END
+
+
+def test_on_trade_cal_without_answer_uses_local_calendar(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_OPEN="", FAKE_OPEN_LOCAL="1")
+    assert any("local calendar says open=1" in x for x in b["cron"]) and any("ALL DONE" in x for x in b["status"])
+    r2 = on_rig(tmp_path / "x")
+    b = r2.cron(FAKE_OPEN="", FAKE_OPEN_LOCAL="0")
+    assert not b["status"] and r2.last_end() == LAST
+
+
+def test_baseline_treats_missing_open_as_closed(tmp_path):
+    r = Rig(tmp_path, git_show(DAILY), git_show(CRON))
+    r.set_last_end()
+    b = r.cron(FAKE_OPEN="")
+    assert not b["status"]
+
+
+# ---------------------------------------------------------------- 脚本文本
+def test_cron_comment_states_the_timezone_constraint():
+    t = current(CRON)
+    assert "AEDT 03:00" in t and "AEST 02:00" in t and "30 1 * * *" in t
+
+
+def test_status_lines_parse_back():
+    st = gate.parse_status("events stale rc=2 2026-11-07 00:40:46 (decision=stale)\nevents skip (done)\nRESULT partial x\nALL DONE t PARTIAL y\n")
+    assert st["steps"]["events"]["state"] == "stale" and st["all_done"]
+    assert gate.parse_status("CORE DONE t HOLD_V2 z\n")["core_done"]
