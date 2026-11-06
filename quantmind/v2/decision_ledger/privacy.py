@@ -24,15 +24,17 @@ AMOUNT_RE = re.compile(
     rf"|{_NUM}(?:万股|亿股|千股|万手|万元|亿元|千元|百万|千万|个亿|万|亿|美元|港元|人民币|{_CUR}|元|块|圆)"
     rf"|{_NUM}股(?![东票份价本权息])"
     rf"|{_NUM}手(?![续册])"
-    rf"|[{_CN}]+\s*个?\s*(?:万股|亿股|千股|百股|万手|万元|亿元|千元|百元|美元|港元|元|块|圆|万|亿)"
-    rf"|[{_CN}]+\s*股(?![东票份价本权息])"
-    rf"|[{_CN}]+\s*手(?![续册])",
+    rf"|[{_CN}半]+[来多余几]?\s*个?\s*(?:万股|亿股|千股|百股|万手|万元|亿元|千元|百元|美元|港元|元|块|圆|万|亿)"
+    rf"|{_NUM}[千百](?:万|元|块|股|手)?(?!分)"
+    rf"|[{_CN}]+[来多余几]?\s*股(?![东票份价本权息])"
+    rf"|[{_CN}]+[来多余几]?\s*手(?![续册])",
     re.IGNORECASE,
 )
 
 # 用户自由文本（--note、--falsify）更严：是账本里唯一由人手写的入口，宁可拒绝
 _MONEY_WORD = "(?:持有|持仓|本金|资金|市值|成本|账户|规模|买了|卖了|买入|卖出|加仓|减仓|亏|赚|盈利|浮盈|浮亏)"
 _NOT_MONEY = r"(?!\s*(?:个?交易日|日|天|周|个月|月|年|次|成|%|％))"
+_USER_WORD_RE = re.compile(rf"[万亿萬億]|thousand|million|billion|hundred|\d\s*e\s*\d|[{_CN}]+[来多余几]?\s*[千百股手元块]", re.IGNORECASE)
 _DATE_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}")
 _BIG_RE = re.compile(r"(?<![\d.])\d{4,}(?:\.\d+)?(?![\d.]*\s*[%％])")
 _NEAR_RE = re.compile(rf"{_MONEY_WORD}[^，。；;,\n]*?(?<![\d.])\d[\d,，]*(?:\.\d+)?(?![\d.,，]){_NOT_MONEY}")
@@ -53,11 +55,14 @@ class PrivacyError(ValueError):
 
 
 def assert_user_text(text: str | None) -> None:
-    """用户写的文字：金额样式、资金词后面跟数字、四位以上的裸数都拒绝。比例、持有天数、三位以内的价位放行。"""
+    """用户写的文字：金额样式、万亿等量级词（“万一”“万科”也会被拒）、资金词后面跟数字、四位以上的裸数都拒绝。
+
+    比例、持有天数、三位以内的价位放行。
+    """
     if not text:
         return
     t = _DATE_RE.sub(" ", text)
-    if AMOUNT_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t) or _NEAR_CN_RE.search(t):
+    if AMOUNT_RE.search(t) or _USER_WORD_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t) or _NEAR_CN_RE.search(t):
         raise PrivacyError("用户文字里有金额、股数或资金规模样式的内容")
 
 

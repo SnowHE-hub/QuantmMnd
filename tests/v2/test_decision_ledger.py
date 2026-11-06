@@ -762,6 +762,22 @@ def test_user_text_rejects_bare_money_context(t):
         assert_user_text(t)
 
 
+@pytest.mark.parametrize("t", ["五千", "三百", "三十来万", "十多万", "半个亿", "一百来股", "五千多", "1千", "1.5 million", "3 thousand", "two hundred", "1.2e6", "1e4", "万一跌了"])
+def test_user_text_rejects_fuzzy_amounts(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["三十来万", "十多万", "半个亿", "一百来股", "1千", "3千块", "2百股"])
+def test_frozen_text_masks_fuzzy_amounts(t):
+    assert find_violation({"a": t}) is not None and find_violation({"a": scrub(t)}) is None
+
+
+@pytest.mark.parametrize("t", ["3 百分点", "涨幅 5 百分位"])
+def test_frozen_text_keeps_percentile_words(t):
+    assert scrub(t) == t
+
+
 def test_user_text_none_is_fine():
     assert_user_text(None)
     assert_user_text("")
