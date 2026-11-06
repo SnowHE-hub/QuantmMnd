@@ -372,3 +372,92 @@ def test_materials_judge_a1_to_a4():
     assert "不构成投资建议" in t and "beta 约 2.03" in t and "22% ～ 33%" in t and "2.25 × L" in t
     for bad in ("历史上这是更稳的办法", "历史上没有一个触发过的止损方案", "约 2.4", "25% ～ 33%", "47 年"):
         assert bad not in t
+
+
+# ------------------------------------------------------------------ E1-6：F3 分数留档
+def _f3_root(tmp_path, end="2026-11-20"):
+    from quantmind.v2.forward import f3_manifest as F
+    return F, _root(tmp_path, end)
+
+
+def _rewrite_score(root, day):
+    """模拟有人在留档之后重跑：改写当前生效的 ENS 分数文件。"""
+    o = json.loads((root / "data/line_a_v2/runs" / day / "day_x.json").read_text(encoding="utf-8"))["outputs"]
+    x = pd.read_parquet(o["ens_20d"])
+    x["ENS"] = x["ENS"] + 1.0
+    x.to_parquet(o["ens_20d"])
+
+
+def test_f3_record_never_overwrites_and_check_is_clean(tmp_path):
+    F, root = _f3_root(tmp_path)
+    w = F.record(root)
+    g, _ = F.grid_so_far(root)
+    assert len(w) == len(g) >= 2 and g[0] == pd.Timestamp("2026-10-14")
+    rec = json.loads(w[0].read_text(encoding="utf-8"))
+    assert set(rec["files"]) == set(F.KEYS) and rec["label_due_20d"] == str(E.due(g[0], 20, CAL).date())
+    before = w[0].read_bytes()
+    _rewrite_score(root, "2026-10-14")
+    assert F.record(root) == [] and w[0].read_bytes() == before        # 第一次记录就是基准
+    _rewrite_score(root, "2026-10-14")
+
+
+def test_f3_alerts_on_change_and_missing(tmp_path):
+    F, root = _f3_root(tmp_path)
+    F.record(root)
+    c = F.check(root)
+    assert c["n_ok"] == c["n_grid"] and not any(c[k] for k in ("changed", "not_recorded", "no_run", "late", "incomplete"))
+    assert "告警" not in "\n".join(F.status_lines(c))
+    _rewrite_score(root, "2026-10-14")
+    (root / F.OUT_REL / "2026-10-21.json").unlink()
+    c = F.check(root)
+    assert c["changed"] == ["2026-10-14（ens_20d）"] and c["not_recorded"] == ["2026-10-21"] and c["n_ok"] == c["n_grid"] - 2
+    t = "\n".join(F.status_lines(c))
+    assert "告警：分数在留档之后变了" in t and "2026-10-14" in t and "告警：有分数但没有留档" in t
+
+
+def test_f3_alerts_when_recorded_after_due_or_no_run(tmp_path):
+    import shutil
+    from datetime import datetime, timezone
+    F, root = _f3_root(tmp_path)
+    shutil.rmtree(root / "data/line_a_v2/runs/2026-10-21")
+    F.record(root, now=datetime(2026, 12, 31, tzinfo=timezone.utc))
+    c = F.check(root)
+    assert c["no_run"] == ["2026-10-21"] and "2026-10-14" in c["late"]
+    assert not (root / F.OUT_REL / "2026-10-21.json").exists()
+
+
+def test_f3_never_touches_prices_or_labels(tmp_path, monkeypatch):
+    F, root = _f3_root(tmp_path)
+    monkeypatch.setattr(E, "forward_labels", lambda *a, **k: pytest.fail("留档不应算标签"))
+    real = pd.read_parquet
+
+    def only_calendar(path, *a, **k):
+        assert "trade_cal" in str(path), f"留档只读交易日历，不读 {path}"
+        return real(path, *a, **k)
+    monkeypatch.setattr(pd, "read_parquet", only_calendar)
+    F.record(root)
+    monkeypatch.undo()
+    before = {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
+    monkeypatch.setattr(E, "forward_labels", lambda *a, **k: pytest.fail("检查不应算标签"))
+    F.check(root)
+    assert {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_status_script_prints_alert_when_no_manifest(tmp_path):
+    root = _root(tmp_path, "2026-11-20")
+    env = {"PYTHONPATH": str(REPO), "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+    import sys
+    r = subprocess.run([sys.executable, str(REPO / "scripts/v2/ens_forward_status.py"), "--root", str(root)], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "告警：有分数但没有留档" in r.stdout and "0 段到期" in r.stdout
+
+
+def test_daily_v2_records_f3_softly():
+    src = (REPO / "scripts/v2/daily_v2.sh").read_text(encoding="utf-8")
+    a, b = src.index("# 旁路（M1）"), src.index('say "finished rc=$FINAL"')
+    assert 'f3_manifest.py" || say "f3_manifest failed (soft)"' in src[a:b] and "FINAL=" not in src[a:b]
+
+
+def test_frozen_eval_module_not_changed_by_manifest():
+    """留档是新文件：冻结的 ens_eval.py 不引用它。"""
+    assert "f3_manifest" not in (REPO / "quantmind/v2/forward/ens_eval.py").read_text(encoding="utf-8")
+

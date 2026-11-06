@@ -265,9 +265,10 @@ for r in days:
 EOF
 )
 say "run manifest: $(echo "$MAN" | tr '\n' ' ')"
-# 旁路（M1）：纸面账户的沪深 300 + 现金对照。只读账本，失败不影响本次 rc；测试（QM_V2_OUT）和 dry-run 不跑。
+# 旁路（M1）：纸面账户的沪深 300 + 现金对照，以及 F3 分数留档。失败不影响本次 rc；测试（QM_V2_OUT）和 dry-run 不跑。
 if [ "$DRY" = 0 ] && [ -z "${QM_V2_OUT:-}" ]; then
   PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/paper_control.py" || say "paper_control failed (soft)"
+  PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/f3_manifest.py" || say "f3_manifest failed (soft)"
 fi
 say "finished rc=$FINAL"
 exit "$FINAL"

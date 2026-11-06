@@ -78,6 +78,67 @@ def test_portfolio_stop_clears_all_positions_until_rebalance():
     assert np.isclose(nav.at[DAYS[44], "cash"], nav.at[DAYS[44], "equity"])
 
 
+C = "000003.SZ"
+
+
+def _prices_with_locked_buy() -> pd.DataFrame:
+    """C 在第 26 到 37 天一字涨停，买单一直挂着；B 在第 35 天下跌。"""
+    px = _prices(35)
+    rows = []
+    c = 30.0
+    for i, d in enumerate(DAYS):
+        pre = c
+        if 26 <= i <= 37:
+            c = pre * 1.05
+        rows.append({"ts_code": C, "trade_date": d, "open": c, "high": c, "low": c, "close": c, "pre_close": pre,
+                     "vol": 1e9, "amount": 1e9 * c, "adj_factor": 1.0})
+    return pd.concat([px, pd.DataFrame(rows)], ignore_index=True)
+
+
+def _scores3() -> pd.DataFrame:
+    return pd.DataFrame([{"as_of": DAYS[i], "ticker": t, "score": s} for i in (25, 45) for t, s in ((C, 3.0), (A, 2.0), (B, 1.0))])
+
+
+def _cfg3() -> SimConfig:
+    return SimConfig(aum=1e6, top_n=3, rebalance_step=1, universe_size=None, buffer_mult=None, participation=None)
+
+
+def _buys(r, t):
+    x = r["trades"].assign(date=lambda z: pd.to_datetime(z["date"]))
+    return list(x[(x["ticker"] == t) & (x["side"] == "buy")]["date"])
+
+
+def test_portfolio_stop_cancels_pending_buys():
+    """M28：组合止损要撤掉挂着的买单，钱留到下一调仓日。"""
+    base = M.StopSim(_scores3(), _market(_prices_with_locked_buy()), _cfg3(), start=DAYS[0], end=DAYS[-1]).run()
+    assert _buys(base, C)[0] == DAYS[38]                                # 不止损时，打开涨停后就买到了
+    sim = M.StopSim(_scores3(), _market(_prices_with_locked_buy()), _cfg3(), start=DAYS[0], end=DAYS[-1], port=0.02)
+    r = sim.run()
+    assert sim.n_port_stops == 1 and _buys(r, C)[0] == DAYS[46]
+
+
+def test_portfolio_stop_fires_once_while_sells_are_blocked():
+    """M30：卖单被跌停挡住、持仓还在时，同一段不重复触发。"""
+    px = _prices(35)
+    b = px["ts_code"] == B
+    for i in (36, 37, 38):                                              # B 继续一字跌停，卖不掉
+        d = px["trade_date"] == DAYS[i]
+        pre = float(px.loc[b & (px["trade_date"] == DAYS[i - 1]), "close"].iloc[0])
+        px.loc[b & (px["trade_date"] >= DAYS[i]), ["open", "high", "low", "close"]] = pre * 0.91
+        px.loc[b & d, "pre_close"] = pre
+    sim = M.StopSim(_scores(), _market(px), _cfg(), start=DAYS[0], end=DAYS[-1], port=0.03)
+    r = sim.run()
+    assert sim.n_port_stops == 1
+    assert r["nav"].at[DAYS[37], "n_pos"] == 1                          # 持仓确实还在，重复触发的条件是满足的
+
+
+def test_rebalance_resets_peak():
+    """M31：调仓日重置段内峰值。跌在调仓日当天不算本段回撤，下一天不触发。"""
+    sim = M.StopSim(_scores(), _market(_prices(45)), _cfg(), start=DAYS[0], end=DAYS[-1], port=0.03)
+    sim.run()
+    assert sim.n_port_stops == 0
+
+
 def test_stop_study_stays_in_research_period_and_writes_no_config():
     src = (REPO / "scripts/v2/m1_stop_study.py").read_text(encoding="utf-8")
     assert "alpha_prices_panel_v6_20261009" in src and 'pd.Timestamp("2026-10-09")' in src

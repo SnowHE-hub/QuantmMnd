@@ -1,6 +1,6 @@
 {
  "agent": "Sub-M1",
- "updated_at": "2026-11-07T08:40:00+11:00",
+ "updated_at": "2026-11-07T08:45:00+11:00",
  "tasks": {
   "M1": {
    "status": "handed_back_for_judge",
@@ -12,7 +12,7 @@
     "3c9a411",
     "d8fadee"
    ],
-   "notes": "预登记 551b9a4；Judge conditional 后的修正在增补 docs/v2/prereg/M1_addendum_20261107.md；E1 待办在首个看点 2027-03-04 前做，见增补第 7 节。验收由独立 Judge 做。",
+   "notes": "预登记 551b9a4；Judge conditional 后的修正在增补 docs/v2/prereg/M1_addendum_20261107.md；E1 待办在首个看点 2027-03-04 前做，见增补第 7 节。验收由独立 Judge 做。 E1-6 已提前完成，见增补第 9 节。",
    "blockers": []
   }
  }
