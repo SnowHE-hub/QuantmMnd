@@ -1,11 +1,12 @@
 # U22 结果：Claude 能否代替 DeepSeek 做 A1
 
-Sub1，2026-11-06。预登记：`docs/v2/prereg/U22_claude_vs_deepseek.md`。本文件的数字由 `scripts/v2/u22_e1.py verdict` 和 `/home/lenovo/c3_scratch/u22_desc.py` 从 `data/line_a_v2/v2/u22_e1/e1/results.jsonl` 算出，判定由 Judge 重算。**盲审结论留空，所以预登记第 7 节的判定还没有定下来。**
+Sub1，2026-11-06。预登记：`docs/v2/prereg/U22_claude_vs_deepseek.md`。本文件的数字由 `scripts/v2/u22_e1.py verdict` 和 `/home/lenovo/c3_scratch/u22_desc.py` 从 `data/line_a_v2/v2/u22_e1/e1/results.jsonl` 算出，判定由 Judge 重算。**HM 的盲审结论已填，HH 的留空，所以预登记第 7 节的判定还没有定下来。**
 
 ## 1. 结论
 
-- **预登记第 7 节的状态：等盲审。** HH、HM 都通过 Q1–Q5。按规则先审 HM。
-- **HM 盲审通过时是 O2：Haiku 可代替，只负担得起减量。** 方案是 `claude-haiku-5-5`、effort medium、加提示缓存、全角色每天 8 案，投影 0.479 美元 / 天。另一个可选方案是 40 案只跑 A1 + F9，0.259 美元 / 天。两者由用户选。
+- **预登记第 7 节的状态：HM 被盲审否决，等 HH 盲审。** HH、HM 都通过 Q1–Q5，HM 负担的案数更多，所以先审 HM，结果是否决（本文第 7 节）。
+- **HH 盲审不否决时是 O2：Haiku 可代替，只负担得起减量。** 方案是 `claude-haiku-5-5`、effort high、加提示缓存、全角色每天 5 案，投影 0.411 美元 / 天。另一个可选方案是 40 案只跑 A1 + F9，0.380 美元 / 天。两者由用户选。
+- **HH 也被否决时是 O4：没有可负担的方案**，继续跳过 research，等 DeepSeek。
 - 全角色方案里的 A2–A4、A6、F9 没有验证过，是外推。只有 A1 有证据。
 - A1 上 Haiku 不差于 DeepSeek，点估计上召回还略高。留出集已看过，这是模型选择，不是策略证据。
 - **Sonnet 不是上界。** 它在 32 案上的有问题声明比例是 5.95%，高于 Haiku 和 DeepSeek，多数是 `value` 没填（本文第 4 节）。
@@ -41,7 +42,7 @@ Sub1，2026-11-06。预登记：`docs/v2/prereg/U22_claude_vs_deepseek.md`。本
 | Q4 出错 ≤ 5% | 0% 过 | 0% 过 | 0% |
 | Q5 严格声明数 ≥ 下限 | 19.48 ≥ 9.23 过 | 18.53 ≥ 9.23 过 | 17.31 ≥ 9.30 |
 | **Q1–Q5** | **通过** | **通过** | 按本文第 4 节算未通过 |
-| Q6 盲审 | 不审，除非 HM 被否决 | **待盲审** | 不适用 |
+| Q6 盲审 | **待盲审** | **否决** | 不适用 |
 
 只算 R7（40 案）：HH 召回差 −1.25pp [−2.92, 0.00]，有问题差 −0.10pp [−0.42, 0.20]；HM 召回差 −0.42pp [−2.08, 0.83]，有问题差 +0.24pp [−0.18, 0.68]。两者也都过 Q1–Q5。
 
@@ -107,7 +108,7 @@ Sub1，2026-11-06。预登记：`docs/v2/prereg/U22_claude_vs_deepseek.md`。本
 
 1. 通过 Q1–Q5 的 Haiku 候选：HH、HM。
 2. 最大全角色 N：HM 8 > HH 5，取 HM 先过 Q6。
-3. 判定计算的输出是 `pending_blind`，候选 HM。
+3. HM 盲审被否决（见下），按第 2 步换 HH。判定计算在 `{"HM": "veto"}` 下的输出是 `pending_blind`，候选 HH，这是最后一轮。
 
 | 盲审结果 | 判定 |
 |---|---|
@@ -118,9 +119,21 @@ Sub1，2026-11-06。预登记：`docs/v2/prereg/U22_claude_vs_deepseek.md`。本
 
 本实验不改生产。胜出不等于上线。
 
-**盲审结论（Q6）**：待填。
+**HM 的盲审结论（Q6）：否决。**
 
-- wrong：HM ___，R ___；unsure：HM ___，R ___。
+- wrong：HM 1，R 0；unsure：HM 4，R 2。
+- 差值 1；算上 unsure 的差值 5，≥ 4。
+- 差值本身没有到 4，但预登记第 8 节规定，把 unsure 算成 wrong 会改变结论就按否决计，这里改变了结论，所以否决。规则按原样执行。结果已用 `unblind` 从 `verdicts.jsonl` 和 `key.json` 重算，数字相同。
+
+盲审员说明的判断口径（只是描述，不改变否决）：
+- 6 条 unsure 的数字都核实无误，问题都在正文另一处材料支持不了的说法。
+- c030 是全批唯一 wrong，属措辞判断。
+
+这次盲审只依据所附材料，没有查 lake，和 U21 的盲审不同，这是预登记第 8 节的设计。
+
+**HH 的盲审结论（Q6）**：待填。
+
+- wrong：HH ___，R ___；unsure：HH ___，R ___。
 - 差值 ___，算上 unsure 的差值 ___。
 - 结果：___。
 
@@ -147,3 +160,5 @@ HH，k = 3，R7 顺序前 10 案。SH 没跑，HM 不在计划内。
 4. **κ 的定义有缺陷**：分子含跨案例的读（本文第 5 节）。按预登记用了 1.0，同时报告 0.9987，结论不变。
 5. **HH、HM 都是 Haiku**，没做多重比较校正，预登记第 6 节写明了。
 6. 改 `u22_e1.py` 的盲审部分之后只重跑了 `tests/v2/test_u22_e1.py`（65 passed），没有重跑全量。这个改动不碰运行路径和判定计算。
+7. **HH 的盲审包**：`/home/lenovo/c3_scratch/claim_check_20261106b/packet.jsonl`，sha256 `85b78c6f…`；`key.json` 在 `/home/lenovo/c3_scratch/u22_blind_key_hh/`；派工原文 `/home/lenovo/c3_scratch/u22_blind/dispatch_hh.txt`，与 `dispatch.txt` 只差路径，条数同为 80。规则和种子照预登记，字段与 HM 的包相同。配额是 reported_fact 27、computed 10、inference 2、counter_evidence 1，HM 是 28、9、2、1，因为分层比例按两边合计算。两个包只有 1 条声明相同，由新 Judge 审，不影响。
+8. **HH 的包里有 3 处 “Deepseek”**：都在同一条 R 声明所引的公开业绩预告记录里（`change_reason`，603893.SH，as_of 2025-08-14），是公司对行业的描述，与本实验无关。预登记第 8 节说包里不出现模型名，但证据是公开原始记录，不能改；跳过它又会改变种子决定的抽样。我选择保留原文、照常抽样，并把脚本的检查收窄：模型写的内容和包的结构里仍然不允许出现模型名和臂名，证据 record 里的只上报。这与 U21b 第 7 节“原文里偶然出现的这类字样不改，上报即可”的做法相同。请 Judge 判断是否接受。
