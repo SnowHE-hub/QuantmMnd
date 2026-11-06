@@ -57,7 +57,7 @@ st = json.load(open(p, encoding="utf-8"))
 now = datetime.now(cst)
 dead = datetime.fromisoformat(st["next_session"] + "T15:00:00+08:00")
 sec = st["sections"]
-mode = "有补建（backfilled=true）" if st["any_backfilled"] else "全部实时"
+mode = "还没有冻结成功的段" if not st["n_ok"] else "有补建（backfilled=true）" if st["any_backfilled"] else "全部实时"
 print(f"   决策日 {st['decision_date']}：冻结 {st['n_ok']}/{st['n_sections']} 段，{mode}；结果可见时刻 {st['result_visible_at'][:16]}（北京）")
 for k, v in sec.items():
     if v["status"] != "ok":

@@ -1052,6 +1052,11 @@ def test_health_flags_backfill_verify_failure_and_stale(tmp_path):
     assert "有补建" in o and "校验未通过" in o and "过期" in o
 
 
+def test_health_zero_sections_does_not_say_live(tmp_path):
+    o = run_health(tmp_path, status(n_ok=0)).stdout
+    assert "冻结 0/5 段，还没有冻结成功的段" in o and "全部实时" not in o
+
+
 def test_health_syntax():
     assert subprocess.run(["bash", "-n", str(REPO / "scripts/v2/v2_health.sh")]).returncode == 0
 
