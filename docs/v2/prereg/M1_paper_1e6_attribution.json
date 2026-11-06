@@ -1,0 +1,449 @@
+{
+ "beta_vs_pool_held_daily": 2.3957017871541235,
+ "entry_day": {
+  "date": "2026-10-29",
+  "held_gap": -0.0043921709651302725,
+  "pool_gap": -0.007560607268537157,
+  "held_open_to_close": -0.07084780806203647,
+  "pool_open_to_close": -0.02503467472416052
+ },
+ "brinson": {
+  "to_trough": {
+   "pool_ret_from_entry_open": -0.054010107148660516,
+   "held_ret_from_entry_open": -0.17382849113881113,
+   "allocation": -0.03346509947940902,
+   "selection": -0.08635328451074158
+  },
+  "to_end": {
+   "pool_ret_from_entry_open": 0.014965447696574477,
+   "held_ret_from_entry_open": -0.061217107387557625,
+   "allocation": -0.018886163686398002,
+   "selection": -0.0572963913977341
+  }
+ },
+ "tech_cluster": {
+  "pool_weight_tech_cluster": 0.2419904567143831,
+  "held_weight_tech_cluster_of_invested": 0.5856118784621774,
+  "pool_tech_ret_to_trough": -0.11331964369352326,
+  "pool_other_ret_to_trough": -0.03507585762219804
+ },
+ "meta": {
+  "account": "formal_aum_1e6",
+  "start": "2026-10-28",
+  "end": "2026-11-05",
+  "total_ret": -0.05683420147319984,
+  "max_drawdown": -0.15793409147319992,
+  "trough": "2026-11-03",
+  "n_trades": 29,
+  "n_rejects": 1
+ },
+ "data_checks": {
+  "position_price_vs_panel_max_abs": 0.0,
+  "position_rows_without_panel_price": 0,
+  "close_over_preclose_vs_pct_chg_max_abs_pct": 4.946066825706197e-05,
+  "adj_factor_changes_in_window": [],
+  "held_names_max_abs_daily_move": 0.17246871444823664,
+  "held_prior20_from_raw_close": -0.3946882861874644,
+  "prior20_window": [
+   "2026-09-22",
+   "2026-10-28"
+  ],
+  "held_prior20_from_pct_chg": -0.39462938052092966
+ },
+ "daily": [
+  {
+   "date": "2026-10-28",
+   "equity": 1000000.0,
+   "cash": 1000000.0,
+   "n_pos": 0,
+   "ret": 0.0,
+   "drawdown": 0.0,
+   "bench_pool_cum": 0.0,
+   "hs300_cum": 0.0,
+   "pool_mean_today": 0.026134146922465684,
+   "pool_median_today": 0.02002227171492199
+  },
+  {
+   "date": "2026-10-29",
+   "equity": 934718.1085268002,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": -0.06528189147319985,
+   "drawdown": -0.06528189147319985,
+   "bench_pool_cum": -0.0330415350269615,
+   "hs300_cum": -0.010292344746902105,
+   "pool_mean_today": -0.03235608291473447,
+   "pool_median_today": -0.03412698412698412
+  },
+  {
+   "date": "2026-10-30",
+   "equity": 877573.3185268001,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": -0.06113585419893641,
+   "drawdown": -0.1224266814731999,
+   "bench_pool_cum": -0.06776621831598162,
+   "hs300_cum": -0.024087249393969334,
+   "pool_mean_today": -0.03598459428061932,
+   "pool_median_today": -0.037745604963805524
+  },
+  {
+   "date": "2026-11-02",
+   "equity": 898457.7385268001,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": 0.02379792042340001,
+   "drawdown": -0.10154226147319989,
+   "bench_pool_cum": -0.041891237057028685,
+   "hs300_cum": -0.016394326146800586,
+   "pool_mean_today": 0.02765423974197093,
+   "pool_median_today": 0.02350427350427342
+  },
+  {
+   "date": "2026-11-03",
+   "equity": 842065.9085268001,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": -0.0627651447384332,
+   "drawdown": -0.15793409147319992,
+   "bench_pool_cum": -0.06328389016005664,
+   "hs300_cum": -0.018363805979925596,
+   "pool_mean_today": -0.021898814406648922,
+   "pool_median_today": -0.01747930082796678
+  },
+  {
+   "date": "2026-11-04",
+   "equity": 924848.2785268,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": 0.0983086586949331,
+   "drawdown": -0.07515172147320004,
+   "bench_pool_cum": -0.014065063150268231,
+   "hs300_cum": 0.004276531609648249,
+   "pool_mean_today": 0.05137626438770566,
+   "pool_median_today": 0.0438169425511199
+  },
+  {
+   "date": "2026-11-05",
+   "equity": 943165.7985268001,
+   "cash": 100348.27852680013,
+   "n_pos": 29,
+   "ret": 0.019805972963671703,
+   "drawdown": -0.05683420147319984,
+   "bench_pool_cum": 0.008860850473828785,
+   "hs300_cum": 0.007233579558919345,
+   "pool_mean_today": 0.023367909584229643,
+   "pool_median_today": 0.02114803625377637
+  }
+ ],
+ "worst": [
+  {
+   "ticker": "688183.SH",
+   "name": "生益电子",
+   "industry": "元器件",
+   "board": "STAR",
+   "cost": 33235.18,
+   "weight": 0.0332,
+   "pnl_to_trough": -7967.08,
+   "pnl_to_end": -5124.68,
+   "ret_to_trough": -0.2397,
+   "ret_to_end": -0.1542
+  },
+  {
+   "ticker": "688359.SH",
+   "name": "三孚新科",
+   "industry": "化工原料",
+   "board": "STAR",
+   "cost": 33215.0,
+   "weight": 0.0332,
+   "pnl_to_trough": -7826.0,
+   "pnl_to_end": -5055.05,
+   "ret_to_trough": -0.2356,
+   "ret_to_end": -0.1522
+  },
+  {
+   "ticker": "300502.SZ",
+   "name": "新易盛",
+   "industry": "通信设备",
+   "board": "CHINEXT",
+   "cost": 24900.0,
+   "weight": 0.0249,
+   "pnl_to_trough": -7564.0,
+   "pnl_to_end": -6339.0,
+   "ret_to_trough": -0.3038,
+   "ret_to_end": -0.2546
+  },
+  {
+   "ticker": "688048.SH",
+   "name": "长光华芯",
+   "industry": "半导体",
+   "board": "STAR",
+   "cost": 33241.15,
+   "weight": 0.0332,
+   "pnl_to_trough": -7512.1,
+   "pnl_to_end": -3295.95,
+   "ret_to_trough": -0.226,
+   "ret_to_end": -0.0992
+  },
+  {
+   "ticker": "688668.SH",
+   "name": "鼎通科技",
+   "industry": "通信设备",
+   "board": "STAR",
+   "cost": 33248.31,
+   "weight": 0.0332,
+   "pnl_to_trough": -7202.0,
+   "pnl_to_end": -3581.61,
+   "ret_to_trough": -0.2166,
+   "ret_to_end": -0.1077
+  },
+  {
+   "ticker": "688020.SH",
+   "name": "方邦股份",
+   "industry": "元器件",
+   "board": "STAR",
+   "cost": 33194.7,
+   "weight": 0.0332,
+   "pnl_to_trough": -7130.2,
+   "pnl_to_end": -3823.05,
+   "ret_to_trough": -0.2148,
+   "ret_to_end": -0.1152
+  },
+  {
+   "ticker": "301511.SZ",
+   "name": "德福科技",
+   "industry": "电气设备",
+   "board": "CHINEXT",
+   "cost": 31420.0,
+   "weight": 0.0314,
+   "pnl_to_trough": -6990.0,
+   "pnl_to_end": -2730.0,
+   "ret_to_trough": -0.2225,
+   "ret_to_end": -0.0869
+  },
+  {
+   "ticker": "300475.SZ",
+   "name": "香农芯创",
+   "industry": "元器件",
+   "board": "CHINEXT",
+   "cost": 32649.0,
+   "weight": 0.0326,
+   "pnl_to_trough": -6495.0,
+   "pnl_to_end": -3807.0,
+   "ret_to_trough": -0.1989,
+   "ret_to_end": -0.1166
+  },
+  {
+   "ticker": "301319.SZ",
+   "name": "唯特偶",
+   "industry": "元器件",
+   "board": "CHINEXT",
+   "cost": 31445.0,
+   "weight": 0.0314,
+   "pnl_to_trough": -6445.0,
+   "pnl_to_end": -1950.0,
+   "ret_to_trough": -0.205,
+   "ret_to_end": -0.062
+  },
+  {
+   "ticker": "688257.SH",
+   "name": "新锐股份",
+   "industry": "机械基件",
+   "board": "STAR",
+   "cost": 33192.72,
+   "weight": 0.0332,
+   "pnl_to_trough": -6398.48,
+   "pnl_to_end": -1752.08,
+   "ret_to_trough": -0.1928,
+   "ret_to_end": -0.0528
+  }
+ ],
+ "best": [
+  {
+   "ticker": "300857.SZ",
+   "name": "协创数据",
+   "industry": "IT设备",
+   "board": "CHINEXT",
+   "cost": 17666.0,
+   "weight": 0.0177,
+   "pnl_to_trough": -3864.0,
+   "pnl_to_end": -1266.0,
+   "ret_to_trough": -0.2187,
+   "ret_to_end": -0.0717
+  },
+  {
+   "ticker": "688535.SH",
+   "name": "华海诚科",
+   "industry": "半导体",
+   "board": "STAR",
+   "cost": 33217.83,
+   "weight": 0.0332,
+   "pnl_to_trough": -3837.24,
+   "pnl_to_end": 1427.49,
+   "ret_to_trough": -0.1155,
+   "ret_to_end": 0.043
+  },
+  {
+   "ticker": "002484.SZ",
+   "name": "江海股份",
+   "industry": "元器件",
+   "board": "MAIN",
+   "cost": 31572.0,
+   "weight": 0.0316,
+   "pnl_to_trough": -3744.0,
+   "pnl_to_end": -702.0,
+   "ret_to_trough": -0.1186,
+   "ret_to_end": -0.0222
+  },
+  {
+   "ticker": "000657.SZ",
+   "name": "中钨高新",
+   "industry": "小金属",
+   "board": "MAIN",
+   "cost": 31760.0,
+   "weight": 0.0318,
+   "pnl_to_trough": -3232.0,
+   "pnl_to_end": 792.0,
+   "ret_to_trough": -0.1018,
+   "ret_to_end": 0.0249
+  },
+  {
+   "ticker": "300283.SZ",
+   "name": "温州宏丰",
+   "industry": "电气设备",
+   "board": "CHINEXT",
+   "cost": 32256.0,
+   "weight": 0.0323,
+   "pnl_to_trough": -2624.0,
+   "pnl_to_end": -352.0,
+   "ret_to_trough": -0.0813,
+   "ret_to_end": -0.0109
+  }
+ ],
+ "by_industry": [
+  {
+   "industry": "元器件",
+   "n": 9,
+   "weight": 0.284,
+   "pnl_to_trough": -53580.28,
+   "pnl_to_end": -27427.73
+  },
+  {
+   "industry": "半导体",
+   "n": 4,
+   "weight": 0.1329,
+   "pnl_to_trough": -21367.07,
+   "pnl_to_end": -1324.26
+  },
+  {
+   "industry": "通信设备",
+   "n": 3,
+   "weight": 0.0912,
+   "pnl_to_trough": -20512.0,
+   "pnl_to_end": -13001.61
+  },
+  {
+   "industry": "电气设备",
+   "n": 4,
+   "weight": 0.1193,
+   "pnl_to_trough": -18509.56,
+   "pnl_to_end": -2301.42
+  },
+  {
+   "industry": "铜",
+   "n": 2,
+   "weight": 0.0607,
+   "pnl_to_trough": -7850.8,
+   "pnl_to_end": -2230.15
+  },
+  {
+   "industry": "化工原料",
+   "n": 1,
+   "weight": 0.0332,
+   "pnl_to_trough": -7826.0,
+   "pnl_to_end": -5055.05
+  },
+  {
+   "industry": "小金属",
+   "n": 2,
+   "weight": 0.0634,
+   "pnl_to_trough": -7716.0,
+   "pnl_to_end": 904.0
+  },
+  {
+   "industry": "机械基件",
+   "n": 1,
+   "weight": 0.0332,
+   "pnl_to_trough": -6398.48,
+   "pnl_to_end": -1752.08
+  },
+  {
+   "industry": "陶瓷",
+   "n": 1,
+   "weight": 0.0293,
+   "pnl_to_trough": -4242.0,
+   "pnl_to_end": -609.0
+  },
+  {
+   "industry": "铝",
+   "n": 1,
+   "weight": 0.0329,
+   "pnl_to_trough": -4193.0,
+   "pnl_to_end": -896.0
+  },
+  {
+   "industry": "IT设备",
+   "n": 1,
+   "weight": 0.0177,
+   "pnl_to_trough": -3864.0,
+   "pnl_to_end": -1266.0
+  }
+ ],
+ "by_board": [
+  {
+   "board": "CHINEXT",
+   "n": 10,
+   "weight": 0.2817,
+   "pnl_to_trough": -52876.0,
+   "pnl_to_end": -21819.0
+  },
+  {
+   "board": "MAIN",
+   "n": 8,
+   "weight": 0.2507,
+   "pnl_to_trough": -36597.0,
+   "pnl_to_end": -14380.0
+  },
+  {
+   "board": "STAR",
+   "n": 11,
+   "weight": 0.3654,
+   "pnl_to_trough": -66586.19,
+   "pnl_to_end": -18760.3
+  }
+ ],
+ "concentration": {
+  "n": 29,
+  "top5_weight": 0.16621044,
+  "top3_industry_weight": 0.53622846,
+  "share_of_trough_pnl_by_worst5": 0.24395346406706328
+ },
+ "style": {
+  "held_mean_ret_20d_before": -0.3946399036581529,
+  "pool_mean_ret_20d_before": -0.12929367023775512,
+  "held_median_circ_mv_yi": 173.40055719,
+  "pool_median_circ_mv_yi": 149.33246952
+ },
+ "held_mean_ret_window": -0.06682277150340613,
+ "pool_mean_ret_window": 0.007496740928000409,
+ "rejects": [
+  {
+   "date": "2026-10-29",
+   "ticker": "688498.SH",
+   "side": "buy",
+   "reason": "cannot_afford_one_lot",
+   "reason_cn": "买不起一个最小申报单位",
+   "name": "源杰科技"
+  }
+ ]
+}
