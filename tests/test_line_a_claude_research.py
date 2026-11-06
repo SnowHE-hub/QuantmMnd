@@ -854,6 +854,116 @@ def test_template_report_is_written_before_f9(tmp_path, monkeypatch):
     assert seen[0] is None and isinstance(seen[1], ClaudeLLM)
 
 
+# ---------------------------------------------------------------------------- Judge 复验二第 5 节：变异测试留下的缺口
+def test_cache_marker_lands_on_the_last_of_several_tool_results():
+    tc = [{"id": f"t{i}", "type": "function", "function": {"name": "get", "arguments": "{}"}} for i in range(3)]
+    msgs = [*MSGS, {"role": "assistant", "content": "", "tool_calls": tc}, *[{"role": "tool", "tool_call_id": f"t{i}", "content": f"数据{i}"} for i in range(3)]]
+    plain = cl.claude_messages(msgs)
+    b = cl.add_cache_markers({"messages": plain, "system": "s"})
+    blocks = b["messages"][-1]["content"]
+    assert [x["tool_use_id"] for x in blocks] == ["t0", "t1", "t2"]
+    assert ["cache_control" in x for x in blocks] == [False, False, True]
+    assert "cache_control" not in plain[-1]["content"][-1]       # 不修改传入的 body
+    # 工具预算用完的提示跟在 tool_result 后面时，文字才是最后一块
+    b = cl.add_cache_markers({"messages": cl.claude_messages([*msgs, {"role": "user", "content": "工具预算已用完"}]), "system": "s"})
+    blocks = b["messages"][-1]["content"]
+    assert [x["type"] for x in blocks] == ["tool_result"] * 3 + ["text"]
+    assert ["cache_control" in x for x in blocks] == [False, False, False, True]
+
+
+def test_cli_cannot_loosen_marker_max_cases(tmp_path):
+    _lake(tmp_path)
+    calls: list = []
+    st = _run(tmp_path, calls=calls, marker=_marker(tmp_path, max_cases=2), max_cases=4)
+    assert st["n_selected"] == 2 and len(calls) == 2
+
+
+def _spy_gates(monkeypatch) -> list:
+    made: list = []
+    real = cr.RunGate
+
+    def spy(*a, **k):
+        made.append(real(*a, **k))
+        return made[-1]
+    monkeypatch.setattr(cr, "RunGate", spy)
+    return made
+
+
+def test_gate_caps_case_phase_and_f9(tmp_path, monkeypatch):
+    """案例阶段留出 F9 的份额；F9 闸门在 [案例上限, 日上限] 之内。"""
+    _lake(tmp_path)
+    made = _spy_gates(monkeypatch)
+    _run(tmp_path)
+    case, f9 = made
+    assert case.cap_usd == pytest.approx(0.485) and f9.cap_usd == pytest.approx(0.5)
+    assert 0.485 <= f9.cap_usd <= 0.5
+
+
+def test_gate_caps_follow_a_tighter_marker(tmp_path, monkeypatch):
+    _lake(tmp_path)
+    made = _spy_gates(monkeypatch)
+    _run(tmp_path, marker=_marker(tmp_path, daily_cap_usd=0.2))
+    assert made[0].cap_usd == pytest.approx(0.185) and made[1].cap_usd == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("settled,f9_sends", [(0.49, True), (0.497, False)])
+def test_f9_uses_the_reserve_but_stops_at_the_daily_cap(tmp_path, settled, f9_sends):
+    """当天已用超过案例上限时 F9 还能发；放不下一次 F9 的占额（约 0.004 美元）就不发。"""
+    _lake(tmp_path)
+    inner = _fake_runner([])
+    sends = []
+
+    def runner(llm, lake, as_of, ticker, roles, out_root, reuse=None):
+        llm.budget.append(llm.ledger, {"utc": f"{TODAY}T01:00:00+00:00", "provider": "claude", "status": 200, "cost_usd": settled, "tag": cl.TAG, "as_of": "20261105"})
+        return inner(llm, lake, as_of, ticker, roles, out_root, reuse=reuse)
+
+    def t(u, h, b):
+        sends.append(b["max_tokens"])
+        return _reply(i=10, o=10)
+    st = _run(tmp_path, transport=t, runner=runner)
+    assert st["n_ok"] == 1 and bool(sends) is f9_sends and set(sends) <= {cr.F9_MIN_MAX_TOKENS}
+    assert st["day_spent_usd"] <= 0.5
+
+
+def test_reservation_is_held_across_retries(tmp_path, monkeypatch):
+    """重试期间请求可能已被计费，占额不能提前释放；成功后由调用行结算。"""
+    monkeypatch.setattr(cl.time, "sleep", lambda s: None)
+    b = _budget(tmp_path)
+    seen = []
+
+    def t(u, h, body):
+        seen.append(b.daily_state(AS_OF)[2])
+        return (529, {"error": {"message": "overloaded"}}) if len(seen) < 3 else _reply()
+    _llm(b, _gate(), t).chat(MSGS)
+    assert len(seen) == 3 and all(x > 0 for x in seen)
+    rows = [json.loads(x) for x in (tmp_path / "ledger/reservations.jsonl").read_text().splitlines()]
+    assert [r["kind"] for r in rows] == ["reserve"]
+    assert b.daily_state(AS_OF)[2] == 0
+
+
+def test_admit_estimates_from_the_dearest_case(tmp_path):
+    """前两案 0.22、0.06：按最贵的估，0.28 + 0.22 放不下；按最便宜的估会开第 3 案。"""
+    _lake(tmp_path)
+    assert cr.ADMIT_EST is max
+    costs = iter([0.22, 0.06, 0.06, 0.06, 0.06])
+    inner = _fake_runner([])
+
+    def runner(llm, lake, as_of, ticker, roles, out_root, reuse=None):
+        llm.chat([*MSGS, {"role": "user", "content": ticker}], meta={"role": "A1", "ticker": ticker}, max_tokens=int(next(costs) / 0.5 * 1e6))
+        return inner(llm, lake, as_of, ticker, roles, out_root, reuse=reuse)
+    st = _run(tmp_path, transport=lambda u, h, b: _reply(i=10, o=b["max_tokens"]), runner=runner)
+    assert _statuses(tmp_path) == ["ok", "ok", "budget", "budget", "budget"]
+    assert "开新案例" in st["cap_stop"] and st["usage"]["by_role"]["A1"]["calls"] == 2
+
+
+def test_status_records_a_breach_in_the_f9_phase(tmp_path):
+    _lake(tmp_path)
+    day = tmp_path / "data/line_a_v2_claude/research/daily/2026-11-05"
+    st = _run(tmp_path, runner=_priced_runner(1, 0.001), transport=lambda u, h, b: _reply(i=100_000 if b["max_tokens"] == cr.F9_MIN_MAX_TOKENS else 10, o=5))
+    assert st["cap_stop"] is None and st["breach"] and "比值" in st["breach"]
+    assert json.loads((day / "status.json").read_text(encoding="utf-8"))["breach"] == st["breach"]
+
+
 # ---------------------------------------------------------------------------- 下游
 def test_formal_and_brain_do_not_see_claude_root(tmp_path):
     from quantmind.line_a import brain, formal
