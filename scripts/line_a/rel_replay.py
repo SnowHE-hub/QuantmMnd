@@ -53,7 +53,7 @@ def first_attempt(text: str) -> dict:
 
 
 def failed_at(end: str, cron: str) -> str | None:
-    return next(iter(re.findall(rf"^(\S+ \S+) FAILED {end}", cron, re.M)), None)
+    return next(iter(re.findall(rf"^(\S+ \S+) FAILED {end}\b", cron, re.M)), None)
 
 
 def replay_day(end: str, text: str | None, cron: str) -> dict:
