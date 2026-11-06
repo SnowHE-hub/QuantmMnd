@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -19,20 +19,26 @@ import pandas as pd
 import pytest
 
 from quantmind.line_a import api_analytics as aa
-from quantmind.v2.decision_ledger import report as rp
 from quantmind.v2.decision_ledger import replay as rl
+from quantmind.v2.decision_ledger import report as rp
 from quantmind.v2.decision_ledger import score as sc
 from quantmind.v2.decision_ledger.__main__ import main as cli
-from quantmind.v2.decision_ledger.chain import Chain, ChainError, DuplicateKey, record_hash
+from quantmind.v2.decision_ledger.chain import Chain, ChainError, DuplicateKeyError, record_hash
 from quantmind.v2.decision_ledger.freeze import (
     SECTIONS,
-    BackfillRefused,
+    BackfillRefusedError,
     Sources,
     freeze_auto,
     freeze_day,
     make_item,
 )
-from quantmind.v2.decision_ledger.privacy import MASK, PrivacyError, assert_clean, scrub, text_sha256
+from quantmind.v2.decision_ledger.privacy import (
+    MASK,
+    PrivacyError,
+    assert_clean,
+    scrub,
+    text_sha256,
+)
 from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
 
 REPO = Path(__file__).resolve().parents[2]
@@ -152,7 +158,7 @@ def test_chain_refuses_protected_fields(chain):
 
 def test_chain_duplicate_key_and_clock_regression(chain, clock):
     chain.append(ev("a"))
-    with pytest.raises(DuplicateKey):
+    with pytest.raises(DuplicateKeyError):
         chain.append(ev("a"))
     clock.t -= timedelta(seconds=1)
     with pytest.raises(ChainError, match="倒退"):
@@ -208,7 +214,7 @@ def test_cutoff_is_beijing_0925_not_local():
     assert v2.astimezone(SYD).strftime("%H:%M") == "11:25"      # 冬令时
 
 
-@pytest.mark.parametrize("zone", [SYD, CST, timezone.utc])
+@pytest.mark.parametrize("zone", [SYD, CST, UTC])
 def test_backfilled_boundary_same_instant_any_zone(tmp_path, cal, zone):
     v = cal.result_visible_at("2026-11-06")
     c = Clock((v - timedelta(seconds=1)).astimezone(zone))
@@ -367,7 +373,7 @@ def test_live_mode_report_frozen_late_is_backfilled(chain, cal, src, clock):
 
 def test_backfill_needs_explicit_flag(chain, cal, src, clock):
     clock.t = cal.result_visible_at(D)
-    with pytest.raises(BackfillRefused):
+    with pytest.raises(BackfillRefusedError):
         freeze_day(chain, cal, src, D)
     assert chain.read() == []
 
@@ -629,13 +635,13 @@ BAR_DAYS = pd.bdate_range("2026-11-02", "2026-12-04")
 
 def make_market() -> dict:
     idx = BAR_DAYS
-    base = {t: 10.0 for t in TK}
+    base = dict.fromkeys(TK, 10.0)
     close = pd.DataFrame(base, index=idx)
     op, hi, lo, pre = close.copy(), close.copy(), close.copy(), close.copy()
     vol = pd.DataFrame(1000.0, index=idx, columns=TK)
     adj = pd.DataFrame(1.0, index=idx, columns=TK)
     e = idx[1]                                                       # 决策日 idx[0]，入场日
-    x1, x5 = e, idx[5]
+    x5 = idx[5]
     # A0001：开盘 10，低 9，高 12，收 11（E 当天）；第 5 日收 12
     op.loc[e:, "A0001.SZ"] = 10.0
     close.loc[e:, "A0001.SZ"] = 11.0
@@ -672,7 +678,7 @@ def mkt(monkeypatch):
 
 @pytest.fixture
 def deps(mkt):
-    ind = pd.Series({t: "电子" for t in TK[:7]} | {"B0001.SZ": "银行"})
+    ind = pd.Series(dict.fromkeys(TK[:7], "电子") | {"B0001.SZ": "银行"})
     return sc.ScoreDeps(market_fn=lambda: mkt, forward_fn=sc.default_forward, pool_fn=lambda d: (POOL, "测试池"), industry_fn=lambda d: ind, st_fn=lambda d: set())
 
 
@@ -833,7 +839,7 @@ def test_score_no_market_load_when_nothing_due(chain, cal, clock):
 # ---------------------------------------------------------------------------- 指标
 def fake_events(cal, n, *, side="sell", section="veto", backfilled=False, ret=-0.01, did=None, late=False, start=0, spacing=1, same_day=False):
     """n 笔不重复的决策（同日不同代码），打好分。"""
-    ev_, items, rows = [], [], []
+    ev_, items = [], []
     d0 = cal.days[cal.index("2026-11-02") + start]
     for i in range(n):
         d = d0 if same_day else cal.days[cal.index(d0) + i * spacing]

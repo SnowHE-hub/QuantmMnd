@@ -10,7 +10,7 @@ import json
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from quantmind.v2.decision_ledger.chain import Chain
@@ -28,7 +28,7 @@ DIAG_SIDE = {"坚定持有": ("hold", "none"), "分批止盈": ("sell", "sell"),
 BRAIN_SIDE = {"avoid_new_buy": ("sell", "none"), "review_holding": ("sell", "none"), "caution": ("risk", "none")}
 
 
-class BackfillRefused(RuntimeError):
+class BackfillRefusedError(RuntimeError):
     pass
 
 
@@ -60,7 +60,7 @@ def make_item(d: str, section: str, ticker: str, action: str, side_class: str, t
 def file_source(p: Path, root: Path) -> dict:
     data = p.read_bytes()
     return {"kind": "file", "path": str(p.relative_to(root)), "sha256": hashlib.sha256(data).hexdigest(),
-            "mtime": iso(datetime.fromtimestamp(p.stat().st_mtime, timezone.utc))}
+            "mtime": iso(datetime.fromtimestamp(p.stat().st_mtime, UTC))}
 
 
 def code_version() -> str | None:
@@ -334,7 +334,7 @@ def freeze_day(chain: Chain, cal: Calendar, src: Sources, d: str, *, allow_backf
         raise ValueError(f"{d} 还没收盘，不能冻结")
     vis = cal.result_visible_at(d)
     if now >= vis and not allow_backfill:
-        raise BackfillRefused(f"{d} 的结果已经可见（{iso(vis)}）；要补建就加 --allow-backfill，记录会标 backfilled=true")
+        raise BackfillRefusedError(f"{d} 的结果已经可见（{iso(vis)}）；要补建就加 --allow-backfill，记录会标 backfilled=true")
     ok, last_missing, drift = _index(chain.read(), d)
     ver = code_version()
     out = {}

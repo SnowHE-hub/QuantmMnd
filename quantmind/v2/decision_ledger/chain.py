@@ -27,7 +27,7 @@ class ChainError(RuntimeError):
     pass
 
 
-class DuplicateKey(ChainError):
+class DuplicateKeyError(ChainError):
     pass
 
 
@@ -67,7 +67,7 @@ class Chain:
             rows = self.read()
             key = event.get("key")
             if key is not None and any(r.get("key") == key for r in rows):
-                raise DuplicateKey(key)
+                raise DuplicateKeyError(key)
             now = self.clock()
             if rows and now < parse_ts(rows[-1]["recorded_at"]):
                 raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {rows[-1]['recorded_at']}")

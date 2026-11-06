@@ -19,9 +19,23 @@ from datetime import datetime
 from pathlib import Path
 
 from quantmind.v2.decision_ledger.chain import Chain
-from quantmind.v2.decision_ledger.freeze import OUT, SECTIONS, BackfillRefused, Sources, freeze_auto, freeze_day
+from quantmind.v2.decision_ledger.freeze import (
+    OUT,
+    SECTIONS,
+    BackfillRefusedError,
+    Sources,
+    freeze_auto,
+    freeze_day,
+)
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_clean
-from quantmind.v2.decision_ledger.report import DID, DID_ALIAS, UNRECORDED, load, metrics, user_status
+from quantmind.v2.decision_ledger.report import (
+    DID,
+    DID_ALIAS,
+    UNRECORDED,
+    load,
+    metrics,
+    user_status,
+)
 from quantmind.v2.decision_ledger.timing import CST, Calendar, iso
 
 PERSONAL = str(Path.home() / ".local/share/quantmind")
@@ -68,7 +82,7 @@ def cmd_freeze(a, root: Path, chain: Chain, cal: Calendar) -> int:
         d = a.date
         try:
             res = {d: freeze_day(chain, cal, src, d, allow_backfill=a.allow_backfill)}
-        except (BackfillRefused, ValueError) as e:
+        except (BackfillRefusedError, ValueError) as e:
             print(e, file=sys.stderr)
             return 2
     st = write_status(root, chain, cal, d, None)
