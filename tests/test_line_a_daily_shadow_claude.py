@@ -150,8 +150,8 @@ def test_marker_path_lives_under_scratch_and_switch_is_a_file_test():
 
 
 def test_only_additions_relative_to_baseline():
-    """基线的每一行都按原顺序留着：改动只是加行。"""
-    new = _current().splitlines()
+    """基线的每一行都按原顺序留着：U23 这次改动（提交 8021dad）只是加行。之后的改动由 test_line_a_reliability.py 比对。"""
+    new = subprocess.run(["git", "show", f"8021dad:{SCRIPT}"], cwd=REPO, capture_output=True, text=True, check=True).stdout.splitlines()
     it = iter(new)
     assert all(line in it for line in _baseline().splitlines())
     assert len(new) - len(_baseline().splitlines()) == 7

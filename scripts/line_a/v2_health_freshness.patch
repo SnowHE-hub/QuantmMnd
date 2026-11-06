@@ -1,0 +1,10 @@
+--- a/scripts/v2/v2_health.sh
++++ b/scripts/v2/v2_health.sh
+@@ -5,6 +5,7 @@
+ echo "== 现在 $(date '+%F %a %H:%M %Z')；WSL 内存 $(free -m | awk '/Mem/{print $7"/"$2" MB 可用"}')；磁盘 $(df -h / | awk 'NR==2{print $4" 可用"}')"
+ echo "== 生产影子（00:30）最近 done：$(grep -oE ' done [0-9-]+$' $L/cron.log | tail -1)；最近一行：$(tail -1 $L/cron.log | cut -c1-120)"
+ grep -E 'FAILED|Traceback' $L/cron.log | tail -2
++echo "   数据新鲜度（生产最后一次判定）：$(cut -c1-160 $L/freshness 2>/dev/null || echo '还没有判定（on 模式才写）')"
+ echo "== V2 每日增量（04:30/07:30）最近 3 行："; tail -3 $L/v2.log 2>/dev/null | cut -c1-160
+ echo "   已建日期：$(ls $D/daily | grep -E '^20' | tail -3 | tr '\n' ' ')"
+ echo "== 态势 v4（close 07:45/09:45，premarket 10:30）最近 4 行："; tail -4 $L/regime_v4.log 2>/dev/null | cut -c1-160

@@ -335,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retry-wait", type=float, default=120.0)
     ap.add_argument("--max-tickers", type=int, default=0, help="只处理前 N 只（试跑）")
     ap.add_argument("--queues-since", help="三队列模式：触发事件窗口的起点（不含），窗口终点 = --end")
+    ap.add_argument("--sweep-since", help="三队列模式：判断全市场对账用的窗口起点，缺省同 --queues-since")
     ap.add_argument("--recon-buckets", type=int, default=20)
     ap.add_argument("--repair-from-backup", type=Path)
     ap.add_argument("--plan", action="store_true")
@@ -380,7 +381,7 @@ def run_queues(tp, lake_dir: Path, a, end: str, tag: str) -> int:
     universe = sorted(sb.loc[alive, "ts_code"].astype(str).unique())
     cal = pd.to_datetime(pd.read_parquet(lake_dir / "trade_cal_sse.parquet")["cal_date"].astype(str))
     run_index = int((cal <= pd.Timestamp(end)).sum())
-    q = build_queues(lake_dir, lo, end, universe, run_index=run_index, buckets=a.recon_buckets)
+    q = build_queues(lake_dir, lo, end, universe, run_index=run_index, buckets=a.recon_buckets, sweep_since=a.sweep_since)
     qpath = lake_dir / "_checkpoints" / f"fin_queue_{lo}_{end}.parquet"
     q.to_parquet(qpath, index=False)
     by_q = q["queues"].str.split(",").explode().value_counts().to_dict() if len(q) else {}
