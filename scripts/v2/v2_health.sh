@@ -62,6 +62,8 @@ print(f"   决策日 {st['decision_date']}：冻结 {st['n_ok']}/{st['n_sections
 for k, v in sec.items():
     if v["status"] != "ok":
         print(f"   缺 {k}：{str(v.get('reason'))[:100]}")
+if st.get("drift"):
+    print(f"   冻结后内容有变（drift）：{'、'.join(st['drift'])}；账本保留冻结时的版本")
 v = st["chain"]["verify_ok"]
 age = (now - datetime.fromisoformat(st["run_at"])).total_seconds() / 3600
 print(f"   链 {st['chain']['n']} 条，校验{'通过' if v else '未通过' if v is False else '没跑'}；最近运行 {age:.1f} 小时前")

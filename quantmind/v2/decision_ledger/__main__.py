@@ -63,6 +63,7 @@ def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict |
     st = {"run_at": iso(chain.clock()), "decision_date": d, "next_session": cal.next_session(d), "result_visible_at": iso(cal.result_visible_at(d)),
           "all_ok": ok, "n_ok": sum(sec.get(x, {}).get("status") == "ok" for x in SECTIONS), "n_sections": len(SECTIONS),
           "any_backfilled": any(v.get("backfilled") for v in sec.values() if v.get("status") == "ok"), "sections": sec,
+          "drift": sorted({r["section"] for r in rows if r["kind"] == "drift" and r["decision_date"] == d}),
           "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]}}
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / "status.tmp"

@@ -1116,6 +1116,18 @@ def test_health_zero_sections_does_not_say_live(tmp_path):
     assert "冻结 0/5 段，还没有冻结成功的段" in o and "全部实时" not in o
 
 
+def test_health_shows_drift(tmp_path):
+    assert "drift" in run_health(tmp_path, status(drift=["premarket"])).stdout
+    assert "drift" not in run_health(tmp_path / "x", status(drift=[])).stdout
+
+
+def test_status_lists_drift(cli_env, cal, src, clock, capsys):
+    src.plan_fn = lambda d: plan(d) | {"notes": ["晚到"]}
+    freeze_day(cli_env, cal, src, D)
+    from quantmind.v2.decision_ledger.__main__ import write_status
+    assert write_status(cli_env.root, cli_env, cal, D, None)["drift"] == ["premarket"]
+
+
 def test_health_syntax():
     assert subprocess.run(["bash", "-n", str(REPO / "scripts/v2/v2_health.sh")]).returncode == 0
 

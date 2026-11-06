@@ -1,10 +1,10 @@
 {
   "agent": "Sub-D1",
-  "updated_at": "2026-11-07T04:10:00+11:00",
+  "updated_at": "2026-11-07T07:30:00+11:00",
   "tasks": {
     "D1": {
       "status": "awaiting_judge",
-      "commits": [],
+      "commits": ["270bd31", "007853a", "e2216da", "72256f9", "d7fb600", "32c0375"],
       "notes": ["决策账本：预登记 docs/v2/prereg/D1_decision_ledger.md；结果 docs/v2/prereg/D1_decision_ledger_results.md"],
       "blockers": []
     }
