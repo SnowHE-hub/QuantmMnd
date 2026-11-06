@@ -1092,6 +1092,19 @@ def test_daily_runs_in_order(tmp_path):
     assert seq == ["freeze", "score", "verify"]
 
 
+def test_daily_passes_ledger_dir_into_unit(tmp_path):
+    """systemd 单元不继承环境：假 run_unit 清空环境再跑，账本目录仍要传到。真实运行时这里漏过一次，写到了正式路径。"""
+    fu = tmp_path / "fake_unit.sh"
+    fu.write_text('#!/bin/bash\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec /usr/bin/env -i "$@"\n')
+    seen = tmp_path / "seen"
+    fp = tmp_path / "fake_py.sh"
+    fp.write_text(f'#!/bin/bash\necho "$QM_DECISION_LEDGER_DIR" >> {seen}\nexit 0\n')
+    fp.chmod(0o755)
+    env = {**os.environ, "QM_RUN_UNIT": str(fu), "QM_PY": str(fp), "QM_LOCK_DIR": str(tmp_path / "locks"), "QM_DECISION_LEDGER_DIR": "/x/y"}
+    assert subprocess.run(["bash", str(REPO / "scripts/v2/decision_ledger_daily.sh")], env=env, capture_output=True, text=True).returncode == 0
+    assert seen.read_text().split() == ["/x/y"] * 3
+
+
 def test_daily_single_instance(tmp_path):
     (tmp_path / "locks").mkdir()
     lk = tmp_path / "locks/decision_ledger.lock"

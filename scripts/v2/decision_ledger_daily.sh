@@ -32,7 +32,8 @@ step() {   # step <名字> <额外的 run_unit 选项...> -- <子命令...>
   while [ "$1" != "--" ]; do opts+=("$1"); shift; done
   shift
   bash "$RUN_UNIT" "${opts[@]}" --cwd "$REPO" "v2-dl-$name-$TS" -- \
-    env PYTHONPATH=. CUDA_VISIBLE_DEVICES= PYTHONUNBUFFERED=1 "$PY" -u -m quantmind.v2.decision_ledger "$@"
+    env PYTHONPATH=. CUDA_VISIBLE_DEVICES= PYTHONUNBUFFERED=1 QM_DECISION_LEDGER_DIR="${QM_DECISION_LEDGER_DIR:-}" \
+    "$PY" -u -m quantmind.v2.decision_ledger "$@"     # systemd 单元不继承环境，账本目录要显式传
 }
 
 say "freeze start"
