@@ -132,7 +132,7 @@ def test_ledger_readable_by_qmv2_provider_budget(tmp_path, qmv2):
     b = _budget(tmp_path, cfg=cfg)
     pb = qmv2.ProviderBudget(cfg, bucket=cl.BUCKET, today=lambda: TODAY)
     assert pb.ledger_dir == b.ledger_dir
-    llm = _llm(b, _gate(), lambda u, h, body: _reply(i=1000, o=20000, cr_=3000, cw=500))
+    llm = _llm(b, _gate(), lambda u, h, body: _reply(i=10, o=min(20000, body["max_tokens"]), cr_=30, cw=5))
     llm.chat(MSGS)
     llm.chat([*MSGS, {"role": "user", "content": "第二次"}], max_tokens=100)
     with cl._budget_lock(b.ledger_dir):
@@ -379,6 +379,7 @@ def test_key_only_in_header_and_tls_verified(tmp_path, monkeypatch, capsys):
     url, kw = calls[0]
     assert url == cl.CLAUDE_URL and kw["headers"]["x-api-key"] == KEY and kw["headers"]["anthropic-version"] == cl.ANTHROPIC_VERSION
     assert "verify" not in kw                                    # httpx 默认校验证书
+    assert isinstance(kw["timeout"], httpx.Timeout) and kw["timeout"].connect == 20 and kw["timeout"].read == 300.0
     assert KEY not in res.content
     for p in tmp_path.rglob("*"):
         if p.is_file():
@@ -612,7 +613,7 @@ def test_cap_truncates_cases_and_f9_still_has_reserve(tmp_path):
 def test_rerun_same_day_shares_the_cap_and_resumes(tmp_path):
     _lake(tmp_path)
     c1: list = []
-    t = lambda u, h, b: _reply(i=10, o=10000)                    # noqa: E731
+    t = lambda u, h, b: _reply(i=10, o=min(10000, b["max_tokens"]))    # noqa: E731
     cfg = _cfg(tmp_path / "b")
     _run(tmp_path, calls=c1, transport=t, runner=_fake_runner(c1, llm_calls=True), cfg=cfg)
     spent = ClaudeBudget(cfg, today=lambda: TODAY).daily_spent("20261105")
@@ -621,7 +622,8 @@ def test_rerun_same_day_shares_the_cap_and_resumes(tmp_path):
     assert c2 == [] and st["n_ok"] == 5 and st["day_spent_usd"] == pytest.approx(spent)
 
 
-@pytest.mark.parametrize("kw,why", [({"model": "claude-sonnet-5-5"}, "model"), ({"effort": "max"}, "model"), ({"cache": False}, "model"), ({"max_cases": 6}, "max_cases"),
+@pytest.mark.parametrize("kw,why", [({"expires": "2026-11-2x"}, "expires"), ({"expires": "2026-11-2 "}, "expires"), ({"expires": "2026-13-01"}, "expires"),
+                                    ({"model": "claude-sonnet-5-5"}, "model"), ({"effort": "max"}, "model"), ({"cache": False}, "model"), ({"max_cases": 6}, "max_cases"),
                                     ({"max_cases": 0}, "max_cases"), ({"daily_cap_usd": 0.51}, "daily_cap_usd"), ({"expires": "2026-12-01"}, "expires"),
                                     ({"expires": "2026-11-04"}, "到期")])
 def test_marker_can_only_tighten(tmp_path, kw, why):
@@ -669,6 +671,187 @@ def test_budget_yaml_missing_refuses(tmp_path):
     (tmp_path / "bad.yaml").write_text("a: [")
     with pytest.raises(cr.Refused):
         cr.load_budget_cfg(tmp_path / "bad.yaml")
+
+
+# ---------------------------------------------------------------------------- B1：串行，触线只丢排在后面的
+def _priced_runner(n_calls: int, cost_each: float):
+    """每案发 n_calls 次，每次花 cost_each 美元，全部成功才算完成。"""
+    inner = _fake_runner([])
+
+    def run(llm, lake, as_of, ticker, roles, out_root, reuse=None):
+        for i in range(n_calls):
+            llm.chat([*MSGS, {"role": "user", "content": f"{ticker} {i}"}], meta={"role": "A1", "ticker": ticker}, max_tokens=int(cost_each / 0.5 * 1e6))
+        return inner(llm, lake, as_of, ticker, roles, out_root, reuse=reuse)
+    return run
+
+
+def _statuses(tmp: Path) -> list[str]:
+    return list(pd.read_parquet(tmp / "data/line_a_v2_claude/research/daily/2026-11-05/f6_cases.parquet")["status"])
+
+
+def test_serial_by_default():
+    assert cr.WORKERS == 1 and cr.case_cfg(5)["workers"] == 1
+
+
+def test_cap_cut_loses_only_the_tail_in_priority_order(tmp_path, monkeypatch):
+    """不做准入时看日上限本身：串行，只有触线的那一案作废，前面的都留下。"""
+    _lake(tmp_path)
+    monkeypatch.setattr(cr, "ADMIT_EST", lambda d: 0.0)
+    st = _run(tmp_path, transport=lambda u, h, b: _reply(i=10, o=b["max_tokens"]), runner=_priced_runner(3, 0.07))
+    assert _statuses(tmp_path) == ["ok", "ok", "budget", "budget", "budget"]
+    assert st["n_ok"] == 2 and st["day_spent_usd"] <= 0.5 and "日上限" in st["cap_stop"]
+
+
+def test_admission_does_not_start_a_case_that_will_not_fit(tmp_path):
+    _lake(tmp_path)
+    sends = []
+
+    def t(u, h, b):
+        sends.append(1)
+        return _reply(i=10, o=b["max_tokens"])
+    st = _run(tmp_path, transport=t, runner=_priced_runner(3, 0.07))
+    assert _statuses(tmp_path) == ["ok", "ok", "budget", "budget", "budget"]
+    assert "开新案例" in st["cap_stop"] and len(sends) >= 6
+    assert st["usage"]["by_role"]["A1"]["calls"] == 6              # 第 3 案一次都没发
+
+
+def test_admission_first_case_needs_a_minimum(tmp_path):
+    b = _budget(tmp_path)
+    gate = _gate(0.04)
+    run = cr.admit(lambda *a, **k: pytest.fail("不该开案"), b, gate, log=lambda m: None)
+    with pytest.raises(BudgetExceededError):
+        run(None, None, AS_OF, "600000.SH", ["A1"], None)
+    assert "开新案例" in gate.stop_reason
+
+
+# ---------------------------------------------------------------------------- B2：结算核对
+def test_breach_on_tokens_stops_logs_and_blocks_next_send(tmp_path):
+    b = _budget(tmp_path)
+    gate, logs, sends = _gate(), [], []
+
+    def t(u, h, body):
+        sends.append(1)
+        return _reply(i=10_000)                                  # 请求体只有几百字节
+    llm = _llm(b, gate, t, log=logs.append)
+    llm.chat(MSGS)                                               # 这次已经花了，调用本身正常返回
+    assert gate.breach and gate.stop_reason == gate.breach and "比值" in logs[0]
+    with pytest.raises(BudgetExceededError):
+        llm.chat([*MSGS, {"role": "user", "content": "下一次"}])
+    assert len(sends) == 1
+
+
+def test_breach_on_cost_above_reservation(tmp_path):
+    gate = _gate()
+    _llm(_budget(tmp_path), gate, lambda u, h, body: _reply(i=10, o=body["max_tokens"] * 3), log=lambda m: None).chat(MSGS)
+    assert gate.breach and "费用" in gate.breach
+
+
+def test_no_breach_at_the_assumed_ratio(tmp_path):
+    gate = _gate()
+    seen = []
+
+    def t(u, h, body):
+        seen.append(len(cl.canonical(body).encode("utf-8")))
+        return _reply(i=seen[0] // 2, o=body["max_tokens"])
+    _llm(_budget(tmp_path), gate, t, log=lambda m: pytest.fail("不该写日志")).chat(MSGS)
+    assert gate.breach is None and gate.stop_reason is None
+
+
+def test_cached_hit_is_not_audited(tmp_path):
+    gate = _gate()
+    b = _budget(tmp_path)
+    llm = _llm(b, gate, lambda u, h, body: _reply(), cache_dir=tmp_path / "c", log=lambda m: pytest.fail("不该写日志"))
+    llm.chat(MSGS)
+    llm.chat(MSGS)
+    assert gate.breach is None
+
+
+def test_status_records_measured_ratio(tmp_path):
+    _lake(tmp_path)
+    st = _run(tmp_path, runner=_priced_runner(1, 0.001), transport=lambda u, h, b: _reply(i=10, o=5))
+    r = st["usage"]["bytes_per_token"]
+    assert st["breach"] is None and r["assumed_min"] == 2.0 and r["n"] >= 5 and r["min"] > 2.0 and r["median"] >= r["min"] and "A1" in r["min_by_role"]
+    rows = cl._entries(tmp_path / "b/ledger")[0]
+    assert all(x["body_bytes"] / x["prompt_tokens"] > 2.0 for x in rows)
+
+
+def test_breach_in_a_run_stops_cases_and_skips_f9(tmp_path):
+    _lake(tmp_path)
+    sends, logs = [], []
+
+    def t(u, h, b):
+        sends.append(1)
+        return _reply(i=50_000, o=10)
+    bypass, hold = _worst_list()
+    st = cr.run(tmp_path, "2026-11-05", marker=_marker(tmp_path), cfg=_cfg(tmp_path / "b"), inputs=(_f4(), bypass, hold, {}), transport=t,
+                case_runner=_priced_runner(1, 0.001), today=lambda: TODAY, log=logs.append)
+    assert len(sends) == 1 and st["breach"] and "比值" in st["breach"] and any("击穿" in x for x in logs)
+    assert st["usage"]["bytes_per_token"]["min"] < 2.0 and st["state"] == "partial"
+
+
+def test_serial_overrun_is_one_request(tmp_path):
+    """比值低于 2 时超线的上限：串行时只有在途的这一次。之后同一天也不再发送。"""
+    b = _budget(tmp_path)
+    b.append(b.ledger_path(MODEL), {"utc": f"{TODAY}T01:00:00+00:00", "provider": "claude", "status": 200, "cost_usd": 0.47, "tag": cl.TAG, "as_of": AS_OF})
+    gate = _gate()
+    big = [{"role": "user", "content": "x" * 190_000}]            # 全 ASCII，占额按 9.5 万 tokens，第一档
+    sends = []
+
+    def t(u, h, body):
+        sends.append(1)
+        return _reply(i=150_000, o=body["max_tokens"])            # 实际过了 10 万：第二档
+    llm = _llm(b, gate, t, log=lambda m: None)
+    llm.chat(big, max_tokens=32000)
+    spent = b.daily_state(AS_OF)[0]
+    worst_bound = (190_000 * 0.625 + 32000 * 2.5) / 1e6           # token 不超过字节数，全按第二档写入价
+    assert 0.5 < spent <= 0.47 + worst_bound and gate.breach
+    with pytest.raises(BudgetExceededError):
+        _llm(_budget(tmp_path), _gate(), t).chat(MSGS)
+    assert len(sends) == 1
+
+
+# ---------------------------------------------------------------------------- 超时
+def test_read_timeout_is_capped_by_read_until(tmp_path):
+    gate = RunGate(AS_OF, 0.5, time.time() + 30, time.time() + 100)
+    llm = _llm(_budget(tmp_path), gate, None)
+    assert 90 < llm._read_timeout() <= 100
+    gate.read_until = time.time() - 50
+    assert llm._read_timeout() == 5.0
+    gate.read_until = None
+    assert llm._read_timeout() == llm.timeout_s
+
+
+def test_no_retry_after_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr(cl.time, "sleep", lambda s: None)
+    n = [0]
+
+    def t(u, h, b):
+        n[0] += 1
+        gate.deadline = 0.0
+        return 529, {"error": {"message": "overloaded"}}
+    gate = _gate()
+    with pytest.raises(RuntimeError, match="HTTP 529"):
+        _llm(_budget(tmp_path), gate, t).chat(MSGS)
+    assert n[0] == 1
+
+
+def test_timeline_fits_inside_the_shell_timeout():
+    t = (Path(__file__).resolve().parents[1] / "scripts/line_a/daily_shadow.sh").read_text(encoding="utf-8")
+    assert "timeout -k 60 3300" in t
+    assert cr.MAX_WALL_S < cr.CASE_DEADLINE_S < cr.F9_DEADLINE_S < cr.READ_UNTIL_S < 3300
+
+
+def test_template_report_is_written_before_f9(tmp_path, monkeypatch):
+    _lake(tmp_path)
+    seen = []
+    real = f6.report
+
+    def spy(res, names=None, rewrite_llm=None):
+        seen.append(rewrite_llm)
+        return real(res, names, rewrite_llm)
+    monkeypatch.setattr(f6, "report", spy)
+    _run(tmp_path)
+    assert seen[0] is None and isinstance(seen[1], ClaudeLLM)
 
 
 # ---------------------------------------------------------------------------- 下游

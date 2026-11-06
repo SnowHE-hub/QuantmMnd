@@ -16,7 +16,12 @@
 
 硬上限在 `make_selector` 里：不管 `f6.select` 选出多少，都截到 n 只，n 不超过 MAX_CASES。
 
-**独立数据根**：产物只写 `<data_root>/data/line_a_v2_claude/`；`data/line_a_v2/` 只读（F4、旁路事件、纸面持仓）。
+**串行**：WORKERS = 1。日上限或截止时间触线时进行中的案例整案作废（`f6_research.run_research` 的 `one()`），并行时几个案例同时
+作废，优先级靠前的也会丢（Judge U23 B1）。串行时只作废一案，排在后面的先丢。开新案例之前还看剩余额度（`admit`）。
+
+**写哪里**：研究产物和请求缓存写 `<data_root>/data/line_a_v2_claude/`。账本不在这里，在 `llm_budget.yaml` 登记的
+`data/line_a_v2/v2/llm_external_agent_eval/ledger/`，这是桶的目录，主控靠它看累计。A2 读公告全文时，PDF 缓存写
+`data/lake/text/cninfo_pdf`（`tools_data.py`，与 DeepSeek 路径相同）。`data/line_a_v2/` 的其余部分只读（F4、旁路事件、纸面持仓）。
 不跑大脑，不读 `latest_requests`，个人持仓库不读。
 
 退出码：0 完成（可能 partial，看 status.json）；3 拒绝运行（标记、窗口、预算配置有问题，0 次发送）；其他是异常。
@@ -35,7 +40,7 @@ import pandas as pd
 
 from quantmind.line_a import f6_research as f6
 from quantmind.line_a.atomic import atomic_write_json
-from quantmind.line_a.harness.claude_llm import BUCKET, ClaudeBudget, ClaudeLLM, RunGate
+from quantmind.line_a.harness.claude_llm import BUCKET, ClaudeBudget, ClaudeLLM, RunGate, _valid_date
 from quantmind.line_a.harness.llm import BudgetExceededError
 
 MODEL = "claude-haiku-5-5"
@@ -47,11 +52,15 @@ F9_MIN_MAX_TOKENS = 8000                 # F9 原来的 3,000 是按不思考定
 HARD_END = "2026-11-30"                  # 桶窗口的终点；之后续用要用户决定并改 yaml
 CAP_HOLDING_EVENT, CAP_EVENT = 2, 1
 HOLDING_SHARE_WARN = 0.8
-WORKERS = 4
-MAX_WALL_S = 1800                        # 30 分钟后不开新案例
-CASE_DEADLINE_S = 2400                   # 40 分钟后案例阶段不再发请求
-F9_DEADLINE_S = 2700                     # 45 分钟后不再发请求；daily_shadow.sh 的总超时是 55 分钟
-REQUEST_TIMEOUT_S = 600.0                # U22 的 HH 单步最长输出约 2.7 万 tokens
+WORKERS = 1
+CASE_EST_MIN_USD = 0.05                  # 还没有完成的案例可比时，开新案例至少要剩这么多
+ADMIT_EST = max                          # 用当天已完成案例里最贵的一案估下一案，理由见文档第 4 节
+# 串行 5 案的时间按 DeepSeek 历史步数和 U22 的延迟估算：中位 45 分钟，99% 在 51 分钟内（文档第 4 节）
+MAX_WALL_S = 2700                        # 45 分钟后不开新案例（第 5 案 99% 在 42 分钟前开始）
+CASE_DEADLINE_S = 3060                   # 51 分钟后案例阶段不再发请求
+F9_DEADLINE_S = 3180                     # 53 分钟后不再发请求
+READ_UNTIL_S = 3240                      # 54 分钟时在途请求也放弃，留时间写 status.json；daily_shadow.sh 的 timeout 是 55 分钟
+REQUEST_TIMEOUT_S = 600.0                # 读超时；连接超时 20 秒。U22 的 Haiku 单步最长 108.6 秒
 MARKER = Path("/home/lenovo/t030_scratch/research_claude.json")
 BUDGET_YAML = Path("/home/lenovo/projects/qmv2-integration/configs/v2/llm_budget.yaml")
 CLAUDE_SUBDIR = "data/line_a_v2_claude"
@@ -79,7 +88,7 @@ def read_marker(path: Path, today: str) -> dict:
         raise Refused(f"标记文件的 max_cases 要在 1–{MAX_CASES} 之间")
     if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 < cap <= DAILY_CAP_USD:
         raise Refused(f"标记文件的 daily_cap_usd 要在 (0, {DAILY_CAP_USD}] 之间")
-    if not isinstance(exp, str) or len(exp) != 10 or exp > HARD_END:
+    if not isinstance(exp, str) or not _valid_date(exp) or exp > HARD_END:
         raise Refused(f"标记文件的 expires 要是不晚于 {HARD_END} 的 YYYY-MM-DD")
     if today > exp:
         raise Refused(f"标记文件已于 {exp} 到期（今天 {today}）")
@@ -119,6 +128,24 @@ def make_selector(n: int, info: dict, log=print):
     return sel
 
 
+def admit(runner, budget: ClaudeBudget, gate: RunGate, log=print):
+    """开新案例之前看剩余额度：放不下估计的一案就不开，免得钱花在一个会被整案作废的案例上。估计偏低时日上限还在后面兜着。"""
+    done: list[float] = []
+
+    def run(llm, lake, as_of, ticker, roles, out_root, reuse=None):
+        before = budget.daily_spent(gate.as_of)
+        need = max(CASE_EST_MIN_USD, ADMIT_EST(done) if done else 0.0)
+        if before + need > gate.cap_usd:
+            why = f"剩余额度不够开新案例：已用 {before:.4f} + 估计 {need:.4f} > {gate.cap_usd} 美元"
+            gate.stop(why)
+            log(why)
+            raise BudgetExceededError(why)
+        case = runner(llm, lake, as_of, ticker, roles, out_root, reuse=reuse)
+        done.append(budget.daily_spent(gate.as_of) - before)
+        return case
+    return run
+
+
 def _inputs(data_root: Path, as_of: str) -> tuple:
     """只读 DeepSeek 数据根：当天日任务的 F4、旁路事件、证券名称，以及纸面持仓（T-057 的账本，不是个人持仓库）。"""
     from quantmind.line_a.pipeline import latest_holdings
@@ -149,33 +176,40 @@ def run(data_root: Path, as_of: str, *, marker: Path = MARKER, budget_yaml: Path
     f4, bypass, holdings, names = inputs if inputs is not None else _inputs(data_root, as_of)
     t0, tag = time.time(), f6.ymd(as_of)
     cap = m["daily_cap_usd"]
-    gate = RunGate(tag, max(0.0, cap - F9_RESERVE_USD), t0 + CASE_DEADLINE_S)
+    read_until = t0 + READ_UNTIL_S
+    gate = RunGate(tag, max(0.0, cap - F9_RESERVE_USD), t0 + CASE_DEADLINE_S, read_until)
     cache = out_root / "research/_llm_cache"
 
     def make(g: RunGate, floor: int = 0) -> ClaudeLLM:
         return ClaudeLLM(model=MODEL, cache_dir=cache, timeout_s=REQUEST_TIMEOUT_S, transport=transport, budget=budget, gate=g,
-                         effort=EFFORT, cache_markers=True, key_fn=key_fn, min_max_tokens=floor)
+                         effort=EFFORT, cache_markers=True, key_fn=key_fn, min_max_tokens=floor, log=log)
     info: dict = {}
     llm = make(gate)
+    from quantmind.line_a.harness.slices import run_case
     res = f6.run_research(data_root, out_root, as_of, f4, bypass, holdings, cfg=case_cfg(n), llm_factory=lambda t: llm,
-                          case_runner=case_runner, log=log, select_fn=make_selector(n, info, log))
+                          case_runner=admit(case_runner or run_case, budget, gate, log), log=log, select_fn=make_selector(n, info, log))
     day = Path(res["dir"])
     if gate.stop_reason:
         log(f"案例阶段停止：{gate.stop_reason}")
-    rw = None if res["status"]["state"] == "unavailable" else make(RunGate(tag, cap, t0 + F9_DEADLINE_S), F9_MIN_MAX_TOKENS)
-    md = f6.report(res, names, rw)
-    use = budget.usage(tag)
+
+    def write_report(md: str) -> dict:
+        use = budget.usage(tag)
+        head = (f"> 由 {MODEL}（effort {EFFORT}，提示缓存）生成，不是 DeepSeek。DeepSeek 不通时的临时方案，到 {m['expires']} 为止。"
+                f"本次 {use['total']['calls']} 次调用，{use['total']['cost_usd']:.4f} 美元（下面的人民币费用不适用）。"
+                "日报和前端看不到这份研究。\n\n")
+        (day / "f9_research.md").write_text(head + md, encoding="utf-8")
+        return use
+    write_report(f6.report(res, names, None))                  # 先写一份不用模型的，F9 阶段被超时杀掉也有报告
+    f9_gate = RunGate(tag, cap, t0 + F9_DEADLINE_S, read_until)
+    unusable = res["status"]["state"] == "unavailable" or gate.breach is not None   # 占额假设已经不成立：不再发任何请求
+    use = write_report(f6.report(res, names, None if unusable else make(f9_gate, F9_MIN_MAX_TOKENS)))
     spent = budget.daily_spent(tag)
-    head = (f"> 由 {MODEL}（effort {EFFORT}，提示缓存）生成，不是 DeepSeek。DeepSeek 不通时的临时方案，到 {m['expires']} 为止。"
-            f"本次 {use['total']['calls']} 次调用，{use['total']['cost_usd']:.4f} 美元（下面的人民币费用不适用）。"
-            "日报和前端看不到这份研究。\n\n")
-    (day / "f9_research.md").write_text(head + md, encoding="utf-8")
     atomic_write_json(day / "f9_summaries.json", res.get("summaries", []))
     res["cases"].assign(model=MODEL).to_parquet(day / "f6_cases.parquet")
     status = res["status"] | {
         "provider": "claude", "model": MODEL, "effort": EFFORT, "prompt_cache": True, "bucket": BUCKET,
         "ledger": str(budget.ledger_path(MODEL)), "daily_cap_usd": cap, "day_spent_usd": round(spent, 6), "cap_stop": gate.stop_reason,
-        "list": info, "usage": use, "temporary_until": m["expires"], "wall_s": round(time.time() - t0, 1)}
+        "breach": gate.breach or f9_gate.breach, "workers": WORKERS, "list": info, "usage": use, "temporary_until": m["expires"], "wall_s": round(time.time() - t0, 1)}
     atomic_write_json(day / "status.json", status)
     log(f"完成：{status['n_ok']} / {status['n_selected']} 案，状态 {status['state']}，本次 {use['total']['cost_usd']:.4f} 美元，"
         f"当天累计 {spent:.4f} 美元，缓存读取占比 {use['total']['read_share']}")

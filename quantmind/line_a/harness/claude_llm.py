@@ -12,6 +12,8 @@
    占额用 `daily_worst`，不用 qmv2 的 `claude_worst`：后者把字节数当 token 数，请求体一过 100 KB 就落到第二档价格，
    A6 的一步约 0.20–0.30 美元，占日上限近一半，第 2 案就会停（数字见 docs/line_a/U23_claude_research.md）。
 2. **发送前对整个请求体做隐私检查**（`assert_public_body`）：`assert_public` 只看消息的 content，这里连工具定义和 system 一起看。
+3. **占额假设的结算核对**（Judge U23 B2）：字节 / 2 是实测估计，不是上界。结算时实际 token 超过字节 / 2，或费用超过占额，
+   这次运行立即停止，写日志，账本和 status.json 记录实测比值。超线上界见 docs/line_a/U23_claude_research.md。
 
 密钥只在发送那一刻经 Windows 系统环境变量读取（只读 CLAUDE_API_KEY，不读 ANTHROPIC_API_KEY），只留在内存，
 不进账本、缓存、日志和异常信息。始终校验证书。预算出问题一律不发送（fail-closed）。
@@ -50,6 +52,7 @@ DEFAULT_BUCKET = "claude"                # U16 的桶：这里只读，用于全
 TAG = "prod_research"
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
+CONNECT_TIMEOUT_S = 20.0
 KEY_NAME = "CLAUDE_API_KEY"
 POWERSHELL_WSL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 BUDGET_LOCK_NAME = ".budget.lock"
@@ -58,7 +61,8 @@ PROVIDERS = ("claude", "glm")            # 账本里合法的 provider（U16 的
 CC = {"type": "ephemeral"}               # 5 分钟 TTL
 BLOCKS_KEY = "x_claude_content"          # 带工具调用的回合：原样带回服务端的内容块（含 thinking 签名）
 FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "tool_use": "tool_calls"}
-# 占额里的输入 token 上界 = 请求体字节数 / 2。U22 的 382 次 Haiku 请求里字节 / token 最小 2.31、中位 2.34（只有 A1）
+# 占额里的输入 token 估计 = 请求体字节数 / 2。不是上界：U22 的 382 次 Haiku 请求里字节 / token 最小 2.31、中位 2.34（只有 A1），
+# A2–A6 没有实测。结算时核对，低于 2 就停
 BYTES_PER_TOKEN_MIN = 2.0
 # 整个请求体里不该出现的东西：formal_plan 工具和账户配置的字段名（U22 同一份清单）
 PRIVATE_MARKERS = ("aum_1e", "formal_plan", "next_rebalance", "orders_next_open", '"equity":', '"cash":',
@@ -245,8 +249,10 @@ class RunGate:
     """一次运行共用的闸门。stop 之后所有线程都不再发送；deadline 之后也不再发送。"""
     as_of: str                               # YYYYMMDD
     cap_usd: float
-    deadline: float                          # time.time() 口径
+    deadline: float                          # time.time() 口径：这之后不再发送
+    read_until: float | None = None          # 在途请求最晚等到这时，保证总超时之前能写出 status.json
     stop_reason: str | None = None
+    breach: str | None = None                # 占额假设被击穿：结算时发现
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def stop(self, why: str) -> None:
@@ -425,8 +431,17 @@ class ClaudeBudget:
             a["cost_usd"] += float(r.get("cost_usd") or 0.0)
         tot = {k: sum(a[k] for a in by.values()) for k in ("calls", "input", "cache_write", "cache_read", "output", "cost_usd")}
         all_in = tot["input"] + tot["cache_write"] + tot["cache_read"]
+        ratios: dict[str, list[float]] = {}
+        for r in rows:
+            if r.get("prompt_tokens"):
+                m = r.get("meta") or {}
+                ratios.setdefault(str(m.get("role") or m.get("stage") or "?"), []).append(r["body_bytes"] / r["prompt_tokens"])
+        flat = sorted(x for v in ratios.values() for x in v)
         return {"total": tot | {"cost_usd": round(tot["cost_usd"], 6), "read_share": round(tot["cache_read"] / all_in, 4) if all_in else None},
-                "by_role": {k: v | {"cost_usd": round(v["cost_usd"], 6)} for k, v in sorted(by.items())}}
+                "by_role": {k: v | {"cost_usd": round(v["cost_usd"], 6)} for k, v in sorted(by.items())},
+                "bytes_per_token": {"assumed_min": BYTES_PER_TOKEN_MIN, "n": len(flat), "min": round(flat[0], 4) if flat else None,
+                                    "median": round(flat[len(flat) // 2], 4) if flat else None,
+                                    "min_by_role": {k: round(min(v), 4) for k, v in sorted(ratios.items())}}}
 
 
 # ---------------------------------------------------------------------------- 请求体
@@ -510,6 +525,7 @@ class ClaudeLLM(LLM):
     cache_markers: bool = True
     key_fn: Any = field(default=None, repr=False)     # () -> str，发送那一刻才调用
     min_max_tokens: int = 0                  # F9 的 3,000 不够 effort high 的思考，调用方可以抬高下限
+    log: Any = field(default=print, repr=False)
 
     def __post_init__(self):
         if self.budget is None or self.gate is None:
@@ -543,7 +559,7 @@ class ClaudeLLM(LLM):
             raise ProviderNotSentError(f"claude 读不到密钥（{type(e).__name__}），请求没有发出") from None
         headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
         try:
-            r = httpx.post(CLAUDE_URL, json=body, timeout=self.timeout_s, headers=headers)
+            r = httpx.post(CLAUDE_URL, json=body, timeout=httpx.Timeout(self._read_timeout(), connect=CONNECT_TIMEOUT_S), headers=headers)
         except httpx.ConnectError as e:
             if "CERTIFICATE_VERIFY_FAILED" in str(e):
                 raise TLSInterceptionError("TLS certificate verification failed for api.anthropic.com - the network may be "
@@ -563,6 +579,11 @@ class ClaudeLLM(LLM):
         if key and key in text:              # 极端情况：服务端回显了密钥
             data = json.loads(text.replace(key, "***"))
         return r.status_code, data
+
+    def _read_timeout(self) -> float:
+        if self.gate.read_until is None:
+            return self.timeout_s
+        return min(self.timeout_s, max(5.0, self.gate.read_until - time.time()))
 
     def _release(self, rid: str, reason: str) -> None:
         with contextlib.suppress(Exception):  # 释放失败：占额继续按最坏计，不掩盖原来的异常
@@ -590,7 +611,8 @@ class ClaudeLLM(LLM):
             gate.stop("到了本次运行的截止时间")
             raise BudgetExceededError(f"本次运行已停止：{gate.stop_reason}")
         try:
-            est = self.budget.reserve(self.model, len(canonical(body).encode("utf-8")), max_tokens, self.ledger, gate)
+            body_bytes = len(canonical(body).encode("utf-8"))
+            est = self.budget.reserve(self.model, body_bytes, max_tokens, self.ledger, gate)
         except BudgetExceededError as e:     # 上限、窗口、账本损坏：之后都不再发送
             gate.stop(str(e))
             raise
@@ -606,7 +628,7 @@ class ClaudeLLM(LLM):
             if status == 200:
                 break
             attempt += 1
-            if status in (429, 500, 502, 503, 504, 529) and attempt <= self.max_retries:
+            if status in (429, 500, 502, 503, 504, 529) and attempt <= self.max_retries and time.time() < gate.deadline:
                 time.sleep(min(60, 2 ** attempt * 2))
                 continue
             self._release(rid, f"http_{status}")
@@ -639,10 +661,24 @@ class ClaudeLLM(LLM):
             tmp = cpath.with_name(f"{cpath.stem}.{uuid.uuid4().hex}.tmp")
             tmp.write_text(canonical(res.to_dict()), encoding="utf-8")
             os.replace(tmp, cpath)
-        self._record(res, meta, status, cost, tokens, est)
+        prompt = sum(int(usage.get(k, 0) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        self._record(res, meta, status, cost, tokens, est, body_bytes, prompt)
+        self._audit(prompt, body_bytes, cost, float(est["daily_worst_usd"]))
         return res
 
-    def _record(self, res: LLMResult, meta: dict | None, status: int, cost_usd: float, tokens: int, est: dict | None) -> None:
+    def _audit(self, prompt: int, body_bytes: int, cost: float, daily: float) -> None:
+        """结算核对：这次已经花了，改不了；不让下一次再按错的假设占额。"""
+        limit = body_bytes / BYTES_PER_TOKEN_MIN
+        if prompt <= limit and cost <= daily:
+            return
+        why = (f"占额假设被击穿：实际提示 {prompt} tokens，字节 {body_bytes}，比值 {body_bytes / max(prompt, 1):.3f}"
+               f"（假设 ≥ {BYTES_PER_TOKEN_MIN}）；费用 {cost:.6f}，占额 {daily:.6f}。本次运行停止")
+        self.gate.breach = why
+        self.gate.stop(why)
+        self.log(why)
+
+    def _record(self, res: LLMResult, meta: dict | None, status: int, cost_usd: float, tokens: int, est: dict | None,
+                body_bytes: int | None = None, prompt: int | None = None) -> None:
         rec = {"utc": datetime.now(UTC).isoformat(timespec="seconds"), "provider": "claude", "status": status, "model": res.model,
                "model_version": res.model_version, "request_hash": res.request_hash, "cached": res.cached, "usage": res.usage,
                "cost_usd": 0.0 if res.cached else cost_usd, "tokens": 0 if res.cached else tokens, "pre_check": est,
@@ -653,4 +689,6 @@ class ClaudeLLM(LLM):
             rec["tool_names"] = [(tc.get("function") or {}).get("name") for tc in res.tool_calls]
         if est is not None:
             rec["reservation"] = est["reservation"]
+        if body_bytes is not None:
+            rec["body_bytes"], rec["prompt_tokens"] = body_bytes, prompt
         self.budget.append(self.ledger, rec)
