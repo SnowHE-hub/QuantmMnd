@@ -27,7 +27,7 @@ from quantmind.v2.decision_ledger.freeze import (
     freeze_auto,
     freeze_day,
 )
-from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_clean, assert_user_text
+from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.report import (
     DID,
     DID_ALIAS,
@@ -118,7 +118,6 @@ def cmd_act(a, chain: Chain, cal: Calendar) -> int:
     try:
         assert_user_text(a.note)
         assert_user_text(a.falsify)
-        assert_clean(ev)
     except PrivacyError:
         print("备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
               "比例、持有天数、三位以内的价位可以写，价位不带单位，也不要跟在持有、成本、买入这类词后面。", file=sys.stderr)

@@ -853,7 +853,7 @@ def test_cli_act_appends_never_edits(cli_env, capsys):
 @pytest.mark.parametrize("args", [["--did", "也许"], ["--did", "未记录"], ["--did", "照做", "--note", "买了 1000 股"],
                                   ["--did", "照做", "--falsify", "亏 5000 元就走"], ["--did", "照做", "--fraction", "0.5"],
                                   ["--did", "部分照做", "--fraction", "1.5"], ["--did", "照做", "--note", "持有五万元"],
-                                  ["--did", "照做", "--falsify", "持有 300w"], ["--did", "照做", "--note", "成本 10.5"]])
+                                  ["--did", "照做", "--falsify", "持有 300w"], ["--did", "照做", "--note", "成本 10.5"], ["--did", "照做", "--falsify", "成本 10.5"]])
 def test_cli_act_rejects_bad_input(cli_env, args, capsys):
     n = len(cli_env.read())
     assert cli(["act", "--item", IID, *args]) == 2
