@@ -668,6 +668,17 @@ def test_packet_refuses_a_model_name_in_the_text(tmp_path):
         M.build_packet([_run_file(tmp_path, "x", "由 Claude 写的")], [_run_file(tmp_path, "r", "乙")], "HH", tmp_path / "b", n=1)
 
 
+def test_model_name_in_a_public_record_is_kept_and_reported(tmp_path):
+    x = _run_file(tmp_path, "x", "甲")
+    r = _run_file(tmp_path, "r", "乙")
+    d = json.loads(Path(r["path"]).read_text(encoding="utf-8"))
+    d["evidence"]["e1"]["change_reason"] = "以 Deepseek 为代表的技术开源"
+    Path(r["path"]).write_text(json.dumps(d), encoding="utf-8")
+    res = M.build_packet([x], [r], "HH", tmp_path / "b", n=1)
+    assert res["words_in_public_records"] == {"deepseek": 1}
+    assert "以 Deepseek 为代表" in (tmp_path / "b" / "packet.jsonl").read_text(encoding="utf-8")
+
+
 def test_unblind_veto_rules():
     key = {"arm": "HH", "key": {f"x{i}": "HH" for i in range(6)} | {f"r{i}": "R" for i in range(6)}}
     v = {f"x{i}": "wrong" for i in range(4)} | {f"x{i}": "correct" for i in range(4, 6)} | {f"r{i}": "correct" for i in range(6)}

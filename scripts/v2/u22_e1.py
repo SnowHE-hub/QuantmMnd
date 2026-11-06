@@ -737,6 +737,14 @@ def claim_pool(rows: list[dict], source: str) -> list[dict]:
     return pool
 
 
+def _without_records(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {k: _without_records(v) for k, v in x.items() if k != "record"}
+    if isinstance(x, list):
+        return [_without_records(v) for v in x]
+    return x
+
+
 def build_packet(x_rows: list[dict], r_rows: list[dict], arm: str, blind: Path, n: int = 40, seed: int = SEED_BLIND) -> dict:
     px, pr = claim_pool(x_rows, arm), claim_pool(r_rows, "R")
     sizes = Counter(c["claim_type"] for c in px + pr)
@@ -754,14 +762,18 @@ def build_packet(x_rows: list[dict], r_rows: list[dict], arm: str, blind: Path, 
         cid = f"c{i:03d}"
         key[cid] = c["source"]
         packet.append({"id": cid, **{k: v for k, v in c.items() if k != "source"}})
-    text = canonical(packet)
-    for w in ("claude", "haiku", "sonnet", "deepseek", arm):
-        if w.lower() in text.lower():
+    # 模型写的内容和包的结构里不能有模型名、臂名。证据 record 是公开原始记录（例如公司公告提到 DeepSeek），不改不删，只上报
+    text = canonical(_without_records(packet)).lower()
+    words = ("claude", "haiku", "sonnet", "deepseek", arm)
+    for w in words:
+        if w.lower() in text:
             raise ValueError(f"盲审包里出现了 {w}")
+    full = canonical(packet).lower()
+    in_records = {w: full.count(w.lower()) for w in words if w.lower() in full}
     blind.mkdir(parents=True, exist_ok=True)
     (blind / "packet.jsonl").write_text("\n".join(canonical(p) for p in packet) + "\n", encoding="utf-8")
     (blind / "key.json").write_text(json.dumps({"arm": arm, "key": key, "quota": quota}, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {"n": len(packet), "quota": quota}
+    return {"n": len(packet), "quota": quota, "words_in_public_records": in_records}
 
 
 def unblind(key: dict, verdicts: dict[str, str], min_gap: int = 4) -> dict:
