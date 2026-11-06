@@ -12,6 +12,8 @@
 - 每次调用 `daily_v2.sh` 另写一份**运行清单** `data/line_a_v2/v2/daily/_runs/run_<时间>.json`：计划了哪些日子、每天的 `production_status`、
   做了什么（`action`）、单元名、rc 与原因；生产没有 done 的日子还在 `daily/<D>/production_status_<时间>.json` 留一条记录（见 §生产失败日）。
 - V2-A5-fwd（前瞻验证）和以后的 V2-A5b 依赖这里每天产出的评分与态势。
+- 旁路：每次运行结束时写纸面账户的“沪深 300 + 现金”对照 `data/line_a_v2/v2/paper_control/<账本日期>/paper_control.{json,md}`（`scripts/v2/paper_control.py`，只读账本，失败只记一行 `paper_control failed (soft)`，不影响 rc；同内容跳过，不同内容加序号，不覆盖）。计算口径见 `quantmind/v2/forward/paper_control.py`。
+- 旁路：同一处写周频 as_of 的 F3 分数留档 `data/line_a_v2/v2/forward_f3/<as_of>.json`（`scripts/v2/f3_manifest.py`，只哈希文件，已有留档不动，失败只记一行 `f3_manifest failed (soft)`）。缺失或变化由健康检查的 ENS 前瞻一节告警。
 
 ## 规则（软步骤）
 1. **只在生产日运行完成之后跑**：完成标记 = `~/t030_scratch/logs/daily/<YYYYMMDD>/status` 里的 `ALL DONE`，或 `cron.log` 里的 `done <D>`

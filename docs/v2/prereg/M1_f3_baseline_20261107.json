@@ -1,0 +1,121 @@
+{
+ "note": "F3 留档第一批的副本，放进 git 以证明记录早于标签到期；基准以 data/line_a_v2/v2/forward_f3/ 为准",
+ "records": [
+  {
+   "as_of": "2026-10-14",
+   "recorded_at": "2026-11-07T08:33:31+11:00",
+   "label_due_20d": "2026-11-11",
+   "before_label_due": true,
+   "files": {
+    "ens_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-14/f3_ens_20d_44c1c3e53849.parquet",
+     "sha256": "44508fef6c69fc1293322d027c013516c8f5b8e7f1eb498aff44f12507240671"
+    },
+    "ens_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-14/f3_ens_63d_acfe4ddf84b6.parquet",
+     "sha256": "ec3551796781fc4dd3ae5077be30dba3c57dbcef65805ce7de4a3b614ce0b073"
+    },
+    "ridge_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-14/f3_ridge_20d_1b3c9183f912.parquet",
+     "sha256": "dd67584e0dc6bc16644af47dd691205b49ea7dc86a9641a8b8f07da72186ff3d"
+    },
+    "ridge_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-14/f3_ridge_63d_90bd12000e4c.parquet",
+     "sha256": "3e9f404067cba0216a32d27cd5c9d0a5681a7c9f30d82840a90d333805adecaf"
+    },
+    "f2": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-14/f2_domains_ef42b951dc70.parquet",
+     "sha256": "9aba95794c91b1de8fa897f383c108a09719f61938234b7815218ce8e2e3e53d"
+    }
+   },
+   "missing_keys": []
+  },
+  {
+   "as_of": "2026-10-21",
+   "recorded_at": "2026-11-07T08:33:31+11:00",
+   "label_due_20d": "2026-11-18",
+   "before_label_due": true,
+   "files": {
+    "ens_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-21/f3_ens_20d_070bb4b485a5.parquet",
+     "sha256": "ac759792913dc1eb953f57d4af505c8d6c99268d9168accdbc0e83d75d28c744"
+    },
+    "ens_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-21/f3_ens_63d_282ce911971a.parquet",
+     "sha256": "78c61e08c13426cd9bab8bdc4c28fdcec5ac00c4eebd08159734e3893e2606e1"
+    },
+    "ridge_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-21/f3_ridge_20d_1f08c4a317b3.parquet",
+     "sha256": "41167bb51897ed25f8a0b8eaf4d8ec4be3b76259ddbec571fc8886688d866f6c"
+    },
+    "ridge_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-21/f3_ridge_63d_d9da7fc17bec.parquet",
+     "sha256": "c8518827c5364123b18a4ac30c047f45635044b2fbd376a980edffafafac747f"
+    },
+    "f2": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-21/f2_domains_695a74775daa.parquet",
+     "sha256": "1902905a2906a0b911fdc1597f332d1a46acb2e6cefc21ed728e0801bdc0788d"
+    }
+   },
+   "missing_keys": []
+  },
+  {
+   "as_of": "2026-10-28",
+   "recorded_at": "2026-11-07T08:33:31+11:00",
+   "label_due_20d": "2026-11-25",
+   "before_label_due": true,
+   "files": {
+    "ens_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-28/f3_ens_20d_a2a12705d0e2.parquet",
+     "sha256": "b0a65e5b3351172612b78bfceb183c06e35228cda0c21a807efc067de246cf74"
+    },
+    "ens_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-28/f3_ens_63d_5814ead3d583.parquet",
+     "sha256": "4bb45360afdcc0ffafdcf803a726c82dddd82f4a8995838228e7449cdec229b7"
+    },
+    "ridge_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-28/f3_ridge_20d_06ff39071d50.parquet",
+     "sha256": "ef4ea9dd369d9dd1b25296fb45671aa1e6c1f7c038ccef161a699bf58022e422"
+    },
+    "ridge_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-28/f3_ridge_63d_7aa287b9660f.parquet",
+     "sha256": "bc2fa316d20f0eaf475f32049b5c94d96d17b6c04093ba706d3fac5c1e598b6c"
+    },
+    "f2": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-10-28/f2_domains_3b4c5c493d58.parquet",
+     "sha256": "87f1104de5c2eedd724933a140f1b3c9f8bf44db3f837ca7210082472ac626d5"
+    }
+   },
+   "missing_keys": []
+  },
+  {
+   "as_of": "2026-11-04",
+   "recorded_at": "2026-11-07T08:33:31+11:00",
+   "label_due_20d": "2026-12-02",
+   "before_label_due": true,
+   "files": {
+    "ens_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-11-04/f3_ens_20d_5e90e96feef8.parquet",
+     "sha256": "d3988a6e29240d21390949832d0147caa2f54864bc5b3ce5f5a4e40a5257d340"
+    },
+    "ens_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-11-04/f3_ens_63d_78137de91186.parquet",
+     "sha256": "8733f37dd215ffb9ed84d3e4eece0349c5a6e196ad5f79c059cc5f6b526c0bce"
+    },
+    "ridge_20d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-11-04/f3_ridge_20d_32ca5f772542.parquet",
+     "sha256": "1c9a676b1cce367c39c803e1ed5bde2ff915e46a49e166147dc664f74dc36ead"
+    },
+    "ridge_63d": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-11-04/f3_ridge_63d_748e83ab9dd6.parquet",
+     "sha256": "1e93bb291dc11ef5b79b20a47907e9e7cc8bbe87231b39ad1fd62b69a17dff7a"
+    },
+    "f2": {
+     "path": "/home/lenovo/projects/quantmind/data/line_a_v2/runs/2026-11-04/f2_domains_3a2330ab8776.parquet",
+     "sha256": "b500a59b93fb0323771c7f10d9c90f78edd7ca4c7d5ce19b6f07d5ce4b13f8fb"
+    }
+   },
+   "missing_keys": []
+  }
+ ]
+}
