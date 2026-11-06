@@ -29,8 +29,9 @@ cd "$W" || exit 1
 #     - events rc=2 时逐个接口判定：陈旧的接口继续，写 events stale 和 events_stale.json；关键接口失败才停。陈旧的接口下一次运行自动重取；
 #     - 财报三队列和指数补充失败只记录，下次窗口从上次成功起（qsince）；snapshot 的 data_ready=false、day 被跳过都算失败（退出码 65）；
 #     - ALL DONE 行：全部成功写 ALL DONE <时间>；有陈旧写 ALL DONE <时间> PARTIAL <明细>；V2 否决用的数据陈旧写 CORE DONE <时间> HOLD_V2 <明细>。
-#       CORE DONE 不匹配 ^ALL DONE，V2 这一天不开工（daily_v2 走已有的 not_done 路径：rc 4，事后 --allow-failed-days 补算），线 A 的日报和账本照出；
-#     - F6 的证据表陈旧时当天不跑研究（数据补齐后 _changed 会重新触发）。
+#       CORE DONE 不匹配 ^ALL DONE，V2 这一天不开工，线 A 的日报和账本照出；下一次干净的运行在写自己的 ALL DONE 之前把它放行（rel_gate.py release），
+#       V2 下一次缺口补齐按日期顺序补上这一天；放行不了的情况见 docs/line_a/reliability.md；
+#     - F6 的证据表陈旧时当天不跑研究（数据补齐后 _changed 会重新触发）；formal、ledger 失败时 30 秒后再试一次。
 # 判定在 scripts/line_a/rel_gate.py。影子记录失败不影响运行（timeout + 忽略退出码）；on 模式下判定脚本失败按关键失败处理。
 # 切换不用改 crontab：echo on > <日志目录>/reliability_mode（下一次运行生效）；回退写 shadow 或 off。systemd-run 不传环境变量，真实运行只看这个文件。
 RD=${L%/*}; RL=$RD/rel_shadow.log; REL=$W/scripts/line_a/rel_gate.py; REL_PY=${QM_REL_PY:-$P}
@@ -86,7 +87,17 @@ soft_step() {  # 同 step，但失败只记录、继续往下走
   echo "$n start $(date '+%F %T')" >> "$S"
   keep_log "$n"
   PYTHONPATH=. WRITE_MODE=parquet_only "$@" > "$L/$n.log" 2>&1
-  echo "$n exit $? $(date '+%F %T') (soft)" >> "$S"
+  local rc=$? w
+  if [ "$REL_MODE" = on ]; then
+    for w in ${RETRY_WAITS:-}; do
+      [ $rc -ne 0 ] || break
+      echo "$n retry rc=$rc wait=$w $(date '+%F %T')" >> "$S"
+      sleep "$w"
+      PYTHONPATH=. WRITE_MODE=parquet_only "$@" >> "$L/$n.log" 2>&1
+      rc=$?
+    done
+  fi
+  echo "$n exit $rc $(date '+%F %T') (soft)" >> "$S"
 }
 tiered() {  # 可陈旧的数据步骤：on 模式失败只记录，其余模式同 step
   if [ "$REL_MODE" = on ]; then soft_step "$@"; else step "$@"; fi
@@ -99,14 +110,16 @@ RETRY_WAITS="600 1200" step lake $P -u scripts/data_pipeline/update_lake_latest.
 RETRY_WAITS="600 1200" step events $P -u scripts/data_pipeline/download_events.py --data-root "$R" --apis $EV --start 2018-01-01 --end "$END" --refresh-recent 2
 step events_cmp  $P -u scripts/data_pipeline/download_events.py --data-root "$R" --apis $EV --end "$END" --compact
 step stock_basic $P -u scripts/data_pipeline/update_fundamentals_latest.py --data-root "$R" --end "$END" --stock-basic-only
-# 财报三队列的窗口：触发事件或三队列本身陈旧时，从上次成功起，否则窗口外的触发永远看不到（要等约一个月的对账）
-QS=$LAST
+# 财报三队列的窗口：触发事件或三队列本身陈旧时，从上次成功起，否则窗口外的触发永远看不到（要等约一个月的对账）。
+# 全市场对账的判断单独用 SW，不跟着触发窗口前移（qsince 的说明）。
+QS=$LAST; SW=$LAST; SWEEP=()
 if [ "$REL_MODE" = on ]; then
-  QS=$(timeout 120 "$REL_PY" "$REL" qsince --events-dir "$R/data/lake/events" --log-dir "$RD" --end "$END" --last "$LAST" 2>/dev/null) || QS=$LAST
-  [[ $QS =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || QS=$LAST
-  [ "$QS" = "$LAST" ] || echo "fin_queues window from $QS (LAST=$LAST) $(date '+%F %T')" >> "$S"
+  read -r QS SW < <(timeout 120 "$REL_PY" "$REL" qsince --events-dir "$R/data/lake/events" --log-dir "$RD" --end "$END" --last "$LAST" 2>/dev/null)
+  [[ ${QS:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ ${SW:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { QS=$LAST; SW=$LAST; }
+  [ "$QS" = "$LAST" ] || echo "fin_queues window from $QS, sweep from $SW (LAST=$LAST) $(date '+%F %T')" >> "$S"
+  [ "$SW" = "$QS" ] || SWEEP=(--sweep-since "$SW")
 fi
-tiered fin_queues $P -u scripts/data_pipeline/update_fundamentals_latest.py --data-root "$R" --end "$END" --queues-since "$QS" --workers 2
+tiered fin_queues $P -u scripts/data_pipeline/update_fundamentals_latest.py --data-root "$R" --end "$END" --queues-since "$QS" "${SWEEP[@]}" --workers 2
 tiered index_extra $P -u scripts/data_pipeline/download_index_extra.py --data-root "$R" --end "$END"
 # 巨潮公告元数据：最近 4 天强制重抓并合并（补迟到的公告）；拿巨潮下载的文件锁，最多等 30 分钟
 soft_step cninfo flock -w 1800 /tmp/qm_cninfo_meta.lock $P -u scripts/data_pipeline/download_cninfo.py --data-root "$R" \
@@ -145,6 +158,10 @@ if [ "$REL_MODE" = on ]; then
   IFS=$'\t' read -r REL_KIND REL_SKIP REL_DETAIL < <(timeout 60 "$REL_PY" "$REL" core --status "$S" --stale-json "$L/events_stale.json" 2>/dev/null)
   REL_KIND=${REL_KIND:-hold}; REL_SKIP=${REL_SKIP:-1}        # 判定脚本失败：宁可 V2 这一天不开工，也不把没核查的数据交出去
 fi
+# 放行在写 ALL DONE 之前：V2 看到 END 的 ALL DONE 就会开工，HELD 的日子必须已经是 done，否则被跳过后不再提起
+if [ "$REL_MODE" = on ] && [ "$REL_KIND" != hold ]; then
+  timeout 60 "$REL_PY" "$REL" release --log-dir "$RD" --end "$END" --cn0 "$CN0" >> "$S" 2>&1 || true
+fi
 case "$REL_KIND" in
   hold) echo "CORE DONE $(date '+%F %T') HOLD_V2 $REL_DETAIL" >> "$S";;
   partial) echo "ALL DONE $(date '+%F %T') PARTIAL $REL_DETAIL" >> "$S";;
@@ -160,16 +177,16 @@ if curl -s -o /dev/null --max-time 20 https://api.deepseek.com/; then
   else
     soft_step research $G -u -m quantmind.line_a.pipeline research --as-of "$END" --data-root "$R"
   fi
-  soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R" --with-brain
+  RETRY_WAITS=30 soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R" --with-brain
 else
   echo "research skipped: DeepSeek unreachable (TLS/network) $(date '+%F %T')" >> "$S"
-  soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R"
+  RETRY_WAITS=30 soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R"
   # U23（临时，到 2026-11-30）：DeepSeek 不通且标记文件存在时，账本之后跑 Claude 研究，见 docs/line_a/U23_claude_research.md
   [ -f "$CM" ] && CLAUDE_RESEARCH=1
   [ "$REL_SKIP" = 1 ] && CLAUDE_RESEARCH=0
 fi
 # 7 模拟账户账本（正式三档 + L9 影子账本，给前端；T-052 的账户是固定历史，不每天重跑）
-soft_step ledger $G -u -m quantmind.line_a.ledger build --formal --shadow --as-of "$END"
+RETRY_WAITS=30 soft_step ledger $G -u -m quantmind.line_a.ledger build --formal --shadow --as-of "$END"
 # 8 Claude 临时研究（U23）：放在最后，失败、超时、超预算都不影响上面的步骤；ALL DONE 已经写过，当天不会记成 FAILED
 if [ "$CLAUDE_RESEARCH" = 1 ]; then
   soft_step research_claude timeout -k 60 3300 $G -u -m quantmind.line_a.claude_research --as-of "$END" --data-root "$R" --marker "$CM"

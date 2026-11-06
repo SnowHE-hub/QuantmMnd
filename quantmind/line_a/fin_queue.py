@@ -58,9 +58,11 @@ def cninfo_titles(lake: Path, lo: str, hi: str) -> pd.DataFrame:
 
 
 def build_queues(lake: Path, since, end, universe: list[str], *, run_index: int, buckets: int = 20,
-                 revision_lookback_days: int = 400, recon_lookback_days: int = 400) -> pd.DataFrame:
-    """返回每只要拉的股票：ts_code、fetch_since（YYYYMMDD）、queues、reasons。run_index 决定轮到哪一桶。"""
+                 revision_lookback_days: int = 400, recon_lookback_days: int = 400, sweep_since=None) -> pd.DataFrame:
+    """返回每只要拉的股票：ts_code、fetch_since（YYYYMMDD）、queues、reasons。run_index 决定轮到哪一桶。
+    sweep_since：判断截止日次日是否落在窗口内用的起点，缺省同 since。触发窗口因为触发源陈旧而前移时单独给，不重复全市场对账。"""
     lo, hi = _ymd(since), _ymd(end)
+    sl = lo if sweep_since is None else _ymd(sweep_since)
     rows: list[tuple[str, str, str, str]] = []          # (ts_code, queue, reason, fetch_since)
     for api, col in (("disclosure_date", "actual_date"), ("forecast", "ann_date"), ("express", "ann_date"),
                      ("fina_audit", "ann_date")):
@@ -79,8 +81,8 @@ def build_queues(lake: Path, since, end, universe: list[str], *, run_index: int,
         rev_since = _ymd(pd.Timestamp(hi) - pd.Timedelta(days=revision_lookback_days))
         rows += [(t, "late_revision", "cninfo.revision", rev_since) for t in ti.loc[rev, "ts_code"].unique()]
     rec_since = _ymd(pd.Timestamp(hi) - pd.Timedelta(days=recon_lookback_days))
-    after = [_ymd(pd.Timestamp(f"{y}{md}") + pd.Timedelta(days=1)) for y in {lo[:4], hi[:4]} for md in DEADLINES]
-    full_sweep = any(lo < d <= hi for d in after)
+    after = [_ymd(pd.Timestamp(f"{y}{md}") + pd.Timedelta(days=1)) for y in {sl[:4], hi[:4]} for md in DEADLINES]
+    full_sweep = any(sl < d <= hi for d in after)
     k = run_index % buckets
     for t in universe:
         if full_sweep:

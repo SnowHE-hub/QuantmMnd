@@ -1,8 +1,8 @@
-"""scripts/line_a/rel_replay.py — 用历史 status 与 cron.log 回放新规则（只读）.
+"""docs/work/evidence/REL/rel_replay.py — 一次性分析：用历史 status 与 cron.log 回放新规则（只读）.
 
 对每个交易日回答三件事：实际发生了什么；新规则怎么判；装不装 30 1 * * * 重试各能救回多少。
 status 只记到"哪一步停了"，事件接口的细节已被重跑覆盖（这正是要修的问题之一），所以少量事实写在 FACTS 里，并注明来源。
-用法：python scripts/line_a/rel_replay.py [--log-dir DIR] [--events-dir DIR] [--start D] [--end D] [--json OUT]
+用法：python docs/work/evidence/REL/rel_replay.py [--log-dir DIR] [--events-dir DIR] [--start D] [--end D] [--json OUT]
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts/line_a"))
 import rel_gate as gate  # noqa: E402
 
 # 人工核对过的事实。boot = last -x / journalctl --list-boots；intermittent = 再跑一次有望成功的原因（网络、重启），不是内存或脚本问题。

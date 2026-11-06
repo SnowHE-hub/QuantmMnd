@@ -15,7 +15,8 @@
   events  事件步骤 rc=2 之后判定各接口；--out 写当天的陈旧清单
   step    某个生产步骤失败时，新规则会怎么处理（影子模式记录用）
   core    账本之后判定 ALL DONE / CORE DONE 怎么写、研究跑不跑
-  qsince  财报三队列的窗口起点（不能因为触发事件陈旧而漏掉股票）
+  qsince  财报三队列的触发窗口起点和全市场对账窗口起点（两者分开，见 queues_since）
+  release 把已经补齐的 HELD 日子放行给 V2（见 held_days）
   result  当天的最终判定：full / partial / core_only / failed；写 freshness 给健康检查看
 """
 from __future__ import annotations
@@ -25,14 +26,17 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 TERMINAL_OK = ("done", "empty")
 CRITICAL, COVERAGE, HOLD_V2, STALE = "critical", "coverage", "hold_v2", "stale"
 
-# build_daily_events 的 moneyflow 滚动窗口是 rolling(20, min_periods=15)：缺 6 天以上特征变成空值（全截面），
+# build_daily_events 的 moneyflow 滚动窗口是 rolling(20, min_periods=15)：线 A 缺 6 天以上特征变成空值（全截面），
 # 那就是算错不是旧。留到 5 个交易日：再久要人看，不能让一个坏掉的接口悄悄漂下去。
 MAX_LAG_TD = 5
+# V2 的 s_mf_main_5d 分子缺日、分母（日线成交额）不缺：陈旧 1、2 天缩小 20%、40%，3 天起全截面变空。线 A 还是旧，V2 从这里起暂缓。
+MONEYFLOW_HOLD_LAG = 3
 
 # 16 个事件接口。核对过的下游：冻结构建器 build_daily_events（只用 < as_of 的行）、F0 snapshot、F1、event_monitor（旁路）、
 # fin_queue（财报触发）、F6 证据、challengers.c5_flags、V2 pillars（否决 "" = 已核查未命中）。
@@ -47,7 +51,7 @@ API_TIERS: dict[str, tuple[str, str]] = {
     "disclosure_date": (STALE, "只作财报触发源和证据，qsince 补回窗口"),
     "stk_holdernumber": (STALE, "holder_num_chg 取 <as_of 最近一条，180 天有效（旧）；V2 同口径"),
     "repurchase": (STALE, "repurchase_flag_90d 与 V2 回购特征只影响有新公告的股票（旧）"),
-    "moneyflow": (STALE, "滚动 20 日比值，缺日不进分子分母（旧），上限见 MAX_LAG_TD"),
+    "moneyflow": (STALE, "线 A 滚动 20 日比值缺日不进分子分母（旧），上限见 MAX_LAG_TD；V2 分子缺日分母不缺，见 MONEYFLOW_HOLD_LAG"),
     "top_list": (STALE, "线 A 只进旁路；V2 未上榜日记 0，缺日少计（旧）"),
     "top_inst": (STALE, "inst_net_buy_20d 缺日按 0，只影响上榜股票（旧）"),
     "block_trade": (STALE, "block_discount_20d 缺日按 0，只影响有大宗的股票（旧）"),
@@ -66,7 +70,7 @@ STEP_TIERS: dict[str, tuple[str, str]] = {
     "events_cmp": ("hard", "全部 <api>_<END> 必须写出：缺文件时 make_fwd_root 静默退回 20261009 冻结版，特征用到 4 周前的数据，是错不是旧"),
     "stock_basic": ("hard", "sb_merge 要读 stock_basic_full_<END>，make_fwd_root 要链接合并结果，缺了后面全停"),
     "fin_queues": ("soft", "财报表只追加、原子写，失败只是旧；下次窗口从上次成功起（qsince），不丢触发"),
-    "index_extra": ("soft", "只给 M 层风格监测和账户基准，冻结特征和评分不读"),
+    "index_extra": ("soft_hold_v2", "线 A 只给 M 层和账户基准；V2 regime 读 000852、932000，陈旧当天写出带空值的 regime_D，第二天前缀比对失败，态势链一直停住"),
     "cninfo": ("soft_hold_v2", "线 A 只进旁路和 F6；V2 公告否决缺分区时不会记空值，当天 V2 暂缓"),
     "report_rc": ("soft", "只给 F6 A4"),
     "snapshot": ("hard", "F0 闸门：data_ready=False 时 day 退出码是 0 但没有评分"),
@@ -170,7 +174,7 @@ def classify_events(events_dir: Path, apis: list[str], end: str) -> dict:
         elif lag is None or lag > MAX_LAG_TD:
             out["critical"].append(f"{api}: 已陈旧 {lag if lag is not None else '未知'} 个交易日，超过上限 {MAX_LAG_TD}")
         else:
-            out["hold_v2"] = out["hold_v2"] or tier == HOLD_V2
+            out["hold_v2"] = out["hold_v2"] or tier == HOLD_V2 or (api == "moneyflow" and lag >= MONEYFLOW_HOLD_LAG)
             out["skip_research"] = out["skip_research"] or api in F6_EVIDENCE
         out["apis"][api] = rec
     out["decision"] = "critical" if out["critical"] else ("stale" if out["apis"] else "ok")
@@ -220,6 +224,17 @@ def _step_problem(s: dict | None) -> str | None:
     return None
 
 
+def data_problems(steps: dict, doc: dict | None, data_steps: tuple[str, ...] = SOFT_DATA_STEPS) -> tuple[list[str], bool]:
+    """陈旧的接口和失败的软数据步骤：返回 (明细, V2 是否要暂缓)。ALL DONE 怎么写和最终判定都走这里。"""
+    items = [f"stale={x}" for x in stale_items(doc)]
+    hold = bool(doc and doc.get("hold_v2"))
+    for n in data_steps:
+        if p := _step_problem(steps.get(n)):
+            items.append(f"soft={n}:{p}")
+            hold = hold or STEP_TIERS[n][0] == "soft_hold_v2"
+    return items, hold
+
+
 def evaluate(status_text: str, stale_doc: dict | None, *, tail: tuple[str, ...] = ("research", "formal", "ledger"),
              data_steps: tuple[str, ...] = SOFT_DATA_STEPS) -> dict:
     """当天的最终判定。tail / data_steps 是这一天应该有的步骤（回放历史时按当时的脚本传入）。"""
@@ -227,12 +242,8 @@ def evaluate(status_text: str, stale_doc: dict | None, *, tail: tuple[str, ...] 
     steps = st["steps"]
     if not (st["all_done"] or st["core_done"]):
         return {"kind": "failed", "stop": st["stop"], "detail": f"stop={st['stop'] or 'unfinished'}", "items": [], "hold_v2": False}
-    items = [f"stale={x}" for x in stale_items(stale_doc)]
-    hold = bool(st["core_done"])
-    for n in data_steps:
-        if p := _step_problem(steps.get(n)):
-            items.append(f"soft={n}:{p}")
-            hold = hold or (n == "cninfo")
+    items, hold = data_problems(steps, stale_doc, data_steps)
+    hold = hold or st["core_done"]
     notes = []
     for n in tail:
         if n == "research" and st["research_skip"] is not None:
@@ -273,12 +284,7 @@ def _doc(path: str | None) -> dict | None:
 
 def cmd_core(a) -> int:
     doc = _doc(a.stale_json)
-    text = Path(a.status).read_text(encoding="utf-8", errors="replace")
-    steps = parse_status(text)["steps"]
-    items = [f"stale={x}" for x in stale_items(doc)]
-    items += [f"soft={n}:{p}" for n in SOFT_DATA_STEPS if (p := _step_problem(steps.get(n)))]
-    cninfo_bad = _step_problem(steps.get("cninfo")) is not None
-    hold = bool(doc and doc.get("hold_v2")) or cninfo_bad
+    items, hold = data_problems(parse_status(Path(a.status).read_text(encoding="utf-8", errors="replace"))["steps"], doc)
     kind = "hold" if hold else ("partial" if items else "all")
     print(f"{kind}\t{int(bool(doc and doc.get('skip_research')))}\t{' '.join(items)}")
     return 0
@@ -295,14 +301,50 @@ def last_fin_ok(log_dir: Path, end: str) -> str | None:
     return None
 
 
-def queues_since(events_dir: Path, log_dir: Path, end: str, last: str) -> str:
-    """窗口起点 = LAST、触发接口最后一次全部成功的 END、三队列最后一次成功的 END，三者取最早。"""
-    cands = [last, last_fin_ok(log_dir, end), *(last_clean_end(events_dir, api, end) for api in FIN_TRIGGERS)]
-    return min(c for c in cands if c)
+def queues_since(events_dir: Path, log_dir: Path, end: str, last: str) -> tuple[str, str]:
+    """返回 (触发窗口起点, 对账窗口起点)。
+    触发窗口 = LAST、触发接口最后一次全部成功的 END、三队列最后一次成功的 END，三者取最早。
+    对账窗口只看 LAST 和三队列最后成功日：触发源陈旧不等于对账没做，把窗口前移跨过截止日次日会白做一次全市场对账（约 8 小时）。"""
+    fin = [last, last_fin_ok(log_dir, end)]
+    trig = [last_clean_end(events_dir, api, end) for api in FIN_TRIGGERS]
+    return min(c for c in (*fin, *trig) if c), min(c for c in fin if c)
 
 
 def cmd_qsince(a) -> int:
-    print(queues_since(Path(a.events_dir), Path(a.log_dir), a.end, a.last))
+    print(*queues_since(Path(a.events_dir), Path(a.log_dir), a.end, a.last))
+    return 0
+
+
+def held_days(log_dir: Path, end: str) -> list[str]:
+    """本次 END 之前写了 CORE DONE、还没放行的日子（ISO，升序）。"""
+    out = []
+    for d in sorted(log_dir.glob("[0-9]" * 8)):
+        st = d / "status"
+        if iso(d.name) >= end or not st.exists():
+            continue
+        p = parse_status(st.read_text(encoding="utf-8", errors="replace"))
+        if p["core_done"] and not p["all_done"]:
+            out.append(iso(d.name))
+    return out
+
+
+def cmd_release(a) -> int:
+    """这一次运行 V2 否决用的数据都干净：更早的 HELD 日子的数据已经补齐，在它的 status 里补 ALL DONE，V2 下一次缺口补齐按日期顺序
+    先建它（特征、评分、regime_D 都建，as_of 过滤保证不看后面的数据）。必须在本次 END 写 ALL DONE 之前做：否则 V2 会把 HELD 日子记成
+    not_done 跳过，建完 END 之后这一天就不再被提起（daily_v2 只看最大已建日期）。
+    例外：cninfo 只重抓最近 4 天，更早的 HELD 日子公告没补，留给人（见 docs/line_a/reliability.md）。"""
+    log_dir = Path(a.log_dir)
+    now = a.now or time.strftime("%F %T")
+    for d in held_days(log_dir, a.end):
+        st = log_dir / ymd(d) / "status"
+        if d < a.cn0 and "soft=cninfo:" in st.read_text(encoding="utf-8", errors="replace"):
+            print(f"manual {d}")
+            continue
+        with st.open("a", encoding="utf-8") as f:
+            f.write(f"ALL DONE {now} RELEASED by {a.end}\n")
+        with (log_dir / "cron.log").open("a", encoding="utf-8") as f:
+            f.write(f"{now} RELEASED {d} for V2 by the clean run of {a.end}\n")
+        print(f"released {d}")
     return 0
 
 
@@ -341,6 +383,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--end", required=True)
     p.add_argument("--last", required=True)
     p.set_defaults(fn=cmd_qsince)
+    p = sub.add_parser("release")
+    p.add_argument("--log-dir", required=True)
+    p.add_argument("--end", required=True)
+    p.add_argument("--cn0", required=True, help="本次巨潮重抓的起点")
+    p.add_argument("--now")
+    p.set_defaults(fn=cmd_release)
     p = sub.add_parser("result")
     p.add_argument("--status", required=True)
     p.add_argument("--end", required=True)

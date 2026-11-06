@@ -18,6 +18,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts/line_a"))
+sys.path.insert(0, str(REPO / "docs/work/evidence/REL"))
 import rel_gate as gate  # noqa: E402
 import rel_replay as replay  # noqa: E402
 
@@ -63,7 +64,17 @@ esac
 exit 0
 """
 FAKE_CURL = '#!/bin/bash\necho "curl $*" >> "$FAKE_LOG"\nexit "${FAKE_CURL_RC:-0}"\n'
-FAKE_SYSTEMCTL = '#!/bin/bash\necho "systemctl $*" >> "$FAKE_LOG"\ncase "$*" in *is-active*) exit "${FAKE_ACTIVE_RC:-3}";; esac\nexit 1\n'
+FAKE_SYSTEMCTL = r"""#!/bin/bash
+echo "systemctl $*" >> "$FAKE_LOG"
+case "$*" in
+  *is-active*)
+    if [ -f "$FAKE_DIR/unit.pid" ]; then kill -0 "$(cat "$FAKE_DIR/unit.pid")" 2>/dev/null && { echo active; exit 0; }; echo inactive; exit 3; fi
+    [ -n "${FAKE_ACTIVE_NO_ANSWER:-}" ] && exit 1
+    [ "${FAKE_ACTIVE_RC:-3}" = 0 ] && { echo active; exit 0; }
+    echo inactive; exit 3;;
+esac
+exit 1
+"""
 FAKE_FLOCK = """#!/bin/bash
 [ "$1" = "-n" ] && exit "${FAKE_FLOCK_N_RC:-0}"
 echo "flock $*" >> "$FAKE_LOG"
@@ -239,9 +250,11 @@ def test_shadow_failure_cannot_change_the_run(tmp_path):
 def test_mode_file_and_garbage_fall_back_to_shadow(tmp_path):
     r = Rig(tmp_path, current(DAILY))
     (r.logs / "reliability_mode").write_text("off\n")
-    r.daily()
-    r.daily()                                                    # off：覆盖日志，不留旧文件
-    assert not list((r.logs / TAG).glob("*.log.2*"))
+    log = r.logs / TAG / "events.log"
+    r.daily(FAKE_RC_events="2")
+    log.write_text("first attempt\n")
+    r.daily()                                                    # off：events 重跑，覆盖日志，不留旧文件
+    assert not list((r.logs / TAG).glob("*.log.2*")) and log.read_text() == ""
     (r.logs / "reliability_mode").write_text("banana\n")
     (r.logs / TAG / "status").unlink()
     r.daily()
@@ -312,6 +325,24 @@ def test_critical_api_stops(tmp_path, api):
     assert classify(r)["decision"] == "critical"
 
 
+def test_coverage_key_is_the_day_for_stk_limit_and_the_month_for_suspend_d(tmp_path):
+    """END 分块失败时即使留有旧分片也是关键：stk_limit 按日分块，suspend_d 按月分块。"""
+    r = Rig(tmp_path, current(DAILY))
+    r.world()
+    r.ckpt("stk_limit", **{"20261105": {"state": "done"}, "20261106": {"state": "failed", "error": "x"}})
+    (r.events / "_parts/stk_limit").mkdir()
+    (r.events / "_parts/stk_limit/20261106.parquet").write_text("old part")
+    assert classify(r)["decision"] == "critical"
+    r.ckpt("stk_limit", **{"20261105": {"state": "done"}, "20261106": {"state": "done"}})
+    r.ckpt("suspend_d", **{"202611": {"state": "failed", "error": "x"}})
+    (r.events / "_parts/suspend_d").mkdir()
+    (r.events / "_parts/suspend_d/202611.parquet").write_text("old part")
+    assert classify(r)["decision"] == "critical"
+    r.ckpt("suspend_d", **{"202610": {"state": "failed", "error": "x"}, "202611": {"state": "done"}})
+    (r.events / "_parts/suspend_d/202610.parquet").write_text("old part")
+    assert classify(r)["decision"] == "stale"
+
+
 def test_coverage_api_needs_the_end_chunk(tmp_path):
     r = Rig(tmp_path, current(DAILY))
     r.world("stk_limit")                                         # END-1 分块失败、旧分片在：只是陈旧
@@ -378,16 +409,16 @@ def test_queues_since(tmp_path):
     r = Rig(tmp_path, current(DAILY))
     r.world()
     q = lambda: gate.queues_since(r.events, r.logs, END, LAST)  # noqa: E731
-    assert q() == LAST
+    assert q() == (LAST, LAST)
     r.manifest("forecast", "20261105", {"20261105": {"state": "failed"}})
     r.manifest("forecast", "20261103")
-    assert q() == "2026-11-03"                                   # 昨天触发源陈旧：窗口往前挪
+    assert q() == ("2026-11-03", LAST)                           # 昨天触发源陈旧：触发窗口前移，对账窗口不动
     r.manifest("forecast", "20261105")
     (r.logs / "20261104").mkdir()
     (r.logs / "20261104/status").write_text("fin_queues exit 0 ts\n")
     (r.logs / "20261105").mkdir()
     (r.logs / "20261105/status").write_text("fin_queues exit 3 ts (soft)\n")
-    assert q() == "2026-11-04"                                   # 昨天三队列失败：窗口从上次成功起
+    assert q() == ("2026-11-04", "2026-11-04")                   # 昨天三队列失败：两个窗口都从上次成功起
 
 
 def status(*extra: str) -> str:
@@ -563,16 +594,6 @@ def test_on_veto_data_stale_holds_v2_only(tmp_path, api):
     assert any(x.startswith(f"TS HELD {END}") for x in b["cron"]) and b["cron"][-1].startswith(f"TS STALE {END} core_only")
 
 
-def test_on_held_day_is_followed_by_a_normal_day(tmp_path):
-    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
-    r.cron(FAKE_RC_events="2")
-    r.ckpt("share_float", **{"202610": {"state": "done"}})
-    r.manifest("share_float", "20261106", {"202610": {"state": "failed"}})
-    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
-    assert "ALL DONE TS" in b["status"] and r.last_end() == "2026-11-09" and production_done(r, "2026-11-09")
-    assert not production_done(r, END)                           # V2 看到 not_done：走已有的 rc 4 路径
-
-
 def test_on_claude_research_skipped_when_evidence_stale(tmp_path):
     r = on_rig(tmp_path, "forecast")
     (r.sc / "research_claude.json").write_text("{}")
@@ -591,7 +612,8 @@ def test_on_fin_queues_soft_and_window_recovers(tmp_path):
     r.ckpt("stk_limit", **{d: {"state": "done"} for d in ("20261105", "20261106", "20261109")})
     b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
     assert any("--queues-since 2026-11-05" in x for x in b["seq"])     # 不是 LAST=11-06：上次三队列失败
-    assert any(x.startswith("fin_queues window from 2026-11-05") for x in b["status"])
+    assert not any("--sweep-since" in x for x in b["seq"])             # 对账同样要从上次成功起，两个窗口相同
+    assert any(x.startswith("fin_queues window from 2026-11-05, sweep from 2026-11-05") for x in b["status"])
 
 
 def test_on_stale_trigger_widens_the_window(tmp_path):
@@ -599,13 +621,62 @@ def test_on_stale_trigger_widens_the_window(tmp_path):
     r.manifest("forecast", "20261104")
     r.manifest("forecast", "20261105", {"202610": {"state": "failed"}})
     b = r.daily(FAKE_RC_events="2")
-    assert any("--queues-since 2026-11-04" in x for x in b["seq"])
+    assert any("--queues-since 2026-11-04 --sweep-since 2026-11-05 --workers 2" in x for x in b["seq"])
 
 
-def test_on_index_extra_soft(tmp_path):
+def test_on_nov2_sweep_is_not_repeated(tmp_path):
+    """Judge B2：11-02 对账当天 forecast 陈旧，11-03 恢复。触发窗口前移到 10-30，但对账只看 11-02，不重复全市场对账。"""
+    r = on_rig(tmp_path, days=("20261030", "20261102", "20261103"))
+    r.manifest("forecast", "20261102", {"20261101": {"state": "failed"}})
+    r.manifest("forecast", "20261030")
+    r.manifest("express", "20261102")
+    r.manifest("disclosure_date", "20261102")
+    b = r.daily("2026-11-03", "2026-11-02", FAKE_DAYS="2026-11-03")
+    assert any("--queues-since 2026-10-30 --sweep-since 2026-11-02 --workers 2" in x for x in b["seq"])
+
+
+def queues(tmp: Path, **kw):
+    from quantmind.line_a.fin_queue import build_queues
+    (tmp / "events").mkdir(exist_ok=True)
+    uni = [f"{i:06d}.SZ" for i in range(1, 41)]
+    return build_queues(tmp, kw.pop("since"), kw.pop("end"), uni, run_index=0, buckets=20, **kw), uni
+
+
+def test_sweep_since_separates_the_sweep_from_the_trigger_window(tmp_path):
+    q, uni = queues(tmp_path, since="20261030", end="20261103")
+    assert len(q) == len(uni) and q["reasons"].eq("statutory_deadline_sweep").all()     # 缺省行为不变
+    q, _ = queues(tmp_path, since="20261030", end="20261103", sweep_since="20261102")
+    assert len(q) < len(uni) and not q["reasons"].str.contains("sweep").any()
+    q, _ = queues(tmp_path, since="20261102", end="20261103", sweep_since="20261030")
+    assert len(q) == len(uni)                                    # 上次三队列失败：对账要补
+
+
+def test_sweep_since_reaches_build_queues(tmp_path, monkeypatch):
+    import argparse
+
+    import pandas as pd
+
+    import scripts.data_pipeline.update_fundamentals_latest as ufl
+    pd.DataFrame({"ts_code": ["000001.SZ"], "list_status": ["L"], "delist_date": [None]}).to_parquet(tmp_path / "stock_basic_full_20261103.parquet")
+    pd.DataFrame({"cal_date": ["20261103"]}).to_parquet(tmp_path / "trade_cal_sse.parquet")
+    (tmp_path / "_checkpoints").mkdir()
+    (tmp_path / "events").mkdir()
+    monkeypatch.setattr(ufl, "run", lambda *a, **k: 0)
+    seen = {}
+    import quantmind.line_a.fin_queue as fq
+    real = fq.build_queues
+    monkeypatch.setattr(fq, "build_queues", lambda *a, **k: seen.update(k) or real(*a, **k))
+    a = argparse.Namespace(queues_since="2026-10-30", sweep_since="2026-11-02", recon_buckets=20, workers=1, flush_every=1, empty_retries=0, retry_wait=0)
+    assert ufl.run_queues(None, tmp_path, a, "20261103", "20261103") == 0
+    assert seen["sweep_since"] == "2026-11-02"
+
+
+def test_on_index_extra_failure_holds_v2(tmp_path):
+    """Judge B1：V2 regime 读这张表，陈旧当天开工会写出坏文件，第二天起态势链一直失败。"""
     r = on_rig(tmp_path)
-    b = r.daily(FAKE_RC_index_extra="1")
-    assert "ALL DONE TS PARTIAL soft=index_extra:rc=1" in b["status"]
+    b = r.cron(FAKE_RC_index_extra="1")
+    assert any(x.startswith("CORE DONE TS HOLD_V2 soft=index_extra:rc=1") for x in b["status"])
+    assert not production_done(r) and r.last_end() == END and any(x.startswith(f"TS HELD {END}") for x in b["cron"])
 
 
 def test_on_cninfo_failure_holds_v2(tmp_path):
@@ -645,6 +716,105 @@ def test_on_key_tail_failure_is_marked(tmp_path):
     r = on_rig(tmp_path)
     b = r.cron(FAKE_RC_formal="1")
     assert production_done(r) and b["cron"][-1] == f"TS STALE {END} partial KEY=formal:rc=1" and r.last_end() == END
+
+
+@pytest.mark.parametrize("step", ["formal", "ledger"])
+def test_on_key_tail_gets_one_immediate_retry(tmp_path, step):
+    r = on_rig(tmp_path)
+    b = r.cron(**{f"FAKE_RCS_{step}": "1,0"})
+    assert f"{step} retry rc=1 wait=30 TS" in b["status"] and f"{step} exit 0 TS (soft)" in b["status"]
+    assert b["status"][-1].startswith("RESULT full") and waits(b["seq"]) == ["sleep 30"]
+    assert sum(f"quantmind.line_a.{step}" in x for x in b["seq"]) == 2
+
+
+def test_on_key_tail_retries_only_once(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_ledger="1")
+    assert sum("quantmind.line_a.ledger" in x for x in b["seq"]) == 2 and b["cron"][-1] == f"TS STALE {END} partial KEY=ledger:rc=1"
+
+
+def test_on_research_is_not_retried(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron(FAKE_RC_research="1")
+    assert sum("pipeline research" in x for x in b["seq"]) == 1
+
+
+def test_off_key_tail_is_not_retried(tmp_path):
+    r = Rig(tmp_path, current(DAILY))
+    b = r.daily(FAKE_RC_formal="1", QM_REL_MODE="off")
+    assert sum("quantmind.line_a.formal" in x for x in b["seq"]) == 1 and not waits(b["seq"])
+
+
+def test_on_core_gate_crash_holds_v2(tmp_path):
+    """判定脚本失败：不能当成全部成功把没核查的数据交给 V2。"""
+    r = on_rig(tmp_path)
+    (r.w / "scripts/line_a/rel_gate.py").write_text("raise SystemExit(99)\n")
+    b = r.daily()
+    assert any(x.startswith("CORE DONE TS HOLD_V2") for x in b["status"]) and not any(x.startswith("ALL DONE") for x in b["status"])
+    assert not any("pipeline research" in x for x in b["seq"])
+
+
+def test_on_moneyflow_lag_three_holds_v2(tmp_path):
+    days = ("20261102", "20261103", "20261104", "20261105", "20261106")
+    r = on_rig(tmp_path, "moneyflow", days=days)
+    assert not classify(r)["hold_v2"]                            # 陈旧 1 天：只是旧
+    (r.events / "moneyflow_20261105.manifest.json").unlink()
+    r.manifest("moneyflow", "20261104")
+    assert not classify(r)["hold_v2"]                            # 2 天
+    (r.events / "moneyflow_20261104.manifest.json").unlink()
+    r.manifest("moneyflow", "20261103")
+    d = classify(r)
+    assert d["decision"] == "stale" and d["hold_v2"] and not d["skip_research"]
+
+
+def test_on_held_day_is_released_by_the_next_clean_run(tmp_path):
+    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
+    r.cron(FAKE_RC_events="2")
+    assert not production_done(r)
+    r.ckpt("share_float", **{"202610": {"state": "done"}})
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
+    assert (r.logs / TAG / "status").read_text().splitlines()[-1].startswith("ALL DONE") and "RELEASED by 2026-11-09" in (r.logs / TAG / "status").read_text()
+    assert production_done(r) and "released 2026-11-06" in b["status"]
+    assert any(x.startswith(f"TS RELEASED {END} for V2") for x in b["cron"]) and not cron_failed(r)
+    n = sum("RELEASED" in x for x in (r.logs / "cron.log").read_text().splitlines())
+    (r.tmp / "exec.log").unlink()
+    r.ckpt("stk_limit", **{d: {"state": "done"} for d in ("20261106", "20261109", "20261110")})
+    r.cron("2026-11-10", FAKE_DAYS="2026-11-10")
+    assert sum("RELEASED" in x for x in (r.logs / "cron.log").read_text().splitlines()) == n     # 只放行一次
+
+
+def test_release_comes_before_the_all_done_of_the_run():
+    """V2 看到 END 的 ALL DONE 就开工：放行必须在前，否则 HELD 日被跳过后不再提起。"""
+    t = current(DAILY)
+    assert t.index('"$REL" release') < t.index('partial) echo "ALL DONE')
+
+
+def test_on_next_held_day_does_not_release(tmp_path):
+    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
+    r.cron(FAKE_RC_events="2")
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09", FAKE_RC_events="2")
+    assert not production_done(r) and not production_done(r, "2026-11-09")
+    assert not any("RELEASED" in x for x in b["cron"])
+
+
+def test_on_critical_run_does_not_release(tmp_path):
+    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
+    r.cron(FAKE_RC_events="2")
+    r.ckpt("share_float", **{"202610": {"state": "done"}})
+    r.cron("2026-11-09", FAKE_DAYS="2026-11-09", FAKE_RC_books="1")
+    assert not production_done(r)
+
+
+def test_release_skips_old_cninfo_days(tmp_path, capsys):
+    d = tmp_path / "20261102"
+    d.mkdir()
+    (d / "status").write_text("CORE DONE t HOLD_V2 soft=cninfo:rc=1\n")
+    (tmp_path / "cron.log").write_text("")
+    base = ["release", "--log-dir", str(tmp_path), "--end", END]
+    assert gate.main([*base, "--cn0", "2026-11-03"]) == 0
+    assert capsys.readouterr().out == "manual 2026-11-02\n" and "ALL DONE" not in (d / "status").read_text()
+    assert gate.main([*base, "--cn0", "2026-11-02"]) == 0        # 人工补过巨潮之后
+    assert capsys.readouterr().out == "released 2026-11-02\n" and "ALL DONE" in (d / "status").read_text()
 
 
 def test_on_killed_in_the_tail_is_not_full(tmp_path):
@@ -725,6 +895,51 @@ def test_on_retry_during_a_running_day_exits(tmp_path):
     assert b["cron"] == ["TS already running"] and not b["seq"]
 
 
+def background_unit(r: Rig) -> None:
+    """systemd-run 的 --wait 连接断了：立刻以非 0 返回，单元继续跑。"""
+    (r.bin / "systemd-run").write_text(FAKE_SYSTEMD_RUN.replace('exec "$@"', '"$@" & echo $! > "$FAKE_DIR/unit.pid"; exit 1'))
+
+
+def test_on_disconnect_waits_for_the_unit_before_judging(tmp_path):
+    """Judge B3：第一次运行 --wait 断连而单元还在跑，等它结束，不写 FAILED，也不写 freshness=failed。"""
+    r = on_rig(tmp_path, bus=True)
+    background_unit(r)
+    b = r.cron()
+    assert not cron_failed(r) and f"TS done {END}" in b["cron"] and r.last_end() == END
+    assert (r.logs / "freshness").read_text() == f"{END} full\n"
+
+
+def test_on_dead_unit_after_disconnect_is_still_failed(tmp_path):
+    r = on_rig(tmp_path, bus=True)
+    background_unit(r)
+    b = r.cron(FAKE_RC_books="1")
+    assert END in cron_failed(r) and r.last_end() == LAST and b["status"][-1].startswith("RESULT failed")
+
+
+def test_on_unit_state_unknown_is_not_failed(tmp_path):
+    r = on_rig(tmp_path, bus=True)
+    (r.bin / "systemd-run").write_text(FAKE_SYSTEMD_RUN.replace('exec "$@"', 'touch "$FAKE_DIR/gone"; exit 1'))
+    (r.bin / "systemctl").write_text(FAKE_SYSTEMCTL.replace('[ -n "${FAKE_ACTIVE_NO_ANSWER:-}" ] && exit 1', '[ -f "$FAKE_DIR/gone" ] && exit 1'))
+    b = r.cron()
+    assert not cron_failed(r) and b["cron"][-1] == f"TS UNKNOWN {END} unit state not available (after systemd-run); next run decides"
+    assert r.last_end() == LAST and (r.logs / "freshness").read_text().startswith(f"{END} unknown")
+    assert not b["status"] or not b["status"][-1].startswith("RESULT")
+
+
+def test_on_unit_state_unknown_but_status_finished_counts_as_done(tmp_path):
+    r = on_rig(tmp_path, bus=True)
+    (r.bin / "systemd-run").write_text(FAKE_SYSTEMD_RUN.replace('exec "$@"', '"$@"; touch "$FAKE_DIR/gone"; exit 1'))
+    (r.bin / "systemctl").write_text(FAKE_SYSTEMCTL.replace('[ -n "${FAKE_ACTIVE_NO_ANSWER:-}" ] && exit 1', '[ -f "$FAKE_DIR/gone" ] && exit 1'))
+    b = r.cron()
+    assert f"TS done {END}" in b["cron"] and r.last_end() == END
+
+
+def test_on_unit_state_unknown_before_start_does_not_start(tmp_path):
+    r = on_rig(tmp_path, bus=True)
+    b = r.cron(FAKE_ACTIVE_NO_ANSWER="1")
+    assert b["cron"][-1].startswith(f"TS UNKNOWN {END}") and not any(x.startswith("systemd-run") for x in b["seq"]) and not cron_failed(r)
+
+
 def test_on_retry_when_unit_still_running_is_not_failed(tmp_path):
     r = on_rig(tmp_path, bus=True)
     b = r.cron(FAKE_ACTIVE_RC="0")
@@ -770,6 +985,28 @@ def test_baseline_treats_missing_open_as_closed(tmp_path):
 def test_cron_comment_states_the_timezone_constraint():
     t = current(CRON)
     assert "AEDT 03:00" in t and "AEST 02:00" in t and "30 1 * * *" in t
+
+
+@pytest.mark.parametrize("line", ["CORE DONE 2026-11-06 03:00:00 HOLD_V2 stale=share_float@2026-11-05", "ALL DONE 2026-11-06 03:00:00"])
+def test_daily_auto_counts_core_done_for_line_a(tmp_path, line):
+    """CORE DONE 对线 A 也是做完了：不重跑这一天，也能当作 LAST。"""
+    r = Rig(tmp_path, current(DAILY))
+    text = r._rewrite(current("scripts/line_a/daily_auto.sh").replace("/home/lenovo/c3_scratch/capped.sh", str(r.bin / "capped.sh")))
+    (r.bin / "capped.sh").write_text('#!/bin/bash\necho "capped $*" >> "$FAKE_LOG"\n')
+    today = subprocess.run(["date", "+%F"], env={**os.environ, "TZ": "Asia/Shanghai"}, capture_output=True, text=True).stdout.strip()
+    tag = today.replace("-", "")
+    s_ = tmp_path / "daily_auto.sh"
+    s_.write_text(text)
+    (r.logs / tag).mkdir()
+    (r.logs / tag / "status").write_text(f"{line}\nformal exit 0 t (soft)\n")
+    env = {**r.env, "FAKE_DAYS": "1"}
+    p = subprocess.run(["bash", str(s_)], env=env, capture_output=True, text=True, timeout=30)
+    assert "already done" in p.stdout
+    (r.logs / tag / "status").unlink()
+    (r.logs / "20261105").mkdir()
+    (r.logs / "20261105/status").write_text(line + "\n")
+    p = subprocess.run(["bash", str(s_)], env=env, capture_output=True, text=True, timeout=30)
+    assert "LAST=2026-11-05" in p.stdout and "capped" in (tmp_path / "exec.log").read_text()
 
 
 def test_status_lines_parse_back():

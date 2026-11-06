@@ -23,6 +23,23 @@ rel_shadow() {  # 只记录，永远不影响运行
   [ "$REL_MODE" = shadow ] || return 0
   { echo "$(date '+%F %T') $END $*"; timeout 60 "$REL_PY" "$REL" "$@"; } >> "$RL" 2>&1 || true
 }
+unit_state() {  # qm-daily-<TAG> 的状态：running / ended / unknown。总线断开时 is-active 没有输出，等 2 分钟还没答案就是 unknown
+  local st i
+  for i in 1 2 3 4 5 6; do
+    st=$(timeout 30 systemctl --user is-active "qm-daily-$TAG" 2>/dev/null)
+    case "$st" in
+      active|activating|deactivating|reloading) echo running; return;;
+      inactive|failed) echo ended; return;;
+    esac
+    sleep 20
+  done
+  echo unknown
+}
+state_unknown() {  # 不知道单元是否还活着：不写 FAILED，下一次运行再判定
+  echo "$(date '+%F %T') UNKNOWN $END unit state not available ($1); next run decides" >> $D/cron.log
+  echo "$END unknown unit state ($1)" > $D/freshness.tmp && mv $D/freshness.tmp $D/freshness
+  exit 0
+}
 exec 9> /tmp/qm_daily_shadow.lock
 flock -n 9 || { echo "$(date '+%F %T') already running" >> $D/cron.log; exit 0; }
 END=${END_OVERRIDE:-$(TZ=Asia/Shanghai date +%F)}   # END_OVERRIDE：手动补跑某一天（例如被 OOM 杀掉之后）
@@ -73,15 +90,23 @@ TAG=${END//-/}
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
-  if [ "$REL_MODE" = on ] && systemctl --user is-active -q "qm-daily-$TAG" 2>/dev/null; then
-    echo "$(date '+%F %T') qm-daily-$TAG still running: nothing to do" >> $D/cron.log      # systemd-run 的连接断了但单元还在；别记成 FAILED
-    exit 0
+  if [ "$REL_MODE" = on ]; then
+    case "$(unit_state)" in
+      running) echo "$(date '+%F %T') qm-daily-$TAG still running: nothing to do" >> $D/cron.log; exit 0;;
+      unknown) state_unknown "before start";;
+    esac
   fi
   systemctl --user reset-failed "qm-daily-$TAG" 2>/dev/null
   # DAILY_MEM / DAILY_SWAP（2026-10-22）：WSL 从 12 GB 改成 8 GB 之后，价格面板和冻结构建器装不下；
   # WSL 有 8 GB 交换（D:\WSL\swap.vhdx），允许本任务用到 6 GB 交换，宁可慢也不被杀
   systemd-run --user --wait --collect --unit="qm-daily-$TAG" -q -p MemoryMax=${DAILY_MEM:-7G} -p MemorySwapMax=${DAILY_SWAP:-6G} \
     --working-directory=$W /bin/bash $W/scripts/line_a/daily_shadow.sh "$END" "$LAST" >> $D/cron.log 2>&1
+  if [ "$REL_MODE" = on ]; then
+    # --wait 的连接可能先断（10-26、10-27）。单元还活着时等它结束再判定，这段时间一直占着 flock，重试会直接退出
+    UNIT=$(unit_state)
+    while [ "$UNIT" = running ]; do sleep 60; UNIT=$(unit_state); done
+    [ "$UNIT" = unknown ] && ! grep -qE '^(ALL|CORE) DONE' "$D/$TAG/status" 2>/dev/null && state_unknown "after systemd-run"
+  fi
 else
   echo "$(date '+%F %T') no user bus; running without cgroup cap" >> $D/cron.log
   nice -n 5 /bin/bash $W/scripts/line_a/daily_shadow.sh "$END" "$LAST" >> $D/cron.log 2>&1
