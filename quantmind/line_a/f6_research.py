@@ -227,8 +227,9 @@ def _load(path: str) -> dict:
 
 
 def run_research(data_root: Path, out_root: Path, as_of, f4: pd.DataFrame, bypass: pd.DataFrame,
-                 holdings: set[str], *, cfg: dict = CFG, llm_factory=None, case_runner=None, log=print) -> dict:
-    """llm_factory(ticker) → LLM；case_runner 默认 slices.run_case（测试可注入）。"""
+                 holdings: set[str], *, cfg: dict = CFG, llm_factory=None, case_runner=None, log=print, select_fn=None) -> dict:
+    """llm_factory(ticker) → LLM；case_runner 默认 slices.run_case（测试可注入）。
+    select_fn 默认 select；Claude 临时研究（U23）用它加案例硬上限，DeepSeek 路径不传。"""
     from quantmind.line_a.harness.llm import LLM, BudgetExceededError, TLSInterceptionError
     from quantmind.line_a.harness.slices import run_case
     case_runner = case_runner or run_case
@@ -238,7 +239,8 @@ def run_research(data_root: Path, out_root: Path, as_of, f4: pd.DataFrame, bypas
     days = open_days(lake)
     hist = history(out_root, as_of)
     from quantmind.line_a.brain import latest_requests
-    sel = select(as_of, f4, bypass, holdings, hist, days, cfg, brain_requests=latest_requests(out_root, str(pd.Timestamp(as_of).date())))
+    sel = (select_fn or select)(as_of, f4, bypass, holdings, hist, days, cfg,
+                                brain_requests=latest_requests(out_root, str(pd.Timestamp(as_of).date())))
     last = {t: json.loads(x) for t, x in zip(sel["ticker"], sel["last"], strict=True) if json.loads(x)}
     plan = plan_roles(sel, triggers(lake, as_of, last, days))
     plan.to_parquet(day / "f6_plan.parquet")
