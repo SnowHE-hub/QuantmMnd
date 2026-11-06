@@ -1,0 +1,12 @@
+{
+ "agent": "Sub-M1",
+ "updated_at": "2026-11-07T07:30:00+11:00",
+ "tasks": {
+  "M1": {
+   "status": "handed_back_for_judge",
+   "commits": ["551b9a4", "f0d90b2", "7d47f9e", "632ea97"],
+   "notes": "预登记 551b9a4（2026-11-07 03:49:36 +1100）；决策材料 docs/v2/M1_decision_materials_1125.md。验收由独立 Judge 做。",
+   "blockers": []
+  }
+ }
+}
