@@ -4,13 +4,28 @@
 - 代码：`quantmind/v2/decision_ledger/`；每日脚本 `scripts/v2/decision_ledger_daily.sh`；健康检查 `scripts/v2/v2_health.sh` 新增“决策账本”一节；测试 `tests/v2/test_decision_ledger.py`。
 - 账本：`data/line_a_v2/v2/decision_ledger/`（链 `chain.jsonl`、`head.json`、派生的 `status.json`、回放 `replay_t052/`）。
 
+## 0. 它能回答什么
+**现在它是规则表现账本，不是用户决策账本。** 这是 Judge 的判断，这里采纳，读数和命名都按这个口径。
+
+| 能回答 | 不能回答 |
+|---|---|
+| 系统规则在不可事后改写的前提下表现如何：否决、纸面委托、公开候选、大脑标记 | 用户屏幕上当时看到了什么 |
+| 这些规则“少犯错”了吗（P1，分段看） | 带账户的诊断和计划好不好 |
+| 产物在冻结后有没有变（`drift`） | 用户照做是否更好：P2 只覆盖账本里有的动作，还要两组各 ≥ 30 笔，短期几乎不可用 |
+| 用户对账本内动作的选择（调仓日、大脑标记） | 对用户的增益、处置效应 |
+
+- 11-06 冻结的 326 条里，逐条展示过的卖出类是 0 条；能算展示过的只有 10 个公开候选。短期主要读 `paper_orders`、`brain`、`premarket` 分段，`veto`、`paper_diagnosis` 只作规则研究。
+- 前端默认取第一个账户。只要用户建过账户，看到的就不是 `premarket` 冻结的公开版。
+- 个人诊断在账本里没有 `item_id`，用户想记录也记不了。
+- **这个缺口要用户决定，不自行读取个人库。** Judge 提过一个不碰金额的办法：接口渲染带账户页面时，在本机写一条只含页面摘要 sha256 的旁路事件。不在 D1 范围内，没做。
+
 ## 1. 账本结构
 每行一条事件，四种：
 | kind | 内容 | 唯一键 |
 |---|---|---|
 | `freeze` | 一个决策日的一段：`status`、`frozen_at`、`next_session`、`result_visible_at`、`backfilled`、`reconstructed`、`shown_to_user`、`source`（路径或函数、sha256、mtime）、`source_mode`、`code_version`、`items`、`context` | `freeze:<D>:<段>`（只有 ok 记录占键；missing 不占，下次可再写） |
 | `drift` | 源文件在冻结后被重写：新旧 sha256。旧记录不动 | `drift:<D>:<段>:<新 sha>` |
-| `user_action` | `item_id`、`did`（照做 / 不照做 / 部分照做）、`falsify`、`fraction`、`note`、`recorded_at`。只追加 | 无 |
+| `user_action` | `item_id`、`decision_date`、`did`（照做 / 不照做 / 部分照做）、`falsify`、`fraction`、`note`、`recorded_at`、`act_deadline`、`late`。只追加 | 无 |
 | `score` | 一段、一个持有期的全部结果：入场日、退出日、沪深 300、等权池、池来源，逐条 `status / ret / ex_hs300 / ex_pool / ex_industry / mae / note` | `score:<D>:<段>:<h>` |
 
 `item`：`item_id`（`<D>:<段>:<代码>:<动作>`）、`action`、`side_class`（buy / sell / risk / hold）、`trade_side`（buy / sell / none）、`rationale`（脱敏后）、`rationale_sha256`（原文）、`confidence`、`evidence_ids`，加各段的比例字段。
@@ -23,7 +38,12 @@
 
 **实测的危险窗口**：生产产物的落地时刻离截止很近。`formal/2026-11-05/report.json` 的 mtime 是北京 11-06 09:19，否决表是 09:23，截止 09:25。
 
-**局限**（有测试 `test_known_limit_full_rewrite_with_consistent_times_passes` 固定下来）：有写权限的人把时间一起改、整条重算，`verify` 查不出。需要外部锚定，本轮没做。
+**局限**：`verify` 通过不等于没被改过。查不出的有三种，都有测试固定下来：
+1. 全链连时间一起重算；
+2. 截掉尾部再手改 `head.json`，不用算任何哈希；
+3. `chain.jsonl`、`head.json` 一起删，得到 `ok=true, n=0`。
+
+`chain.jsonl` 的 0444 只防手滑，同用户可以 `chmod` 或 `rm`。能查出的是改行、删中间、调序、断 `seq`、时间倒退。要防上面三种需要链外记录，本轮没做；Judge 建议的最便宜做法是每次运行把 `seq` 和 `hash` 写进日志。
 
 ### 第一次真实冻结：决策日 2026-11-06
 - 结果可见时刻：2026-11-09 09:25 北京。冻结在 2026-11-07 01:09（北京），早 56.3 小时，`backfilled=false`。主链 10 条事件，校验通过。
@@ -36,6 +56,8 @@
 | 3 | brain | 00:52:40 记 missing | 0 | 当天没有 `brain_memo.json`。生产日志写着研究步骤因 DeepSeek 不可达被跳过，最新一份备忘是 10-30 |
 
 冻结之后再读，`paper_orders`、`veto` 的源文件 sha256 仍与记录一致。
+
+**seq 7 的标签不实**：这条 `veto` 写着 `shown_to_user=true`，实际页面只折叠显示只数和几个例子。记录不能改，`report` 按段纠正成未展示；之后的 `veto` 记录写 `false`。
 
 **真实运行发现的缺陷（已修，记录保留）**：seq 8 冻结时评分已落地、态势文件还没落地，所以这条 `premarket` 的 `regime`、`style` 为空，却记成了 ok。修复：没有当日态势就记 missing，下次再试；截止前重算，和冻结版不同就追加 `drift`。这条旧记录按只追加的规矩不改，修复后的运行在 seq 10 追加了 `drift`。对比重算版：10 个候选的理由、权重、风险标记逐字段相同，只差 `regime`、`style`、`notes`。**11-06 这一天不要用冻结版的态势字段。**
 
@@ -72,19 +94,21 @@
 只有“调仓新进”和“跌出目标”两组够 30 笔，均值在结果文件里。**这两组的数不作结论**：决策日只有 5 到 6 个，同日样本不独立，也是看过的行情。24 条大脑标记每组都不足 30 笔，只计数。
 
 ## 4. 接入
-建议的 cron（**没有安装**）。悉尼夏令时第一次是北京 08:20，第二次是 09:20，赶在 09:25 之前接住卡点落地的产物：
+建议的 cron（**没有安装**）。悉尼夏令时分别是北京 08:20、09:21、09:24，赶在 09:25 之前接住卡点落地的产物（`report.json` 09:19、否决表 09:23）：
 ```
 20 11 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/decision_ledger_daily.sh >> /home/lenovo/t030_scratch/logs/daily/decision_ledger.log 2>&1
 21 12 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/decision_ledger_daily.sh >> /home/lenovo/t030_scratch/logs/daily/decision_ledger.log 2>&1
+24 12 * * 1-5 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock bash /home/lenovo/projects/qmv2-integration/scripts/v2/decision_ledger_daily.sh >> /home/lenovo/t030_scratch/logs/daily/decision_ledger.log 2>&1
 ```
-- 4 月初夏令时结束后：第一次变成北京 09:20，还来得及；第二次变成 10:20，只会写 `backfilled=true`。到时改成 `20 10` 和 `21 11`。
+- 4 月初夏令时结束后：第一次变成北京 09:20，还来得及；第二、三次变成 10:21、10:24，只会写 `backfilled=true`。到时改成 `20 10`、`21 11`、`24 11`。
 - 可重复运行：已写的段不重写，缺的段下次再试。
-- 冻结不排全局重任务锁（实测峰值约 0.8 GB，约 12 秒），打分排锁。
+- 冻结不排全局重任务锁（实测峰值约 0.8 GB，约 12 秒），冻结完就放锁。打分排全局锁、用自己的锁，已在跑就跳过，所以 09:21 那次卡在打分时不挡 09:24 的冻结。
 
 ## 5. 测试
-- 全量 `tests/v2`：1913 个，全部通过（`heavy_run.sh d1-full2 3G`，rc 文件 0）。其中 `tests/v2/test_decision_ledger.py` 136 个。
-- 手工变异第一轮 48 个：42 个杀死，5 个存活，1 个模式写错没应用。处理：`prev_hash` 与 `seq` 互相掩护（各加独立测试）；`entry_status` 的提前返回是冗余代码（删掉）；入场价复权、20 日去重边界有缺口（补测试）。第二轮 8 个（存活项、写错的那个、加两个涨跌停方向）全部杀死。
-- 修复缺陷后的变异 5 个：1 个存活，原因是测试里的 `AssertionError` 被 `except Exception` 吞掉，改成计数后杀死。
+- 全量 `tests/v2`：**2018 passed**（`heavy_run.sh d1-full3 3G`，`.rc` 文件为 0，提交 `4794297`）。之后只加了测试和文档，`test_decision_ledger.py` 重跑结果见交回报告。
+- Judge 的变异表加 B1–B4、C2、锁相关共 86 个，在私有 clone 上跑：85 个杀死，1 个存活（`资金词加中文数字`，测试没有单独走到这条规则），已加用例 `资金二十` 并单独复验。Judge 列的幸存项 S4、S8、S10、S11、S12、S13、C5、C8、C13、C15 都杀死了，S2 也被 pending 文字的断言杀死。
+- 第一轮把 `act` 里冗余的 `assert_clean` 删掉了：更严的文字闸在前，`chain.append` 在后，中间这一道是等价变异。
+- 真实链在新规则下只读校验：主链 10 条、回放链 33 条都通过，新正则在两条链上零命中。
 - 真实冻结 2026-11-05（临时目录）：打开文件审计钩子未见个人目录，没有 SQLite 连接。
 
 ## 事后改动
@@ -100,4 +124,10 @@
 - 外部锚定没做，有写权限的人可以把整条链连时间一起重算。
 - `brain` 在 DeepSeek 恢复之前一直缺，每日脚本会一直 rc=3。
 - 完整的 `v2_health.sh` 没跑：它会读 U16 结果和 `llm_external/ledger/` 内容，硬规矩不许打开。只跑了新增的决策账本一节和语法检查。
-- 脱敏是正则，宁可多遮，但不保证穷尽；全大写金额、中文数字（如“三百万”）的写法可能漏过。
+- **隐私闸是正则，不穷尽。实测结果如下。**
+  - Judge 实测漏过的 22 种写法（`持有五万元`、`三亿`、`两万股`、`AUM_100000`、`$3000`、`300w`、`3000块`、`1.5个亿`、`50k`、`1,000,000`、`RMB3000`、`1E6`、`壹佰万` 等）现在全部挡住，有测试。
+  - **用户文字闸**再探 30 种写法，还能过的只有比例词（`仓位一半`、`满仓`、`三成仓`，按规定放行）和 `w300`。
+  - **冻结文字闸**还能过：`1500`、`3000.00`、`委托 1700`、`五千`、`三百`、`持有五千`、`资金二十`、`买了一千`、`五千多`、`3 thousand`、`1.5 million`、`two hundred`、`1.2e6`、`1e4`。裸数和价位分不开，所以这里不拦；这道闸管的是生产产物里机器写的文字，不是用户输入。两条真实链上零命中，但不代表以后没有。
+  - 宁可多遮的代价：`三元股份` 这样的公司名在文字里会被遮，代码还在；`万科` 写进备注会被拒；四位价位写不了。
+- `drift` 的边界：文件型来源查最近 10 个交易日；`premarket` 只在截止前重算，只存摘要，不存新版内容；`paper_diagnosis` 不查。就绪条件只看态势，ENS、特征缺失的部分计划仍可能被锁死，靠 `drift` 兜底。
+- C2 的 `late` 规则是主控决定的，**待用户事后确认**。

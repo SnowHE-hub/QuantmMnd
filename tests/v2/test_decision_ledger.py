@@ -329,6 +329,27 @@ def test_forged_visible_time_caught_by_calendar(chain, cal, clock):
     assert any("日历" in e for e in chain.verify(cal)["errors"])
 
 
+def test_known_limit_tail_truncate_plus_head_edit_passes(chain, cal):
+    """局限：截掉尾部再手改 head.json，不用算任何哈希，verify 查不出。"""
+    _three(chain)
+    rows = chain.read()
+    writable(chain)
+    chain.path.write_text(chain.path.read_text(encoding="utf-8").split("\n", 1)[0] + "\n", encoding="utf-8")
+    chain.head_path.write_text(json.dumps({"seq": 1, "hash": rows[0]["hash"]}))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 1
+
+
+def test_known_limit_delete_everything_passes(chain, cal):
+    """局限：chain.jsonl、head.json 一起删，verify 返回 ok、n=0。"""
+    _three(chain)
+    writable(chain)
+    chain.path.unlink()
+    chain.head_path.unlink()
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 0
+
+
 def test_known_limit_full_rewrite_with_consistent_times_passes(chain, cal, clock):
     """局限（预登记第 5 节）：有写权限的人把时间一起改、整条重算，verify 查不出来。需要外部锚定，本轮没做。"""
     clock.t = cst("2026-11-10T10:00:00")
@@ -756,7 +777,7 @@ def test_user_text_allows_ratios_days_prices(t):
     assert_user_text(t)
 
 
-@pytest.mark.parametrize("t", ["持有 5000", "成本 10.5", "本金 20", "买了 800", "持有五千", "账户 12", "1500", "跌破 1500", "12345", "仓位市值 88"])
+@pytest.mark.parametrize("t", ["持有 5000", "成本 10.5", "本金 20", "买了 800", "持有五千", "账户 12", "1500", "跌破 1500", "12345", "仓位市值 88", "资金二十"])
 def test_user_text_rejects_bare_money_context(t):
     with pytest.raises(PrivacyError):
         assert_user_text(t)
