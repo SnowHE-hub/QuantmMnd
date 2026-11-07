@@ -327,3 +327,87 @@
 - 未打开 personal、U16 结果、ledger 内容；未向他人的单元发信号；未动 STOP；未改冻结文件。
 - 真实 `daily_v2.sh` 都用沙箱 `QM_V2_OUT` 和替身单元；`git apply --check` 不写文件。
 - 说明：继续用 200M 的排队壳单元串行任务。
+
+
+---
+
+> 代录说明：本节结论和内容全部出自独立 Judge（a63083ef01c68b0bc，Fable）。它按派工在交回报告里返回全文，未写文件。主控从该 Judge 的会话记录里原样提取到这里，没有改动结论、数字或措辞。
+
+# Judge 第四次复验：t/035-reliability 0c09c12、v2/gamma b1a38eb
+
+（协调方来信"额度已恢复，从中断处继续"已收到；我这边没有中断，各项都跑完了。报告全文在此，没有写文件。）
+
+## 结论：conditional
+
+| 问题 | 判定 |
+|---|---|
+| **可否合入 qm-t035（0c09c12）** | **pass。** 82f65e7 的快进，差异只有 `docs/line_a/reliability.md`（+9/−7）和 `scripts/line_a/rel_gate.py:341` 一行 docstring。off/shadow 248 组比对 0 差异，全量与 82f65e7 基线相同。 |
+| **可否合入 integration（b1a38eb）** | **conditional：代码可合，现在直接合会冲突。** integration 已前进到 **5bb78a2**（记录用户 11-07 确认），它在同一份附记末尾追加了"用户确认"一节，gamma 重写了整份附记，`git merge` 在 `docs/v2/prereg/A5_fwd_released_days_addendum.md` 报 CONFLICT（gamma 侧第 54–66 行）。其余 5 个文件自动合并，合并树全量 3619 passed / 3 failed（基线相同的 3 个）。开发者先把 5bb78a2 合进 gamma、解决这个文档冲突（见 B1），再合。 |
+| **可否切 on** | **还不能。** shadow 跑了 0 天：`~/t030_scratch/logs/daily/rel_shadow.log` 不存在；b5ecfdc 于 11-07 09:11、82f65e7 于 12:59 才进 qm-t035（reflog），都在今晨 04:06 那次运行之后。剩余条件见第 6 节。 |
+
+## 1. A1、A2：晚建判据（weights_fwd.py:56–87）
+
+**独立复算（只读真实清单 `data/line_a_v2/v2/pillars/features/pillars-v4-2026-10-25/`，自己写的脚本，不调 weights_fwd）**：晚建 10-26、10-27、10-28、10-29（都用 20261030 快照）、11-02、11-03、11-04（20261105 快照）；按时 10-30、11-05、11-06。与派工预期和 `late_built_days` 一致。10-23 按时但等于 EVAL_AFTER，被 `<= after` 排除；10-20/21/22 是回填晚建，窗口外。
+
+实测细节：
+- 16 个 `DAILY_EVENT_APIS` 里 `suspend_d`、`disclosure_date`、`block_trade`、`index_weight` 从不出现在特征清单 inputs 里，判据实际用 12 个表；`price_panel` 也带日期（按时日与 D 同日）但不在判据里。`fina_audit`(20261020)、`index_member_all`(20261009)、`namechange_full`(20261022) 正确排除——纳入任一个会把全部按时日误判（变异 g9 证实测试会抓）。`DAILY_EVENT_APIS` 与生产 `daily_shadow.sh:21` 的 EV 列表逐字相同。
+
+**边界判断：**
+1. 清单缺失（parquet 在、manifest 不在）→ 晚建 ✓；快照读不出 → 晚建 ✓；`.conflict-*` 文件被 fullmatch 过滤 ✓（真实存在 `2026-10-23.conflict-20261031T072128.parquet`）。
+2. **漏洞（非阻塞，第一份 ledger 之前要堵）**：特征 parquet 本身不在的日子不进 `late` 字典，`split_late_built`（weights_fwd.py:85–87）是"缺席即按时"。正常流程评分来自特征，不会出现；但 `SCORES_RULE` 升版或文件被移走时会静默进主分析。建议 `compute_new_rows` 逐日取判据，清单找不到就报错，不要用 `d in late_built_days()`。
+3. "D 快照已在但 V2 迟建算按时"：真实案例 10-23（生产快照 10-24 00:46，V2 10-25 22:34 才建，中间无新快照）：非日期输入 daily_basic / margin / income / balancesheet / cashflow / fina_indicator_full / price_panel 的 mtime 全在生产 10-23 这次运行内（10-24 00:37–01:56），lake_pit 停在 10-22——输入确与当晚相同，附记"边界"第 3 条成立。**但 `lake_pit/*` 由独立任务 `scripts/v2/refresh_lake_pit.py` 刷新（此刻 `qm-beta2-lakepit` 正在跑 `--date 20261101`），它不产生新快照**；若它落在生产 D 运行之后、V2 迟建之前，判据会把输入已变的日子算按时。可加一条：任一输入 mtime 晚于事件快照 mtime 超过 12 小时也算晚建（真实按时日的最大差是 11-05 的 +7.9h，来自对账）。写进附记边界即可。
+4. 生产自身迟到判据看不出来：11-05 生产 11-06 12:19 才完成，快照仍是 20261105，V2 12:23 建，算按时。已知限制，附记可写一句。
+5. **A2 已解决**：判据只读特征清单，清单在单元里随特征写（built_at 与文件一致），运行清单没写也不影响（`test_late_built_needs_no_run_manifest`）。`daily_v2.sh:245–247` 的 `released_by` 只剩来历记录。
+
+## 2. 附记 `A5_fwd_released_days_addendum.md` 与真实数据
+
+- 表中事实逐项核对：10-28 `built_at` 2026-10-31T11:28:21 ✓、快照 20261030 ✓、生产 `20261028/status` ALL DONE 2026-10-29 04:10 ✓（生产正常，V2 迟到）。11-04 `built_at` 2026-11-06T12:22:25 ✓、快照 20261105 ✓、生产 11-02..11-04 无 status 目录、cron.log 无 done 行 ✓。
+- "缺 `regime_2026-11-04`"：对 `daily_v2.sh` 判定"完整一天"用的 regime-v3 目录成立（`regime-v3-2026-10-25/` 只有 10-27..10-30、11-05、11-06）；但 `regime-v4-2026-10-31/` 有 `regime_v4_2026-11-04.parquet`（11-06 12:24 由 regime_v4_daily 建）。建议写明"regime-v3 的"。
+- "窗口内网格日只有两天"：周频网格 = 冻结网格按 5 个交易日延伸，我用 `weekly_grid` 只读算出 …10-21、10-28、11-04；下一个是 **2026-11-11**（周三，`trade_cal_sse_future` 确认是交易日）。
+- **影响**：N=52 / 104 按主分析计，两天都排除意味着中期报告和判定各推迟 2 个网格周（约两周），MDE 不变，失效条件（2 年半内 <104）不受威胁。**主分析第一个决策日是 2026-11-11**，前提是 V2 在生产 11-11 这次运行之后、11-12 运行之前建好（11-12 凌晨正常链路）；它的 20 日持有期约 12-09 结束，第一行主分析记录约 12-10。10-28、11-04 持有期约 11-25、12-02 结束，只进敏感性分析。
+- **要不要再告诉用户：要，一句话即可，不需要重新决定。** 用户同意的是规则（5bb78a2 记录的"放行日和晚建日主分析排除"覆盖这两天），不知道的是"目前已有的两个网格日全部排除、主分析从 11-11 起算"。附记第 45 行"之后第一个按时建好的网格日"应写成"2026-11-11（若按时建好）"。
+- 合并后附记会同时含第 8 行"状态：待用户事后确认"、第 38 行"待用户事后确认"和"用户确认……到此关闭"，自相矛盾，解决冲突时一起改（B1）。
+
+## 3. `weights_fwd.append` 硬检查（weights_fwd.py:98–99）
+
+通过。测试 `test_append_refuses_rows_without_the_late_built_column`（无列、空值两种）和 `test_append_keeps_late_days_in_the_ledger`；变异 g7（去掉检查）、g8（只查列名不查空值）都被杀；拒绝时没有 ledger 文件写出。小缺口：只查 NaN 不查类型，`late_built=["", "unknown"]` 能过，建议限定 bool。非阻塞。
+
+## 4. `reliability.md` 命令实跑（假日志目录 `judge_rel2/fakelog`）
+
+- 第 20 行查法：无 CORE DONE 时输出空、不挂起（旧命令在 stdin=/dev/null 下打印 `(standard input)`，证实修法必要）；三个 HELD 日时正确列出三份 status。
+- 第 72 行 `release --end 2026-11-06 --cn0 2026-11-05`：放行 11-04、11-05（END 之前全部 HELD 日，与第 74 行说法一致），11-06 不动，cron.log 两行 RELEASED，之后查法只剩 11-06。
+- 文档禁止的 `--end <今天 11-07>`：11-06（数据未好）也被放行——警告成立。日期格式错 rc 2。
+- 第 77 行 `daily_v2.sh --from 2026-11-05 --to 2026-11-05 --dry-run`（合并树、沙箱 `QM_V2_OUT`、假 `QM_PROD_LOG_DIR`）：plan 正常、rc 0、不写文件。
+- 第 80 行如实写明"手工补巨潮元数据"没实跑，我也没跑。
+
+## 5. 合并和测试（全部在 `/home/lenovo/c3_scratch/judge_rel2/` 副本里）
+
+| 项 | 结果 |
+|---|---|
+| 0c09c12 vs 82f65e7 | 快进成立；三个生产脚本 md5 只有 rel_gate.py 差一行 docstring |
+| off / shadow 比对 | 248 组（2 模式 × bus 有无 × 31 故障场景 × 首跑/重跑），**0 差异**；shadow 的 `rel_shadow.log` 也逐字一致；U23 标记路径 off/shadow 序列与 status 相同 |
+| rel 全量 3G（heavy_run） | **1710 passed，3 failed**，15 skipped（fitz×2、`test_checkpoint_resume_and_ledger`，与 82f65e7 基线相同） |
+| gamma b1a38eb 合 integration 5bb78a2 | 附记文档冲突；其余 5 文件自动合并 |
+| 合并树全量 6G（heavy_run，rel 结束后才排） | **3619 passed，3 failed**（同上 3 个），15 skipped，8 分 16 秒，无 OOM |
+| ruff、bash -n | 通过；合并树里无 `released_days` / `split_released` 残留 |
+| 变异 | **20 个（gamma 13、rel 7），19 被杀，1 存活**。存活 r5：`held_days` 把 END 自己也算 HELD（rel_gate.py:328 `>=`→`>`）。on 模式 `last_end` 在 CORE DONE 后就前进（cron_daily_shadow.sh:9、114），同晚不会重试 END，没有生产路径，只是测试缺口 |
+| 写入检查 | `data/line_a_v2/v2/daily/_runs`、特征目录最新 04:09，`logs/daily` 最新 09:45，都早于复验开始 |
+
+## 6. 阻塞项与剩余条件
+
+- **B1（合入 integration 前）**：`docs/v2/prereg/A5_fwd_released_days_addendum.md` 与 5bb78a2 冲突（gamma 第 54–66 行 vs 5bb78a2 末尾"用户确认"一节）。解决时同步改第 8、38 行的"待用户事后确认"，第 45 行写明 11-11，第 43 行写明"regime-v3 的 regime_2026-11-04"。
+- **切 on 前**：(1) shadow 满 5 个交易日——最早是 11-09..11-13 五个 END，11-14 凌晨那次运行之后才能审 `rel_shadow.log`；(2) 用户被告知两天排除与 11-11；(3) B1 合完；(4) 切换时无 `qm-daily-*` 运行，按文档避开月末。
+- **第一份 ledger（约 11-25）前**：`compute_new_rows` 的逐日判据报错约束（第 1 节第 2 条）、`late_built` 限 bool、附记补 lake_pit 和生产迟到两条边界。非阻塞。
+
+## 7. 没验证的内容
+
+- 没有在真实夜间跑过 on 模式；放行链路仍是替身。
+- 10-28、11-04 的晚建差异未量化。
+- lake_pit 独立刷新造成"快照同日、输入不同"只分析了机制，没造真实案例。
+- 手工补巨潮元数据步骤。
+- 生产自身迟到（11-05 类）对评分的影响。
+- 上一轮遗留：event_monitor 漏事件、lag 1 单日样本。
+
+## 8. 硬规矩自查
+
+主仓库和四个工作树只读（最终 `git status` 0 修改，HEAD 分别 0c09c12 / b1a38eb / 5bb78a2 / 82f65e7 不变）；修改只在 `judge_rel2` 副本，变异已全部还原（副本 status 为空）。没合并到真实分支、没提交、没跑 `checkpoint.py`、没开子代理、没写 `reliability_mode`、没碰 `research_claude.json`（它已存在，是用户 11-07 启用 U23 的标记）、crontab 未改（29 行，md5 82483011…）。零模型调用、无 Tushare、无密钥、TLS 未关。未打开 personal、U16 结果和日志、ledger 内容；没跑完整 `v2_health.sh`；没算 ENS 前瞻标签；未向任何 qm-* 单元发信号，等别人的 `qm-u23b-s` 释放 heavy 锁后才轮到我；STOP 文件未动。全量测试经 `heavy_run.sh` 串行，rel 3G 结束后 V2 6G 才排队。`daily_v2.sh` 只跑 dry-run 且用沙箱目录。
