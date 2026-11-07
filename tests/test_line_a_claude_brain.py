@@ -224,9 +224,13 @@ def _spent(tmp: Path, usd: float) -> dict:
     return cfg
 
 
-@pytest.mark.parametrize("spent,runs", [(0.4699, True), (0.4701, False), (0.495, False)])
+def test_admission_minimum_is_the_research_reserve():
+    assert cb.BRAIN_MIN_USD is cr.BRAIN_RESERVE_USD and cb.BRAIN_MIN_USD == 0.04
+
+
+@pytest.mark.parametrize("spent,runs", [(0.4599, True), (0.4601, False), (0.465, False), (0.4699, False), (0.495, False)])
 def test_admission_needs_the_minimum_left(tmp_path, spent, runs):
-    """0.50 − 已花 < 0.03：0 次发送，退出码 3，没有产出。"""
+    """0.50 − 已花 < 0.04：0 次发送，没有产出。剩 0.03–0.04 时以前会放行，花了钱却跑不完。"""
     _root(tmp_path)
     cfg = _spent(tmp_path, spent)
     f = Fake()
@@ -250,7 +254,7 @@ def test_admission_refusal_exits_3(tmp_path, monkeypatch, capsys):
 def test_cap_hit_mid_run_writes_status_and_no_flags(tmp_path):
     """开跑时够，途中到线：写 state=budget 的状态再抛，看得到花掉的钱。"""
     _root(tmp_path)
-    cfg = _spent(tmp_path, 0.465)
+    cfg = _spent(tmp_path, 0.459)
     sends = []
 
     def t(u, h, body):
@@ -366,7 +370,8 @@ def test_stop_mid_run_writes_no_flags(tmp_path):
         _run(tmp_path, t)
     assert not (_claude(tmp_path) / "brain/flags_ledger.jsonl").exists()
     st = json.loads((_claude(tmp_path) / "research/daily" / ISO / "brain_status.json").read_text(encoding="utf-8"))
-    assert st["state"] == "budget" and "比值" in st["breach"] and "比值" in st["cap_stop"] and st["usage_a0"]["calls"] == 1
+    assert st["state"] == "budget" and "比值" in st["breach"] and st["usage_a0"]["calls"] == 1
+    assert st["cap_stop"] == ("本次运行已停止：" + st["breach"][:200])[:200]    # 记的是异常原文，不是闸门里的原因
 
 
 # ---------------------------------------------------------------------------- DeepSeek 路径不变、下游

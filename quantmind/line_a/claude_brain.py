@@ -37,7 +37,7 @@ from quantmind.line_a.harness.llm import BudgetExceededError
 
 SERIES = "T-056-H"                       # 单列，不计入 T-056
 PAPER_TIERS = {"aum_1e5": 100000, "aum_1e6": 1000000, "aum_1e7": 10000000}   # 用户同意发送的 T-057 纸面账户，写死
-BRAIN_MIN_USD = 0.03                     # 当天剩余不足这么多就不开跑：投影一次 ≤ 0.03，跑到一半被截断钱就白花了
+BRAIN_MIN_USD = cr.BRAIN_RESERVE_USD     # 当天剩余不足研究留出的份额就不开跑：跑不完的日子钱花了也没有标记（文档第 9 节）
 DEADLINE_S = 900                         # 15 分钟后不再发请求
 READ_UNTIL_S = 1080                      # 18 分钟时放弃在途请求；daily_shadow.sh 的 timeout 是 20 分钟
 REQUEST_TIMEOUT_S = 600.0
