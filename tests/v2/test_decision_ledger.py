@@ -1520,7 +1520,7 @@ def test_default_paper_diag_never_touches_store(monkeypatch, tmp_path):
 
 
 def test_code_has_no_hardcoded_personal_paths():
-    txt = "".join(p.read_text(encoding="utf-8") for p in PKG.glob("*.py") if p.name != "__main__.py")
+    txt = "".join(p.read_text(encoding="utf-8") for p in PKG.glob("*.py") if p.name != "views.py")       # 那里是拒绝这个目录的检查
     assert ".local/share/quantmind" not in txt
 
 

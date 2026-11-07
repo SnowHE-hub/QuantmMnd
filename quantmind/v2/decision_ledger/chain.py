@@ -19,7 +19,7 @@ from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_t
 
 GENESIS = "0" * 64
 SCHEMA = 1
-KINDS = ("freeze", "drift", "user_action", "score")
+KINDS = ("freeze", "drift", "user_action", "score", "view")
 PROTECTED = ("seq", "prev_hash", "hash", "recorded_at", "frozen_at", "backfilled", "reconstructed", "late", "schema")
 
 
@@ -121,6 +121,7 @@ class Chain:
         prev, last_t = GENESIS, None
         keys: set[str] = set()
         items: set[str] = set()
+        views: set[str] = set()
         for i, r in enumerate(rows, 1):
             where = f"第 {i} 行"
             if r.get("seq") != i:
@@ -146,8 +147,12 @@ class Chain:
             if r.get("kind") == "freeze":
                 errors += self._check_freeze(where, r, cal)
                 items |= {x["item_id"] for x in r.get("items", [])}
+            elif r.get("kind") == "view":
+                views.add(r["sha256"][:16])
             elif r.get("kind") == "user_action":
-                if r.get("item_id") not in items:
+                iid = str(r.get("item_id"))
+                known = iid.split(":")[1] in views if iid.startswith("pv:") and iid.count(":") == 2 else iid in items
+                if not known:
                     errors.append(f"{where}：用户动作指向账本里没有的决策")
                 errors += self._check_action(where, r, cal)
         if self.head_path.exists():

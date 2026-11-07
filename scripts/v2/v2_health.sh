@@ -67,6 +67,8 @@ if st.get("drift"):
 v = st["chain"]["verify_ok"]
 age = (now - datetime.fromisoformat(st["run_at"])).total_seconds() / 3600
 print(f"   链 {st['chain']['n']} 条，校验{'通过' if v else '未通过' if v is False else '没跑'}；最近运行 {age:.1f} 小时前")
+n = (st.get("views") or {}).get("n", 0)
+print(f"   页面旁路事件 {n} 条" + ("（没部署，或没打开过带账户的页面：这时账本答不了用户看到什么）" if not n else ""))
 if now >= dead:
     print(f"   过期：{st['next_session']} 已收盘，应该有更新的决策日，查 decision_ledger.log")
 PY
