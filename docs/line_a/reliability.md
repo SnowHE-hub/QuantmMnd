@@ -16,7 +16,8 @@
 切 on 的前提见验收报告第 4 节。在没有 `qm-daily-*` 运行时切，不要在 4-30、8-31、10-31 附近第一次切。回退写 `shadow` 或 `off`。
 
 **回退前先看有没有 HELD 日。** 放行只在 on 模式发生。还有 CORE DONE 没放行的日子时回退，`daily_v2.sh` 下一次把它记成 `not_done` 跳过（rc 4），
-建完后面的日子后这一天不再被提起，这一天就丢了。查法：`grep -L '^ALL DONE' $(grep -l '^CORE DONE' ~/t030_scratch/logs/daily/2*/status)`。
+建完后面的日子后这一天不再被提起，这一天就丢了。查法（`/dev/null` 防止没有 CORE DONE 时 grep 等标准输入，它自己总在 `-L` 的结果里，所以再滤掉）：
+`grep -L '^ALL DONE' $(grep -l '^CORE DONE' ~/t030_scratch/logs/daily/2*/status) /dev/null | grep -v '^/dev/null$'`。
 有输出时，等一次干净的 on 运行放行之后再回退；等不了就按下面“放行不了的情况”第 3 条补，并接受它是事后补算。
 
 ## 一天的结果（on 模式）
@@ -59,23 +60,24 @@ cron.log 记一行 `RELEASED <D> for V2 ...`。之后 `daily_v2.sh` 的缺口模
 差异有两个来源：对账之后湖里才有的财报（按过滤规则是 D 之前已公告的，没有逐行核对公告日；当时的系统没有这些数据，属于“当时跑不出来的结果”），
 和上游事后删改的记录（当时有效的否决在晚建时消失）。HOLD 落在截止日之前、下一次干净运行正好是对账日时，差异最大。
 
-所以放行的日子要能认出来：V2 的运行清单和 `daily/<D>/production_status_*.json` 记 `released_by`，
-A5-fwd 主分析排除、敏感性分析纳入（`docs/v2/prereg/A5_fwd_released_days_addendum.md`）。
+所以晚建的日子要能认出来。V2 的运行清单和 `daily/<D>/production_status_*.json` 记 `released_by`，这只是来历记录。
+A5-fwd 用客观判据：特征清单里的每日事件快照日期不等于 D 就是晚建，主分析排除、敏感性分析纳入（`docs/v2/prereg/A5_fwd_released_days_addendum.md`）。
 
 放行不了的情况：
 
 1. **连续暂缓**：放行等到第一次干净的运行，这段时间 V2 整段都不走。
-2. **cninfo 暂缓超过 3 天**：每日只重抓最近 4 天，更早的公告没补。cron.log 每次运行写 `MANUAL <D>`，RESULT 和 freshness 带 `manual=<D>`，
+2. **cninfo 暂缓超过 3 天**：每日只重抓最近 4 天，更早的公告没补。cron.log 每次非暂缓运行写 `MANUAL <D>`，RESULT 和 freshness 带 `manual=<D>`（当晚本身暂缓时不放行，也就没有这条提醒），
    当天算 partial。END 照写 ALL DONE，所以 V2 会把 D 跳过（rc 4），后面的日子照建，这一天要走第 3 条。先手工补巨潮元数据，再运行：
    ```bash
-   python scripts/line_a/rel_gate.py release --log-dir ~/t030_scratch/logs/daily --end <今天的 END> --cn0 <D>
+   python scripts/line_a/rel_gate.py release --log-dir ~/t030_scratch/logs/daily --end <D 的下一个交易日> --cn0 <D>
    ```
+   `--end` 不能写今天：`release` 会放行 END 之前所有 HELD 日，包括数据还没好的日子。D 之前还有 HELD 日时，从早到晚逐个处理。
 3. **V2 已经建过 D 之后的日子**（人工跑过、或放行时已经晚了）：放行后单独补这一天，不要用 `--allow-failed-days`，那样缺 `regime_D`：
    ```bash
    bash scripts/v2/daily_v2.sh --from <D> --to <D>
    ```
 
-第 2、3 条的命令 Judge 用真实 `daily_v2.sh` 加替身单元实跑过，第一次用时仍先 `--dry-run`。
+第 2、3 条的 `release` 和 `--from` Judge 用真实 `daily_v2.sh` 加替身单元实跑过，“手工补巨潮元数据”这一步没有实跑。第一次用时仍先 `--dry-run`。
 
 ## 已知的缺口
 

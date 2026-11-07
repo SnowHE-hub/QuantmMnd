@@ -338,7 +338,7 @@ def cmd_release(a) -> int:
     先建它（特征、评分、regime_D 都建，as_of 过滤保证不看后面的数据）。必须在本次 END 写 ALL DONE 之前做：否则 V2 会把 HELD 日子记成
     not_done 跳过，建完 END 之后这一天就不再被提起（daily_v2 只看最大已建日期）。
     例外：cninfo 只重抓最近 4 天，更早的 HELD 日子公告没补，留给人（见 docs/line_a/reliability.md）：输出 manual <D>，写进 cron.log；
-    脚本把这行输出写进 END 的 status，RESULT 和 freshness 由 evaluate 带上。每次运行都提醒，直到人处理。
+    脚本把这行输出写进 END 的 status，RESULT 和 freshness 由 evaluate 带上。每次非暂缓运行都提醒，直到人处理。
     任何异常都以非 0 退出：调用方看到失败时不写 ALL DONE。"""
     log_dir = Path(a.log_dir)
     now = a.now or time.strftime("%F %T")
