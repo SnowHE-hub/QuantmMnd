@@ -186,7 +186,8 @@ else
   echo "research skipped: DeepSeek unreachable (TLS/network) $(date '+%F %T')" >> "$S"
   RETRY_WAITS=30 soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R"
   # U23（临时，到 2026-11-30）：DeepSeek 不通且标记文件存在时，账本之后跑 Claude 研究，见 docs/line_a/U23_claude_research.md
-  [ -f "$CM" ] && CLAUDE_RESEARCH=1 && CLAUDE_BRAIN=1
+  [ -f "$CM" ] && CLAUDE_RESEARCH=1
+  grep -Eq '"brain"[[:space:]]*:[[:space:]]*true' "$CM" 2>/dev/null && CLAUDE_BRAIN=1
   [ "$REL_SKIP" = 1 ] && CLAUDE_RESEARCH=0
 fi
 # 7 模拟账户账本（正式三档 + L9 影子账本，给前端；T-052 的账户是固定历史，不每天重跑）
@@ -195,7 +196,7 @@ RETRY_WAITS=30 soft_step ledger $G -u -m quantmind.line_a.ledger build --formal 
 if [ "$CLAUDE_RESEARCH" = 1 ]; then
   soft_step research_claude timeout -k 60 3300 $G -u -m quantmind.line_a.claude_research --as-of "$END" --data-root "$R" --marker "$CM"
 fi
-# 9 Claude 临时大脑：标记文件写了 brain: true 才真的运行；放在研究之后读当天研究，输出在 Claude 根，日报看不到
+# 9 Claude 临时大脑：标记文件写了 brain: true 才运行（字段的校验在 claude_brain.py）；放在研究之后读当天研究，输出在 Claude 根，日报看不到
 if [ "$CLAUDE_BRAIN" = 1 ]; then
   soft_step brain_claude timeout -k 60 1200 $G -u -m quantmind.line_a.claude_brain --as-of "$END" --data-root "$R" --marker "$CM"
 fi

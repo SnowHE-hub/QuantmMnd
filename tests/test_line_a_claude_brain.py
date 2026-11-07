@@ -139,6 +139,28 @@ def test_plan_that_is_not_the_paper_config_is_refused(tmp_path, change):
     assert f.bodies == []
 
 
+@pytest.mark.parametrize("change", ["extra_tier", "other_tier", "aum"])
+def test_changing_the_yaml_does_not_open_more_tiers(tmp_path, change):
+    """计划和 yaml 一起改也不行：用户同意的是写死的三档。"""
+    rep, cfg = _rep(), json.loads(json.dumps(PAPER_CFG))
+    if change == "extra_tier":
+        rep["tiers"]["aum_real"], cfg["tiers"]["aum_real"] = _tier(1234567), {"aum": 1234567}
+    elif change == "other_tier":
+        rep["tiers"]["aum_real"] = rep["tiers"].pop("aum_1e7")
+        cfg["tiers"]["aum_real"] = cfg["tiers"].pop("aum_1e7")
+    else:
+        rep["tiers"]["aum_1e6"]["aum"] = cfg["tiers"]["aum_1e6"]["aum"] = 1234567
+    _root(tmp_path, rep)
+    f = Fake()
+    with pytest.raises(cr.Refused, match="T-057"):
+        _run(tmp_path, f, paper_cfg=cfg)
+    assert f.bodies == []
+
+
+def test_paper_tiers_constant_is_the_three_t057_books():
+    assert cb.PAPER_TIERS == {"aum_1e5": 100000, "aum_1e6": 1000000, "aum_1e7": 10000000}
+
+
 def test_real_paper_config_passes():
     from quantmind.line_a.formal import load_cfg
     c = load_cfg()
@@ -195,15 +217,53 @@ def test_ledger_marks_model_and_counts_toward_the_daily_cap(tmp_path):
     assert st["usage_a0"]["calls"] == 2 and st["day_spent_usd"] == pytest.approx(st["usage_a0"]["cost_usd"])
 
 
-def test_daily_cap_stops_the_brain(tmp_path):
-    _root(tmp_path)
-    cfg = _cfg(tmp_path / "b")
+def _spent(tmp: Path, usd: float) -> dict:
+    cfg = _cfg(tmp / "b")
     b = cl.ClaudeBudget(cfg, today=lambda: TODAY)
-    b.append(b.ledger_path(MODEL), {"utc": f"{TODAY}T01:00:00+00:00", "provider": "claude", "status": 200, "cost_usd": 0.495, "tag": cl.TAG, "as_of": AS_OF})
+    b.append(b.ledger_path(MODEL), {"utc": f"{TODAY}T01:00:00+00:00", "provider": "claude", "status": 200, "cost_usd": usd, "tag": cl.TAG, "as_of": AS_OF})
+    return cfg
+
+
+@pytest.mark.parametrize("spent,runs", [(0.4699, True), (0.4701, False), (0.495, False)])
+def test_admission_needs_the_minimum_left(tmp_path, spent, runs):
+    """0.50 − 已花 < 0.03：0 次发送，退出码 3，没有产出。"""
+    _root(tmp_path)
+    cfg = _spent(tmp_path, spent)
     f = Fake()
+    if runs:
+        assert _run(tmp_path, f, cfg=cfg)["state"] == "ok" and f.bodies
+    else:
+        with pytest.raises(cr.Refused, match="不开跑"):
+            _run(tmp_path, f, cfg=cfg)
+        assert f.bodies == [] and not _claude(tmp_path).exists()
+
+
+def test_admission_refusal_exits_3(tmp_path, monkeypatch, capsys):
+    _root(tmp_path)
+    cfg = _spent(tmp_path, 0.48)
+    monkeypatch.setattr(cr, "load_budget_cfg", lambda p=None: cfg)
+    monkeypatch.setattr(cb, "ClaudeBudget", lambda c, today=None: cl.ClaudeBudget(c, today=lambda: TODAY))
+    assert cb.main(["--as-of", ISO, "--data-root", str(tmp_path), "--marker", str(_marker(tmp_path))]) == 3
+    assert "不开跑" in capsys.readouterr().out
+
+
+def test_cap_hit_mid_run_writes_status_and_no_flags(tmp_path):
+    """开跑时够，途中到线：写 state=budget 的状态再抛，看得到花掉的钱。"""
+    _root(tmp_path)
+    cfg = _spent(tmp_path, 0.465)
+    sends = []
+
+    def t(u, h, body):
+        sends.append(1)
+        return _reply(blocks=[{"type": "tool_use", "id": f"a{len(sends)}", "name": "bypass_events", "input": {"importance": "major" if len(sends) % 2 else "watch"}}],
+                      stop="tool_use", i=10, o=body["max_tokens"])
     with pytest.raises(BudgetExceededError, match="日上限"):
-        _run(tmp_path, f, cfg=cfg)
-    assert f.bodies == [] and not (_claude(tmp_path) / "brain/flags_ledger.jsonl").exists()
+        _run(tmp_path, t, cfg=cfg)
+    st = json.loads((_claude(tmp_path) / "research/daily" / ISO / "brain_status.json").read_text(encoding="utf-8"))
+    assert st["state"] == "budget" and "日上限" in st["cap_stop"] and st["breach"] is None
+    assert st["usage_a0"]["calls"] == len(sends) >= 1 and st["usage_a0"]["cost_usd"] > 0 and st["day_spent_usd"] <= 0.5
+    assert st["model"] == MODEL and st["series"] == cb.SERIES
+    assert not (_claude(tmp_path) / "brain/flags_ledger.jsonl").exists()
 
 
 def test_research_leaves_a_reserve_for_the_brain(tmp_path, monkeypatch):
@@ -305,6 +365,8 @@ def test_stop_mid_run_writes_no_flags(tmp_path):
     with pytest.raises(BudgetExceededError):
         _run(tmp_path, t)
     assert not (_claude(tmp_path) / "brain/flags_ledger.jsonl").exists()
+    st = json.loads((_claude(tmp_path) / "research/daily" / ISO / "brain_status.json").read_text(encoding="utf-8"))
+    assert st["state"] == "budget" and "比值" in st["breach"] and "比值" in st["cap_stop"] and st["usage_a0"]["calls"] == 1
 
 
 # ---------------------------------------------------------------------------- DeepSeek 路径不变、下游

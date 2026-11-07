@@ -59,7 +59,7 @@ def _setup(tmp: Path, text: str, *, marker: bool, sub: tuple[str, str] | None = 
     assert "/home/lenovo" not in text
     (tmp / "sc").mkdir()
     if marker:
-        (tmp / "sc/research_claude.json").write_text("{}")
+        (tmp / "sc/research_claude.json").write_text('{"model": "x", "brain": true}')
     s = tmp / "daily_shadow.sh"
     s.write_text(text)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
@@ -127,6 +127,15 @@ def test_claude_timeout_is_bounded_and_soft(tmp_path):
     b = _go(tmp_path, _current(), marker=True, curl_rc=7, env_extra={"FAKE_CLAUDE_SLEEP": "30"}, sub=("timeout -k 60 3300", "timeout -k 1 1"))
     assert b["rc"] == 0 and "research_claude exit 124 TS (soft)" in b["status"]
     assert b["seq"][-3].startswith("py_gpu -u -m quantmind.line_a.ledger build")
+
+
+@pytest.mark.parametrize("text", ["{}", '{"brain": false}', '{"model": "x"}', 'not json'])
+def test_marker_without_brain_true_starts_no_brain_process(tmp_path, text):
+    a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
+    b = _go(tmp_path / "new", _current(), marker=True, curl_rc=7, sub=("[ -f \"$CM\" ] && CLAUDE_RESEARCH=1", f"printf '%s' '{text}' > \"$CM\"; [ -f \"$CM\" ] && CLAUDE_RESEARCH=1"))
+    assert b["rc"] == 0 and b["seq"][:-1] == a["seq"] and "claude_research" in b["seq"][-1]
+    assert not any("claude_brain" in x for x in b["seq"])
+    assert not any(x.startswith("brain_claude") for x in b["status"])
 
 
 @pytest.mark.parametrize("rc", [1, 3, 137])
