@@ -94,8 +94,11 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
 
 **RELEASED 的日子是事后建的，不是当晚建的。** 这一行由生产下一次干净的运行写入，在它自己的 ALL DONE 之前，所以 D 不会被跳过。
 运行清单 `days[]` 带 `released_by` 和 `note`，并写一份 `daily/<D>/production_status_<时间>.json`（正常日没有这个文件），这是持久标记。
-当日清单 `manifest_*.json` 的 rc 仍是 0，下游如果要区分，读这个标记（`weights_fwd.released_days`）。Judge 实测晚建和当时建的差异见 `docs/line_a/reliability.md`，
-所以 V2-A5-fwd 主分析排除这些日子，见 `docs/v2/prereg/A5_fwd_released_days_addendum.md`。
+当日清单 `manifest_*.json` 的 rc 仍是 0。`released_by` 只是来历记录：运行中途被杀时可能没写。
+
+要判断某天是不是当晚建的，看特征清单 `pillars/features/<规则版本>/<D>.manifest.json`：每日事件快照的文件日期不等于 D 就是晚建（`weights_fwd.late_built_days`）。
+这个判据不看生产状态，放行、事后补算、V2 自身迟到都覆盖。V2-A5-fwd 主分析排除晚建日，见 `docs/v2/prereg/A5_fwd_released_days_addendum.md`。
+Judge 实测晚建和当时建的差异见 `docs/line_a/reliability.md`。
 
 生产从 on 回退到 shadow / off 时，没放行的 HELD 日会被记成 `not_done` 跳过，处置同下一节。
 
@@ -114,6 +117,7 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
        `note: "生产当日 FAILED，事后补算"`。**不写当日 `manifest_*.json`、不写 `regime_<D>`**（态势是整段序列重算的，D 的标签在下一份 `regime_<D+1>` 里），
        所以依赖"当日清单 rc = 0"的下游（如 arena 每日）不会把 D 当成正常日；
      - 不补：接受缺口，V2-A5-fwd 按"这一天没有评分"排除；运行清单里已记 `FAILED`、没有补算；
+     - 补了的日子有评分，但它是晚建日，V2-A5-fwd 主分析同样排除；
   3. **不要改 `cron.log` 或 `status` 去伪造 `done`。** `RELEASED` 只由生产的放行写入（或按 `docs/line_a/reliability.md` 的手工步骤），它保留 CORE DONE 原行、写明来源，且 V2 记得住。
 - 2026-10-26 的实际处置见 §实跑记录。
 
