@@ -285,6 +285,54 @@ CRON_WITH_FAILED = """2026-10-24 03:44:55 done 2026-10-23
 """
 
 
+def _status(e, day, text):
+    d = Path(e["env"]["QM_PROD_LOG_DIR"]) / day.replace("-", "")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "status").write_text(text, encoding="utf-8")
+
+
+def test_daily_released_day_is_built_in_order_and_marked(daily_env):
+    """生产 HELD 的日子放行之后：按日期顺序正常建，运行清单和每日标记都能认出来；放行之前跳过。"""
+    e = daily_env
+    e["built"]("2026-10-27")
+    e["cron"]("2026-10-29 05:02:23 HELD 2026-10-28 (line A finished; V2 waits, see status)\n"
+              "2026-10-30 03:00:00 RELEASED 2026-10-28 for V2 by the clean run of 2026-10-29\n2026-10-30 04:00:00 done 2026-10-29\n")
+    _status(e, "2026-10-28", "CORE DONE 2026-10-29 03:00:00 HOLD_V2 stale=share_float@2026-10-27\nALL DONE 2026-10-30 03:00:00 RELEASED by 2026-10-29\n")
+    _status(e, "2026-10-29", "ALL DONE 2026-10-30 03:00:00\n")
+    rc, out, _ = _run([DAILY], e["env"])
+    assert rc == 0, out
+    assert [c.split("--as-of ")[1] for c in e["calls"]()] == ["2026-10-28", "2026-10-29"]
+    held, normal = e["manifest"]()["days"]
+    assert held["production_status"] == "done" and held["action"] == "daily" and held["released_by"] == "2026-10-29"
+    assert "主分析排除" in held["note"] and "released_by" not in normal and "note" not in normal
+    marks = list((e["out"] / "daily/2026-10-28").glob("production_status_*.json"))
+    assert len(marks) == 1 and json.loads(marks[0].read_text(encoding="utf-8"))["released_by"] == "2026-10-29"
+    assert not list((e["out"] / "daily/2026-10-29").glob("production_status_*.json"))
+    from quantmind.v2.pillars.weights_fwd import released_days
+    assert released_days(e["out"] / "daily") == {pd.Timestamp("2026-10-28"): "2026-10-29"}
+
+
+def test_daily_held_day_not_released_is_skipped(daily_env):
+    e = daily_env
+    e["built"]("2026-10-27")
+    e["cron"]("2026-10-29 05:02:23 HELD 2026-10-28 (line A finished; V2 waits, see status)\n2026-10-30 04:00:00 done 2026-10-29\n")
+    _status(e, "2026-10-28", "CORE DONE 2026-10-29 03:00:00 HOLD_V2 stale=share_float@2026-10-27\n")
+    rc, out, _ = _run([DAILY], e["env"])
+    assert rc == 4, out
+    r = e["manifest"]()["days"][0]
+    assert r["production_status"] == "not_done" and "released_by" not in r
+
+
+def test_daily_partial_day_is_not_marked_released(daily_env):
+    e = daily_env
+    e["built"]("2026-10-27")
+    e["cron"]("2026-10-29 04:00:00 done 2026-10-28\n2026-10-29 04:00:01 STALE 2026-10-28 partial stale=moneyflow@2026-10-27\n")
+    _status(e, "2026-10-28", "ALL DONE 2026-10-29 03:00:00 PARTIAL stale=moneyflow@2026-10-27\n")
+    rc, out, _ = _run([DAILY], e["env"])
+    assert rc == 0, out
+    assert "released_by" not in e["manifest"]()["days"][0]
+
+
 def test_daily_gap_mode_one_unit_per_day_and_failed_day_reported(daily_env):
     e = daily_env
     e["built"]("2026-10-23")
