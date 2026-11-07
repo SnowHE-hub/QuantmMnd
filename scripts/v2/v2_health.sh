@@ -43,6 +43,34 @@ for a in ('RC','RG','RGX'):
     print(f"   {a}: 已完成 {len(rows)} 案（出错 {err}）；{how}"[:220])
 print(f"   进度更新于 {st.get('updated','—')}；STOP 文件{'有' if os.path.exists(O+'/STOP') else '无'}")
 PY
+# --- decision_ledger begin（tests/v2/test_decision_ledger.py 截取这一段来测）
+echo "== 决策账本（旁路）："
+DL_DIR=$D/decision_ledger python3 - <<'PY' || echo "   读取状态失败"
+import json, os
+from datetime import datetime, timedelta, timezone
+cst = timezone(timedelta(hours=8))
+p = os.path.join(os.environ["DL_DIR"], "status.json")
+if not os.path.exists(p):
+    print("   还没有运行记录")
+    raise SystemExit
+st = json.load(open(p, encoding="utf-8"))
+now = datetime.now(cst)
+dead = datetime.fromisoformat(st["next_session"] + "T15:00:00+08:00")
+sec = st["sections"]
+mode = "还没有冻结成功的段" if not st["n_ok"] else "有补建（backfilled=true）" if st["any_backfilled"] else "全部实时"
+print(f"   决策日 {st['decision_date']}：冻结 {st['n_ok']}/{st['n_sections']} 段，{mode}；结果可见时刻 {st['result_visible_at'][:16]}（北京）")
+for k, v in sec.items():
+    if v["status"] != "ok":
+        print(f"   缺 {k}：{str(v.get('reason'))[:100]}")
+if st.get("drift"):
+    print(f"   冻结后内容有变（drift）：{'、'.join(st['drift'])}；账本保留冻结时的版本")
+v = st["chain"]["verify_ok"]
+age = (now - datetime.fromisoformat(st["run_at"])).total_seconds() / 3600
+print(f"   链 {st['chain']['n']} 条，校验{'通过' if v else '未通过' if v is False else '没跑'}；最近运行 {age:.1f} 小时前")
+if now >= dead:
+    print(f"   过期：{st['next_session']} 已收盘，应该有更新的决策日，查 decision_ledger.log")
+PY
+# --- decision_ledger end
 # --- watchdog begin（tests/v2/test_v2_watchdog.py 截取这一段来测）
 HB=$(cut -f1 $L/watchdog_state/heartbeat 2>/dev/null)
 if [ -z "$HB" ]; then echo "== 值班心跳：没有（crontab 没装，或值班一轮都没跑过）"

@@ -1,0 +1,1676 @@
+"""V2 D1 决策账本：哈希链、冻结时点、隐私、用户动作、打分口径、指标门槛、回放、隔离。
+
+全部合成数据，零 LLM、零 Tushare、零网络。打分用真实的 api_analytics.forward，只把行情换成手算的小表。
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from quantmind.line_a import api_analytics as aa
+from quantmind.v2.decision_ledger import replay as rl
+from quantmind.v2.decision_ledger import report as rp
+from quantmind.v2.decision_ledger import score as sc
+from quantmind.v2.decision_ledger.__main__ import main as cli
+from quantmind.v2.decision_ledger.chain import Chain, ChainError, DuplicateKeyError, record_hash
+from quantmind.v2.decision_ledger.freeze import (
+    SECTIONS,
+    BackfillRefusedError,
+    Sources,
+    check_recent_drift,
+    freeze_auto,
+    freeze_day,
+    make_item,
+)
+from quantmind.v2.decision_ledger.privacy import (
+    MASK,
+    PrivacyError,
+    assert_clean,
+    assert_user_text,
+    find_violation,
+    scrub,
+    text_sha256,
+)
+from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
+
+REPO = Path(__file__).resolve().parents[2]
+SYD = ZoneInfo("Australia/Sydney")
+DAYS = [str(d.date()) for d in pd.bdate_range("2026-10-01", "2027-04-30")]
+
+
+class Clock:
+    def __init__(self, t: datetime):
+        self.t = t
+
+    def __call__(self) -> datetime:
+        return self.t
+
+
+def cst(s: str) -> datetime:
+    return datetime.fromisoformat(s).replace(tzinfo=CST)
+
+
+@pytest.fixture
+def cal():
+    return Calendar(DAYS)
+
+
+@pytest.fixture
+def clock():
+    return Clock(cst("2026-11-06T20:00:00"))
+
+
+@pytest.fixture
+def chain(tmp_path, clock):
+    return Chain(tmp_path / "led", clock)
+
+
+def writable(c: Chain):
+    os.chmod(c.path, 0o644)
+
+
+def ev(k="a"):
+    return {"kind": "drift", "key": k, "decision_date": "2026-11-06", "section": "veto", "old_sha256": "0", "new_sha256": "1"}
+
+
+# ---------------------------------------------------------------------------- 哈希链
+def _three(c):
+    for k in "abc":
+        c.append(ev(k))
+
+
+def test_chain_links_and_verifies(chain, cal):
+    _three(chain)
+    rows = chain.read()
+    assert [r["seq"] for r in rows] == [1, 2, 3]
+    assert rows[1]["prev_hash"] == rows[0]["hash"] and rows[0]["prev_hash"] == "0" * 64
+    assert record_hash(rows[2]["prev_hash"], rows[2]) == rows[2]["hash"]
+    assert chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("how", ["edit", "delete_middle", "swap", "truncate_tail", "insert_copy", "garbage"])
+def test_chain_tamper_detected(chain, cal, how):
+    _three(chain)
+    lines = chain.path.read_text(encoding="utf-8").splitlines()
+    if how == "edit":
+        lines[1] = lines[1].replace('"section":"veto"', '"section":"brain"')
+    elif how == "delete_middle":
+        del lines[1]
+    elif how == "swap":
+        lines[0], lines[1] = lines[1], lines[0]
+    elif how == "truncate_tail":
+        lines = lines[:-1]
+    elif how == "insert_copy":
+        lines.insert(1, lines[0])
+    else:
+        lines[1] = lines[1][:20]
+    writable(chain)
+    chain.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert not chain.verify(cal)["ok"]
+
+
+def test_prev_link_checked_on_its_own(chain, cal):
+    """删掉第一行、seq 重排、每行 hash 重算但保留原来的 prev_hash：只有链接这一处对不上。"""
+    _three(chain)
+    rows = chain.read()[1:]
+    out = []
+    for i, r in enumerate(rows, 1):
+        r = r | {"seq": i}
+        r["hash"] = record_hash(r["prev_hash"], r)
+        out.append(json.dumps(r, ensure_ascii=False))
+    writable(chain)
+    chain.path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    chain.head_path.write_text(json.dumps({"seq": len(out), "hash": r["hash"]}))
+    v = chain.verify(cal)
+    assert any("prev_hash" in e for e in v["errors"])
+
+
+def test_seq_checked_on_its_own(chain, cal):
+    """链接和 hash 都重算对了，只有 seq 跳号。"""
+    _three(chain)
+    rows = chain.read()
+    prev = "0" * 64
+    out = []
+    for r in rows:
+        r = r | {"seq": r["seq"] * 2, "prev_hash": prev}
+        r["hash"] = record_hash(prev, r)
+        prev = r["hash"]
+        out.append(json.dumps(r, ensure_ascii=False))
+    writable(chain)
+    chain.path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    chain.head_path.write_text(json.dumps({"seq": 3, "hash": prev}))
+    assert any("seq" in e for e in chain.verify(cal)["errors"])
+
+
+def test_chain_refuses_protected_fields(chain):
+    for k in ("backfilled", "frozen_at", "recorded_at", "hash", "seq"):
+        with pytest.raises(ChainError):
+            chain.append(ev() | {k: "x"})
+
+
+def test_chain_duplicate_key_and_clock_regression(chain, clock):
+    chain.append(ev("a"))
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    clock.t -= timedelta(seconds=1)
+    with pytest.raises(ChainError, match="倒退"):
+        chain.append(ev("b"))
+
+
+def test_chain_file_read_only_between_appends(chain):
+    chain.append(ev("a"))
+    assert (chain.path.stat().st_mode & 0o777) == 0o444
+    chain.append(ev("b"))
+    assert (chain.path.stat().st_mode & 0o777) == 0o444
+
+
+def test_head_behind_is_warning_head_ahead_is_error(chain, cal):
+    _three(chain)
+    head = json.loads(chain.head_path.read_text())
+    rows = chain.read()
+    chain.head_path.write_text(json.dumps({"seq": 2, "hash": rows[1]["hash"]}))
+    v = chain.verify(cal)
+    assert v["ok"] and v["warnings"]
+    chain.head_path.write_text(json.dumps(head | {"seq": 9}))
+    assert not chain.verify(cal)["ok"]
+    chain.head_path.unlink()
+    assert not chain.verify(cal)["ok"]
+
+
+def test_verify_frozen_at_must_equal_recorded_at(chain, cal, clock):
+    chain.append(freeze_ev("2026-11-06", cal))
+    r = chain.read()[0]
+    _rewrite(chain, [r | {"frozen_at": "2026-11-06T19:00:00.000000+08:00"}])
+    assert any("frozen_at" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_head_hash_mismatch(chain, cal):
+    _three(chain)
+    chain.head_path.write_text(json.dumps({"seq": 3, "hash": "f" * 64}))
+    assert any("head 的 hash" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_orphan_user_action(chain, cal):
+    chain.append({"kind": "user_action", "item_id": "没有这条", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+    assert any("没有的决策" in e for e in chain.verify(cal)["errors"])
+
+
+def test_verify_reconstructed_must_match_time(chain, cal, clock):
+    clock.t = cst("2026-11-10T10:00:00")
+    chain.append(freeze_ev("2026-11-06", cal, computed_at_freeze=True))
+    r = chain.read()[0]
+    assert r["reconstructed"] is True
+    _rewrite(chain, [r | {"reconstructed": False}])
+    assert any("reconstructed" in e for e in chain.verify(cal)["errors"])
+
+
+def act_ev(d="2026-11-06", did="照做", item="i", cal=None):
+    return {"kind": "user_action", "item_id": item, "decision_date": d, "did": did, "act_deadline": iso(close_of(cal.next_session(d)))}
+
+
+@pytest.mark.parametrize(("t", "late"), [("2026-11-09T14:59:59", False), ("2026-11-09T15:00:00", True), ("2026-11-12T10:00:00", True)])
+def test_late_is_set_by_clock_at_e_close(chain, cal, clock, t, late):
+    """决策日 11-06 周五，下一交易日 11-09 收盘是截止；周末不算。"""
+    freeze_items(chain, cal, [make_item("2026-11-06", "veto", "A", "v", "sell", "none", suffix="x") | {"item_id": "i"}], d="2026-11-06")
+    clock.t = cst(t)
+    assert chain.append(act_ev(cal=cal))["late"] is late
+    assert chain.verify(cal)["ok"]
+
+
+def test_late_cannot_be_passed_in(chain, cal):
+    with pytest.raises(ChainError):
+        chain.append(act_ev(cal=cal) | {"late": False})
+
+
+def test_forged_late_and_deadline_fail_verify(chain, cal, clock):
+    freeze_items(chain, cal, [make_item("2026-11-06", "veto", "A", "v", "sell", "none") | {"item_id": "i"}], d="2026-11-06")
+    clock.t = cst("2026-11-12T10:00:00")
+    chain.append(act_ev(cal=cal))
+    rows = chain.read()
+    _rewrite(chain, [rows[0], rows[1] | {"late": False}])
+    assert any("late" in e for e in chain.verify(cal)["errors"])
+    _rewrite(chain, [rows[0], rows[1] | {"late": False, "act_deadline": "2026-11-20T15:00:00+08:00"}])
+    assert any("act_deadline" in e for e in chain.verify(cal)["errors"])
+
+
+def test_read_waits_for_writer_lock(chain):
+    """read 持共享锁：写入期间不读，不会读到写了一半的行。"""
+    import fcntl
+    import time
+    _three(chain)
+    code = ("from pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\n"
+            f"print(len(Chain(Path({str(chain.root)!r})).read()))")
+    with open(chain.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, stdout=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert p.poll() is None
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    assert p.communicate(timeout=30)[0].strip() == "3"
+
+
+def test_read_on_missing_ledger_creates_nothing(tmp_path):
+    assert Chain(tmp_path / "没有").read() == []
+    assert not (tmp_path / "没有").exists()
+
+
+def test_concurrent_writers_and_readers(chain, cal):
+    """3 个写进程、2 个读进程并发：不丢、不乱、读不到半行。"""
+    chain.root.mkdir(parents=True)
+    w = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(30): c.append({'kind':'drift','key':f'{sys.argv[2]}:{i}','decision_date':'2026-11-06','section':'veto','old_sha256':'0','new_sha256':'x'*2000})")
+    r = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(60): c.read()\nprint('ok')")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", w, str(chain.root), str(i)], cwd=REPO, env=env) for i in range(3)]
+    rs = [subprocess.Popen([sys.executable, "-c", r, str(chain.root)], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    assert all(p.wait(timeout=60) == 0 for p in ps)
+    for q in rs:
+        o, e = q.communicate(timeout=60)
+        assert o.strip() == "ok", e[-300:]
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 90
+
+
+def test_verify_waits_for_writer_lock(chain, cal):
+    """verify 持共享锁：不和写入交错，不会误报 head 超前。"""
+    import fcntl
+    _three(chain)
+    code = ("import sys,time\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\n"
+            f"t=time.time();r=Chain(Path({str(chain.root)!r})).verify();print(r['ok'],time.time()-t)")
+    with open(chain.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, stdout=subprocess.PIPE, text=True)
+        import time
+        time.sleep(1.5)
+        assert p.poll() is None                                       # 还在等锁
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    out = p.communicate(timeout=30)[0]
+    assert out.startswith("True") and float(out.split()[1]) >= 1.0
+
+
+def _rewrite(c: Chain, rows: list[dict]):
+    """有写权限的人把整条链重算一遍。"""
+    prev = "0" * 64
+    out = []
+    for i, r in enumerate(rows, 1):
+        r = dict(r) | {"seq": i, "prev_hash": prev}
+        r["hash"] = record_hash(prev, r)
+        prev = r["hash"]
+        out.append(json.dumps(r, ensure_ascii=False))
+    writable(c)
+    c.path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    c.head_path.write_text(json.dumps({"seq": len(rows), "hash": prev}))
+
+
+# ---------------------------------------------------------------------------- 时间
+def freeze_ev(d, cal, sec="veto", **kw):
+    return {"kind": "freeze", "key": f"freeze:{d}:{sec}", "decision_date": d, "section": sec, "status": "ok", "next_session": cal.next_session(d),
+            "result_visible_at": iso(cal.result_visible_at(d)), "computed_at_freeze": False, "shown_to_user": True, "items": [], **kw}
+
+
+def test_cutoff_is_beijing_0925_not_local():
+    cal = Calendar(DAYS)
+    v = cal.result_visible_at("2026-11-06")           # 周五 → 周一开盘
+    assert v == cst("2026-11-09T09:25:00")
+    assert v.astimezone(SYD).strftime("%H:%M") == "12:25"       # 夏令时
+    v2 = cal.result_visible_at("2027-04-05")
+    assert v2.astimezone(SYD).strftime("%H:%M") == "11:25"      # 冬令时
+
+
+@pytest.mark.parametrize("zone", [SYD, CST, UTC])
+def test_backfilled_boundary_same_instant_any_zone(tmp_path, cal, zone):
+    v = cal.result_visible_at("2026-11-06")
+    c = Clock((v - timedelta(seconds=1)).astimezone(zone))
+    ch = Chain(tmp_path / "x", c)
+    r1 = ch.append(freeze_ev("2026-11-06", cal, "veto"))
+    assert r1["backfilled"] is False
+    c.t = v.astimezone(zone)
+    r2 = ch.append(freeze_ev("2026-11-06", cal, "brain"))
+    assert r2["backfilled"] is True
+    assert ch.verify(cal)["ok"]
+
+
+def test_latest_closed_uses_beijing_close(cal):
+    assert cal.latest_closed(cst("2026-11-06T14:59:59")) == "2026-11-05"
+    assert cal.latest_closed(cst("2026-11-06T15:00:00")) == "2026-11-06"
+    assert cal.latest_closed(cst("2026-11-07T10:00:00")) == "2026-11-06"       # 周六
+    # 悉尼周五 17:30 = 北京 14:30，还没收盘
+    assert cal.latest_closed(datetime(2026, 11, 6, 17, 30, tzinfo=SYD)) == "2026-11-05"
+
+
+def test_forged_backfilled_fails_even_after_full_rehash(chain, cal, clock):
+    clock.t = cst("2026-11-10T10:00:00")           # 决策日 11-06 的结果早已可见
+    chain.append(freeze_ev("2026-11-06", cal))
+    rows = chain.read()
+    assert rows[0]["backfilled"] is True
+    _rewrite(chain, [rows[0] | {"backfilled": False}])
+    v = chain.verify(cal)
+    assert not v["ok"] and any("backfilled" in e for e in v["errors"])
+
+
+def test_forged_visible_time_caught_by_calendar(chain, cal, clock):
+    clock.t = cst("2026-11-10T10:00:00")
+    chain.append(freeze_ev("2026-11-06", cal))
+    r = chain.read()[0]
+    _rewrite(chain, [r | {"backfilled": False, "result_visible_at": "2026-11-11T09:25:00.000000+08:00"}])
+    assert any("日历" in e for e in chain.verify(cal)["errors"])
+
+
+def test_known_limit_tail_truncate_plus_head_edit_passes(chain, cal):
+    """局限：截掉尾部再手改 head.json，不用算任何哈希，verify 查不出。"""
+    _three(chain)
+    rows = chain.read()
+    writable(chain)
+    chain.path.write_text(chain.path.read_text(encoding="utf-8").split("\n", 1)[0] + "\n", encoding="utf-8")
+    chain.head_path.write_text(json.dumps({"seq": 1, "hash": rows[0]["hash"]}))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 1
+
+
+def test_known_limit_delete_everything_passes(chain, cal):
+    """局限：chain.jsonl、head.json 一起删，verify 返回 ok、n=0。"""
+    _three(chain)
+    writable(chain)
+    chain.path.unlink()
+    chain.head_path.unlink()
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 0
+
+
+def test_known_limit_full_rewrite_with_consistent_times_passes(chain, cal, clock):
+    """局限（预登记第 5 节）：有写权限的人把时间一起改、整条重算，verify 查不出来。需要外部锚定，本轮没做。"""
+    clock.t = cst("2026-11-10T10:00:00")
+    chain.append(freeze_ev("2026-11-06", cal))
+    r = chain.read()[0]
+    fake = "2026-11-06T20:00:00.000000+08:00"
+    _rewrite(chain, [r | {"backfilled": False, "frozen_at": fake, "recorded_at": fake}])
+    assert chain.verify(cal)["ok"]
+
+
+# ---------------------------------------------------------------------------- 冻结
+D = "2026-11-05"
+D2 = "2026-11-06"
+
+
+def report(d=D, mode="live", orders=True):
+    o1 = {"side": "buy", "ticker": "300475.SZ", "name": "香农芯创", "board": "创业板", "est_shares": 800.0, "ref_close": 50.0, "est_value": 40000.0,
+          "rank_in_target": 2, "decided": d}
+    o2 = o1 | {"est_shares": 100.0, "est_value": 5000.0, "rank_in_target": 3}
+    o3 = {"side": "sell", "ticker": "600000.SH", "name": "浦发银行", "board": "主板", "est_shares": 300.0, "ref_close": 10.0, "est_value": 3000.0,
+          "rank_in_target": None, "decided": d}
+    return {"as_of": d, "mode": mode, "approval": {"evidence_at_approval": "10 万 +5.0%"}, "kill_switch": False, "today_is_rebalance": orders,
+            "next_rebalance": "2026-11-25",
+            "tiers": {"aum_1e5": {"aum": 100000.0, "equity": 100000.0, "boards": ["MAIN"], "orders_next_open": [o2, o3] if orders else [], "holdings": []},
+                      "aum_1e7": {"aum": 1e7, "equity": 1e6, "boards": ["MAIN"], "orders_next_open": [o1] if orders else [], "holdings": []}}}
+
+
+def plan(d):
+    return {"version": "v1", "regime": {"state": "x", "state_cn": "高波防御"}, "style": {"style": "稳健", "exposure_cap": 0.6, "why": "仓位上限 60%"},
+            "capital": 200000.0, "holdings": {"market_value": 1.0},
+            "candidates": {"rows": [{"rank": 1, "ticker": "300613.SZ", "name": "富瀚微", "composite": 61.7,
+                                     "logic": [{"text": "基本面 71 分，合同 3.5 亿元", "evidence_ids": []}],
+                                     "risks": [{"kind": "metric", "field": "x", "value": 0.5, "text": "ATR14 / 收盘 5%", "evidence_ids": []}],
+                                     "sizing": {"weight": 0.05, "binding": "单票上限", "value": 10000.0, "shares": 300.0, "cash_needed": 1.0},
+                                     "entry": {"low": 65.5, "high": 71.9, "formula": "f"}, "stop": {"stop": 60.0}, "ens": {"pct": 55.0}, "evidence_ids": ["e1"]}],
+                           "excluded": {"A3 否决命中": {"n": 3, "examples": ["000001.SZ"]}}, "veto_count": 3,
+                           "budget": {"capital": 200000.0}, "ranking": "r"}, "notes": []}
+
+
+def diag(d, tiers, out):
+    h = {"ticker": "000510.SZ", "name": "新金路", "action": "止损卖出", "triggered_rules": ["R1_atr_stop"], "reason": "[R1] 浮亏 -23%，按收盘卖出到手 12,345.60 元", "sell_fraction": 1.0,
+         "suggested_shares": 500, "estimated_sell": {"net": 12345.6}, "price_levels": {"stop": 10.1, "take_profit": None},
+         "position": {"shares": 500, "market_value": 12345.6}, "evidence_ids": ["holding:000510.SZ:x"], "score": {"pct": 90.0}}
+    return {"paper_a": {"holdings": [h]}, "paper_b": {"holdings": [h]}}, "f" * 64
+
+
+def memo(d):
+    return {"as_of": d, "summary": "三档，1e7 档最大", "market_view": "普跌", "questions_for_user": ["q"],
+            "flags": [{"ticker": "301489.SZ", "action": "avoid_new_buy", "evidence_ids": [f"formal:{d}"],
+                       "reason": "明日委托中包含该股（1000 股，aum_1e7 档；aum_1e6 档为 400 股），未来 20 日解禁合计 51.07%"},
+                      {"ticker": "300475.SZ", "action": "caution", "reason": "beta 3.32", "evidence_ids": []}]}
+
+
+def build_out(root: Path, d=D, orders=True, mode="live"):
+    (root / "formal" / d).mkdir(parents=True, exist_ok=True)
+    (root / "formal" / d / "report.json").write_text(json.dumps(report(d, mode, orders), ensure_ascii=False), encoding="utf-8")
+    vd = root / "v"
+    vd.mkdir(exist_ok=True)
+    pd.DataFrame({"as_of": [d] * 3, "ticker": ["000002.SZ", "000002.SZ", "000410.SZ"], "rule": ["veto_audit_nonstd", "veto_audit_nonstd", "veto_unlock"],
+                  "evidence_id": ["e1", "e2", "tushare:share_float:000410.SZ:20261110"]}).to_parquet(vd / f"{d}.veto.parquet")
+    pd.DataFrame({"in_pool": [True]}).to_parquet(vd / f"{d}.parquet")
+    (root / "research/daily" / d).mkdir(parents=True, exist_ok=True)
+    (root / "research/daily" / d / "brain_memo.json").write_text(json.dumps(memo(d), ensure_ascii=False), encoding="utf-8")
+
+
+def sources(root) -> Sources:
+    return Sources(out=root, plan_fn=plan, paper_diag_fn=diag, veto_dir_fn=lambda o: o / "v", names_fn=lambda: {"000002.SZ": "万科A"})
+
+
+@pytest.fixture
+def src(tmp_path):
+    root = tmp_path / "data"
+    build_out(root)
+    return sources(root)
+
+
+def live(clock):
+    clock.t = cst("2026-11-05T20:00:00")
+
+
+def sec(chain, name, d=D):
+    return next(r for r in chain.read() if r["kind"] == "freeze" and r["section"] == name and r["decision_date"] == d and r["status"] == "ok")
+
+
+def test_freeze_all_sections_live(chain, cal, src, clock):
+    live(clock)
+    res = freeze_day(chain, cal, src, D)
+    assert res == dict.fromkeys(SECTIONS, "ok")
+    assert all(r["backfilled"] is False and r["reconstructed"] is False for r in chain.read())
+    assert chain.verify(cal)["ok"]
+
+
+def test_paper_orders_merged_as_ratio_without_amounts(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "paper_orders")
+    b = next(i for i in r["items"] if i["side_class"] == "buy")
+    assert b["tiers"] == {"paper_a": 0.05, "paper_b": 0.04}         # 手算：5000/1e5、40000/1e6
+    assert b["ranks"] == {"paper_a": 3, "paper_b": 2} and "第 2 名" in b["rationale"]
+    assert len(r["items"]) == 2
+    s = next(i for i in r["items"] if i["side_class"] == "sell")
+    assert s["trade_side"] == "sell" and s["tiers"] == {"paper_a": 0.03}
+    raw = chain.path.read_text(encoding="utf-8")
+    assert "aum_" not in raw and "est_shares" not in raw and "40000" not in raw and "1000000" not in raw
+    assert "evidence_at_approval" not in raw
+
+
+def test_live_mode_report_frozen_late_is_backfilled(chain, cal, src, clock):
+    """评审发现的错：事后补建标成 live。源文件自称 live 不算数，看时钟。"""
+    clock.t = cal.result_visible_at(D) + timedelta(hours=3)
+    freeze_day(chain, cal, src, D, allow_backfill=True)
+    r = sec(chain, "paper_orders")
+    assert r["source_mode"] == "live" and r["backfilled"] is True
+    assert sec(chain, "premarket")["reconstructed"] is True
+    assert sec(chain, "paper_diagnosis")["reconstructed"] is True
+    assert r["reconstructed"] is False                               # 文件是原来的，不是重算
+
+
+def test_backfill_needs_explicit_flag(chain, cal, src, clock):
+    clock.t = cal.result_visible_at(D)
+    with pytest.raises(BackfillRefusedError):
+        freeze_day(chain, cal, src, D)
+    assert chain.read() == []
+
+
+def test_cannot_freeze_before_close_or_non_trading(chain, cal, src, clock):
+    clock.t = close_of(D)
+    with pytest.raises(ValueError, match="收盘"):
+        freeze_day(chain, cal, src, D)
+    clock.t = cst("2026-11-08T10:00:00")
+    with pytest.raises(ValueError, match="交易日"):
+        freeze_day(chain, cal, src, "2026-11-07", allow_backfill=True)
+
+
+def test_one_write_per_section(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    n = len(chain.read())
+    clock.t += timedelta(minutes=5)
+    assert set(freeze_day(chain, cal, src, D).values()) == {"already"}
+    assert len(chain.read()) == n
+
+
+def test_missing_section_recorded_once_then_ok_later(chain, cal, src, clock):
+    live(clock)
+    p = src.memo_path(D)
+    keep = p.read_text(encoding="utf-8")
+    p.unlink()
+    assert freeze_day(chain, cal, src, D)["brain"] == "missing"
+    freeze_day(chain, cal, src, D)
+    miss = [r for r in chain.read() if r["section"] == "brain"]
+    assert len(miss) == 1 and "brain_memo" in miss[0]["reason"] and "items" not in miss[0]
+    p.write_text(keep, encoding="utf-8")
+    assert freeze_day(chain, cal, src, D)["brain"] == "ok"
+    assert sec(chain, "brain")["key"] == f"freeze:{D}:brain"
+    assert chain.verify(cal)["ok"]
+
+
+def test_source_rewritten_after_freeze_appends_drift(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    before = sec(chain, "paper_orders")
+    src.formal_path(D).write_text(json.dumps(report(D, orders=False)), encoding="utf-8")
+    freeze_day(chain, cal, src, D)
+    freeze_day(chain, cal, src, D)
+    dr = [r for r in chain.read() if r["kind"] == "drift"]
+    assert len(dr) == 1 and dr[0]["section"] == "paper_orders" and dr[0]["old_sha256"] == before["source"]["sha256"]
+    assert sec(chain, "paper_orders")["items"] == before["items"]
+
+
+def test_brain_reason_scrubbed_with_original_hash(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "brain")
+    a = next(i for i in r["items"] if i["action"] == "avoid_new_buy")
+    orig = memo(D)["flags"][0]["reason"]
+    assert a["rationale_sha256"] == text_sha256(orig) and a["side_class"] == "sell" and a["trade_side"] == "none"
+    assert "1000 股" not in a["rationale"] and "aum_" not in a["rationale"] and MASK in a["rationale"]
+    assert "51.07%" in a["rationale"]                                # 公开比例留着
+    assert a["confidence"] is None                                   # 源里没有，不估算
+    assert next(i for i in r["items"] if i["action"] == "caution")["side_class"] == "risk"
+    assert "1e7" not in r["context"]["summary"]
+
+
+def test_premarket_whitelist_no_capital_no_shares(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "premarket")
+    it = r["items"][0]
+    assert it["weight"] == 0.05 and it["entry_low"] == 65.5 and it["stop"] == 60.0 and r["computed_at_freeze"] is True
+    assert r["context"]["view"] == "public_no_account" and r["context"]["excluded"] == {"A3 否决命中": 3}
+    assert "3.5 亿元" not in it["rationale"]
+    s = json.dumps(r, ensure_ascii=False)
+    assert "200000" not in s and "cash_needed" not in s
+
+
+def plan_no_regime(d):
+    return plan(d) | {"regime": {"state": None, "reason": "没有 as_of 的态势标注"}, "notes": ["态势标注里没有当天"]}
+
+
+def test_premarket_without_regime_is_not_frozen_then_retried(chain, cal, src, clock):
+    """真实运行踩到的竞态：评分先落地、态势后落地。缺态势的计划不能记 ok，否则一次写入把它锁死。"""
+    live(clock)
+    src.plan_fn = plan_no_regime
+    assert freeze_day(chain, cal, src, D)["premarket"] == "missing"
+    r = next(x for x in chain.read() if x["section"] == "premarket")
+    assert "态势" in r["reason"] and "items" not in r
+    src.plan_fn = plan
+    clock.t += timedelta(minutes=5)
+    assert freeze_day(chain, cal, src, D)["premarket"] == "ok"
+    assert sec(chain, "premarket")["context"]["regime"]["state"] == "x"
+    assert chain.verify(cal)["ok"]
+
+
+def _all_ok_day(chain, cal, src, clock):
+    live(clock)
+    assert set(freeze_day(chain, cal, src, D).values()) == {"ok"}
+    build_out(src.out, D2)
+    clock.t = cst("2026-11-10T10:00:00")                             # 已过 11-05 的截止，最新决策日是 11-09
+    build_out(src.out, "2026-11-09")
+    freeze_auto(chain, cal, src)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_file_drift_after_day_passed_all_sections_ok(chain, cal, src, clock):
+    """五段都 ok 的决策日过去之后，生产补跑改了源文件，也要写 drift。"""
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).write_text(json.dumps(report(D, orders=False)), encoding="utf-8")
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    freeze_auto(chain, cal, src)
+    dr = [r for r in chain.read() if r["kind"] == "drift"]
+    assert [(r["decision_date"], r["section"]) for r in dr] == [(D, "paper_orders")]
+    assert chain.verify(cal)["ok"]
+
+
+def test_file_drift_covers_veto_and_brain_after_day_passed(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    src.memo_path(D).write_text(json.dumps(memo(D) | {"summary": "改过"}, ensure_ascii=False), encoding="utf-8")
+    pd.DataFrame({"as_of": [D], "ticker": ["000001.SZ"], "rule": ["veto_st"], "evidence_id": ["e"]}).to_parquet(src.veto_path(D))
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert {r["section"] for r in chain.read() if r["kind"] == "drift"} == {"veto", "brain"}
+
+
+def test_auto_survives_source_turned_into_directory(chain, cal, src, clock):
+    """源路径变成目录：不崩，其他段照查。"""
+    _all_ok_day(chain, cal, src, clock)
+    p = src.formal_path(D)
+    p.unlink()
+    p.mkdir()
+    pd.DataFrame({"as_of": [D], "ticker": ["000001.SZ"], "rule": ["veto_st"], "evidence_id": ["e"]}).to_parquet(src.veto_path(D))
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert [r["section"] for r in chain.read() if r["kind"] == "drift"] == ["veto"]
+    assert chain.verify(cal)["ok"]
+
+
+def test_auto_survives_deleted_source(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).unlink()
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_auto_survives_unreadable_source(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    p = src.formal_path(D)
+    os.chmod(p, 0o000)
+    try:
+        clock.t += timedelta(hours=1)
+        freeze_auto(chain, cal, src)
+    finally:
+        os.chmod(p, 0o644)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_recent_drift_is_read_only_no_recompute(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    calls = []
+    src.plan_fn = lambda d: calls.append(d) or plan(d)
+    check_recent_drift(chain, cal, src, "2026-11-09")
+    assert calls == []
+
+
+def test_recent_drift_window_is_catchup_td(chain, cal, src, clock):
+    """窗口外的日子不查。"""
+    from quantmind.v2.decision_ledger import freeze as fz
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).write_text(json.dumps(report(D, orders=False)), encoding="utf-8")
+    edge = cal.days[cal.index(D) + fz.CATCHUP_TD - 1]
+    clock.t += timedelta(hours=1)
+    check_recent_drift(chain, cal, src, edge)
+    assert len([r for r in chain.read() if r["kind"] == "drift"]) == 1
+    src.formal_path(D).write_text(json.dumps(report(D)) + " ", encoding="utf-8")
+    check_recent_drift(chain, cal, src, cal.next_session(edge))
+    assert len([r for r in chain.read() if r["kind"] == "drift"]) == 1
+
+
+def test_plan_change_before_cutoff_appends_drift_once(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    before = sec(chain, "premarket")
+    src.plan_fn = lambda d: plan(d) | {"notes": ["晚到的说明"]}
+    freeze_day(chain, cal, src, D)
+    freeze_day(chain, cal, src, D)
+    dr = [r for r in chain.read() if r["kind"] == "drift"]
+    assert len(dr) == 1 and dr[0]["section"] == "premarket" and dr[0]["old_sha256"] == before["source"]["sha256"]
+    assert sec(chain, "premarket") == before
+    assert chain.verify(cal)["ok"]
+
+
+def test_plan_unchanged_no_drift(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    freeze_day(chain, cal, src, D)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_plan_not_recomputed_after_cutoff(chain, cal, src, clock):
+    """截止之后结果已可见，再算没有意义，也不写 drift。"""
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    clock.t = cal.result_visible_at(D)
+    calls = []
+    src.plan_fn = lambda d: calls.append(d) or plan(d) | {"notes": ["截止后才变"]}
+    freeze_day(chain, cal, src, D, allow_backfill=True)
+    assert calls == [] and not [r for r in chain.read() if r["kind"] == "drift"]
+
+
+def test_plan_recompute_crash_does_not_stop_freeze(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+
+    def boom(d):
+        raise RuntimeError("坏了")
+    src.plan_fn = boom
+    assert set(freeze_day(chain, cal, src, D).values()) == {"already"}
+
+
+def test_paper_diagnosis_not_shown_and_no_position(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "paper_diagnosis")
+    assert r["shown_to_user"] is False and "个人账户" in r["context"]["coverage_note"]
+    it = r["items"][0]
+    assert it["tiers"] == {"paper_a": 1.0, "paper_b": 1.0} and it["side_class"] == "sell" and it["trade_side"] == "sell"
+    s = json.dumps(r, ensure_ascii=False)
+    assert "12,345" not in s and "suggested_shares" not in s and "market_value" not in s
+
+
+def test_veto_dedup_and_public_name(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "veto")
+    assert [i["item_id"] for i in r["items"]] == [f"{D}:veto:000002.SZ:veto_audit_nonstd", f"{D}:veto:000410.SZ:veto_unlock"]
+    assert r["items"][0]["evidence_ids"] == ["e1", "e2"] and r["items"][0]["name"] == "万科A"
+
+
+def test_veto_is_not_marked_shown(chain, cal, src, clock):
+    """页面只折叠显示只数和几个例子，不是逐条展示。"""
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "veto")
+    assert r["shown_to_user"] is False and "只数" in r["context"]["display_note"]
+    assert sec(chain, "paper_orders")["shown_to_user"] is True and sec(chain, "premarket")["shown_to_user"] is True
+
+
+def test_unknown_action_is_recorded_as_missing_not_guessed(chain, cal, src, clock, tmp_path):
+    live(clock)
+    m = memo(D)
+    m["flags"][0]["action"] = "yolo"
+    src.memo_path(D).write_text(json.dumps(m), encoding="utf-8")
+    assert freeze_day(chain, cal, src, D)["brain"] == "missing"
+
+
+def test_one_section_crash_does_not_stop_the_rest(chain, cal, src, clock):
+    live(clock)
+
+    def boom(d):
+        raise RuntimeError("坏了")
+    src.plan_fn = boom
+    res = freeze_day(chain, cal, src, D)
+    assert res["premarket"] == "missing" and res["paper_diagnosis"] == "ok" and res["veto"] == "ok"
+    assert "RuntimeError" in next(r for r in chain.read() if r["section"] == "premarket")["reason"]
+
+
+def test_privacy_gate_blocks_section_and_records_why(chain, cal, src, clock):
+    """白名单漏了也写不进去：这一段记 missing，其他段照常。"""
+    live(clock)
+    from quantmind.v2.decision_ledger import freeze as fz
+
+    def leaky(d, s):
+        return fz.Frozen(items=[{"item_id": "i", "shares": 100}], source={"kind": "file"})
+    old = fz.EXTRACT["veto"]
+    fz.EXTRACT["veto"] = leaky
+    try:
+        res = freeze_day(chain, cal, src, D)
+    finally:
+        fz.EXTRACT["veto"] = old
+    assert res["veto"] == "missing" and res["brain"] == "ok"
+    assert '"shares"' not in chain.path.read_text(encoding="utf-8")
+    assert chain.verify(cal)["ok"]
+
+
+def test_report_for_other_date_is_missing(chain, cal, src, clock):
+    live(clock)
+    src.formal_path(D).write_text(json.dumps(report("2026-11-04")), encoding="utf-8")
+    assert freeze_day(chain, cal, src, D)["paper_orders"] == "missing"
+
+
+def test_auto_catches_up_gap_as_backfilled(chain, cal, src, clock):
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    build_out(src.out, D2)
+    build_out(src.out, "2026-11-09")
+    clock.t = cst("2026-11-10T08:00:00")                             # 决策日 11-09 还来得及，11-06 已错过
+    latest, res = freeze_auto(chain, cal, src)
+    assert latest == "2026-11-09" and list(res) == [D2, "2026-11-09"]
+    assert sec(chain, "veto", D2)["backfilled"] is True
+    assert sec(chain, "veto", "2026-11-09")["backfilled"] is False
+    assert chain.verify(cal)["ok"]
+
+
+def test_auto_empty_ledger_starts_at_latest_only(chain, cal, src, clock):
+    build_out(src.out, D2)
+    clock.t = cst("2026-11-07T10:00:00")
+    latest, res = freeze_auto(chain, cal, src)
+    assert latest == D2 and list(res) == [D2]
+    assert all(r["backfilled"] is False for r in chain.read())
+
+
+# ---------------------------------------------------------------------------- 隐私
+@pytest.mark.parametrize("t", ["1000 股", "2,709,100股", "3 手", "12.5 元", "-202800.49 万元", "13.29亿元", "aum_1e7 档", "aum_1e5", "1e7 档", "1e6", "10 万", "1000 万",
+                               "¥500", "十万档", "千万元", "100 万 / 1000 万"])
+def test_scrub_masks_amounts(t):
+    assert not re.search(r"\d\s*(股|手|元|万|亿)|aum_|1e\d", scrub(f"前缀{t}后缀").replace("前缀", ""))
+    with pytest.raises(PrivacyError):
+        assert_clean({"a": [{"b": f"x {t}"}]})
+
+
+JUDGE_LEAKS = ["持有五万元", "五万元", "两万股", "三亿", "三千股", "五百股", "两手", "1.5个亿", "300w", "300W", "50k", "1,000,000", "$3000", "RMB3000", "rmb 3000",
+               "3000块", "AUM_100000", "aum 100000", "1E6", "壹佰万", "三百万", "持有 300 万"]
+
+
+@pytest.mark.parametrize("t", JUDGE_LEAKS)
+def test_judge_measured_leaks_are_blocked(t):
+    assert find_violation({"a": f"前缀 {t} 后缀"}) is not None
+    assert find_violation({"a": scrub(f"前缀 {t} 后缀")}) is None
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["跌破 10.5", "止损价 10.07", "20 日内不跌破 10.5", "跌 8% 就证伪", "亏 5% 就走", "亏 50% 就走", "持有 40 个交易日后没跑赢", "买入后 20 日跑输",
+                               "持有一周", "2026-11-20 前不涨", "减仓 3 成"])
+def test_user_text_allows_ratios_days_prices(t):
+    assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["持有 5000", "成本 10.5", "本金 20", "买了 800", "持有五千", "账户 12", "1500", "跌破 1500", "12345", "仓位市值 88", "资金二十"])
+def test_user_text_rejects_bare_money_context(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["五千", "三百", "三十来万", "十多万", "半个亿", "一百来股", "五千多", "1千", "1.5 million", "3 thousand", "two hundred", "1.2e6", "1e4", "万一跌了"])
+def test_user_text_rejects_fuzzy_amounts(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["三十来万", "十多万", "半个亿", "一百来股", "1千", "3千块", "2百股"])
+def test_frozen_text_masks_fuzzy_amounts(t):
+    assert find_violation({"a": t}) is not None and find_violation({"a": scrub(t)}) is None
+
+
+@pytest.mark.parametrize("t", ["3 百分点", "涨幅 5 百分位"])
+def test_frozen_text_keeps_percentile_words(t):
+    assert scrub(t) == t
+
+
+JUDGE_RECHECK = ["账上 3 000 000", "3 000 000", "1 000", "五十w", "十w", "三十k", "两k", "三kw", "3m", "3M", "3 mil", "3.5kw", "1.2m", "100 shares", "1 share"]
+
+
+@pytest.mark.parametrize("t", JUDGE_RECHECK)
+def test_recheck_forms_blocked_on_both_gates(t):
+    assert find_violation({"a": t}) is not None and find_violation({"a": scrub(t)}) is None
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["按计划执行", "等回调再说", "跌破 12.5", "跌破 12.50 离场", "跌破 20 日线", "站上 5 日线加仓", "周五收盘前看", "持有到下周一", "持有到周三", "持有到周3", "持有到星期三", "持有到礼拜三",
+                               "持有两周", "持有 5 天", "持有十二天", "持有二十个交易日", "持有一段时间", "持有至二季度", "持有到三季", "卖出一半", "减仓一半", "减仓三成", "减仓 30%", "卖出 50%",
+                               "买入后看量能", "成本线附近止损", "亏 5% 走", "亏损超过 8%", "盈利 20% 了结", "浮亏一点", "沪深 300 破 380", "三季报", "一季报不及预期", "第一次放量", "三日不涨就走",
+                               "十日线", "二十日线", "两连板", "第三天", "T+1", "1.5 倍量", "PE 15", "ROE 12%", "跌破 99.5", "放量 2 倍", "分两段卖出", "2026年11月", "2026-11-20 前"])
+def test_user_text_natural_phrases_allowed(t):
+    assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["成本 12.5", "买入价 12.5", "持有二十", "资金十二", "卖出300", "持有 5 ", "买入十二"])
+def test_user_text_anchoring_still_rejects(t):
+    with pytest.raises(PrivacyError):
+        assert_user_text(t)
+
+
+@pytest.mark.parametrize("t", ["p_ret_3m", "p_pos_52w", "x_1m = 3", "3 months", "5 min"])
+def test_frozen_text_keeps_names_with_unit_letters(t):
+    assert scrub(t) == t
+
+
+def test_user_text_none_is_fine():
+    assert_user_text(None)
+    assert_user_text("")
+
+
+def test_scrub_keeps_feature_names_and_hashes():
+    assert scrub("p_pos_52w = 0.8") == "p_pos_52w = 0.8"
+    h = "1e6" + "a" * 61
+    assert_clean({"sha256": h, "x": "a1e7b"})
+
+
+@pytest.mark.parametrize("t", ["解禁合计 51.07%", "前 10 大股东", "5 股东减持", "10 股票", "2 手续费", "beta 2.14", "止损价 10.07", "2026-10-22 大单", "持有 40 个交易日"])
+def test_scrub_keeps_public_ratios(t):
+    assert scrub(t) == t
+    assert_clean({"a": t})
+
+
+@pytest.mark.parametrize("k", ["shares", "est_value", "equity", "cash", "aum", "capital", "market_value", "Shares"])
+def test_forbidden_keys_blocked_on_append(chain, k):
+    with pytest.raises(PrivacyError):
+        chain.append(ev() | {"context": {"x": [{k: 1}]}})
+    assert not chain.path.exists()
+
+
+def test_privacy_error_does_not_echo_value():
+    with pytest.raises(PrivacyError) as e:
+        assert_clean({"note": "买了 12345 股"})
+    assert "12345" not in str(e.value)
+
+
+def test_verify_catches_amount_added_by_rewrite(chain, cal):
+    chain.append(ev("a"))
+    r = chain.read()[0]
+    _rewrite(chain, [r | {"note": "1000 股"}])
+    assert any("金额" in e for e in chain.verify(cal)["errors"])
+
+
+# ---------------------------------------------------------------------------- 用户动作（命令行）
+@pytest.fixture
+def cli_env(tmp_path, monkeypatch, cal, src, clock):
+    led = tmp_path / "cli_led"
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(led))
+    monkeypatch.setattr(Calendar, "load", classmethod(lambda c, lake=None: cal))
+    live(clock)
+    ch = Chain(led, clock)
+    freeze_day(ch, cal, src, D)
+    return ch
+
+
+IID = f"{D}:brain:301489.SZ:avoid_new_buy"
+
+
+def test_cli_act_records_and_list_shows_unrecorded(cli_env, cal, capsys):
+    assert cli(["list", "--section", "brain"]) == 0
+    assert capsys.readouterr().out.count("用户：未记录") == 2
+    assert cli(["act", "--item", IID, "--did", "不照做", "--falsify", "20 日内不跌破 10.5"]) == 0
+    capsys.readouterr()
+    cli(["list", "--section", "brain"])
+    out = capsys.readouterr().out
+    assert "用户：不照做" in out and out.count("用户：未记录") == 1
+    r = [x for x in cli_env.read() if x["kind"] == "user_action"]
+    assert r[0]["falsify"] == "20 日内不跌破 10.5" and "recorded_at" in r[0]
+    assert cli(["verify"]) == 0
+
+
+def test_cli_act_appends_never_edits(cli_env, capsys):
+    assert cli(["act", "--item", IID, "--did", "followed"]) == 0
+    assert cli(["act", "--item", IID, "--did", "partial", "--fraction", "0.5"]) == 0
+    r = [x for x in cli_env.read() if x["kind"] == "user_action"]
+    assert [x["did"] for x in r] == ["照做", "部分照做"] and r[1]["fraction"] == 0.5
+
+
+@pytest.mark.parametrize("args", [["--did", "也许"], ["--did", "未记录"], ["--did", "照做", "--note", "买了 1000 股"],
+                                  ["--did", "照做", "--falsify", "亏 5000 元就走"], ["--did", "照做", "--fraction", "0.5"],
+                                  ["--did", "部分照做", "--fraction", "1.5"], ["--did", "照做", "--note", "持有五万元"],
+                                  ["--did", "照做", "--falsify", "持有 300w"], ["--did", "照做", "--note", "成本 10.5"], ["--did", "照做", "--falsify", "成本 10.5"]])
+def test_cli_act_rejects_bad_input(cli_env, args, capsys):
+    n = len(cli_env.read())
+    assert cli(["act", "--item", IID, *args]) == 2
+    assert len(cli_env.read()) == n
+
+
+def test_cli_act_marks_late_and_says_so(cli_env, capsys):
+    """真实时钟晚于决策日 11-05 的下一交易日收盘：记得进去，但标 late。"""
+    assert cli(["act", "--item", IID, "--did", "照做"]) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out.splitlines()[-1])["late"] is True and "late=true" in cap.err
+    r = [x for x in cli_env.read() if x["kind"] == "user_action"][0]
+    assert r["decision_date"] == D and r["act_deadline"].startswith("2026-11-06T15:00")
+
+
+def test_cli_act_unknown_item(cli_env):
+    assert cli(["act", "--item", "2026-01-01:x:y:z", "--did", "照做"]) == 2
+
+
+def test_cli_has_no_time_argument():
+    src_txt = (REPO / "quantmind/v2/decision_ledger/__main__.py").read_text(encoding="utf-8")
+    flags = re.findall(r'add_argument\("(--[a-z-]+)"', src_txt)
+    assert flags and not [f for f in flags if re.search(r"time|at$|when|clock|stamp", f)]
+
+
+def test_cli_refuses_personal_dir(monkeypatch):
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(Path.home() / ".local/share/quantmind/x"))
+    with pytest.raises(SystemExit):
+        cli(["verify"])
+
+
+# ---------------------------------------------------------------------------- 打分：手算的小行情
+TK = ["A0001.SZ", "A0002.SZ", "A0003.SZ", "A0004.SZ", "A0005.SZ", "A0006.SZ", "A0007.SZ", "B0001.SZ", "C0001.SZ"]
+# 上面的代码不是真实板块前缀，limit_pct 走主板 10%
+BAR_DAYS = pd.bdate_range("2026-11-02", "2026-12-04")
+
+
+def make_market() -> dict:
+    idx = BAR_DAYS
+    base = dict.fromkeys(TK, 10.0)
+    close = pd.DataFrame(base, index=idx)
+    op, hi, lo, pre = close.copy(), close.copy(), close.copy(), close.copy()
+    vol = pd.DataFrame(1000.0, index=idx, columns=TK)
+    adj = pd.DataFrame(1.0, index=idx, columns=TK)
+    e = idx[1]                                                       # 决策日 idx[0]，入场日
+    x5 = idx[5]
+    # A0001：开盘 10，低 9，高 12，收 11（E 当天）；第 5 日收 12
+    op.loc[e:, "A0001.SZ"] = 10.0
+    close.loc[e:, "A0001.SZ"] = 11.0
+    hi.loc[e, "A0001.SZ"], lo.loc[e, "A0001.SZ"] = 12.0, 9.0
+    close.loc[x5:, "A0001.SZ"] = 12.0
+    hi.loc[x5, "A0001.SZ"] = 13.0
+    # 同业 A0002..A0007 全部 +5%（第 5 日 +10%）
+    for t in TK[1:7]:
+        close.loc[e:, t] = 10.5
+        close.loc[x5:, t] = 11.0
+    # B0001：入场日开盘涨停；C0001：入场日开盘跌停
+    op.loc[e, "B0001.SZ"] = 11.0
+    op.loc[e, "C0001.SZ"] = 9.0
+    close.loc[e:, "C0001.SZ"] = 9.0
+    pre.iloc[1:] = close.shift(1).iloc[1:]
+    pre.loc[e, "B0001.SZ"] = 10.0
+    m = {"open": op, "high": hi, "low": lo, "close": close, "pre_close": pre, "vol": vol, "adj": adj, "dates": idx}
+    m["idx_open"] = pd.DataFrame({"000300.SH": 100.0, "000852.SH": 100.0, "932000.CSI": 100.0}, index=idx)
+    m["idx_close"] = pd.DataFrame({"000300.SH": 102.0, "000852.SH": 100.0, "932000.CSI": 100.0}, index=idx)
+    return m
+
+
+D0 = str(BAR_DAYS[0].date())
+POOL = TK[:7]
+
+
+@pytest.fixture
+def mkt(monkeypatch):
+    m = make_market()
+    monkeypatch.setattr(aa, "market", lambda: m)
+    monkeypatch.setattr(aa, "_is_st", lambda d: set())
+    return m
+
+
+@pytest.fixture
+def deps(mkt):
+    ind = pd.Series(dict.fromkeys(TK[:7], "电子") | {"B0001.SZ": "银行"})
+    return sc.ScoreDeps(market_fn=lambda: mkt, forward_fn=sc.default_forward, pool_fn=lambda d: (POOL, "测试池"), industry_fn=lambda d: ind, st_fn=lambda d: set())
+
+
+def it(t, side, trade, sec_="veto", d=D0, act=None):
+    return make_item(d, sec_, t, act or f"{side}_{trade}", side, trade)
+
+
+def freeze_items(chain, cal, items, d=D0, section="veto"):
+    return chain.append({"kind": "freeze", "key": f"freeze:{d}:{section}", "decision_date": d, "section": section, "status": "ok", "next_session": cal.next_session(d),
+                         "result_visible_at": iso(cal.result_visible_at(d)), "computed_at_freeze": False, "shown_to_user": True, "items": items})
+
+
+def row(chain, iid, h):
+    return next(x for r in chain.read() if r["kind"] == "score" and r["h"] == h for x in r["rows"] if x["item_id"] == iid)
+
+
+@pytest.fixture
+def scored(chain, cal, clock, deps):
+    clock.t = cst("2026-11-02T20:00:00")
+    items = [it("A0001.SZ", "buy", "buy"), it("A0001.SZ", "sell", "sell", act="s"), it("B0001.SZ", "buy", "buy"), it("C0001.SZ", "sell", "sell"),
+             it("B0001.SZ", "sell", "none", act="veto"), it("C0001.SZ", "risk", "none")]
+    freeze_items(chain, cal, items)
+    clock.t = cst("2026-12-20T20:00:00")
+    res = sc.score_all(chain, cal, deps)
+    return items, res
+
+
+def approx(x):
+    return pytest.approx(x, abs=1e-9)
+
+
+def test_score_hand_calc_h1(chain, scored):
+    items, res = scored
+    assert res["written"] == 3
+    r = row(chain, items[0]["item_id"], 1)
+    assert r["status"] == "ok" and r["ret"] == approx(0.10)                  # 10 → 11
+    assert r["ex_hs300"] == approx(0.10 - 0.02)
+    # 等权池：A0001 +10%，A0002..7 +5%，共 7 只
+    assert r["ex_pool"] == approx(0.10 - (0.10 + 6 * 0.05) / 7)
+    # 同行业不含本股：六只 +5%
+    assert r["ex_industry"] == approx(0.05) and r["industry"] == "电子"
+    assert r["mae"] == approx(0.10)                                          # 低点 9，1 − 9/10
+
+
+def test_score_hand_calc_h5_and_sell_mae(chain, scored):
+    items, _ = scored
+    r = row(chain, items[0]["item_id"], 5)
+    assert r["ret"] == approx(0.20) and r["ex_industry"] == approx(0.10) and r["mae"] == approx(0.10)
+    s = row(chain, items[1]["item_id"], 5)
+    assert s["ret"] == approx(0.20) and s["mae"] == approx(0.30)             # 卖了之后最高 13，13/10 − 1
+
+
+def test_score_blocked_and_not_a_trade(chain, scored):
+    items, _ = scored
+    assert row(chain, items[2]["item_id"], 1)["status"] == "blocked_limit_up"
+    assert row(chain, items[3]["item_id"], 1)["status"] == "blocked_limit_down"
+    assert row(chain, items[4]["item_id"], 1)["status"] == "ok"              # 否决不是交易，涨停不挡
+    assert row(chain, items[5]["item_id"], 1)["status"] == "ok"
+
+
+def test_score_industry_thin_and_missing(chain, scored):
+    items, _ = scored
+    assert row(chain, items[4]["item_id"], 1)["note"] == "industry_thin"
+    assert row(chain, items[3]["item_id"], 1)["note"] == "industry_missing"
+
+
+def test_score_suspended_and_unknown_ticker(chain, cal, clock, deps, mkt):
+    clock.t = cst("2026-11-02T20:00:00")
+    mkt["vol"].loc[BAR_DAYS[1], "A0002.SZ"] = 0.0
+    a, b = it("A0002.SZ", "buy", "buy"), it("ZZZZZ.SZ", "sell", "none")
+    freeze_items(chain, cal, [a, b])
+    clock.t = cst("2026-11-04T20:00:00")
+    sc.score_all(chain, cal, deps)
+    assert row(chain, a["item_id"], 1)["status"] == "suspended_at_entry" and row(chain, a["item_id"], 1)["ret"] is None
+    assert row(chain, b["item_id"], 1)["status"] == "suspended_at_entry"
+
+
+def test_score_uses_adjusted_prices(chain, cal, clock, deps, mkt):
+    """持有期内除权：未复权价腰斩，复权收益不变。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    t = "A0002.SZ"
+    x5 = BAR_DAYS[5]
+    mkt["open"].loc[x5:, t] /= 2
+    mkt["close"].loc[x5:, t] /= 2
+    mkt["high"].loc[x5:, t] /= 2
+    mkt["low"].loc[x5:, t] /= 2
+    mkt["adj"].loc[x5:, t] = 2.0
+    a = it(t, "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    assert row(chain, a["item_id"], 5)["ret"] == approx(0.10)
+
+
+def test_score_entry_price_is_adjusted_too(chain, cal, clock, deps, mkt):
+    """入场价也要复权：全程复权因子 3，第 5 日起除权变 6、未复权价减半，收益仍是 +10%。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    t = "A0002.SZ"
+    x5 = BAR_DAYS[5]
+    for k in ("open", "close", "high", "low"):
+        mkt[k].loc[x5:, t] /= 2
+    mkt["adj"][t] = 3.0
+    mkt["adj"].loc[x5:, t] = 6.0
+    a = it(t, "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    assert row(chain, a["item_id"], 5)["ret"] == approx(0.10)
+
+
+def test_score_exit_day_suspended_uses_last_close(chain, cal, clock, deps, mkt):
+    """退出日停牌：沿用最后一个收盘，不是空值。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    t, x5 = "A0002.SZ", BAR_DAYS[5]
+    for k in ("open", "close", "high", "low"):
+        mkt[k].loc[x5, t] = np.nan
+    mkt["vol"].loc[x5, t] = 0.0
+    a = it(t, "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    r = row(chain, a["item_id"], 5)
+    assert r["status"] == "ok" and r["ret"] == approx(0.05)
+
+
+def test_score_entry_date_must_match_calendar(chain, cal, clock, deps):
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    clock.t = cst("2026-12-20T20:00:00")
+
+    def wrong_entry(tk, d, hs, pool):
+        f = sc.default_forward(tk, d, hs, pool)
+        f["meta"]["entry_date"] = "2026-11-04"
+        return f
+    deps.forward_fn = wrong_entry
+    res = sc.score_all(chain, cal, deps)
+    assert res["written"] == 0 and any("入场日" in p for p in res["pending"])
+
+
+@pytest.mark.parametrize(("names", "note"), [(TK[:5], "industry_thin"), (TK[:6], None)])
+def test_score_industry_needs_5_peers(chain, cal, clock, deps, names, note):
+    """本股之外 4 只不够，5 只够。"""
+    clock.t = cst("2026-11-02T20:00:00")
+    deps.industry_fn = lambda d: pd.Series(dict.fromkeys(names, "电子"))
+    a = it("A0001.SZ", "buy", "buy")
+    freeze_items(chain, cal, [a])
+    clock.t = cst("2026-11-04T20:00:00")
+    sc.score_all(chain, cal, deps)
+    r = row(chain, a["item_id"], 1)
+    assert r["note"] == note and (r["ex_industry"] is None) == (note is not None)
+
+
+def test_score_point_in_time_inputs_use_decision_date(chain, cal, clock, deps):
+    """研究池、行业、ST 都按决策日取，不能用入场日（未来函数）。"""
+    seen = {"pool": [], "ind": [], "st": []}
+    pool, ind, st = deps.pool_fn, deps.industry_fn, deps.st_fn
+    deps.pool_fn = lambda d: seen["pool"].append(d) or pool(d)
+    deps.industry_fn = lambda d: seen["ind"].append(d) or ind(d)
+    deps.st_fn = lambda d: seen["st"].append(d) or st(d)
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    clock.t = cst("2026-12-20T20:00:00")
+    sc.score_all(chain, cal, deps)
+    assert seen == {"pool": [D0], "ind": [D0], "st": [D0]}
+
+
+def test_score_only_when_matured_and_once(chain, cal, clock, deps):
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    assert sc.score_all(chain, cal, deps)["written"] == 0            # 第 1 日 11-03 还没收盘
+    clock.t = close_of("2026-11-03") + timedelta(seconds=1)
+    assert sc.score_all(chain, cal, deps)["written"] == 1
+    clock.t += timedelta(hours=1)
+    assert sc.score_all(chain, cal, deps)["written"] == 0
+    clock.t = cst("2026-11-10T20:00:00")
+    assert sc.score_all(chain, cal, deps)["written"] == 1            # h=5
+    assert chain.verify(cal)["ok"]
+
+
+def test_score_waits_when_panel_or_benchmark_missing(chain, cal, clock, deps, mkt):
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    mkt["idx_close"].loc[BAR_DAYS[1], "000300.SH"] = np.nan
+    clock.t = cst("2026-12-20T20:00:00")
+    res = sc.score_all(chain, cal, deps)
+    assert res["written"] == 2 and any("沪深 300" in p for p in res["pending"]) and res["written"]
+    assert [r["h"] for r in chain.read() if r["kind"] == "score"] == [5, 20]
+
+
+def test_score_panel_shorter_than_exit_stays_pending(chain, cal, clock, deps, mkt):
+    clock.t = cst("2026-11-02T20:00:00")
+    freeze_items(chain, cal, [it("A0001.SZ", "buy", "buy")])
+    for k in ("open", "high", "low", "close", "pre_close", "vol", "adj"):
+        mkt[k] = mkt[k].iloc[:4]
+    mkt["dates"] = mkt["close"].index
+    clock.t = cst("2026-12-20T20:00:00")
+    res = sc.score_all(chain, cal, deps)
+    assert res["written"] == 1 and len(res["pending"]) == 2 and all("行情到" in p for p in res["pending"])
+
+
+def test_score_matches_forward_for_buys(chain, scored, deps):
+    items, _ = scored
+    f = aa.forward(["A0001.SZ"], D0, horizons=(1, 5), pool=POOL)
+    assert row(chain, items[0]["item_id"], 5)["ret"] == approx(f["rows"][0]["ret_5"])
+    assert row(chain, items[0]["item_id"], 5)["ex_pool"] == approx(f["rows"][0]["excess_pool_5"])
+
+
+def test_score_no_market_load_when_nothing_due(chain, cal, clock):
+    def boom():
+        raise AssertionError("不该读行情")
+    assert sc.score_all(chain, cal, sc.ScoreDeps(market_fn=boom))["written"] == 0
+
+
+# ---------------------------------------------------------------------------- 指标
+def fake_events(cal, n, *, side="sell", section="veto", backfilled=False, ret=-0.01, did=None, late=False, start=0, spacing=1, same_day=False):
+    """n 笔不重复的决策（同日不同代码），打好分。"""
+    ev_, items = [], []
+    d0 = cal.days[cal.index("2026-11-02") + start]
+    for i in range(n):
+        d = d0 if same_day else cal.days[cal.index(d0) + i * spacing]
+        iid = f"{d}:{section}:{i:06d}.SZ:{side}"
+        items.append((d, {"item_id": iid, "decision_date": d, "section": section, "ticker": f"{i:06d}.SZ", "action": side, "side_class": side, "trade_side": "none"}))
+    for d, x in items:
+        ev_.append({"kind": "freeze", "status": "ok", "decision_date": d, "section": section, "backfilled": backfilled, "frozen_at": "x", "items": [x]})
+    for d, x in items:
+        exit_ = cal.nth_after(d, 1)
+        if did:
+            ev_.append({"kind": "user_action", "item_id": x["item_id"], "did": did, "late": late})
+        ev_.append({"kind": "score", "h": 1, "exit_date": exit_, "decision_date": d, "section": section,
+                    "rows": [{"item_id": x["item_id"], "status": "ok", "ex_hs300": ret, "ex_pool": ret, "ex_industry": None, "mae": 0.02}]})
+    return ev_
+
+
+def p1(res, h="1"):
+    return res["primary"][h]["P1_sell_excess"]["pooled"]["hs300"]
+
+
+def test_under_30_counts_only(cal):
+    r = rp.metrics(fake_events(cal, 29), cal)
+    c = p1(r)
+    assert c["n"] == 29 and "mean" not in c and "median" not in c and "neg_share" not in c and "只计数" in c["note"]
+    assert "mean" not in r["secondary"]["1"]["S2_mae"]["sell"]
+
+
+def test_30_reports_rates(cal):
+    c = p1(rp.metrics(fake_events(cal, 30), cal))
+    assert c["n"] == 30 and c["mean"] == pytest.approx(-0.01) and c["neg_share"] == 1.0
+
+
+def test_backfilled_excluded_by_default(cal):
+    e = fake_events(cal, 30, backfilled=True)
+    r = rp.metrics(e, cal)
+    assert p1(r)["n"] == 0 and r["counts"]["items_backfilled"] == 30 and r["counts"]["items_live"] == 0
+    assert p1(rp.metrics(e, cal, include_backfilled=True))["n"] == 30
+
+
+def test_dedupe_repeat_within_20td(cal):
+    """同一事件连续出现：只算第一次；隔 21 个交易日算新事件。"""
+    ds = ["2026-11-02", "2026-11-03", cal.nth_after("2026-11-03", 21)]
+    items = {f"{d}:veto:X:v": {"section": "veto", "ticker": "X", "action": "v", "decision_date": d} for d in ds}
+    assert rp.new_events(items, cal) == {f"{ds[0]}:veto:X:v", f"{ds[2]}:veto:X:v"}
+
+
+def test_dedupe_boundary_exactly_20td(cal):
+    a, x = "2026-11-02", cal.nth_after("2026-11-02", 20)
+    y = cal.nth_after(x, 21)
+    ids = {f"{d}:veto:X:v": {"section": "veto", "ticker": "X", "action": "v", "decision_date": d} for d in (a, x, y)}
+    assert rp.new_events(ids, cal) == {f"{a}:veto:X:v", f"{y}:veto:X:v"}     # 隔 20 日不算新，隔 21 日算
+
+
+def test_pooled_sell_one_per_day_ticker(cal):
+    a = fake_events(cal, 30, same_day=True)
+    b = fake_events(cal, 30, same_day=True, section="brain", ret=-0.5)
+    r = rp.metrics(a + b, cal)
+    assert p1(r)["n"] == 30
+    assert r["primary"]["1"]["P1_sell_excess"]["by_section"]["brain"]["hs300"]["n"] == 30
+
+
+def test_blocked_not_in_stats_but_counted(cal):
+    e = fake_events(cal, 30)
+    for r in e:
+        if r["kind"] == "score":
+            r["rows"][0]["status"] = "blocked_limit_down"
+            break
+    res = rp.metrics(e, cal)
+    assert p1(res)["n"] == 29 and res["counts"]["score_status"]["blocked_limit_down"] == 1
+
+
+def test_p2_needs_both_groups_30(cal):
+    a = fake_events(cal, 30, did="照做", ret=-0.02)
+    b = fake_events(cal, 29, did="不照做", ret=0.01, section="brain", same_day=True, start=40)
+    r = rp.metrics(a + b, cal)["primary"]["1"]["P2_followed_diff"]
+    assert r["counts"]["照做"] == 30 and r["counts"]["不照做"] == 29
+    assert r["hs300"]["diff"] is None and "mean" not in r["hs300"]["not_followed"] and r["hs300"]["diff_note"]
+
+
+def test_p2_diff_when_both_30(cal):
+    a = fake_events(cal, 30, did="照做", ret=-0.02)
+    b = fake_events(cal, 30, did="不照做", ret=0.01, section="brain", same_day=True, start=40)
+    r = rp.metrics(a + b, cal)["primary"]["1"]["P2_followed_diff"]
+    assert r["hs300"]["diff"] == pytest.approx(-0.03)
+
+
+def test_p2_late_records_excluded(cal):
+    r = rp.metrics(fake_events(cal, 30, did="照做", late=True), cal)["primary"]["1"]["P2_followed_diff"]
+    assert r["counts"]["late"] == 30 and r["counts"]["照做"] == 0
+
+
+def test_p2_unrecorded_never_guessed(cal):
+    r = rp.metrics(fake_events(cal, 30), cal)
+    assert r["primary"]["1"]["P2_followed_diff"]["counts"]["未记录"] == 30
+    assert r["counts"]["user_action"] == {"未记录": 30}
+
+
+def test_last_valid_record_wins():
+    acts = {"i": [{"did": "照做", "late": False}, {"did": "不照做", "late": False}, {"did": "照做", "late": True}]}
+    assert rp.did_valid("i", acts) == "不照做"
+    assert rp.did_valid("j", acts) == "未记录"
+    assert rp.did_valid("k", {"k": [{"did": "照做", "late": True}]}) == "late"
+    assert rp.user_status("i", acts) == "照做" and rp.user_status("j", acts) == "未记录"
+
+
+def overlap(cal, a_did=None, b_did=None, n=30, late_a=False, late_b=False):
+    """同一天 n 只同时在 veto、brain 两段，都卖出类。"""
+    return fake_events(cal, n, same_day=True, did=a_did, late=late_a) + fake_events(cal, n, same_day=True, section="brain", did=b_did, late=late_b)
+
+
+def p2(res):
+    return res["primary"]["1"]["P2_followed_diff"]["counts"]
+
+
+def test_p2_sees_action_recorded_on_merged_away_section(cal):
+    """合并只留第一段时，记在另一段上的动作不能变成未记录。两个方向都试：结果不能依赖冻结顺序。"""
+    assert p2(rp.metrics(overlap(cal, b_did="照做"), cal))["照做"] == 30
+    c = p2(rp.metrics(overlap(cal, a_did="照做"), cal))
+    assert c["照做"] == 30 and c["未记录"] == 0
+
+
+def test_p2_sees_action_on_section_blocked_at_entry(cal):
+    """同一只票：veto 段 ok，paper_orders 段开盘跌停被挡。动作记在被挡的那段也算数。"""
+    a = fake_events(cal, 30, same_day=True)
+    b = fake_events(cal, 30, same_day=True, section="paper_orders", did="照做")
+    for r in b:
+        if r["kind"] == "score":
+            r["rows"][0]["status"] = "blocked_limit_down"
+    assert p2(rp.metrics(a + b, cal))["照做"] == 30
+
+
+def test_p2_conflict_goes_to_neither_group(cal):
+    c = p2(rp.metrics(overlap(cal, "照做", "不照做"), cal))
+    assert c["冲突"] == 30 and c["照做"] == 0 and c["不照做"] == 0
+
+
+def test_p2_same_answer_on_both_sections_counts_once(cal):
+    assert p2(rp.metrics(overlap(cal, "照做", "照做"), cal))["照做"] == 30
+
+
+def test_p2_valid_record_beats_late_on_other_section(cal):
+    c = p2(rp.metrics(overlap(cal, "照做", "不照做", late_a=True), cal))
+    assert c["不照做"] == 30 and c["冲突"] == 0 and c["late"] == 0
+
+
+def test_p2_all_late_is_late(cal):
+    assert p2(rp.metrics(overlap(cal, "照做", "照做", late_a=True, late_b=True), cal))["late"] == 30
+
+
+def _shown(events, section, val):
+    for r in events:
+        if r["kind"] == "freeze" and r["section"] == section:
+            r["shown_to_user"] = val
+    return events
+
+
+def test_p1_splits_shown_and_not_shown(cal):
+    r = rp.metrics(_shown(fake_events(cal, 30, section="brain"), "brain", True) + _shown(fake_events(cal, 30, start=60), "veto", False), cal)
+    c = r["primary"]["1"]["P1_sell_excess"]
+    assert c["shown"]["hs300"]["n"] == 30 and c["not_shown"]["hs300"]["n"] == 30 and c["pooled"]["hs300"]["n"] == 60
+
+
+def test_old_veto_record_marked_shown_reads_as_not_shown(cal):
+    """主链 seq 7 写的是 shown_to_user=true，不能改；report 按段纠正。"""
+    r = rp.metrics(_shown(fake_events(cal, 30), "veto", True), cal)
+    c = r["primary"]["1"]["P1_sell_excess"]
+    assert c["shown"]["hs300"]["n"] == 0 and c["not_shown"]["hs300"]["n"] == 30
+
+
+def test_ticker_in_shown_and_unshown_section_counts_as_shown(cal):
+    r = rp.metrics(_shown(fake_events(cal, 30, same_day=True), "veto", False) + _shown(fake_events(cal, 30, same_day=True, section="brain"), "brain", True), cal)
+    assert r["primary"]["1"]["P1_sell_excess"]["shown"]["hs300"]["n"] == 30
+
+
+def test_report_says_it_is_a_rule_ledger(cal):
+    assert any("规则表现账本" in x for x in rp.metrics([], cal)["notes"])
+
+
+def test_pgr_not_computed(cal):
+    r = rp.metrics([], cal)
+    assert r["pgr_plr"]["status"] == "not_computed"
+
+
+# ---------------------------------------------------------------------------- 回放
+def test_replay_small(tmp_path, cal, deps, mkt):
+    out = tmp_path / "o"
+    led = out / "ledger/t052_W6_100000"
+    led.mkdir(parents=True)
+    pd.DataFrame({"date": pd.to_datetime([D0, cal.next_session(D0)]), "equity": [100000.0, 100000.0]}).to_parquet(led / "daily.parquet")
+    pd.DataFrame({"date": pd.to_datetime([cal.next_session(D0)] * 2), "decided": pd.to_datetime([D0, D0]), "ticker": ["A0001.SZ", "A0002.SZ"],
+                  "side": ["buy", "sell"], "name": ["甲", "乙"], "gross": [10000.0, 5000.0], "shares": [1000.0, 500.0],
+                  "reason": ["调仓新进目标（第 1 名）", "跌出目标（不在前 2N 缓冲内）清仓"]}).to_parquet(led / "trades.parquet")
+    (out / "brain").mkdir()
+    (out / "brain/flags_ledger.jsonl").write_text(json.dumps({"as_of": D0, "ticker": "A0003.SZ", "action": "caution", "reason": "（1000 股）风险", "evidence_ids": []}, ensure_ascii=False) + "\n", encoding="utf-8")
+    late = Clock(cst("2026-12-20T20:00:00"))
+    res = rl.run(tmp_path / "chain", out=out, deps=deps, cal=cal, clock=late)
+    assert res["n_items"] == 3 and res["n_items_fills"] == 2 and res["n_items_flags"] == 1
+    assert res["all_backfilled"] and res["chain_verify"]["ok"] and res["user_action"] == {"未记录": 3}
+    assert res["forward_check"]["n"] == 3 and res["forward_check"]["max_abs_diff"] < 1e-9
+    assert "不证明任何增益" in res["caveat"]
+    b = next(x for x in res["trace"] if x["item_id"].endswith(f"buy:{cal.next_session(D0)}"))
+    assert b["h1"]["ret"] == approx(0.10) and b["user_action"] == "未记录" and "第 1 名" in b["rationale"]
+    assert res["attribution"]["t052_fills/调仓新进"]["1"]["ex_hs300"] == {"n": 1, "n_days": 1, "note": rp.SUPPRESSED}
+    raw = (tmp_path / "chain/chain.jsonl").read_text(encoding="utf-8")
+    assert "1000 股" not in raw and "100000" not in raw
+    n = len(Chain(tmp_path / "chain").read())
+    rl.run(tmp_path / "chain", out=out, deps=deps, cal=cal, clock=late)      # 再跑不重复写
+    assert len(Chain(tmp_path / "chain").read()) == n
+
+
+# ---------------------------------------------------------------------------- 隔离
+PKG = REPO / "quantmind/v2/decision_ledger"
+
+
+def test_no_personal_store_no_llm_imports_static():
+    bad = ("holdings.store", "harness", "llm", "requests", "httpx", "openai", "anthropic", "tushare", "socket", "urllib")
+    for p in PKG.glob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+            for x in names:
+                assert not any(b in x for b in bad), f"{p.name}: {x}"
+    txt = "".join(p.read_text(encoding="utf-8") for p in PKG.glob("*.py"))
+    assert "HoldingsStore(" not in txt and "QM_V2_HOLDINGS_DB" not in txt
+
+
+def test_import_does_not_pull_store_or_llm():
+    code = ("import sys\nimport quantmind.v2.decision_ledger.__main__, quantmind.v2.decision_ledger.replay\n"
+            "bad=[m for m in sys.modules if m.endswith('holdings.store') or 'harness.llm' in m or m=='tushare']\nprint(bad)\nsys.exit(1 if bad else 0)")
+    r = subprocess.run([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_default_paper_diag_never_touches_store(monkeypatch, tmp_path):
+    """纸面诊断的默认实现只走 value_account + diagnose_valuation；账本停在别的日期时不读行情。"""
+    from quantmind.v2.decision_ledger import freeze as fz
+    d = tmp_path / "ledger/formal_aum_1e5"
+    d.mkdir(parents=True)
+    (d / "meta.json").write_text(json.dumps({"end": "2026-11-04"}))
+    with pytest.raises(LookupError, match="paper_a") as e:
+        fz.default_paper_diag("2026-11-05", {"aum_1e5": {"boards": ["MAIN"]}}, tmp_path)
+    assert "aum_" not in str(e.value)
+
+
+def test_code_has_no_hardcoded_personal_paths():
+    txt = "".join(p.read_text(encoding="utf-8") for p in PKG.glob("*.py") if p.name != "__main__.py")
+    assert ".local/share/quantmind" not in txt
+
+
+# ---------------------------------------------------------------------------- 脚本
+def _health_snippet() -> str:
+    s = (REPO / "scripts/v2/v2_health.sh").read_text(encoding="utf-8")
+    return s[s.index("# --- decision_ledger begin"):s.index("# --- decision_ledger end")]
+
+
+def run_health(tmp_path, status=None):
+    d = tmp_path / "v2"
+    (d / "decision_ledger").mkdir(parents=True)
+    if status:
+        (d / "decision_ledger/status.json").write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+    return subprocess.run(["bash", "-c", _health_snippet()], env={**os.environ, "D": str(d)}, capture_output=True, text=True)
+
+
+def status(**kw):
+    now = datetime.now(CST)
+    return {"run_at": iso(now), "decision_date": "2026-11-06", "next_session": str((now + timedelta(days=2)).date()), "result_visible_at": "2026-11-09T09:25:00+08:00",
+            "all_ok": False, "n_ok": 4, "n_sections": 5, "any_backfilled": False,
+            "sections": {"veto": {"status": "ok"}, "brain": {"status": "missing", "reason": "大脑当天没有运行"}},
+            "chain": {"n": 9, "head": "x", "verify_ok": True}} | kw
+
+
+def test_health_no_record(tmp_path):
+    assert "还没有运行记录" in run_health(tmp_path).stdout
+
+
+def test_health_shows_partial_and_reason(tmp_path):
+    o = run_health(tmp_path, status()).stdout
+    assert "决策日 2026-11-06：冻结 4/5 段，全部实时" in o and "缺 brain：大脑当天没有运行" in o and "校验通过" in o and "过期" not in o
+
+
+def test_health_flags_backfill_verify_failure_and_stale(tmp_path):
+    o = run_health(tmp_path, status(any_backfilled=True, next_session="2026-11-01", chain={"n": 9, "head": "x", "verify_ok": False})).stdout
+    assert "有补建" in o and "校验未通过" in o and "过期" in o
+
+
+def test_health_zero_sections_does_not_say_live(tmp_path):
+    o = run_health(tmp_path, status(n_ok=0)).stdout
+    assert "冻结 0/5 段，还没有冻结成功的段" in o and "全部实时" not in o
+
+
+def test_health_shows_drift(tmp_path):
+    assert "drift" in run_health(tmp_path, status(drift=["premarket"])).stdout
+    assert "drift" not in run_health(tmp_path / "x", status(drift=[])).stdout
+
+
+def test_status_lists_drift(cli_env, cal, src, clock, capsys):
+    src.plan_fn = lambda d: plan(d) | {"notes": ["晚到"]}
+    freeze_day(cli_env, cal, src, D)
+    from quantmind.v2.decision_ledger.__main__ import write_status
+    assert write_status(cli_env.root, cli_env, cal, D, None)["drift"] == ["premarket"]
+
+
+def test_status_writers_do_not_collide(cli_env, cal):
+    """两个进程同时写 status.json：临时文件带 pid，不互相抢。"""
+    code = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\nfrom quantmind.v2.decision_ledger.timing import Calendar\n"
+            "from quantmind.v2.decision_ledger.__main__ import write_status\nimport pandas as pd\n"
+            "cal=Calendar(str(d.date()) for d in pd.bdate_range('2026-10-01','2027-04-30'))\nc=Chain(Path(sys.argv[1]))\n"
+            "for i in range(40): write_status(c.root,c,cal,'2026-11-05',None)\nprint('ok')")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", code, str(cli_env.root)], cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    for q in ps:
+        o, e = q.communicate(timeout=60)
+        assert o.strip() == "ok", e[-300:]
+    assert json.loads((cli_env.root / "status.json").read_text(encoding="utf-8"))["decision_date"] == D
+    assert not list(cli_env.root.glob("*.tmp"))
+
+
+def test_health_syntax():
+    assert subprocess.run(["bash", "-n", str(REPO / "scripts/v2/v2_health.sh")]).returncode == 0
+
+
+FAKE_UNIT = """#!/bin/bash
+# 假 run_unit：吃掉选项，直接跑 -- 之后的命令
+while [ "$1" != "--" ]; do shift; done; shift
+"$@"
+"""
+
+
+def run_daily(tmp_path, py_body: str):
+    fu = tmp_path / "fake_unit.sh"
+    fu.write_text(FAKE_UNIT)
+    fp = tmp_path / "fake_py.sh"
+    fp.write_text("#!/bin/bash\n" + py_body)
+    fp.chmod(0o755)
+    env = {**os.environ, "QM_RUN_UNIT": str(fu), "QM_PY": str(fp), "QM_LOCK_DIR": str(tmp_path / "locks")}
+    return subprocess.run(["bash", str(REPO / "scripts/v2/decision_ledger_daily.sh")], env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(("body", "rc"), [
+    ("exit 0\n", 0),
+    ('case "$*" in *freeze*) exit 3;; esac\nexit 0\n', 3),
+    ('case "$*" in *verify*) exit 4;; esac\nexit 0\n', 4),
+    ('case "$*" in *freeze*) exit 3;; *verify*) exit 4;; esac\nexit 0\n', 4),
+    ('case "$*" in *score*) exit 1;; esac\nexit 0\n', 1),
+    ('case "$*" in *freeze*) exit 137;; esac\nexit 0\n', 1),
+])
+def test_daily_exit_codes(tmp_path, body, rc):
+    assert run_daily(tmp_path, body).returncode == rc
+
+
+def test_daily_runs_in_order(tmp_path):
+    log = tmp_path / "calls"
+    run_daily(tmp_path, f'echo "$*" >> {log}\nexit 0\n')
+    seq = [x.split()[-1] if "--auto" not in x else "freeze" for x in log.read_text().splitlines()]
+    assert seq == ["freeze", "score", "verify"]
+
+
+def test_daily_passes_ledger_dir_into_unit(tmp_path):
+    """systemd 单元不继承环境：假 run_unit 清空环境再跑，账本目录仍要传到。真实运行时这里漏过一次，写到了正式路径。"""
+    fu = tmp_path / "fake_unit.sh"
+    fu.write_text('#!/bin/bash\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec /usr/bin/env -i "$@"\n')
+    seen = tmp_path / "seen"
+    fp = tmp_path / "fake_py.sh"
+    fp.write_text(f'#!/bin/bash\necho "$QM_DECISION_LEDGER_DIR" >> {seen}\nexit 0\n')
+    fp.chmod(0o755)
+    env = {**os.environ, "QM_RUN_UNIT": str(fu), "QM_PY": str(fp), "QM_LOCK_DIR": str(tmp_path / "locks"), "QM_DECISION_LEDGER_DIR": "/x/y"}
+    assert subprocess.run(["bash", str(REPO / "scripts/v2/decision_ledger_daily.sh")], env=env, capture_output=True, text=True).returncode == 0
+    assert seen.read_text().split() == ["/x/y"] * 3
+
+
+def test_daily_score_lock_held_skips_scoring_but_still_freezes(tmp_path):
+    """前一次卡在打分时，赶截止的这一次冻结不能被挡住。"""
+    import fcntl
+    (tmp_path / "locks").mkdir()
+    log = tmp_path / "calls"
+    with open(tmp_path / "locks/decision_ledger_score.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        r = run_daily(tmp_path, f'echo "$*" >> {log}\nexit 0\n')
+    assert r.returncode == 0 and "score skipped" in r.stdout
+    calls = log.read_text()
+    assert "freeze" in calls and "verify" in calls and " score" not in calls
+
+
+def test_daily_freeze_lock_released_before_scoring(tmp_path):
+    """打分期间另一个实例能拿到冻结锁。"""
+    locks = tmp_path / "locks"
+    probe = tmp_path / "probe"
+    body = (f'case "$*" in *" score"*) flock -n {locks}/decision_ledger.lock true && echo free > {probe} || echo held > {probe};; esac\nexit 0\n')
+    assert run_daily(tmp_path, body).returncode == 0
+    assert probe.read_text().strip() == "free"
+
+
+def test_daily_single_instance(tmp_path):
+    (tmp_path / "locks").mkdir()
+    lk = tmp_path / "locks/decision_ledger.lock"
+    with open(lk, "a") as f:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert run_daily(tmp_path, "exit 0\n").returncode == 75
