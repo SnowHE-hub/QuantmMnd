@@ -210,3 +210,8 @@ data/line_a_v2/v2/decision_ledger/
 
 ### V8 对原口径的影响
 `dl-score-v1`、`dl-metrics-v2` 的 P1、P2、S1、S2 不变，`report` 只多一个 `views` 计数块。
+
+### V9 实现时的改动（相对上文）
+1. 诊断卡片（`DiagnosisPanel.tsx`）显示记录编号，没有编号时不显示。上文没写前端，但不显示的话用户只能从接口 JSON 里抄编号。盘前页的持仓操作清单有编号，页面没显示。
+2. `ledger_dir()` 从 `SystemExit` 改成 `ValueError`，命令行入口再转换。`SystemExit` 不是 `Exception`，配置写错会绕过旁路的异常保护，把页面打成 500。
+3. `chain.verify` 的孤儿检查认 `pv:` 编号的摘要前缀，只认本链的 `view` 事件。
