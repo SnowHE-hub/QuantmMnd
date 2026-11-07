@@ -1001,8 +1001,10 @@ def test_cli_has_no_time_argument():
     assert flags and not [f for f in flags if re.search(r"time|at$|when|clock|stamp", f)]
 
 
-def test_cli_refuses_personal_dir(monkeypatch):
-    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(Path.home() / ".local/share/quantmind/x"))
+def test_cli_refuses_personal_dir(monkeypatch, tmp_path):
+    from quantmind.v2.decision_ledger import views as vw
+    monkeypatch.setattr(vw, "PERSONAL", str(tmp_path / "假的个人目录"))
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", vw.PERSONAL + "/x")
     with pytest.raises(SystemExit):
         cli(["verify"])
 

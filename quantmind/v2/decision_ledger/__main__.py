@@ -5,7 +5,7 @@
   python -m quantmind.v2.decision_ledger list [--date D] [--section S]
   python -m quantmind.v2.decision_ledger act --item <item_id> --did 照做|不照做|部分照做 [--falsify 条件] [--fraction 0.5] [--note 说明]
   python -m quantmind.v2.decision_ledger score | verify | report | replay | status | views
-  python -m quantmind.v2.decision_ledger view-check --file 保存的页面.json
+  python -m quantmind.v2.decision_ledger view-check --file 原始响应.json     要原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON；要本机的盐
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
 act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
@@ -155,7 +155,7 @@ def main(argv=None) -> int:
     sub.add_parser("status")
     sub.add_parser("views")
     vc = sub.add_parser("view-check")
-    vc.add_argument("--file", required=True)
+    vc.add_argument("--file", required=True, help="原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON")
     a = ap.parse_args(argv)
     try:
         root = vw.ledger_dir()
@@ -207,8 +207,15 @@ def main(argv=None) -> int:
         print(json.dumps(vw.summary(vchain.read(), cal), ensure_ascii=False))
         return 0
     if a.cmd == "view-check":
-        res = vw.check_page(vchain.read(), json.loads(Path(a.file).read_text(encoding="utf-8")))
+        payload = json.loads(Path(a.file).read_text(encoding="utf-8"))
+        try:
+            res = vw.check_page(vchain.read(), payload)
+        except (OSError, ValueError) as e:
+            print(f"读不了盐文件（{type(e).__name__}）：没有盐就验证不了旧事件，这里不会新建", file=sys.stderr)
+            return 2
         print(json.dumps(res, ensure_ascii=False))
+        if not res["matches"]:
+            print("链上没有这个版本。要用原始响应文本，JS 转存的 JSON 对不上", file=sys.stderr)
         return 0 if res["matches"] else 1
     if a.cmd == "status":
         p = root / "status.json"

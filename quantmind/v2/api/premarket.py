@@ -4,7 +4,7 @@
 - GET /api/v2/premarket/{date}?account=                        决策日 date（YYYY-MM-DD 或 latest）的盘前计划（本金放在请求头 X-QM-Capital，不进查询串）：
       态势定调、推荐风格、持仓操作清单（account 指定时，来自 B4 持仓诊断）、精选候选（四维拆解、买入逻辑、风险、建议仓位、挂单区间）
 
-决策账本旁路：QM_DECISION_VIEW_LOG=1 时，带账户或本金的页面在本机记一条只含摘要的事件（decision_ledger/views.py），默认关闭。
+决策账本旁路：QM_DECISION_VIEW_LOG=1 时，带账户且有持仓的页面在本机记一条只含摘要的事件（decision_ledger/views.py），默认关闭。
 只读：只读已经算好的文件（regime-v3 标注、pillars-v4 评分 / 否决 / 特征、ENS 评分、历史超额映射、涨跌停价）与本机持仓库，
 不触发计算、下载或模型调用（不调用 DeepSeek / 任何外部模型）。个人持仓只在本机：整个接口只接受本机请求（与 /api/v2/holdings 同一个检查），
 本金是个人数据：只从请求头 X-QM-Capital 读（不进 URL、浏览器历史、页面出处脚注和访问日志）；
@@ -156,6 +156,6 @@ def plan(date: str, account: str | None = Query(None),
                           "capital": acct.get("capital"), "boards": acct.get("boards")}
     out["capital_source"] = ("请求头 X-QM-Capital" if capital is not None else
                              "账户本金" if acct is not None and acct.get("capital") else None)
-    if acct is None and capital is None:
-        return out
-    return stamp("premarket", out["as_of"], out, (out.get("holdings") or {}).get("rows") or [])
+    rows = (out.get("holdings") or {}).get("rows") or []
+    # 只带本金头或账户没有持仓时不记：页面的个人信息只有本金，不值得记
+    return stamp("premarket", out["as_of"], out, rows) if acct is not None and rows else out

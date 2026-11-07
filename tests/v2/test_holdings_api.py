@@ -167,7 +167,7 @@ def test_diagnosis_view_event_on_real_path(client, tmp_path, monkeypatch):
     assert [r["page"] for r in rows] == ["diagnosis", "diagnosis_ticker"] and all(r["decision_date"] == "2026-10-23" for r in rows)
     assert views.check_page(rows, json.loads(json.dumps(j)))["matches"][0]["page"] == "diagnosis"
     raw = vc.path.read_text(encoding="utf-8")
-    assert T not in raw and "主账户" not in raw
+    assert T not in raw and "主账户" not in raw and j["view"]["digest"] == rows[0]["digest"]
 
 
 def test_diagnosis_endpoints(client):
