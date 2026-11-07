@@ -158,7 +158,8 @@ def _synthetic_car(const: dict, n_strong=400, n_weak=20) -> pd.DataFrame:
     add("veto_holder_reduction", n_strong, -0.04)
     add("veto_unlock", n_strong, 0.0)
     add("veto_st", n_weak, -0.02)
-    for r in ("veto_audit_nonstd", "veto_investigation", "veto_delisting_risk"):
+    add("veto_delisting_risk", 40, -0.15)        # 事件少但效应大：先验判不了 + p_H < 0.05 → 不写"有用"
+    for r in ("veto_audit_nonstd", "veto_investigation"):
         add(r, 40, 0.0)
     return pd.DataFrame(rows)
 
@@ -170,10 +171,28 @@ def test_verdict_tiers_and_notes():
     v = carmod.verdict(_synthetic_car(const), const)
     assert v["rules"]["veto_holder_reduction"]["tier"].startswith("有用")
     assert v["rules"]["veto_holder_reduction"]["p_holm"] < 0.05
-    assert v["rules"]["veto_st"]["tier"].startswith("判不了") or "事件数不足" in v["rules"]["veto_st"]["tier"]
+    assert v["rules"]["veto_st"]["tier"].startswith("判不了")
     assert any("N_min" in n for n in v["rules"]["veto_st"]["notes"])
-    assert v["rules"]["veto_unlock"]["tier"] in ("无用", "判不了")
+    assert v["rules"]["veto_unlock"]["tier"].startswith(("无用", "判不了"))
+    # 预登记 §7"不写规则有用"：先验判不了而显著的规则，档位是"判不了（事件数不够）；在这 N 个事件里 ±x%"
+    dr = v["rules"]["veto_delisting_risk"]
+    assert dr["p_holm"] < 0.05 and dr["tier"].startswith("判不了（事件数不够）；在这 40 个事件里 -")
+    assert not any(x["tier"].startswith(("有用（仅限", "有害（仅限")) for x in v["rules"].values())
     assert v["power"]["z_sum"] > 3.9
+
+
+def test_relabel_tier_strings_only():
+    """对已有 verdict.json 的档位做措辞替换（relabel 子命令用），不碰数字。"""
+    f = carmod.relabel_tier
+    assert f("有用（仅限本样本，事件数不足）", 111, -0.1727, ["x"]) == "判不了（事件数不够）；在这 111 个事件里 -17.3%"
+    assert f("有害（仅限本样本，事件数不足），不稳健（行业调整口径不一致）", 50, 0.05, []) == \
+        "判不了（事件数不够）；在这 50 个事件里 +5.0%，不稳健（行业调整口径不一致）"
+    opp = ["两段 20 日点估计符号相反（效应接近 0 时符号本身是噪声）"]
+    assert f("无用", 2140, -0.0016, opp) == "无用（附录 A 澄清口径）；原文口径：判不了（两段不一致）"
+    assert f("判不了", 185, 0.0044, opp) == "判不了（附录 A 澄清口径）；原文口径：判不了（两段不一致）"
+    assert f("判不了（两段不一致）", 10, -0.2, opp) == "判不了（两段不一致）"
+    assert f("有用", 1520, -0.0219, ["有经济意义（|m| ≥ 1%）"]) == "有用"
+    assert f("无用", 100, 0.0, []) == "无用"
 
 
 def test_compute_car_matching_nearest():

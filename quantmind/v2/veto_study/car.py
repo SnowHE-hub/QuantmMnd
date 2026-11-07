@@ -238,6 +238,23 @@ def power_table(car: pd.DataFrame, const: dict) -> dict:
     return out
 
 
+def relabel_tier(tier: str, n: int, mean: float, notes: list[str]) -> str:
+    """档位的最终措辞（只改字符串，不改任何数字）。
+    1. 预登记 §7 原文"不写'规则有用'"：先验判不了（N < N_min）而 p_H < 0.05 的规则，不写"有用 / 有害（仅限本样本）"，
+       写"判不了（事件数不够）；在这 N 个事件里 ±x%"；
+    2. 两段 20 日点估计符号相反而档位是"无用 / 判不了"的规则：附录 A 的澄清口径和 §7 原文口径（判不了（两段不一致））并列写出，
+       原文优先、两种都写——附录 A 的澄清在任何收益计算之前提交，但 §3 只允许附录放计数，澄清超出了附录的权限。
+    这段措辞是在 r2 的 verdict.json 生成之后、评审之后改的（结果文档第 8 节）；对已有 JSON 用 scripts 的 relabel 子命令套用同一函数。"""
+    for old in ("有用（仅限本样本，事件数不足）", "有害（仅限本样本，事件数不足）"):
+        if tier.startswith(old):
+            return f"判不了（事件数不够）；在这 {n} 个事件里 {mean:+.1%}" + tier[len(old):]
+    if any("两段 20 日点估计符号相反" in x for x in notes):
+        for base in ("无用", "判不了"):
+            if tier.startswith(base) and not tier.startswith("判不了（"):
+                return f"{base}（附录 A 澄清口径）；原文口径：判不了（两段不一致）" + tier[len(base):]
+    return tier
+
+
 def verdict(car_all: pd.DataFrame, const: dict) -> dict:
     """合并样本：Holm 校正（主变体 24 个检验）、档位、两段一致性、辅变体稳健性。"""
     W = [int(h) for h in const["windows_td"]]
@@ -303,7 +320,7 @@ def verdict(car_all: pd.DataFrame, const: dict) -> dict:
             tier += "，不稳健（行业调整口径不一致）"
         if s.get("n_clusters", 0) < 10:
             notes.append(f"只有 {s.get('n_clusters')} 个事件月，自助区间不可靠")
-        res["tier"] = tier
+        res["tier"] = relabel_tier(tier, n, m_, notes)
         res["notes"] = notes
         res["ind_20d"] = {k: si.get(k) for k in ("n", "mean", "ci_lo", "ci_hi", "p_boot")} | {"p_holm": p_i}
         out["rules"][r] = res
