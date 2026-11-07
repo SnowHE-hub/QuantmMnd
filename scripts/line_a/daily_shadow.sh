@@ -156,11 +156,15 @@ REL_KIND=all; REL_SKIP=0; REL_DETAIL=
 if [ "$REL_MODE" = on ]; then
   REL_KIND=; REL_SKIP=
   IFS=$'\t' read -r REL_KIND REL_SKIP REL_DETAIL < <(timeout 60 "$REL_PY" "$REL" core --status "$S" --stale-json "$L/events_stale.json" 2>/dev/null)
-  REL_KIND=${REL_KIND:-hold}; REL_SKIP=${REL_SKIP:-1}        # 判定脚本失败：宁可 V2 这一天不开工，也不把没核查的数据交出去
+  # 判定脚本失败：宁可 V2 这一天不开工，也不把没核查的数据交出去
+  [ -n "$REL_KIND" ] || { REL_KIND=hold; REL_SKIP=1; REL_DETAIL=gate-error; }
 fi
-# 放行在写 ALL DONE 之前：V2 看到 END 的 ALL DONE 就会开工，HELD 的日子必须已经是 done，否则被跳过后不再提起
+# 放行在写 ALL DONE 之前：V2 看到 END 的 ALL DONE 就会开工，HELD 的日子必须已经是 done，否则被跳过后不再提起。
+# 放行失败时 END 也不能写 ALL DONE，一起暂缓，下一次干净运行一起放行（CORE DONE 的日子都在 held_days 里）。
 if [ "$REL_MODE" = on ] && [ "$REL_KIND" != hold ]; then
-  timeout 60 "$REL_PY" "$REL" release --log-dir "$RD" --end "$END" --cn0 "$CN0" >> "$S" 2>&1 || true
+  if ! timeout 60 "$REL_PY" "$REL" release --log-dir "$RD" --end "$END" --cn0 "$CN0" >> "$S" 2>&1; then
+    REL_KIND=hold; REL_DETAIL="release-failed $REL_DETAIL"
+  fi
 fi
 case "$REL_KIND" in
   hold) echo "CORE DONE $(date '+%F %T') HOLD_V2 $REL_DETAIL" >> "$S";;

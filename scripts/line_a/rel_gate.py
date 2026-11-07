@@ -189,12 +189,15 @@ def stale_items(doc: dict | None) -> list[str]:
 def parse_status(text: str) -> dict:
     """status 的结构化视图。同一步多次运行取最后一次；skip (done) 不改变已有结果。"""
     steps: dict[str, dict] = {}
-    st = {"steps": steps, "all_done": False, "core_done": False, "stop": None, "research_skip": None}
+    st = {"steps": steps, "all_done": False, "core_done": False, "stop": None, "research_skip": None, "core_note": "", "manual": []}
     for ln in text.splitlines():
         if ln.startswith("ALL DONE"):
             st["all_done"] = True
         elif ln.startswith("CORE DONE"):
             st["core_done"] = True
+            st["core_note"] = ln.split("HOLD_V2", 1)[1] if "HOLD_V2" in ln else ""
+        elif ln.startswith("manual "):
+            st["manual"].append(ln.split()[1])
         elif ln.startswith("STOP at "):
             st["stop"] = ln[8:].strip()
         elif ln.startswith("research skipped:"):
@@ -244,6 +247,8 @@ def evaluate(status_text: str, stale_doc: dict | None, *, tail: tuple[str, ...] 
         return {"kind": "failed", "stop": st["stop"], "detail": f"stop={st['stop'] or 'unfinished'}", "items": [], "hold_v2": False}
     items, hold = data_problems(steps, stale_doc, data_steps)
     hold = hold or st["core_done"]
+    items = [f"hold={x}" for x in ("release-failed", "gate-error") if x in st["core_note"]] + items
+    items += [f"manual={d}" for d in sorted(set(st["manual"]))]
     notes = []
     for n in tail:
         if n == "research" and st["research_skip"] is not None:
@@ -332,12 +337,16 @@ def cmd_release(a) -> int:
     """这一次运行 V2 否决用的数据都干净：更早的 HELD 日子的数据已经补齐，在它的 status 里补 ALL DONE，V2 下一次缺口补齐按日期顺序
     先建它（特征、评分、regime_D 都建，as_of 过滤保证不看后面的数据）。必须在本次 END 写 ALL DONE 之前做：否则 V2 会把 HELD 日子记成
     not_done 跳过，建完 END 之后这一天就不再被提起（daily_v2 只看最大已建日期）。
-    例外：cninfo 只重抓最近 4 天，更早的 HELD 日子公告没补，留给人（见 docs/line_a/reliability.md）。"""
+    例外：cninfo 只重抓最近 4 天，更早的 HELD 日子公告没补，留给人（见 docs/line_a/reliability.md）：输出 manual <D>，写进 cron.log；
+    脚本把这行输出写进 END 的 status，RESULT 和 freshness 由 evaluate 带上。每次运行都提醒，直到人处理。
+    任何异常都以非 0 退出：调用方看到失败时不写 ALL DONE。"""
     log_dir = Path(a.log_dir)
     now = a.now or time.strftime("%F %T")
     for d in held_days(log_dir, a.end):
         st = log_dir / ymd(d) / "status"
         if d < a.cn0 and "soft=cninfo:" in st.read_text(encoding="utf-8", errors="replace"):
+            with (log_dir / "cron.log").open("a", encoding="utf-8") as f:
+                f.write(f"{now} MANUAL {d} HELD day needs a cninfo backfill by hand, see docs/line_a/reliability.md\n")
             print(f"manual {d}")
             continue
         with st.open("a", encoding="utf-8") as f:

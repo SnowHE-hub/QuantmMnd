@@ -70,6 +70,10 @@ case "$*" in
   *is-active*)
     if [ -f "$FAKE_DIR/unit.pid" ]; then kill -0 "$(cat "$FAKE_DIR/unit.pid")" 2>/dev/null && { echo active; exit 0; }; echo inactive; exit 3; fi
     [ -n "${FAKE_ACTIVE_NO_ANSWER:-}" ] && exit 1
+    if [ -n "${FAKE_ACTIVE_SEQ:-}" ]; then
+      f="$FAKE_DIR/n_active"; n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+      IFS=, read -ra a <<< "$FAKE_ACTIVE_SEQ"; [ "$n" -ge "${#a[@]}" ] && n=$((${#a[@]} - 1)); echo "${a[$n]}"; exit 3
+    fi
     [ "${FAKE_ACTIVE_RC:-3}" = 0 ] && { echo active; exit 0; }
     echo inactive; exit 3;;
 esac
@@ -718,10 +722,11 @@ def test_on_key_tail_failure_is_marked(tmp_path):
     assert production_done(r) and b["cron"][-1] == f"TS STALE {END} partial KEY=formal:rc=1" and r.last_end() == END
 
 
+@pytest.mark.parametrize("curl_rc", ["0", "7"])              # DeepSeek 通与不通是两条 formal 命令
 @pytest.mark.parametrize("step", ["formal", "ledger"])
-def test_on_key_tail_gets_one_immediate_retry(tmp_path, step):
+def test_on_key_tail_gets_one_immediate_retry(tmp_path, step, curl_rc):
     r = on_rig(tmp_path)
-    b = r.cron(**{f"FAKE_RCS_{step}": "1,0"})
+    b = r.cron(FAKE_CURL_RC=curl_rc, **{f"FAKE_RCS_{step}": "1,0"})
     assert f"{step} retry rc=1 wait=30 TS" in b["status"] and f"{step} exit 0 TS (soft)" in b["status"]
     assert b["status"][-1].startswith("RESULT full") and waits(b["seq"]) == ["sleep 30"]
     assert sum(f"quantmind.line_a.{step}" in x for x in b["seq"]) == 2
@@ -781,6 +786,73 @@ def test_on_held_day_is_released_by_the_next_clean_run(tmp_path):
     r.ckpt("stk_limit", **{d: {"state": "done"} for d in ("20261106", "20261109", "20261110")})
     r.cron("2026-11-10", FAKE_DAYS="2026-11-10")
     assert sum("RELEASED" in x for x in (r.logs / "cron.log").read_text().splitlines()) == n     # 只放行一次
+
+
+def broken_release(r: Rig) -> None:
+    """放行崩溃（模拟磁盘满）：只有 release 子命令失败，其余判定照常。"""
+    f = r.w / "scripts/line_a/rel_gate.py"
+    f.write_text(f.read_text(encoding="utf-8").replace("def cmd_release(a) -> int:\n", "def cmd_release(a) -> int:\n    raise OSError('No space left on device')\n", 1), encoding="utf-8")
+
+
+def test_on_release_failure_holds_the_run_and_a_later_run_releases_both(tmp_path):
+    """Judge R1：放行失败时 END 不能写 ALL DONE，否则 V2 跳过 D，建完 END 后 D 不再被提起。"""
+    days = ("20261105", "20261106", "20261109", "20261110")
+    r = on_rig(tmp_path, "share_float", days=days)
+    r.cron(FAKE_RC_events="2")
+    r.ckpt("share_float", **{"202610": {"state": "done"}})
+    good = (r.w / "scripts/line_a/rel_gate.py").read_text(encoding="utf-8")
+    broken_release(r)
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
+    assert any(x.startswith("CORE DONE TS HOLD_V2 release-failed") for x in b["status"]) and not any(x.startswith("ALL DONE") for x in b["status"])
+    assert not production_done(r) and not production_done(r, "2026-11-09") and "2026-11-09" not in cron_done(r)
+    assert r.last_end() == "2026-11-09" and b["cron"][-1].startswith("TS STALE 2026-11-09 core_only hold=release-failed")
+    assert (r.logs / "freshness").read_text().startswith("2026-11-09 core_only hold=release-failed")
+    assert any("formal" in x for x in b["seq"])                  # 线 A 不受影响
+    (r.w / "scripts/line_a/rel_gate.py").write_text(good, encoding="utf-8")
+    b = r.cron("2026-11-10", FAKE_DAYS="2026-11-10")
+    assert production_done(r) and production_done(r, "2026-11-09") and production_done(r, "2026-11-10")
+    rel = [x for x in b["status"] if x.startswith("released")]
+    assert rel == ["released 2026-11-06", "released 2026-11-09"] and b["status"].index(rel[1]) < b["status"].index("ALL DONE TS")
+
+
+def test_on_release_timeout_or_missing_script_holds_too(tmp_path):
+    r = on_rig(tmp_path, "share_float", days=("20261105", "20261106", "20261109"))
+    r.cron(FAKE_RC_events="2")
+    r.ckpt("share_float", **{"202610": {"state": "done"}})
+    good = (r.w / "scripts/line_a/rel_gate.py").read_text(encoding="utf-8")
+    (r.w / "scripts/line_a/rel_gate.py").write_text(good.replace('print(f"released {d}")', 'raise SystemExit(7)'), encoding="utf-8")
+    b = r.cron("2026-11-09", FAKE_DAYS="2026-11-09")
+    assert any(x.startswith("CORE DONE TS HOLD_V2 release-failed") for x in b["status"])
+    assert production_done(r) and not production_done(r, "2026-11-09")     # D 的放行行已写，END 继续等
+
+
+def test_on_no_held_day_release_is_a_no_op(tmp_path):
+    r = on_rig(tmp_path)
+    b = r.cron()
+    assert "ALL DONE TS" in b["status"] and not any(x.startswith(("released", "manual")) for x in b["status"])
+
+
+def test_on_manual_day_reaches_cron_result_and_freshness(tmp_path):
+    """Judge R3：放行不了的日子不能只留在 END 的 status 里。"""
+    r = on_rig(tmp_path, days=("20261030", "20261102", "20261103", "20261104", "20261105", "20261106"))
+    d = r.logs / "20261102"
+    d.mkdir()
+    (d / "status").write_text("CORE DONE 2026-11-03 03:00:00 HOLD_V2 soft=cninfo:rc=1\n")
+    b = r.cron()
+    assert any(x.startswith("TS MANUAL 2026-11-02") for x in b["cron"]) and "manual 2026-11-02" in b["status"]
+    assert b["cron"][-1] == f"TS STALE {END} partial manual=2026-11-02" and any(x.startswith("RESULT partial manual=2026-11-02") for x in b["status"])
+    assert (r.logs / "freshness").read_text() == f"{END} partial manual=2026-11-02\n"
+    assert production_done(r) and "ALL DONE" not in (d / "status").read_text()
+    line = [x for x in b["cron"] if x.startswith("TS MANUAL")][0]
+    assert "FAILED" not in line and not re.search(r" done [0-9-]+$", line)
+
+
+def test_on_gate_error_is_named_in_the_result(tmp_path):
+    r = on_rig(tmp_path)
+    good = (r.w / "scripts/line_a/rel_gate.py").read_text(encoding="utf-8")
+    (r.w / "scripts/line_a/rel_gate.py").write_text(good.replace("def cmd_core(a) -> int:\n", "def cmd_core(a) -> int:\n    raise OSError('x')\n", 1), encoding="utf-8")
+    b = r.cron()
+    assert "CORE DONE TS HOLD_V2 gate-error" in b["status"] and b["cron"][-1] == f"TS STALE {END} core_only hold=gate-error"
 
 
 def test_release_comes_before_the_all_done_of_the_run():
@@ -907,6 +979,21 @@ def test_on_disconnect_waits_for_the_unit_before_judging(tmp_path):
     b = r.cron()
     assert not cron_failed(r) and f"TS done {END}" in b["cron"] and r.last_end() == END
     assert (r.logs / "freshness").read_text() == f"{END} full\n"
+
+
+@pytest.mark.parametrize("state", ["deactivating", "activating", "reloading"])
+def test_on_transitional_states_count_as_running(tmp_path, state):
+    """is-active 对过渡状态也返回非 0，要看输出：deactivating 不算结束。"""
+    r = on_rig(tmp_path, bus=True)
+    b = r.cron(FAKE_ACTIVE_SEQ=f"inactive,{state},inactive")     # 启动前一次，systemd-run 之后两次
+    assert waits(b["seq"]) == ["sleep 60"] and f"TS done {END}" in b["cron"]
+
+
+@pytest.mark.parametrize("state", ["failed", "inactive"])
+def test_on_finished_states_do_not_wait(tmp_path, state):
+    r = on_rig(tmp_path, bus=True)
+    b = r.cron(FAKE_ACTIVE_SEQ=f"inactive,{state}")
+    assert not waits(b["seq"]) and f"TS done {END}" in b["cron"]
 
 
 def test_on_dead_unit_after_disconnect_is_still_failed(tmp_path):
