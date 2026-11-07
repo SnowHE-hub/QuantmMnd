@@ -647,6 +647,14 @@ def test_auto_survives_source_turned_into_directory(chain, cal, src, clock):
     assert chain.verify(cal)["ok"]
 
 
+def test_auto_survives_deleted_source(chain, cal, src, clock):
+    _all_ok_day(chain, cal, src, clock)
+    src.formal_path(D).unlink()
+    clock.t += timedelta(hours=1)
+    freeze_auto(chain, cal, src)
+    assert not [r for r in chain.read() if r["kind"] == "drift"]
+
+
 def test_auto_survives_unreadable_source(chain, cal, src, clock):
     _all_ok_day(chain, cal, src, clock)
     p = src.formal_path(D)
@@ -873,7 +881,7 @@ def test_recheck_forms_blocked_on_both_gates(t):
         assert_user_text(t)
 
 
-@pytest.mark.parametrize("t", ["按计划执行", "等回调再说", "跌破 12.5", "跌破 12.50 离场", "跌破 20 日线", "站上 5 日线加仓", "周五收盘前看", "持有到下周一", "持有到周三", "持有到星期三", "持有到礼拜三",
+@pytest.mark.parametrize("t", ["按计划执行", "等回调再说", "跌破 12.5", "跌破 12.50 离场", "跌破 20 日线", "站上 5 日线加仓", "周五收盘前看", "持有到下周一", "持有到周三", "持有到周3", "持有到星期三", "持有到礼拜三",
                                "持有两周", "持有 5 天", "持有十二天", "持有二十个交易日", "持有一段时间", "持有至二季度", "持有到三季", "卖出一半", "减仓一半", "减仓三成", "减仓 30%", "卖出 50%",
                                "买入后看量能", "成本线附近止损", "亏 5% 走", "亏损超过 8%", "盈利 20% 了结", "浮亏一点", "沪深 300 破 380", "三季报", "一季报不及预期", "第一次放量", "三日不涨就走",
                                "十日线", "二十日线", "两连板", "第三天", "T+1", "1.5 倍量", "PE 15", "ROE 12%", "跌破 99.5", "放量 2 倍", "分两段卖出", "2026年11月", "2026-11-20 前"])
