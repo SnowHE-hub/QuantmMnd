@@ -244,7 +244,7 @@ for line in Path(e["REC"]).read_text(encoding="utf-8").splitlines():
         rec["note"] = NOTE[st] if action.startswith("build_pillars") else f"生产当日 {st}，没有补算（缺这一天）"
     if rb := released_by(d):
         rec["released_by"] = rb
-        rec["note"] = f"生产当晚 HELD，{rb} 的运行放行后才建；V2-A5-fwd 主分析排除、敏感性分析纳入（docs/v2/prereg/A5_fwd_released_days_addendum.md）"
+        rec["note"] = f"生产当晚 HELD，{rb} 的运行放行后才建；晚建日，V2-A5-fwd 按特征清单判定（docs/v2/prereg/A5_fwd_released_days_addendum.md）"
     days.append(rec)
 out = Path(e["OUT"]) / "daily"
 man = {"kind": "daily_v2 run", "started_at": e["STARTED_AT"], "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

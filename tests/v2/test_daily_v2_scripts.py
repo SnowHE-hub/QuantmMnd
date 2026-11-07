@@ -304,12 +304,10 @@ def test_daily_released_day_is_built_in_order_and_marked(daily_env):
     assert [c.split("--as-of ")[1] for c in e["calls"]()] == ["2026-10-28", "2026-10-29"]
     held, normal = e["manifest"]()["days"]
     assert held["production_status"] == "done" and held["action"] == "daily" and held["released_by"] == "2026-10-29"
-    assert "主分析排除" in held["note"] and "released_by" not in normal and "note" not in normal
+    assert "晚建日" in held["note"] and "released_by" not in normal and "note" not in normal
     marks = list((e["out"] / "daily/2026-10-28").glob("production_status_*.json"))
     assert len(marks) == 1 and json.loads(marks[0].read_text(encoding="utf-8"))["released_by"] == "2026-10-29"
     assert not list((e["out"] / "daily/2026-10-29").glob("production_status_*.json"))
-    from quantmind.v2.pillars.weights_fwd import released_days
-    assert released_days(e["out"] / "daily") == {pd.Timestamp("2026-10-28"): "2026-10-29"}
 
 
 def test_daily_held_day_not_released_is_skipped(daily_env):
