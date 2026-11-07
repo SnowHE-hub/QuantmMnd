@@ -264,6 +264,7 @@ export interface RuleFull extends RuleSummary {
 }
 
 export interface DiagnosisHolding<R = RuleSummary> {
+  decision_item_id?: string;      // 决策账本的记录编号，部署旁路事件后才有
   ticker: string;
   name: string;
   board: string;

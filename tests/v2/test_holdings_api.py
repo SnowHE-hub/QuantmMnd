@@ -151,6 +151,25 @@ def test_valuation_and_csv_endpoints(client):
     assert r.status_code == 422 and r.json()["errors"][0]["line"] == 2
 
 
+def test_diagnosis_view_event_on_real_path(client, tmp_path, monkeypatch):
+    """真实账本（临时库）加真实诊断：真实响应里的类型也能算摘要，保存的响应能复算，事件里没有持仓。"""
+    import json
+
+    from quantmind.v2.decision_ledger import views
+    monkeypatch.setenv("QM_DECISION_VIEW_LOG", "1")
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(tmp_path / "led"))
+    seed(client)
+    j = client.get("/api/v2/holdings/diagnosis", params={"account": "主账户", "date": "2026-10-23"}).json()
+    d = client.get(f"/api/v2/holdings/diagnosis/{T}", params={"account": "主账户", "date": "2026-10-23"}).json()
+    assert j["holdings"] and views.ITEM_RE.match(j["holdings"][0]["decision_item_id"]) and views.ITEM_RE.match(d["holding"]["decision_item_id"])
+    vc = views.view_chain()
+    rows = vc.read()
+    assert [r["page"] for r in rows] == ["diagnosis", "diagnosis_ticker"] and all(r["decision_date"] == "2026-10-23" for r in rows)
+    assert views.check_page(rows, json.loads(json.dumps(j)))["matches"][0]["page"] == "diagnosis"
+    raw = vc.path.read_text(encoding="utf-8")
+    assert T not in raw and "主账户" not in raw
+
+
 def test_diagnosis_endpoints(client):
     seed(client)
     r = client.get("/api/v2/holdings/diagnosis", params={"account": "主账户", "date": "2026-10-23"})

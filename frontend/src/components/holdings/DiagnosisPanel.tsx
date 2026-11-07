@@ -104,6 +104,11 @@ const HoldingCard: React.FC<{ h: DiagnosisHolding; open: boolean; onToggle: () =
       <p className="text-[11px] text-slate-300 leading-relaxed" data-testid={`hv-diag-reason-${h.ticker}`}>
         {h.reason || DASH}
       </p>
+      {h.decision_item_id && (
+        <p className="text-[10px] text-slate-500 font-mono break-all" data-testid={`hv-diag-item-${h.ticker}`}>
+          记录编号 {h.decision_item_id}
+        </p>
+      )}
       {h.skipped.length > 0 && (
         <div className="text-[11px] text-amber-300">
           {h.skipped.map((s, i) => (

@@ -4,9 +4,11 @@
   python -m quantmind.v2.decision_ledger freeze --date 2026-11-06 [--allow-backfill]
   python -m quantmind.v2.decision_ledger list [--date D] [--section S]
   python -m quantmind.v2.decision_ledger act --item <item_id> --did 照做|不照做|部分照做 [--falsify 条件] [--fraction 0.5] [--note 说明]
-  python -m quantmind.v2.decision_ledger score | verify | report | replay | status
+  python -m quantmind.v2.decision_ledger score | verify | report | replay | status | views
+  python -m quantmind.v2.decision_ledger view-check --file 保存的页面.json
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
+act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
 退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误。
 """
 from __future__ import annotations
@@ -18,9 +20,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import (
-    OUT,
     SECTIONS,
     BackfillRefusedError,
     Sources,
@@ -37,15 +39,6 @@ from quantmind.v2.decision_ledger.report import (
     user_status,
 )
 from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
-
-PERSONAL = str(Path.home() / ".local/share/quantmind")
-
-
-def ledger_dir() -> Path:
-    d = Path(os.environ.get("QM_DECISION_LEDGER_DIR") or OUT / "v2/decision_ledger").resolve()
-    if str(d).startswith(PERSONAL):
-        raise SystemExit("决策账本不能放在个人目录下")
-    return d
 
 
 def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict | None) -> dict:
@@ -64,7 +57,8 @@ def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict |
           "all_ok": ok, "n_ok": sum(sec.get(x, {}).get("status") == "ok" for x in SECTIONS), "n_sections": len(SECTIONS),
           "any_backfilled": any(v.get("backfilled") for v in sec.values() if v.get("status") == "ok"), "sections": sec,
           "drift": sorted({r["section"] for r in rows if r["kind"] == "drift" and r["decision_date"] == d}),
-          "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]}}
+          "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]},
+          "views": {"n": sum(r["kind"] == "view" for r in vw.view_chain(root).read())}}
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / f"status.{os.getpid()}.tmp"      # 冻结和校验不再共用一把锁，可能同时写
     tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -100,7 +94,7 @@ def cmd_list(a, chain: Chain) -> int:
     return 0
 
 
-def cmd_act(a, chain: Chain, cal: Calendar) -> int:
+def cmd_act(a, chain: Chain, cal: Calendar, vchain: Chain) -> int:
     did = DID_ALIAS.get(a.did, a.did)
     if did not in DID:
         print(f"--did 只能是 {'、'.join(DID)}；没做记录就不用记，账本显示“{UNRECORDED}”", file=sys.stderr)
@@ -108,11 +102,18 @@ def cmd_act(a, chain: Chain, cal: Calendar) -> int:
     if a.fraction is not None and (did != "部分照做" or not 0 < a.fraction < 1):
         print("--fraction 只用于部分照做，取值在 0 和 1 之间", file=sys.stderr)
         return 2
-    items, _s, _a = load(chain.read())
-    if a.item not in items:
-        print("账本里没有这条决策（用 list 查 item_id）", file=sys.stderr)
-        return 2
-    d = items[a.item]["decision_date"]
+    if a.item.startswith("pv:"):
+        v = vw.find_item(vchain.read(), a.item)
+        if v is None:
+            print("页面旁路链里没有这个编号（编号来自带账户页面的响应，要部署后才有）", file=sys.stderr)
+            return 2
+        target, d = vchain, v["decision_date"]
+    else:
+        items, _s, _a = load(chain.read())
+        if a.item not in items:
+            print("账本里没有这条决策（用 list 查 item_id）", file=sys.stderr)
+            return 2
+        target, d = chain, items[a.item]["decision_date"]
     ev = {"kind": "user_action", "item_id": a.item, "decision_date": d, "did": did, "falsify": a.falsify, "fraction": a.fraction, "note": a.note,
           "act_deadline": iso(close_of(cal.next_session(d)))}
     try:
@@ -122,7 +123,7 @@ def cmd_act(a, chain: Chain, cal: Calendar) -> int:
         print("备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
               "比例、持有天数、三位以内的价位可以写，价位不带单位，也不要跟在持有、成本、买入这类词后面。", file=sys.stderr)
         return 2
-    r = chain.append(ev)
+    r = target.append(ev)
     print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "item_id": a.item, "did": did, "late": r["late"]}, ensure_ascii=False))
     if r["late"]:
         print(f"这条晚于截止 {ev['act_deadline']}，标 late=true，只计数，不进照做差。", file=sys.stderr)
@@ -152,32 +153,40 @@ def main(argv=None) -> int:
     rp.add_argument("--include-backfilled", action="store_true")
     sub.add_parser("replay")
     sub.add_parser("status")
+    sub.add_parser("views")
+    vc = sub.add_parser("view-check")
+    vc.add_argument("--file", required=True)
     a = ap.parse_args(argv)
-    root = ledger_dir()
+    try:
+        root = vw.ledger_dir()
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     if a.replay_chain:
         root = root / "replay_t052"
     chain = Chain(root)
+    vchain = vw.view_chain(root)
     cal = Calendar.load()
     if a.cmd == "freeze":
         return cmd_freeze(a, root, chain, cal)
     if a.cmd == "list":
         return cmd_list(a, chain)
     if a.cmd == "act":
-        return cmd_act(a, chain, cal)
+        return cmd_act(a, chain, cal, vchain)
     if a.cmd == "score":
         from quantmind.v2.decision_ledger.score import score_all
         print(json.dumps(score_all(chain, cal), ensure_ascii=False))
         return 0
     if a.cmd == "verify":
-        v = chain.verify(cal)
-        print(json.dumps(v, ensure_ascii=False))
+        v, vv = chain.verify(cal), vchain.verify(cal)
+        print(json.dumps(v | {"views": vv}, ensure_ascii=False))
+        ok = v["ok"] and vv["ok"]
         p = root / "status.json"
         if p.exists():
             st = json.loads(p.read_text(encoding="utf-8"))
-            write_status(root, chain, cal, st["decision_date"], v)
-        return 0 if v["ok"] else 4
+            write_status(root, chain, cal, st["decision_date"], v | {"ok": ok})
+        return 0 if ok else 4
     if a.cmd == "report":
-        res = metrics(chain.read(), cal, include_backfilled=a.include_backfilled)
+        res = metrics(chain.read(), cal, include_backfilled=a.include_backfilled) | {"views": vw.summary(vchain.read(), cal)}
         d = root / "reports"
         d.mkdir(parents=True, exist_ok=True)
         p = d / f"metrics_{datetime.now(CST).strftime('%Y%m%dT%H%M%S%f')}.json"
@@ -194,6 +203,13 @@ def main(argv=None) -> int:
         print(json.dumps({k: res[k] for k in ("n_items", "n_items_fills", "n_items_flags", "all_backfilled", "chain_verify", "forward_check", "user_action", "score_run")}, ensure_ascii=False))
         print(p)
         return 0 if res["chain_verify"]["ok"] else 4
+    if a.cmd == "views":
+        print(json.dumps(vw.summary(vchain.read(), cal), ensure_ascii=False))
+        return 0
+    if a.cmd == "view-check":
+        res = vw.check_page(vchain.read(), json.loads(Path(a.file).read_text(encoding="utf-8")))
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res["matches"] else 1
     if a.cmd == "status":
         p = root / "status.json"
         print(p.read_text(encoding="utf-8") if p.exists() else "还没有运行记录")

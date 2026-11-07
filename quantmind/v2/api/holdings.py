@@ -31,6 +31,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.routing import APIRoute
 
+from quantmind.v2.decision_ledger.views import stamp
 from quantmind.v2.exits.schema import clean
 from quantmind.v2.holdings.store import (
     CSV_KINDS,
@@ -387,7 +388,7 @@ def diagnosis(account: str = Query(...), date: str | None = Query(None, pattern=
     for r in res["holdings"]:                       # 列表页不带逐条规则的全部数值，明细见 /diagnosis/{ticker}
         r["rules"] = [{k: x[k] for k in ("rule_id", "name", "status", "severity", "suggested_action", "explanation")}
                       for x in r["rules"]]
-    return res
+    return stamp("diagnosis", res["as_of"], res, res["holdings"])
 
 
 @router.get("/diagnosis/{ticker}")
@@ -397,4 +398,4 @@ def diagnosis_ticker(ticker: str, account: str = Query(...), date: str | None = 
     row = next((r for r in res["holdings"] if r["ticker"] == ticker.upper()), None)
     if row is None:
         raise HTTPException(404, f"账户 {account} 在 {res['as_of']} 没有持有 {ticker}")
-    return {k: v for k, v in res.items() if k != "holdings"} | {"holding": row}
+    return stamp("diagnosis_ticker", res["as_of"], {k: v for k, v in res.items() if k != "holdings"} | {"holding": row}, [row])

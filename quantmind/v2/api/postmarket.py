@@ -19,6 +19,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from quantmind.v2.api.holdings import AccountNoStoreRoute, require_local
+from quantmind.v2.decision_ledger.views import stamp
 from quantmind.v2.exits.schema import clean
 from quantmind.v2.holdings.store import parse_date
 
@@ -63,10 +64,11 @@ def full(date: str, response: Response, account: str | None = ACC, deps=Depends(
     from quantmind.v2.postmarket.review import full_review
     d = _date(deps, date)
     if deps.fingerprint_fn is None:                  # 注入数据源（测试）：不缓存
-        return full_review(deps, d, account)
-    res, hit = page_cache().get_or_compute(str(d.date()), account, deps.fingerprint_fn(), lambda: full_review(deps, d, account))
-    response.headers["X-QM-Page-Cache"] = "hit" if hit else "miss"
-    return res
+        res = full_review(deps, d, account)
+    else:
+        res, hit = page_cache().get_or_compute(str(d.date()), account, deps.fingerprint_fn(), lambda: full_review(deps, d, account))
+        response.headers["X-QM-Page-Cache"] = "hit" if hit else "miss"
+    return stamp("postmarket", str(d.date()), res) if account else res
 
 
 @router.get("/{date}/market")

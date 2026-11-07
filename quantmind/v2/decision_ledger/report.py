@@ -150,7 +150,7 @@ def metrics(events: list[dict], cal: Calendar, *, include_backfilled: bool = Fal
                  "notes": ["样本不足 30 笔的格子只给计数", "持有期重叠、同日同向，样本不独立，不做显著性结论",
                            "这是规则表现账本，不是用户决策账本：回答不了用户当时看到什么、照做是否更好",
                            "P1 的 shown 指任一段逐条展示过；veto 页面只给计数，paper_diagnosis 没有展示过",
-                           "P2 只用决策日后 1 个交易日收盘前的记录，其余算 late 只计数（待用户事后确认）"]}
+                           "P2 只用决策日后 1 个交易日收盘前的记录，其余算 late 只计数；h=1 要打折，记录可以写在盘中"]}
     sell_ids: dict = {}
     for k, v in use.items():
         if v["side_class"] == "sell":
