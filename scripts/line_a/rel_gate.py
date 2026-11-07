@@ -85,6 +85,7 @@ STEP_TIERS: dict[str, tuple[str, str]] = {
     "formal": ("tail_key", "正式日报：在 ALL DONE 之后，失败时 V2 已开工，只能记 partial 并在健康检查标明"),
     "ledger": ("tail_key", "模拟账户账本：同上"),
     "research_claude": ("tail", "U23 临时研究"),
+    "brain_claude": ("tail", "U23 临时大脑"),
 }
 SOFT_DATA_STEPS = ("fin_queues", "index_extra", "cninfo", "report_rc")
 TAIL_KEY = ("formal", "ledger")
@@ -256,8 +257,9 @@ def evaluate(status_text: str, stale_doc: dict | None, *, tail: tuple[str, ...] 
             continue
         if p := _step_problem(steps.get(n)):
             items.append(f"{'KEY' if n in TAIL_KEY else 'tail'}={n}:{p}")
-    if p := ("research_claude" in steps and _step_problem(steps["research_claude"])):
-        items.append(f"tail=research_claude:{p}")
+    for n in ("research_claude", "brain_claude"):
+        if p := (n in steps and _step_problem(steps[n])):
+            items.append(f"tail={n}:{p}")
     kind = "core_only" if st["core_done"] else ("partial" if items else "full")
     return {"kind": kind, "items": items, "notes": notes, "hold_v2": hold, "detail": " ".join(items)}
 

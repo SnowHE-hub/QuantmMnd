@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
+from quantmind.line_a import claude_brain as cb  # noqa: E402
 from quantmind.line_a import claude_research as cr  # noqa: E402
 from quantmind.line_a.harness import claude_llm as cl  # noqa: E402
 from quantmind.line_a.harness.llm import canonical  # noqa: E402
@@ -38,6 +39,7 @@ class Mock:
         self.n, self.bytes, self.max_bytes = 0, 0, 0
         self.internal, self.watch, self.ctx = Counter(), Counter(), {}
         self.markers, self.by_role = Counter(), Counter()
+        self.brain_requests = 0
 
     def __call__(self, url: str, headers: dict, body: dict) -> tuple[int, dict]:
         assert url == cl.CLAUDE_URL and not headers
@@ -60,6 +62,8 @@ class Mock:
         system = body["system"][0]["text"]
         first = body["messages"][0]["content"]
         first = first if isinstance(first, str) else "".join(b.get("text", "") for b in first)
+        if "你是 QuantMind 选股系统的" in system:
+            return self._brain(body, text, plain, size // 2)
         tok = size // 2
         prefix = len(canonical(body["messages"][:-1]).encode("utf-8")) // 2 if len(body["messages"]) > 1 else 0
         usage = {"input_tokens": 3, "cache_read_input_tokens": prefix, "cache_creation_input_tokens": max(0, tok - prefix - 3)}
@@ -86,6 +90,24 @@ class Mock:
         return 200, {"model": body["model"], "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": "", "signature": "mock"},
                                                                                      {"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
                      "usage": usage | {"output_tokens": 6000}}
+
+
+    def _brain(self, body: dict, text: str, plain: str, tok: int) -> tuple[int, dict]:
+        """第 1 步调市场、正式计划、事件，第 2 步给一个标记。"""
+        self.by_role["A0"] += 1
+        self.brain_requests += 1
+        usage = {"input_tokens": 3, "cache_read_input_tokens": 0, "cache_creation_input_tokens": tok - 3}
+        if '"tool_result"' not in canonical(body["messages"]):
+            names = ("market_state", "formal_plan", "bypass_events")
+            blocks = [{"type": "thinking", "thinking": "", "signature": "mock"}]
+            blocks += [{"type": "tool_use", "id": f"toolu_{n}", "name": n, "input": {}} for n in names]
+            return 200, {"model": body["model"], "stop_reason": "tool_use", "content": blocks, "usage": usage | {"output_tokens": 500}}
+        held = re.search(r'"holdings":\[\s*"(\d{6}\.[A-Z]{2})"', plain)
+        as_of = re.search(r"日期 (\d{4}-\d{2}-\d{2})", plain).group(1)
+        flags = [{"ticker": held.group(1), "action": "caution", "reason": "替身标记", "evidence_ids": [f"formal:{as_of}"]}] if held else []
+        out = {"as_of": as_of, "summary": "替身", "flags": flags, "research_requests": []}
+        return 200, {"model": body["model"], "stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                     "usage": usage | {"output_tokens": 2000}}
 
 
 @contextmanager
@@ -120,14 +142,21 @@ def main() -> int:
     cfg["cache_dir"] = str(tmp / "u16_cache_stub")
     cfg[cl.BUCKET] = cfg[cl.BUCKET] | {"ledger_dir": str(tmp / "ledger"), "cache_dir": str(tmp / "cache")}
     marker = tmp / "research_claude.json"
-    marker.write_text(json.dumps({"model": cr.MODEL, "effort": cr.EFFORT, "cache": True, "max_cases": 5, "daily_cap_usd": 0.5, "expires": "2026-11-30"}), encoding="utf-8")
+    marker.write_text(json.dumps({"model": cr.MODEL, "effort": cr.EFFORT, "cache": True, "max_cases": 5, "daily_cap_usd": 0.5, "expires": "2026-11-30", "brain": True}), encoding="utf-8")
     mock = Mock()
 
     def no_key():
         raise AssertionError("替身不读密钥")
     with network_gate() as hits:
         st = cr.run(DATA_ROOT, a.as_of, marker=marker, out_root=tmp / "line_a_v2_claude", cfg=cfg, transport=mock, key_fn=no_key)
+        research_internal = dict(mock.internal)
+        mock.internal.clear()
+        bs = cb.run(DATA_ROOT, a.as_of, marker=marker, out_root=tmp / "line_a_v2_claude", cfg=cfg, transport=mock, key_fn=no_key)
     day = tmp / "line_a_v2_claude/research/daily" / a.as_of
+    flags = (tmp / "line_a_v2_claude/brain/flags_ledger.jsonl").read_text(encoding="utf-8").splitlines()
+    print(json.dumps({"brain_state": bs["state"], "brain_requests": mock.brain_requests, "brain_status": {k: bs.get(k) for k in ("n_flags", "n_dropped", "n_tool_calls", "day_spent_usd", "cap_stop", "breach", "series")},
+                      "brain_internal_hits": dict(mock.internal), "flag_row": json.loads(flags[0]) if flags else None}, ensure_ascii=False, indent=1, default=str))
+    mock.internal = Counter(research_internal)
     print(json.dumps({"state": st["state"], "n_selected": st["n_selected"], "n_ok": st["n_ok"], "by_status": st["by_status"], "list": st["list"],
                       "cap_stop": st["cap_stop"], "stopped": st["stopped"], "usage_total": st["usage"]["total"], "by_role": {k: v["calls"] for k, v in st["usage"]["by_role"].items()},
                       "requests": mock.n, "request_bytes": mock.bytes, "max_request_bytes": mock.max_bytes, "cache_markers_per_request": dict(mock.markers),

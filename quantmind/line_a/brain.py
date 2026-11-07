@@ -63,12 +63,13 @@ class BrainMemo(BaseModel):
 class BrainTools:
     """只读工具：每个结果都带 evidence_id，大脑的标记只能引用这些编号。"""
 
-    def __init__(self, data_root: Path, out_root: Path, as_of: str, formal: dict | None):
+    def __init__(self, data_root: Path, out_root: Path, as_of: str, formal: dict | None, research_root: Path | None = None):
+        """research_root：研究所在的根，默认同 out_root。Claude 大脑的日任务在 DeepSeek 根，研究在 Claude 根。"""
         self.data_root, self.out, self.as_of = data_root, out_root, as_of
         self.formal = formal or {}
         runs = sorted((out_root / "runs" / as_of).glob("day_*.json"), key=lambda p: p.stat().st_mtime)
         self.day = json.loads(runs[-1].read_text(encoding="utf-8"))["outputs"] if runs else {}
-        self.research = out_root / "research/daily" / as_of
+        self.research = (research_root or out_root) / "research/daily" / as_of
 
     def market_state(self) -> dict:
         fs = sorted(glob.glob(str(self.out / "runs" / self.as_of / "m_market_*.json")))
@@ -189,11 +190,14 @@ def check(memo: dict, evidence: dict, formal: dict, day_tickers: set[str]) -> tu
     return memo | {"flags": kept, "research_requests": reqs}, dropped
 
 
-def run(data_root: Path, out_root: Path, as_of: str, formal: dict, *, budget_rmb: float = 2.0) -> dict:
-    bt = BrainTools(data_root, out_root, as_of, formal)
+def run(data_root: Path, out_root: Path, as_of: str, formal: dict, *, budget_rmb: float = 2.0, llm=None, input_root: Path | None = None,
+        flag_extra: dict | None = None) -> dict:
+    """out_root：写到哪里。llm、input_root（日任务所在的根）、flag_extra（写进台账和 brain_run.json 的字段）只给 Claude 大脑用，
+    DeepSeek 路径不传，行为不变。"""
+    bt = BrainTools(data_root, input_root or out_root, as_of, formal, research_root=out_root)
     d = out_root / "research/daily" / as_of
     d.mkdir(parents=True, exist_ok=True)
-    llm = LLM(ledger=d / "ledger/_brain.jsonl", cache_dir=out_root / "research/_llm_cache", budget_rmb=budget_rmb)
+    llm = llm or LLM(ledger=d / "ledger/_brain.jsonl", cache_dir=out_root / "research/_llm_cache", budget_rmb=budget_rmb)
     task = (f"日期 {as_of}。先看 market_state 和 formal_plan，再看 bypass_events，然后对需要关注的持仓和委托逐只深挖，"
             "最后输出 JSON。")
     rec = run_role(llm, spec(bt), task, meta={"role": "A0", "as_of": as_of})
@@ -204,12 +208,12 @@ def run(data_root: Path, out_root: Path, as_of: str, formal: dict, *, budget_rmb
     res = {"as_of": as_of, "status": rec.status, "cost_rmb": rec.cost_rmb, "memo": memo, "dropped_flags": dropped,
            "n_tool_calls": sum(len(s.get("tool_calls", [])) for s in rec.steps), "errors": rec.errors[:3]}
     (d / "brain_memo.json").write_text(json.dumps(memo or {}, ensure_ascii=False, indent=1), encoding="utf-8")
-    (d / "brain_run.json").write_text(canonical(res | {"steps": rec.steps}), encoding="utf-8")
+    (d / "brain_run.json").write_text(canonical(res | {"steps": rec.steps} | (flag_extra or {})), encoding="utf-8")
     led = out_root / "brain/flags_ledger.jsonl"                     # 前瞻评估用的台账（T-056）
     led.parent.mkdir(parents=True, exist_ok=True)
     with led.open("a", encoding="utf-8") as f:
         for fl in (memo or {}).get("flags", []):
-            f.write(json.dumps({"as_of": as_of, **fl}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({"as_of": as_of, **(flag_extra or {}), **fl}, ensure_ascii=False) + "\n")
     return res
 
 

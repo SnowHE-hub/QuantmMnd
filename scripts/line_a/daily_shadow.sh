@@ -174,7 +174,7 @@ esac
 # 5 影子研究 + 6 正式荐股日报（用户 2026-10-24 批准）。研究和日报里的 Agent 大脑都要用 DeepSeek，
 # 校园网会解密 HTTPS、证书校验失败。用户 2026-11-02 决定：只查一次网络，不通就跳过研究和大脑，
 # 正式日报（不含大脑部分）和账本照常按时出；不再最多等 8 小时拖住后面的步骤。
-CM=/home/lenovo/t030_scratch/research_claude.json; CLAUDE_RESEARCH=0
+CM=/home/lenovo/t030_scratch/research_claude.json; CLAUDE_RESEARCH=0; CLAUDE_BRAIN=0
 if curl -s -o /dev/null --max-time 20 https://api.deepseek.com/; then
   if [ "$REL_SKIP" = 1 ]; then
     echo "research skipped: F6 evidence stale ($REL_DETAIL) $(date '+%F %T')" >> "$S"
@@ -186,7 +186,7 @@ else
   echo "research skipped: DeepSeek unreachable (TLS/network) $(date '+%F %T')" >> "$S"
   RETRY_WAITS=30 soft_step formal $G -u -m quantmind.line_a.formal --as-of "$END" --data-root "$R"
   # U23（临时，到 2026-11-30）：DeepSeek 不通且标记文件存在时，账本之后跑 Claude 研究，见 docs/line_a/U23_claude_research.md
-  [ -f "$CM" ] && CLAUDE_RESEARCH=1
+  [ -f "$CM" ] && CLAUDE_RESEARCH=1 && CLAUDE_BRAIN=1
   [ "$REL_SKIP" = 1 ] && CLAUDE_RESEARCH=0
 fi
 # 7 模拟账户账本（正式三档 + L9 影子账本，给前端；T-052 的账户是固定历史，不每天重跑）
@@ -194,4 +194,8 @@ RETRY_WAITS=30 soft_step ledger $G -u -m quantmind.line_a.ledger build --formal 
 # 8 Claude 临时研究（U23）：放在最后，失败、超时、超预算都不影响上面的步骤；ALL DONE 已经写过，当天不会记成 FAILED
 if [ "$CLAUDE_RESEARCH" = 1 ]; then
   soft_step research_claude timeout -k 60 3300 $G -u -m quantmind.line_a.claude_research --as-of "$END" --data-root "$R" --marker "$CM"
+fi
+# 9 Claude 临时大脑：标记文件写了 brain: true 才真的运行；放在研究之后读当天研究，输出在 Claude 根，日报看不到
+if [ "$CLAUDE_BRAIN" = 1 ]; then
+  soft_step brain_claude timeout -k 60 1200 $G -u -m quantmind.line_a.claude_brain --as-of "$END" --data-root "$R" --marker "$CM"
 fi
