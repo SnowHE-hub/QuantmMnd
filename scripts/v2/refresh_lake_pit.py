@@ -63,6 +63,11 @@ BLACKOUT_TZ = "Australia/Sydney"
 STOP_FILE = "STOP"      # 暂存目录里放这个文件：当前股票取完之后停（rc 7），暂存保留；下次运行开始时删掉它
 
 
+def say(msg: str) -> None:
+    """进度行：立即写出。capped.sh 把输出重定向到文件，print 默认块缓冲，几十小时的运行里日志会一直看不到进度。"""
+    print(msg, flush=True)
+
+
 class TLSStopError(RuntimeError):
     """证书 / TLS 错误：整次刷新停止。"""
 
@@ -108,7 +113,7 @@ def blackout_wait(now: datetime, windows: list[tuple[int, int]]) -> float:
 class Gate:
     """每次调用之前调用 wait()：在禁跑时段里就 sleep 到时段结束（clock / sleep 可在测试里替换）。"""
 
-    def __init__(self, windows: list[tuple[int, int]], tz: str = BLACKOUT_TZ, clock=None, sleep=time.sleep, log=print):
+    def __init__(self, windows: list[tuple[int, int]], tz: str = BLACKOUT_TZ, clock=None, sleep=time.sleep, log=say):
         from zoneinfo import ZoneInfo
         self.windows, self.tz = windows, ZoneInfo(tz)
         self.clock = clock or (lambda: datetime.now(self.tz))
@@ -179,7 +184,7 @@ class Fetcher:
     """逐只、逐接口拉取到暂存目录；call(api, **kw) 是一次接口调用（测试里替换）。"""
 
     def __init__(self, staging: Path, call, has: dict[str, set[str]], start: str, end: str, retries: int, retry_wait: float,
-                 sleep=time.sleep, log=print, gate: Gate | None = None):
+                 sleep=time.sleep, log=say, gate: Gate | None = None):
         self.staging, self.call, self.has, self.start, self.end = staging, call, has, start, end
         self.retries, self.retry_wait, self.sleep, self.log = retries, retry_wait, sleep, log
         self.gate = gate
