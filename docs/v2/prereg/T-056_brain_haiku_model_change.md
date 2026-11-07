@@ -74,7 +74,7 @@ Ops3，2026-11-07。写于任何 Haiku 标记产生之前，0 次真实调用。
 ## 7. 隐私边界
 
 - 只放开纸面账户字段（`PAPER_FIELDS`：`aum_1e`、`formal_plan`、`next_rebalance`、`orders_next_open`、`"equity":`、`"cash":`），只在大脑路径（`ClaudeLLM.allow_paper`，只有 `claude_brain.py` 传）。研究路径不变。
-- 发送前核对资金档和 aum 与 `configs/line_a_v2/formal.yaml` 完全相同，不同就不发。
+- 发送前核对资金档和 aum 同时等于代码写死的 T-057 三档（`PAPER_TIERS`）和 `configs/line_a_v2/formal.yaml`，不同就不发。
 - `BrainTools.formal_plan` 只取白名单字段。
 - 个人标记和 `PRIVATE_PATTERNS` 在大脑路径上照旧拦截。
 - 大脑的代码没有读个人持仓库的路径，测试用运行时审计钩子确认。
