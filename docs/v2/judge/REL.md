@@ -235,3 +235,95 @@
 - 零模型调用，未调 Tushare，未打印密钥，未关 TLS。
 - 未打开 personal、U16 结果、ledger 内容；未向他人的单元发信号；未动 STOP；未改冻结文件。
 - 说明：一直用 200M 的排队壳单元串行任务；`rel_replay` 和少量只读检查没有走单元。这次 V2 真实脚本都用沙箱 `QM_V2_OUT`，PIT 比对只读真实文件，未写产物。
+
+
+---
+
+> 代录说明：本节结论和内容全部出自独立 Judge（a998cd9c6a5aad733）。它的运行规则禁止写报告文件，没有尝试也没有绕过，在交回报告里返回全文。主控从该 Judge 的会话记录里原样提取到这里，没有改动结论、数字或措辞。
+
+# Judge 第三次复验：R1 到 R3、82f65e7、v2/gamma 8a49773
+
+报告没有写成 .md 文件（我的运行规则禁止），全文在这里。
+
+## 结论：conditional
+
+| 问题 | 判定 |
+|---|---|
+| **可否合入 qm-t035（82f65e7）** | **pass。** 是 b5ecfdc 的快进，off/shadow 零差异。 |
+| **可否合入 integration（8a49773）** | **pass。** 合并无冲突，全量失败与基线相同。代码只增加记录，不改 V2 产物。附记有一处事实错误，见 A1，合入后改也可以，但必须在用户确认附记之前改。 |
+| **可否切 on** | **conditional，现在不能切。** R1、R3 已修好。R2 的标记有两个缺口（A1、A2）；除此之外还需要 shadow 跑满和用户确认。 |
+
+## 1. 切 on 前要处理的问题
+
+| 编号 | 位置 | 问题 | 证据 | 要求 |
+|---|---|---|---|---|
+| A1 | `A5_fwd_released_days_addendum.md` “边界”第 1 条；`weights_fwd.py` `released_days` | 附记说 `--allow-failed-days` 补算的日子“没有评分、排除”。这与真实数据不符：这些日子**有评分**，而且 `split_released` 排除不了。 | 周频网格只有两天在预登记窗口内：**2026-10-28、2026-11-04**。真实文件：**11-04 是网格日**，生产没跑，11-06 12:22 用 `build_pillars` 补算，特征和评分都在，只缺 `regime_D`，`released_by` 为空。**10-28 也是网格日**，生产正常，但 V2 cron 当时坏了，10-31 才建，用的是 20261030 快照，状态上看不出来。附记排除 RELEASED 日的理由同样适用于这两天，而 11-04 按附记本意应排除却排除不了，10-28 根本没被讨论。 | 第一份 ledger 之前，用户决定这两天怎么算，修正附记。建议用客观判据：读特征清单的 `built_at` 和事件快照文件名（快照日期不等于 D 就算晚建），不靠生产状态标记。这样 RELEASED、补算、V2 自身迟到都能覆盖。 |
+| A2 | `scripts/v2/daily_v2.sh` 运行清单段 | 标记只在整次运行结束时写。D 已建好、D+1 还在跑时进程被杀，D 永远没有标记，会按正常日进主分析。 | 实跑：放行 D 后，真实 `daily_v2.sh` 在 D+1 单元中被杀。D 和 D+1 的产物都在，`released_days` 返回 `{}`；下一次 `up to date`，不再补。这个窗口约等于 D+1 的构建时长；历史上夜间重启发生过。 | 改用 A1 的客观判据，这个洞也一起解决；或者让 `released_days` 同时读生产 status，或在起单元之前写标记。 |
+
+## 2. R1 到 R3 和 gate-error 复验
+
+**R1 放行失败：通过。**
+- 放行崩溃时，END 写 `CORE DONE … HOLD_V2 release-failed`，不写 ALL DONE。
+- `RESULT core_only hold=release-failed`，`freshness` 相同，cron.log 有 `HELD`、`STALE`。
+- V2 rc 3，不开工，也就不会跳过 D。
+- 下一次干净运行放行 D 和 END，V2 按序建三天，标记都在。
+- 半途失败（用只读 status 造成真实 PermissionError）：D 已放行、V2 只建 D，END 暂缓，再下一次把剩下的一起放行，顺序正确。
+
+**gate-error：通过。**
+- `core` 崩溃：`CORE DONE … gate-error`，`RESULT core_only hold=gate-error`，研究跳过，formal、ledger 照出，下一晚放行。
+- 整个脚本损坏：不放行，V2 等待。`RESULT unknown`，`freshness` 不更新，仍显示上一次的内容；cron.log 有 `HELD`，只是健康检查这一行会旧，不阻塞。
+
+**R3 MANUAL：通过，有两点小问题。**
+- 每次干净运行都写 cron.log `MANUAL`，`RESULT partial manual=<D>`，`freshness` 带上，cron.log 还有 `STALE`；人工处理后不再提醒。
+- 当晚本身是 HOLD 时不放行，所以这一晚没有 MANUAL 提醒。文档写“每次运行”，要改成“每次非暂缓运行”。
+- `reliability.md` 第 2 条的手工命令 `--end <今天的 END>` 会把 D 之后所有 HELD 日一起放行，包括数据还没好的日子。实跑：放行 11-02 时连带放行了当晚因 cninfo 暂缓的 11-10。应改成 `--end <D 的下一个交易日>`。
+
+**回退检查命令有错。** 没有 CORE DONE 时，`grep -L` 没有文件参数，会读标准输入：实测输出 `(standard input)`，在终端里会一直等。命令末尾加 `/dev/null`。
+
+**`reliability.md` 差异表：与我的实测一致。** 附记里的表也一致；“提交时没有 ledger”已核实（`weights_fwd` 目录不存在）。第 2、3 条“Judge 实跑过”的说法基本成立，但我跑的是 `release` 和 `--from`，没跑“手工补巨潮元数据”这一步。
+
+## 3. `split_released` 没接进计算，可以接受吗
+
+**现在可以接受，第一份 ledger 之前不行。**
+- 现在 `compute_new_rows` 抛 NotImplementedError，ledger 不存在，on 也没开，不可能算出受影响的结果。
+- `append` 不检查 `released_by`，所以实现者漏掉时不会报错。附记规则 4 要求 ledger 保留这一列，但没有代码约束。
+- 建议加一道硬检查：`append` 要求 rows 有 `released_by` 列（或 A1 的判据列），没有就报错，几行就够，并配一个测试。
+- 这项不阻塞切 on，因为 on 本身不产生 ledger，但必须早于第一批持有期结束：10-28 的 20 日持有期大约 11 月下旬到期。
+
+## 4. 合并和测试
+
+| 项 | 结果 |
+|---|---|
+| 82f65e7 与 qm-t035 | b5ecfdc 的祖先关系成立，可快进 |
+| 82f65e7 与 b5ecfdc，off/shadow | **248 组比对，0 差异**；U23 标记路径一致 |
+| 82f65e7 全量 | **1710 passed，3 failed**，与开发者一致 |
+| 8a49773 与 integration | 落后 24 个提交时无冲突。integration 在复验期间前进到 **eec6547**（D1 决策账本），我以这个为准重做 |
+| 合并树（gamma + eec6547）全量，4G | **3612 passed，3 failed**，没有 OOM。c3e6e56 上的合并树是 3286 passed，3 failed |
+| 3 个失败 | 与之前基线相同：2 个缺 `fitz`，1 个 `test_checkpoint_resume_and_ledger` 顺序相关 |
+| `v2_health_freshness.patch` | 对 eec6547 仍能应用（D1 改过 `v2_health.sh`） |
+| 变异 | R1、R3、gamma 共 13 个，**全部被杀** |
+| 写入检查 | 最后一次全量期间 `logs/daily/`、`data/` 检查范围内无变化；早先一次只有 U16 批跑自己的目录变动 |
+
+## 5. 没验证的内容
+
+- 没有在真实夜间跑过 on 模式。放行链路是替身生产加真实 `daily_v2.sh`，V2 单元是替身。
+- 真实的 `build_pillars`、`regime` 没有走完放行链路。
+- 10-28、11-04 的晚建差异没有单独量化，只确认了建造时间和快照。
+- 上一轮的 event_monitor 漏事件、lag 1 单日样本两项仍未进一步验证。
+
+## 6. 步骤建议
+
+1. 现在可以快进 qm-t035 到 82f65e7，合入 gamma，在没有 `qm-daily-*` 运行时操作。
+2. 修 `reliability.md` 的两处命令（`--end`、`/dev/null`）和 MANUAL 措辞。
+3. 用户决定 A1：10-28、11-04 和晚建判据，修正附记并确认。这同时解决 A2。
+4. 在第一份 ledger 之前给 `append` 加硬检查。
+5. 用户确认后再 shadow 跑满，才切 on。
+
+## 7. 硬规矩自查
+
+- 主仓库和工作树未修改；合并树只在 `judge_rel` 的克隆里。
+- 未提交到真实分支，未运行 `checkpoint.py`，未开子代理，未创建 `reliability_mode`，未改 crontab。
+- 零模型调用，未调 Tushare，未打印密钥，未关 TLS。
+- 未打开 personal、U16 结果、ledger 内容；未向他人的单元发信号；未动 STOP；未改冻结文件。
+- 真实 `daily_v2.sh` 都用沙箱 `QM_V2_OUT` 和替身单元；`git apply --check` 不写文件。
+- 说明：继续用 200M 的排队壳单元串行任务。
