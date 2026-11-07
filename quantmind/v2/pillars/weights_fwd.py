@@ -82,6 +82,19 @@ def late_built_days(features=None, after=EVAL_AFTER) -> dict[pd.Timestamp, dict]
     return out
 
 
+def late_built_flags(dates, features=None) -> dict[pd.Timestamp, bool]:
+    """逐日取判据，写 ledger 用：决策日的特征清单找不到就报错。late_built_days 把缺清单算晚建，那是总览；这里缺清单说明产物不全，要人看。"""
+    fdir = features or PILLARS_OUT / "features" / SCORES_RULE
+    out = {}
+    for d in dates:
+        d = pd.Timestamp(d)
+        mf = fdir / f"{d.date()}.manifest.json"
+        if not mf.exists():
+            raise FileNotFoundError(f"no feature manifest for {d.date()}: {mf}")
+        out[d] = late_reason(d, json.loads(mf.read_text(encoding="utf-8"))) is not None
+    return out
+
+
 def split_late_built(dates: list[pd.Timestamp], late) -> tuple[list[pd.Timestamp], list[pd.Timestamp]]:
     """返回 (主分析的决策日, 敏感性分析的决策日)：主分析排除晚建的日子，敏感性分析用全部日子。N 按主分析计。"""
     return [d for d in dates if d not in late], list(dates)
@@ -94,9 +107,10 @@ def latest_ledger() -> pd.DataFrame | None:
 
 def append(rows: pd.DataFrame, input_sigs: dict) -> str:
     """把新决策日的逐日记录追加成一份新的 ledger 文件。rows 至少有 as_of、d1、d2、d3、late_built；已有日期只核对、不改。
-    late_built 没有或有空值就报错：主分析靠这一列排除晚建日，漏掉时不能静默写进去（附记规则 4）。"""
-    if "late_built" not in rows.columns or rows["late_built"].isna().any():
-        raise ValueError("rows need a complete late_built column (late_built_days; A5_fwd_released_days_addendum.md rule 4)")
+    late_built 必须是没有空值的布尔列，否则报错：主分析靠这一列排除晚建日，漏掉或写错时不能静默写进去（附记规则 4）。"""
+    col = rows["late_built"] if "late_built" in rows.columns else None
+    if col is None or not pd.api.types.is_bool_dtype(col) or col.isna().any():
+        raise ValueError("rows need a complete boolean late_built column (late_built_flags; A5_fwd_released_days_addendum.md rule 4)")
     old = latest_ledger()
     prev: dict = {}
     if old is not None:
@@ -122,9 +136,13 @@ def stage(n: int) -> str:
     return "interim" if n >= MIN_N_INTERIM else "none"
 
 
-def compute_new_rows(*_args, **_kwargs):
-    """骨架：新决策日的 d1、d2、d3 用 weights.build_panel / eval_daily 的同一套代码计算（加 d3 = ic_reg − ic_glob）。
-    每行带 late_built（d in late_built_days()）；统计量按 split_late_built 分主分析和敏感性分析。
-    预登记时故意不实现运行入口：第一次有 2026-10-23 之后、持有期结束的决策日（约 2026-11 下旬）时再实现并另行提交，
+def compute_new_rows(dates=(), stats=None, features=None) -> pd.DataFrame:
+    """新决策日的逐日记录。先逐日取判据（late_built_flags，清单找不到就报错），再算统计量，每行带 late_built；
+    统计量按 split_late_built 分主分析和敏感性分析。
+    stats(d) 返回 d1、d2、d3，用 weights.build_panel / eval_daily 的同一套代码计算（加 d3 = ic_reg − ic_glob）。
+    预登记时故意不实现这个计算：第一次有 2026-10-23 之后、持有期结束的决策日（约 2026-11 下旬）时再实现并另行提交，
     实现只允许调用已登记的函数，不得改动权重、样本或目标变量的定义。"""
-    raise NotImplementedError("forward evaluation is registered but not run yet (V2-A5-fwd §4)")
+    late = late_built_flags(dates, features)
+    if stats is None:
+        raise NotImplementedError("forward evaluation is registered but not run yet (V2-A5-fwd §4)")
+    return pd.DataFrame([{"as_of": d, **stats(d), "late_built": flag} for d, flag in late.items()])
