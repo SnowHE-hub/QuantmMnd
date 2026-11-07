@@ -15,6 +15,18 @@ def test_stage_thresholds():
     assert fw.stage(52) == "interim" and fw.stage(103) == "interim" and fw.stage(104) == "verdict"
 
 
+def test_released_days_are_out_of_primary_and_in_sensitivity(tmp_path):
+    (tmp_path / "2026-11-13").mkdir()
+    (tmp_path / "2026-11-13/production_status_1.json").write_text('{"released_by": "2026-11-16"}', encoding="utf-8")
+    (tmp_path / "2026-11-20").mkdir()
+    (tmp_path / "2026-11-20/production_status_1.json").write_text('{"production_status": "FAILED"}', encoding="utf-8")
+    rel = fw.released_days(tmp_path)
+    assert rel == {pd.Timestamp("2026-11-13"): "2026-11-16"}
+    g = list(pd.to_datetime(["2026-11-06", "2026-11-13", "2026-11-20"]))
+    primary, sens = fw.split_released(g, rel)
+    assert primary == [g[0], g[2]] and sens == g
+
+
 def test_eligible_dates_only_after_freeze_and_matured():
     g = pd.to_datetime(["2026-10-16", "2026-10-23", "2026-10-30", "2026-11-06"])
     ex = {g[2]: pd.Timestamp("2026-11-27"), g[3]: None, g[0]: pd.Timestamp("2026-11-13")}

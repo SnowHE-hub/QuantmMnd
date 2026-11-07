@@ -14,8 +14,9 @@
 - V2-A5-fwd（前瞻验证）和以后的 V2-A5b 依赖这里每天产出的评分与态势。
 
 ## 规则（软步骤）
-1. **只在生产日运行完成之后跑**：完成标记 = `~/t030_scratch/logs/daily/<YYYYMMDD>/status` 里的 `ALL DONE`，或 `cron.log` 里的 `done <D>`
-   （生产的 `cron_daily_shadow.sh` 在 ALL DONE 后写这一行；失败时写 `FAILED <D>`）。不读写生产目录（`qm-t035`、`~/qm_fwd_root`），
+1. **只在生产日运行完成之后跑**：完成标记 = `~/t030_scratch/logs/daily/<YYYYMMDD>/status` 里以 `ALL DONE` 开头的行，或 `cron.log` 里的 `done <D>`
+   （生产的 `cron_daily_shadow.sh` 在 ALL DONE 后写这一行；失败时写 `FAILED <D>`）。生产打开可靠性 on 模式后，`ALL DONE` 有三种写法，含义不同，见 §生产的完成标记。
+   不读写生产目录（`qm-t035`、`~/qm_fwd_root`），
    只读数据湖、价格面板、每日运行的 F2（研究池）、`cron.log` / `status`。
 2. **失败只记录**：每一步单独 try，失败写进当日清单，后续不依赖它的步骤照常跑（评分依赖特征：特征失败时评分记为 skipped）；该日 rc = 1。不影响、不修改生产日运行。
 3. **只写新路径、不覆盖**：同日产物已存在时重新计算并逐位比对——相同则记 `identical` 跳过；不同则把新结果另存为 `<名>.conflict-<时间>.parquet`、该步失败，
@@ -79,6 +80,23 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
 `QM_HEAVY_LOCK=/home/lenovo/c3_scratch/heavy.lock` 就和手工的 heavy_run 任务互相排队（见 §定时任务）；以后 heavy_run 改用仓库的锁路径也行。
 不要在 heavy_run 的单元里再用同一把锁跑 `daily_v2.sh`（外层占着锁，里层会等到 120）。
 
+## 生产的完成标记
+生产的说明在 `docs/line_a/reliability.md`。这里只写 V2 怎么读：
+
+| status 里的行 | cron.log | `production_status` | V2 的处理 |
+|---|---|---|---|
+| `ALL DONE <时间>` | `done <D>` | `done` | 正常开工 |
+| `ALL DONE <时间> PARTIAL <明细>` | `done <D>`，之后 `STALE <D> ...` | `done` | 正常开工，部分输入陈旧（线 A 和 V2 都只是旧） |
+| `CORE DONE <时间> HOLD_V2 <明细>` | `HELD <D>` | 还没放行时是 `pending` 或 `not_done` | 不开工：否决用的数据陈旧，或 `regime` 用的指数缺失 |
+| `CORE DONE` 之后补一行 `ALL DONE <时间> RELEASED by <END>` | `RELEASED <D> ...` | `done`，运行清单带 `released_by` | 按日期顺序正常建，走当日清单和 `regime_<D>` |
+
+**RELEASED 的日子是事后建的，不是当晚建的。** 这一行由生产下一次干净的运行写入，在它自己的 ALL DONE 之前，所以 D 不会被跳过。
+运行清单 `days[]` 带 `released_by` 和 `note`，并写一份 `daily/<D>/production_status_<时间>.json`（正常日没有这个文件），这是持久标记。
+当日清单 `manifest_*.json` 的 rc 仍是 0，下游如果要区分，读这个标记（`weights_fwd.released_days`）。Judge 实测晚建和当时建的差异见 `docs/line_a/reliability.md`，
+所以 V2-A5-fwd 主分析排除这些日子，见 `docs/v2/prereg/A5_fwd_released_days_addendum.md`。
+
+生产从 on 回退到 shadow / off 时，没放行的 HELD 日会被记成 `not_done` 跳过，处置同下一节。
+
 ## 生产失败日（例如 2026-10-26）的处置
 生产日运行失败时 `cron.log` 写 `FAILED <D>`；之后生产跑下一天、写 `done <D+1>`，**`done <D>` 永远不会出现**。
 - `daily_v2.sh` 遇到这种日子（没有 done、但之后已有 done）**不会静默跳过**：日志里打 `WARNING <D>: production run is FAILED ... SKIPPED`，
@@ -94,7 +112,7 @@ bash scripts/v2/daily_v2.sh --from 2026-10-26 --to 2026-10-26 --allow-failed-day
        `note: "生产当日 FAILED，事后补算"`。**不写当日 `manifest_*.json`、不写 `regime_<D>`**（态势是整段序列重算的，D 的标签在下一份 `regime_<D+1>` 里），
        所以依赖"当日清单 rc = 0"的下游（如 arena 每日）不会把 D 当成正常日；
      - 不补：接受缺口，V2-A5-fwd 按"这一天没有评分"排除；运行清单里已记 `FAILED`、没有补算；
-  3. **不要改 `cron.log` 或 `status` 去伪造 `done`。**
+  3. **不要改 `cron.log` 或 `status` 去伪造 `done`。** `RELEASED` 只由生产的放行写入（或按 `docs/line_a/reliability.md` 的手工步骤），它保留 CORE DONE 原行、写明来源，且 V2 记得住。
 - 2026-10-26 的实际处置见 §实跑记录。
 
 ## 重跑旧日期的冲突（事件快照修订，设计行为）

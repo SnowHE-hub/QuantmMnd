@@ -220,9 +220,14 @@ else FINAL=0; fi
 # ---- 运行清单（每次调用一份）+ 生产没 done 的日子各留一条记录
 MAN=$(cd "$REPO" && REC=$REC OUT=$OUT TS=$TS MODE=$MODE ARGS="$ORIG_ARGS" ALLOW=$ALLOW FINAL=$FINAL STARTED_AT=$STARTED_AT \
       LAST_BUILT=$LAST_BUILT LAST_DONE=$LAST_DONE LOG_DIR=$LOG_DIR UNIT_LOG_DIR=$UNIT_LOG_DIR MEM=$MEM "$PY" - <<'EOF'
-import json, os, subprocess, time
+import json, os, re, subprocess, time
 from pathlib import Path
 e = os.environ
+def released_by(d):
+    """生产事后放行的日子（status 里 ALL DONE ... RELEASED by <END>）：当晚暂缓，后来才建。production_status 仍是 done，靠这个字段区分。"""
+    st = Path(e["LOG_DIR"]) / d.replace("-", "") / "status"
+    m = re.search(r"^ALL DONE .*RELEASED by (\d{4}-\d{2}-\d{2})", st.read_text(encoding="utf-8", errors="ignore"), re.M) if st.exists() else None
+    return m.group(1) if m else None
 def git(*a):
     try:
         return subprocess.run(["git", *a], capture_output=True, text=True, timeout=30).stdout.strip()
@@ -237,6 +242,9 @@ for line in Path(e["REC"]).read_text(encoding="utf-8").splitlines():
            "unit_log": None if unit == "-" else f"{e['UNIT_LOG_DIR']}/{unit}.log"}
     if st in NOTE:
         rec["note"] = NOTE[st] if action.startswith("build_pillars") else f"生产当日 {st}，没有补算（缺这一天）"
+    if rb := released_by(d):
+        rec["released_by"] = rb
+        rec["note"] = f"生产当晚 HELD，{rb} 的运行放行后才建；V2-A5-fwd 主分析排除、敏感性分析纳入（docs/v2/prereg/A5_fwd_released_days_addendum.md）"
     days.append(rec)
 out = Path(e["OUT"]) / "daily"
 man = {"kind": "daily_v2 run", "started_at": e["STARTED_AT"], "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -260,7 +268,7 @@ def write_new(d: Path, stem: str, obj: dict) -> Path:
 p = write_new(out / "_runs", f"run_{e['TS']}", man)
 print(p)
 for r in days:
-    if r["production_status"] != "done":
+    if r["production_status"] != "done" or r.get("released_by"):
         print(write_new(out / r["date"], f"production_status_{e['TS']}", {**r, "run_manifest": str(p)}))
 EOF
 )
