@@ -53,8 +53,10 @@ def run_counterfactual(m: Market, scores: dict, grid_dates: list[pd.Timestamp], 
                    "r_removed": float(np.nanmean(removed["r"])) if removed["r"].notna().any() else np.nan,
                    "r_replaced": float(np.nanmean(replaced["r"])) if replaced["r"].notna().any() else np.nan}
             for r in RULES:
-                hit = removed[removed["veto_rules"].fillna("").astype(str).str.split(",").map(lambda s, r=r: r in s)]
-                sole = hit[hit["veto_rules"].fillna("").astype(str) == r]
+                # 空集合时 .map 返回 object 型空序列，被 pandas 当成列选择；显式转成布尔掩码
+                mask = removed["veto_rules"].fillna("").astype(str).str.split(",").map(lambda s, r=r: r in s).astype(bool)
+                hit = removed[mask.to_numpy()]
+                sole = hit[(hit["veto_rules"].fillna("").astype(str) == r).to_numpy()]
                 rec[f"n_{r}"] = int(len(hit))
                 rec[f"r_{r}"] = float(np.nanmean(hit["r"])) if hit["r"].notna().any() else np.nan
                 rec[f"n_sole_{r}"] = int(len(sole))
