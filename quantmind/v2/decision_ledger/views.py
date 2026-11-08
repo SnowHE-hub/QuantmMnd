@@ -24,6 +24,7 @@ import os
 import random
 import re
 import secrets
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -41,6 +42,8 @@ SALT_LEN = 32
 RETRY_TRIES = 3
 RETRY_BUDGET = 0.2                          # 秒：页面最多多等这么久
 _sleep, _clock = time.sleep, time.monotonic   # 测试替换
+# 同一进程里的请求线程先在这里排队（预登记 V13）：排队时阻塞、不抢 GIL，持文件锁的线程才能很快做完
+_INPROC = threading.Lock()
 NOT_SCORED = "个人页面的动作能记，不能打分：账本里没有代码，不进 P1、P2"
 
 
@@ -131,17 +134,22 @@ def row_id(salt: bytes, digest: str, body: bytes, ticker: str, action: str) -> s
 
 
 def append_with_retry(chain: Chain, event: dict) -> dict:
-    """LOCK_NB 加退避：最多 RETRY_TRIES 次尝试，睡眠合计不超过 RETRY_BUDGET。用完还拿不到锁就抛 ChainBusyError。"""
+    """先在进程内排队，再试文件锁：LOCK_NB 加退避，最多 RETRY_TRIES 次。两段共用 RETRY_BUDGET，用完就抛 ChainBusyError。"""
     t0 = _clock()
-    for i in range(RETRY_TRIES):
-        try:
-            return chain.append(event, block=False)
-        except ChainBusyError:
-            left = RETRY_BUDGET - (_clock() - t0)
-            if i == RETRY_TRIES - 1 or left <= 0:
-                raise
-            _sleep(min(left, random.uniform(0.01, 0.06) * (i + 1)))     # 抖动：几个请求不要同步重撞
-    raise AssertionError("unreachable")
+    if not _INPROC.acquire(timeout=RETRY_BUDGET):
+        raise ChainBusyError("本进程排队超时")
+    try:
+        for i in range(RETRY_TRIES):
+            try:
+                return chain.append(event, block=False)
+            except ChainBusyError:
+                left = RETRY_BUDGET - (_clock() - t0)
+                if i == RETRY_TRIES - 1 or left <= 0:
+                    raise
+                _sleep(min(left, random.uniform(0.01, 0.06) * (i + 1)))     # 抖动：跨进程时不要同步重撞
+        raise AssertionError("unreachable")
+    finally:
+        _INPROC.release()
 
 
 def stamp(page: str, decision_date: str, payload: dict, rows=()) -> dict:

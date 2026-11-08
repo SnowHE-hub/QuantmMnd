@@ -420,6 +420,16 @@ def test_garbage_key_file_does_not_drop_event(chain, cal, junk):
     assert chain.read()[-1]["key"] == "新的" and chain.verify(cal)["ok"]
 
 
+@pytest.mark.parametrize("junk", ["", "乱码", "2 99999999", "1 0", "2 1"])
+def test_corrupt_key_file_of_existing_key_still_blocks_duplicate(chain, cal, junk):
+    """已存在的键，它的键文件坏了：重建后照样挡住，不能写第二次。"""
+    _three(chain)
+    chain._key_path("b").write_text(junk, encoding="utf-8")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 3
+
+
 def test_known_limit_deleted_key_file_allows_duplicate_but_verify_catches(chain, cal):
     """局限：index.json 对得上、但有人删了某个键文件，同一个键会被再写一次。只能是有意篡改，verify 会报。"""
     _three(chain)

@@ -486,6 +486,62 @@ def test_retry_sleep_total_never_over_budget(monkeypatch):
     assert len(sleeps) == vw.RETRY_TRIES - 1 and sum(sleeps) <= vw.RETRY_BUDGET
 
 
+def test_threads_queue_in_process_instead_of_failing(tmp_path, monkeypatch):
+    """同一进程两个线程同时写：第二个在进程内排队，等第一个放锁再写，而不是在文件锁上撞满 3 次。"""
+    import threading
+    monkeypatch.setattr(vw.random, "uniform", lambda a, b: b)
+    c = Chain(tmp_path / "q")
+    real = Chain.append
+
+    def slow(self, ev, **k):
+        r = real(self, ev, **k)
+        time.sleep(0.19)                                             # 持锁时间接近预算
+        return r
+    import time
+    monkeypatch.setattr(Chain, "append", slow)
+    out = []
+
+    def go(k):
+        try:
+            vw.append_with_retry(c, {"kind": "view", "key": k, "page": "diagnosis", "decision_date": D, "digest": k * 64})
+            out.append("ok")
+        except Exception as e:  # noqa: BLE001
+            out.append(type(e).__name__)
+    ts = [threading.Thread(target=go, args=(k,)) for k in "ab"]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(5)
+    assert out == ["ok", "ok"] and len(c.read()) == 2
+
+
+def test_in_process_queue_respects_budget(monkeypatch):
+    """进程内排队也受 200 ms 预算约束：锁被占着就按时放弃。"""
+    import time
+
+    from quantmind.v2.decision_ledger.chain import ChainBusyError
+    vw._INPROC.acquire()
+    try:
+        t = time.monotonic()
+        with pytest.raises(ChainBusyError):
+            vw.append_with_retry(object(), {})
+        assert 0.15 < time.monotonic() - t < 0.5
+    finally:
+        vw._INPROC.release()
+
+
+def test_in_process_lock_released_after_error():
+    from quantmind.v2.decision_ledger.chain import DuplicateKeyError
+
+    class Dup:
+        def append(self, ev, **k):
+            raise DuplicateKeyError("k")
+    with pytest.raises(DuplicateKeyError):
+        vw.append_with_retry(Dup(), {})
+    assert vw._INPROC.acquire(timeout=0.01)
+    vw._INPROC.release()
+
+
 def test_duplicate_is_not_retried(monkeypatch):
     from quantmind.v2.decision_ledger.chain import DuplicateKeyError
     n = []

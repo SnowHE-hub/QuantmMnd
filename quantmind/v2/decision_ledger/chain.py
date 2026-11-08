@@ -140,9 +140,8 @@ class Chain:
                     if k is not None:
                         h = hashlib.sha256(k.encode("utf-8")).hexdigest()
                         p = tmp / h[:2] / h
-                        if not p.exists():                     # 链上有重复键时留第一条，verify 会报
-                            p.parent.mkdir(exist_ok=True)
-                            p.write_text(f"{r['seq']} {off}", encoding="utf-8")
+                        p.parent.mkdir(exist_ok=True)              # 链上有重复键（只能是篡改）时留最后一条，查重结果一样，verify 会报
+                        p.write_text(f"{r['seq']} {off}", encoding="utf-8")
                 off += len(line)
         old = self.root / f"index.old.{os.getpid()}"
         if self.index_dir.exists():
