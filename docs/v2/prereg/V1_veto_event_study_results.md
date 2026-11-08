@@ -1,7 +1,7 @@
 # V1 结果：否决规则的事件研究
 
 - 预登记：`docs/v2/prereg/V1_veto_event_study.md`（提交 `8a3ffd4`，附录 A 提交 `8ce5ddd`）。常数 `V1_constants.json` sha256 `e241bc1d34bd4a51…`（全程未改）。
-- 代码：`quantmind/v2/veto_study/`、`scripts/v2/veto_event_study.py`、`tests/v2/test_veto_event_study.py`（9 个离线测试）。定稿提交 `2d2462c`；之后的改动：`320308d`（反事实模块在"被挡掉集合为空"的决策日崩溃，第 8 节第 3 条）和评审后的档位措辞改动（第 8 节第 6 条，含 `relabel` 子命令与两个测试），都不改任何数字。
+- 代码：`quantmind/v2/veto_study/`、`scripts/v2/veto_event_study.py`、`tests/v2/test_veto_event_study.py`（10 个离线测试）。定稿提交 `2d2462c`；之后的改动：`320308d`（反事实模块在"被挡掉集合为空"的决策日崩溃，第 8 节第 3 条）和评审后的档位措辞改动（第 8 节第 6 条，含 `relabel` 子命令与两个测试），都不改任何数字。
 - 输出：`data/line_a_v2/v2/veto_event_study/r2/`（`events.parquet`、`state_check.json`、`car_dev.parquet`、`car_holdout.parquet`、`stats_*.json`、`verdict.json`、`power.json`、`counterfactual*.parquet/json`、`report_tables.md`、`manifest.json`）。`r1/` 是第一次事件提取（解禁规则有缺陷，附录 A 已记），保留不用。
 - **执行顺序的证据**（`manifest.json` 的 `steps` 带每步的代码提交号）：`events`、`check` 在 `8a3ffd4`（预登记提交之后、实现提交之前，只提取事件）；`run_dev` 在 `8ce5ddd`；`run_holdout`（只跑一次）、`verdict` 在定稿提交 `2d2462c`；`counterfactual` 是在 `2d2462c` 的工作树上用**尚未提交**的修复代码跑的（`manifest.json` 记 `git_head` `2d2462c`，17:58:47），该修复 55 秒后提交为 `320308d`（17:59:42）。留出段跑完之后没有改过任何判定代码、常数或事件定义；档位的**措辞**在评审之后改过一次（第 8 节第 6 条），数字没有动。
 - 全部只用本地数据，0 次 API 调用，CPU，每步 4G 上限（`heavy_run.sh`），最长一步 24 秒。
