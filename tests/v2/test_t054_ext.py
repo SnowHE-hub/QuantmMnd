@@ -494,6 +494,51 @@ def test_n12_real_parts_pins_lake_pit_every_case_m10(tmp_path, monkeypatch):
     assert behaviours == [None]                                                # 快照不对：run_slice 一次都没调
 
 
+@pytest.mark.parametrize("how", ["first_switch", "manifest_changed", "switch_and_back"])
+def test_case_is_dropped_and_all_arms_stop_when_lake_pit_moves_mid_case(tmp_path, monkeypatch, how):
+    """U15 Judge 跟进 2：案中途切指针（第一次切换：data/lake_pit 原目录改名、变成链接；manifest 变了；切过去又切回来）→
+    SnapshotMovedError：这一案不写、不记完成，全部臂停；没切的案照常写。"""
+    import json as _json
+    data = tmp_path / "data"
+    pit = data / "lake_pit"
+    pit.mkdir(parents=True)
+    (pit / "manifest.json").write_text('{"built": "2026-10-22"}', encoding="utf-8")
+    snaps = data / "lake_pit_snapshots"
+    (snaps / "20261101").mkdir(parents=True)
+    (snaps / "20261101" / "manifest.json").write_text('{"built": "2026-11-07"}', encoding="utf-8")
+    monkeypatch.setattr(tx, "DATA", data)
+    from quantmind.line_a.harness import evalset, slices
+    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: pit.resolve())                          # 第一次切换前：就是 data/lake_pit 本身
+    monkeypatch.setattr(evalset, "gold_facts_a1", lambda lake, t, d: [])
+    calls = []
+
+    def fake_run_slice(llm, dt, ticker, role, out_root, **kw):
+        calls.append(dt.lake_pit)
+        if len(calls) == 2:                                                                      # 第二案进行中切换
+            if how == "first_switch":
+                pit.rename(snaps / "20261022")
+                pit.symlink_to("lake_pit_snapshots/20261101")
+            elif how == "manifest_changed":
+                (pit / "manifest.json").write_text('{"built": "x"}', encoding="utf-8")
+            with (snaps / "_pointer_log.jsonl").open("a", encoding="utf-8") as f:
+                f.write(_json.dumps({"to": "20261101"}) + "\n")
+        return {"output": None, "checks": [], "status": "abstain", "cost_rmb": 0.0, "errors": [], "steps": [], "evidence": None, "path": None}
+    monkeypatch.setattr(slices, "run_slice", fake_run_slice)
+    _, run_case = tx.real_parts(tmp_path / "lake", tmp_path / "out", ledger_dir=tmp_path / "ledger",
+                                key_fn_for=lambda env: (lambda: "FAKE-KEY"))
+    c = {"case_id": "c1", "as_of": "20240101", "ticker": "600000.SH"}
+    assert run_case(tx.ARMS["RG"], c)["status"] == "abstain"                                   # 没切：照常
+    with pytest.raises(tx.SnapshotMovedError, match="c2"):
+        run_case(tx.ARMS["RG"], {**c, "case_id": "c2"})
+    # Runner：SnapshotMovedError 是 SnapshotError，这一案不写、不记完成，全部臂停
+    fake = Fake(raise_at=1, exc=tx.SnapshotMovedError("c000 moved"))
+    (tmp_path / "o2").mkdir()
+    res = _runner(tmp_path / "o2", [_arm("RC", cap=100.0), _arm("RG", unit="tokens", cap=100.0)], fake, Clock(),
+                  mode="full", start=T0 - timedelta(hours=20)).run()
+    assert all("lake_pit" in v["stopped"] for v in res.values()) and all(v["done"] == 0 for v in res.values())
+    assert not list((tmp_path / "o2").rglob("results.jsonl"))
+
+
 @pytest.mark.parametrize(("arm_name", "outside"), [("RC", "2026-11-15"), ("RG", "2026-11-30"), ("RGX", "2026-11-30")])
 def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_sending(tmp_path, monkeypatch, arm_name, outside):
     """Judge P6.5-U19 B2：缓存命中不查窗口后，t054_ext 不会多发请求。

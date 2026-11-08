@@ -140,13 +140,21 @@ def test_progress_lines_are_flushed_at_once(tmp_path, monkeypatch):
     out = Stream()
     monkeypatch.setattr(sys, "stdout", out)
     at = datetime(2026, 11, 2, 1, 0, tzinfo=ZoneInfo("Australia/Sydney"))
-    gate = rl.Gate(rl.parse_blackout(rl.BLACKOUT_DEFAULT), clock=lambda: at, sleep=lambda s: None)
+    paused = []
+
+    def gate_sleep(s):                                    # 暂停的那一刻：禁跑行必须已经写出（Fetcher 之后的 flush 不能替它兜底）
+        assert out.pending == "" and "进入禁跑时段" in out.flushed
+        paused.append(s)
+    gate = rl.Gate(rl.parse_blackout(rl.BLACKOUT_DEFAULT), clock=lambda: at, sleep=gate_sleep)
     has = {api: set() for api in rl.ffv.SPEC}
-    f = rl.Fetcher(tmp_path, lambda api, **kw: rows_for(api, kw["ts_code"]), has, "20190101", "20261231", retries=0, retry_wait=0,
-                   sleep=lambda s: None, gate=gate)
+
+    def call(api, **kw):                                  # 每次调用开始时，之前的行都已写出
+        assert out.pending == ""
+        return rows_for(api, kw["ts_code"])
+    f = rl.Fetcher(tmp_path, call, has, "20190101", "20261231", retries=0, retry_wait=0, sleep=lambda s: None, gate=gate)
     assert f.run(["000001.SZ"]) == []
-    assert out.pending == ""
-    assert "[pass0] 1/1" in out.flushed and "进入禁跑时段" in out.flushed
+    assert paused and out.pending == ""
+    assert "[pass0] 1/1" in out.flushed
 
 
 def test_stop_file_stops_after_the_current_ticker_and_resume_continues(tmp_path, provider):
@@ -271,6 +279,11 @@ def snapshot(root: Path, date: str, payload: bytes) -> Path:
     return d
 
 
+def sw(root, date, **kw):
+    """读取方检查与 heavy 锁换成"没人在读"（真实检查另有测试）。"""
+    return ptr.switch(root, date, log=lambda *a: None, check=lambda r: [], heavy_lock=None, **kw)
+
+
 def test_pointer_defaults_to_1022_and_switch_is_reversible(tmp_path):
     root = fake_root(tmp_path)
     cur = root / "data/lake_pit"
@@ -278,27 +291,142 @@ def test_pointer_defaults_to_1022_and_switch_is_reversible(tmp_path):
     assert st0["current_snapshot"] == "20261022" and not st0["is_symlink"]
     m0 = os.stat(cur / "income.parquet").st_mtime_ns
     snapshot(root, "20261101", b"new-income")
-    ptr.switch(root, "20261101", dry_run=True, log=lambda *a: None)
+    sw(root, "20261101", dry_run=True)
     assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"       # 试运行不动
-    ptr.switch(root, "20261101", log=lambda *a: None)
+    sw(root, "20261101")
     assert cur.is_symlink() and os.readlink(cur) == os.path.join("lake_pit_snapshots", "20261101")
     assert (cur / "income.parquet").read_bytes() == b"new-income"
     old = root / "data/lake_pit_snapshots/20261022"
     assert (old / "income.parquet").read_bytes() == b"old-income" and os.stat(old / "income.parquet").st_mtime_ns == m0   # rename：字节与 mtime 不变
-    ptr.switch(root, "20261022", log=lambda *a: None)                                             # 回退
+    sw(root, "20261022")                                                                          # 回退
     assert (cur / "income.parquet").read_bytes() == b"old-income" and ptr.status(root)["current_snapshot"] == "20261022"
     log = (root / "data/lake_pit_snapshots/_pointer_log.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(x)["to"] for x in log] == ["20261101", "20261022"]
     with pytest.raises(SystemExit):
-        ptr.switch(root, "20991231", log=lambda *a: None)
+        sw(root, "20991231")
 
 
 def test_unpublished_staging_cannot_be_switched_to(tmp_path):
     root = fake_root(tmp_path)
     (root / "data/lake_pit_snapshots/.staging_20261101").mkdir(parents=True)
     with pytest.raises(SystemExit):
-        ptr.switch(root, ".staging_20261101", log=lambda *a: None)
+        sw(root, ".staging_20261101")
     assert not (root / "data/lake_pit").is_symlink()
+
+
+def test_switch_refuses_while_something_may_read_and_force_is_logged(tmp_path):
+    """U15 Judge 跟进 1：可能有人在读就拒绝（真实目录原样不动）；--force-busy 才切，原因和检查结果写进日志。"""
+    root = fake_root(tmp_path)
+    cur = root / "data/lake_pit"
+    snapshot(root, "20261101", b"new-income")
+    busy = ["systemd 单元 qm-u16-t054ext.service 在运行"]
+    rec = ptr.switch(root, "20261101", dry_run=True, log=lambda *a: None, check=lambda r: busy, heavy_lock=None)
+    assert rec["busy"] == busy and not cur.is_symlink()                                          # 试运行报告读取方
+    with pytest.raises(SystemExit, match="可能有人在读"):
+        ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: busy, heavy_lock=None)
+    assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"
+    assert not (root / "data/lake_pit_snapshots/20261022").exists()
+    ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: busy, heavy_lock=None, force="用户确认 U16 已停")
+    assert cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"new-income"
+    rec = json.loads((root / "data/lake_pit_snapshots/_pointer_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["forced"] == "用户确认 U16 已停" and rec["busy"] == busy
+
+
+def test_switch_refuses_while_heavy_lock_is_held_and_holds_it_while_switching(tmp_path):
+    import fcntl
+    root = fake_root(tmp_path)
+    snapshot(root, "20261101", b"new-income")
+    lockf = tmp_path / "heavy.lock"
+    with open(lockf, "a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)                                        # 有重任务拿着锁
+        with pytest.raises(SystemExit, match="heavy_run"):
+            ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: [], heavy_lock=lockf)
+    assert not (root / "data/lake_pit").is_symlink()
+    held = []
+
+    def check(r):                                                                                 # 检查时锁在切换方手里
+        with open(lockf, "a") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except OSError:
+                held.append(True)
+        return []
+    ptr.switch(root, "20261101", log=lambda *a: None, check=check, heavy_lock=lockf)
+    assert held == [True] and (root / "data/lake_pit").is_symlink()
+    with open(lockf, "a") as after:                                                              # 切完就放
+        fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_first_switch_never_leaves_lake_pit_missing(tmp_path, monkeypatch):
+    """第一次切换：每一步之后 data/lake_pit 都存在（不再有 rename 与建链接之间的空档）。"""
+    root = fake_root(tmp_path)
+    cur = root / "data/lake_pit"
+    snapshot(root, "20261101", b"new-income")
+    seen = []
+
+    def spy(name, fn):
+        def wrapped(*a, **k):
+            assert os.path.lexists(cur), f"{name} 之前 data/lake_pit 不存在"
+            r = fn(*a, **k)
+            seen.append((name, os.path.lexists(cur), cur.is_symlink()))
+            return r
+        return wrapped
+    monkeypatch.setattr(ptr, "exchange", spy("exchange", ptr.exchange))
+    monkeypatch.setattr(ptr.os, "rename", spy("rename", os.rename))
+    monkeypatch.setattr(ptr.os, "replace", spy("replace", os.replace))
+    sw(root, "20261101")
+    assert seen and all(exists for _, exists, _ in seen)
+    assert seen[0] == ("exchange", True, True)                                                   # 第一步就是原子对调成链接
+    assert (cur / "income.parquet").read_bytes() == b"new-income"
+    assert (root / "data/lake_pit_snapshots/20261022/income.parquet").read_bytes() == b"old-income"
+    assert not list((root / "data").glob(".lake_pit.link.*"))
+
+
+def test_switch_to_own_date_on_first_switch_is_a_noop(tmp_path):
+    root = fake_root(tmp_path)
+    rec = sw(root, "20261022")
+    assert rec["noop"] and not (root / "data/lake_pit").is_symlink()
+
+
+def test_busy_units_matches_reader_units_and_treats_unknown_as_busy():
+    class R:
+        def __init__(self, rc, out):
+            self.returncode, self.stdout = rc, out
+    execs = {"qm-u16-t054ext.service": "argv[]=/bin/bash -c python scripts/v2/t054_ext.py run",
+             "qm-misc.service": "argv[]=/bin/bash -c sleep 100",
+             "qm-pillars-backfill.service": "argv[]=/bin/bash -c true"}
+
+    def run(cmd, **kw):
+        if "list-units" in cmd:
+            return R(0, "".join(f"{u} loaded active running x\n" for u in execs))
+        return R(0, execs[cmd[3]])
+    got = ptr.busy_units(run=run)
+    assert len(got) == 2 and any("qm-u16-t054ext" in x for x in got) and any("qm-pillars-backfill" in x for x in got)
+    assert ptr.busy_units(run=lambda cmd, **kw: R(1, "")) and ptr.busy_units(run=lambda *a, **k: (_ for _ in ()).throw(OSError()))
+
+
+def test_busy_processes_finds_open_handles_and_reader_command_lines(tmp_path):
+    import subprocess
+    import time
+    lp = tmp_path / "data/lake_pit"
+    lp.mkdir(parents=True)
+    (lp / "income.parquet").write_bytes(b"x")
+    holder = subprocess.Popen([sys.executable, "-c", "import sys,time; f=open(sys.argv[1],'rb'); print('ok', flush=True); time.sleep(60)",
+                               str(lp / "income.parquet")], stdout=subprocess.PIPE, text=True)
+    reader = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "scripts/v2/t054_ext.py"])
+    try:
+        assert holder.stdout.readline().strip() == "ok"
+        time.sleep(0.2)
+        got = ptr.busy_processes(lp)
+        assert any(x.startswith(f"进程 {holder.pid} 在 lake_pit 下有打开的文件") for x in got)
+        assert any(x.startswith(f"进程 {reader.pid}：") for x in got)
+        assert not any(x.startswith(f"进程 {os.getpid()}") for x in got)                         # 自己不算
+    finally:
+        holder.kill()
+        reader.kill()
+        holder.wait()
+        reader.wait()
 
 
 # ---------------------------------------------------------------------------- 快照差异
@@ -317,6 +445,30 @@ def test_snapshot_diff_classifies_new_versions():
     assert r["correction_versions"] == 2 and r["groups_affected_by_corrections"] == 2 and r["groups_restated_same_ann"] == 1
     assert r["removed_versions"] == 1 and r["groups_with_removed_versions"] == 1              # B 的原版本在新快照里没了
     assert r["corrections_effective_after_old_max_f_ann"] == 2
+
+
+def test_snapshot_diff_splits_corrections_by_old_cutoff():
+    """U15 Judge 跟进 3：更正版本按生效日 <= / > 旧快照截止日拆开（报表看 f_ann_date，财务指标看 ann_date），行数与组数都给。"""
+    from scripts.v2.lake_pit_diff import diff_table
+    base = {"report_type": "1", "update_flag": "1", "n_income_attr_p": 1.0, "_row": 0, "_fetched_at": "t0"}
+    old = pd.DataFrame([{"ts_code": "A", "end_date": "20251231", "ann_date": "20260420", "f_ann_date": "20260420", **base},
+                        {"ts_code": "B", "end_date": "20250630", "ann_date": "20250820", "f_ann_date": "20261022", **base}])
+    new = pd.DataFrame([
+        *old.to_dict("records"),
+        {"ts_code": "A", "end_date": "20251231", "ann_date": "20260419", "f_ann_date": "20260419", **base},          # 回填：挂在历史日期
+        {"ts_code": "A", "end_date": "20251231", "ann_date": "20260420", "f_ann_date": "20261022", **{**base, "n_income_attr_p": 5.0}},  # 等于截止日
+        {"ts_code": "B", "end_date": "20250630", "ann_date": "20250820", "f_ann_date": "20261028", **{**base, "n_income_attr_p": 2.0}},  # 之后的更正
+        {"ts_code": "C", "end_date": "20260930", "ann_date": "20261030", "f_ann_date": "20261030", **base}])         # 新报告期不算更正
+    r = diff_table(old, new, "income")
+    assert r["old_cutoff_effective_date"] == "20261022" and r["correction_versions"] == 3
+    assert r["correction_versions_effective_le_old_cutoff"] == 2 and r["groups_corrections_effective_le_old_cutoff"] == 1
+    assert r["correction_versions_effective_gt_old_cutoff"] == 1 and r["groups_corrections_effective_gt_old_cutoff"] == 1
+    fo = pd.DataFrame([{"ts_code": "A", "end_date": "20251231", "ann_date": "20261022", "update_flag": "1", "roe": 1.0, "_row": 0, "_fetched_at": "t"}])
+    fn = pd.DataFrame([*fo.to_dict("records"),
+                       {"ts_code": "A", "end_date": "20251231", "ann_date": "20261022", "update_flag": "1", "roe": 2.0, "_row": 1, "_fetched_at": "t"},
+                       {"ts_code": "A", "end_date": "20251231", "ann_date": "20261023", "update_flag": "1", "roe": 3.0, "_row": 2, "_fetched_at": "t"}])
+    f = diff_table(fo, fn, "fina_indicator")
+    assert (f["correction_versions_effective_le_old_cutoff"], f["correction_versions_effective_gt_old_cutoff"]) == (1, 1)
 
 
 # ---------------------------------------------------------------------------- 只换快照路径、数据相同 → 助手 / DataTools 逐字节不变

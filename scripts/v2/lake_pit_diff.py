@@ -62,6 +62,15 @@ def diff_table(old: pd.DataFrame, new: pd.DataFrame, api: str) -> dict:
            "groups_new_period": int(added[added["_kind"] == "new_period"][["ts_code", "end_date"]].drop_duplicates().shape[0]),
            "groups_with_removed_versions": int(removed[["ts_code", "end_date"]].drop_duplicates().shape[0]),
            "max_ann_date_old": str(o.ann_date.max()), "max_ann_date_new": str(n.ann_date.max())}
+    # 更正按生效日拆开（U15 Judge 跟进 3）：生效日（报表 f_ann_date，缺失用 ann_date；财务指标 ann_date）不晚于旧快照的截止日
+    # = 挂在历史日期上、旧快照拉取时就该看到却没有的版本（接口回填 / 改写，改变历史时点）；晚于截止日 = 旧快照之后才公布的更正
+    eff = "f_ann_date" if "f_ann_date" in n else "ann_date"
+    cut = str(o[eff].dropna().astype(str).max()) if len(o) else ""
+    late = corr[eff].astype(str) > cut
+    out["old_cutoff_effective_date"] = cut
+    for name, part in (("le", corr[~late]), ("gt", corr[late])):
+        out[f"correction_versions_effective_{name}_old_cutoff"] = int(len(part))
+        out[f"groups_corrections_effective_{name}_old_cutoff"] = int(part[["ts_code", "end_date"]].drop_duplicates().shape[0])
     if "f_ann_date" in n:
         out["max_f_ann_date_new"] = str(n.f_ann_date.max())
         out["corrections_effective_after_old_max_f_ann"] = int((corr["f_ann_date"].astype(str) > str(o.f_ann_date.max())).sum())

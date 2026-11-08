@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -44,6 +45,22 @@ LAKE_PIT_SNAPSHOT, LAKE_PIT_MANIFEST_SHA256 = "20261022", "4f09e721594d5ec2f95af
 
 class SnapshotError(RuntimeError):
     """登记的 lake_pit 快照找不到或内容变了：证据口径会变，全部停。"""
+
+
+class SnapshotMovedError(SnapshotError):
+    """一案进行中 lake_pit 指针被切换过：这一案前后可能读到两份快照。不写这一案、不记完成，全部停；重启后这一案按登记快照重跑。"""
+
+
+def snapshot_state(pit: Path, data: Path | None = None) -> dict:
+    """一案开始 / 结束时 lake_pit 的状态：pit 解析到的真实路径、它的 manifest sha256、指针日志的大小。
+    U15 Judge 跟进：pinned_lake_pit() 在第一次切换前返回的就是 data/lake_pit 本身（10-22 真实目录没有别的路径），
+    ResearchTools / pit_versions 每次按路径重新打开文件，中途切换会让后半段读到新快照，事后只看记录里的常量看不出来。
+    所以每案结束再核对一次：真实路径、manifest、指针日志（切过去又切回来也算）任何一项变了就是这一案混了口径。"""
+    data = DATA if data is None else data
+    m, lg = pit / "manifest.json", data / "lake_pit_snapshots" / "_pointer_log.jsonl"
+    import hashlib
+    return {"resolved": os.path.realpath(pit), "manifest_sha256": hashlib.sha256(m.read_bytes()).hexdigest() if m.is_file() else None,
+            "pointer_log_bytes": lg.stat().st_size if lg.is_file() else 0}
 
 
 def pinned_lake_pit(data: Path = DATA) -> Path:
@@ -450,6 +467,7 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
                           ledger=Path(cfg["ledger_dir"]) / f"u16_{arm.name}.jsonl", cache_dir=d / "_llm_cache",
                           key_fn=key_fn_for(arm.key_env), guard=guard(), timeout_s=900.0, max_retries=4)
         pit = pinned_lake_pit()                     # 每案核对：仍是登记的 10-22 快照（找不到抛 SnapshotError，全部停）
+        pit_state = snapshot_state(pit)
         before = used(arm)
         t0 = time.time()
         raw: dict = {}
@@ -462,6 +480,9 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
                 raise
             r = {"output": None, "checks": [], "status": f"error: {type(e).__name__}", "cost_rmb": 0.0,
                  "errors": [str(e)[:300]], "steps": []}
+        moved = snapshot_state(pit)
+        if moved != pit_state:                      # 案中途切过指针：这一案作废（不写、不记完成），全部停
+            raise SnapshotMovedError(f"{c['case_id']}：lake_pit 在本案进行中变了 {pit_state} → {moved}")
         rec = case_record(c, r, time.time() - t0, gold_facts_a1(lake, c["ticker"], c["as_of"]))
         delta = used(arm) - before
         from quantmind.line_a.harness.llm import _sha, canonical
