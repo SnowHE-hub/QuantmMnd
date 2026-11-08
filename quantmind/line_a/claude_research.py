@@ -48,6 +48,7 @@ EFFORT = "high"
 MAX_CASES = 5
 DAILY_CAP_USD = 0.50
 F9_RESERVE_USD = 0.015                   # 案例阶段停在 上限 − 0.015，F9 要点还能写（5 案投影约 0.006 美元）
+BRAIN_RESERVE_USD = 0.04                 # 标记开了大脑时给它留的份额：投影 ≤ 0.03，再加最后一步的占额；见 claude_brain.py
 F9_MIN_MAX_TOKENS = 8000                 # F9 原来的 3,000 是按不思考定的；effort high 的思考也算在 max_tokens 里
 HARD_END = "2026-11-30"                  # 桶窗口的终点；之后续用要用户决定并改 yaml
 CAP_HOLDING_EVENT, CAP_EVENT = 2, 1
@@ -92,7 +93,10 @@ def read_marker(path: Path, today: str) -> dict:
         raise Refused(f"标记文件的 expires 要是不晚于 {HARD_END} 的 YYYY-MM-DD")
     if today > exp:
         raise Refused(f"标记文件已于 {exp} 到期（今天 {today}）")
-    return {"max_cases": n, "daily_cap_usd": float(cap), "expires": exp}
+    brain = m.get("brain", False)
+    if not isinstance(brain, bool):
+        raise Refused("标记文件的 brain 要是 true 或 false")
+    return {"max_cases": n, "daily_cap_usd": float(cap), "expires": exp, "brain": brain}
 
 
 def load_budget_cfg(path: Path = BUDGET_YAML) -> dict:
@@ -175,7 +179,7 @@ def run(data_root: Path, as_of: str, *, marker: Path = MARKER, budget_yaml: Path
     log(f"Claude 临时研究：{MODEL}，effort {EFFORT}，提示缓存，最多 {n} 案，日上限 {m['daily_cap_usd']} 美元，桶 {BUCKET}，到 {m['expires']}")
     f4, bypass, holdings, names = inputs if inputs is not None else _inputs(data_root, as_of)
     t0, tag = time.time(), f6.ymd(as_of)
-    cap = m["daily_cap_usd"]
+    cap = m["daily_cap_usd"] - (BRAIN_RESERVE_USD if m["brain"] else 0.0)      # 大脑排在研究之后，先留出它的份额
     read_until = t0 + READ_UNTIL_S
     gate = RunGate(tag, max(0.0, cap - F9_RESERVE_USD), t0 + CASE_DEADLINE_S, read_until)
     cache = out_root / "research/_llm_cache"
@@ -208,7 +212,7 @@ def run(data_root: Path, as_of: str, *, marker: Path = MARKER, budget_yaml: Path
     res["cases"].assign(model=MODEL).to_parquet(day / "f6_cases.parquet")
     status = res["status"] | {
         "provider": "claude", "model": MODEL, "effort": EFFORT, "prompt_cache": True, "bucket": BUCKET,
-        "ledger": str(budget.ledger_path(MODEL)), "daily_cap_usd": cap, "day_spent_usd": round(spent, 6), "cap_stop": gate.stop_reason,
+        "ledger": str(budget.ledger_path(MODEL)), "daily_cap_usd": m["daily_cap_usd"], "brain_reserve_usd": BRAIN_RESERVE_USD if m["brain"] else 0.0, "day_spent_usd": round(spent, 6), "cap_stop": gate.stop_reason,
         "breach": gate.breach or f9_gate.breach, "workers": WORKERS, "list": info, "usage": use, "temporary_until": m["expires"], "wall_s": round(time.time() - t0, 1)}
     atomic_write_json(day / "status.json", status)
     log(f"完成：{status['n_ok']} / {status['n_selected']} 案，状态 {status['state']}，本次 {use['total']['cost_usd']:.4f} 美元，"

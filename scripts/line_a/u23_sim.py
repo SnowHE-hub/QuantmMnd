@@ -37,6 +37,7 @@ ROLES = ("A1", "A2", "A3", "A4", "A6")
 LAT_A, LAT_B, TOOL_S = -3.08, 0.00416, 5.0
 F9_CT = 600                             # F9 每次的输出 tokens，同 Judge 的模拟
 AS_OF = "2026-11-05"
+BRAIN = False                           # True：marker 开大脑，研究的上限里留出大脑的份额
 
 
 def _forbid(*a, **k):
@@ -66,7 +67,7 @@ def trial(cases: list[dict], f: float, mo: float, base_cfg: dict, tmp_root: Path
     c["ledger_dir"], c["cache_dir"] = str(tmp / "u16"), str(tmp / "u16c")
     c[cl.BUCKET] |= {"ledger_dir": str(tmp / "led"), "cache_dir": str(tmp / "c")}
     marker = tmp / "m.json"
-    marker.write_text(json.dumps({"model": cr.MODEL, "effort": "high", "cache": True, "max_cases": 5, "daily_cap_usd": 0.5, "expires": "2026-11-30"}))
+    marker.write_text(json.dumps({"model": cr.MODEL, "effort": "high", "cache": True, "max_cases": 5, "daily_cap_usd": 0.5, "expires": "2026-11-30", "brain": BRAIN}))
     tick = [f"{600000 + i}.SH" for i in range(5)]
     by = dict(zip(tick, cases, strict=True))
     f4 = pd.DataFrame([{"horizon": h, "ticker": t, "domain": "research_pool", "reasons": "x", "ens20": 5 - i, "ridge20": 5 - i, "ens63": 5 - i, "ridge63": 5 - i}
@@ -139,7 +140,10 @@ def main() -> int:
     ap.add_argument("--seq", type=Path, default=Path("/home/lenovo/c3_scratch/judge_u23/prod_seq.pkl"))
     ap.add_argument("--tmp", type=Path, default=Path("/home/lenovo/c3_scratch/u23_sim_tmp"))
     ap.add_argument("--workers", type=int, default=cr.WORKERS)
+    ap.add_argument("--brain", action="store_true", help="marker 开大脑，研究少 0.04 美元")
     a = ap.parse_args()
+    global BRAIN
+    BRAIN = a.brain
     socket.socket.connect = _forbid
     socket.create_connection = _forbid
     httpx.post = _forbid

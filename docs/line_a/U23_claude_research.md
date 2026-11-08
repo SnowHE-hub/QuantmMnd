@@ -18,7 +18,7 @@
 | 编排 | 读标记、选案、串行跑研究、写报告 | `quantmind/line_a/claude_research.py` |
 | 改动 F6 | `run_research` 多一个 `select_fn=None`，DeepSeek 路径不传 | `quantmind/line_a/f6_research.py` |
 
-大脑不跑，`formal` 不带 `--with-brain`，和现在 DeepSeek 不通时一样。
+`formal` 不带 `--with-brain`，和现在 DeepSeek 不通时一样。大脑是标记文件里单独的开关，见第 9 节。
 
 ## 2. 启用、停用、切回
 
@@ -155,7 +155,7 @@ F9 阶段之前先写一份不用模型的 `f9_research.md`，F9 被杀掉时报
 ## 7. 失败隔离和隐私
 
 - `research_claude` 是软步骤，排在 ledger 之后，`ALL DONE` 早就写过，所以失败、超时、超预算都不影响 formal、ledger，当天不会记成 FAILED。
-- 代价：这一步的时间会推迟 `cron_daily_shadow.sh` 更新 `last_end` 和保留策略，最多 56 分钟（`timeout -k 60 3300`）。
+- 代价：这一步的时间会推迟 `cron_daily_shadow.sh` 更新 `last_end` 和保留策略，最多 56 分钟（`timeout -k 60 3300`）；开大脑时再加 21 分钟。
 - 内存：串行 dry run 峰值 3.08 GB（Judge 的扩展替身，多走了读公告的工具）。`ALL DONE` 晚于约 03:30 的日子，这一步会和 04:30 的 daily_v2 重叠，heavy 锁不覆盖 qm-daily 单元。DeepSeek research 以前也有这个重叠。
 - 网络：连接超时 20 秒，读超时 600 秒。
 - 请求过 `assert_public`，再对整个请求体过 `assert_public_body`（含工具定义和 system），命中就不发送。这个检查只还原一层转义，字符串里再嵌 JSON 时 `"equity":` 这类标记查不到；真实工具结果是单层的。
@@ -178,11 +178,71 @@ F9 阶段之前先写一份不用模型的 `f9_research.md`，F9 被杀掉时报
 - U22 的破发点 33.9% 算的是总费用 ≤ 0.50，不等于能完成 5 案。按模拟，读取占比 66% 时 95% 的日子完成 5 案，52.9% 时 57%，39.6% 时 10%，32.3% 时没有。
 - 只有 A1 有 U22 证据。A2–A4、A6、F9 在 Claude 上的质量、步数、费用都是外推。`status.json` 的 `usage` 会记录第一批实测，`read_share` 和 `bytes_per_token.min` 是最要看的两个数。
 
-## 9. 验证
+## 9. 大脑（Haiku，临时）
 
-`tests/test_line_a_claude_research.py`、`tests/test_line_a_daily_shadow_claude.py`；替身 dry run `scripts/line_a/u23_dry_run.py`（真实湖只读，账本和数据根在临时目录，联网 0 次）；模拟 `scripts/line_a/u23_sim.py`。
+用户决定 T-057 纸面账户的资金和持仓可以发给 Anthropic（主控 11-07 转达）。个人持仓库和真实账户规模绝不外发。
 
-## 10. 没有验证的内容
+**开关**：现有标记文件没有 `brain` 字段，大脑不运行，`daily_shadow.sh` 也不起进程。开大脑要在标记文件里加 `"brain": true`。删掉这个字段或写 `false` 就关闭，研究不受影响。
+
+| 项目 | 做法 | 位置 |
+|---|---|---|
+| 运行 | 软步骤 `brain_claude`，排在 `research_claude` 之后，`timeout -k 60 1200`。研究被 F6 证据陈旧跳过时大脑仍然运行，和 DeepSeek 分支相同 | `daily_shadow.sh` |
+| 调用 | `claude_brain.py` 调 `brain.run`，模型和研究相同 | `quantmind/line_a/claude_brain.py` |
+| 输入 | 日任务、正式计划读 `data/line_a_v2/`，研究读 Claude 根 | |
+| 输出 | Claude 根的 `research/daily/<as_of>/brain_memo.json`、`brain_run.json`、`brain_status.json`，`brain/flags_ledger.jsonl` | |
+| 账本 | 和研究同一个文件，每行有 `model`，`meta.role = A0` | |
+| 故障判定 | `rel_gate.py` 把 `brain_claude` 算 tail：非 0 退出判 partial，cron.log 写 STALE，不影响 V2 | |
+
+**为什么不在 `formal --with-brain` 里跑**：
+- 大脑要读当天研究，而 Claude 研究在 ledger 之后，formal 那时没有研究可读。
+- 挂起或被杀不能拖住 formal 和 ledger。formal 的 `report.md` 写在大脑之后，放在一起会被拖累。
+- 输出在 Claude 根，日报本来读不到，放进 formal 也不会显示。
+
+**代价**：日报没有大脑一节；研究请求只写进备忘，不进 5 案名单；`last_end` 再晚最多 21 分钟，合计最多 77 分钟。
+
+**预算**：标记开大脑时，研究在日上限里留 0.04 美元（投影 ≤ 0.03，再加最后一步的占额）：案例阶段停在 0.445，F9 停在 0.46，大脑到 0.50。投影是把 6 次 / 天、10.7 万入、0.9 万出乘 U22 在 A1 上的系数 [推断]。
+
+- **份额先维持 0.04**，跑 3 个交易日后看 `brain_status.json` 的 `usage_a0`，按实测再定。
+- **准入**：当天剩余不足 `BRAIN_MIN_USD` 就不开跑，0 次发送，退出码 3。`BRAIN_MIN_USD` 就是 `BRAIN_RESERVE_USD`（0.04 美元），不是第二个数。
+- **为什么是 0.04**：Judge 按投影的请求形状实测，共 7 步：
+
+| 当天剩余（美元） | 发出的步数 | 花费（美元） | 标记 |
+|---|---|---|---|
+| 0.0301 | 5 / 7 | 0.0214 | 0 |
+| 0.035 | 6 / 7 | 0.0257 | 0 |
+| 0.040 | 7 / 7，跑完 | | 有 |
+
+  剩余不足 0.04 的日子，钱花了也跑不完。这是投影的请求形状，不是 Haiku 的实测。
+- **途中到线或比值击穿**：写 `state = budget` 的 `brain_status.json`（含 `cap_stop`、`usage_a0`），退出码 3，不写标记，花掉的钱记在账本里。
+
+**这个份额的代价很明显**。开大脑时第 4 节的模拟变成（40 天，不含大脑自己的调用）：
+
+| 读取占比 | 5 案 / 4 案 / 3 案（天） | 平均完成 | 第 5 名额完成率 | 不开大脑时平均完成 |
+|---|---|---|---|---|
+| 66% | 20 / 20 / 0 | 4.50 | 50% | 4.95 |
+| 52.8% | 2 / 38 / 0 | 4.05 | 5% | 4.58 |
+| 39.6% | 0 / 37 / 3 | 3.92 | 0% | 4.10 |
+| 32.3% | 0 / 32 / 8 | 3.80 | 0% | 3.98 |
+| 18.4% | 0 / 11 / 29 | 3.27 | 0% | 3.90 |
+| 66%，m_o 再高 30% | 0 / 37 / 3 | 3.92 | 0% | 4.00 |
+
+名额 1–3 仍然全部完成。
+
+**隐私**：
+- 只放开纸面账户字段 `PAPER_FIELDS`，只在 `ClaudeLLM.allow_paper = True` 时，只有 `claude_brain.py` 传。研究路径不变。
+- 发送前 `assert_paper_formal` 核对资金档和 aum 同时等于代码里写死的 `PAPER_TIERS`（T-057 三档）和 `configs/line_a_v2/formal.yaml`，不同就拒绝。用户同意的是这三档，改 yaml 放不开。
+- `formal_plan` 只取白名单字段；`PERSONAL_MARKERS` 和 `PRIVATE_PATTERNS` 在任何路径都拦。
+- 大脑代码不读个人持仓库，测试用运行时审计钩子确认。
+
+**T-056**：Haiku 的标记不计入 T-056，单列为 `T-056-H`，只作描述。到 11-30 合起来也到不了 ≥ 40 个交易日。见 qmv2 的 `docs/v2/prereg/T-056_brain_haiku_model_change.md`。
+
+**没有验证**：Haiku 跑大脑的步数、费用、标记质量；0.04 美元的份额够不够。第一天看 `brain_status.json` 的 `usage_a0`。
+
+## 10. 验证
+
+`tests/test_line_a_claude_research.py`、`tests/test_line_a_claude_brain.py`、`tests/test_line_a_daily_shadow_claude.py`；替身 dry run `scripts/line_a/u23_dry_run.py`（真实湖只读，账本和数据根在临时目录，联网 0 次）；模拟 `scripts/line_a/u23_sim.py`。
+
+## 11. 没有验证的内容
 
 - 从未真实调用过，所以请求没有被 Anthropic 接受过。缓存臂的请求体和 U22 的 HCL 结构相同，`_body` 与 qmv2 `ExternalLLM` 逐字节比过，但 HCL 只跑过 A1。
 - 校园网能不能连上 `api.anthropic.com`：证书校验失败时停止，不发送。

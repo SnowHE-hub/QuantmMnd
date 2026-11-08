@@ -985,7 +985,7 @@ def test_downstream_roots_are_fixed_to_deepseek_root():
         src = (repo / f"quantmind/line_a/{name}.py").read_text(encoding="utf-8")
         assert 'OUT = ROOT / "data/line_a_v2"\n' in src
     hits = [p for p in (repo / "quantmind").rglob("*.py") if "line_a_v2_claude" in p.read_text(encoding="utf-8", errors="ignore")]
-    assert [str(p.relative_to(repo)) for p in hits] == ["quantmind/line_a/claude_research.py"]
+    assert sorted(str(p.relative_to(repo)) for p in hits) == ["quantmind/line_a/claude_brain.py", "quantmind/line_a/claude_research.py"]
     for p in [*(repo / "quantmind/line_a").glob("*.py"), *(repo / "scripts/line_a").glob("*")]:
         if p.is_file():
             t = p.read_text(encoding="utf-8", errors="ignore")

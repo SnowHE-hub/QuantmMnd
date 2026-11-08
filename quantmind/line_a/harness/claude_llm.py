@@ -65,8 +65,11 @@ FINISH = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "
 # A2–A6 没有实测。结算时核对，低于 2 就停
 BYTES_PER_TOKEN_MIN = 2.0
 # 整个请求体里不该出现的东西：formal_plan 工具和账户配置的字段名（U22 同一份清单）
-PRIVATE_MARKERS = ("aum_1e", "formal_plan", "next_rebalance", "orders_next_open", '"equity":', '"cash":',
-                   "holdings_latest", "/.local/share/quantmind/personal")
+# T-057 纸面账户的字段：用户决定可以发给 Anthropic，只在大脑路径放开（ClaudeLLM.allow_paper）。研究路径照旧拦
+PAPER_FIELDS = ("aum_1e", "formal_plan", "next_rebalance", "orders_next_open", '"equity":', '"cash":')
+# 个人持仓库和真实账户规模：任何路径都不放开
+PERSONAL_MARKERS = ("holdings_latest", "/.local/share/quantmind/personal", "holdings_db", "personal_holdings", "real_aum")
+PRIVATE_MARKERS = PAPER_FIELDS + PERSONAL_MARKERS
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TLOCKS: dict[str, threading.Lock] = {}
 _TLOCKS_GUARD = threading.Lock()
@@ -80,13 +83,14 @@ class DailyCapExceeded(BudgetExceededError):
     """美元日上限到线：这次请求没有发出。"""
 
 
-def assert_public_body(body: dict) -> None:
-    """整个请求体（system、工具定义、全部消息）过一遍；证据是字符串里的 JSON，引号被转义过，先还原。"""
+def assert_public_body(body: dict, *, allow_paper: bool = False) -> None:
+    """整个请求体（system、工具定义、全部消息）过一遍；证据是字符串里的 JSON，引号被转义过，先还原。
+    allow_paper 只放开 PAPER_FIELDS，只有大脑路径传。"""
     text = canonical(body).replace('\\"', '"')
     for pat in PRIVATE_PATTERNS:
         if re.search(pat, text, flags=re.IGNORECASE):
             raise PrivateContentError(f"request contains a private-content marker ({pat}); not sent")
-    for m in PRIVATE_MARKERS:
+    for m in PERSONAL_MARKERS if allow_paper else PRIVATE_MARKERS:
         if m in text:
             raise PrivateContentError(f"request contains a private field marker ({m}); not sent")
 
@@ -526,6 +530,7 @@ class ClaudeLLM(LLM):
     key_fn: Any = field(default=None, repr=False)     # () -> str，发送那一刻才调用
     min_max_tokens: int = 0                  # F9 的 3,000 不够 effort high 的思考，调用方可以抬高下限
     log: Any = field(default=print, repr=False)
+    allow_paper: bool = False                # 只有大脑路径为 True：放开 T-057 纸面账户的字段
 
     def __post_init__(self):
         if self.budget is None or self.gate is None:
@@ -596,7 +601,7 @@ class ClaudeLLM(LLM):
         assert_public(messages)
         max_tokens = max(max_tokens, self.min_max_tokens)
         body = self.body(messages, tools, json_mode or schema is not None, max_tokens)
-        assert_public_body(body)
+        assert_public_body(body, allow_paper=self.allow_paper)
         rh = _sha(canonical({"provider": "claude", "body": body}))
         cpath = self.cache_dir / f"{rh}.json" if self.cache_dir else None
         if cpath is not None and cpath.exists():

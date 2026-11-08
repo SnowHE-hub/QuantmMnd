@@ -21,6 +21,7 @@ echo "$(basename "$0") $*" >> "$FAKE_LOG"
 [ "$1" = "-c" ] && { echo 2026-11-05; exit 0; }
 case "$*" in
   *claude_research*) [ -n "${FAKE_CLAUDE_SLEEP:-}" ] && sleep "$FAKE_CLAUDE_SLEEP"; exit "${FAKE_CLAUDE_RC:-0}";;
+  *claude_brain*) [ -n "${FAKE_BRAIN_SLEEP:-}" ] && sleep "$FAKE_BRAIN_SLEEP"; exit "${FAKE_BRAIN_RC:-0}";;
   *quantmind.line_a.formal*) exit "${FAKE_FORMAL_RC:-0}";;
 esac
 exit 0
@@ -58,7 +59,7 @@ def _setup(tmp: Path, text: str, *, marker: bool, sub: tuple[str, str] | None = 
     assert "/home/lenovo" not in text
     (tmp / "sc").mkdir()
     if marker:
-        (tmp / "sc/research_claude.json").write_text("{}")
+        (tmp / "sc/research_claude.json").write_text('{"model": "x", "brain": true}')
     s = tmp / "daily_shadow.sh"
     s.write_text(text)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
@@ -88,7 +89,7 @@ def test_deepseek_reachable_is_unchanged(tmp_path, marker):
     a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=0)
     b = _go(tmp_path / "new", _current(), marker=marker, curl_rc=0)
     _same(a, b)
-    assert not any("claude_research" in x for x in b["seq"])
+    assert not any("claude_research" in x or "claude_brain" in x for x in b["seq"])
     assert any("quantmind.line_a.pipeline research" in x for x in b["seq"])
     assert any("--with-brain" in x for x in b["seq"])
 
@@ -97,34 +98,58 @@ def test_marker_absent_is_unchanged_when_deepseek_down(tmp_path):
     a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
     b = _go(tmp_path / "new", _current(), marker=False, curl_rc=7)
     _same(a, b)
-    assert not any("claude_research" in x or "pipeline research" in x for x in b["seq"])
+    assert not any("claude_research" in x or "claude_brain" in x or "pipeline research" in x for x in b["seq"])
 
 
-def test_marker_present_only_appends_one_step_at_the_end(tmp_path):
-    """DeepSeek 不通 + 标记文件：formal、ledger 与现在相同，formal 不带大脑，Claude 只多一步，排在 ledger 之后。"""
+def test_marker_present_only_appends_steps_at_the_end(tmp_path):
+    """DeepSeek 不通 + 标记文件：formal、ledger 与现在相同，formal 不带大脑；末尾先研究、后大脑，都排在 ledger 之后。"""
     a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
     b = _go(tmp_path / "new", _current(), marker=True, curl_rc=7)
-    assert b["rc"] == 0 and b["seq"][:-1] == a["seq"]
-    assert "quantmind.line_a.claude_research --as-of 2026-11-05 --data-root T/R --marker T/sc/research_claude.json" in b["seq"][-1]
-    assert b["seq"][-1].startswith("py_gpu -u -m")
-    assert not any("--with-brain" in x or "pipeline research" in x or "brain" in x for x in b["seq"])
+    assert b["rc"] == 0 and b["seq"][:-2] == a["seq"]
+    assert "quantmind.line_a.claude_research --as-of 2026-11-05 --data-root T/R --marker T/sc/research_claude.json" in b["seq"][-2]
+    assert "quantmind.line_a.claude_brain --as-of 2026-11-05 --data-root T/R --marker T/sc/research_claude.json" in b["seq"][-1]
+    assert b["seq"][-1].startswith("py_gpu -u -m") and b["seq"][-2].startswith("py_gpu -u -m")
+    assert not any("--with-brain" in x or "pipeline research" in x for x in b["seq"])
     assert b["status"][:len(a["status"])] == a["status"]
-    assert b["status"][len(a["status"]):] == ["research_claude start TS", "research_claude exit 0 TS (soft)"]
+    assert b["status"][len(a["status"]):] == ["research_claude start TS", "research_claude exit 0 TS (soft)", "brain_claude start TS", "brain_claude exit 0 TS (soft)"]
 
 
 @pytest.mark.parametrize("rc", [1, 3, 137])
 def test_claude_failure_does_not_touch_production(tmp_path, rc):
     a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
     b = _go(tmp_path / "new", _current(), marker=True, curl_rc=7, env_extra={"FAKE_CLAUDE_RC": str(rc)})
-    assert b["rc"] == 0 and b["seq"][:-1] == a["seq"]
-    assert f"research_claude exit {rc} TS (soft)" in b["status"]
+    assert b["rc"] == 0 and b["seq"][:-2] == a["seq"]
+    assert f"research_claude exit {rc} TS (soft)" in b["status"] and "brain_claude exit 0 TS (soft)" in b["status"]
     assert "ALL DONE TS" in b["status"] and not any(x.startswith("STOP") for x in b["status"])     # cron 看 ALL DONE 判定 FAILED
 
 
 def test_claude_timeout_is_bounded_and_soft(tmp_path):
     b = _go(tmp_path, _current(), marker=True, curl_rc=7, env_extra={"FAKE_CLAUDE_SLEEP": "30"}, sub=("timeout -k 60 3300", "timeout -k 1 1"))
     assert b["rc"] == 0 and "research_claude exit 124 TS (soft)" in b["status"]
-    assert b["seq"][-2].startswith("py_gpu -u -m quantmind.line_a.ledger build")
+    assert b["seq"][-3].startswith("py_gpu -u -m quantmind.line_a.ledger build")
+
+
+@pytest.mark.parametrize("text", ["{}", '{"brain": false}', '{"model": "x"}', 'not json'])
+def test_marker_without_brain_true_starts_no_brain_process(tmp_path, text):
+    a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
+    b = _go(tmp_path / "new", _current(), marker=True, curl_rc=7, sub=("[ -f \"$CM\" ] && CLAUDE_RESEARCH=1", f"printf '%s' '{text}' > \"$CM\"; [ -f \"$CM\" ] && CLAUDE_RESEARCH=1"))
+    assert b["rc"] == 0 and b["seq"][:-1] == a["seq"] and "claude_research" in b["seq"][-1]
+    assert not any("claude_brain" in x for x in b["seq"])
+    assert not any(x.startswith("brain_claude") for x in b["status"])
+
+
+@pytest.mark.parametrize("rc", [1, 3, 137])
+def test_brain_failure_does_not_touch_production(tmp_path, rc):
+    a = _go(tmp_path / "base", _baseline(), marker=False, curl_rc=7)
+    b = _go(tmp_path / "new", _current(), marker=True, curl_rc=7, env_extra={"FAKE_BRAIN_RC": str(rc)})
+    assert b["rc"] == 0 and b["seq"][:-2] == a["seq"]
+    assert f"brain_claude exit {rc} TS (soft)" in b["status"]
+    assert "ALL DONE TS" in b["status"] and not any(x.startswith("STOP") for x in b["status"])
+
+
+def test_brain_timeout_is_bounded_and_soft(tmp_path):
+    b = _go(tmp_path, _current(), marker=True, curl_rc=7, env_extra={"FAKE_BRAIN_SLEEP": "30"}, sub=("timeout -k 60 1200", "timeout -k 1 1"))
+    assert b["rc"] == 0 and "brain_claude exit 124 TS (soft)" in b["status"]
 
 
 def test_formal_failure_still_runs_ledger_and_claude(tmp_path):
@@ -137,8 +162,10 @@ def test_rerun_skips_finished_claude_step(tmp_path):
     env["FAKE_CURL_RC"] = "7"
     for _ in range(2):
         subprocess.run(["bash", str(s), "2026-11-05", "2026-11-04"], env=env, capture_output=True, text=True, timeout=50, check=True)
-    assert sum("claude_research" in x for x in (tmp_path / "exec.log").read_text().splitlines()) == 1
-    assert "research_claude skip (done)" in (tmp_path / "sc/logs/daily/20261105/status").read_text()
+    log = (tmp_path / "exec.log").read_text().splitlines()
+    assert sum("claude_research" in x for x in log) == 1 and sum("claude_brain" in x for x in log) == 1
+    st = (tmp_path / "sc/logs/daily/20261105/status").read_text()
+    assert "research_claude skip (done)" in st and "brain_claude skip (done)" in st
 
 
 def test_marker_path_lives_under_scratch_and_switch_is_a_file_test():
