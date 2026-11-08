@@ -8,6 +8,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta, timezone
@@ -298,6 +299,173 @@ def test_verify_waits_for_writer_lock(chain, cal):
         fcntl.flock(lk, fcntl.LOCK_UN)
     out = p.communicate(timeout=30)[0]
     assert out.startswith("True") and float(out.split()[1]) >= 1.0
+
+
+# ---------------------------------------------------------------------------- 键索引（预登记 V12）
+def _count(monkeypatch, name):
+    n = []
+    real = getattr(Chain, name)
+
+    def wrap(self, *a, **k):
+        n.append(1)
+        return real(self, *a, **k)
+    monkeypatch.setattr(Chain, name, wrap)
+    return n
+
+
+def test_append_does_not_read_whole_chain(chain, monkeypatch):
+    """索引对得上时，独占锁里不读整条链：持锁时间不随链长增长。"""
+    _three(chain)
+
+    def boom(self):
+        raise AssertionError("不该读整条链")
+    monkeypatch.setattr(Chain, "_read", boom)
+    chain.append(ev("d"))
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    chain.append({"kind": "user_action", "item_id": "x", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+
+
+def test_rebuild_only_when_needed(chain, monkeypatch):
+    n = _count(monkeypatch, "_rebuild_index")
+    _three(chain)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("e"))
+    assert len(n) == 1                                               # 只有第一次（索引还不存在）
+
+
+def test_existing_chain_without_index_keeps_uniqueness(chain, cal):
+    """升级前写的链没有索引：第一次追加时从链上重建，旧键照样挡住。"""
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("z"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 4
+
+
+@pytest.mark.parametrize("step", ["_write_key", "_write_meta"])
+def test_crash_after_append_before_index_is_detected(chain, cal, monkeypatch, step):
+    """追加之后、索引写完之前崩溃：下次 index.json 和链尾对不上，重建后同一个键不能再写。"""
+    _three(chain)
+    real = getattr(Chain, step)
+    hits = []
+
+    def crash(self, *a, **k):
+        if not hits:
+            hits.append(1)
+            raise OSError("崩溃")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Chain, step, crash)
+    with pytest.raises(OSError):
+        chain.append(ev("d"))
+    assert len(chain.read()) == 4                                     # 那一行已经落盘
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("d"))
+    assert len(n) == 1
+    chain.append(ev("e"))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 5
+
+
+def test_meta_with_wrong_hash_triggers_rebuild(chain, monkeypatch):
+    _three(chain)
+    m = json.loads(chain.index_meta.read_text())
+    chain.index_meta.write_text(json.dumps(m | {"hash": "f" * 64}))
+    n = _count(monkeypatch, "_rebuild_index")
+    chain.append(ev("d"))
+    assert len(n) == 1
+
+
+def test_meta_with_wrong_seq_triggers_rebuild(chain, monkeypatch):
+    _three(chain)
+    m = json.loads(chain.index_meta.read_text())
+    chain.index_meta.write_text(json.dumps(m | {"seq": 2}))
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("c"))
+    assert len(n) == 1
+
+
+def test_stale_index_after_truncation_does_not_block_new_event(chain, cal, monkeypatch):
+    """链尾被截掉之后，索引里还留着被截掉那条的键：不能把它当重复吞掉。"""
+    _three(chain)
+    writable(chain)
+    chain.path.write_text("\n".join(chain.path.read_text(encoding="utf-8").splitlines()[:2]) + "\n", encoding="utf-8")
+    chain.head_path.unlink()
+    chain.append(ev("c"))
+    assert [r["key"] for r in chain.read()] == ["a", "b", "c"]
+
+
+def test_phantom_key_file_does_not_drop_event(chain, cal):
+    """伪造或残留的键文件（指向别的行）不能让新事件被当成重复。"""
+    _three(chain)
+    p = chain._key_path("新的")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("1 0", encoding="utf-8")                           # 指向第一行，那一行的键是 a
+    chain.append(ev("新的"))
+    assert chain.read()[-1]["key"] == "新的" and chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("junk", ["", "乱码", "9 99999999", "1 1"])
+def test_garbage_key_file_does_not_drop_event(chain, cal, junk):
+    _three(chain)
+    p = chain._key_path("新的")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(junk, encoding="utf-8")
+    chain.append(ev("新的"))
+    assert chain.read()[-1]["key"] == "新的" and chain.verify(cal)["ok"]
+
+
+def test_known_limit_deleted_key_file_allows_duplicate_but_verify_catches(chain, cal):
+    """局限：index.json 对得上、但有人删了某个键文件，同一个键会被再写一次。只能是有意篡改，verify 会报。"""
+    _three(chain)
+    chain._key_path("b").unlink()
+    chain.append(ev("b"))
+    assert any("重复的唯一键" in e for e in chain.verify(cal)["errors"])
+
+
+def test_tail_handles_long_last_line(chain, cal):
+    chain.append(ev("a") | {"note": "长" * 50000})
+    chain.append(ev("b") | {"note": "长" * 70000})
+    assert chain._tail()["key"] == "b"
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert chain.verify(cal)["ok"]
+
+
+def test_partial_last_line_refuses_append(chain):
+    _three(chain)
+    writable(chain)
+    with open(chain.path, "a", encoding="utf-8") as f:
+        f.write('{"seq": 4, "ha')
+    with pytest.raises(json.JSONDecodeError):
+        chain.append(ev("d"))
+
+
+def test_chain_deleted_but_index_left_rebuilds(chain, cal):
+    _three(chain)
+    writable(chain)
+    chain.path.unlink()
+    chain.head_path.unlink()
+    chain.append(ev("a"))
+    assert [r["seq"] for r in chain.read()] == [1] and chain.verify(cal)["ok"]
+
+
+def test_concurrent_writers_unique_keys_under_index(chain, cal):
+    """4 个进程抢同一组键：每个键只写一次。"""
+    chain.root.mkdir(parents=True)
+    w = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(25):\n    try: c.append({'kind':'drift','key':f'k{i}','decision_date':'2026-11-06','section':'veto','old_sha256':'0','new_sha256':'1'})\n"
+         "    except DuplicateKeyError: pass")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", w, str(chain.root)], cwd=REPO, env=env) for _ in range(4)]
+    assert all(p.wait(timeout=60) == 0 for p in ps)
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 25
 
 
 def _rewrite(c: Chain, rows: list[dict]):

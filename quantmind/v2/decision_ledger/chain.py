@@ -3,6 +3,10 @@
 每行一条事件，hash = sha256(prev_hash + 规范化 JSON(除 hash 外的全部字段))。
 recorded_at、frozen_at、backfilled、reconstructed、late 都在这里、在锁内用系统时钟定下，调用方传不进来。
 唯一键 key：同一个 key 只能写一次（freeze:D:段、score:D:段:h、drift:...）。
+
+独占锁里只读链尾一行、查一个键（index/ 下一个键一个小文件），持锁时间不随链长增长（预登记 V12）。
+索引只是缓存：链尾的 seq、hash 和 index.json 对不上就整个重建；键文件说“已存在”要回链上核对那一行。
+verify 不看索引，自己读整条链查重复键。
 """
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +71,103 @@ class Chain:
             return []
         return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
+    # ------------------------------------------------------------------ 索引（调用方已持独占锁）
+    @property
+    def index_dir(self) -> Path:
+        return self.root / "index"
+
+    @property
+    def index_meta(self) -> Path:
+        return self.root / "index.json"
+
+    def _tail(self) -> dict | None:
+        """链尾一行。从文件末尾往回读到上一个换行，代价只和最后一行的长度有关。"""
+        if not self.path.exists():
+            return None
+        with open(self.path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            buf = b""
+            while pos > 0:
+                step = min(65536, pos)
+                pos -= step
+                f.seek(pos)
+                buf = f.read(step) + buf
+                body = buf.rstrip(b"\n")
+                i = body.rfind(b"\n")
+                if i >= 0:
+                    return json.loads(body[i + 1:])
+            body = buf.rstrip(b"\n")
+            return json.loads(body) if body else None
+
+    def _key_path(self, key: str) -> Path:
+        h = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return self.index_dir / h[:2] / h
+
+    def _index_ok(self, tail: dict | None) -> bool:
+        try:
+            m = json.loads(self.index_meta.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return False
+        if tail is None:
+            return m.get("seq") == 0
+        return m.get("seq") == tail["seq"] and m.get("hash") == tail["hash"]
+
+    def _write_meta(self, seq: int, h: str | None) -> None:
+        tmp = self.index_meta.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"seq": seq, "hash": h}), encoding="utf-8")
+        os.replace(tmp, self.index_meta)
+
+    def _write_key(self, key: str, seq: int, offset: int) -> None:
+        p = self._key_path(key)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{seq} {offset}", encoding="utf-8")
+
+    def _rebuild_index(self) -> None:
+        """从链上整个重建。只在索引对不上时走这里（崩溃、丢失、被改），代价随链长增长。"""
+        tmp = self.root / f"index.rebuild.{os.getpid()}"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        last = None
+        if self.path.exists():
+            data = self.path.read_bytes()
+            off = 0
+            for line in data.splitlines(keepends=True):
+                if line.strip():
+                    r = json.loads(line)
+                    last = r
+                    k = r.get("key")
+                    if k is not None:
+                        h = hashlib.sha256(k.encode("utf-8")).hexdigest()
+                        p = tmp / h[:2] / h
+                        if not p.exists():                     # 链上有重复键时留第一条，verify 会报
+                            p.parent.mkdir(exist_ok=True)
+                            p.write_text(f"{r['seq']} {off}", encoding="utf-8")
+                off += len(line)
+        old = self.root / f"index.old.{os.getpid()}"
+        if self.index_dir.exists():
+            os.replace(self.index_dir, old)
+        os.replace(tmp, self.index_dir)
+        shutil.rmtree(old, ignore_errors=True)
+        self._write_meta(last["seq"] if last else 0, last["hash"] if last else None)
+
+    def _key_status(self, key: str) -> bool | None:
+        """True 链上有；False 没有；None 键文件和链对不上（索引坏了）。"""
+        p = self._key_path(key)
+        try:
+            seq, off = p.read_text(encoding="utf-8").split()
+        except FileNotFoundError:
+            return False
+        except ValueError:
+            return None
+        try:                                                     # 链文件打不开、偏移越界、那一行坏了，都算索引坏了
+            with open(self.path, "rb") as f:
+                f.seek(int(off))
+                r = json.loads(f.readline())
+        except (OSError, ValueError):
+            return None
+        return True if r.get("key") == key and r.get("seq") == int(seq) else None
+
     def append(self, event: dict, *, block: bool = True) -> dict:
         """写一条事件，返回完整记录。调用方不能指定受保护字段。
 
@@ -83,15 +185,24 @@ class Chain:
                 fcntl.flock(lk, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
-            rows = self._read()
+            tail = self._tail()
+            if not self._index_ok(tail):
+                self._rebuild_index()
             key = event.get("key")
-            if key is not None and any(r.get("key") == key for r in rows):
-                raise DuplicateKeyError(key)
+            if key is not None:
+                st = self._key_status(key)
+                if st is None:                                   # 键文件指向的那一行对不上：重建后再查
+                    self._rebuild_index()
+                    st = self._key_status(key)
+                    if st is None:
+                        raise ChainError(f"重建索引后键仍对不上：{key}")
+                if st:
+                    raise DuplicateKeyError(key)
             now = self.clock()
-            if rows and now < parse_ts(rows[-1]["recorded_at"]):
-                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {rows[-1]['recorded_at']}")
-            rec = {"schema": SCHEMA, **event, "seq": rows[-1]["seq"] + 1 if rows else 1, "recorded_at": iso(now),
-                   "prev_hash": rows[-1]["hash"] if rows else GENESIS}
+            if tail and now < parse_ts(tail["recorded_at"]):
+                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {tail['recorded_at']}")
+            rec = {"schema": SCHEMA, **event, "seq": tail["seq"] + 1 if tail else 1, "recorded_at": iso(now),
+                   "prev_hash": tail["hash"] if tail else GENESIS}
             if event["kind"] == "freeze":
                 rec["frozen_at"] = rec["recorded_at"]
                 rec["backfilled"] = now >= parse_ts(rec["result_visible_at"])
@@ -103,11 +214,16 @@ class Chain:
                 os.chmod(self.path, 0o644)
             fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
             try:
+                offset = os.fstat(fd).st_size                     # 持独占锁，没人同时追加
                 os.write(fd, (canonical(rec) + "\n").encode("utf-8"))
                 os.fsync(fd)
             finally:
                 os.close(fd)
             os.chmod(self.path, 0o444)
+            # 顺序：链 → 键文件 → index.json → head.json。任何一步之前崩溃，下次 index.json 和链尾对不上，整个重建
+            if key is not None:
+                self._write_key(key, rec["seq"], offset)
+            self._write_meta(rec["seq"], rec["hash"])
             tmp = self.head_path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"seq": rec["seq"], "hash": rec["hash"], "recorded_at": rec["recorded_at"]}), encoding="utf-8")
             os.replace(tmp, self.head_path)
