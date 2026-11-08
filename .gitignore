@@ -205,3 +205,6 @@ state/daemon.takeover.json
 state/.daemon_woke
 state/daemon.takeover.json.*
 state/.takeover_*
+
+# 决策账本页面旁路的盐，绝不进库
+data/line_a_v2/v2/decision_ledger/views/.salt*

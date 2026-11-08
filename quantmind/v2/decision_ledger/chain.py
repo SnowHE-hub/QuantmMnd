@@ -31,6 +31,10 @@ class DuplicateKeyError(ChainError):
     pass
 
 
+class ChainBusyError(ChainError):
+    """block=False 时拿不到锁。"""
+
+
 def canonical(rec: dict) -> str:
     return json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -62,8 +66,11 @@ class Chain:
             return []
         return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
-    def append(self, event: dict) -> dict:
-        """写一条事件，返回完整记录。调用方不能指定受保护字段。"""
+    def append(self, event: dict, *, block: bool = True) -> dict:
+        """写一条事件，返回完整记录。调用方不能指定受保护字段。
+
+        block=False 给接口请求用：拿不到锁就抛 ChainBusyError，不让页面等锁。
+        """
         bad = [k for k in PROTECTED if k in event]
         if bad:
             raise ChainError(f"调用方不能指定：{bad}")
@@ -72,7 +79,10 @@ class Chain:
         assert_clean(event)
         self.root.mkdir(parents=True, exist_ok=True)
         with open(self.lock_path, "a+", encoding="utf-8") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise ChainBusyError(str(self.root.name)) from e
             rows = self._read()
             key = event.get("key")
             if key is not None and any(r.get("key") == key for r in rows):
@@ -148,7 +158,7 @@ class Chain:
                 errors += self._check_freeze(where, r, cal)
                 items |= {x["item_id"] for x in r.get("items", [])}
             elif r.get("kind") == "view":
-                views.add(r["sha256"][:16])
+                views.add(r["digest"][:16])
             elif r.get("kind") == "user_action":
                 iid = str(r.get("item_id"))
                 known = iid.split(":")[1] in views if iid.startswith("pv:") and iid.count(":") == 2 else iid in items

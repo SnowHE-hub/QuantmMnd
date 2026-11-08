@@ -137,12 +137,22 @@ def test_each_page_writes_one_event(api, vc, url, params, page):
     assert r.status_code == 200
     ev = rows(vc)
     assert [(e["kind"], e["page"], e["decision_date"]) for e in ev] == [("view", page, D)]
-    assert r.json()["view"] == {"sha256": ev[0]["sha256"], "page": page, "decision_date": D}
+    assert r.json()["view"] == {"digest": ev[0]["digest"], "page": page, "decision_date": D}
 
 
-def test_capital_header_counts_as_personal(api, vc):
-    assert api.get(PM, headers={"X-QM-Capital": "200000"}).status_code == 200
-    assert [e["page"] for e in rows(vc)] == ["premarket"]
+def test_capital_header_only_writes_nothing(api, tmp_path, monkeypatch):
+    """只带本金头：页面 = 公开计划 + 本金。Fable 验收在这条路径上反推出了本金。"""
+    monkeypatch.setattr("quantmind.v2.premarket.build.build_plan", lambda inp, **k: plan_out(k.get("capital"), rows_=False))
+    r = api.get(PM, headers={"X-QM-Capital": "200000"})
+    assert r.status_code == 200 and "view" not in r.json()
+    assert not (tmp_path / "led").exists()
+
+
+def test_account_without_holdings_writes_nothing(api, tmp_path, monkeypatch):
+    monkeypatch.setattr("quantmind.v2.premarket.build.build_plan", lambda inp, **k: plan_out(200000.0, rows_=False))
+    r = api.get(PM, params={"account": "a"})
+    assert r.status_code == 200 and "view" not in r.json()
+    assert not (tmp_path / "led").exists()
 
 
 @pytest.mark.parametrize("url", [PM, PS])
@@ -163,7 +173,7 @@ def test_error_page_writes_nothing(api, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------- 内容
-ALLOWED = {"schema", "kind", "key", "page", "decision_date", "sha256", "seq", "recorded_at", "prev_hash", "hash"}
+ALLOWED = {"schema", "kind", "key", "page", "decision_date", "digest", "seq", "recorded_at", "prev_hash", "hash"}
 
 
 def test_event_fields_are_a_whitelist(api, vc):
@@ -177,7 +187,7 @@ def test_no_content_reaches_disk(api, tmp_path):
     for u in (PM, DG, f"{DG}/600519.SH", PS):
         api.get(u, params={"account": "a"})
     d = tmp_path / "led" / "views"
-    raw = "".join(p.read_text(encoding="utf-8") for p in d.iterdir() if p.is_file())
+    raw = "".join(p.read_text(encoding="utf-8") for p in d.iterdir() if p.is_file() and p.name != ".salt")
     for s in SECRET:
         assert s not in raw
     assert find_violation([json.loads(x) for x in (d / "chain.jsonl").read_text(encoding="utf-8").splitlines()]) is None
@@ -194,14 +204,14 @@ def test_changed_page_new_event(api, vc):
     api.app.state.diag = diag(-0.24)
     api.get(DG, params={"account": "a"})
     ev = rows(vc)
-    assert len(ev) == 2 and ev[0]["sha256"] != ev[1]["sha256"]
+    assert len(ev) == 2 and ev[0]["digest"] != ev[1]["digest"]
 
 
 def test_digest_reproducible_from_saved_response(api, vc):
     """保存响应、再经 JSON 来回：复算的摘要和链上一样。"""
     for u in (PM, DG, f"{DG}/600519.SH", PS):
         j = json.loads(api.get(u, params={"account": "a"}).text)
-        assert vw.check_page(rows(vc), j)["sha256"] == j["view"]["sha256"]
+        assert vw.check_page(rows(vc), j)["digest"] == j["view"]["digest"]
 
 
 def test_cached_postmarket_object_is_not_mutated():
@@ -209,11 +219,196 @@ def test_cached_postmarket_object_is_not_mutated():
     assert "view" in vw.stamp("postmarket", D, res) and "view" not in res
 
 
+# ---------------------------------------------------------------------------- 固定向量（openssl 独立算出）
+SALT = bytes(range(32))
+VEC_PAYLOAD = {"b": 1, "a": "中", "view": {"x": 1}, "c": [{"decision_item_id": "旧", "d": 2.5}]}
+VEC_BODY = '{"a":"中","b":1,"c":[{"d":2.5}]}'.encode()
+VEC_DIGEST = "41b4ac463e9d93dfdc6112510b8307d932f8adfbd7dfd50e842a33ddb3b9dedf"
+VEC_ROW = "feac6f16feeffe5c6c9cd192486bf5d1205bc8e63d642b1892be0ef26c603f63"
+
+
+def test_canonical_bytes_fixed_vector():
+    """键排序、中文不转义、去掉本模块的字段。"""
+    assert vw.page_bytes(VEC_PAYLOAD) == VEC_BODY
+
+
+def test_hmac_fixed_vector():
+    assert vw.page_digest(SALT, VEC_BODY) == VEC_DIGEST
+    assert vw.row_id(SALT, VEC_DIGEST, VEC_BODY, "600519.SH", "止损卖出") == f"pv:{VEC_DIGEST[:16]}:{VEC_ROW[:16]}"
+
+
+def _set_salt(salt=SALT, mode=0o600):
+    p = vw.salt_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(salt)
+    os.chmod(p, mode)
+    return p
+
+
+def test_stamp_uses_salt_fixed_vector(vc):
+    _set_salt()
+    assert vw.stamp("diagnosis", D, dict(VEC_PAYLOAD))["view"]["digest"] == VEC_DIGEST
+    assert rows(vc)[0]["digest"] == VEC_DIGEST
+
+
+def test_same_digest_on_two_pages_is_two_events(vc):
+    """唯一键含 page：同一内容出现在两种页面，各记一条。"""
+    _set_salt()
+    vw.stamp("diagnosis", D, {"x": 1})
+    vw.stamp("postmarket", D, {"x": 1})
+    assert [e["page"] for e in rows(vc)] == ["diagnosis", "postmarket"]
+
+
+# ---------------------------------------------------------------------------- 盐
+def test_salt_created_0600_32_bytes_with_local_gitignore(api):
+    api.get(DG, params={"account": "a"})
+    p = vw.salt_path()
+    assert (p.stat().st_mode & 0o777) == 0o600 and len(p.read_bytes()) == 32
+    assert (p.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert not list(p.parent.glob(".salt.*"))
+
+
+def test_salt_is_stable_across_requests(api):
+    api.get(DG, params={"account": "a"})
+    a = vw.load_salt()
+    api.app.state.diag = diag(-0.24)
+    api.get(DG, params={"account": "a"})
+    assert vw.load_salt() == a
+
+
+def test_salt_never_reaches_chain_status_or_stdout(api, tmp_path, cal, capsys):
+    from quantmind.v2.decision_ledger.__main__ import write_status
+    j = api.get(DG, params={"account": "a"}).json()
+    h = vw.load_salt().hex()
+    root = tmp_path / "led"
+    write_status(root, Chain(root), cal, D, None)
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(j), encoding="utf-8")
+    cli(["views"])
+    cli(["view-check", "--file", str(f)])
+    cli(["verify"])
+    out = capsys.readouterr()
+    assert h not in out.out + out.err
+    for p in root.rglob("*"):
+        if p.is_file() and p.name != ".salt":
+            assert h not in p.read_bytes().hex() and h not in p.read_text(encoding="utf-8", errors="ignore")
+
+
+def test_plain_sha256_of_page_is_not_on_the_chain(api, vc):
+    """反推攻击：拿猜出的页面算裸 sha256，链上查不到；没有盐也算不出。"""
+    j = api.get(DG, params={"account": "a"}).json()
+    body = vw.page_bytes(j)
+    assert hashlib.sha256(body).hexdigest() != rows(vc)[0]["digest"]
+    assert vw.page_digest(b"\0" * 32, body) != rows(vc)[0]["digest"]
+    assert vw.page_digest(vw.load_salt(), body) == rows(vc)[0]["digest"]
+
+
+@pytest.mark.parametrize(("salt", "mode"), [(SALT, 0o644), (SALT, 0o640), (b"short", 0o600)])
+def test_bad_salt_skips_event_page_still_fine(api, vc, salt, mode):
+    _set_salt(salt, mode)
+    r = api.get(DG, params={"account": "a"})
+    assert r.status_code == 200 and "view" not in r.json() and "decision_item_id" not in r.json()["holdings"][0]
+    assert not vc.path.exists()
+
+
+def test_view_check_never_creates_salt(api, tmp_path, capsys):
+    j = api.get(DG, params={"account": "a"}).json()
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(j), encoding="utf-8")
+    vw.salt_path().unlink()
+    assert cli(["view-check", "--file", str(f)]) == 2
+    assert not vw.salt_path().exists()
+
+
+def test_view_check_with_new_salt_finds_nothing(api, tmp_path, capsys):
+    """盐丢了：旧事件验证不了，这是有意的取舍。链本身还能校验。"""
+    j = api.get(DG, params={"account": "a"}).json()
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(j), encoding="utf-8")
+    vw.salt_path().write_bytes(b"\1" * 32)
+    assert cli(["view-check", "--file", str(f)]) == 1
+    assert cli(["verify"]) == 0
+
+
+def test_view_check_js_resaved_json_does_not_match(api, tmp_path, capsys):
+    """C1：JSON.stringify 把 1.0 写成 1，摘要对不上；原始响应对得上。"""
+    r = api.get(PS, params={"account": "a"})
+    assert 'pnl":987654.32' in r.text
+    api.app.state.diag = {**diag(), "x": 1.0}
+    r = api.get(DG, params={"account": "a"})
+    f = tmp_path / "raw.json"
+    f.write_text(r.text, encoding="utf-8")
+    assert cli(["view-check", "--file", str(f)]) == 0
+    j = json.loads(r.text)
+    j["x"] = 1                                                       # JS 转存的效果
+    f.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
+    assert cli(["view-check", "--file", str(f)]) == 1
+
+
+def test_two_processes_create_salt_once(tmp_path):
+    code = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.views import load_salt\n"
+            "print(load_salt(Path(sys.argv[1]), create=True).hex())")
+    env = {**os.environ, "PYTHONPATH": "."}
+    root = tmp_path / "race"
+    ps = [subprocess.Popen([sys.executable, "-c", code, str(root)], cwd=REPO, env=env, stdout=subprocess.PIPE, text=True) for _ in range(4)]
+    out = {p.communicate(timeout=60)[0].strip() for p in ps}
+    assert len(out) == 1 and len(next(iter(out))) == 64
+
+
+def test_repo_ignores_salt_and_backup_skips_ledger():
+    assert "decision_ledger/views/.salt" in (REPO / ".gitignore").read_text(encoding="utf-8")
+    assert "line_a_v2" not in (REPO / "scripts/backup_to_external.sh").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------- 请求线程不等锁
+def test_busy_chain_skips_without_blocking(api, vc):
+    import fcntl
+    import time
+    vc.root.mkdir(parents=True)
+    with open(vc.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        t = time.monotonic()
+        r = api.get(DG, params={"account": "a"})
+        took = time.monotonic() - t
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    assert r.status_code == 200 and "view" not in r.json() and "decision_item_id" not in r.json()["holdings"][0] and took < 5
+    assert not vc.path.exists()
+    assert "view" in api.get(DG, params={"account": "a"}).json()                # 下次再记
+
+
+def test_blocking_append_still_waits_by_default(vc):
+    """命令行的写入不受影响：默认等锁。"""
+    import fcntl
+    import time
+
+    from quantmind.v2.decision_ledger.chain import ChainBusyError
+    vc.root.mkdir(parents=True)
+    ev = {"kind": "view", "key": "k", "page": "diagnosis", "decision_date": D, "digest": "a" * 64}
+    with open(vc.lock_path, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        with pytest.raises(ChainBusyError):
+            vc.append(ev, block=False)
+        code = ("from pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain\n"
+                f"Chain(Path({str(vc.root)!r})).append({ev!r})\nprint('ok')")
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=REPO, env={**os.environ, "PYTHONPATH": "."}, stdout=subprocess.PIPE, text=True)
+        time.sleep(1.5)
+        assert p.poll() is None
+        fcntl.flock(lk, fcntl.LOCK_UN)
+    assert p.communicate(timeout=30)[0].strip() == "ok"
+
+
 # ---------------------------------------------------------------------------- 行编号
+def test_same_holding_has_different_id_on_list_and_ticker_page(api):
+    """C5：编号属于页面的这一版，不属于这只股票。"""
+    a = api.get(DG, params={"account": "a"}).json()["holdings"][0]["decision_item_id"]
+    b = api.get(f"{DG}/600519.SH", params={"account": "a"}).json()["holding"]["decision_item_id"]
+    assert a != b
+
+
 def test_rows_get_item_ids(api):
     j = api.get(DG, params={"account": "a"}).json()
     ids = [h["decision_item_id"] for h in j["holdings"]]
-    assert len(set(ids)) == 2 and all(vw.ITEM_RE.match(i) for i in ids) and all(i.split(":")[1] == j["view"]["sha256"][:16] for i in ids)
+    assert len(set(ids)) == 2 and all(vw.ITEM_RE.match(i) for i in ids) and all(i.split(":")[1] == j["view"]["digest"][:16] for i in ids)
     p = api.get(PM, params={"account": "a"}).json()
     assert all(vw.ITEM_RE.match(r["decision_item_id"]) for r in p["holdings"]["rows"])
     assert vw.ITEM_RE.match(api.get(f"{DG}/600519.SH", params={"account": "a"}).json()["holding"]["decision_item_id"])
@@ -225,18 +420,20 @@ def test_item_id_stable_for_same_page(api):
 
 
 def test_item_id_cannot_be_enumerated_from_ledger(api):
-    """只拿账本里的摘要、枚举代码和动作，算不出行编号；有整页原文才行。"""
+    """只拿账本里的摘要、枚举代码和动作，算不出行编号；有盐和整页原文才行。"""
     j = api.get(DG, params={"account": "a"}).json()
-    iid, sha = j["holdings"][0]["decision_item_id"], j["view"]["sha256"]
-    guess = [hashlib.sha256(x.encode()).hexdigest()[:16] for x in (f"{sha}600519.SH止损卖出", f"row\0{sha}\0600519.SH\0止损卖出", f"{sha}\0600519.SH\0止损卖出")]
+    iid, dg = j["holdings"][0]["decision_item_id"], j["view"]["digest"]
+    guess = [hashlib.sha256(x.encode()).hexdigest()[:16] for x in (f"{dg}600519.SH止损卖出", f"row\0{dg}\0600519.SH\0止损卖出", f"{dg}\0600519.SH\0止损卖出")]
     assert iid.split(":")[2] not in guess
-    assert vw.row_id(sha, sha.encode(), "600519.SH", "止损卖出") != iid
-    assert vw.row_id(sha, vw.page_bytes(j), "600519.SH", "止损卖出") == iid
+    salt = vw.load_salt()
+    assert vw.row_id(salt, dg, dg.encode(), "600519.SH", "止损卖出") != iid
+    assert vw.row_id(b"x" * 32, dg, vw.page_bytes(j), "600519.SH", "止损卖出") != iid
+    assert vw.row_id(salt, dg, vw.page_bytes(j), "600519.SH", "止损卖出") == iid
 
 
 # ---------------------------------------------------------------------------- 旁路不影响页面
 def test_write_failure_returns_page_untouched(api, monkeypatch, tmp_path, caplog):
-    def boom(self, ev):
+    def boom(self, ev, **k):
         raise OSError("写不了 987654.32")
     monkeypatch.setattr(Chain, "append", boom)
     with caplog.at_level(logging.WARNING):
@@ -246,7 +443,8 @@ def test_write_failure_returns_page_untouched(api, monkeypatch, tmp_path, caplog
     assert "OSError" in caplog.text and "987654" not in caplog.text
 
 
-def test_ledger_dir_under_personal_does_not_break_page(api, monkeypatch):
+def test_ledger_dir_under_personal_does_not_break_page(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(vw, "PERSONAL", str(tmp_path / "假的个人目录"))
     monkeypatch.setenv("QM_DECISION_LEDGER_DIR", vw.PERSONAL + "/x")
     r = api.get(DG, params={"account": "a"})
     assert r.status_code == 200 and "view" not in r.json()
@@ -280,7 +478,7 @@ def test_personal_action_late_rule_is_clock_based(vc, cal):
     clk = [datetime(2026, 11, 7, 10, tzinfo=CST)]
     c = Chain(vc.root, lambda: clk[0])
     sha = "a" * 64
-    c.append({"kind": "view", "key": "k", "page": "diagnosis", "decision_date": D, "sha256": sha})
+    c.append({"kind": "view", "key": "k", "page": "diagnosis", "decision_date": D, "digest": sha})
     ev = {"kind": "user_action", "item_id": f"pv:{sha[:16]}:{'b' * 16}", "decision_date": D, "did": "照做", "act_deadline": iso(close_of(cal.next_session(D)))}
     assert c.append(ev)["late"] is False
     clk[0] = close_of("2026-11-09")
@@ -329,7 +527,7 @@ def test_view_check_found_and_not_found(api, tmp_path, capsys):
     f.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
     assert cli(["view-check", "--file", str(f)]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["sha256"] == j["view"]["sha256"] and out["matches"][0]["page"] == "diagnosis"
+    assert out["digest"] == j["view"]["digest"] and out["matches"][0]["page"] == "diagnosis"
     j["holdings"][0]["reason"] = "改过"
     f.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
     assert cli(["view-check", "--file", str(f)]) == 1
@@ -338,9 +536,9 @@ def test_view_check_found_and_not_found(api, tmp_path, capsys):
 def test_views_summary_before_and_after_visible(vc, cal, capsys):
     clk = [cal.result_visible_at(D) - timedelta(seconds=1)]
     c = Chain(vc.root, lambda: clk[0])
-    c.append({"kind": "view", "key": "a", "page": "diagnosis", "decision_date": D, "sha256": "a" * 64})
+    c.append({"kind": "view", "key": "a", "page": "diagnosis", "decision_date": D, "digest": "a" * 64})
     clk[0] = cal.result_visible_at(D)
-    c.append({"kind": "view", "key": "b", "page": "premarket", "decision_date": D, "sha256": "b" * 64})
+    c.append({"kind": "view", "key": "b", "page": "premarket", "decision_date": D, "digest": "b" * 64})
     c.append({"kind": "user_action", "item_id": "pv:" + "a" * 16 + ":" + "b" * 16, "decision_date": D, "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
     s = vw.summary(c.read(), cal)
     assert s["n_views"] == 2 and s["before_result_visible"] == 1 and s["after_result_visible"] == 1

@@ -1,21 +1,27 @@
 """页面旁路事件（预登记增补 V）：带账户的页面发出时，在本机记一条摘要.
 
-只存 page、decision_date、sha256 和时间，不存任何页面内容、金额、持仓明细、账户名或股票代码。
-能证明的是“接口在某时刻发出过这个版本”，不是用户看到了，也不是版本里写了什么：要说内容，手里得有当时保存的页面。
+只存 page、decision_date、digest 和时间，不存任何页面内容、金额、持仓明细、账户名或股票代码。
+能证明的是“接口算好并准备发送过这个版本，这是第一次”，不是用户看到了，也不是版本里写了什么：要说内容，手里得有当时保存的原始响应。
+事件里没有账户。同一持仓在列表页和单只页的编号不同，因为页面不同。
+
+摘要是 HMAC-SHA256，不是裸 sha256：只带本金头时页面 = 公开计划 + 本金，枚举本金重建页面就能命中裸摘要（Fable 验收：35 次猜测反推出本金）。
+盐在 views/.salt（随机 32 字节、0600），不进链、不进备份、不进上传清单。盐丢了，旧事件就验证不了了。
 
 - 默认关闭：只有运行 API 的进程设了 QM_DECISION_VIEW_LOG=1 才写事件、才给响应加字段。没有部署就没有事件。
 - 旁路不能影响页面：stamp 吞掉一切异常，只记异常类型。
-- 写到独立的链 decision_ledger/views/：接口请求不和冻结抢锁，也不用读主链。
-- 行编号用整页原文做原料，不能由摘要派生：摘要在账本里，枚举代码和动作就能反推持仓。
+- 写到独立的链 decision_ledger/views/：接口请求不和冻结抢锁，也不用读主链；拿不到锁就跳过这次，不让页面等。
+- 行编号的原料是盐和整页原文，不能由摘要派生：摘要在账本里，枚举代码和动作就能反推持仓。
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 from collections import Counter
 from pathlib import Path
 
@@ -28,6 +34,7 @@ PAGES = ("premarket", "diagnosis", "diagnosis_ticker", "postmarket")
 STRIP = frozenset({"view", "decision_item_id"})
 ITEM_RE = re.compile(r"^pv:([0-9a-f]{16}):[0-9a-f]{16}$")
 PERSONAL = str(Path.home() / ".local/share/quantmind")
+SALT_LEN = 32
 NOT_SCORED = "个人页面的动作能记，不能打分：账本里没有代码，不进 P1、P2"
 
 
@@ -46,6 +53,42 @@ def view_chain(root: Path | None = None) -> Chain:
     return Chain((root or ledger_dir()) / "views")
 
 
+def salt_path(root: Path | None = None) -> Path:
+    return (root or ledger_dir()) / "views" / ".salt"
+
+
+def _create_salt(p: Path) -> None:
+    """先写临时文件再 link：两个请求同时首次写入时只有一个生效，读到的永远是完整的 32 字节。"""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ignore = p.parent / ".gitignore"
+    if not ignore.exists():                 # 主检出没有忽略 data/line_a_v2/，git add -A 不能把盐带上
+        ignore.write_text("*\n", encoding="utf-8")
+    tmp = p.with_name(f".salt.{os.getpid()}.{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(SALT_LEN))
+            f.flush()
+            os.fsync(f.fileno())
+        with contextlib.suppress(FileExistsError):
+            os.link(tmp, p)
+    finally:
+        tmp.unlink()
+
+
+def load_salt(root: Path | None = None, *, create: bool = False) -> bytes:
+    """只有 stamp 传 create=True。view-check 不能新建：新盐会让旧事件悄悄变成查不到。"""
+    p = salt_path(root)
+    if create and not p.exists():
+        _create_salt(p)
+    if p.stat().st_mode & 0o077:
+        raise PermissionError("盐文件权限过宽，要 0600")
+    data = p.read_bytes()
+    if len(data) != SALT_LEN:
+        raise ValueError("盐文件长度不对")
+    return data
+
+
 def _strip(x):
     if isinstance(x, dict):
         return {k: _strip(v) for k, v in x.items() if k not in STRIP}
@@ -59,10 +102,14 @@ def page_bytes(payload) -> bytes:
     return json.dumps(_strip(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def row_id(sha: str, body: bytes, ticker: str, action: str) -> str:
-    """原料里有整页原文。账本里只有摘要，拿它枚举不出行编号。"""
-    h = hashlib.sha256(b"row\0" + body + b"\0" + ticker.encode("utf-8") + b"\0" + action.encode("utf-8")).hexdigest()
-    return f"pv:{sha[:16]}:{h[:16]}"
+def page_digest(salt: bytes, body: bytes) -> str:
+    return hmac.new(salt, body, hashlib.sha256).hexdigest()
+
+
+def row_id(salt: bytes, digest: str, body: bytes, ticker: str, action: str) -> str:
+    """原料里有盐和整页原文。账本里只有摘要，拿它枚举不出行编号。"""
+    h = hmac.new(salt, b"row\0" + body + b"\0" + ticker.encode("utf-8") + b"\0" + action.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"pv:{digest[:16]}:{h[:16]}"
 
 
 def stamp(page: str, decision_date: str, payload: dict, rows=()) -> dict:
@@ -71,14 +118,16 @@ def stamp(page: str, decision_date: str, payload: dict, rows=()) -> dict:
         return payload
     try:
         from fastapi.encoders import jsonable_encoder
+        salt = load_salt(create=True)
         body = page_bytes(jsonable_encoder(payload))
-        sha = hashlib.sha256(body).hexdigest()
-        ids = [row_id(sha, body, r["ticker"], r["action"]) for r in rows]
+        digest = page_digest(salt, body)
+        ids = [row_id(salt, digest, body, r["ticker"], r["action"]) for r in rows]
         with contextlib.suppress(DuplicateKeyError):         # 同一版本只记第一次
-            view_chain().append({"kind": "view", "key": f"view:{page}:{decision_date}:{sha}", "page": page, "decision_date": decision_date, "sha256": sha})
+            view_chain().append({"kind": "view", "key": f"view:{page}:{decision_date}:{digest}", "page": page, "decision_date": decision_date, "digest": digest},
+                                block=False)                 # 拿不到锁抛 ChainBusyError，下面吞掉，这次不记
         for r, i in zip(rows, ids, strict=True):
             r["decision_item_id"] = i
-        return payload | {"view": {"sha256": sha, "page": page, "decision_date": decision_date}}
+        return payload | {"view": {"digest": digest, "page": page, "decision_date": decision_date}}
     except Exception as e:  # noqa: BLE001  旁路不能影响页面；只记类型，异常消息可能带内容
         log.warning("decision view event skipped: %s", type(e).__name__)
         return payload
@@ -89,14 +138,17 @@ def find_item(rows: list[dict], item_id: str) -> dict | None:
     m = ITEM_RE.match(item_id)
     if not m:
         return None
-    return next((r for r in rows if r["kind"] == "view" and r["sha256"].startswith(m.group(1))), None)
+    return next((r for r in rows if r["kind"] == "view" and r["digest"].startswith(m.group(1))), None)
 
 
 def check_page(rows: list[dict], payload) -> dict:
-    """保存下来的响应复算摘要，查链。"""
-    sha = hashlib.sha256(page_bytes(payload)).hexdigest()
-    return {"sha256": sha, "matches": [{k: r[k] for k in ("page", "decision_date", "recorded_at", "seq")} for r in rows
-                                       if r["kind"] == "view" and r["sha256"] == sha]}
+    """原始响应复算摘要，查链。要本机的盐；缺盐抛异常，绝不新建。
+
+    payload 要解析自原始响应文本。JS 转存的 JSON 对不上：JSON.stringify 会把 1.0 写成 1。
+    """
+    digest = page_digest(load_salt(), page_bytes(payload))
+    return {"digest": digest, "matches": [{k: r[k] for k in ("page", "decision_date", "recorded_at", "seq")} for r in rows
+                                          if r["kind"] == "view" and r["digest"] == digest]}
 
 
 def summary(rows: list[dict], cal: Calendar) -> dict:
