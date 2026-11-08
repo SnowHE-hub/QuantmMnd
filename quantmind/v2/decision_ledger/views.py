@@ -9,7 +9,8 @@
 
 - 默认关闭：只有运行 API 的进程设了 QM_DECISION_VIEW_LOG=1 才写事件、才给响应加字段。没有部署就没有事件。
 - 旁路不能影响页面：stamp 吞掉一切异常，只记异常类型。
-- 写到独立的链 decision_ledger/views/：接口请求不和冻结抢锁，也不用读主链；拿不到锁就跳过这次，不让页面等。
+- 写到独立的链 decision_ledger/views/：接口请求不和冻结抢锁，也不用读主链。拿不到锁就退避重试，最多 3 次、总等待
+  不超过 200 ms，还拿不到就跳过这次。所以 recorded_at 是第一次成功写入的时刻，失败或跳过只会让它更晚。
 - 行编号的原料是盐和整页原文，不能由摘要派生：摘要在账本里，枚举代码和动作就能反推持仓。
 """
 from __future__ import annotations
@@ -20,12 +21,14 @@ import hmac
 import json
 import logging
 import os
+import random
 import re
 import secrets
+import time
 from collections import Counter
 from pathlib import Path
 
-from quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError
+from quantmind.v2.decision_ledger.chain import Chain, ChainBusyError, DuplicateKeyError
 from quantmind.v2.decision_ledger.freeze import OUT
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
 
@@ -35,6 +38,9 @@ STRIP = frozenset({"view", "decision_item_id"})
 ITEM_RE = re.compile(r"^pv:([0-9a-f]{16}):[0-9a-f]{16}$")
 PERSONAL = str(Path.home() / ".local/share/quantmind")
 SALT_LEN = 32
+RETRY_TRIES = 3
+RETRY_BUDGET = 0.2                          # 秒：页面最多多等这么久
+_sleep, _clock = time.sleep, time.monotonic   # 测试替换
 NOT_SCORED = "个人页面的动作能记，不能打分：账本里没有代码，不进 P1、P2"
 
 
@@ -76,8 +82,20 @@ def _create_salt(p: Path) -> None:
         tmp.unlink()
 
 
+def salt_status(root: Path | None = None) -> dict:
+    """给状态和健康检查：存在、权限、长度。只看文件属性，不读内容。"""
+    try:
+        st = salt_path(root).stat()
+    except FileNotFoundError:
+        return {"exists": False, "mode": None, "mode_ok": None, "length_ok": None}
+    return {"exists": True, "mode": oct(st.st_mode & 0o777)[2:].zfill(4), "mode_ok": not st.st_mode & 0o077, "length_ok": st.st_size == SALT_LEN}
+
+
 def load_salt(root: Path | None = None, *, create: bool = False) -> bytes:
-    """只有 stamp 传 create=True。view-check 不能新建：新盐会让旧事件悄悄变成查不到。"""
+    """只有 stamp 传 create=True。view-check 不能新建：新盐会让旧事件悄悄变成查不到。
+
+    只查存在、权限和长度，不查内容：有本机写权限的人可以换上弱盐（比如全零），之后的摘要就能被枚举。
+    """
     p = salt_path(root)
     if create and not p.exists():
         _create_salt(p)
@@ -112,6 +130,20 @@ def row_id(salt: bytes, digest: str, body: bytes, ticker: str, action: str) -> s
     return f"pv:{digest[:16]}:{h[:16]}"
 
 
+def append_with_retry(chain: Chain, event: dict) -> dict:
+    """LOCK_NB 加退避：最多 RETRY_TRIES 次尝试，睡眠合计不超过 RETRY_BUDGET。用完还拿不到锁就抛 ChainBusyError。"""
+    t0 = _clock()
+    for i in range(RETRY_TRIES):
+        try:
+            return chain.append(event, block=False)
+        except ChainBusyError:
+            left = RETRY_BUDGET - (_clock() - t0)
+            if i == RETRY_TRIES - 1 or left <= 0:
+                raise
+            _sleep(min(left, random.uniform(0.01, 0.06) * (i + 1)))     # 抖动：几个请求不要同步重撞
+    raise AssertionError("unreachable")
+
+
 def stamp(page: str, decision_date: str, payload: dict, rows=()) -> dict:
     """页面已经算好：写旁路事件，给持仓行加编号。开关没开或任何一步失败，都原样返回页面。"""
     if not enabled():
@@ -123,8 +155,8 @@ def stamp(page: str, decision_date: str, payload: dict, rows=()) -> dict:
         digest = page_digest(salt, body)
         ids = [row_id(salt, digest, body, r["ticker"], r["action"]) for r in rows]
         with contextlib.suppress(DuplicateKeyError):         # 同一版本只记第一次
-            view_chain().append({"kind": "view", "key": f"view:{page}:{decision_date}:{digest}", "page": page, "decision_date": decision_date, "digest": digest},
-                                block=False)                 # 拿不到锁抛 ChainBusyError，下面吞掉，这次不记
+            append_with_retry(view_chain(), {"kind": "view", "key": f"view:{page}:{decision_date}:{digest}", "page": page,
+                                             "decision_date": decision_date, "digest": digest})    # 重试用完抛 ChainBusyError，下面吞掉
         for r, i in zip(rows, ids, strict=True):
             r["decision_item_id"] = i
         return payload | {"view": {"digest": digest, "page": page, "decision_date": decision_date}}

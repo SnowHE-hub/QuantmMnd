@@ -388,7 +388,7 @@ def diagnosis(account: str = Query(...), date: str | None = Query(None, pattern=
     for r in res["holdings"]:                       # 列表页不带逐条规则的全部数值，明细见 /diagnosis/{ticker}
         r["rules"] = [{k: x[k] for k in ("rule_id", "name", "status", "severity", "suggested_action", "explanation")}
                       for x in r["rules"]]
-    return stamp("diagnosis", res["as_of"], res, res["holdings"])
+    return stamp("diagnosis", res["as_of"], res, res["holdings"]) if res["holdings"] else res     # 无持仓不记，三个页面一致
 
 
 @router.get("/diagnosis/{ticker}")

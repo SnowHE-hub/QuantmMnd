@@ -104,7 +104,10 @@ def api(monkeypatch):
         fingerprint_fn = None
     app.dependency_overrides[post_api.get_deps] = lambda: Deps
     monkeypatch.setattr(post_api, "_date", lambda deps, date: pd.Timestamp(D))
-    monkeypatch.setattr("quantmind.v2.postmarket.review.full_review", lambda deps, d, account: {"as_of": D, "attribution": {"pnl": 987654.32}} if account else {"as_of": D})
+    app.state.post_n = 1
+    monkeypatch.setattr("quantmind.v2.postmarket.review.full_review",
+                        lambda deps, d, account: {"as_of": D, "attribution": {"pnl": 987654.32}, "watch": {"holdings": {"n_holdings": app.state.post_n}}}
+                        if account else {"as_of": D})
     return TestClient(app)
 
 
@@ -160,6 +163,27 @@ def test_public_pages_write_nothing(api, tmp_path, url):
     r = api.get(url)
     assert r.status_code == 200 and "view" not in r.json()
     assert not (tmp_path / "led").exists()
+
+
+def test_diagnosis_without_holdings_writes_nothing(api, tmp_path):
+    api.app.state.diag = {**diag(), "holdings": []}
+    r = api.get(DG, params={"account": "a"})
+    assert r.status_code == 200 and "view" not in r.json()
+    assert not (tmp_path / "led").exists()
+
+
+@pytest.mark.parametrize("n", [0, None, "1", True, -1])
+def test_postmarket_without_holdings_writes_nothing(api, tmp_path, n):
+    """为 0、缺失或判断不了都不记。"""
+    api.app.state.post_n = n
+    r = api.get(PS, params={"account": "a"})
+    assert r.status_code == 200 and "view" not in r.json()
+    assert not (tmp_path / "led").exists()
+
+
+def test_postmarket_with_holdings_writes(api, vc):
+    api.app.state.post_n = 3
+    assert "view" in api.get(PS, params={"account": "a"}).json()
 
 
 def test_error_page_writes_nothing(api, tmp_path, monkeypatch):
@@ -355,9 +379,126 @@ def test_two_processes_create_salt_once(tmp_path):
     assert len(out) == 1 and len(next(iter(out))) == 64
 
 
+def _backup_paths() -> list[str]:
+    """用 bash 解析 backup_to_external.sh 的 PATHS 数组，不靠文本搜索。"""
+    src = (REPO / "scripts/backup_to_external.sh").read_text(encoding="utf-8")
+    block = src[src.index("PATHS=("):]
+    block = block[:block.index("\n)") + 2]
+    r = subprocess.run(["bash", "-c", block + '\nprintf "%s\\n" "${PATHS[@]}"'], capture_output=True, text=True, check=True)
+    return [x for x in r.stdout.splitlines() if x]
+
+
 def test_repo_ignores_salt_and_backup_skips_ledger():
     assert "decision_ledger/views/.salt" in (REPO / ".gitignore").read_text(encoding="utf-8")
-    assert "line_a_v2" not in (REPO / "scripts/backup_to_external.sh").read_text(encoding="utf-8")
+    paths = _backup_paths()
+    assert len(paths) >= 5 and "data/lake" in paths
+    assert not [x for x in paths if x.rstrip("/").startswith(("data/line_a_v2", "data/line_a_v2/")) or "data/line_a_v2".startswith(x.rstrip("/") + "/") or x.rstrip("/") == "data"]
+
+
+# ---------------------------------------------------------------------------- 盐状态
+def test_salt_status_reports_attributes_not_content(api, tmp_path):
+    assert vw.salt_status() == {"exists": False, "mode": None, "mode_ok": None, "length_ok": None}
+    api.get(DG, params={"account": "a"})
+    st = vw.salt_status()
+    assert st == {"exists": True, "mode": "0600", "mode_ok": True, "length_ok": True}
+    assert vw.load_salt().hex() not in json.dumps(st)
+    os.chmod(vw.salt_path(), 0o644)
+    assert vw.salt_status()["mode_ok"] is False and vw.salt_status()["mode"] == "0644"
+    vw.salt_path().write_bytes(b"x")
+    assert vw.salt_status()["length_ok"] is False
+
+
+def test_salt_status_does_not_read_content(api, monkeypatch):
+    api.get(DG, params={"account": "a"})
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (_ for _ in ()).throw(AssertionError("不该读内容")))
+    assert vw.salt_status()["exists"] is True
+
+
+def test_weak_salt_is_accepted_documented_limit(vc):
+    """局限：load_salt 只查属性，不查内容。全零也能用。"""
+    _set_salt(b"\0" * 32)
+    assert vw.load_salt() == b"\0" * 32
+
+
+def test_status_json_has_salt_status(api, tmp_path, cal):
+    from quantmind.v2.decision_ledger.__main__ import write_status
+    api.get(DG, params={"account": "a"})
+    root = tmp_path / "led"
+    st = write_status(root, Chain(root), cal, D, None)
+    assert st["views"]["salt"]["exists"] is True and vw.load_salt().hex() not in json.dumps(st)
+
+
+# ---------------------------------------------------------------------------- 重试
+def _busy_n(monkeypatch, n):
+    """前 n 次 append 抛 ChainBusyError，之后照常。返回调用记录。"""
+    from quantmind.v2.decision_ledger.chain import ChainBusyError
+    real = Chain.append
+    calls = []
+
+    def fake(self, ev, **k):
+        calls.append(k.get("block"))
+        if len(calls) <= n:
+            raise ChainBusyError("x")
+        return real(self, ev, **k)
+    monkeypatch.setattr(Chain, "append", fake)
+    return calls
+
+
+def test_retry_succeeds_after_busy(api, vc, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(vw, "_sleep", sleeps.append)
+    calls = _busy_n(monkeypatch, 2)
+    j = api.get(DG, params={"account": "a"}).json()
+    assert "view" in j and calls == [False, False, False] and len(sleeps) == 2 and len(rows(vc)) == 1
+
+
+def test_retry_gives_up_after_three_tries(api, vc, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(vw, "_sleep", sleeps.append)
+    calls = _busy_n(monkeypatch, 99)
+    j = api.get(DG, params={"account": "a"}).json()
+    assert "view" not in j and "decision_item_id" not in j["holdings"][0]
+    assert calls == [False, False, False] and len(sleeps) == 2 and sum(sleeps) <= vw.RETRY_BUDGET
+
+
+def test_retry_respects_time_budget(api, vc, monkeypatch):
+    """预算用完就不再试：时钟跳过 200 ms 时只试两次。"""
+    t = iter([0.0, 0.19, 0.25, 0.3, 0.4, 0.5])
+    sleeps = []
+    monkeypatch.setattr(vw, "_clock", lambda: next(t))
+    monkeypatch.setattr(vw, "_sleep", sleeps.append)
+    calls = _busy_n(monkeypatch, 99)
+    assert "view" not in api.get(DG, params={"account": "a"}).json()
+    assert len(calls) == 2 and len(sleeps) == 1 and sleeps[0] <= 0.01 + 1e-9
+
+
+def test_retry_sleep_total_never_over_budget(monkeypatch):
+    from quantmind.v2.decision_ledger.chain import ChainBusyError
+    monkeypatch.setattr(vw.random, "uniform", lambda a, b: b)                  # 抖动取最大
+    sleeps = []
+    monkeypatch.setattr(vw, "_sleep", sleeps.append)
+
+    class Busy:
+        def append(self, ev, **k):
+            raise ChainBusyError("x")
+    with pytest.raises(ChainBusyError):
+        vw.append_with_retry(Busy(), {})
+    assert len(sleeps) == vw.RETRY_TRIES - 1 and sum(sleeps) <= vw.RETRY_BUDGET
+
+
+def test_duplicate_is_not_retried(monkeypatch):
+    from quantmind.v2.decision_ledger.chain import DuplicateKeyError
+    n = []
+
+    class Dup:
+        def append(self, ev, **k):
+            n.append(1)
+            raise DuplicateKeyError("k")
+    with pytest.raises(DuplicateKeyError):
+        vw.append_with_retry(Dup(), {})
+    assert n == [1]
+
+
 
 
 # ---------------------------------------------------------------------------- 请求线程不等锁
@@ -371,7 +512,7 @@ def test_busy_chain_skips_without_blocking(api, vc):
         r = api.get(DG, params={"account": "a"})
         took = time.monotonic() - t
         fcntl.flock(lk, fcntl.LOCK_UN)
-    assert r.status_code == 200 and "view" not in r.json() and "decision_item_id" not in r.json()["holdings"][0] and took < 5
+    assert r.status_code == 200 and "view" not in r.json() and "decision_item_id" not in r.json()["holdings"][0] and took < 1.5
     assert not vc.path.exists()
     assert "view" in api.get(DG, params={"account": "a"}).json()                # 下次再记
 
@@ -561,7 +702,7 @@ def test_status_counts_views(api, tmp_path, cal, capsys):
     from quantmind.v2.decision_ledger.__main__ import write_status
     api.get(DG, params={"account": "a"})
     root = tmp_path / "led"
-    assert write_status(root, Chain(root), cal, D, None)["views"] == {"n": 1}
+    assert write_status(root, Chain(root), cal, D, None)["views"]["n"] == 1
 
 
 def test_report_has_views_block(api, tmp_path, capsys):

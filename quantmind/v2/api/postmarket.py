@@ -68,7 +68,14 @@ def full(date: str, response: Response, account: str | None = ACC, deps=Depends(
     else:
         res, hit = page_cache().get_or_compute(str(d.date()), account, deps.fingerprint_fn(), lambda: full_review(deps, d, account))
         response.headers["X-QM-Page-Cache"] = "hit" if hit else "miss"
-    return stamp("postmarket", str(d.date()), res) if account else res
+    return stamp("postmarket", str(d.date()), res) if account and _held(res) else res
+
+
+def _held(res: dict) -> bool:
+    """账户有持仓才记，与盘前、诊断一致。为 0、缺失或判断不了都不记，宁可少记。"""
+    h = (res.get("watch") or {}).get("holdings")
+    n = h.get("n_holdings") if isinstance(h, dict) else None
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
 
 
 @router.get("/{date}/market")

@@ -1567,6 +1567,14 @@ def test_health_zero_sections_does_not_say_live(tmp_path):
     assert "冻结 0/5 段，还没有冻结成功的段" in o and "全部实时" not in o
 
 
+@pytest.mark.parametrize(("salt", "want"), [({"exists": False}, "盐：没有"), ({"exists": True, "mode": "0600", "mode_ok": True, "length_ok": True}, "盐：存在，权限 0600，长度正确"),
+                                           ({"exists": True, "mode": "0644", "mode_ok": False, "length_ok": True}, "权限过宽：这时不会写事件")])
+def test_health_shows_salt_status(tmp_path, salt, want):
+    st = status()
+    st["views"] = {"n": 1, "salt": salt}
+    assert want in run_health(tmp_path, st).stdout
+
+
 def test_health_shows_drift(tmp_path):
     assert "drift" in run_health(tmp_path, status(drift=["premarket"])).stdout
     assert "drift" not in run_health(tmp_path / "x", status(drift=[])).stdout
