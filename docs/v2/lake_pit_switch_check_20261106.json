@@ -1,0 +1,732 @@
+{
+ "as_of": "2026-11-06",
+ "sandbox": "/home/lenovo/t030_scratch/beta2_u15_switch",
+ "layouts": {
+  "A": {
+   "lake_pit_resolves_to": "/home/lenovo/projects/quantmind/data/lake_pit",
+   "parts": {
+    "fourdim": {
+     "pit_fundamentals": {
+      "parquet_sha256": "65415871a3b735bf914aa3b0aed1bcf14351abd0a237bbdc8d53f328373fa0e0",
+      "info": {
+       "source": "data/lake_pit + T-039 PIT 规则 v1a（build_fnd_pit.fina_avail）",
+       "rows": 253085,
+       "v1a_supplement_rows": 67,
+       "rows_available_after_ann_date": 2685,
+       "lake_pit_manifest_sha256": "4f09e721594d5ec2f95af242198a273be2d60ac3de229cc622c57d2d2a0340eb"
+      },
+      "rows": 253085
+     },
+     "step_features": {
+      "path": "/home/lenovo/t030_scratch/beta2_u15_switch/out/pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet",
+      "status": "written",
+      "n_rows": 1471,
+      "rule_version": "pillars-v4-2026-10-25",
+      "inputs": {
+       "ann_events": {
+        "path": "/home/lenovo/projects/quantmind/data/line_a_v2/v2/pillars/ann_events/macbert-x4v2.2+pf-v1-2026-10-25"
+       },
+       "balancesheet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/balancesheet.parquet",
+        "size": 7975498,
+        "mtime": 1793980585.2716444,
+        "sha256": "396aba8d94ec309e06c67e3c3da7609588f6222065911fcced17eb30c7317e35"
+       },
+       "cashflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/cashflow.parquet",
+        "size": 5383714,
+        "mtime": 1793980585.5445423,
+        "sha256": "a1f041b42ef336cd32570da21512347b044c5e512be27ca3c0904930814f66ce"
+       },
+       "daily_basic": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/daily_basic.parquet",
+        "size": 439288124,
+        "mtime": 1793971848.5910532,
+        "sha256": "074a2b2fa17b5cf0965e5b9108d6eca5095f0fdfd3a8aee694a3709f633253b5"
+       },
+       "express": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/express_20261106.parquet",
+        "size": 1138161,
+        "mtime": 1793978435.7476103,
+        "sha256": "8a1bc18363c9ad05d2fc992140abe78ac020ce979734f7301aac25f572e632f7"
+       },
+       "fina_audit": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/fina_audit_20261020.parquet",
+        "size": 945266,
+        "mtime": 1792521587.0555296,
+        "sha256": "d2a3809a93463ac5830bac0f172d79910e3acb064db08551bff031958217aa16"
+       },
+       "fina_indicator_full": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/fina_indicator_full.parquet",
+        "size": 25078417,
+        "mtime": 1793924683.2677002,
+        "sha256": "1479ee06c34da6ec02935886620833a1e9f2f5d50ff964920484f21b3b9b86db"
+       },
+       "forecast": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/forecast_20261106.parquet",
+        "size": 20080120,
+        "mtime": 1793978435.458727,
+        "sha256": "827cf3ccde1d930d2618f92b00658f7e4cb12a0348149300eabb6d05fbd28c8c"
+       },
+       "income": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/income.parquet",
+        "size": 7813625,
+        "mtime": 1793980584.9661615,
+        "sha256": "42f5178fad91b76d43f1a73c0db1f84b83ad9d23c1c4b0f9100528dba6cbc0cd"
+       },
+       "index_daily.parquet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/index_daily.parquet",
+        "size": 595297,
+        "mtime": 1793972163.5679064,
+        "sha256": "d8407401cb007dfbc4244f587aa2ab7272d03b5b9f418f96bcf6c62bf9fc96c9"
+       },
+       "index_daily_extra.parquet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/index_daily_extra.parquet",
+        "size": 318692,
+        "mtime": 1793980718.333107,
+        "sha256": "be20a4e4d3115821169cf613c105f7f5f479375c72ca8fd37ee842db660a58ae"
+       },
+       "index_member_all": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/index_member_all_20261009.parquet",
+        "size": 179865,
+        "mtime": 1791696816.2491655,
+        "sha256": "65a9534037cf94e86da8422b3810a5bf753bff2aa3dc53bf6c490dfdc25a0997"
+       },
+       "lake_pit/balancesheet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/balancesheet.parquet",
+        "size": 8918646,
+        "mtime": 1792634032.9368842,
+        "sha256": "e3fca4e13583e2df96e9ee02c5804784e3c309f2167e4ea00722d4c1d4a73da0"
+       },
+       "lake_pit/cashflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/cashflow.parquet",
+        "size": 6682191,
+        "mtime": 1792634044.0406556,
+        "sha256": "4ee5e4996fde6ac44cc6d5e1c761df80ff64b7851ddf32fbccbfdcac56176a04"
+       },
+       "lake_pit/fina_indicator": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/fina_indicator.parquet",
+        "size": 29907776,
+        "mtime": 1792634064.6162333,
+        "sha256": "630db18ab9753dbbc44f86a409fa2c02ea2db0b152ba1fb50e01e837170bc17b"
+       },
+       "lake_pit/income": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/income.parquet",
+        "size": 8961307,
+        "mtime": 1792634021.3771064,
+        "sha256": "15e900c64899af3f46bb99dc23f025d8c04a3b30c3692b8d9a617393e57e57cb"
+       },
+       "margin": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/margin.parquet",
+        "size": 87237004,
+        "mtime": 1793971857.842792,
+        "sha256": "a53add1a9890a11ae9e5ef3405169db32db5e061ebc6313132d9620504f2bc44"
+       },
+       "moneyflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/moneyflow_20261106.parquet",
+        "size": 746025876,
+        "mtime": 1793978484.6144586,
+        "sha256": "04f8835fad2f162b7509a66d5cea753e6725109fcb8ecb6ab858f92617061996"
+       },
+       "namechange": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/namechange_20261106.parquet",
+        "size": 110599,
+        "mtime": 1793978429.6371734,
+        "sha256": "9c36dc81663949c962d1d108d9a5a0854fbf986161369e27ffd4b9519a326ae1"
+       },
+       "namechange_full": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/namechange_full_20261022.parquet",
+        "size": 297156,
+        "mtime": 1792616647.5483718,
+        "sha256": "98ab074086adb49dc84a2f5df935c886618274839bf80af61c8b349cca3a863d"
+       },
+       "pledge_stat": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/pledge_stat_20261106.parquet",
+        "size": 10683818,
+        "mtime": 1793978511.0149944,
+        "sha256": "90d43ef3ca7984ee1512c2a1829c061b5370f0d127260a457e7422548479800d"
+       },
+       "price_panel": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/raw/alpha_prices_panel_v6_20261106.parquet",
+        "size": 353636235,
+        "mtime": 1793981287.144661,
+        "sha256": "c36e3eed2d7c365ac4dbe9c00045b0e1b7fbe7de6e5f0e72236af114d0e1d313"
+       },
+       "repurchase": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/repurchase_20261106.parquet",
+        "size": 1098007,
+        "mtime": 1793978437.4890501,
+        "sha256": "56bc23a3a1f37b18ac55433269024425c4fdf33648c10bc8b71ceff2b8ce2ebc"
+       },
+       "share_float": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/share_float_20261106.parquet",
+        "size": 118814275,
+        "mtime": 1793978457.0017693,
+        "sha256": "d37304726bf3c7863e28abc7c98f45c2c4bb3dec8ad80d873ac1e871cab84cf9"
+       },
+       "stk_holdernumber": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_holdernumber_20261106.parquet",
+        "size": 2257844,
+        "mtime": 1793978436.5247478,
+        "sha256": "7fd0f7b738d4c2ecef1434551b1a76ff40ade3f404c05d9ee7809c7ab83c6d95"
+       },
+       "stk_holdertrade": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_holdertrade_20261106.parquet",
+        "size": 5295358,
+        "mtime": 1793978437.1635473,
+        "sha256": "016267f23ac0b49b20ac3216226bccf5f0882e948c827f57879bae9603d6699a"
+       },
+       "stk_limit": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_limit_20261106.parquet",
+        "size": 49436866,
+        "mtime": 1793978429.0553377,
+        "sha256": "62ccca27721c0127465a4d1227c4e10436c6fc18597d5b23ea2bfecb03dd8984"
+       },
+       "top_inst": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/top_inst_20261106.parquet",
+        "size": 33510521,
+        "mtime": 1793978503.434494,
+        "sha256": "3a3542ead7fb7d3c2ed1c66f240727157d2fe080a156bc40a6f5b8dd52a85874"
+       },
+       "top_list": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/top_list_20261106.parquet",
+        "size": 9680501,
+        "mtime": 1793978494.849062,
+        "sha256": "c61b7763ff99c5c37f163f38a299304056738ab9ceeb1e68035cfaf4d83d3f0a"
+       }
+      }
+     },
+     "step_scores": {
+      "scores": "written",
+      "veto": "written",
+      "n_veto": 201
+     }
+    },
+    "v4": {
+     "run_day": {
+      "path": "/home/lenovo/t030_scratch/beta2_u15_switch/out/regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet",
+      "status": "written",
+      "state": "range_rotation",
+      "raw_state": "range_rotation",
+      "prefix_identical_days": 1901,
+      "overlap_checked_days": 40
+     },
+     "modules_reading_lake_pit_imported": []
+    },
+    "assistant": {
+     "assistant_and_datatools": {
+      "000928.SZ@20260506": "7918f85b1e36fcb6a6f623dbc6abebde01fd7c4780398a7da38ee2c466ec602a",
+      "000637.SZ@20250830": "19a5ef0ee20dd52561d3328ee6b18bc477047151be0666a2ed4964707cc460c0",
+      "688981.SH@20261030": "8c08236a95c8f70e5b0cd56b547cc235e24671532c8f7beb08b3f0746d09b9c0",
+      "002089.SZ@20190430": "0700ea47f6bf82f6e49c340e87872bf4a265194f9f22ef471d49c7c7309d6101",
+      "600519.SH@20261030": "f6fc0b2607d99b3c6382ece96a715e01359f089d530e90ee3a0e4356382f7c79",
+      "603398.SH@20250715": "f59a921efb92f563f2a3d6f4fa93a8f7567bbe7e03013df145d474cc952980c1",
+      "688669.SH@20240222": "a9b2a3a455ec72e928512c523f71ebfdb5ba88b6fc1676f0b01820643e81690f"
+     }
+    }
+   },
+   "out_files": {
+    "market_ext/_runs/fetch_20261031T085550.json": "3b0a86debafa75b9903f40a920a0770e68713d048c107920a07ffa8c04454f6c",
+    "market_ext/_runs/fetch_20261031T235218.json": "1c819c3b870878d3e08f9eb05b1680e88961cdc96513e2e6a7fb31e95a849e17",
+    "market_ext/_runs/fetch_20261105T073002.json": "ddaa1a0f2a175fe9394f0e76a87ddf1008f49a02aa1e4501dabdf697ea81737c",
+    "market_ext/_runs/fetch_20261106T073001.json": "054b0fac4e131a93ec9f2bde103caa3b7644fa44b8d4816d596f8e3a133fe25e",
+    "market_ext/_runs/fetch_20261106T092404.json": "2b449163b0f8bc805fcd409ac1631de489cee6a037b995cc81144c8860ef5a59",
+    "market_ext/_runs/fetch_20261107T010926.json": "ac194ad5c9f6e156e8f1f61c3437dbde159d9eab2801abf53013a7e93dc0c7c2",
+    "market_ext/fx_daily/fx_daily__20261031T085550.parquet": "993d7f9f9f3b3c75a78d49fbb45f863c4ec56ccf08eca6d1c2ef7ff6a0bc2202",
+    "market_ext/fx_daily/fx_daily__20261105T073002.parquet": "8b88eb06989108ac26bab486dcd61c2dce21a7a765edbc3c37c681165b3eb5fe",
+    "market_ext/fx_daily/fx_daily__20261106T073001.parquet": "0df4b43c0d482fa097b14d8ad399bb7ee5ca0e7bee93ccc571ef6c67d5c80da8",
+    "market_ext/index_daily/index_daily__20261031T085550.parquet": "48e7dfaa26c872ee98442aa178d8f5d24d21dcddee4339a90e7e008f276d05b3",
+    "market_ext/index_daily/index_daily__20261031T235218.parquet": "d44dd71316f8f1295a23b3a39df6d7529d8cf6f73292371df5f164f9dd554301",
+    "market_ext/index_daily/index_daily__20261106T092404.parquet": "ae6e60bddf2b45c4f47cce0c36b14a02555a6b1d75f11694b353fd614dfceebc",
+    "market_ext/index_daily/index_daily__20261107T010926.parquet": "6af07074fb01d4b8cf87dcaf2e8b74664fdbb4fa46666dc952ce0d40a31708a8",
+    "market_ext/index_global/index_global__20261031T085550.parquet": "8195e88ecd70a323c79e8ad382802af09609639f9677d6a44edd745422f4cb38",
+    "market_ext/index_global/index_global__20261105T073002.parquet": "3a7ab0ce0da4dd1260597e9304cf6f4ecea3ddf6252a84acba5e68adcc934388",
+    "market_ext/index_global/index_global__20261106T073001.parquet": "557ebbd7bd9bebf475e00d26b14f5ebee7243fb67cd6f43cb5ffaa49842741f1",
+    "market_ext/new_share/new_share__20261031T085550.parquet": "64a3055222800166de28f17e7f0da1ba5eb31527d2ce1bbb7f5285d148cb9357",
+    "market_ext/new_share/new_share__20261031T235218.parquet": "a1375c9ad1b16111f5a4b7d847b68968d75d2c4fcf22d464de778cd3cbe68b2e",
+    "market_ext/new_share/new_share__20261106T092404.parquet": "c2a338c3decc2154bafac0c2d39bdabda18b13473eeb8b8897a40e12a0b198fb",
+    "market_ext/new_share/new_share__20261107T010926.parquet": "e4e5dd8a08a473c4dab1b75efc1bde0ef8e73c10eaf5f719f81167942b9604b3",
+    "market_ext/repo_daily/repo_daily__20261031T085550.parquet": "fcbadc16a620a569bff90faa6a850e80aa9e34f4fd991de08c8a08e31157b3c3",
+    "market_ext/repo_daily/repo_daily__20261031T235218.parquet": "a82e3a12789c84e2591369fa857d3aeac442fb638f3c5415b1b1e33f05aa1b28",
+    "market_ext/repo_daily/repo_daily__20261106T092404.parquet": "ba6545e6b4be5b373d3aa30090eace66cf17d78381f3cac4b5367ddebb7db812",
+    "market_ext/repo_daily/repo_daily__20261107T010926.parquet": "6ebcbb91a4d755dd5b0930dfd03e8bc47f734e3685e5ef853243c65aae27ab66",
+    "market_ext/shibor/shibor__20261031T085550.parquet": "e6fbeff6ba4434409b4383ca984e7d2cebc12b668f92760bb511f55c43fe2d1e",
+    "market_ext/shibor/shibor__20261031T235218.parquet": "b6e0ebd5525a7f49da6415a43722b5728b3b570652d6c2a8527e3c26821dac97",
+    "market_ext/shibor/shibor__20261106T092404.parquet": "e6aa2d93903816e9bfbc817bbe8c86973e2b6262c5cd467c2c51398a9c9e06c7",
+    "market_ext/shibor/shibor__20261107T010926.parquet": "d19d9fd347bd395ffb8f11b175e461916ea9f76833e8ee2b163517565b7c24cd",
+    "pillars/features/pillars-v4-2026-10-25/2026-11-06.manifest.json": "bec6a1f4092e9bb92a4debb05cefd27074acac723a7213fe0419543a1085474b",
+    "pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet": "accf47370f96dc03dc2e180e0cd7a8b76cbd215dab4233d5dcdd47dd2d15b611",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.manifest.json": "ec0341d0e3843cc34be8e10e7fa3c04cbafc28c056e2f3c705c314ab040c8517",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.parquet": "b69104faeb65f45c1d67e00710e79850cc929a4fa605bbd7acd432a2e933dc6d",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.veto.parquet": "05dc56194f47d3dbd0ce00c5883d5cab22f78523e12b8ad39e4b685342032547",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-02.parquet": "122b6d1edb02ef12635f9f4dd53e4bd02107b330040e44d7e430945e10b373d5",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-03.parquet": "47744a2ff9fa3bd979ad0dec12ed4f55cadaf906f6f4bf45ddbd2fc74639e02f",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-04.parquet": "55cfc5461641695a32f5816b4ed14b5cbbeebac3314bedfa0ccd2c338e371cba",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-05.parquet": "4d479046ea9bfad0b4d6bb3f448fa08061683be6136a81d64e63aece551054bd",
+    "regime/regime-v4-2026-10-31/overlay_v4_history_2026-10-23.parquet": "96ba4c49e7ebc1a17d51e6e21257a7ac5e213144cdf5ceadbb27a16cd16ace4f",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.manifest.json": "b071d0ba82393558e67eab728315914cf242a23fcb4679ea007fa3d2e2c2fda9",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.parquet": "568e17dff8d045134855b048c5ceb97ec51976795c489196c3d0e04e17879d03",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.report.json": "08c36f505857ad2f1e8601ddbccdfb31e0ce7cc7cdc5f83dce5ef5e651c71197",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.manifest.json": "84f302581bd91fc419f0fd7be06ac835376a40641469c11a24bde5772ffabdbe",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.parquet": "f582d5502cfa37d3dbce550c3e3d6d0447e1f5df1831f6011ab2a4f88e6b5ae5",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.report.json": "3e5d18c56e9729a9f864f6e84f6c2e76e30d841e7ff96b863f6c0175ba9afdd5",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.manifest.json": "49b529df708666115af18132f17b4c181fbd92ada0fa9405b63a3300b59e501e",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.parquet": "525f863c8a967f2319a37094ed7e1407599a1599bbe3e55b19465a7e64699d40",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.report.json": "ad9487e1c514d52fab7060af28af0e5f26dbacc64cbaabca7410836d332c5489",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.manifest.json": "d6586fae95aca8c8fad1bd5853da17773f38d22f4c411b541ed93b1ae9a80973",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.parquet": "707e068187f4486f2e4ce1668bafe21abf6db6bd1b2bea6f65b64b2ae12ea140",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.report.json": "cf4bf4e2931e3a6de80774b16c639d695b0d99dbd38c03e04191187de2680972",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.manifest.json": "3386fe191beb532477548eb8e83b7c4d08de5232d2e94d44a95b6e997dc0ac42",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.parquet": "8f2e8a28bfeb6b111ce87a18335b31f62e24db48dcf969203aac2ea74ff2d585",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.report.json": "17e4d2dfc28c3c6d0290d32c3556f97d7e11c91683af5d495119479f6873840a",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.manifest.json": "258720fda667adf8a849712464e8946160a554d5b82d6a30bbd6049c1b9ff8f2",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.parquet": "1bc8588c54ac9464483fc907e83fc8b3c2329e3aa85bbcbfb56d941453831e87",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.report.json": "bc86e871dcc359c53895a65b52903afe711461300a811c44a0fa8b480f6f1216",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.manifest.json": "27eefaf551725ac16baf6a768800c741c05eca1c059aa4953b13c5fef294216d",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.parquet": "08e44782caed046673afa9c4f97f6bc5423fe2aec9a906e88263aca41a2e24d8",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.report.json": "c57a8c243a156f7d3d4fff584da1848b7be79b5c4ec403ba19770c144ff7fe28",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.manifest.json": "b35e0dbcf6f111e141b5d91b634978bbd522c04b885d6e9a5d68076c5feeec04",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.parquet": "599735a062fd5ccfc360e5c2c884f506c23b8831eb3393fff549222e5a3e8286",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.report.json": "e2ca46ecaf79f241308f7e23b1943623d2e3d58d5cbb5e0d57a018479256d867",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.manifest.json": "9b5e76934cc33470567896c87fe4908c7cd3c5b60d6b63dcb9074a31cce0677d",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.parquet": "dd9f54608d0e1ed9d962304883d45a0865e8add29b299dc5eae52761931dd4f7",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.report.json": "7ed91b746ef4059b65cf95ab7e6188be47e7bffcfdceabcd2e7f0dc52d8fb837",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.manifest.json": "fd6e43de33db62e8217fa46e024074148f43dcef07b69e796c5881893a81b4f2",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.parquet": "13dec5f4b60ae87f28e94ad69cecc66f0d0caac73c15f433891b813cce6cbdfa",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.report.json": "5c5be05de0245f8c8a103fbed22d7b1b6f9f840a8fa84936560bffe8d86e178b",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.manifest.json": "ac767723048c49988cd1f63a5567d1750c160c667ce0fd180160a9b1e5ceb28b",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet": "7fe1bb356792f4fb602c73cf1fca24fb92b342f142f433f4516ae86ffc1e377a",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.report.json": "213ee3704a192af322b75dd5756ebde4e9fb396e83f714b7ae3020a1a8abe765"
+   }
+  },
+  "B": {
+   "lake_pit_resolves_to": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit_snapshots/20261022",
+   "parts": {
+    "fourdim": {
+     "pit_fundamentals": {
+      "parquet_sha256": "65415871a3b735bf914aa3b0aed1bcf14351abd0a237bbdc8d53f328373fa0e0",
+      "info": {
+       "source": "data/lake_pit + T-039 PIT 规则 v1a（build_fnd_pit.fina_avail）",
+       "rows": 253085,
+       "v1a_supplement_rows": 67,
+       "rows_available_after_ann_date": 2685,
+       "lake_pit_manifest_sha256": "4f09e721594d5ec2f95af242198a273be2d60ac3de229cc622c57d2d2a0340eb"
+      },
+      "rows": 253085
+     },
+     "step_features": {
+      "path": "/home/lenovo/t030_scratch/beta2_u15_switch/out/pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet",
+      "status": "written",
+      "n_rows": 1471,
+      "rule_version": "pillars-v4-2026-10-25",
+      "inputs": {
+       "ann_events": {
+        "path": "/home/lenovo/projects/quantmind/data/line_a_v2/v2/pillars/ann_events/macbert-x4v2.2+pf-v1-2026-10-25"
+       },
+       "balancesheet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/balancesheet.parquet",
+        "size": 7975498,
+        "mtime": 1793980585.2716444,
+        "sha256": "396aba8d94ec309e06c67e3c3da7609588f6222065911fcced17eb30c7317e35"
+       },
+       "cashflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/cashflow.parquet",
+        "size": 5383714,
+        "mtime": 1793980585.5445423,
+        "sha256": "a1f041b42ef336cd32570da21512347b044c5e512be27ca3c0904930814f66ce"
+       },
+       "daily_basic": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/daily_basic.parquet",
+        "size": 439288124,
+        "mtime": 1793971848.5910532,
+        "sha256": "074a2b2fa17b5cf0965e5b9108d6eca5095f0fdfd3a8aee694a3709f633253b5"
+       },
+       "express": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/express_20261106.parquet",
+        "size": 1138161,
+        "mtime": 1793978435.7476103,
+        "sha256": "8a1bc18363c9ad05d2fc992140abe78ac020ce979734f7301aac25f572e632f7"
+       },
+       "fina_audit": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/fina_audit_20261020.parquet",
+        "size": 945266,
+        "mtime": 1792521587.0555296,
+        "sha256": "d2a3809a93463ac5830bac0f172d79910e3acb064db08551bff031958217aa16"
+       },
+       "fina_indicator_full": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/fina_indicator_full.parquet",
+        "size": 25078417,
+        "mtime": 1793924683.2677002,
+        "sha256": "1479ee06c34da6ec02935886620833a1e9f2f5d50ff964920484f21b3b9b86db"
+       },
+       "forecast": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/forecast_20261106.parquet",
+        "size": 20080120,
+        "mtime": 1793978435.458727,
+        "sha256": "827cf3ccde1d930d2618f92b00658f7e4cb12a0348149300eabb6d05fbd28c8c"
+       },
+       "income": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/income.parquet",
+        "size": 7813625,
+        "mtime": 1793980584.9661615,
+        "sha256": "42f5178fad91b76d43f1a73c0db1f84b83ad9d23c1c4b0f9100528dba6cbc0cd"
+       },
+       "index_daily.parquet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/index_daily.parquet",
+        "size": 595297,
+        "mtime": 1793972163.5679064,
+        "sha256": "d8407401cb007dfbc4244f587aa2ab7272d03b5b9f418f96bcf6c62bf9fc96c9"
+       },
+       "index_daily_extra.parquet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/index_daily_extra.parquet",
+        "size": 318692,
+        "mtime": 1793980718.333107,
+        "sha256": "be20a4e4d3115821169cf613c105f7f5f479375c72ca8fd37ee842db660a58ae"
+       },
+       "index_member_all": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/index_member_all_20261009.parquet",
+        "size": 179865,
+        "mtime": 1791696816.2491655,
+        "sha256": "65a9534037cf94e86da8422b3810a5bf753bff2aa3dc53bf6c490dfdc25a0997"
+       },
+       "lake_pit/balancesheet": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/balancesheet.parquet",
+        "size": 8918646,
+        "mtime": 1792634032.9368842,
+        "sha256": "e3fca4e13583e2df96e9ee02c5804784e3c309f2167e4ea00722d4c1d4a73da0"
+       },
+       "lake_pit/cashflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/cashflow.parquet",
+        "size": 6682191,
+        "mtime": 1792634044.0406556,
+        "sha256": "4ee5e4996fde6ac44cc6d5e1c761df80ff64b7851ddf32fbccbfdcac56176a04"
+       },
+       "lake_pit/fina_indicator": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/fina_indicator.parquet",
+        "size": 29907776,
+        "mtime": 1792634064.6162333,
+        "sha256": "630db18ab9753dbbc44f86a409fa2c02ea2db0b152ba1fb50e01e837170bc17b"
+       },
+       "lake_pit/income": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake_pit/income.parquet",
+        "size": 8961307,
+        "mtime": 1792634021.3771064,
+        "sha256": "15e900c64899af3f46bb99dc23f025d8c04a3b30c3692b8d9a617393e57e57cb"
+       },
+       "margin": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/margin.parquet",
+        "size": 87237004,
+        "mtime": 1793971857.842792,
+        "sha256": "a53add1a9890a11ae9e5ef3405169db32db5e061ebc6313132d9620504f2bc44"
+       },
+       "moneyflow": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/moneyflow_20261106.parquet",
+        "size": 746025876,
+        "mtime": 1793978484.6144586,
+        "sha256": "04f8835fad2f162b7509a66d5cea753e6725109fcb8ecb6ab858f92617061996"
+       },
+       "namechange": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/namechange_20261106.parquet",
+        "size": 110599,
+        "mtime": 1793978429.6371734,
+        "sha256": "9c36dc81663949c962d1d108d9a5a0854fbf986161369e27ffd4b9519a326ae1"
+       },
+       "namechange_full": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/namechange_full_20261022.parquet",
+        "size": 297156,
+        "mtime": 1792616647.5483718,
+        "sha256": "98ab074086adb49dc84a2f5df935c886618274839bf80af61c8b349cca3a863d"
+       },
+       "pledge_stat": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/pledge_stat_20261106.parquet",
+        "size": 10683818,
+        "mtime": 1793978511.0149944,
+        "sha256": "90d43ef3ca7984ee1512c2a1829c061b5370f0d127260a457e7422548479800d"
+       },
+       "price_panel": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/raw/alpha_prices_panel_v6_20261106.parquet",
+        "size": 353636235,
+        "mtime": 1793981287.144661,
+        "sha256": "c36e3eed2d7c365ac4dbe9c00045b0e1b7fbe7de6e5f0e72236af114d0e1d313"
+       },
+       "repurchase": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/repurchase_20261106.parquet",
+        "size": 1098007,
+        "mtime": 1793978437.4890501,
+        "sha256": "56bc23a3a1f37b18ac55433269024425c4fdf33648c10bc8b71ceff2b8ce2ebc"
+       },
+       "share_float": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/share_float_20261106.parquet",
+        "size": 118814275,
+        "mtime": 1793978457.0017693,
+        "sha256": "d37304726bf3c7863e28abc7c98f45c2c4bb3dec8ad80d873ac1e871cab84cf9"
+       },
+       "stk_holdernumber": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_holdernumber_20261106.parquet",
+        "size": 2257844,
+        "mtime": 1793978436.5247478,
+        "sha256": "7fd0f7b738d4c2ecef1434551b1a76ff40ade3f404c05d9ee7809c7ab83c6d95"
+       },
+       "stk_holdertrade": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_holdertrade_20261106.parquet",
+        "size": 5295358,
+        "mtime": 1793978437.1635473,
+        "sha256": "016267f23ac0b49b20ac3216226bccf5f0882e948c827f57879bae9603d6699a"
+       },
+       "stk_limit": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/stk_limit_20261106.parquet",
+        "size": 49436866,
+        "mtime": 1793978429.0553377,
+        "sha256": "62ccca27721c0127465a4d1227c4e10436c6fc18597d5b23ea2bfecb03dd8984"
+       },
+       "top_inst": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/top_inst_20261106.parquet",
+        "size": 33510521,
+        "mtime": 1793978503.434494,
+        "sha256": "3a3542ead7fb7d3c2ed1c66f240727157d2fe080a156bc40a6f5b8dd52a85874"
+       },
+       "top_list": {
+        "path": "/home/lenovo/t030_scratch/beta2_u15_switch/data/lake/events/top_list_20261106.parquet",
+        "size": 9680501,
+        "mtime": 1793978494.849062,
+        "sha256": "c61b7763ff99c5c37f163f38a299304056738ab9ceeb1e68035cfaf4d83d3f0a"
+       }
+      }
+     },
+     "step_scores": {
+      "scores": "written",
+      "veto": "written",
+      "n_veto": 201
+     }
+    },
+    "v4": {
+     "run_day": {
+      "path": "/home/lenovo/t030_scratch/beta2_u15_switch/out/regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet",
+      "status": "written",
+      "state": "range_rotation",
+      "raw_state": "range_rotation",
+      "prefix_identical_days": 1901,
+      "overlap_checked_days": 40
+     },
+     "modules_reading_lake_pit_imported": []
+    },
+    "assistant": {
+     "assistant_and_datatools": {
+      "000928.SZ@20260506": "7918f85b1e36fcb6a6f623dbc6abebde01fd7c4780398a7da38ee2c466ec602a",
+      "000637.SZ@20250830": "19a5ef0ee20dd52561d3328ee6b18bc477047151be0666a2ed4964707cc460c0",
+      "688981.SH@20261030": "8c08236a95c8f70e5b0cd56b547cc235e24671532c8f7beb08b3f0746d09b9c0",
+      "002089.SZ@20190430": "0700ea47f6bf82f6e49c340e87872bf4a265194f9f22ef471d49c7c7309d6101",
+      "600519.SH@20261030": "f6fc0b2607d99b3c6382ece96a715e01359f089d530e90ee3a0e4356382f7c79",
+      "603398.SH@20250715": "f59a921efb92f563f2a3d6f4fa93a8f7567bbe7e03013df145d474cc952980c1",
+      "688669.SH@20240222": "a9b2a3a455ec72e928512c523f71ebfdb5ba88b6fc1676f0b01820643e81690f"
+     }
+    }
+   },
+   "out_files": {
+    "market_ext/_runs/fetch_20261031T085550.json": "3b0a86debafa75b9903f40a920a0770e68713d048c107920a07ffa8c04454f6c",
+    "market_ext/_runs/fetch_20261031T235218.json": "1c819c3b870878d3e08f9eb05b1680e88961cdc96513e2e6a7fb31e95a849e17",
+    "market_ext/_runs/fetch_20261105T073002.json": "ddaa1a0f2a175fe9394f0e76a87ddf1008f49a02aa1e4501dabdf697ea81737c",
+    "market_ext/_runs/fetch_20261106T073001.json": "054b0fac4e131a93ec9f2bde103caa3b7644fa44b8d4816d596f8e3a133fe25e",
+    "market_ext/_runs/fetch_20261106T092404.json": "2b449163b0f8bc805fcd409ac1631de489cee6a037b995cc81144c8860ef5a59",
+    "market_ext/_runs/fetch_20261107T010926.json": "ac194ad5c9f6e156e8f1f61c3437dbde159d9eab2801abf53013a7e93dc0c7c2",
+    "market_ext/fx_daily/fx_daily__20261031T085550.parquet": "993d7f9f9f3b3c75a78d49fbb45f863c4ec56ccf08eca6d1c2ef7ff6a0bc2202",
+    "market_ext/fx_daily/fx_daily__20261105T073002.parquet": "8b88eb06989108ac26bab486dcd61c2dce21a7a765edbc3c37c681165b3eb5fe",
+    "market_ext/fx_daily/fx_daily__20261106T073001.parquet": "0df4b43c0d482fa097b14d8ad399bb7ee5ca0e7bee93ccc571ef6c67d5c80da8",
+    "market_ext/index_daily/index_daily__20261031T085550.parquet": "48e7dfaa26c872ee98442aa178d8f5d24d21dcddee4339a90e7e008f276d05b3",
+    "market_ext/index_daily/index_daily__20261031T235218.parquet": "d44dd71316f8f1295a23b3a39df6d7529d8cf6f73292371df5f164f9dd554301",
+    "market_ext/index_daily/index_daily__20261106T092404.parquet": "ae6e60bddf2b45c4f47cce0c36b14a02555a6b1d75f11694b353fd614dfceebc",
+    "market_ext/index_daily/index_daily__20261107T010926.parquet": "6af07074fb01d4b8cf87dcaf2e8b74664fdbb4fa46666dc952ce0d40a31708a8",
+    "market_ext/index_global/index_global__20261031T085550.parquet": "8195e88ecd70a323c79e8ad382802af09609639f9677d6a44edd745422f4cb38",
+    "market_ext/index_global/index_global__20261105T073002.parquet": "3a7ab0ce0da4dd1260597e9304cf6f4ecea3ddf6252a84acba5e68adcc934388",
+    "market_ext/index_global/index_global__20261106T073001.parquet": "557ebbd7bd9bebf475e00d26b14f5ebee7243fb67cd6f43cb5ffaa49842741f1",
+    "market_ext/new_share/new_share__20261031T085550.parquet": "64a3055222800166de28f17e7f0da1ba5eb31527d2ce1bbb7f5285d148cb9357",
+    "market_ext/new_share/new_share__20261031T235218.parquet": "a1375c9ad1b16111f5a4b7d847b68968d75d2c4fcf22d464de778cd3cbe68b2e",
+    "market_ext/new_share/new_share__20261106T092404.parquet": "c2a338c3decc2154bafac0c2d39bdabda18b13473eeb8b8897a40e12a0b198fb",
+    "market_ext/new_share/new_share__20261107T010926.parquet": "e4e5dd8a08a473c4dab1b75efc1bde0ef8e73c10eaf5f719f81167942b9604b3",
+    "market_ext/repo_daily/repo_daily__20261031T085550.parquet": "fcbadc16a620a569bff90faa6a850e80aa9e34f4fd991de08c8a08e31157b3c3",
+    "market_ext/repo_daily/repo_daily__20261031T235218.parquet": "a82e3a12789c84e2591369fa857d3aeac442fb638f3c5415b1b1e33f05aa1b28",
+    "market_ext/repo_daily/repo_daily__20261106T092404.parquet": "ba6545e6b4be5b373d3aa30090eace66cf17d78381f3cac4b5367ddebb7db812",
+    "market_ext/repo_daily/repo_daily__20261107T010926.parquet": "6ebcbb91a4d755dd5b0930dfd03e8bc47f734e3685e5ef853243c65aae27ab66",
+    "market_ext/shibor/shibor__20261031T085550.parquet": "e6fbeff6ba4434409b4383ca984e7d2cebc12b668f92760bb511f55c43fe2d1e",
+    "market_ext/shibor/shibor__20261031T235218.parquet": "b6e0ebd5525a7f49da6415a43722b5728b3b570652d6c2a8527e3c26821dac97",
+    "market_ext/shibor/shibor__20261106T092404.parquet": "e6aa2d93903816e9bfbc817bbe8c86973e2b6262c5cd467c2c51398a9c9e06c7",
+    "market_ext/shibor/shibor__20261107T010926.parquet": "d19d9fd347bd395ffb8f11b175e461916ea9f76833e8ee2b163517565b7c24cd",
+    "pillars/features/pillars-v4-2026-10-25/2026-11-06.manifest.json": "bec6a1f4092e9bb92a4debb05cefd27074acac723a7213fe0419543a1085474b",
+    "pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet": "accf47370f96dc03dc2e180e0cd7a8b76cbd215dab4233d5dcdd47dd2d15b611",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.manifest.json": "ec0341d0e3843cc34be8e10e7fa3c04cbafc28c056e2f3c705c314ab040c8517",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.parquet": "b69104faeb65f45c1d67e00710e79850cc929a4fa605bbd7acd432a2e933dc6d",
+    "pillars/scores/pillars-v4-2026-10-25/2026-11-06.veto.parquet": "05dc56194f47d3dbd0ce00c5883d5cab22f78523e12b8ad39e4b685342032547",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-02.parquet": "122b6d1edb02ef12635f9f4dd53e4bd02107b330040e44d7e430945e10b373d5",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-03.parquet": "47744a2ff9fa3bd979ad0dec12ed4f55cadaf906f6f4bf45ddbd2fc74639e02f",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-04.parquet": "55cfc5461641695a32f5816b4ed14b5cbbeebac3314bedfa0ccd2c338e371cba",
+    "regime/regime-v4-2026-10-31/overlay_v4_2026-11-05.parquet": "4d479046ea9bfad0b4d6bb3f448fa08061683be6136a81d64e63aece551054bd",
+    "regime/regime-v4-2026-10-31/overlay_v4_history_2026-10-23.parquet": "96ba4c49e7ebc1a17d51e6e21257a7ac5e213144cdf5ceadbb27a16cd16ace4f",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.manifest.json": "b071d0ba82393558e67eab728315914cf242a23fcb4679ea007fa3d2e2c2fda9",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.parquet": "568e17dff8d045134855b048c5ceb97ec51976795c489196c3d0e04e17879d03",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.report.json": "08c36f505857ad2f1e8601ddbccdfb31e0ce7cc7cdc5f83dce5ef5e651c71197",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.manifest.json": "84f302581bd91fc419f0fd7be06ac835376a40641469c11a24bde5772ffabdbe",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.parquet": "f582d5502cfa37d3dbce550c3e3d6d0447e1f5df1831f6011ab2a4f88e6b5ae5",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.report.json": "3e5d18c56e9729a9f864f6e84f6c2e76e30d841e7ff96b863f6c0175ba9afdd5",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.manifest.json": "49b529df708666115af18132f17b4c181fbd92ada0fa9405b63a3300b59e501e",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.parquet": "525f863c8a967f2319a37094ed7e1407599a1599bbe3e55b19465a7e64699d40",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.report.json": "ad9487e1c514d52fab7060af28af0e5f26dbacc64cbaabca7410836d332c5489",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.manifest.json": "d6586fae95aca8c8fad1bd5853da17773f38d22f4c411b541ed93b1ae9a80973",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.parquet": "707e068187f4486f2e4ce1668bafe21abf6db6bd1b2bea6f65b64b2ae12ea140",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.report.json": "cf4bf4e2931e3a6de80774b16c639d695b0d99dbd38c03e04191187de2680972",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.manifest.json": "3386fe191beb532477548eb8e83b7c4d08de5232d2e94d44a95b6e997dc0ac42",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.parquet": "8f2e8a28bfeb6b111ce87a18335b31f62e24db48dcf969203aac2ea74ff2d585",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.report.json": "17e4d2dfc28c3c6d0290d32c3556f97d7e11c91683af5d495119479f6873840a",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.manifest.json": "258720fda667adf8a849712464e8946160a554d5b82d6a30bbd6049c1b9ff8f2",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.parquet": "1bc8588c54ac9464483fc907e83fc8b3c2329e3aa85bbcbfb56d941453831e87",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.report.json": "bc86e871dcc359c53895a65b52903afe711461300a811c44a0fa8b480f6f1216",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.manifest.json": "27eefaf551725ac16baf6a768800c741c05eca1c059aa4953b13c5fef294216d",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.parquet": "08e44782caed046673afa9c4f97f6bc5423fe2aec9a906e88263aca41a2e24d8",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.report.json": "c57a8c243a156f7d3d4fff584da1848b7be79b5c4ec403ba19770c144ff7fe28",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.manifest.json": "b35e0dbcf6f111e141b5d91b634978bbd522c04b885d6e9a5d68076c5feeec04",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.parquet": "599735a062fd5ccfc360e5c2c884f506c23b8831eb3393fff549222e5a3e8286",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.report.json": "e2ca46ecaf79f241308f7e23b1943623d2e3d58d5cbb5e0d57a018479256d867",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.manifest.json": "9b5e76934cc33470567896c87fe4908c7cd3c5b60d6b63dcb9074a31cce0677d",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.parquet": "dd9f54608d0e1ed9d962304883d45a0865e8add29b299dc5eae52761931dd4f7",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.report.json": "7ed91b746ef4059b65cf95ab7e6188be47e7bffcfdceabcd2e7f0dc52d8fb837",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.manifest.json": "fd6e43de33db62e8217fa46e024074148f43dcef07b69e796c5881893a81b4f2",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.parquet": "13dec5f4b60ae87f28e94ad69cecc66f0d0caac73c15f433891b813cce6cbdfa",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.report.json": "5c5be05de0245f8c8a103fbed22d7b1b6f9f840a8fa84936560bffe8d86e178b",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.manifest.json": "ac767723048c49988cd1f63a5567d1750c160c667ce0fd180160a9b1e5ceb28b",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet": "7fe1bb356792f4fb602c73cf1fca24fb92b342f142f433f4516ae86ffc1e377a",
+    "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.report.json": "213ee3704a192af322b75dd5756ebde4e9fb396e83f714b7ae3020a1a8abe765"
+   }
+  }
+ },
+ "comparison": {
+  "resolves_differ": true,
+  "fourdim": {
+   "identical": true,
+   "error": false
+  },
+  "v4": {
+   "identical": true,
+   "error": false
+  },
+  "assistant": {
+   "identical": true,
+   "error": false
+  },
+  "out_files_identical": true,
+  "out_files": [
+   "market_ext/_runs/fetch_20261031T085550.json",
+   "market_ext/_runs/fetch_20261031T235218.json",
+   "market_ext/_runs/fetch_20261105T073002.json",
+   "market_ext/_runs/fetch_20261106T073001.json",
+   "market_ext/_runs/fetch_20261106T092404.json",
+   "market_ext/_runs/fetch_20261107T010926.json",
+   "market_ext/fx_daily/fx_daily__20261031T085550.parquet",
+   "market_ext/fx_daily/fx_daily__20261105T073002.parquet",
+   "market_ext/fx_daily/fx_daily__20261106T073001.parquet",
+   "market_ext/index_daily/index_daily__20261031T085550.parquet",
+   "market_ext/index_daily/index_daily__20261031T235218.parquet",
+   "market_ext/index_daily/index_daily__20261106T092404.parquet",
+   "market_ext/index_daily/index_daily__20261107T010926.parquet",
+   "market_ext/index_global/index_global__20261031T085550.parquet",
+   "market_ext/index_global/index_global__20261105T073002.parquet",
+   "market_ext/index_global/index_global__20261106T073001.parquet",
+   "market_ext/new_share/new_share__20261031T085550.parquet",
+   "market_ext/new_share/new_share__20261031T235218.parquet",
+   "market_ext/new_share/new_share__20261106T092404.parquet",
+   "market_ext/new_share/new_share__20261107T010926.parquet",
+   "market_ext/repo_daily/repo_daily__20261031T085550.parquet",
+   "market_ext/repo_daily/repo_daily__20261031T235218.parquet",
+   "market_ext/repo_daily/repo_daily__20261106T092404.parquet",
+   "market_ext/repo_daily/repo_daily__20261107T010926.parquet",
+   "market_ext/shibor/shibor__20261031T085550.parquet",
+   "market_ext/shibor/shibor__20261031T235218.parquet",
+   "market_ext/shibor/shibor__20261106T092404.parquet",
+   "market_ext/shibor/shibor__20261107T010926.parquet",
+   "pillars/features/pillars-v4-2026-10-25/2026-11-06.manifest.json",
+   "pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet",
+   "pillars/scores/pillars-v4-2026-10-25/2026-11-06.manifest.json",
+   "pillars/scores/pillars-v4-2026-10-25/2026-11-06.parquet",
+   "pillars/scores/pillars-v4-2026-10-25/2026-11-06.veto.parquet",
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-02.parquet",
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-03.parquet",
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-04.parquet",
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-05.parquet",
+   "regime/regime-v4-2026-10-31/overlay_v4_history_2026-10-23.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.report.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.manifest.json",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet",
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.report.json"
+  ],
+  "vs_production_parquet_same": {
+   "market_ext/fx_daily/fx_daily__20261031T085550.parquet": true,
+   "market_ext/fx_daily/fx_daily__20261105T073002.parquet": true,
+   "market_ext/fx_daily/fx_daily__20261106T073001.parquet": true,
+   "market_ext/index_daily/index_daily__20261031T085550.parquet": true,
+   "market_ext/index_daily/index_daily__20261031T235218.parquet": true,
+   "market_ext/index_daily/index_daily__20261106T092404.parquet": true,
+   "market_ext/index_daily/index_daily__20261107T010926.parquet": true,
+   "market_ext/index_global/index_global__20261031T085550.parquet": true,
+   "market_ext/index_global/index_global__20261105T073002.parquet": true,
+   "market_ext/index_global/index_global__20261106T073001.parquet": true,
+   "market_ext/new_share/new_share__20261031T085550.parquet": true,
+   "market_ext/new_share/new_share__20261031T235218.parquet": true,
+   "market_ext/new_share/new_share__20261106T092404.parquet": true,
+   "market_ext/new_share/new_share__20261107T010926.parquet": true,
+   "market_ext/repo_daily/repo_daily__20261031T085550.parquet": true,
+   "market_ext/repo_daily/repo_daily__20261031T235218.parquet": true,
+   "market_ext/repo_daily/repo_daily__20261106T092404.parquet": true,
+   "market_ext/repo_daily/repo_daily__20261107T010926.parquet": true,
+   "market_ext/shibor/shibor__20261031T085550.parquet": true,
+   "market_ext/shibor/shibor__20261031T235218.parquet": true,
+   "market_ext/shibor/shibor__20261106T092404.parquet": true,
+   "market_ext/shibor/shibor__20261107T010926.parquet": true,
+   "pillars/features/pillars-v4-2026-10-25/2026-11-06.parquet": true,
+   "pillars/scores/pillars-v4-2026-10-25/2026-11-06.parquet": true,
+   "pillars/scores/pillars-v4-2026-10-25/2026-11-06.veto.parquet": true,
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-02.parquet": true,
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-03.parquet": true,
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-04.parquet": true,
+   "regime/regime-v4-2026-10-31/overlay_v4_2026-11-05.parquet": true,
+   "regime/regime-v4-2026-10-31/overlay_v4_history_2026-10-23.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-23.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-26.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-27.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-28.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-29.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-10-30.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-02.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-03.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-04.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-05.parquet": true,
+   "regime/regime-v4-2026-10-31/regime_v4_2026-11-06.parquet": true
+  }
+ }
+}
