@@ -1,11 +1,11 @@
 {
   "agent": "Sub-D1",
-  "updated_at": "2026-11-07T22:45:00+11:00",
+  "updated_at": "2026-11-08T21:45:00+11:00",
   "tasks": {
     "D1": {
       "status": "awaiting_judge",
-      "commits": ["270bd31", "007853a", "e2216da", "72256f9", "d7fb600", "32c0375", "b9bf753", "65d31ac", "87d04dc", "4794297", "82ce021", "b9fbc55", "c6e0fc4", "b18c94c", "bfbc6f8", "2523d8d", "ca8b365", "0e244c7", "2823ee3", "d5fb975", "f18cec5"],
-      "notes": ["增补 V 的 B1、C1–C5 已修，在分支 v2/d1-hmac，待 Fable 复验；开关仍默认关闭，未部署", "决策账本：预登记 docs/v2/prereg/D1_decision_ledger.md；结果 docs/v2/prereg/D1_decision_ledger_results.md"],
+      "commits": ["270bd31", "007853a", "e2216da", "72256f9", "d7fb600", "32c0375", "b9bf753", "65d31ac", "87d04dc", "4794297", "82ce021", "b9fbc55", "c6e0fc4", "b18c94c", "bfbc6f8", "2523d8d", "ca8b365", "0e244c7", "2823ee3", "d5fb975", "f18cec5", "c45a272", "cc6f80e", "5a953d6"],
+      "notes": ["c45a272 已获准合入（开关关闭）；打开前三个条件 C-a、C-b、C-c 已修，待 Judge 复验；未部署", "决策账本：预登记 docs/v2/prereg/D1_decision_ledger.md；结果 docs/v2/prereg/D1_decision_ledger_results.md"],
       "blockers": []
     }
   }
