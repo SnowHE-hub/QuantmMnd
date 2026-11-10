@@ -1,5 +1,6 @@
 *.sh text eol=lf
 android/gradlew text eol=lf
+*.gradle text eol=lf
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 *.jar binary

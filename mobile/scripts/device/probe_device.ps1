@@ -29,7 +29,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProbePackage = 'app.qmm.probe.dev'
 
-if (-not (Test-Path $Adb)) { Write-Error "找不到 adb：$Adb"; exit 2 }
+# 报错写到标准错误后由调用处给出各自的退出码（Write-Error 在 Stop 模式下会直接终止，退出码一律是 1）。
+function Fail([string]$msg) { [Console]::Error.WriteLine($msg) }
+
+if (-not (Test-Path $Adb)) { Fail "找不到 adb：$Adb"; exit 2 }
 
 function Adb-Raw([string[]]$a) {
     $r = & $Adb @a 2>$null
@@ -47,12 +50,12 @@ if (-not $Serial) {
 }
 if ($devices -notmatch [regex]::Escape($Serial) + '\s+device') {
     Write-Output $devices
-    Write-Error "设备 $Serial 没有连接，或者还没有授权 USB 调试。"
+    Fail "设备 $Serial 没有连接，或者还没有授权 USB 调试。"
     exit 2
 }
 $isEmulator = $Serial -like 'emulator-*'
 if (-not $isEmulator -and -not $AllowPhysical) {
-    Write-Error "$Serial 是真机。对真机运行要加 -AllowPhysical，并且先得到站长同意。"
+    Fail "$Serial 是真机。对真机运行要加 -AllowPhysical，并且先得到站长同意。"
     exit 3
 }
 
@@ -120,11 +123,11 @@ $report.biometric = [ordered]@{
 
 # ---- 3、4. 测试应用 ----
 if ($InstallProbe) {
-    if (-not (Test-Path $InstallProbe)) { Write-Error "找不到测试 APK：$InstallProbe"; exit 2 }
+    if (-not (Test-Path $InstallProbe)) { Fail "找不到测试 APK：$InstallProbe"; exit 2 }
     $aapt = Get-ChildItem 'D:\Android\Sdk\build-tools' -Directory | Sort-Object Name -Descending | Select-Object -First 1
     $badging = & (Join-Path $aapt.FullName 'aapt2.exe') dump badging $InstallProbe 2>$null | Select-String "^package: name='([^']+)'"
     $pkg = $badging.Matches[0].Groups[1].Value
-    if ($pkg -ne $ProbePackage) { Write-Error "APK 的包名是 $pkg，不是 $ProbePackage，拒绝安装。"; exit 3 }
+    if ($pkg -ne $ProbePackage) { Fail "APK 的包名是 $pkg，不是 $ProbePackage，拒绝安装。"; exit 3 }
     $r = Adb-Raw @('-s', $Serial, 'install', '-r', $InstallProbe)
     $report.install = [ordered]@{ package = $pkg; result = ($r -split "`n" | Select-Object -Last 1) }
 }
@@ -133,7 +136,7 @@ $installed = (Sh "pm list packages $ProbePackage") -match [regex]::Escape($Probe
 $report.probe_app_installed = [bool]$installed
 
 if ($RunProbe) {
-    if (-not $installed) { Write-Error '测试应用没有安装，先用 -InstallProbe。'; exit 2 }
+    if (-not $installed) { Fail '测试应用没有安装，先用 -InstallProbe。'; exit 2 }
     Adb-Raw @('-s', $Serial, 'logcat', '-c') | Out-Null
     Sh "am force-stop $ProbePackage" | Out-Null
     Sh "am start -n $ProbePackage/app.qmm.client.MainActivity" | Out-Null
@@ -165,7 +168,7 @@ if ($RunProbe) {
 }
 
 if ($ReadOvernight) {
-    if (-not $installed) { Write-Error '测试应用没有安装。'; exit 2 }
+    if (-not $installed) { Fail '测试应用没有安装。'; exit 2 }
     # 调试版应用允许 run-as 读它自己的私有目录；只读这一个文件。
     $lines = Sh "run-as $ProbePackage cat files/overnight_probe.log"
     $ticks = @(($lines -split "`n") | Where-Object { $_ -match '\S' })
