@@ -1,0 +1,142 @@
+apply plugin: 'com.android.application'
+
+// 两种构建：
+//   client  正式应用。调试版包名 app.qmm.client.dev。
+//   probe   装机验证用的测试应用，调试版包名 app.qmm.probe.dev。只多一个验证页，
+//           只信任一张构建时指定的测试 CA，只连构建时指定的一个测试主机。
+//
+// probe 的参数在命令行给出，不写进仓库：
+//   -PqmProbeCa=<测试 CA 公钥证书的路径，必须在仓库之外>
+//   -PqmProbeHost=<测试端点主机，默认 10.0.2.2，即模拟器看到的本机>
+//   -PqmProbePort=8443 -PqmProbeBadPort=8444
+
+def probeHost = (project.findProperty('qmProbeHost') ?: '10.0.2.2').toString()
+def probePort = (project.findProperty('qmProbePort') ?: '8443').toString()
+def probeBadPort = (project.findProperty('qmProbeBadPort') ?: '8444').toString()
+def probeGenRes = layout.buildDirectory.dir('generated/qmProbe/res')
+
+android {
+    namespace = "app.qmm.client"
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        applicationId "app.qmm.client"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.1.0"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    flavorDimensions = ['kind']
+    productFlavors {
+        client {
+            dimension 'kind'
+        }
+        probe {
+            dimension 'kind'
+            applicationId "app.qmm.probe"
+            buildConfigField 'String', 'PROBE_HOST', "\"${probeHost}\""
+            buildConfigField 'int', 'PROBE_PORT', probePort
+            buildConfigField 'int', 'PROBE_BAD_PORT', probeBadPort
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".dev"
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    sourceSets {
+        probe {
+            res.srcDirs += probeGenRes.get().asFile
+        }
+    }
+}
+
+// 为 probe 生成两份资源：测试 CA 的公钥证书，以及只对测试主机信任这张 CA 的网络安全配置。
+// 没有信任全部的写法，也没有放开明文。
+tasks.register('qmGenerateProbeRes') {
+    def caPath = project.findProperty('qmProbeCa')
+    def repoRoot = rootProject.projectDir.parentFile.parentFile.canonicalFile
+    def outDir = probeGenRes.get().asFile
+    inputs.property('host', probeHost)
+    inputs.property('ca', caPath ?: '')
+    outputs.dir(outDir)
+    doLast {
+        if (!caPath) {
+            throw new GradleException('构建 probe 需要 -PqmProbeCa=<测试 CA 公钥证书路径>。用 scripts/probe/make_test_ca.sh 生成。')
+        }
+        def ca = new File(caPath.toString()).canonicalFile
+        if (!ca.isFile()) {
+            throw new GradleException("找不到测试 CA 证书：${ca}")
+        }
+        if (ca.toPath().startsWith(repoRoot.toPath())) {
+            throw new GradleException('测试 CA 必须放在仓库之外。')
+        }
+        def pem = ca.getText('US-ASCII')
+        if (pem.contains('PRIVATE KEY')) {
+            throw new GradleException('给的是私钥，不是证书。只能把公钥证书打进安装包。')
+        }
+        if (!pem.contains('BEGIN CERTIFICATE')) {
+            throw new GradleException('给的文件不是 PEM 证书。')
+        }
+        if (!(probeHost ==~ /[A-Za-z0-9.\-]+/)) {
+            throw new GradleException("测试主机名不合法：${probeHost}")
+        }
+        new File(outDir, 'raw').mkdirs()
+        new File(outDir, 'xml').mkdirs()
+        new File(outDir, 'raw/qm_probe_ca.pem').setText(pem, 'US-ASCII')
+        new File(outDir, 'xml/network_security_config.xml').setText("""<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">${probeHost}</domain>
+        <trust-anchors>
+            <certificates src="@raw/qm_probe_ca" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
+""", 'UTF-8')
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name ==~ /preProbe(Debug|Release)Build/) {
+        t.dependsOn('qmGenerateProbeRes')
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'

@@ -1,0 +1,39 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // 只有安卓构建插件。模板里的 google-services 插件已经去掉：本应用不接任何谷歌或厂商的服务。
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+apply from: "variables.gradle"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// Capacitor 8 的模板把 Java 语言级别定为 21。本机只有 JDK 17（另有 Android Studio 自带的 JDK 25，
+// 而 Gradle 8.14 不能在 25 上运行）。这里把所有模块统一降到 17，用本机 JDK 17 编译，不下载 JDK。
+// 以后本机有了 JDK 21，删掉这一段即可回到模板默认值。
+subprojects {
+    afterEvaluate { p ->
+        if (p.extensions.findByName('android') != null) {
+            p.android.compileOptions {
+                sourceCompatibility JavaVersion.VERSION_17
+                targetCompatibility JavaVersion.VERSION_17
+            }
+        }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}

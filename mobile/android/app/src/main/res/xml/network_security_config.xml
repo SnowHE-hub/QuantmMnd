@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  正式应用的网络安全配置：不允许明文，只信任系统证书，不信任用户自己装的证书。
+  家里电脑的私有 CA 以后在这里按域名显式加入（domain-config + @raw 里的公钥证书），
+  不会写成信任全部。本阶段应用不联网，所以还没有那一段。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

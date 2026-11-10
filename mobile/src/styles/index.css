@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #f3f4f6; --ink: #16181d; --sub: #5b6270; --line: #e2e5ea; --paper: #ffffff; --soft: #f6f7f9;
+  --accent: #2457c5; --accent-soft: #e8eefb; --amber: #8a5a00; --amber-soft: #fdf3d9;
+  --bad: #a12a2a; --bad-soft: #fbe9e9; --ok: #1f6b45; --ok-soft: #e5f3ec; --grey-soft: #eceef2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101216; --ink: #e9ebef; --sub: #9aa2b1; --line: #2a2e37; --paper: #191c22; --soft: #20242c;
+    --accent: #7fa6f5; --accent-soft: #1d2a47; --amber: #e3b55a; --amber-soft: #3a2f14;
+    --bad: #ef8f8f; --bad-soft: #3b1d1d; --ok: #7fd0a5; --ok-soft: #173326; --grey-soft: #262a33;
+  }
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC", "MiSans", "Microsoft YaHei", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+button { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }

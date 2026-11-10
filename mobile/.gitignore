@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+
+# certificates and keys never go in the repo
+*.pem
+*.key
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.srl
+
+# the repo root ignores these two names; this project needs them tracked
+!package-lock.json
+!tsconfig.json

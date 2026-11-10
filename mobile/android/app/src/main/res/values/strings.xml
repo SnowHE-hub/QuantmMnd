@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">QM</string>
+    <string name="title_activity_main">QM</string>
+    <string name="package_name">app.qmm.client</string>
+    <string name="custom_url_scheme">app.qmm.client</string>
+</resources>
