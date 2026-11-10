@@ -1,0 +1,55 @@
+{
+  "status": "stale",
+  "reason": "昨夜的生产没有完成",
+  "as_of": "2026-11-20",
+  "expected_as_of": "2026-11-23",
+  "generated_at": "2026-11-21T03:31:20+08:00",
+  "source": "示例快照（fixture），不是系统输出",
+  "labels": [],
+  "notes": [],
+  "data": {
+    "decision_date": "2026-11-20",
+    "next_trade_date": "2026-11-23",
+    "result_visible_at": "2026-11-23T09:25:00+08:00",
+    "system": {
+      "artifacts_ready_at": "2026-11-21T02:12:00+08:00",
+      "late": false,
+      "frozen_sections": 5,
+      "total_sections": 5,
+      "freeze_state": "实时冻结"
+    },
+    "cards": [
+      {
+        "item_id": "pv:81c2aa04d9e3b7f0:r02",
+        "section": "personal_diagnosis",
+        "view_ref": { "ref_kind": "view", "ref": "81c2aa04d9e3b7f0" },
+        "freeze_state": "实时冻结",
+        "frozen_at": "2026-11-21T03:31:00+08:00",
+        "drift": false,
+        "ticker": "300xxx",
+        "name": "示例乙",
+        "action": "建议卖出 50%",
+        "side_class": "sell",
+        "rationale": "触发：分批止盈第一档",
+        "evidence_count": 2,
+        "counter_count": 1,
+        "labels": ["待验证"],
+        "result_visible_at": "2026-11-23T09:25:00+08:00",
+        "act_deadline": "2026-11-24T15:00:00+08:00",
+        "my_status": "未记录",
+        "recordable": { "can": false, "reason": "已过记录截止（11-24 北京 15:00）。现在记录会标为 late，不进主指标。" }
+      }
+    ],
+    "sections": [
+      { "section": "paper_orders", "status": "ok", "reason": null },
+      { "section": "brain", "status": "ok", "reason": null },
+      { "section": "premarket", "status": "ok", "reason": null },
+      { "section": "personal_diagnosis", "status": "ok", "reason": null }
+    ],
+    "no_action": [],
+    "empty_reasons": [],
+    "regime": { "status": "stale", "reason": null, "text": "震荡轮动 · 第 5 天", "labels": ["待验证"] },
+    "review": null,
+    "failure": null
+  }
+}

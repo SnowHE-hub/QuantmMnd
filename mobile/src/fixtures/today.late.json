@@ -1,0 +1,57 @@
+{
+  "status": "ok",
+  "reason": null,
+  "as_of": "2026-11-25",
+  "expected_as_of": "2026-11-25",
+  "generated_at": "2026-11-26T09:21:30+08:00",
+  "source": "示例快照（fixture），不是系统输出",
+  "labels": ["晚到"],
+  "notes": ["产物晚到。结果可见时刻之后的记录会标为结果可见后，1 日结果要打折。"],
+  "data": {
+    "decision_date": "2026-11-25",
+    "next_trade_date": "2026-11-26",
+    "result_visible_at": "2026-11-26T09:25:00+08:00",
+    "system": {
+      "artifacts_ready_at": "2026-11-26T09:19:00+08:00",
+      "late": true,
+      "frozen_sections": 5,
+      "total_sections": 5,
+      "freeze_state": "实时冻结"
+    },
+    "cards": [
+      {
+        "item_id": "2026-11-25:paper_orders:ALL:rebalance",
+        "section": "paper_orders",
+        "view_ref": { "ref_kind": "freeze", "ref": "ex-freeze-0019" },
+        "freeze_state": "实时冻结",
+        "frozen_at": "2026-11-26T09:21:00+08:00",
+        "drift": false,
+        "ticker": null,
+        "name": null,
+        "action": "三档合并 30 条：买 16、卖 14",
+        "side_class": "rebalance",
+        "rationale": "理由：ENS20 目标进出（由字段拼出）",
+        "evidence_count": null,
+        "counter_count": null,
+        "labels": ["证据不足"],
+        "result_visible_at": "2026-11-26T09:25:00+08:00",
+        "act_deadline": "2026-11-27T15:00:00+08:00",
+        "my_status": "未记录",
+        "recordable": { "can": true, "reason": null }
+      }
+    ],
+    "sections": [
+      { "section": "paper_orders", "status": "ok", "reason": null },
+      { "section": "brain", "status": "ok", "reason": null },
+      { "section": "premarket", "status": "ok", "reason": null },
+      { "section": "personal_diagnosis", "status": "ok", "reason": null }
+    ],
+    "no_action": [
+      { "text": "持仓 6 只：坚定持有 6", "hint": null }
+    ],
+    "empty_reasons": [],
+    "regime": { "status": "ok", "reason": null, "text": "震荡轮动 · 第 7 天", "labels": ["待验证"] },
+    "review": null,
+    "failure": null
+  }
+}
