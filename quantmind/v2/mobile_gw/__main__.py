@@ -1,0 +1,152 @@
+"""手机网关命令行. 说明见 docs/v2/mobile_gateway.md。
+
+  python -m quantmind.v2.mobile_gw serve [--host 127.0.0.1] [--port 8791] [--tls-cert F --tls-key F]
+  python -m quantmind.v2.mobile_gw pair [--uid u01]          生成一次性配对码（10 分钟有效）。只由站长本人在自己的终端里运行
+  python -m quantmind.v2.mobile_gw devices                   列出设备（不打印公钥）
+  python -m quantmind.v2.mobile_gw revoke --device d…        吊销一台设备，立即生效
+
+环境变量：QM_MOBILE_EXPORT_ROOT（快照目录，缺省 ~/qm_app/snapshots）、QM_DECISION_LEDGER_DIR（账本目录）、
+QM_MOBILE_GW_STATE（网关状态目录，缺省 ~/.local/state/qm-mobile）、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
+QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）。
+只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。TLS 证书和私钥放在仓库外。
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import ssl
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from quantmind.v2.decision_ledger.timing import utcnow
+from quantmind.v2.mobile_gw.app import (
+    MAX_BODY,
+    READ_PER_MIN,
+    WRITE_PER_MIN,
+    Config,
+    Gateway,
+    Request,
+)
+from quantmind.v2.mobile_gw.state import State, StateError
+
+LEDGER = Path("/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger")
+
+
+def config_from_env() -> Config:
+    env = os.environ.get
+    gate = None
+    if env("QM_MOBILE_GW_GATE_FILE"):
+        gate = Path(env("QM_MOBILE_GW_GATE_FILE")).read_text(encoding="utf-8").strip() or None
+    return Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT") or Path.home() / "qm_app/snapshots"),
+                  ledger_dir=Path(env("QM_DECISION_LEDGER_DIR") or LEDGER),
+                  state=State(Path(env("QM_MOBILE_GW_STATE") or Path.home() / ".local/state/qm-mobile")), gate=gate,
+                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN))
+
+
+def check_host(host: str) -> None:
+    ip = ipaddress.ip_address(host)
+    if ip.is_unspecified or not (ip.is_loopback or ip.is_private):
+        raise ValueError("只能监听本机或局域网地址")
+
+
+def make_handler(gw: Gateway):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "qmm"
+        sys_version = ""
+        timeout = 15
+
+        def _do(self):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > MAX_BODY:
+                self.send_error(413)
+                return
+            body = self.rfile.read(n) if n else b""
+            resp = gw.handle(Request(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body, self.client_address[0]))
+            self.send_response(resp.status)
+            self.send_header("Content-Type", resp.content_type)
+            self.send_header("Content-Length", str(len(resp.body)))
+            for k, v in resp.headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(resp.body)
+
+
+        def log_message(self, *a):                # 不用标准库的访问日志：它会记下完整的请求行
+            pass
+    for verb in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"):      # 不认识的方法也走同一条路，在路由那里变成 404
+        setattr(Handler, f"do_{verb}", Handler._do)
+    return Handler
+
+
+def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
+    check_host(host)
+    srv = ThreadingHTTPServer((host, port), make_handler(gw))
+    srv.daemon_threads = True
+    if cert and key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.load_cert_chain(cert, key)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    return srv
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="mobile_gw", description="手机网关")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8791)
+    s.add_argument("--tls-cert")
+    s.add_argument("--tls-key")
+    p = sub.add_parser("pair")
+    p.add_argument("--uid", default="u01")
+    sub.add_parser("devices")
+    r = sub.add_parser("revoke")
+    r.add_argument("--device", required=True)
+    a = ap.parse_args(argv)
+    try:
+        cfg = config_from_env()
+    except (StateError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    if a.cmd == "pair":
+        try:
+            code = cfg.state.new_pairing_code(a.uid, utcnow())
+        except StateError as e:
+            print(e, file=sys.stderr)
+            return 2
+        print(json.dumps({"uid": a.uid, "code": code, "valid_seconds": 600}, ensure_ascii=False))       # 码只在这里出现一次，磁盘上只有它的哈希
+        return 0
+    if a.cmd == "devices":
+        ds = cfg.state.devices()
+        print(json.dumps([{"device": k, **{x: v.get(x) for x in ("uid", "role", "name", "created_at", "revoked_at")}} for k, v in ds.items()],
+                         ensure_ascii=False))
+        return 0
+    if a.cmd == "revoke":
+        ok = cfg.state.revoke(a.device, utcnow())
+        print(json.dumps({"device": a.device, "revoked": ok}, ensure_ascii=False))
+        return 0 if ok else 2
+    try:
+        srv = serve(Gateway(cfg), a.host, a.port, a.tls_cert, a.tls_key)
+    except (ValueError, OSError) as e:
+        print(f"起不来：{e}", file=sys.stderr)
+        return 2
+    print(json.dumps({"listening": f"{a.host}:{srv.server_address[1]}", "tls": bool(a.tls_cert)}), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

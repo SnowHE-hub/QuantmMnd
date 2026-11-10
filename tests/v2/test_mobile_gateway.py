@@ -1,0 +1,702 @@
+"""手机网关（APP-B2）：认证、按树判权限、读快照、写动作和回执、配对、吊销.
+
+全部用临时目录里的合成产物和临时账本；设备密钥和 TLS 证书在测试里现造，放在临时目录，不在仓库里。
+沿用导出测试的文件审计钩子：每个测试结束都确认没有打开、列出或创建过个人目录。
+契约测试（《接口与权限契约》第 7 节）1、4、5、6、7、8、10、12 在本文件里各有对应，名字里带编号。
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import sys
+import threading
+import time as _time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from test_mobile_export import (
+    CANARY,
+    DAYS,
+    LATER,
+    NEXT,
+    NOW,
+    D,
+    _touched,
+    _w,
+    _writes,
+    export,
+    freeze_event,
+    make_world,
+)
+
+from quantmind.v2.decision_ledger.chain import Chain
+from quantmind.v2.decision_ledger.freeze import make_item
+from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
+from quantmind.v2.mobile_gw import app as gwapp
+from quantmind.v2.mobile_gw.__main__ import check_host
+from quantmind.v2.mobile_gw.app import Config, Gateway, Request, sign
+from quantmind.v2.mobile_gw.state import State, StateError
+
+REPO = Path(__file__).resolve().parents[2]
+PO = [f"{D}:paper_orders:600000.SH:buy", f"{D}:paper_orders:000001.SZ:sell"]
+CARD = f"card:{D}:paper_orders"
+CLI_KEYS = {"kind", "item_id", "decision_date", "did", "falsify", "fraction", "note", "act_deadline", "late", "schema", "seq", "recorded_at", "prev_hash",
+            "hash"}
+
+
+@pytest.fixture(autouse=True)
+def no_personal_dir():
+    _touched.clear()
+    yield
+    assert _touched == []
+
+
+def pub_b64(key) -> str:
+    return base64.b64encode(key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)).decode()
+
+
+class Env:
+    """一个配好对的网关。clock 可以拨。"""
+
+    def __init__(self, tmp: Path, world=None, **cfg):
+        self.world = world or make_world(tmp)
+        export(self.world)
+        self.now = [NOW]
+        self.state = State(tmp / "state/qm-mobile")
+        self.gw = Gateway(Config(snapshots=self.world.out_root, ledger_dir=self.world.ledger_dir, state=self.state, clock=lambda: self.now[0],
+                                 **{"write_per_min": 1000, "read_per_min": 100000, "pair_per_hour": 1000, **cfg}))
+        self.latest = json.loads((self.world.out_root / "latest.json").read_bytes())
+        self.g = f"/m/v1/sync/g/{D}/{self.latest['generation']}"
+        self.owner = self.pair("u01")
+
+    def pair(self, uid: str) -> dict:
+        key = ec.generate_private_key(ec.SECP256R1())
+        code = self.state.new_pairing_code(uid, self.now[0])
+        gate = {"x-qm-gate": self.gw.cfg.gate} if self.gw.cfg.gate else {}
+        r = self.gw.handle(Request("POST", "/m/v1/pair", gate, json.dumps({"code": code, "pub": pub_b64(key), "name": "测试机"}).encode()))
+        assert r.status == 200, r.body
+        return {"id": json.loads(r.body)["data"]["device_id"], "key": key}
+
+    def add_user(self, uid: str, research: bool) -> dict:
+        _w(self.state.root / "users.json", self.state.users() | {uid: {"role": "member", "research": research}})
+        return self.pair(uid)
+
+    def call(self, method: str, target: str, body=None, dev="owner", *, headers=None, ts=None, nonce=None, raw=None, sig=None):
+        b = raw if raw is not None else (b"" if body is None else json.dumps(body, ensure_ascii=False).encode())
+        h = dict(headers or {})
+        d = self.owner if dev == "owner" else dev
+        if d is not None:
+            ts = ts or str(int(self.now[0].timestamp()))
+            nonce = nonce or secrets.token_hex(12)
+            h |= {"x-qm-device": d["id"], "x-qm-ts": ts, "x-qm-nonce": nonce, "x-qm-sig": sig or sign(d["key"], method, target, ts, nonce, b)}
+        r = self.gw.handle(Request(method, target, h, b))
+        try:
+            r.json = json.loads(r.body)
+        except ValueError:
+            r.json = None
+        return r
+
+    def refs(self) -> dict:
+        rows = Chain(self.world.ledger_dir).read()
+        return {r["section"]: r["hash"][:16] for r in rows if r["kind"] == "freeze" and r["status"] == "ok"}
+
+    def action(self, item_id=None, dev="owner", **kw):
+        sec = kw.pop("section", "paper_orders")
+        body = {"idem": secrets.token_hex(16), "item_id": item_id or PO[0], "view_ref": {"ref_kind": "freeze", "ref": self.refs()[sec]}, "did": "照做",
+                "client": "a1.0.0"} | kw
+        return self.call("POST", "/m/v1/me/actions", body, dev)
+
+    def actions_on_chain(self) -> list[dict]:
+        return [r for r in Chain(self.world.ledger_dir).read() if r["kind"] == "user_action"]
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+# ---------------------------------------------------------------------------- 契约测试 1：权限矩阵
+ROUTES = [
+    ("GET", "/m/v1/sync/latest", None, (200, 200, 200)),
+    ("GET", "{g}/index.json", None, (200, 403, 403)),
+    ("GET", "{g}/judge/manifest.json", None, (200, 200, 200)),
+    ("GET", "{g}/judge/status.json", None, (200, 200, 200)),
+    ("GET", "{g}/research/manifest.json", None, (200, 403, 200)),
+    ("GET", "{g}/research/candidates.json", None, (200, 403, 200)),
+    ("GET", "{g}/ops/manifest.json", None, (200, 403, 403)),
+    ("GET", "{g}/ops/health.json", None, (200, 403, 403)),
+    ("GET", "{g}/me/today.json", None, (200, 404, 404)),            # 成员没有自己的树；拿不到站长的
+    ("POST", "/m/v1/me/seen", "seen", (200, 403, 403)),
+    ("POST", "/m/v1/me/actions", "action", (200, 403, 403)),
+    ("GET", "/m/v1/me/chain/head", None, (200, 200, 200)),
+    ("POST", "/m/v1/owner/devices/d000000000000/revoke", None, (404, 403, 403)),      # 站长：有权限，设备不存在
+]
+
+
+def test_c1_permission_matrix(tmp_path):
+    e = Env(tmp_path)
+    off, on = e.add_user("u02", False), e.add_user("u03", True)
+    gone = e.pair("u01")
+    assert e.state.revoke(gone["id"], NOW)
+    ref = e.refs()["paper_orders"]
+    bodies = {"seen": {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"},
+              "action": {"item_id": PO[0], "view_ref": {"ref_kind": "freeze", "ref": ref}, "did": "照做", "client": "a1"}}
+    for method, target, kind, want in ROUTES:
+        target = target.format(g=e.g)
+        for who, dev, code in (("站长", "owner", want[0]), ("成员·研究层关", off, want[1]), ("成员·研究层开", on, want[2])):
+            body = None if kind is None else bodies[kind] | ({"idem": secrets.token_hex(16)} if kind == "action" else {})
+            r = e.call(method, target, body, dev)
+            assert r.status == code, (who, method, target, r.status, r.body[:200])
+        body = None if kind is None else bodies[kind] | ({"idem": secrets.token_hex(16)} if kind == "action" else {})
+        r = e.call(method, target, body, None)
+        assert r.status == 401 and r.json["code"] == "unauthenticated", (method, target)
+        r = e.call(method, target, body, gone)
+        assert r.status == 401 and r.json["code"] == "revoked", (method, target)
+    assert len(e.actions_on_chain()) == 1                               # 整张矩阵里只有站长那一次写进了账本
+
+
+def test_member_never_sees_owner_tree_or_ops(tmp_path):
+    e = Env(tmp_path)
+    m = e.add_user("u02", True)
+    for t in ("/users/u01/today.json", "/users/u01/manifest.json", "/me/../users/u01/today.json", "/me/..%2Fusers%2Fu01/today.json", "/ops/ledger.json"):
+        assert e.call("GET", e.g + t, None, m).status in (403, 404), t
+    r = e.call("GET", "/m/v1/sync/latest", None, m)
+    assert r.json["data"]["last_export"] is None                       # 运维信息只给站长
+
+
+# ---------------------------------------------------------------------------- 认证
+def test_signature_replay_clock_and_tamper(env):
+    e = env
+    ts, nonce = str(int(NOW.timestamp())), secrets.token_hex(12)
+    assert e.call("GET", "/m/v1/sync/latest", ts=ts, nonce=nonce).status == 200
+    r = e.call("GET", "/m/v1/sync/latest", ts=ts, nonce=nonce)
+    assert r.status == 401 and r.json["code"] == "replay"
+    r = e.call("GET", "/m/v1/sync/latest", ts=str(int(NOW.timestamp()) - 301))
+    assert r.status == 401 and r.json["code"] == "clock"
+    good = sign(e.owner["key"], "GET", "/m/v1/sync/latest", ts, "ab" * 12, b"")
+    assert e.call("GET", "/m/v1/me/chain/head", ts=ts, nonce="ab" * 12, sig=good).status == 401          # 签的是别的路径
+    other = ec.generate_private_key(ec.SECP256R1())
+    assert e.call("GET", "/m/v1/sync/latest", dev={"id": e.owner["id"], "key": other}).status == 401     # 别人的密钥
+    body = {"ref_kind": "freeze", "ref": e.refs()["paper_orders"], "item_id": PO[0], "client": "a1"}
+    sig = sign(e.owner["key"], "POST", "/m/v1/me/seen", ts, "cd" * 12, json.dumps(body).encode())
+    r = e.call("POST", "/m/v1/me/seen", body | {"item_id": PO[1]}, ts=ts, nonce="cd" * 12, sig=sig)
+    assert r.status == 401 and e.state.rows("receipts.jsonl") == []                                       # 改过内容的请求
+    for h in ({"x-qm-device": "d000000000000"}, {"x-qm-sig": "!!"}, {"x-qm-nonce": "zz"}, {"x-qm-ts": "now"}):
+        r = e.gw.handle(Request("GET", "/m/v1/sync/latest", {"x-qm-device": e.owner["id"], "x-qm-ts": ts, "x-qm-nonce": "ef" * 12, "x-qm-sig": "AAAA"} | h))
+        assert r.status == 401
+
+
+def test_pairing_rules(tmp_path):
+    e = Env(tmp_path)
+    key = ec.generate_private_key(ec.SECP256R1())
+
+    def pair(code, pub=None, **kw):
+        return e.gw.handle(Request("POST", "/m/v1/pair", {}, json.dumps({"code": code, "pub": pub or pub_b64(key)} | kw).encode()))
+    code = e.state.new_pairing_code("u01", NOW)
+    assert code not in (e.state.root / "pairing.json").read_text()                   # 磁盘上只有哈希
+    assert pair(code, pub="AAAA").status == 422 and pair("short").status == 422 and pair(code, uid="u01").status == 422
+    assert pair(code).status == 200
+    assert pair(code).status == 403                                                  # 一次性
+    c2 = e.state.new_pairing_code("u01", NOW)
+    e.now[0] = NOW + timedelta(seconds=601)
+    assert pair(c2).status == 403                                                    # 10 分钟过期
+    c3 = e.state.new_pairing_code("u01", e.now[0])
+    for _ in range(5):
+        assert pair(secrets.token_hex(16)).status == 403
+    assert pair(c3).status == 403                                                    # 错满 5 次，还有效的码一起作废
+    with pytest.raises(StateError):
+        e.state.new_pairing_code("u99", NOW)
+    lim = Env(tmp_path / "lim", pair_per_hour=6)                                     # 夹具自己配对用掉 1 次
+    for i in range(6):
+        r = lim.gw.handle(Request("POST", "/m/v1/pair", {}, json.dumps({"code": secrets.token_hex(16), "pub": pub_b64(key)}).encode()))
+        assert r.status == (403 if i < 5 else 429), i
+
+
+def test_revoke_takes_effect_on_the_next_request(env):
+    e = env
+    d2 = e.pair("u01")
+    assert e.call("GET", "/m/v1/sync/latest", None, d2).status == 200
+    r = e.call("POST", f"/m/v1/owner/devices/{d2['id']}/revoke")
+    assert r.status == 200 and r.json["data"]["revoked"] is True
+    r = e.call("GET", "/m/v1/sync/latest", None, d2)
+    assert r.status == 401 and r.json["code"] == "revoked"
+    assert e.action(dev=d2).status == 401 and e.actions_on_chain() == []
+    assert e.call("GET", "/m/v1/sync/latest").status == 200                          # 别的设备不受影响
+
+
+def test_rate_limits(tmp_path):
+    e = Env(tmp_path, write_per_min=3, read_per_min=5)
+    assert [e.call("GET", "/m/v1/me/chain/head").status for _ in range(6)] == [200] * 5 + [429]
+    ref = e.refs()["paper_orders"]
+    codes = [e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"}).status for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    e.now[0] = NOW + timedelta(seconds=61)
+    assert e.call("GET", "/m/v1/me/chain/head").status == 200
+    assert gwapp.READ_PER_MIN == 120 and gwapp.WRITE_PER_MIN == 10 and gwapp.PAIR_PER_HOUR == 5
+
+
+# ---------------------------------------------------------------------------- 读快照
+def test_files_are_served_as_raw_bytes_from_a_fixed_generation(env):
+    e = env
+    gen = e.world.out_root / "_gen" / D / e.latest["generation"]
+    r = e.call("GET", e.g + "/index.json")
+    assert r.body == (gen / "index.json").read_bytes() and hashlib.sha256(r.body).hexdigest() == e.latest["index_sha256"]
+    index = r.json
+    for tree, sub in (("judge", "judge"), ("research", "research"), ("ops", "ops"), ("me", "users/u01")):
+        mb = e.call("GET", f"{e.g}/{tree}/manifest.json")
+        assert mb.status == 200 and hashlib.sha256(mb.body).hexdigest() == index["trees"][sub]["manifest_sha256"]
+        for f in mb.json["files"]:
+            r = e.call("GET", f"{e.g}/{tree}/{f['path']}")
+            assert r.body == (gen / sub / f["path"]).read_bytes() and hashlib.sha256(r.body).hexdigest() == f["sha256"] == r.headers["X-QM-Sha256"]
+            assert "immutable" in r.headers["Cache-Control"]
+    # 重新导出一代之后：旧的一代路径仍然给出旧的字节，不会半新半旧
+    old = e.call("GET", e.g + "/judge/paper_summary.json").body
+    pc = json.loads((e.world.data_root / "v2/paper_control" / D / "paper_control.json").read_text())
+    pc["tiers"]["aum_1e5"]["account_ret"] = -0.07
+    _w(e.world.data_root / "v2/paper_control" / D / "paper_control.json", pc)
+    export(e.world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    assert e.call("GET", e.g + "/judge/paper_summary.json").body == old
+    new = e.call("GET", "/m/v1/sync/latest").json["data"]["latest"]
+    assert new["generation"] != e.latest["generation"]
+    assert e.call("GET", f"/m/v1/sync/g/{D}/{new['generation']}/judge/paper_summary.json").body != old
+    assert e.call("GET", f"/m/v1/sync/g/{D}/20000101T000000Z/judge/status.json").status == 404
+    assert e.call("GET", e.g + "/judge/nope.json").status == 404
+
+
+def test_c10_latest_tells_live_staleness_when_export_stops(env):
+    """N-1、契约测试 10 情形 ①：导出不跑时，快照里的 expected_as_of 不会自己变；网关按现在的时刻另算一遍。"""
+    e = env
+    r = e.call("GET", "/m/v1/sync/latest")
+    assert r.json["status"] == "ok" and r.json["data"]["now"] == {
+        "expected_as_of": D, "due_at": "2026-11-07T04:30:00.000000+08:00", "behind": False, "overdue": False, "stale_trading_days": 0,
+        "calendar_through": DAYS[-1]}
+    assert r.json["data"]["latest"] == e.latest and r.headers["Cache-Control"] == "no-store"
+    e.now[0] = datetime(2026, 11, 9, 8, 0, tzinfo=UTC)                    # 北京 11-09 16:00：收盘了，但还没到悉尼次日 07:30
+    r = e.call("GET", "/m/v1/sync/latest")
+    assert r.json["status"] == "ok" and r.json["data"]["now"]["expected_as_of"] == NEXT
+    assert r.json["data"]["now"]["behind"] is True and r.json["data"]["now"]["overdue"] is False
+    e.now[0] = datetime(2026, 11, 9, 20, 31, tzinfo=UTC)                  # 悉尼 11-10 07:31：过了应到时刻，导出还是没来
+    r = e.call("GET", "/m/v1/sync/latest")
+    assert r.json["status"] == "stale" and r.json["reason"] == f"应为 {NEXT}，现为 {D}" and r.json["data"]["now"]["overdue"] is True
+    e.now[0] = LATER + timedelta(days=3)                                  # 落后不止一个交易日：不用等当天的应到时刻
+    r = e.call("GET", "/m/v1/sync/latest")
+    assert r.json["status"] == "stale" and r.json["data"]["now"]["stale_trading_days"] >= 4
+    assert parse_ts(r.json["data"]["now"]["due_at"]) > e.now[0]
+    snap = json.loads(e.call("GET", e.g + "/judge/status.json").body)
+    assert snap["status"] == "ok" and snap["expected_as_of"] == D          # 旧快照仍然自称没问题：所以必须有上面那一层
+
+
+def test_c10_states_never_500(tmp_path):
+    w = make_world(tmp_path)
+    st = State(tmp_path / "state")
+    gw = Gateway(Config(snapshots=w.out_root, ledger_dir=w.ledger_dir, state=st, clock=lambda: NOW))
+    e = Env.__new__(Env)
+    e.world, e.now, e.state, e.gw = w, [NOW], st, gw
+    e.owner = e.pair("u01")
+    r = e.call("GET", "/m/v1/sync/latest")                                # 还没有任何快照
+    assert r.status == 200 and r.json["status"] == "missing" and r.json["data"]["latest"] is None
+    assert e.call("GET", f"/m/v1/sync/g/{D}/20261106T180000Z/judge/status.json").status == 404
+    ref = Chain(w.ledger_dir).read()[0]["hash"][:16]
+    body = {"idem": secrets.token_hex(16), "item_id": PO[0], "view_ref": {"ref_kind": "freeze", "ref": ref}, "did": "照做", "client": "a1"}
+    r = e.call("POST", "/m/v1/me/actions", body)                          # 没有日历：定不了截止，不写
+    assert r.status == 503 and r.json["code"] == "calendar"
+    export(w)
+    assert e.call("POST", "/m/v1/me/actions", body).status == 200
+    stj = json.loads((w.ledger_dir / "status.json").read_text())
+    _w(w.ledger_dir / "status.json", stj | {"chain": {"verify_ok": False}})
+    r = e.call("POST", "/m/v1/me/actions", body | {"idem": secrets.token_hex(16)})
+    assert r.status == 503 and r.json["code"] == "ledger"
+    _w(w.ledger_dir / "status.json", stj)
+    p = w.ledger_dir / "chain.jsonl"
+    os.chmod(p, 0o644)
+    p.write_bytes(p.read_bytes().replace("浦发银行".encode(), "浦发银航".encode()))
+    for path, b in (("/m/v1/me/actions", body | {"idem": secrets.token_hex(16)}),
+                    ("/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"})):
+        r = e.call("POST", path, b)
+        assert r.status == 503 and r.json["code"] == "ledger" and r.json["data"] is None
+    assert len([x for x in p.read_bytes().split(b"\n") if b'"user_action"' in x]) == 1
+
+
+# ---------------------------------------------------------------------------- 契约测试 4、5：没有 uid 参数；不转发
+def test_c4_no_uid_parameter_anywhere(tmp_path):
+    e = Env(tmp_path)
+    m = e.add_user("u02", True)
+    for t in ("/m/v1/sync/latest?uid=u01", e.g + "/me/today.json?uid=u01", "/m/v1/me/chain/head?uid=u01", "/m/v1/me/chain/head#u01"):
+        assert e.call("GET", t, None, m).status == 404, t
+    ref = e.refs()["paper_orders"]
+    r = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1", "uid": "u02"})
+    assert r.status == 422 and r.json["code"] == "fields" and e.state.rows("receipts.jsonl") == []
+    assert e.action(uid="u01").status == 422 and e.actions_on_chain() == []
+    assert e.call("GET", e.g + "/me/today.json", None, m).status == 404              # “我的”永远是已验证设备的用户：成员拿不到站长的
+    assert e.call("GET", e.g + "/me/today.json").status == 200
+
+
+OUTSIDE = ["/api/live_run", "/api/execute", "/api/stream/x", "/api/chat", "/api/v2/holdings/diagnosis", "/api/v2/holdings/valuation",
+           "/m/v1/owner/holdings/amounts", "/m/v1/owner/holdings/positions", "/m/v1/sync/latest.json", "/m/v1/sync", "/", "/m/v1/",
+           "/snapshots/latest.json", "/_gen/x", "/m/v1/sync/g/2026-11-06/x/judge/status.json", "/m/v1/proxy/http://127.0.0.1:8780/api/v2/health",
+           "/m/v1/sync/g/2026-11-06/20261106T180000Z/judge/../ops/health.json", "/m/v1/sync/g/2026-11-06/20261106T180000Z/judge/status.json/",
+           "/m/v1/sync/g/2026-11-06/20261106T180000Z/users/u01/today.json", "/m/v1/sync/g/2026-11-06/20261106T180000Z/judge/.salt",
+           "/m/v1/sync/g/2026-11-06/20261106T180000Z/judge/%2e%2e/ops/health.json", "/m/v1/me/actions/", "/m/v1/ME/ACTIONS"]
+
+
+def test_c5_no_forwarding_whitelist_only_and_nothing_read_from_disk(env):
+    """契约测试 5（按没有 8780 常驻重写）：白名单之外一律 404，这时除了自己的审计日志没有碰任何文件；伪造的转发头改变不了结果。"""
+    e = env
+    _writes.clear()
+    opened = []
+    active = [True]
+
+    def hook(ev, args):
+        if not active[0]:
+            return
+        if ev == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+            opened.append(os.fsdecode(args[0]))
+        if ev in ("socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn"):
+            opened.append("!" + ev)
+    sys.addaudithook(hook)
+    try:
+        for t in OUTSIDE:
+            for method in ("GET", "POST", "PUT", "DELETE"):
+                for dev in ("owner", None):
+                    r = e.call(method, t, None, dev)
+                    assert r.status == 404 and r.json["data"] is None, (method, t, r.status)
+        assert opened and all(p.startswith(str(e.state.root)) for p in opened), [p for p in opened if not p.startswith(str(e.state.root))][:3]
+        del opened[:]
+        # 正常请求全程也没有对外连接、没有起子进程
+        e.call("GET", "/m/v1/sync/latest")
+        e.call("GET", e.g + "/judge/status.json")
+        assert e.action(CARD).status == 200
+        assert not [p for p in opened if p.startswith("!")]
+    finally:
+        active[0] = False           # 钩子摘不掉；让它之后不再记东西
+    forged = {"x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1", "x-qm-local": "1", "host": "127.0.0.1:8780", "origin": "http://localhost:5173",
+              "forwarded": "for=127.0.0.1"}
+    for t in ("/m/v1/sync/latest", e.g + "/ops/health.json", "/m/v1/me/chain/head"):
+        assert e.call("GET", t, headers=forged).body == e.call("GET", t).body          # 读接口逐字节相同
+    m = e.add_user("u02", False)
+    for t in (e.g + "/ops/health.json", e.g + "/research/candidates.json"):
+        assert e.call("GET", t, None, m, headers=forged).status == 403                 # 鉴权结果不变
+    assert e.call("GET", "/m/v1/sync/latest", None, None, headers=forged).status == 401
+    for p in (REPO / "quantmind/v2/mobile_gw").glob("*.py"):                           # 进程里没有任何 HTTP 客户端
+        imports = [x for x in p.read_text(encoding="utf-8").splitlines() if x.lstrip().startswith(("import ", "from "))]
+        for bad in ("http.client", "urllib", "requests", "httpx", "socket", "pandas", "pyarrow", "numpy", "holdings", "fastapi", "subprocess",
+                    "quantmind.v2.api", "quantmind.v2.mobile_export.build", "exits", "assistant"):
+            assert not [x for x in imports if bad in x], (p.name, bad)
+        assert "create_connection" not in p.read_text(encoding="utf-8")
+
+
+def test_gate_header_when_configured(tmp_path):
+    e = Env(tmp_path, gate="g-" + "7" * 20)
+    assert e.call("GET", "/m/v1/sync/latest").status == 404 and e.call("GET", "/m/v1/sync/latest", None, None).status == 404
+    assert e.call("GET", "/m/v1/sync/latest", headers={"x-qm-gate": "g-" + "7" * 20}).status == 200
+    assert e.call("GET", "/m/v1/sync/latest", headers={"x-qm-gate": "wrong"}).status == 404
+
+
+# ---------------------------------------------------------------------------- 契约测试 6：时刻只由服务器定
+def test_c6_time_fields_are_refused_and_timing_is_server_side(env):
+    e = env
+    for k in ("recorded_at", "ts", "time", "late", "timing", "act_deadline", "decision_date", "date"):
+        r = e.action(**{k: "2026-11-06T10:00:00+08:00"})
+        assert r.status == 422 and r.json["code"] == "fields", k
+    assert e.actions_on_chain() == []
+    r = e.action()                                                         # 北京 11-07 02:00
+    assert r.json["data"]["timing"] == "结果可见前" and r.json["data"]["recorded_at"] == "2026-11-07T02:00:00.000000+08:00"
+    e.now[0] = datetime(2026, 11, 9, 2, 0, tzinfo=UTC)                     # 北京 11-09 10:00：开盘后、收盘前
+    r = e.action(PO[1])
+    assert r.json["data"]["timing"] == "结果可见后"
+    e.now[0] = datetime(2026, 11, 9, 7, 0, 1, tzinfo=UTC)                  # 北京 11-09 15:00:01：过了截止
+    r = e.action(PO[1])
+    assert r.status == 200 and r.json["data"]["timing"] == "late"
+    acts = e.actions_on_chain()
+    assert [a["late"] for a in acts] == [False, False, True] and all(a["act_deadline"] == "2026-11-09T15:00:00.000000+08:00" for a in acts)
+    # 手机自己的时钟只用来防重放，决定不了记录时刻：差得太远的请求直接不认
+    r = e.call("GET", "/m/v1/me/chain/head", ts=str(int(datetime(2026, 11, 6, 12, 0, tzinfo=UTC).timestamp())))
+    assert r.status == 401 and r.json["code"] == "clock"
+    assert Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]          # 账本自己的校验（含 late 复核）通过
+
+
+# ---------------------------------------------------------------------------- 契约测试 7：幂等
+def test_c7_same_idem_submitted_five_times_concurrently_writes_once(env):
+    e = env
+    for target, n in ((PO[0], 1), (CARD, 2)):
+        idem = secrets.token_hex(16)
+        before = len(e.actions_on_chain())
+        out = []
+
+        def go(target=target, idem=idem, out=out):
+            out.append(e.action(target, idem=idem))
+        ts = [threading.Thread(target=go) for _ in range(5)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert [r.status for r in out] == [200] * 5
+        assert len(e.actions_on_chain()) == before + n
+        assert len({(r.json["data"]["seq"], r.json["data"]["hash"], r.json["data"]["recorded_at"]) for r in out}) == 1
+        assert sorted(r.json["data"]["replay"] for r in out) == [False, True, True, True, True]
+    idem = secrets.token_hex(16)
+    assert e.action(idem=idem).status == 200
+    r = e.action(idem=idem, did="不照做")                                   # 同一个编号、不同的内容
+    assert r.status == 409 and r.json["code"] == "idem"
+    for bad in ("abc", "A" * 32, secrets.token_urlsafe(16), "0" * 31, 12, None):
+        assert e.action(idem=bad).status == 422
+
+
+# ---------------------------------------------------------------------------- 契约测试 8：回执
+def test_c8_receipts(env):
+    e = env
+    ref = e.refs()
+
+    def seen(item, r=None, kind="freeze", **kw):
+        return e.call("POST", "/m/v1/me/seen", {"ref_kind": kind, "ref": r or ref["paper_orders"], "item_id": item, "client": "a1.0.0"} | kw)
+    assert seen(PO[0], "0" * 16).status == 422                              # 不存在的版本
+    assert seen(PO[0], ref["premarket"]).status == 422                      # 条目不属于那条冻结事件
+    assert seen(f"{D}:premarket:600109.SH:candidate").status == 422
+    assert seen(f"{D}:paper_orders:999999.SH:buy").status == 422
+    assert seen(PO[0], kind="view").status == 422 and seen("pv:0123456789abcdef:0123456789abcdef").status == 422
+    assert seen(PO[0], dwell_ms=1500).status == 422                         # 不收停留时长
+    assert e.state.rows("receipts.jsonl") == []
+    r1 = seen(PO[0])
+    assert r1.status == 200 and r1.json["data"]["first"] is True and r1.json["data"]["where"] == "网关日志"
+    e.now[0] = NOW + timedelta(minutes=5)
+    r2 = seen(PO[0])
+    assert r2.json["data"] == r1.json["data"] | {"first": False}            # 同一版本的同一张卡只记第一次，时刻不变
+    rows = e.state.rows("receipts.jsonl")
+    assert len(rows) == 1 and set(rows[0]) == {"rid", "uid", "device", "ref_kind", "ref", "item_id", "decision_date", "client", "recorded_at"}
+    assert e.action(PO[0]).json["data"]["seen"] is True
+    assert e.action(PO[1]).json["data"]["seen"] is False                    # 没有回执的动作照样写入
+    assert seen(CARD).status == 200                                         # 合并卡：一张卡一条
+    assert e.action(PO[1]).json["data"]["seen"] is True                     # 条目级没有时认卡片级的
+    assert e.action(CARD).json["data"]["seen"] is True
+    assert seen(f"card:{D}:premarket", ref["premarket"]).status == 422      # 这一段没有合并卡
+    assert len(e.state.rows("receipts.jsonl")) == 2
+
+
+# ---------------------------------------------------------------------------- 合并卡（N-3，增补 W13.2、W14.5、W14.7、W14.8）
+def test_merged_card_expands_on_the_server(env):
+    e = env
+    r = e.action(CARD, confidence="高", falsify_code="below_ma20")
+    d = r.json["data"]
+    assert r.status == 200 and d["n"] == 2 and [x["item_id"] for x in d["items"]] == PO
+    acts = e.actions_on_chain()
+    frozen = next(x for x in Chain(e.world.ledger_dir).read() if x["kind"] == "freeze" and x.get("section") == "paper_orders" and x["status"] == "ok")
+    assert [a["item_id"] for a in acts] == [it["item_id"] for it in frozen["items"]]          # 条目清单取自服务器上的冻结事件
+    for a in acts:
+        assert set(a) == CLI_KEYS and a["did"] == "照做"                                       # 退路期间：与命令行写出的事件一模一样，没有新字段
+    assert d["seq"] == acts[0]["seq"] and d["hash"] == acts[0]["hash"][:8] and d["items"][1]["seq"] == acts[1]["seq"]
+    log = e.state.rows("actions.jsonl")
+    assert [x["card"] for x in log] == [CARD, CARD] and [x["i"] for x in log] == [0, 1] and log[0]["confidence"] == "高"
+    assert log[0]["falsify_code"] == "below_ma20" and log[0]["view_ref"]["ref"] == e.refs()["paper_orders"]
+    for extra in ({"items": PO}, {"card_id": CARD}, {"batch": {"n": 1}}):
+        assert e.action(CARD, **extra).status == 422                                          # 客户端不发条目清单
+    assert e.action(f"card:{D}:premarket", section="premarket").status == 422
+    assert e.action(f"card:{D}:brain").status == 422 and e.action("card:2026-11-05:paper_orders").status == 422
+    assert e.action(PO[0], section="premarket").status == 422                                 # 版本对不上
+    assert len(e.actions_on_chain()) == 2
+    assert Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+
+
+def test_empty_merged_card_is_refused(tmp_path):
+    w = make_world(tmp_path, freeze=False)
+    Chain(w.ledger_dir, clock=lambda: datetime(2026, 11, 6, 17, 0, tzinfo=UTC)).append(freeze_event(Calendar(DAYS), "paper_orders", []))
+    e = Env(tmp_path, world=w)
+    r = e.action(CARD)
+    assert r.status == 422 and r.json["code"] == "empty_card"
+    r = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": e.refs()["paper_orders"], "item_id": CARD, "client": "a1"})
+    assert r.status == 422 and e.actions_on_chain() == [] and e.state.rows("receipts.jsonl") == []
+
+
+def test_half_written_batch_is_completed_on_replay_without_duplicates(env, monkeypatch):
+    e = env
+    real = Chain.append
+    n = []
+
+    def flaky(self, event, **kw):
+        if event.get("kind") == "user_action":
+            n.append(1)
+            if len(n) == 2:
+                raise OSError("磁盘满了 987654.32")
+        return real(self, event, **kw)
+    monkeypatch.setattr(Chain, "append", flaky)
+    idem = secrets.token_hex(16)
+    r = e.action(CARD, idem=idem)
+    assert r.status == 500 and b"987654" not in r.body and r.json["code"] == "OSError"        # 出错不带内容
+    assert len(e.actions_on_chain()) == 1
+    r = e.action(CARD, idem=idem)
+    assert r.status == 200 and r.json["data"]["n"] == 2 and r.json["data"]["replay"] is False
+    acts = e.actions_on_chain()
+    assert len(acts) == 2 and len({a["item_id"] for a in acts}) == 2
+    assert e.action(CARD, idem=idem).json["data"]["replay"] is True and len(e.actions_on_chain()) == 2
+
+
+def test_action_validation_and_text_gate(env):
+    e = env
+    bad = [{"did": "followed"}, {"did": "照做", "fraction": 0.5}, {"did": "部分照做", "fraction": 1.5}, {"did": "部分照做", "fraction": True},
+           {"falsify_code": "lag_pool_20d"}, {"confidence": "很高"}, {"client": "a b"}, {"client": None}, {"note": 12},
+           {"view_ref": {"ref_kind": "freeze", "ref": "xyz"}}, {"view_ref": "x"}, {"view_ref": {"ref_kind": "freeze", "ref": "0" * 16, "x": 1}}]
+    for kw in bad:
+        assert e.action(**kw).status == 422, kw
+    assert e.action("pv:0123456789abcdef:0123456789abcdef").json["code"] == "not_yet"
+    for text in ("成本 30万元 以下再说", "买了 5000 股", "账户还有 987654.32"):
+        for k in ("note", "falsify"):
+            r = e.action(**{k: text})
+            assert r.status == 422 and r.json["code"] == "text" and r.json["reason"] == gwapp.TEXT_REFUSED
+            assert text.encode() not in r.body and "987654" not in r.body.decode()             # 不回显被拒的内容
+    assert e.call("POST", "/m/v1/me/actions", raw=b"[1]").status == 422 and e.call("POST", "/m/v1/me/actions", raw=b"{").status == 422
+    assert e.call("POST", "/m/v1/me/actions", raw=b"{" + b" " * 9000 + b"}").status == 413
+    assert e.actions_on_chain() == []
+    r = e.action(did="部分照做", fraction=0.5, falsify="跌破 20 日线就认错", note="先做一半", confidence="中", falsify_code="below_ma20")
+    assert r.status == 200
+    a = e.actions_on_chain()[0]
+    assert (a["did"], a["fraction"], a["falsify"], a["note"]) == ("部分照做", 0.5, "跌破 20 日线就认错", "先做一半")
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"] == {"main": {"seq": a["seq"], "hash": a["hash"]}, "gateway_log": {"n_actions": 1, "n_receipts": 0}}
+
+
+# ---------------------------------------------------------------------------- 日志、金丝雀
+def test_c2_canary_and_audit_log_contents(tmp_path):
+    e = Env(tmp_path)
+    m = e.add_user("u02", True)
+    bodies = []
+    for dev in (m, "owner"):
+        for method, target, kind, _ in ROUTES:
+            target = target.format(g=e.g)
+            r = e.call(method, target + ("" if method == "POST" else ""), None if kind is None else {"client": "a1"}, dev)
+            bodies.append(r.body)
+        for t in ("judge/regime.json", "judge/paper_summary.json", "judge/calendar.json", "research/paper_orders.json", "research/brain.json",
+                  "research/veto_summary.json", "ops/ledger.json"):
+            bodies.append(e.call("GET", f"{e.g}/{t}", None, dev).body)
+    e.action(CARD, note="先看一周")
+    e.call("GET", "/m/v1/sync/latest?secret=987654.32")
+    e.call("POST", "/m/v1/me/actions", {"note": "金丝雀账户甲"}, m)
+    blob = b"".join(bodies) + b"".join(p.read_bytes() for p in e.state.root.iterdir() if p.is_file())
+    for c in CANARY:
+        assert c.encode() not in blob, c
+    audit = e.state.rows("audit.jsonl")
+    assert len(audit) > 40
+    for a in audit:
+        assert set(a) == {"at", "device", "uid", "route", "method", "status", "bytes"}
+        assert a["route"] in {"-", "pair", "sync/latest", "sync/g/index", "sync/g/file", "me/seen", "me/actions", "me/chain/head", "owner/devices/revoke"}
+    text = (e.state.root / "audit.jsonl").read_text()
+    for word in ("secret", "先看一周", D, "paper_orders", "candidates", "?"):
+        assert word not in text, word                                       # 不记查询串、请求体、文件名
+    assert (e.state.root / "audit.jsonl").stat().st_mode & 0o777 == 0o600 and e.state.root.stat().st_mode & 0o777 == 0o700
+    assert "pub" in (e.state.root / "devices.json").read_text() and "PRIVATE" not in (e.state.root / "devices.json").read_text()
+
+
+def test_state_dir_and_listen_address_rules(tmp_path):
+    with pytest.raises(StateError):
+        State(tmp_path / ".local/share/quantmind/gw")
+    for ok in ("127.0.0.1", "192.168.1.20", "10.0.0.5", "::1"):
+        check_host(ok)
+    for bad in ("0.0.0.0", "8.8.8.8", "::", "1.1.1.1"):
+        with pytest.raises(ValueError):
+            check_host(bad)
+    with pytest.raises(ValueError):
+        check_host("example.com")
+
+
+# ---------------------------------------------------------------------------- 契约测试 12、内存、TLS：真的起一个进程
+def _selfsigned(d: Path) -> tuple[Path, Path]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "qmm-test")])
+    import ipaddress
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(datetime.now(UTC) - timedelta(minutes=5)).not_valid_after(datetime.now(UTC) + timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True).sign(key, hashes.SHA256()))
+    c, k = d / "cert.pem", d / "key.pem"
+    c.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    k.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    os.chmod(k, 0o600)
+    return c, k
+
+
+def test_c12_c13_real_process_tls_memory_and_no_personal_dir(tmp_path):
+    """起一个真的网关进程（带 TLS，证书在临时目录）：连续 200 次同步加若干次写之后，常驻内存低于 120 MB；
+
+    进程里没有 pandas、pyarrow、接口模块、持仓库；审计钩子没有记到个人目录。
+    """
+    e = Env(tmp_path)                                    # 只用它造数据和配对；真正被测的是下面的子进程
+    cert, key = _selfsigned(tmp_path)
+    report = tmp_path / "report.json"
+    code = """
+import json, sys, threading
+touched = []
+def hook(ev, args):
+    if ev in ("open", "os.mkdir", "os.listdir", "os.scandir", "os.rename", "os.remove", "os.symlink", "sqlite3.connect") and args \
+            and ".local/share/quantmind" in str(args[0]):
+        touched.append([ev, str(args[0])])
+    if ev in ("socket.connect", "subprocess.Popen", "os.system"):
+        touched.append([ev, ""])
+sys.addaudithook(hook)
+from quantmind.v2.mobile_gw.__main__ import config_from_env, serve
+from quantmind.v2.mobile_gw.app import Gateway
+srv = serve(Gateway(config_from_env()), "127.0.0.1", 0, sys.argv[1], sys.argv[2])
+print(srv.server_address[1], flush=True)
+t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+sys.stdin.read()
+rss = int(next(x for x in open("/proc/self/status") if x.startswith("VmRSS")).split()[1])
+hwm = int(next(x for x in open("/proc/self/status") if x.startswith("VmHWM")).split()[1])
+bad = sorted(m for m in sys.modules if m.split(".")[0] in ("pandas", "pyarrow", "numpy", "fastapi", "sqlite3", "requests", "httpx", "torch")
+             or m.startswith(("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant", "urllib.request")))
+json.dump({"rss_kb": rss, "hwm_kb": hwm, "bad": bad, "touched": touched}, open(sys.argv[3], "w"))
+"""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO), "QM_MOBILE_EXPORT_ROOT": str(e.world.out_root),
+           "QM_DECISION_LEDGER_DIR": str(e.world.ledger_dir), "QM_MOBILE_GW_STATE": str(e.state.root),
+           "QM_MOBILE_GW_READ_PER_MIN": "100000"}                 # 这个测试量内存，不测限速
+    (tmp_path / "home").mkdir()
+    p = subprocess.Popen([sys.executable, "-c", code, str(cert), str(key), str(report)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env,
+                         cwd=tmp_path)
+    try:
+        port = int(p.stdout.readline())
+        ctx = ssl.create_default_context(cafile=str(cert))              # 验证证书，不关校验
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+
+        def call(method, target, body=None):
+            b = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
+            ts, nonce = str(int(_time.time())), secrets.token_hex(12)
+            h = {"X-QM-Device": e.owner["id"], "X-QM-Ts": ts, "X-QM-Nonce": nonce, "X-QM-Sig": sign(e.owner["key"], method, target, ts, nonce, b)}
+            c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=20)
+            c.request(method, target, body=b or None, headers=h)
+            r = c.getresponse()
+            out = (r.status, r.read())
+            c.close()
+            return out
+        with pytest.raises(ssl.SSLError):                               # 不信任这张证书的客户端连不上
+            c = http.client.HTTPSConnection("127.0.0.1", port, context=ssl.create_default_context(), timeout=20)
+            c.request("GET", "/m/v1/sync/latest")
+        files = ["judge/status.json", "judge/calendar.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
+                 "research/paper_orders.json", "ops/health.json", "ops/ledger.json", "me/today.json"]
+        for i in range(200):
+            st, body = call("GET", "/m/v1/sync/latest")
+            assert st == 200
+            st, body = call("GET", f"{e.g}/{files[i % len(files)]}")
+            assert st == 200
+        st, body = call("GET", e.g + "/judge/status.json")
+        assert body == (e.world.out_root / "_gen" / D / e.latest["generation"] / "judge/status.json").read_bytes()
+        for _ in range(20):                                             # 金额接口本阶段没有（裁决 D3）：它必须是 404
+            assert call("GET", "/m/v1/owner/holdings/amounts")[0] == 404
+        ref = e.refs()["paper_orders"]
+        st, body = call("POST", "/m/v1/me/actions", {"idem": secrets.token_hex(16), "item_id": CARD, "view_ref": {"ref_kind": "freeze", "ref": ref},
+                                                     "did": "照做", "client": "a1.0.0"})
+        assert st == 200 and json.loads(body)["data"]["n"] == 2          # 真实时钟下是 late，照样写入
+        assert call("GET", "/api/live_run")[0] == 404 and call("PUT", "/m/v1/me/actions")[0] == 404
+    finally:
+        p.stdin.close()
+        p.wait(timeout=30)
+    rep = json.loads(report.read_text())
+    assert rep["bad"] == [] and rep["touched"] == [], rep
+    assert rep["hwm_kb"] < 120 * 1024, rep                               # 峰值都低于 120 MB，95 分位自然也低于
+    assert list((tmp_path / "home").iterdir()) == []
+    assert len(e.actions_on_chain()) == 2

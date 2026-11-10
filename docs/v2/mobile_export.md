@@ -11,8 +11,8 @@
 | 做 | 不做 |
 |---|---|
 | 只读：`data/line_a_v2/` 下的正式日报、V2 当日清单、态势标签、纸面对照、决策账本主链和它的 `status.json`；`data/line_a_v2_claude/research/daily/` 下的研究和大脑状态；夜间生产的 `cron.log` 和当日 `status`；交易日历 | 不读个人持仓库，不打开、列出或创建个人目录；不导入持仓、退出规则、助手、接口这几个包 |
-| 只写新路径 `~/qm_app/snapshots/`（可用环境变量改），拒绝写到生产数据目录、任何项目检出或个人目录下 | 对生产目录没有任何写入。读账本链不经过 `Chain.read()`，因为它会以追加模式打开生产目录里的 `.lock` |
-| 字段走白名单；纸面资金档用化名 `paper_a/b/c`；每个文件写出前过决策账本的隐私闸 | 不导出金额、股数、资金规模；今日卡片没有 `amounts` 字段（裁决 D3） |
+| 只写在白名单前缀下（缺省只有 `~/qm_app/`；临时目录要用 `QM_MOBILE_EXPORT_ALLOW_ROOT` 显式放行），并拒绝生产数据目录、任何 git 检出和个人目录。检查在解析符号链接之前和之后各做一遍 | 对生产目录没有任何写入。读账本链不经过 `Chain.read()`，因为它会以追加模式打开生产目录里的 `.lock` |
+| 四棵树的字段都走白名单。`research/` 卡片的 `detail`、`context` 按段点名，每个字段有类型和取值范围（`whitelist.py`），清单外的和范围不对的都丢掉，丢了什么记在 `ops/ledger.json` 的 `whitelist_dropped` 里；纸面资金档用化名 `paper_a/b/c`；每个文件写出前再过决策账本的隐私闸 | 不导出金额、股数、资金规模；今日卡片没有 `amounts` 字段（裁决 D3） |
 | | `users/` 树、个人持仓、网关、推送都不在这里。导出里没有任何生成或触发推送的逻辑（裁决 D2 由连通与推送那一侧实现） |
 | | 不调用外部模型，不联网，不跑 `v2_health.sh`，不读未揭盲结果，不读 `llm_external/ledger/` |
 
@@ -46,11 +46,12 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
   .tmp/  .failed/               没发布成的留在 .failed/，不删
 ```
 
-- **哈希链**：`latest.json` → `index.json` → 每棵树的 `manifest.json` → 每个文件。`manifest.json` 里每个文件一行 `path, sha256, bytes, status`，另有 `tree_sha256` = 把 `path\tsha256\tbytes` 按路径排序、用换行连起来之后的 sha256。`verify` 逐级复算，清单之外多出来的文件也算错。
+- **哈希链**：`latest.json` → `index.json` → 每棵树的 `manifest.json` → 每个文件。`verify` 不带 `--date` 时从 `latest.json` 起查（它记的哈希和哪一代要与链接指向的一致）；带 `--date` 时只查那一天链接指向的一代。`manifest.json` 里每个文件一行 `path, sha256, bytes, status`，另有 `tree_sha256` = 把 `path\tsha256\tbytes` 按路径排序、用换行连起来之后的 sha256。`verify` 逐级复算，清单之外多出来的文件也算错。
 - **原子性**：先在 `.tmp/` 里写完整的一代并 fsync，复核通过之后改名进 `_gen/`，再原子替换符号链接，最后原子替换 `latest.json`。任何一步之前失败，已发布的内容一个字节都不变；读的人永远看不到写了一半的一代。
 - **去重**：内容（去掉生成时刻）与当前这一代相同就不发新的一代。所以一天里触发多次（生产完成后一次，账本冻结三次之后各一次）不会堆出重复的代。
 - **不删除**：旧的一代留着。体量很小（一代约 14 个文件、几十 KB）。清理策略以后另定。
-- 目录权限 700，文件 600。
+- 目录权限 700（包括输出根目录和 `_gen/`），文件 600。
+- **`last_run.json`**：每次打开开关的运行都在输出根目录原子地写一份（时刻、退出码、发没发布、是不是内容没变、出错的类型），不进哈希链。“导出跑了但没变化”和“导出没跑”从它分得出来；网关把它给站长看。
 
 ## 4. 每个文件
 
@@ -67,7 +68,8 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 | `research/brain.json` | 主链 `brain` 段的冻结事件 | 卡片数组 |
 | `research/veto_summary.json` | 主链 `veto` 段的冻结事件 | 只有只数（D1 事后改动 8：否决段不逐条展示） |
 | `ops/health.json` | 见第 5 节 | 结构化健康摘要 |
-| `ops/ledger.json` | 主链（只读，复核了哈希）、账本 `status.json` | 条数、链头、各类事件数、漂移数、用户动作数、哈希是否对得上 |
+| `ops/ledger.json` | 主链（只读，复核了哈希）、账本 `status.json` | 条数、链头、各类事件数、漂移数、用户动作数、哈希是否对得上、白名单丢掉的字段 |
+| `users/u01/today.json` | 主链的冻结事件和用户动作、完成标记 | 站长对公开卡片的记录状态、“不需要你做的”、空状态的原因。没有任何持仓内容。字段和规则见《手机网关》第 6 节 |
 
 卡片字段：`item_id, section, view_ref{ref_kind: freeze, ref}, freeze_state, drift, ticker, name, action, side_class, rationale, evidence_count, labels, result_visible_at, act_deadline, detail`。`ref` 是冻结事件哈希的前 16 位。`my_status`、`recordable` 属于每个用户，放在以后的 `users/` 树里。
 
@@ -75,7 +77,8 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 
 1. **缺就是缺。** 来源不存在、读不了、自称的日期不对，都标 `missing` 或 `failed`，`data` 为空，不放占位，不拿更早一天的数据顶替。原因里可以写“最近一次是哪天”。
 2. **陈旧要标。** 内容没问题但数据日早于应到日：`status = stale`，`as_of` 和 `expected_as_of` 不同，原因写明两个日期。
-3. **账本链对不上就不渲染。** 主链哈希复核不通过时，`research/` 的四个文件和 `ops/ledger.json` 都是 `failed`。
+3. **账本链对不上就不渲染。** 主链哈希复核不通过，或账本自己的 `verify` 明确不通过（`status.json` 里 `chain.verify_ok` 为假）时，`research/` 的四个文件和 `ops/ledger.json` 都是 `failed`，`users/u01/today.json` 里没有任何可记录项。读到半行或链头对不上时先隔 0.2 秒重读一次再下结论。
+4. **日历不标陈旧。** `judge/calendar.json` 永远是 `ok`，并带着“数据应在悉尼次日 07:30 前到齐”这条规则（`due_rule`）。
 
 ## 5. 结构化健康摘要（`ops/health.json`）
 
@@ -104,38 +107,81 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 
 ## 6. 触发和心跳（只是说明，没有安装，没有改任何生产文件）
 
-需要站长同意、Judge 通过之后才做。秘密（心跳地址）放在仓库外权限 600 的文件里，不进仓库、不进日志、不贴进对话。
+2026-11-11 按《Judge B1》第 7.2 节重写。需要站长同意、Judge 通过之后才做。秘密（心跳地址）放在仓库外权限 600 的文件里，不进仓库、不进日志、不贴进对话。
 
-**6.1 夜间脚本** `qm-t035/scripts/line_a/cron_daily_shadow.sh`（2026-11-10 只读看过，141 行）。在写 `done` / `FAILED` 的那个 `if ... fi` 结束之后（现在的第 130 行之后）加一行导出触发；在写 `done $END` 的那一行之后加一行心跳：
+### 6.1 三个触发点
+
+导出按内容去重，多触发几次不会多出重复的代。三处都是同样的一行、同样默认关。
+
+| 触发点 | 为什么需要 | 加在哪里 |
+|---|---|---|
+| 夜间生产结束后（成功、失败都触发） | 手机上要有当天的数据日和健康摘要；失败的夜里要能看到“昨夜失败了” | `qm-t035/scripts/line_a/cron_daily_shadow.sh` 的**最后一行之后** |
+| V2 增量结束后 | 态势和纸面对照由 `daily_v2.sh` 在 04:30 和 07:30 生成。没有这个触发点，从夜间完成到 11:20 第一次冻结之间，`judge/regime.json`、`judge/paper_summary.json` 一直是缺失（Judge 实测） | `scripts/v2/daily_v2.sh` 的 `say "finished rc=$FINAL"` 之前 |
+| 账本冻结后 | `research/` 的卡片和 `users/u01/today.json` 的可记录项要等冻结之后才有 | `scripts/v2/decision_ledger_daily.sh` 的 `say "verify rc=$RC_VERIFY"` 之后 |
 
 ```diff
-   else
-     echo "$(date '+%F %T') done $END" >> $D/cron.log
-+    [ -r "$HOME/.config/qmm/heartbeat_nightly.url" ] && curl -fsS -m 10 --retry 2 -o /dev/null "$(cat "$HOME/.config/qmm/heartbeat_nightly.url")" 2>/dev/null 9>&- || true   # 心跳：不带正文的 GET，只在完成时发
-   fi
- else
-   echo "$(date '+%F %T') FAILED $END (see $D/$TAG/status)" >> $D/cron.log
+--- qm-t035/scripts/line_a/cron_daily_shadow.sh（文件末尾）
+   esac
  fi
 +( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh >> $D/mobile_export.log 2>&1 9>&- & )   # 手机快照导出：默认关；后台；另写日志
+
+--- scripts/v2/daily_v2.sh
++[ "$DRY" = 0 ] && [ -z "${QM_V2_OUT:-}" ] && { bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true; }
+ say "finished rc=$FINAL"
+
+--- scripts/v2/decision_ledger_daily.sh
+ say "verify rc=$RC_VERIFY"
++bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true
 ```
 
-写这两行时要守住的四点：
+- 夜间脚本那一行放在文件最后，不放在写 `done` 的 `if … fi` 之后：可靠性分级打开后，最后几行才写 `STALE` 判定，放在前面第一次导出会读不到它。
+- 夜间脚本里必须关掉 9 号文件描述符（`9>&-`）。它用这个描述符拿 `flock`，后台子进程不关就会带着锁活下去，01:30 的重试会看到 `already running`。
+- 不往 `cron.log` 和 `decision_ledger.log` 写东西。导出的退出码 3 是常态（任何一个文件不是 `ok` 就是 3），混在别的日志里会让人误读。
+- 后两处是同步执行的。最坏情况多占约 20 分钟（等内存 600 秒加超时 600 秒）；这时两把冻结锁都已放掉，后面的冻结不受影响，撞上导出的单实例锁会返回 75，被 `|| true` 吞掉。
+- 测试和 dry-run（`QM_V2_OUT` 有值、`DRY=1`）不触发。
 
-1. **关掉 9 号文件描述符**（`9>&-`）。夜间脚本用它拿 `flock`；后台子进程不关它就会带着锁活下去，01:30 的重试会看到 `already running`。
-2. **不往 `cron.log` 写东西。** 那个文件里的行有约定：不能出现 `FAILED`、`Traceback`，也不能以 ` done <日期>` 结尾，V2 增量和健康检查按它们判断。导出的输出另写 `mobile_export.log`。
-3. **导出放在失败分支之外。** 失败的夜里也要导出一次，这样手机上能看到“昨夜失败了”。心跳只在完成时发，失败时不发，外部心跳服务才会报警。
-4. 心跳只发不带正文的 GET。心跳服务支持把日志放进请求体，这个用法禁止（独立审查 B1）。
+### 6.2 心跳
 
-**6.2 账本冻结脚本** `scripts/v2/decision_ledger_daily.sh`（在本仓库里，本分支没有改它）。冻结之后 `research/` 的卡片才有内容，所以冻结后要再导出一次。在 `say "verify rc=$RC_VERIFY"` 之后加一行：
+两个检查，含义分开定。都只发不带正文的 GET；心跳服务支持把日志放进请求体，这个用法禁止。
+
+| 检查 | 含义 | 什么时候发 | 什么时候不发 |
+|---|---|---|---|
+| 夜间 | 夜间脚本今天跑过，并且结果不需要人处理 | 非交易日（脚本在第 86 行正常退出之前）；交易日写下 `done` 之后 | `FAILED`、`HELD`、查不到单元状态、读不到 `last_end` |
+| 导出 | 手机快照导出跑成了一次 | `mobile_export.sh` 退出码是 0、3、5 之一（都算发布过或内容没变） | 开关没开、等不到内存、单元起不来、导出出错 |
 
 ```diff
- say "verify rc=$RC_VERIFY"
-+bash "$REPO/scripts/v2/mobile_export.sh" || true      # 冻结后的导出：默认关；内容没变不发新的一代
+--- qm-t035/scripts/line_a/cron_daily_shadow.sh
++hb() { [ -r "$HOME/.config/qmm/heartbeat_nightly.url" ] && curl -fsS -m 10 --retry 2 -o /dev/null "$(cat "$HOME/.config/qmm/heartbeat_nightly.url")" 2>/dev/null 9>&- || true; }
+ …
+ echo "$(date '+%F %T') END=$END LAST=$LAST open=$OPEN" >> $D/cron.log
+-[ "$OPEN" = "1" ] || exit 0
++[ "$OPEN" = "1" ] || { hb; exit 0; }          # 非交易日也报到：否则每个周末和节假日心跳服务都会报警
+ …
+     echo "$(date '+%F %T') done $END" >> $D/cron.log
++    hb
 ```
 
-这时两把锁都已经放掉。导出按内容去重，一天三次冻结不会发三代。按裁决 D2，推送是“每个交易日冻结完成后固定发一条”，由推送那一侧按决策日去重，不在导出里做。
+- **非交易日**（Judge 7.2 第 2 条）：脚本在第 86 行对非交易日直接退出，原来走不到心跳。改成退出前也发。
+- **可靠性分级打开之后要回来改**（第 3 条）：现在模式是 `shadow`。打开 `on` 之后，`done` 写下去之后才做最后判定，判成 `partial` 或 `core_only` 时心跳已经发出去了。到时要把 `hb` 挪到最后判定之后，只在判定为完整时发。这一条现在不改，写在这里备查。
+- 第 87 行（`END` 不大于 `LAST`，当天已经跑完，这是 01:30 的重试）不发：00:30 那次已经发过。
+- 导出的心跳加在 `mobile_export.sh` 末尾，同样的写法，地址文件是 `~/.config/qmm/heartbeat_export.url`。**本分支的脚本里没有这一行**，装的时候再加。它盖住的是“导出不跑”这件事（Judge N-1）：手机自己能用日历发现陈旧，但站长不看手机的时候，只有这个心跳会来找人。
 
-**6.3 另一种不改夜间脚本的做法**：单独加一行 crontab 在 03:30 和 06:30 跑导出。没有采用，因为 crontab 只有站长能改，而且生产完成时刻不固定。
+### 6.3 安装前检查单（Judge 7.2 的 12 条）
+
+| # | 条件 | 状态 |
+|---|---|---|
+| 1 | Judge 的条件已关闭，站长同意，代码已合入触发行写死的那个检出 | 未满足。等 B2 的 Judge |
+| 2 | 非交易日的心跳 | 已定：退出前也发，见 6.2。补丁只在这里，没有装 |
+| 3 | 心跳的含义 | 已定，见 6.2 的表；打开 `on` 之前要回来改，已写明 |
+| 4 | 秘密文件就位：`~/.config/qmm/` 目录 700、文件 600，由站长本人建，不进任何仓库和备份 | 未满足。目录现在不存在 |
+| 5 | 开关由站长打开：先指到临时目录手工跑一次并 `verify` 通过，再建 `~/qm_app/export.enabled`。回滚就是删掉这个文件 | 未满足 |
+| 6 | 装完当晚验证锁没有被带走：导出在后台跑的时候 `flock -n /tmp/qm_daily_shadow.lock true` 要成功；`cron.log` 里不因为导出出现 `already running` | 装的时候做 |
+| 7 | 导出触发挪到夜间脚本最后一行之后 | 已改，见 6.1 |
+| 8 | 冻结后的那一行另写日志 | 已改，见 6.1 |
+| 9 | 冻结后的导出是同步的，最坏多占约 20 分钟 | 知情项，已写明 |
+| 10 | 输出目录的符号链接检查（I-2） | 已修，有测试 |
+| 11 | V2 增量之后的触发点 | 已补，见 6.1 |
+| 12 | 导出用 `envs/quantmind`，冻结用 `envs/qm-gpu`；升级其中一个时两边都要测 | 知情项 |
 
 ## 7. 契约测试 5、10、12 的重写（按“没有 8780 常驻”）
 
@@ -145,7 +191,7 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 |---|---|---|---|
 | 5 | 从非本机地址直连 8780 被拒；伪造转发头到不了白名单之外 | **网关不转发。** (a) 网关进程里没有任何 HTTP 客户端，整套测试期间审计钩子记到的对外连接为 0；(b) 白名单之外的任何路径，包括 `/api/*`、`/api/live_run`、`/api/execute`、`/api/stream/*`、`/api/chat`，一律 404，且不读盘；(c) 带伪造的 `X-Forwarded-For`、`X-QM-Local`、`Host` 的请求，结果与不带时逐字节相同；(d) 8780 没有监听时全部接口照常工作 | 全部成立。8780 被人手动起来的时候，“非本机地址直连持仓接口被拒”作为附加项照旧测 |
 | 10 | 关掉 8780、删当日产物、链校验失败、健康文件过期 | 五种情形：① 导出没有跑（开关关或任务失败）：网关给出上一份快照，`latest.json` 的数据日早于应到日；② 删掉当日某个产物：对应文件 `missing`，不拿前一天的顶替（本阶段已有）；③ 主链哈希对不上：`research/` 各文件和 `ops/ledger.json` 为 `failed`（本阶段已有）；④ 健康摘要过期：`as_of` 早于 `expected_as_of`，标 `stale`，并带应到那一天的生产状态（本阶段已有）；⑤ 站长持仓的一次性任务没有跑成（例如电脑重启后内存文件系统是空的）：持仓文件 `missing`，原因写“任务没有跑成” | 每种情形下每个页面用到的文件或接口都给出对应的 `status` 和 `reason`；没有 500；没有旧数据冒充新数据 |
-| 12 | 网关不打开个人目录，只有 8780 进程打开 | **网关进程和导出任务都不打开、不列出、不创建个人目录**（文件审计钩子，进程内和子进程各测一遍；导出一侧本阶段已有）。唯一允许打开个人目录的是站长持仓的一次性任务；它的测试用替身目录，并断言它不写快照目录、不写仓库、不产生 `diagnosis` 事件（增补 W13.1） | 网关和导出两个入口的审计事件为 0；两者加载的模块里没有持仓库 |
+| 12 | 网关不打开个人目录，只有 8780 进程打开 | **网关进程和导出任务都不打开、不列出、不创建个人目录**（文件审计钩子，进程内和子进程各测一遍）。唯一允许打开个人目录的是站长持仓的一次性任务；它的测试用替身目录，并断言它不写 `judge/`、`research/`、`ops/`、`users/` 任何一棵磁盘上的树，不写仓库，不产生 `diagnosis` 事件（增补 W13.1）。比例版只放内存文件系统（《手机网关》6.1）。审计钩子看不见只 `stat` 不打开的访问，这一块靠读代码 | 网关和导出两个入口的审计事件为 0；两者加载的模块里没有持仓库 |
 
 ## 8. 与方案不一致的地方
 
@@ -179,3 +225,26 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 5. 隐私闸命中时整份文件换成 `failed`，退出码 5，其余文件照常发布。命中的字段路径只打印在命令输出里，不进快照。
 6. `research` 环节的状态只看“当日有没有运行状态文件”。它自称 `partial` 时环节仍是 `ok`，原话照录在 `reason` 和 `detail.state_raw` 里。
 7. `cron.log` 的 `HELD`、`STALE` 两种行（可靠性分级打开后才会出现）已经能读，但只有合成数据的测试，没有真实样本。
+
+## 11. APP-B2 的修订记录（2026-11-11）
+
+按《Judge B1 20261111》改的地方。每条都有会失败的测试，测试名在 `tests/v2/test_mobile_export.py` 里。
+
+| Judge 的条目 | 改了什么 |
+|---|---|
+| I-1 `research/` 卡片没有走白名单 | `whitelist.py`：按段点名，带类型和范围。链上埋了数值和文字金丝雀 |
+| I-2 输出目录能被符号链接绕过 | 解析之后再查一遍；输出只许在白名单前缀下；任何 git 检出里都不许 |
+| I-3 账本 `verify` 不通过时卡片照常 `ok` | 改为 `failed` |
+| I-6 `verify` 不查 `latest.json` | 不带 `--date` 时从它起查 |
+| I-7 三处没有测试（尾部截断、权限、缺失文件不带 `data`），以及“追加模式打开 `.lock`”抓不住 | 各补一条；零写入测试加了审计钩子 |
+| I-8 导出失败没有地方看得见 | `last_run.json` |
+| I-9 文字与实现不符 | 第 1、3 节已改成实情。“读到半行的机会很小”这句不再成立的地方：主链单行最长近 10 万字符，并发时是可能读到一半的，所以加了重读一次 |
+| I-10 根目录权限、日历被标陈旧 | 已改 |
+| 7.2 的 12 条 | 第 6 节 |
+| N-1 | 日历带应到规则；网关按现在的时刻判过期；导出心跳写在第 6 节 |
+
+还有三件没有改，如实列出：
+
+- 夏令时结束那一夜（2027-04-04）`cron.log` 里有一个小时是重复的，那一夜的到达时刻可能差一小时。只影响显示。
+- 测试模块在导入时挂的进程级审计钩子摘不掉。它只在路径里有个人目录前缀、或以写方式打开文件时记一笔。
+- 研究产物在哪个数据根下：现在是导出自己按顺序找。另一个分支（`v2/ledger-brain-path`）在做共用的 `research_root.pick`，它合入之后导出要改成调用它，不留自己的一套顺序。
