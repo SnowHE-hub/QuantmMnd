@@ -66,7 +66,7 @@ export function OfflineBar({ sync, localZone }: { sync: SyncState; localZone?: s
   const at = parseTs(sync.last_sync_at)
   return (
     <Bar tone="amber" testId="offline-bar">
-      联系不上家里的电脑。{at ? `最后联系：${mdhm(at, localZone)}。` : '还没有成功联系过。'}
+      联系不上家里的电脑。{at ? `最后联系：本地 ${mdhm(at, localZone)}。` : '还没有成功联系过。'}
     </Bar>
   )
 }

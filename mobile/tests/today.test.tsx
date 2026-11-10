@@ -356,7 +356,7 @@ describe('今日页：失败、缺失、未知', () => {
 describe('今日页：机器离线', () => {
   it('离线条写最后联系时刻；内容照常显示并写明同步时刻；可以先点，写明可能成为 late', () => {
     show(EXAMPLE.OK, { sync: OFFLINE })
-    expect(screen.getByTestId('offline-bar').textContent).toContain('联系不上家里的电脑。最后联系：11-26 05:12')
+    expect(screen.getByTestId('offline-bar').textContent).toContain('联系不上家里的电脑。最后联系：本地 11-26 05:12')
     expect(text()).toContain('以下是 本地 11-26 05:12 同步的内容')
     const cards = screen.getAllByTestId('today-card')
     expect(cards).toHaveLength(2)

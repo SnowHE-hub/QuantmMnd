@@ -50,7 +50,7 @@ describe('离线条', () => {
   })
   it('离线时写出最后联系时刻', () => {
     render(<OfflineBar sync={{ online: false, last_sync_at: '2026-11-26T02:12:00+08:00' }} localZone={ZONE} />)
-    expect(screen.getByTestId('offline-bar').textContent).toContain('联系不上家里的电脑。最后联系：11-26 05:12')
+    expect(screen.getByTestId('offline-bar').textContent).toContain('联系不上家里的电脑。最后联系：本地 11-26 05:12')
   })
   it('从未联系过也说清楚', () => {
     render(<OfflineBar sync={{ online: false, last_sync_at: null }} />)
