@@ -1,0 +1,227 @@
+"""只读数据源：路径配置和各种读取函数.
+
+这里的每个函数都只用读模式打开文件。决策账本链不经过 Chain.read()：它会以追加模式打开生产目录里的 .lock。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from quantmind.v2.decision_ledger.chain import GENESIS, record_hash
+from quantmind.v2.decision_ledger.timing import Calendar, iso
+
+PROD = Path("/home/lenovo/projects/quantmind/data")
+PERSONAL = ".local/share/quantmind"          # 个人目录前缀：任何配置的路径都不许落在它下面
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CRON_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
+_STEP_RE = re.compile(r"^(\S+) (start|exit)(?: (-?\d+))? (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: \((\w+)\))?\s*$")
+
+
+@dataclass(frozen=True)
+class Paths:
+    """全部路径都能换，测试用临时目录。缺省值指向生产产物（只读）和新的输出路径。"""
+
+    data_root: Path = PROD / "line_a_v2"
+    research_roots: tuple[Path, ...] = (PROD / "line_a_v2_claude", PROD / "line_a_v2")   # research/daily/<D>/ 先找到的算数
+    log_dir: Path = Path("/home/lenovo/t030_scratch/logs/daily")
+    lake: Path = PROD / "lake"
+    out_root: Path = Path.home() / "qm_app/snapshots"
+    marker: Path = Path.home() / "qm_app/export.enabled"
+    local_tz: str = "Australia/Sydney"         # cron.log、status 里不带时区的时刻按这个时区读
+
+    @property
+    def ledger_dir(self) -> Path:
+        return self.data_root / "v2/decision_ledger"
+
+    def check(self) -> None:
+        """输出路径不能在生产数据目录、任何项目检出或个人目录下。"""
+        for p in (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, *self.research_roots):
+            if PERSONAL in str(p):            # 先按字面拒绝，连 resolve 都不做：不去碰那个目录
+                raise ValueError("数据源和快照都不能指向个人目录")
+        out = str(self.out_root.resolve())
+        banned = [self.data_root.resolve(), self.lake.resolve(), self.log_dir.resolve(), *(r.resolve() for r in self.research_roots),
+                  Path.home() / "projects"]
+        for b in banned:
+            if out == str(b) or out.startswith(str(b) + os.sep):
+                raise ValueError(f"快照只能写到新路径，不能写在 {b} 下")
+
+
+def paths_from_env() -> Paths:
+    """环境变量换路径。QM_MOBILE_EXPORT_ROOT 换输出目录（marker 跟着它走），QM_MOBILE_EXPORT_MARKER 单独换 marker；
+
+    QM_MOBILE_EXPORT_DATA_ROOT、_RESEARCH_ROOTS（冒号分隔）、_LOG_DIR、_LAKE 换数据源，给演练和测试用，生产不用设。
+    """
+    env = os.environ.get
+    kw: dict = {}
+    if env("QM_MOBILE_EXPORT_ROOT"):
+        kw["out_root"] = Path(env("QM_MOBILE_EXPORT_ROOT"))
+        kw["marker"] = kw["out_root"].parent / "export.enabled"
+    if env("QM_MOBILE_EXPORT_MARKER"):
+        kw["marker"] = Path(env("QM_MOBILE_EXPORT_MARKER"))
+    for name, key in (("data_root", "DATA_ROOT"), ("log_dir", "LOG_DIR"), ("lake", "LAKE")):
+        if env(f"QM_MOBILE_EXPORT_{key}"):
+            kw[name] = Path(env(f"QM_MOBILE_EXPORT_{key}"))
+    if env("QM_MOBILE_EXPORT_RESEARCH_ROOTS"):
+        kw["research_roots"] = tuple(Path(x) for x in env("QM_MOBILE_EXPORT_RESEARCH_ROOTS").split(":") if x)
+    return Paths(**kw)
+
+
+def enabled(paths: Paths) -> bool:
+    """开关默认关。环境变量或 marker 文件任一成立才算开。"""
+    return os.environ.get("QM_MOBILE_EXPORT") == "1" or paths.marker.is_file()
+
+
+# ---------------------------------------------------------------------------- 小工具
+def read_json(p: Path):
+    """读不到或不是合法 JSON 都返回 None：缺和坏对导出来说是同一件事，都不能当 ok。"""
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def mtime_iso(p: Path) -> str | None:
+    try:
+        return iso(datetime.fromtimestamp(p.stat().st_mtime, UTC))
+    except OSError:
+        return None
+
+
+def local_iso(s: str, tz: str) -> str:
+    """日志里不带时区的本机时刻 → 带偏移的统一写法。"""
+    return iso(datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo(tz)))
+
+
+def last_dated_dir(parent: Path, before: str) -> str | None:
+    """parent 下早于 before 的最近一个日期目录名。只为在缺失时说明“最近一次是哪天”，不拿它的内容顶替。"""
+    try:
+        names = sorted(x.name for x in parent.iterdir() if DATE_RE.match(x.name) and x.name < before)
+    except OSError:
+        return None
+    return names[-1] if names else None
+
+
+def load_calendar(paths: Paths) -> Calendar:
+    return Calendar.load(paths.lake)
+
+
+# ---------------------------------------------------------------------------- 夜间生产
+def cron_events(paths: Paths) -> list[dict] | None:
+    """cron.log → 事件列表。文件不存在返回 None。"""
+    p = paths.log_dir / "cron.log"
+    try:
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    out = []
+    for ln in lines:
+        m = _CRON_RE.match(ln)
+        if not m:
+            continue
+        ts, rest = m.groups()
+        ev = None
+        if rest.startswith("END="):
+            ev = {"kind": "start", "date": rest[4:14]}
+        elif rest.startswith("done "):
+            ev = {"kind": "done", "date": rest[5:15]}
+        elif rest.startswith("FAILED "):
+            ev = {"kind": "failed", "date": rest[7:17]}
+        elif rest.startswith("HELD "):            # 可靠性分级打开时：主线完成，V2 等待
+            ev = {"kind": "held", "date": rest[5:15]}
+        elif rest.startswith("STALE "):           # 完成之后的判定：部分陈旧或仅核心，原话留在 raw 里
+            ev = {"kind": "stale", "date": rest[6:16], "raw": " ".join(rest[17:].split()[:1])}
+        if ev and DATE_RE.match(ev["date"]):
+            out.append(ev | {"at": local_iso(ts, paths.local_tz)})
+    return out
+
+
+def last_done(events: list[dict] | None) -> str | None:
+    """所有 done <日期> 里最大的那个，不是最后一行：晚完成的日子不会被漏掉。"""
+    done = [e["date"] for e in events or [] if e["kind"] == "done"]
+    return max(done) if done else None
+
+
+def day_steps(paths: Paths, d: str) -> list[dict] | None:
+    """<日志目录>/<YYYYMMDD>/status → 每步的开始、结束、退出码。文件不存在返回 None。"""
+    p = paths.log_dir / d.replace("-", "") / "status"
+    try:
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    steps: dict = {}
+    for ln in lines:
+        m = _STEP_RE.match(ln)
+        if not m:
+            continue
+        name, what, rc, ts, flag = m.groups()
+        s = steps.setdefault(name, {"name": name, "started_at": None, "ended_at": None, "rc": None, "soft": False})
+        if what == "start":
+            s |= {"started_at": local_iso(ts, paths.local_tz), "ended_at": None, "rc": None}     # 重试：以最后一次为准
+        else:
+            s |= {"ended_at": local_iso(ts, paths.local_tz), "rc": int(rc) if rc is not None else None, "soft": flag == "soft"}
+    for s in steps.values():
+        s["status"] = "unknown" if s["rc"] is None else "ok" if s["rc"] == 0 else "failed"
+    return list(steps.values())
+
+
+# ---------------------------------------------------------------------------- 决策账本（只读、不加锁）
+def read_chain(root: Path) -> dict:
+    """读主链并复核哈希。不拿锁：追加是一次 write，读到半行的机会极小；真读到了就丢掉最后一行并记下来。
+
+    这里只复核 seq、prev_hash、hash 和 head，不做日历复核；完整的 verify 由账本自己的定时任务跑。
+    """
+    p = root / "chain.jsonl"
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return {"exists": False, "rows": [], "errors": ["没有 chain.jsonl"], "partial_tail": False, "hash_ok": False}
+    rows, errors, partial = [], [], False
+    lines = [x for x in raw.split(b"\n") if x.strip()]
+    for i, ln in enumerate(lines, 1):
+        try:
+            rows.append(json.loads(ln.decode("utf-8")))
+        except ValueError:
+            if i == len(lines) and not raw.endswith(b"\n"):
+                partial = True
+            else:
+                errors.append(f"第 {i} 行不是合法 JSON")
+                break
+    prev = GENESIS
+    for i, r in enumerate(rows, 1):
+        if r.get("seq") != i or r.get("prev_hash") != prev or record_hash(r.get("prev_hash", ""), r) != r.get("hash"):
+            errors.append(f"第 {i} 行与哈希链对不上")
+            break
+        prev = r["hash"]
+    head = read_json(root / "head.json")
+    if rows and not errors:
+        if head is None:
+            errors.append("链有内容但读不到 head.json")
+        elif head.get("seq", 0) > len(rows) and not partial:
+            errors.append("head 超过链的长度：尾部被截断")
+        elif 1 <= head.get("seq", 0) <= len(rows) and rows[head["seq"] - 1]["hash"] != head.get("hash"):
+            errors.append("head 的 hash 与链对不上")
+    return {"exists": True, "rows": rows, "errors": errors, "partial_tail": partial, "hash_ok": not errors}
+
+
+# ---------------------------------------------------------------------------- 态势
+def regime_day(paths: Paths, d: str) -> dict | None:
+    """态势标签文件 regime_<D>.parquet 的最后一行。影子版（regime_v4_*）文件名不同，不会被这里读到。"""
+    fs = sorted((paths.data_root / "v2/regime").glob(f"*/regime_{d}.parquet"))
+    if not fs:
+        return None
+    import pandas as pd
+    p = fs[-1]
+    lab = pd.read_parquet(p, columns=["state", "raw_state", "warmup"])
+    if lab.empty or str(pd.Timestamp(lab.index[-1]).date()) != d:
+        return None
+    state = str(lab["state"].iloc[-1])
+    same = (lab["state"].astype(str) == state).to_numpy()[::-1]
+    days = int(same.argmin()) if not same.all() else int(len(same))
+    man = read_json(p.with_name(f"regime_{d}.manifest.json")) or {}
+    return {"state": state, "raw_state": str(lab["raw_state"].iloc[-1]), "warmup": bool(lab["warmup"].iloc[-1]), "days_in_state": days,
+            "rule_version": man.get("rule_version") or p.parent.name, "arrived_at": mtime_iso(p)}
