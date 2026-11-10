@@ -41,7 +41,7 @@ const hits = []
 for (const file of targets) {
   if (!existsSync(file)) continue
   const text = readFileSync(file, 'utf8')
-  const lines = text.split('\n')
+  const lines = text.split(/\r?\n/)
   lines.forEach((line, i) => {
     for (const w of words) {
       let from = 0

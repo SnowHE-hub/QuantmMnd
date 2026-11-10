@@ -99,7 +99,7 @@ const gfiles = [
   join(root, 'node_modules', '@capacitor', 'android', 'capacitor', 'build.gradle'),
 ].filter(existsSync)
 for (const f of gfiles) {
-  const lines = readFileSync(f, 'utf8').split('\n')
+  const lines = readFileSync(f, 'utf8').split(/\r?\n/)
   lines.forEach((line, i) => {
     const code = line.replace(/\/\/.*$/, '')
     for (const b of GRADLE_BLOCK) {
