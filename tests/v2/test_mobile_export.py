@@ -227,14 +227,18 @@ def test_out_root_must_be_a_new_path(world, tmp_path):
     paths(out_root=tmp_path / "ok/snapshots").check()
 
 
-def test_symlink_cannot_smuggle_output_or_sources_into_a_personal_dir(world, tmp_path):
-    """Judge I-2：字面检查在 resolve 之前，名字无害的符号链接以前能绕过去。假目录在临时目录里，不是真的个人目录。"""
-    fake = tmp_path / "fakehome/.local/share/quantmind/personal_FAKE"
+def test_symlink_cannot_smuggle_output_or_sources_into_a_personal_dir(world, tmp_path, monkeypatch):
+    """Judge I-2：字面检查在 resolve 之前，名字无害的符号链接以前能绕过去。
+
+    假目录在临时目录里。它的名字不带真的个人目录前缀，而是把被检查的前缀换成一个记号：
+    别的测试模块也挂着查那个前缀的审计钩子，这里真建一个带前缀的目录会让它们全部报错。
+    """
+    monkeypatch.setattr(src, "PERSONAL", "PERSONAL_MARK_FOR_TEST")
+    fake = tmp_path / "fakehome/PERSONAL_MARK_FOR_TEST/personal_FAKE"
     fake.mkdir(parents=True)
     (tmp_path / "innocent").symlink_to(fake)
     (tmp_path / "repo/.git").mkdir(parents=True)
     (tmp_path / "plain").symlink_to(tmp_path / "repo")
-    _touched.clear()                                        # 上面两行是测试自己建假目录，不算
     for kw in ({"out_root": tmp_path / "innocent/snapshots"}, {"data_root": tmp_path / "innocent"}, {"log_dir": tmp_path / "innocent/logs"},
                {"research_roots": (tmp_path / "innocent",)}, {"out_root": tmp_path / "plain/snapshots"}):
         with pytest.raises(ValueError):
@@ -242,7 +246,6 @@ def test_symlink_cannot_smuggle_output_or_sources_into_a_personal_dir(world, tmp
         with pytest.raises(ValueError):
             export(src.Paths(**{**world.__dict__, **kw}))
     assert list(fake.iterdir()) == [] and not (tmp_path / "repo/snapshots").exists()
-    _touched.clear()
 
 
 # ---------------------------------------------------------------------------- 清单与哈希
