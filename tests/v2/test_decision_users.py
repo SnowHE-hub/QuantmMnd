@@ -1,0 +1,650 @@
+"""V2 D1 增补 W、W13、W14、W15：按用户的动作链、“显示”回执、动作所见版本、跨链校验。
+
+全部用临时目录里的合成账本，不写生产主链，不打开个人目录（沿用导出测试的文件审计钩子）。
+篡改测试分两类：不重算哈希的（链自身的检查就该抓住），和把整条链重算一遍哈希、连链头一起改掉的
+（只有跨链检查抓得住）。后一类每一种都对应增补里的一条规则。
+"""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from test_mobile_export import _touched
+
+from quantmind.v2.decision_ledger import users as us
+from quantmind.v2.decision_ledger.__main__ import main as cli
+from quantmind.v2.decision_ledger.chain import (
+    GENESIS,
+    KINDS,
+    Chain,
+    ChainError,
+    DuplicateKeyError,
+    canonical,
+    record_hash,
+)
+from quantmind.v2.decision_ledger.freeze import make_item
+from quantmind.v2.decision_ledger.privacy import PrivacyError
+from quantmind.v2.decision_ledger.timing import Calendar, iso
+
+REPO = Path(__file__).resolve().parents[2]
+DAYS = [str(d.date()) for d in pd.bdate_range("2026-10-01", "2027-04-30")]
+D0, D, NEXT = "2026-11-05", "2026-11-06", "2026-11-09"
+T0 = datetime(2026, 11, 6, 17, 0, tzinfo=UTC)                 # 冻结：北京 11-07 01:00
+T1 = datetime(2026, 11, 6, 18, 0, tzinfo=UTC)                 # 记录：结果可见之前
+PO = [f"{D}:paper_orders:600000.SH:buy", f"{D}:paper_orders:000001.SZ:sell", f"{D}:paper_orders:600036.SH:buy"]
+CARD = f"card:{D}:paper_orders"
+PM = f"{D}:premarket:600109.SH:candidate"
+DIGEST = "ab" * 32
+PV = f"pv:{DIGEST[:16]}:{'cd' * 8}"
+CLI_KEYS = {"kind", "item_id", "decision_date", "did", "falsify", "fraction", "note", "act_deadline", "late", "schema", "seq", "recorded_at", "prev_hash",
+            "hash"}
+W4_KEYS = CLI_KEYS | {"key", "view_ref", "seen_seq", "confidence", "client", "falsify_code"}
+
+
+@pytest.fixture(autouse=True)
+def no_personal_dir(monkeypatch):
+    monkeypatch.delenv("QM_DECISION_USER_CHAIN", raising=False)
+    _touched.clear()
+    yield
+    assert _touched == []
+
+
+@pytest.fixture
+def cal():
+    return Calendar(DAYS)
+
+
+def freeze(cal, d, section, items):
+    return {"kind": "freeze", "key": f"freeze:{d}:{section}", "decision_date": d, "section": section, "status": "ok", "next_session": cal.next_session(d),
+            "result_visible_at": iso(cal.result_visible_at(d)), "items": items, "context": {}, "source": {"kind": "file"}, "shown_to_user": True,
+            "computed_at_freeze": False}
+
+
+class Led:
+    """一套临时账本：主链（两个决策日）、views/ 链（一条 view 事件）。now 可以拨。"""
+
+    def __init__(self, root: Path, cal: Calendar):
+        self.root, self.cal, self.now = root, cal, [T0]
+        self.main = Chain(root, clock=lambda: self.now[0])
+        self.main.append(freeze(cal, D0, "paper_orders", []))                                   # 非调仓日：空的合并卡
+        self.main.append(freeze(cal, D, "paper_orders", [
+            make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="浦发银行", rationale="目标第 3 名"),
+            make_item(D, "paper_orders", "000001.SZ", "sell", "sell", "sell", name="平安银行", rationale="跌出目标"),
+            make_item(D, "paper_orders", "600036.SH", "buy", "buy", "buy", name="招商银行", rationale="目标第 5 名")]))
+        self.main.append(freeze(cal, D, "premarket", [make_item(D, "premarket", "600109.SH", "candidate", "buy", "none", name="国金证券")]))
+        self.views = Chain(root / "views", clock=lambda: self.now[0])
+        self.views.append({"kind": "view", "key": f"view:diagnosis:{D}:{DIGEST}", "page": "diagnosis", "decision_date": D, "digest": DIGEST})
+        self.now[0] = T1
+
+    def ref(self, section="paper_orders", d=D) -> str:
+        return next(r["hash"][:16] for r in self.main.read() if r["kind"] == "freeze" and (r["decision_date"], r["section"]) == (d, section))
+
+    def rows(self) -> tuple[list, list]:
+        return self.main.read(), self.views.read()
+
+    def seen(self, item=PO[0], uid="u01", ref=None, kind="freeze", client="a1.0.0"):
+        m, v = self.rows()
+        return us.write_seen(self.root, uid, ref_kind=kind, ref=ref or self.ref(), item_id=item, client=client, main_rows=m, view_rows=v,
+                             clock=lambda: self.now[0])
+
+    def act(self, item=PO[0], uid="u01", **kw):
+        m, v = self.rows()
+        sec = kw.pop("section", "paper_orders")
+        args = {"idem": secrets.token_hex(16), "item_id": item, "view_ref": {"ref_kind": "freeze", "ref": self.ref(sec)}, "did": "照做",
+                "client": "a1.0.0"} | kw
+        return us.write_action(self.root, uid, self.cal, main_rows=m, view_rows=v, clock=lambda: self.now[0], **args)
+
+    def chain(self, uid="u01") -> Chain:
+        return us.user_chain(self.root, uid)
+
+    def verify(self, uid="u01") -> dict:
+        m, v = self.rows()
+        return us.verify_user(self.root, uid, self.cal, main_rows=m, view_rows=v)
+
+
+@pytest.fixture
+def led(tmp_path, cal):
+    return Led(tmp_path / "led", cal)
+
+
+def rewrite(chain: Chain, rows: list[dict], rehash: bool = True) -> None:
+    """把一条链整个重写。rehash=True：seq、prev_hash、hash、head 全部重算，哈希链自己是自洽的。"""
+    out, prev = [], GENESIS
+    for i, r in enumerate(rows, 1):
+        r = dict(r)
+        if rehash:
+            r["seq"], r["prev_hash"] = i, prev
+            r["hash"] = prev = record_hash(prev, r)
+        out.append(r)
+    if chain.path.exists():
+        os.chmod(chain.path, 0o644)
+    chain.path.write_text("".join(canonical(r) + "\n" for r in out), encoding="utf-8")
+    if rehash and out:
+        chain.head_path.write_text(json.dumps({"seq": out[-1]["seq"], "hash": out[-1]["hash"], "recorded_at": out[-1]["recorded_at"]}))
+
+
+# ---------------------------------------------------------------------------- W1、W2：目录与链
+def test_user_chain_accepts_only_seen_and_user_action_and_main_chain_refuses_seen(led):
+    assert us.USER_KINDS == ("seen", "user_action") and KINDS == ("freeze", "drift", "user_action", "score", "view")      # 主链的事件类型没有动
+    uc = us.user_chain(led.root, "u01")
+    for kind in ("freeze", "drift", "score", "view"):
+        with pytest.raises(ChainError):
+            uc.append({"kind": kind, "key": "x"})
+    with pytest.raises(ChainError):
+        led.main.append({"kind": "seen", "key": "seen:freeze:x:y", "item_id": PO[0]})
+    with pytest.raises(ChainError):
+        led.views.append({"kind": "seen", "key": "seen:freeze:x:y", "item_id": PO[0]})
+    for bad in ("u1", "owner", "../u01", "u01/x", "U01", ""):
+        with pytest.raises(ValueError):
+            us.user_chain(led.root, bad)
+    assert not us.users_dir(led.root).exists() and us.list_uids(led.root) == []
+
+
+def test_layout_gitignore_and_no_uid_inside_events(led):
+    led.seen()
+    led.act()
+    led.act(uid="u02")
+    d = us.users_dir(led.root)
+    assert (d / ".gitignore").read_text() == "*\n"
+    assert sorted(x.name for x in d.iterdir()) == [".gitignore", "u01", "u02"] and us.list_uids(led.root) == ["u01", "u02"]
+    assert sorted(x.name for x in (d / "u01").iterdir()) == [".lock", "chain.jsonl", "head.json"]
+    for uid in ("u01", "u02"):
+        text = (d / uid / "chain.jsonl").read_text()
+        assert "u01" not in text and "u02" not in text and '"uid"' not in text        # 单条事件离开目录后看不出是谁的
+    assert len(led.chain("u01").read()) == 2 and len(led.chain("u02").read()) == 1    # 两个人的链互不相干
+    assert [r["kind"] for r in led.main.read()] == ["freeze"] * 3                      # 主链一条都没多
+
+
+def test_deleting_one_user_leaves_everything_else_verifiable(led):
+    led.seen()
+    led.act()
+    led.seen(uid="u02")
+    led.act(CARD, uid="u02")
+    shutil.rmtree(us.users_dir(led.root) / "u02")                                      # 增补 W2：停用一个成员 = 删掉整条链
+    assert led.main.verify(led.cal)["ok"] and led.views.verify(led.cal)["ok"] and led.verify("u01")["ok"]
+    m, v = led.rows()
+    assert list(us.verify_all(led.root, led.cal, main_rows=m, view_rows=v)) == ["u01"]
+
+
+# ---------------------------------------------------------------------------- W3：seen
+def test_seen_event_fields_and_first_only(led):
+    rec, first = led.seen()
+    assert first is True
+    assert set(rec) == {"kind", "key", "ref_kind", "ref", "item_id", "decision_date", "client", "schema", "seq", "recorded_at", "prev_hash", "hash"}
+    assert rec["key"] == f"seen:freeze:{led.ref()}:{PO[0]}" and rec["decision_date"] == D and rec["recorded_at"] == iso(T1)
+    led.now[0] = T1 + timedelta(minutes=5)
+    again, first = led.seen()
+    assert first is False and again == rec and len(led.chain().read()) == 1            # 同一版本的同一张卡只记第一次
+    rec2, first = led.seen(PO[1])
+    assert first is True and rec2["seq"] == 2
+    card, first = led.seen(CARD)
+    assert first and card["item_id"] == CARD and card["key"] == f"seen:freeze:{led.ref()}:{CARD}" and card["decision_date"] == D
+    pv, first = led.seen(PV, ref=DIGEST[:16], kind="view")
+    assert first and pv["ref_kind"] == "view" and pv["decision_date"] == D
+    assert led.verify()["ok"]
+
+
+@pytest.mark.parametrize(("kw", "code"), [
+    ({"ref": "0" * 16}, "version"),                                                    # 版本不存在
+    ({"item": PM}, "version"),                                                         # 条目不属于那条冻结事件
+    ({"item": f"{D}:paper_orders:999999.SH:buy"}, "version"),
+    ({"item": f"card:{D}:premarket", "section": "premarket"}, "card"),                 # 这一段没有合并卡（W15.5）
+    ({"item": f"card:{D0}:paper_orders"}, "version"),                                  # 卡片编号与版本对不上
+    ({"item": f"card:{D0}:paper_orders", "d": D0}, "empty_card"),                      # 空的合并卡（W14.5）
+    ({"item": PV, "ref": "ef" * 8, "kind": "view"}, "version"),                        # 摘要前缀与编号不符
+    ({"item": f"pv:{'ef' * 8}:{'cd' * 8}", "ref": "ef" * 8, "kind": "view"}, "version"),      # views/ 链里没有这个摘要
+    ({"item": PO[0], "kind": "view"}, "version"),
+    ({"kind": "score"}, "format"), ({"ref": "xyz"}, "format"), ({"item": 12}, "format"), ({"client": "a b"}, "format"),
+])
+def test_seen_is_refused_and_nothing_is_written(led, kw, code):
+    kw = dict(kw)
+    ref = kw.pop("ref", None) or led.ref(kw.pop("section", "paper_orders"), kw.pop("d", D))
+    with pytest.raises(us.RefusedError) as e:
+        led.seen(kw.pop("item", PO[0]), ref=ref, **kw)
+    assert e.value.code == code
+    assert not us.users_dir(led.root).exists()                                         # 拒绝的请求连目录都不建
+
+
+# ---------------------------------------------------------------------------- W4：动作的新字段
+def test_action_fields_seen_seq_and_no_receipt(led):
+    recs, replay = led.act(PO[1])                                                      # 没有回执的动作照样写入
+    a = recs[0]
+    assert replay is False and len(recs) == 1 and set(a) == W4_KEYS and a["seen_seq"] is None and a["late"] is False
+    assert a["view_ref"] == {"ref_kind": "freeze", "ref": led.ref()} and a["client"] == "a1.0.0" and a["confidence"] is None
+    assert a["key"].startswith("act:") and us.IDEM_RE.match(a["key"][4:]) and a["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
+    s, _ = led.seen(PO[0])
+    recs, _ = led.act(PO[0], confidence="高", falsify_code="below_ma20", falsify="跌破 20 日线就认错", did="部分照做", fraction=0.5, note="先做一半")
+    a = recs[0]
+    assert a["seen_seq"] == s["seq"] and (a["confidence"], a["falsify_code"], a["fraction"], a["did"]) == ("高", "below_ma20", 0.5, "部分照做")
+    card, _ = led.seen(CARD)
+    recs, _ = led.act(PO[2])                                                           # 条目级没有时认卡片级的（W13.2、W15.4）
+    assert recs[0]["seen_seq"] == card["seq"]
+    recs, _ = led.act(PM, section="premarket")                                         # 别的段没有合并卡，就是没有回执
+    assert recs[0]["seen_seq"] is None
+    pv, _ = led.seen(PV, ref=DIGEST[:16], kind="view")
+    recs, _ = led.act(PV, view_ref={"ref_kind": "view", "ref": DIGEST[:16]})           # 个人持仓的行也写到用户自己的链（W1）
+    assert recs[0]["seen_seq"] == pv["seq"] and recs[0]["decision_date"] == D
+    assert led.verify()["ok"] and [r["kind"] for r in led.views.read()] == ["view"]
+
+
+def test_action_idempotent_replay_returns_the_first_result(led):
+    idem = secrets.token_hex(16)
+    first, replay = led.act(idem=idem)
+    assert replay is False
+    led.now[0] = T1 + timedelta(hours=1)
+    again, replay = led.act(idem=idem, did="不照做", confidence="低")                   # 内容不同也返回第一次的结果，不写第二条（W4）
+    assert replay is True and again == first and len(led.chain().read()) == 1
+    out = []
+    idem2 = secrets.token_hex(16)
+
+    def go():
+        out.append(led.act(CARD, idem=idem2))
+    ts = [threading.Thread(target=go) for _ in range(5)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(out) == 5 and len(led.chain().read()) == 1 + 3
+    assert len({json.dumps(r, sort_keys=True, ensure_ascii=False) for r, _ in out}) == 1 and sorted(x for _, x in out) == [False, True, True, True, True]
+    assert led.verify()["ok"]
+
+
+@pytest.mark.parametrize("kw", [
+    {"idem": "abc"}, {"idem": "A" * 32}, {"idem": secrets.token_urlsafe(16)}, {"idem": None}, {"did": "followed"}, {"fraction": 0.5},
+    {"did": "部分照做", "fraction": 1.0}, {"did": "部分照做", "fraction": True}, {"confidence": "很高"}, {"falsify_code": "lag_pool_20d"},
+    {"client": ""}, {"note": 3}, {"view_ref": {"ref_kind": "freeze"}}, {"view_ref": {"ref_kind": "freeze", "ref": "0" * 16}},
+    {"item_id": CARD, "view_ref": None}, {"item_id": f"{D}:paper_orders:999999.SH:buy", "view_ref": None},
+])
+def test_action_is_refused_and_nothing_is_written(led, kw):
+    with pytest.raises(us.RefusedError):
+        led.act(**({"item": kw.pop("item_id")} if "item_id" in kw else {}), **kw)
+    assert not us.users_dir(led.root).exists()
+
+
+def test_action_text_gate(led):
+    for k in ("note", "falsify"):
+        with pytest.raises(PrivacyError):
+            led.act(**{k: "成本 30万元 以下再说"})
+    assert not us.users_dir(led.root).exists()
+
+
+def test_late_is_decided_by_the_server_clock(led):
+    led.now[0] = datetime(2026, 11, 9, 7, 0, 1, tzinfo=UTC)                            # 北京 11-09 15:00:01
+    recs, _ = led.act()
+    assert recs[0]["late"] is True and led.verify()["ok"]
+
+
+# ---------------------------------------------------------------------------- W13.2、W14：合并卡
+def test_merged_card_writes_one_action_per_item_atomically(led):
+    card, _ = led.seen(CARD)
+    idem = secrets.token_hex(16)
+    recs, replay = led.act(CARD, idem=idem, confidence="中", falsify_code="earnings_miss")
+    frozen = next(r for r in led.main.read() if r["kind"] == "freeze" and (r["decision_date"], r["section"]) == (D, "paper_orders"))
+    assert replay is False and [r["item_id"] for r in recs] == [it["item_id"] for it in frozen["items"]] == PO      # 条目清单和顺序取自冻结事件
+    assert [r["seq"] for r in recs] == [2, 3, 4] and len({r["recorded_at"] for r in recs}) == 1
+    for i, r in enumerate(recs):
+        assert set(r) == W4_KEYS | {"batch"} and r["batch"] == {"id": idem, "n": 3, "i": i} and r["key"] == f"act:{idem}:{i:03d}"
+        assert r["seen_seq"] == card["seq"]
+        for k in us.BATCH_SAME:
+            assert r[k] == recs[0][k], k
+    again, replay = led.act(CARD, idem=idem)
+    assert replay is True and again == recs and len(led.chain().read()) == 4
+    single, _ = led.act(PO[1], did="不照做")                                           # 展开卡片逐条记：单条没有 batch
+    assert "batch" not in single[0] and single[0]["key"].count(":") == 1
+    assert led.verify()["ok"]
+
+
+def test_batch_is_all_or_nothing(led, monkeypatch):
+    real = os.write
+    calls = []
+
+    def boom(fd, data):
+        if b'"user_action"' in data:
+            calls.append(data.count(b"\n"))
+            raise OSError("磁盘满了")
+        return real(fd, data)
+    monkeypatch.setattr(os, "write", boom)
+    with pytest.raises(OSError):
+        led.act(CARD)
+    monkeypatch.setattr(os, "write", real)
+    assert calls == [3]                                                                # 整批是一次 write
+    assert led.chain().read() == [] and not led.chain().head_path.exists()
+    uc = us.user_chain(led.root, "u01", clock=lambda: T1)
+    good = {"kind": "user_action", "key": "act:" + "1" * 32, "item_id": PO[0], "decision_date": D, "did": "照做", "act_deadline": iso(T1)}
+    for bad in ({**good, "key": "act:" + "2" * 32, "shares": 100},                    # 隐私闸
+                {**good, "key": "act:" + "3" * 32, "kind": "freeze"},                  # 这条链不收的事件类型
+                {**good},                                                              # 批内重复的唯一键
+                {**good, "key": "act:" + "4" * 32, "late": False}):                    # 受保护字段
+        with pytest.raises((ValueError, ChainError)):
+            uc.append_many([good, bad])
+        assert uc.read() == []
+    with pytest.raises(ChainError):
+        uc.append_many([])
+    uc.append_many([good])
+    with pytest.raises(DuplicateKeyError):
+        uc.append_many([{**good, "key": "act:" + "5" * 32}, good])                     # 已经在链上的键：整批不写
+    assert len(uc.read()) == 1
+
+
+# ---------------------------------------------------------------------------- W5、W14.3、W15：校验
+def healthy(led: Led) -> list[dict]:
+    """seq 1 条目回执；2 单条动作（带回执）；3 卡片回执；4–6 合并卡一批；7 pv 回执；8 pv 动作；9 没有回执的单条动作。"""
+    led.seen(PO[0])
+    led.act(PO[0], confidence="高")
+    led.seen(CARD)
+    led.act(CARD, confidence="中")
+    led.seen(PV, ref=DIGEST[:16], kind="view")
+    led.act(PV, view_ref={"ref_kind": "view", "ref": DIGEST[:16]})
+    led.act(PM, section="premarket")
+    rows = led.chain().read()
+    assert [r["kind"] for r in rows] == ["seen", "user_action", "seen", "user_action", "user_action", "user_action", "seen", "user_action", "user_action"]
+    assert led.verify()["ok"] and led.verify()["n"] == 9
+    return rows
+
+
+def _set(i, **kw):
+    def f(rows, led):
+        rows[i - 1].update(kw)
+    return f
+
+
+def _vref(i, ref):
+    def f(rows, led):
+        rows[i - 1]["view_ref"] = {"ref_kind": rows[i - 1]["view_ref"]["ref_kind"], "ref": ref}
+    return f
+
+
+def _seen_ref(i, ref):
+    def f(rows, led):
+        r = rows[i - 1]
+        r["ref"], r["key"] = ref, f"seen:{r['ref_kind']}:{ref}:{r['item_id']}"
+    return f
+
+
+def _swap(i, j):
+    def f(rows, led):
+        rows[i - 1], rows[j - 1] = rows[j - 1], rows[i - 1]
+    return f
+
+
+def _drop(i):
+    return lambda rows, led: rows.pop(i - 1)
+
+
+def _dup(i, **kw):
+    def f(rows, led):
+        rows.append(copy.deepcopy(rows[i - 1]) | kw)
+    return f
+
+
+def _batch(row, **kw):
+    def f(rows, led):
+        rows[row - 1]["batch"] = rows[row - 1]["batch"] | kw
+    return f
+
+
+def _insert_seen_inside_batch(rows, led):
+    rows.insert(4, {**rows[0], "item_id": PO[1], "key": f"seen:freeze:{led.ref()}:{PO[1]}"})
+
+
+def _card_seen_on_plain_section(rows, led):
+    ref = led.ref("premarket")
+    rows[2].update(item_id=f"card:{D}:premarket", ref=ref, key=f"seen:freeze:{ref}:card:{D}:premarket")
+    for r in rows[3:6]:
+        r["seen_seq"] = None
+
+
+# 每一种：改完之后整条链重算哈希、改掉链头，链自身是自洽的。只有跨链检查抓得住。
+REHASHED = {
+    "回执指向不存在的版本": (_seen_ref(1, "0" * 16), "回执指向的版本在账本里找不到"),
+    "回执的条目不属于那条冻结事件": (_set(1, item_id=PM, key="x"), "回执指向的版本在账本里找不到"),
+    "回执的决策日被改": (_set(1, decision_date=D0), "回执的决策日与被指认的事件不一致"),
+    "回执的唯一键与内容不符": (_set(1, key=f"seen:freeze:{'1' * 16}:{PO[0]}"), "回执的唯一键与内容不符"),
+    "非合并卡的段出现卡片回执": (_card_seen_on_plain_section, "回执指向的版本在账本里找不到"),
+    "pv 回执的摘要不在 views 链里": (_seen_ref(7, "ef" * 8), "回执指向的版本在账本里找不到"),
+    "动作指向主链里没有的决策": (_set(9, item_id=f"{D}:premarket:999999.SH:candidate"), "用户动作指向账本里没有的决策"),
+    "动作的所见版本不存在": (_vref(9, "0" * 16), "动作的所见版本在账本里找不到"),
+    "动作的所见版本是别的卡的": (_vref(2, "PLACEHOLDER"), "动作的所见版本在账本里找不到"),
+    "seen_seq 指向别的卡的回执": (_set(9, seen_seq=1), "seen_seq 没有指向"),
+    "seen_seq 指向不存在的行": (_set(2, seen_seq=99), "seen_seq 没有指向"),
+    "seen_seq 指向一条动作": (_set(9, seen_seq=2), "seen_seq 没有指向"),
+    "回执排到了动作后面": (_swap(1, 2), "seen_seq 没有指向"),
+    "半批：少了最后一条": (_drop(6), "应有 3 条"),
+    "半批：少了中间一条": (_drop(5), "应有 3 条"),
+    "批内序号重复": (_batch(6, i=1), "应有 3 条"),
+    "批的 n 被改小": (lambda rows, led: [r.update(batch=r["batch"] | {"n": 2}) for r in rows[3:5]] and rows.pop(5), "条目与被指认的冻结事件的条目不一致"),
+    "批内 did 不一致": (_set(5, did="不照做"), "同一批里的 did 不一致"),
+    "批内信心不一致": (_set(5, confidence="高"), "同一批里的 confidence 不一致"),
+    "批内备注不一致": (_set(5, note="另有想法"), "同一批里的 note 不一致"),
+    "批内条目被换": (_set(5, item_id=PO[0]), "条目与被指认的冻结事件的条目不一致"),
+    "批的键与序号不符": (_set(5, key="act:" + "9" * 32), "唯一键与批号、序号不符"),
+    "批中间插进一条别的事件": (_insert_seen_inside_batch, "seq 不连续"),
+    "重放：同一条动作换个键再写一遍": (_dup(5, key="act:" + "8" * 32 + ":001"), "应有 3 条"),
+    "重放：同一条回执再写一遍": (_dup(1), "重复的唯一键"),
+    "用户链里混进别的事件类型": (lambda rows, led: rows.append({"kind": "score", "key": "score:x", "recorded_at": rows[-1]["recorded_at"]}), "用户链里不该有 score 事件"),
+    "late 被改": (_set(2, late=True), "late 与时间不符"),
+    "截止时刻被改": (_set(9, act_deadline="2026-11-10T15:00:00.000000+08:00"), "act_deadline 与日历不符"),
+    "金额混进备注": (_set(9, note="成本 30万元"), "金额样式"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REHASHED))
+def test_verify_catches_tamper_even_after_full_rehash(led, name):
+    rows = healthy(led)
+    mutate, expect = REHASHED[name]
+    if name == "动作的所见版本是别的卡的":
+        mutate = _vref(2, led.ref("premarket"))
+    mutate(rows, led)
+    rewrite(led.chain(), rows, rehash=True)
+    v = led.verify()
+    assert not v["ok"] and any(expect in e for e in v["errors"]), (name, v["errors"])
+    assert led.main.verify(led.cal)["ok"] and led.views.verify(led.cal)["ok"]          # 别的链不受影响
+
+
+RAW = {
+    "改一行的内容": (_set(2, did="不照做"), "内容与 hash 不符"),
+    "删掉中间一行": (_drop(3), "seq ="),
+    "两行对调": (_swap(2, 3), "seq ="),
+    "尾部截断（链头没动）": (_drop(9), "尾部被截断"),
+    "尾部截断两行": (lambda rows, led: [rows.pop(), rows.pop()], "尾部被截断"),
+    "重放最后一行": (_dup(9), "重复的唯一键"),
+    "重放第一行": (_dup(1), "prev_hash 对不上"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RAW))
+def test_verify_catches_raw_tamper(led, name):
+    rows = healthy(led)
+    mutate, expect = RAW[name]
+    mutate(rows, led)
+    rewrite(led.chain(), rows, rehash=False)
+    v = led.verify()
+    assert not v["ok"] and any(expect in e for e in v["errors"]), (name, v["errors"])
+
+
+def test_truncated_batch_with_head_fixed_is_still_caught(led):
+    """哈希链抓不住“截掉尾部再把链头改回去”（D1 已知的限制）。但截在一批中间时，W14.3 的整批检查抓得住。"""
+    led.seen(CARD)
+    led.act(CARD)
+    rows = led.chain().read()
+    rewrite(led.chain(), rows[:-1], rehash=True)
+    v = led.verify()
+    assert not v["ok"] and any("应有 3 条" in e for e in v["errors"])
+    rewrite(led.chain(), rows[:1], rehash=True)                                        # 截在批的边界上：抓不住，如实记下
+    assert led.verify()["ok"]
+
+
+def test_cross_chain_references_must_exist_in_the_other_chains(led):
+    healthy(led)
+    main = led.main.read()
+    rewrite(led.main, [r for r in main if r.get("section") != "premarket"], rehash=True)        # 删掉主链里被指认的冻结事件
+    assert led.main.verify(led.cal)["ok"]                                                        # 主链自己看不出来
+    v = led.verify()
+    assert not v["ok"] and any("用户动作指向账本里没有的决策" in e for e in v["errors"]) and any("所见版本在账本里找不到" in e for e in v["errors"])
+    rewrite(led.main, main, rehash=True)
+    assert led.verify()["ok"]
+    shutil.rmtree(led.root / "views")                                                            # views/ 链整个没了
+    v = led.verify()
+    assert not v["ok"] and any("回执指向的版本在账本里找不到" in e for e in v["errors"])
+    m, _ = led.rows()
+    rewrite(led.main, [{**r, "items": r["items"][:2]} if r.get("section") == "paper_orders" and r["decision_date"] == D else r for r in m], rehash=True)
+    assert any("条目与被指认的冻结事件的条目不一致" in e or "找不到" in e for e in led.verify()["errors"])
+
+
+def test_verify_on_missing_or_broken_user_chain(led):
+    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None}
+    led.act()
+    led.chain().path.chmod(0o644)
+    led.chain().path.write_text("{不是 JSON\n")
+    v = led.verify()
+    assert not v["ok"] and v["n"] == 0
+
+
+# ---------------------------------------------------------------------------- 主链：verify 的结果不变
+def _old_chain_module():
+    """合入 W 之前的 chain.py（提交 6851bf3），原样取出来当对照。"""
+    src = subprocess.run(["git", "-C", str(REPO), "show", "6851bf3:quantmind/v2/decision_ledger/chain.py"], capture_output=True, text=True, check=True).stdout
+    assert "append_many" not in src and "ext_items" not in src
+    spec = importlib.util.spec_from_loader("old_chain", loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    exec(compile(src, "old_chain.py", "exec"), mod.__dict__)                           # noqa: S102  仓库自己的历史版本
+    return mod
+
+
+def _main_chain_with_everything(root: Path, cal: Calendar) -> Chain:
+    now = [T0]
+    ch = Chain(root, clock=lambda: now[0])
+    ch.append({"kind": "freeze", "decision_date": D, "section": "brain", "status": "missing", "next_session": NEXT,
+               "result_visible_at": iso(cal.result_visible_at(D)), "reason": "没有备忘", "shown_to_user": True, "computed_at_freeze": False})
+    ch.append(freeze(cal, D, "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="浦发银行")]))
+    ch.append(freeze(cal, D, "veto", [make_item(D, "veto", "600001.SH", "r1", "sell", "none")]))
+    ch.append({"kind": "view", "key": f"view:diagnosis:{D}:{DIGEST}", "page": "diagnosis", "decision_date": D, "digest": DIGEST})
+    ch.append({"kind": "drift", "key": f"drift:{D}:veto:1", "decision_date": D, "section": "veto", "note": "变了", "old_sha256": "a" * 64, "new_sha256": "b" * 64})
+    now[0] = T1
+    for item in (f"{D}:paper_orders:600000.SH:buy", PV):                               # W 之前写在主链里的用户动作
+        ch.append({"kind": "user_action", "item_id": item, "decision_date": D, "did": "照做", "falsify": None, "fraction": None, "note": None,
+                   "act_deadline": "2026-11-09T15:00:00.000000+08:00"})
+    now[0] = datetime(2026, 11, 9, 8, 0, tzinfo=UTC)
+    ch.append({"kind": "user_action", "item_id": f"{D}:paper_orders:600000.SH:buy", "decision_date": D, "did": "不照做", "falsify": None, "fraction": 0.5,
+               "note": None, "act_deadline": "2026-11-09T15:00:00.000000+08:00"})
+    ch.append({"kind": "score", "key": f"score:{D}:veto:1", "decision_date": D, "section": "veto", "h": 1, "exit_date": NEXT, "rows": [], "rule": "dl-score-v1"})
+    now[0] = datetime(2026, 11, 10, 8, 0, tzinfo=UTC)                                  # 补建的冻结
+    ch.append(freeze(cal, D, "premarket", [make_item(D, "premarket", "600109.SH", "candidate", "buy", "none")]))
+    return ch
+
+
+MAIN_TAMPER = {
+    "不动": lambda rows: None,
+    "改内容": lambda rows: rows[1].update(section="brain"),
+    "删一行": lambda rows: rows.pop(2),
+    "对调": lambda rows: rows.insert(0, rows.pop(1)),
+    "截尾": lambda rows: rows.pop(),
+    "重放": lambda rows: rows.append(dict(rows[4])),
+    "孤儿动作": lambda rows: rows[5].update(item_id="x:y:z:w"),
+    "改 late": lambda rows: rows[7].update(late=False),
+    "改 backfilled": lambda rows: rows[9].update(backfilled=False),
+    "金额": lambda rows: rows[4].update(note="30万元"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(MAIN_TAMPER))
+@pytest.mark.parametrize("rehash", [False, True])
+def test_main_chain_verify_is_unchanged_by_w(tmp_path, cal, name, rehash):
+    """同一条主链（五种事件都有，含 W 之前的用户动作），用合入 W 之前的 chain.py 和现在的各校验一遍，结果逐字相同。"""
+    old = _old_chain_module()
+    ch = _main_chain_with_everything(tmp_path / "led", cal)
+    rows = ch.read()
+    assert len(rows) == 10 and {r["kind"] for r in rows} == set(KINDS)
+    MAIN_TAMPER[name](rows)
+    rewrite(ch, rows, rehash=rehash)
+    for c in (cal, None):
+        new_v, old_v = Chain(tmp_path / "led").verify(c), old.Chain(tmp_path / "led").verify(c)
+        assert new_v == old_v, (name, rehash)
+        if not rehash:                               # 重算过哈希的截尾、删行是 D1 已知抓不住的；这里只要求新旧一致
+            assert new_v["ok"] is (name == "不动")
+
+
+def test_append_writes_byte_identical_records_to_the_old_implementation(tmp_path, cal):
+    old = _old_chain_module()
+    a = _main_chain_with_everything(tmp_path / "new", cal)
+    now = [T0]
+    b = old.Chain(tmp_path / "old", clock=lambda: now[0])
+    for r in a.read():
+        now[0] = datetime.fromisoformat(r["recorded_at"])
+        b.append({k: v for k, v in r.items() if k not in old.PROTECTED})
+    assert (tmp_path / "old/chain.jsonl").read_bytes() == (tmp_path / "new/chain.jsonl").read_bytes()
+    assert json.loads((tmp_path / "old/head.json").read_text()) == json.loads((tmp_path / "new/head.json").read_text())
+    assert (tmp_path / "new/chain.jsonl").stat().st_mode & 0o777 == 0o444
+
+
+# ---------------------------------------------------------------------------- 读：合并（W1、W15.6）
+def test_merged_actions_for_the_owner(led):
+    led.now[0] = T1
+    led.main.append({"kind": "user_action", "item_id": PO[0], "decision_date": D, "did": "不照做", "falsify": None, "fraction": None, "note": None,
+                     "act_deadline": "2026-11-09T15:00:00.000000+08:00"})              # W 之前：写在主链里
+    led.now[0] = T1 + timedelta(minutes=10)
+    led.act(PO[0])
+    led.act(PO[1], uid="u02")
+    acts = us.merged_actions(led.main.read(), led.views.read(), led.chain("u01").read())
+    assert [a["did"] for a in acts[PO[0]]] == ["不照做", "照做"] and PO[1] not in acts  # 按时间；别人的动作不在里面
+    assert list(us.merged_actions([], [], led.chain("u02").read())) == [PO[1]]
+
+
+# ---------------------------------------------------------------------------- 命令行与开关（W10、W15.1）
+@pytest.fixture
+def cli_env(led, monkeypatch):
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(led.root))
+    monkeypatch.setattr(Calendar, "load", classmethod(lambda c, lake=None: Calendar(DAYS)))
+    return led
+
+
+def test_cli_default_is_the_fallback_path(cli_env, capsys):
+    led = cli_env
+    assert us.enabled() is False
+    assert cli(["act", "--item", PO[0], "--did", "照做"]) == 0
+    rows = led.main.read()
+    assert rows[-1]["kind"] == "user_action" and set(rows[-1]) == CLI_KEYS and not us.users_dir(led.root).exists()      # 与以前逐字相同，没有新字段
+    assert cli(["verify"]) == 0
+    assert "users" not in json.loads(capsys.readouterr().out.splitlines()[-1])
+
+
+def test_cli_with_the_switch_writes_the_owner_chain(cli_env, capsys, monkeypatch):
+    led = cli_env
+    monkeypatch.setenv("QM_DECISION_USER_CHAIN", "1")
+    n = len(led.main.read())
+    assert cli(["act", "--item", PO[0], "--did", "不照做", "--falsify", "跌破 20 日线"]) == 0
+    out = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert out["chain"] == "users/u01" and len(led.main.read()) == n                   # 主链没有多
+    a = led.chain().read()[0]
+    assert (a["client"], a["view_ref"], a["seen_seq"], a["did"], a["falsify"]) == ("cli", None, None, "不照做", "跌破 20 日线") and set(a) == W4_KEYS
+    assert cli(["act", "--item", "nope", "--did", "照做"]) == 2 and cli(["act", "--item", CARD, "--did", "照做"]) == 2
+    assert cli(["act", "--item", PO[0], "--did", "照做", "--note", "成本 30万元"]) == 2 and len(led.chain().read()) == 1
+    assert cli(["verify"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["users"]["u01"]["ok"] is True
+    assert cli(["list", "--date", D]) == 0
+    assert f"{PO[0]}\t浦发银行\tbuy\t实时\t用户：不照做" in capsys.readouterr().out
+    rows = led.chain().read()
+    rows[0]["did"] = "照做"
+    rewrite(led.chain(), rows, rehash=False)
+    assert cli(["verify"]) == 4                                                        # 任何一条链失败都是 4
+    monkeypatch.delenv("QM_DECISION_USER_CHAIN")                                       # 关掉开关：新动作回到主链；已有的用户链照常校验
+    rewrite(led.chain(), led.chain().read()[:0] + [a], rehash=True)
+    assert cli(["act", "--item", PO[1], "--did", "照做"]) == 0
+    assert led.main.read()[-1]["item_id"] == PO[1] and len(led.chain().read()) == 1 and cli(["verify"]) == 0
+
+
+def test_users_module_is_stdlib_only_and_never_touches_holdings():
+    text = (REPO / "quantmind/v2/decision_ledger/users.py").read_text(encoding="utf-8")
+    imports = [x for x in text.splitlines() if x.startswith(("import ", "from "))]
+    for bad in ("holdings", "pandas", "numpy", "sqlite3", "fastapi", "requests", "exits", "assistant", "mobile_"):
+        assert not [x for x in imports if bad in x], bad

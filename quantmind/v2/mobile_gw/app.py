@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
@@ -78,6 +79,7 @@ class Config:
     read_per_min: int = READ_PER_MIN
     write_per_min: int = WRITE_PER_MIN
     pair_per_hour: int = PAIR_PER_HOUR
+    user_chain: bool = False         # 增补 W15.1：真 = 回执和动作写进按用户的链；假（缺省）= 退路，主链加网关日志
 
 
 class RejectError(Exception):
@@ -377,6 +379,8 @@ class Gateway:
     def h_seen(self, req, now, dev, m) -> Response:
         """“显示”回执。W 的实现通过 Judge 之前，它记在网关的审计日志里，不是哈希链，证据等级低于 W。"""
         b = self._body(req, SEEN_KEYS)
+        if self.cfg.user_chain:
+            return self._seen_w(b, now, dev)
         if dev["role"] != "owner":
             raise RejectError(403, "成员的回执要等按用户分链启用之后才开放", "forbidden")
         if not isinstance(b.get("client"), str) or not CLIENT_RE.match(b["client"]):
@@ -397,6 +401,8 @@ class Gateway:
 
     def h_action(self, req, now, dev, m) -> Response:
         b = self._body(req, ACTION_KEYS)
+        if self.cfg.user_chain:
+            return self._action_w(b, now, dev)
         if dev["role"] != "owner":
             raise RejectError(403, "成员的记录要等按用户分链启用之后才开放", "forbidden")
         idem, did, frac = b.get("idem"), b.get("did"), b.get("fraction")
@@ -460,14 +466,69 @@ class Gateway:
         first = out[0]
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
         data = {"seq": first["seq"], "hash": first["hash"][:8], "recorded_at": first["recorded_at"], "timing": timing, "seen": first["seen_rid"] is not None,
-                "n": len(out), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in out], "replay": replay,
+                "n": len(out), "batch_n": len(out), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in out],
+                "replay": replay,
                 "receipt_where": "网关日志"}
+        return self._ok(data, now)
+
+    # ------------------------------------------------------------------ 写：按用户的链（增补 W 本身，开关打开时）
+    def _w_rows(self, dev: dict) -> tuple[list[dict], list[dict]]:
+        if dev["role"] != "owner" and not dev["research"]:
+            raise RejectError(403, "这部分没有向你开放", "forbidden")       # 成员读不到研究层，就不能对它的卡片回执或记录
+        main = self._chain()
+        vch = read_chain(self.cfg.ledger_dir / "views")
+        if vch["exists"] and not vch["hash_ok"]:
+            raise RejectError(503, "账本链读不了或校验没有通过，现在不接受记录", "ledger")
+        return main, vch["rows"]
+
+    def _seen_w(self, b: dict, now: datetime, dev: dict) -> Response:
+        main, views = self._w_rows(dev)
+        try:
+            with self.write_lock:
+                rec, first = us.write_seen(self.cfg.ledger_dir, dev["uid"], ref_kind=b.get("ref_kind"), ref=b.get("ref"), item_id=b.get("item_id"),
+                                           client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock)
+        except us.RefusedError as e:
+            raise RejectError(422, str(e), e.code) from e
+        return self._ok({"rid": rec["seq"], "recorded_at": rec["recorded_at"], "first": first, "where": "用户链"}, now)
+
+    def _action_w(self, b: dict, now: datetime, dev: dict) -> Response:
+        if b.get("view_ref") is None:                               # 没有所见版本的写法只给命令行
+            raise RejectError(422, "卡片编号或所见版本的格式不对", "format")
+        main, views = self._w_rows(dev)
+        cal = self._calendar(read_json(self.cfg.snapshots / "latest.json") or {})
+        if cal is None:
+            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar")
+        try:
+            with self.write_lock:
+                recs, replay = us.write_action(
+                    self.cfg.ledger_dir, dev["uid"], cal, idem=b.get("idem"), item_id=b.get("item_id"), view_ref=b.get("view_ref"), did=b.get("did"),
+                    fraction=b.get("fraction"), falsify=b.get("falsify"), falsify_code=b.get("falsify_code"), confidence=b.get("confidence"),
+                    note=b.get("note"), client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock)
+        except PrivacyError as e:
+            raise RejectError(422, TEXT_REFUSED, "text") from e
+        except us.RefusedError as e:
+            raise RejectError(422, str(e), e.code) from e
+        except LookupError as e:
+            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar") from e
+        first = recs[0]
+        try:
+            visible = cal.result_visible_at(first["decision_date"])
+        except LookupError as e:
+            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar") from e
+        timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
+        data = {"seq": first["seq"], "hash": first["hash"][:8], "recorded_at": first["recorded_at"], "timing": timing, "seen": first.get("seen_seq") is not None,
+                "n": len(recs), "batch_n": len(recs), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in recs],
+                "replay": replay, "receipt_where": "用户链"}
         return self._ok(data, now)
 
     def h_head(self, req, now, dev, m) -> Response:
         head = read_json(self.cfg.ledger_dir / "head.json")
         if head is None:
             return self._ok({"main": None}, now, "missing", "还没有账本链")
+        if self.cfg.user_chain:
+            mine = read_json(self.cfg.ledger_dir / "users" / dev["uid"] / "head.json")
+            return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")},
+                             "user": None if mine is None else {"seq": mine.get("seq"), "hash": mine.get("hash")}}, now)
         st = self.cfg.state
         mine_a = sum(r["uid"] == dev["uid"] for r in st.rows("actions.jsonl"))
         mine_r = sum(r["uid"] == dev["uid"] for r in st.rows("receipts.jsonl"))

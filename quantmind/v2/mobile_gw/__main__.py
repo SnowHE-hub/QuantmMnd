@@ -7,7 +7,8 @@
 
 环境变量：QM_MOBILE_EXPORT_ROOT（快照目录，缺省 ~/qm_app/snapshots）、QM_DECISION_LEDGER_DIR（账本目录）、
 QM_MOBILE_GW_STATE（网关状态目录，缺省 ~/.local/state/qm-mobile）、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
-QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）。
+QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）、
+QM_DECISION_USER_CHAIN=1（增补 W15.1：回执和动作写进按用户的链；缺省不设，走退路）。
 只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。TLS 证书和私钥放在仓库外。
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.timing import utcnow
 from quantmind.v2.mobile_gw.app import (
     MAX_BODY,
@@ -43,7 +45,8 @@ def config_from_env() -> Config:
     return Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT") or Path.home() / "qm_app/snapshots"),
                   ledger_dir=Path(env("QM_DECISION_LEDGER_DIR") or LEDGER),
                   state=State(Path(env("QM_MOBILE_GW_STATE") or Path.home() / ".local/state/qm-mobile")), gate=gate,
-                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN))
+                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
+                  user_chain=us.enabled())
 
 
 def check_host(host: str) -> None:

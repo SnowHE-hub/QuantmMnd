@@ -151,7 +151,7 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
         if p.is_file():
             os.utime(p, (MTIME, MTIME))
     return src.Paths(data_root=data, research_roots=(claude, data), log_dir=logs, lake=lake, out_root=tmp / "qm_app/snapshots",
-                     marker=tmp / "qm_app/export.enabled", allow_roots=(tmp,))
+                     marker=tmp / "qm_app/export.enabled", allow_roots=(tmp,), gw_state=tmp / "state/qm-mobile")
 
 
 @pytest.fixture
@@ -274,8 +274,8 @@ def test_three_trees_and_hashes_recompute_independently(world):
             n += 1
         assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == man["tree_sha256"] == index["trees"][t]["tree_sha256"]
         assert {f["path"] for f in man["files"]} == {p.name for p in (root / t).iterdir()} - {"manifest.json"}
-    assert n == res["n_files"] == 11
-    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 11, "data_date": D, "content_key": index["content_key"]}
+    assert n == res["n_files"] == 12
+    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 12, "data_date": D, "content_key": index["content_key"]}
 
 
 def test_verify_catches_tamper_missing_and_extra_files(world, tmp_path):
@@ -301,7 +301,7 @@ def test_same_clock_same_bytes(world, tmp_path):
     other = src.Paths(**{**world.__dict__, "out_root": tmp_path / "second/snapshots"})
     export(other)
     a, b = all_bytes((world.out_root / D).resolve()), all_bytes((other.out_root / D).resolve())
-    assert a == b and len(a) == 16
+    assert a == b and len(a) == 17
 
 
 # ---------------------------------------------------------------------------- 通用状态字段
@@ -324,7 +324,7 @@ def test_every_file_has_the_contract_envelope(world):
 
 def test_fresh_day_contents(world):
     res = export(world)
-    assert res["statuses"] == {"ok": 10, "missing": 1} and res["not_ok"] == ["research/brain.json:missing"]
+    assert res["statuses"] == {"ok": 11, "missing": 1} and res["not_ok"] == ["research/brain.json:missing"]
     st = doc(world, "judge/status.json")["data"]
     assert st["data_through"] == D and st["updated"] is True and st["next_session"] == NEXT
     assert st["result_visible_at"] == "2026-11-09T09:25:00.000000+08:00" and st["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
@@ -440,7 +440,7 @@ def test_nothing_frozen_yet(tmp_path):
     assert td["status"] == "ok" and td["data"]["items"] == {} and td["data"]["empty_reasons"]
     s = steps(w)
     assert s["ledger_freeze"]["status"] == "missing" and s["ledger_chain"]["status"] == "missing"
-    assert res["statuses"]["missing"] == 5 and doc(w, "judge/status.json")["status"] == "ok"
+    assert res["statuses"]["missing"] == 6 and doc(w, "judge/status.json")["status"] == "ok"
 
 
 def test_ledger_frozen_for_an_older_day_only(world):
@@ -471,7 +471,7 @@ def test_tampered_chain_fails_closed(world):
         d = doc(world, f"research/{name}.json")
         assert d["status"] == "failed" and d["data"] is None
     assert doc(world, "ops/ledger.json")["status"] == "failed"
-    assert steps(world)["ledger_chain"]["status"] == "failed" and res["statuses"]["failed"] == 5
+    assert steps(world)["ledger_chain"]["status"] == "failed" and res["statuses"]["failed"] == 6
     assert doc(world, "users/u01/today.json")["data"]["items"] == {}
     assert "浦发银航".encode() not in b"".join(all_bytes((world.out_root / D).resolve()).values())
 
@@ -563,7 +563,7 @@ def test_data_date_defaults_to_last_done_not_last_line(world):
 def test_stale_when_data_date_is_behind(world):
     res = export(world, now=LATER)
     assert res["data_date"] == D and res["expected_data_date"] == "2026-11-10"
-    assert res["statuses"] == {"stale": 9, "ok": 1, "missing": 1}
+    assert res["statuses"] == {"stale": 10, "ok": 1, "missing": 1}
     cal = doc(world, "judge/calendar.json")                 # 日历没有陈旧这回事（Judge A20）
     assert cal["status"] == "ok" and cal["as_of"] == "2026-11-10" and cal["labels"] == []
     for rel in ("judge/status.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
@@ -711,7 +711,7 @@ def test_canary_appears_zero_times_in_any_exported_file(world, tmp_path):
     shutil.rmtree(world.data_root / "v2/paper_control" / D)
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     files = all_bytes(world.out_root)
-    assert len(files) == 3 * 16 + 1
+    assert len(files) == 3 * 17 + 1
     for name, b in files.items():
         for c in CANARY:
             assert c.encode() not in b, f"{name} 里出现了金丝雀 {c}"
@@ -910,7 +910,7 @@ def test_ledger_verify_failure_means_no_ok_cards(world):
     lg = doc(world, "ops/ledger.json")
     assert lg["status"] == "failed" and "verify" in lg["reason"]
     assert steps(world)["ledger_freeze"]["status"] == "failed" and steps(world)["ledger_chain"]["status"] == "ok"      # 哈希本身是对的
-    assert doc(world, "users/u01/today.json")["data"]["items"] == {} and res["statuses"]["failed"] == 5
+    assert doc(world, "users/u01/today.json")["data"]["items"] == {} and res["statuses"]["failed"] == 6
     _w(world.ledger_dir / "status.json", st | {"chain": {"n": 5, "verify_ok": None}})                                   # 没跑过校验不算不通过
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     assert doc(world, "research/candidates.json")["status"] == "ok"
@@ -958,7 +958,7 @@ def test_permissions_are_700_and_600(world):
     for d_ in dirs:
         assert d_.stat().st_mode & 0o777 == 0o700, d_
     files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
-    assert len(files) == 17
+    assert len(files) == 18
     for f in files:
         assert f.stat().st_mode & 0o777 == 0o600, f
 

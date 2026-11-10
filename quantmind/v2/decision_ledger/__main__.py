@@ -9,6 +9,7 @@
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
 act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
+设了 QM_DECISION_USER_CHAIN=1（增补 W15.1）时，act 改写到站长自己的链 users/u01/，verify 同时校验每条用户链。没有设时与以前完全相同。
 退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误。
 """
 from __future__ import annotations
@@ -16,10 +17,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import (
@@ -87,10 +90,32 @@ def cmd_freeze(a, root: Path, chain: Chain, cal: Calendar) -> int:
 
 def cmd_list(a, chain: Chain) -> int:
     items, _s, acts = load(chain.read())
+    if us.list_uids(chain.root):                   # 站长的动作：W 之前写在主链里的，加上他自己链里的（增补 W1、W15.6）
+        acts = us.merged_actions(chain.read(), [], us.user_chain(chain.root, us.OWNER).read())
     for iid, it in sorted(items.items()):
         if (a.date and it["decision_date"] != a.date) or (a.section and it["section"] != a.section):
             continue
         print(f"{iid}\t{it.get('name') or ''}\t{it['side_class']}\t{'补建' if it['backfilled'] else '实时'}\t用户：{user_status(iid, acts)}")
+    return 0
+
+
+def cmd_act_user(a, root: Path, chain: Chain, cal: Calendar, vchain: Chain, did: str) -> int:
+    """增补 W10：命令行的动作写到 u01 的链，client = cli，没有所见版本，没有回执。"""
+    try:
+        recs, _replay = us.write_action(root, us.OWNER, cal, idem=secrets.token_hex(16), item_id=a.item, view_ref=None, did=did, fraction=a.fraction,
+                                        falsify=a.falsify, note=a.note, client="cli", main_rows=chain.read(), view_rows=vchain.read(), clock=chain.clock)
+    except PrivacyError:
+        print("备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
+              "比例、持有天数、三位以内的价位可以写，价位不带单位，也不要跟在持有、成本、买入这类词后面。", file=sys.stderr)
+        return 2
+    except us.RefusedError as e:
+        print(f"{e}（用 list 查 item_id）", file=sys.stderr)
+        return 2
+    r = recs[0]
+    print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "item_id": a.item, "did": did, "late": r["late"], "chain": f"users/{us.OWNER}"},
+                     ensure_ascii=False))
+    if r["late"]:
+        print(f"这条晚于截止 {r['act_deadline']}，标 late=true，只计数，不进照做差。", file=sys.stderr)
     return 0
 
 
@@ -102,6 +127,8 @@ def cmd_act(a, chain: Chain, cal: Calendar, vchain: Chain) -> int:
     if a.fraction is not None and (did != "部分照做" or not 0 < a.fraction < 1):
         print("--fraction 只用于部分照做，取值在 0 和 1 之间", file=sys.stderr)
         return 2
+    if us.enabled():
+        return cmd_act_user(a, chain.root, chain, cal, vchain, did)
     if a.item.startswith("pv:"):
         v = vw.find_item(vchain.read(), a.item)
         if v is None:
@@ -178,8 +205,13 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "verify":
         v, vv = chain.verify(cal), vchain.verify(cal)
-        print(json.dumps(v | {"views": vv}, ensure_ascii=False))
+        out = v | {"views": vv}
         ok = v["ok"] and vv["ok"]
+        if us.list_uids(root):                     # 有用户链才多出这一块；没有时输出与以前逐字相同
+            uu = us.verify_all(root, cal, main_rows=chain.read(), view_rows=vchain.read())
+            out["users"] = uu
+            ok = ok and all(x["ok"] for x in uu.values())        # 任何一条链失败都是 4（增补 W5）
+        print(json.dumps(out, ensure_ascii=False))
         p = root / "status.json"
         if p.exists():
             st = json.loads(p.read_text(encoding="utf-8"))

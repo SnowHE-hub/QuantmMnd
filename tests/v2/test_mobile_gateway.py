@@ -40,6 +40,7 @@ from test_mobile_export import (
     make_world,
 )
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
@@ -700,3 +701,183 @@ json.dump({"rss_kb": rss, "hwm_kb": hwm, "bad": bad, "touched": touched}, open(s
     assert rep["hwm_kb"] < 120 * 1024, rep                               # 峰值都低于 120 MB，95 分位自然也低于
     assert list((tmp_path / "home").iterdir()) == []
     assert len(e.actions_on_chain()) == 2
+
+
+# ============================================================================ APP-B3：用户链模式（增补 W 本身，开关打开时）
+def uchain(e, uid="u01"):
+    return us.user_chain(e.world.ledger_dir, uid)
+
+
+def uverify(e, uid="u01"):
+    return us.verify_user(e.world.ledger_dir, uid, Calendar(DAYS), main_rows=Chain(e.world.ledger_dir).read(), view_rows=[])
+
+
+def test_default_mode_is_the_fallback_and_creates_no_user_chain(env):
+    e = env
+    assert e.gw.cfg.user_chain is False
+    e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": e.refs()["paper_orders"], "item_id": CARD, "client": "a1"})
+    r = e.action(CARD)
+    assert r.json["data"]["receipt_where"] == "网关日志" and r.json["data"]["batch_n"] == 2
+    assert not (e.world.ledger_dir / "users").exists() and len(e.actions_on_chain()) == 2
+    assert "user" not in e.call("GET", "/m/v1/me/chain/head").json["data"]
+
+
+def test_w_mode_writes_seen_and_actions_to_the_user_chain(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    ref = e.refs()["paper_orders"]
+    r = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": CARD, "client": "a1.0.0"})
+    assert r.status == 200 and r.json["data"] == {"rid": 1, "recorded_at": "2026-11-07T02:00:00.000000+08:00", "first": True, "where": "用户链"}
+    r2 = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": CARD, "client": "a1.0.0"})
+    assert r2.json["data"] == r.json["data"] | {"first": False}
+    idem = secrets.token_hex(16)
+    r = e.action(CARD, idem=idem, confidence="高", falsify_code="below_ma20")
+    d = r.json["data"]
+    assert r.status == 200 and d["n"] == d["batch_n"] == 2 and d["seen"] is True and d["timing"] == "结果可见前" and d["receipt_where"] == "用户链"
+    assert d["replay"] is False and [x["item_id"] for x in d["items"]] == PO
+    rows = uchain(e).read()
+    assert [x["kind"] for x in rows] == ["seen", "user_action", "user_action"] and rows[1]["batch"] == {"id": idem, "n": 2, "i": 0}
+    assert rows[1]["seen_seq"] == 1 and rows[1]["confidence"] == "高" and rows[1]["client"] == "a1.0.0" and d["seq"] == 2 and d["hash"] == rows[1]["hash"][:8]
+    assert e.actions_on_chain() == []                                                   # 主链一条用户动作都没有
+    assert not (e.state.root / "actions.jsonl").exists() and not (e.state.root / "receipts.jsonl").exists()      # 证据在链上，不在网关日志里
+    again = e.action(CARD, idem=idem, did="不照做")                                      # 重放：返回第一次的结果（W4）
+    assert again.status == 200 and again.json["data"] == d | {"replay": True} and len(uchain(e).read()) == 3
+    assert e.action(PO[0], did="不照做").json["data"]["seen"] is True                    # 条目级没有时认卡片级的
+    head = e.call("GET", "/m/v1/me/chain/head").json["data"]
+    last = uchain(e).read()[-1]
+    assert head["user"] == {"seq": last["seq"], "hash": last["hash"]} and head["main"]["seq"] == len(Chain(e.world.ledger_dir).read())
+    assert uverify(e)["ok"] and Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+    for bad in ({"idem": "x"}, {"did": "no"}, {"confidence": "很高"}, {"falsify_code": "x"}, {"view_ref": None}, {"note": "成本 30万元"},
+                {"view_ref": {"ref_kind": "freeze", "ref": "0" * 16}}, {"uid": "u02"}, {"recorded_at": "x"}):
+        assert e.action(**bad).status == 422, bad
+    assert e.action(f"card:{D}:premarket", section="premarket").json["code"] == "card"
+    assert len(uchain(e).read()) == 4
+
+
+def test_w_mode_concurrent_same_idem_and_timing(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    idem, out = secrets.token_hex(16), []
+
+    def go():
+        out.append(e.action(CARD, idem=idem))
+    ts = [threading.Thread(target=go) for _ in range(5)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert [r.status for r in out] == [200] * 5 and len(uchain(e).read()) == 2
+    assert len({r.json["data"]["seq"] for r in out}) == 1 and sorted(r.json["data"]["replay"] for r in out) == [False, True, True, True, True]
+    e.now[0] = datetime(2026, 11, 9, 2, 0, tzinfo=UTC)
+    assert e.action(PO[0]).json["data"]["timing"] == "结果可见后"
+    e.now[0] = datetime(2026, 11, 9, 7, 0, 1, tzinfo=UTC)
+    r = e.action(PO[1])
+    assert r.json["data"]["timing"] == "late" and uchain(e).read()[-1]["late"] is True and uverify(e)["ok"]
+
+
+def test_w_mode_members_have_their_own_chain(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    off, on = e.add_user("u02", False), e.add_user("u03", True)
+    ref = e.refs()["paper_orders"]
+    seen = {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"}
+    assert e.call("POST", "/m/v1/me/seen", seen, off).status == 403 and e.action(dev=off).status == 403       # 读不到研究层就不能对它的卡片回执或记录
+    assert e.call("POST", "/m/v1/me/seen", seen, on).status == 200 and e.action(PO[0], dev=on, did="不照做").status == 200
+    assert e.action(PO[0]).status == 200
+    assert us.list_uids(e.world.ledger_dir) == ["u01", "u03"]
+    mine, theirs = uchain(e, "u01").read(), uchain(e, "u03").read()
+    assert [x["kind"] for x in theirs] == ["seen", "user_action"] and theirs[1]["did"] == "不照做" and [x["did"] for x in mine] == ["照做"]
+    assert mine[0]["seen_seq"] is None                                                  # 别人的回执不算我的
+    h1, h3 = e.call("GET", "/m/v1/me/chain/head").json["data"]["user"], e.call("GET", "/m/v1/me/chain/head", None, on).json["data"]["user"]
+    assert h1["hash"] == mine[-1]["hash"] and h3["hash"] == theirs[-1]["hash"] and h1 != h3
+    assert e.call("GET", "/m/v1/me/chain/head", None, off).json["data"]["user"] is None
+    assert uverify(e, "u01")["ok"] and uverify(e, "u03")["ok"]
+
+
+def test_w_mode_ledger_problems_refuse_writes(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    stj = json.loads((e.world.ledger_dir / "status.json").read_text())
+    _w(e.world.ledger_dir / "status.json", stj | {"chain": {"verify_ok": False}})
+    assert e.action().json["code"] == "ledger"
+    _w(e.world.ledger_dir / "status.json", stj)
+    (e.world.out_root / "latest.json").unlink()
+    r = e.action()
+    assert r.status == 503 and r.json["code"] == "calendar" and not (e.world.ledger_dir / "users").exists()
+
+
+# ---------------------------------------------------------------------------- 导出：两种模式下的今日和决策日志
+def reexport(e, now=None):
+    export(e.world, now=now or datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    return (json.loads((e.world.out_root / D / "users/u01/today.json").read_bytes())["data"],
+            json.loads((e.world.out_root / D / "users/u01/decisions.json").read_bytes()))
+
+
+def test_decisions_json_in_fallback_mode(env):
+    e = env
+    today, dec = reexport(e)
+    assert dec["status"] == "ok" and dec["data"]["summary"] is None and dec["data"]["mode"] == "主链加网关日志"
+    assert dec["data"]["days"] == [{"decision_date": D, "pending": 2, "recorded": 0, "before_visible": 0, "late": 0, "items": []}]
+    ref = e.refs()["paper_orders"]
+    e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"})
+    a = e.action(PO[0], confidence="高", falsify_code="below_ma20").json["data"]
+    today, dec = reexport(e, datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
+    day = dec["data"]["days"][0]
+    assert (day["pending"], day["recorded"], day["before_visible"], day["late"]) == (1, 1, 1, 0)
+    assert day["items"] == [{"item_id": PO[0], "title": "600000.SH 浦发银行 · 买入", "section": "paper_orders", "did": "照做", "fraction": None,
+                             "timing": "结果可见前", "seen": "看到了当前冻结版", "falsify_code": "below_ma20", "confidence": "高", "seq": a["seq"],
+                             "hash": Chain(e.world.ledger_dir).read()[-1]["hash"][:10], "scorable": True, "chain": "主链"}]
+    assert today["items"][PO[0]]["my_status"] == "照做" and today["items"][CARD]["my_status"] == "照做"
+    e.now[0] = datetime(2026, 11, 9, 7, 30, tzinfo=UTC)                                 # 过了截止才记另一条：late，没有回执
+    e.action(PO[1], did="不照做")
+    _today, dec = reexport(e, datetime(2026, 11, 9, 7, 40, tzinfo=UTC))
+    assert dec["status"] == "stale"
+    day = dec["data"]["days"][0]
+    assert (day["pending"], day["recorded"], day["before_visible"], day["late"]) == (0, 2, 1, 1)
+    late = next(x for x in day["items"] if x["item_id"] == PO[1])
+    assert (late["timing"], late["seen"], late["confidence"], late["did"]) == ("late", "没有看到回执", None, "不照做")
+    # 网关日志里 seq 对得上、哈希对不上的行不认
+    p = e.state.root / "actions.jsonl"
+    p.write_text(p.read_text().replace(Chain(e.world.ledger_dir).read()[-2]["hash"], "f" * 64))
+    _today, dec = reexport(e, datetime(2026, 11, 9, 7, 50, tzinfo=UTC))
+    first = next(x for x in dec["data"]["days"][0]["items"] if x["item_id"] == PO[0])
+    assert first["confidence"] is None and first["seen"] == "没有看到回执"
+    blob = (e.world.out_root / D / "users/u01/decisions.json").read_bytes()
+    for c in CANARY:
+        assert c.encode() not in blob
+    assert b'"note"' not in blob and b"amounts" not in blob
+
+
+def test_decisions_json_and_today_in_w_mode(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    ref = e.refs()["paper_orders"]
+    e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": CARD, "client": "a1"})
+    a = e.action(CARD, confidence="中").json["data"]
+    today, dec = reexport(e)
+    assert dec["data"]["mode"] == "用户链" and dec["notes"] == []
+    day = dec["data"]["days"][0]
+    assert (day["pending"], day["recorded"], day["before_visible"], day["late"]) == (0, 2, 2, 0)
+    assert [(x["item_id"], x["seen"], x["confidence"], x["chain"], x["seq"]) for x in day["items"]] == [
+        (PO[0], "看到了当前冻结版", "中", "用户链", a["seq"]), (PO[1], "看到了当前冻结版", "中", "用户链", a["seq"] + 1)]
+    assert today["items"][CARD]["my_status"] == "照做" and today["items"][PO[0]]["my_status"] == "照做"
+    e.action(PO[1], did="不照做")                                                        # 展开卡片改了其中一条
+    today, dec = reexport(e, datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
+    assert today["items"][CARD]["my_status"] == "冲突" and today["items"][PO[1]]["my_status"] == "不照做"
+    p = uchain(e).path                                                                   # 用户链被改：不显示记录状态，不列出决定
+    os.chmod(p, 0o644)
+    p.write_bytes(p.read_bytes().replace("不照做".encode(), "部分照做".encode()))
+    export(e.world, now=datetime(2026, 11, 6, 21, 0, tzinfo=UTC))
+    for name in ("today", "decisions"):
+        d = json.loads((e.world.out_root / D / f"users/u01/{name}.json").read_bytes())
+        assert d["status"] == "failed" and d["data"] is None and "记录链" in d["reason"], name
+
+
+def test_decisions_window_and_states(tmp_path):
+    w = make_world(tmp_path, freeze=False)
+    export(w)
+    d = json.loads((w.out_root / D / "users/u01/decisions.json").read_bytes())
+    assert d["status"] == "missing" and d["data"] is None                               # 还没有账本
+    cal = Calendar(DAYS)
+    ch = Chain(w.ledger_dir, clock=lambda: datetime(2026, 11, 6, 17, 0, tzinfo=UTC))
+    ch.append(freeze_event(cal, "paper_orders", []))                                    # 非调仓日：没有可决定的
+    ch.append(freeze_event(cal, "premarket", [make_item(D, "premarket", "600109.SH", "candidate", "buy", "none")]))
+    export(w, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    d = json.loads((w.out_root / D / "users/u01/decisions.json").read_bytes())
+    assert d["status"] == "ok" and d["data"]["days"] == [] and d["data"]["window"]["to"] == D and d["data"]["window"]["trading_days"] == 30
+    assert d["data"]["summary"] is None and "不给 0" in d["data"]["summary_note"]

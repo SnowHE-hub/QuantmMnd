@@ -35,6 +35,7 @@ class Paths:
     marker: Path = Path.home() / "qm_app/export.enabled"
     local_tz: str = "Australia/Sydney"         # cron.log、status 里不带时区的时刻按这个时区读
     allow_roots: tuple[Path, ...] = (Path.home() / "qm_app",)        # 输出目录的白名单前缀
+    gw_state: Path = Path.home() / ".local/state/qm-mobile"           # 网关的状态目录（只读）：退路期间回执和信心记在那里
 
     @property
     def ledger_dir(self) -> Path:
@@ -45,7 +46,7 @@ class Paths:
 
         先按字面查一遍个人目录（连 resolve 都不做，不去碰那个目录），resolve 之后再查一遍：符号链接绕不过去。
         """
-        every = (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, *self.research_roots, *self.allow_roots)
+        every = (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, self.gw_state, *self.research_roots, *self.allow_roots)
         for p in every:
             if PERSONAL in str(p):
                 raise ValueError("数据源和快照都不能指向个人目录")
@@ -85,6 +86,8 @@ def paths_from_env() -> Paths:
             kw[name] = Path(env(f"QM_MOBILE_EXPORT_{key}"))
     if env("QM_MOBILE_EXPORT_ALLOW_ROOT"):
         kw["allow_roots"] = (Path.home() / "qm_app", *(Path(x) for x in env("QM_MOBILE_EXPORT_ALLOW_ROOT").split(":") if x))
+    if env("QM_MOBILE_GW_STATE"):
+        kw["gw_state"] = Path(env("QM_MOBILE_GW_STATE"))
     if env("QM_MOBILE_EXPORT_RESEARCH_ROOTS"):
         kw["research_roots"] = tuple(Path(x) for x in env("QM_MOBILE_EXPORT_RESEARCH_ROOTS").split(":") if x)
     return Paths(**kw)
@@ -104,6 +107,23 @@ def read_json(p: Path):
         return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def read_jsonl(p: Path) -> list[dict]:
+    """只追加日志：读不到就是空；最后一行写了一半就丢掉。"""
+    try:
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for ln in lines:
+        try:
+            x = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(x, dict):
+            out.append(x)
+    return out
 
 
 def mtime_iso(p: Path) -> str | None:

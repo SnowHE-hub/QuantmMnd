@@ -45,7 +45,9 @@ def record_hash(prev: str, rec: dict) -> str:
 
 
 class Chain:
-    def __init__(self, root: Path, clock: Callable[[], datetime] = utcnow):
+    def __init__(self, root: Path, clock: Callable[[], datetime] = utcnow, kinds: tuple[str, ...] = KINDS):
+        """kinds：这条链接受的事件类型。主链和 views/ 链用缺省值；用户链（增补 W1）只收 seen 和 user_action。"""
+        self.kinds = tuple(kinds)
         self.root = Path(root)
         self.path = self.root / "chain.jsonl"
         self.head_path = self.root / "head.json"
@@ -71,12 +73,25 @@ class Chain:
 
         block=False 给接口请求用：拿不到锁就抛 ChainBusyError，不让页面等锁。
         """
-        bad = [k for k in PROTECTED if k in event]
-        if bad:
-            raise ChainError(f"调用方不能指定：{bad}")
-        if event.get("kind") not in KINDS:
-            raise ChainError(f"未知事件类型：{event.get('kind')}")
-        assert_clean(event)
+        return self.append_many([event], block=block)[0]
+
+    def append_many(self, events: list[dict], *, block: bool = True) -> list[dict]:
+        """同一把锁内写一批事件：要么全写，要么一条不写（增补 W13.2 的合并卡）。整批用同一个时刻，seq 连续。
+
+        全部事件先过检查（受保护字段、事件类型、隐私闸、唯一键），有一条不过就整批不写。
+        """
+        if not events:
+            raise ChainError("没有要写的事件")
+        for event in events:
+            bad = [k for k in PROTECTED if k in event]
+            if bad:
+                raise ChainError(f"调用方不能指定：{bad}")
+            if event.get("kind") not in self.kinds:
+                raise ChainError(f"未知事件类型：{event.get('kind')}")
+            assert_clean(event)
+        new_keys = [e["key"] for e in events if e.get("key") is not None]
+        if len(set(new_keys)) != len(new_keys):
+            raise DuplicateKeyError(next(k for k in new_keys if new_keys.count(k) > 1))
         self.root.mkdir(parents=True, exist_ok=True)
         with open(self.lock_path, "a+", encoding="utf-8") as lk:
             try:
@@ -84,44 +99,53 @@ class Chain:
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
             rows = self._read()
-            key = event.get("key")
-            if key is not None and any(r.get("key") == key for r in rows):
-                raise DuplicateKeyError(key)
+            have = {r.get("key") for r in rows}
+            for key in new_keys:
+                if key in have:
+                    raise DuplicateKeyError(key)
             now = self.clock()
             if rows and now < parse_ts(rows[-1]["recorded_at"]):
                 raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {rows[-1]['recorded_at']}")
-            rec = {"schema": SCHEMA, **event, "seq": rows[-1]["seq"] + 1 if rows else 1, "recorded_at": iso(now),
-                   "prev_hash": rows[-1]["hash"] if rows else GENESIS}
-            if event["kind"] == "freeze":
-                rec["frozen_at"] = rec["recorded_at"]
-                rec["backfilled"] = now >= parse_ts(rec["result_visible_at"])
-                rec["reconstructed"] = bool(rec["backfilled"] and rec.get("computed_at_freeze"))
-            elif event["kind"] == "user_action":
-                rec["late"] = now >= parse_ts(rec["act_deadline"])
-            rec["hash"] = record_hash(rec["prev_hash"], rec)
+            seq, prev, recs = (rows[-1]["seq"] if rows else 0), (rows[-1]["hash"] if rows else GENESIS), []
+            for event in events:
+                seq += 1
+                rec = {"schema": SCHEMA, **event, "seq": seq, "recorded_at": iso(now), "prev_hash": prev}
+                if event["kind"] == "freeze":
+                    rec["frozen_at"] = rec["recorded_at"]
+                    rec["backfilled"] = now >= parse_ts(rec["result_visible_at"])
+                    rec["reconstructed"] = bool(rec["backfilled"] and rec.get("computed_at_freeze"))
+                elif event["kind"] == "user_action":
+                    rec["late"] = now >= parse_ts(rec["act_deadline"])
+                rec["hash"] = prev = record_hash(rec["prev_hash"], rec)
+                recs.append(rec)
             if self.path.exists():
                 os.chmod(self.path, 0o644)
             fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
             try:
-                os.write(fd, (canonical(rec) + "\n").encode("utf-8"))
+                os.write(fd, "".join(canonical(r) + "\n" for r in recs).encode("utf-8"))      # 一次 write：整批一起落盘
                 os.fsync(fd)
             finally:
                 os.close(fd)
             os.chmod(self.path, 0o444)
+            last = recs[-1]
             tmp = self.head_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"seq": rec["seq"], "hash": rec["hash"], "recorded_at": rec["recorded_at"]}), encoding="utf-8")
+            tmp.write_text(json.dumps({"seq": last["seq"], "hash": last["hash"], "recorded_at": last["recorded_at"]}), encoding="utf-8")
             os.replace(tmp, self.head_path)
-            return rec
+            return recs
 
-    def verify(self, cal: Calendar | None = None) -> dict:
-        """逐行复核。cal 给出时再按日历重算 result_visible_at、backfilled、用户动作的截止。持共享锁，不和写入交错。"""
+    def verify(self, cal: Calendar | None = None, *, ext_items: set | None = None, ext_views: set | None = None) -> dict:
+        """逐行复核。cal 给出时再按日历重算 result_visible_at、backfilled、用户动作的截止。持共享锁，不和写入交错。
+
+        ext_items、ext_views 只给用户链用（增补 W5 第 1 条）：用户动作指向的决策在主链和 views/ 链里，不在本链里。
+        两个都不给时与原来逐字相同：只认本链。
+        """
         if not self.root.exists():
-            return self._verify(cal)
+            return self._verify(cal, ext_items, ext_views)
         with open(self.lock_path, "a+", encoding="utf-8") as lk:
             fcntl.flock(lk, fcntl.LOCK_SH)
-            return self._verify(cal)
+            return self._verify(cal, ext_items, ext_views)
 
-    def _verify(self, cal: Calendar | None) -> dict:
+    def _verify(self, cal: Calendar | None, ext_items: set | None = None, ext_views: set | None = None) -> dict:
         errors: list[str] = []
         warnings: list[str] = []
         try:
@@ -161,7 +185,9 @@ class Chain:
                 views.add(r["digest"][:16])
             elif r.get("kind") == "user_action":
                 iid = str(r.get("item_id"))
-                known = iid.split(":")[1] in views if iid.startswith("pv:") and iid.count(":") == 2 else iid in items
+                known_items = items if ext_items is None else ext_items
+                known_views = views if ext_views is None else ext_views
+                known = iid.split(":")[1] in known_views if iid.startswith("pv:") and iid.count(":") == 2 else iid in known_items
                 if not known:
                     errors.append(f"{where}：用户动作指向账本里没有的决策")
                 errors += self._check_action(where, r, cal)
