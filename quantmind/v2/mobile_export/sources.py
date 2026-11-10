@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,22 +34,38 @@ class Paths:
     out_root: Path = Path.home() / "qm_app/snapshots"
     marker: Path = Path.home() / "qm_app/export.enabled"
     local_tz: str = "Australia/Sydney"         # cron.log、status 里不带时区的时刻按这个时区读
+    allow_roots: tuple[Path, ...] = (Path.home() / "qm_app",)        # 输出目录的白名单前缀
 
     @property
     def ledger_dir(self) -> Path:
         return self.data_root / "v2/decision_ledger"
 
     def check(self) -> None:
-        """输出路径不能在生产数据目录、任何项目检出或个人目录下。"""
-        for p in (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, *self.research_roots):
-            if PERSONAL in str(p):            # 先按字面拒绝，连 resolve 都不做：不去碰那个目录
+        """输出只能写在白名单前缀下（缺省只有 ~/qm_app），并且不在任何 git 检出、生产数据目录或个人目录里。
+
+        先按字面查一遍个人目录（连 resolve 都不做，不去碰那个目录），resolve 之后再查一遍：符号链接绕不过去。
+        """
+        every = (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, *self.research_roots, *self.allow_roots)
+        for p in every:
+            if PERSONAL in str(p):
                 raise ValueError("数据源和快照都不能指向个人目录")
-        out = str(self.out_root.resolve())
-        banned = [self.data_root.resolve(), self.lake.resolve(), self.log_dir.resolve(), *(r.resolve() for r in self.research_roots),
-                  Path.home() / "projects"]
-        for b in banned:
-            if out == str(b) or out.startswith(str(b) + os.sep):
+        real = {p: p.resolve() for p in every}
+        for r in real.values():
+            if PERSONAL in str(r):
+                raise ValueError("数据源和快照都不能经符号链接指向个人目录")
+        out = real[self.out_root]
+        if not any(_under(out, real[a]) for a in self.allow_roots):
+            raise ValueError("快照只能写在 " + "、".join(str(a) for a in self.allow_roots) + " 下（临时目录要用 QM_MOBILE_EXPORT_ALLOW_ROOT 显式放行）")
+        for b in (self.data_root, self.lake, self.log_dir, *self.research_roots):
+            if _under(out, real[b]):
                 raise ValueError(f"快照只能写到新路径，不能写在 {b} 下")
+        for d in (out, *out.parents):
+            if (d / ".git").exists():
+                raise ValueError(f"快照不能写在 git 检出 {d} 里")
+
+
+def _under(p: Path, root: Path) -> bool:
+    return p == root or root in p.parents
 
 
 def paths_from_env() -> Paths:
@@ -66,6 +83,8 @@ def paths_from_env() -> Paths:
     for name, key in (("data_root", "DATA_ROOT"), ("log_dir", "LOG_DIR"), ("lake", "LAKE")):
         if env(f"QM_MOBILE_EXPORT_{key}"):
             kw[name] = Path(env(f"QM_MOBILE_EXPORT_{key}"))
+    if env("QM_MOBILE_EXPORT_ALLOW_ROOT"):
+        kw["allow_roots"] = (Path.home() / "qm_app", *(Path(x) for x in env("QM_MOBILE_EXPORT_ALLOW_ROOT").split(":") if x))
     if env("QM_MOBILE_EXPORT_RESEARCH_ROOTS"):
         kw["research_roots"] = tuple(Path(x) for x in env("QM_MOBILE_EXPORT_RESEARCH_ROOTS").split(":") if x)
     return Paths(**kw)
@@ -73,7 +92,9 @@ def paths_from_env() -> Paths:
 
 def enabled(paths: Paths) -> bool:
     """开关默认关。环境变量或 marker 文件任一成立才算开。"""
-    return os.environ.get("QM_MOBILE_EXPORT") == "1" or paths.marker.is_file()
+    if os.environ.get("QM_MOBILE_EXPORT") == "1":
+        return True
+    return PERSONAL not in str(paths.marker) and paths.marker.is_file()
 
 
 # ---------------------------------------------------------------------------- 小工具
@@ -170,11 +191,19 @@ def day_steps(paths: Paths, d: str) -> list[dict] | None:
 
 
 # ---------------------------------------------------------------------------- 决策账本（只读、不加锁）
-def read_chain(root: Path) -> dict:
-    """读主链并复核哈希。不拿锁：追加是一次 write，读到半行的机会极小；真读到了就丢掉最后一行并记下来。
+def read_chain(root: Path, *, retry_sleep: float = 0.2) -> dict:
+    """读主链并复核哈希。不拿锁；读到半行或 head 对不上时隔一小会儿重读一次再下结论，避免把一次并发写读成失败。
 
     这里只复核 seq、prev_hash、hash 和 head，不做日历复核；完整的 verify 由账本自己的定时任务跑。
     """
+    res = _read_chain_once(root)
+    if res["exists"] and (res["partial_tail"] or not res["hash_ok"]):
+        time.sleep(retry_sleep)
+        res = _read_chain_once(root)
+    return res
+
+
+def _read_chain_once(root: Path) -> dict:
     p = root / "chain.jsonl"
     try:
         raw = p.read_bytes()
@@ -205,6 +234,8 @@ def read_chain(root: Path) -> dict:
             errors.append("head 超过链的长度：尾部被截断")
         elif 1 <= head.get("seq", 0) <= len(rows) and rows[head["seq"] - 1]["hash"] != head.get("hash"):
             errors.append("head 的 hash 与链对不上")
+    elif not rows and not errors and head is not None and head.get("seq", 0) > 0 and not partial:
+        errors.append("head 超过链的长度：尾部被截断")
     return {"exists": True, "rows": rows, "errors": errors, "partial_tail": partial, "hash_ok": not errors}
 
 

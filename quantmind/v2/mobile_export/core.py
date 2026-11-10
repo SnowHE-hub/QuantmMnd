@@ -22,7 +22,7 @@ from quantmind.v2.decision_ledger.timing import iso
 
 SCHEMA = 1
 GENERATOR = "mobile_export/1"
-TREES = ("judge", "research", "ops")
+TREES = ("judge", "research", "ops", "users/u01")       # users/u01 只有站长的记录状态，没有任何持仓内容
 STATUSES = ("ok", "stale", "missing", "failed", "unknown", "insufficient")
 BLOCKED_REASON = "导出前的隐私检查拦下了这份文件，没有写出内容"
 
@@ -134,6 +134,8 @@ def write_generation(dirpath: Path, data_date: str, trees: dict, meta: dict) -> 
         _fsync_dir(dirpath / t)
         index["trees"][t] = {"manifest": f"{t}/manifest.json", "manifest_sha256": sha256(mb), "tree_sha256": man["tree_sha256"], "n_files": len(files)}
     _write(dirpath / "index.json", dumps(index))
+    for d in [dirpath, *(p for p in dirpath.rglob("*") if p.is_dir())]:      # 中间一级目录（users/）也要 700
+        os.chmod(d, 0o700)
     _fsync_dir(dirpath)
     return index
 
@@ -178,6 +180,38 @@ def verify_snapshot(dirpath: Path) -> dict:
     return {"ok": not errors, "errors": errors, "n_files": n, "data_date": index.get("data_date"), "content_key": index.get("content_key")}
 
 
+def verify_latest(out_root: Path) -> dict:
+    """从 latest.json 起查：它记的 index.json 哈希、哪一代，要和链接实际指向的那一代一致；再往下逐级复算。"""
+    try:
+        latest = json.loads((out_root / "latest.json").read_bytes())
+        d, gen = latest["data_date"], latest["generation"]
+    except (OSError, ValueError, KeyError):
+        return {"ok": False, "errors": ["读不到 latest.json，或它缺字段"], "n_files": 0}
+    errors = []
+    link = out_root / str(d)
+    try:
+        target = os.readlink(link)
+    except OSError:
+        target = None
+    if target != os.path.join("_gen", str(d), str(gen)):
+        errors.append("latest.json 记的这一代与数据日链接指向的不一致")
+    try:
+        ib = (out_root / "_gen" / str(d) / str(gen) / "index.json").read_bytes()
+    except OSError:
+        return {"ok": False, "errors": [*errors, "latest.json 指的这一代不存在"], "n_files": 0}
+    if sha256(ib) != latest.get("index_sha256"):
+        errors.append("index.json 与 latest.json 记的哈希不符")
+    v = verify_snapshot(out_root / "_gen" / str(d) / str(gen))
+    return v | {"ok": v["ok"] and not errors, "errors": errors + v["errors"], "generation": gen}
+
+
+def write_last_run(out_root: Path, rec: dict) -> None:
+    """每次运行都留一行痕迹（不进哈希链）：导出跑了但没变化，和导出没跑，从这里分得出来。"""
+    out_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(out_root, 0o700)
+    _replace_file(out_root / "last_run.json", dumps(rec))
+
+
 def current_index(out_root: Path, data_date: str) -> dict | None:
     try:
         return json.loads((out_root / data_date / "index.json").read_bytes())
@@ -212,6 +246,8 @@ def publish(out_root: Path, data_date: str, trees: dict, meta: dict, now: dateti
     while dest.exists():
         n += 1
         dest = dest_parent / f"{gen}-{n}"
+    for d in (out_root, out_root / "_gen", dest_parent, tmp_parent):      # mkdir(parents=True) 只给最末一级设权限，这里补齐
+        os.chmod(d, 0o700)
     os.rename(tmp, dest)
     _fsync_dir(dest_parent)
     lnk = out_root / f".{data_date}.lnk.{os.getpid()}.{secrets.token_hex(3)}"
