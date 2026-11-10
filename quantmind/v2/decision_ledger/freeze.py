@@ -16,6 +16,7 @@ from pathlib import Path
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.privacy import PrivacyError, scrub, scrub_tree, text_sha256
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso
+from quantmind.v2.research_root import Pick, claude_root, memo_usable, pick
 
 OUT = Path("/home/lenovo/projects/quantmind/data/line_a_v2")
 REPO = Path(__file__).resolve().parents[3]
@@ -146,6 +147,7 @@ def default_paper_diag(d: str, tiers: dict, out: Path) -> tuple[dict, str]:
 @dataclass
 class Sources:
     out: Path = OUT
+    claude_out: Path | None = None    # Claude 临时研究 / 大脑的根；None = out 同级的 <out 的名字>_claude（事后改动 17）
     plan_fn: Callable = default_plan
     paper_diag_fn: Callable = default_paper_diag
     veto_dir_fn: Callable = default_veto_dir
@@ -164,7 +166,21 @@ class Sources:
         return self.veto_dir_fn(self.out) / f"{d}.veto.parquet"
 
     def memo_path(self, d: str) -> Path:
+        """主根里的备忘路径。实际读哪个根用 memo_pick。"""
         return self.out / "research/daily" / d / "brain_memo.json"
+
+    def claude_root(self) -> Path:
+        return self.claude_out if self.claude_out is not None else claude_root(self.out)
+
+    def memo_pick(self, d: str) -> Pick:
+        """d 的大脑备忘取哪个根里的那份：先主根，后 Claude 根（只对生效日及以后），见 research_root。"""
+        return pick(d, "brain_memo.json", self.out, claude=self.claude_root(), usable=memo_usable)
+
+    def source_root(self, name: str | None) -> Path | None:
+        """冻结记录里 source.root → 目录。没有 root 的记录（主根，含全部旧记录）是 out；不认识的名字返回 None。"""
+        if name is None:
+            return self.out
+        return self.claude_root() if name == self.claude_root().name else None
 
 
 # ---------------------------------------------------------------------------- 五段
@@ -213,13 +229,27 @@ def sec_veto(d: str, src: Sources) -> Frozen:
                   context={"display_note": "页面没有逐条展示：盘前计划只折叠显示“没进候选的（按原因）”的只数和几个例子，接口和助手可按单只查"})
 
 
+BRAIN_STATUS_FIELDS = ("provider", "model", "effort", "series")     # Claude 根的 brain_status.json 里只取这四个，其余（费用、路径）不取
+
+
+def _brain_source(p: Path, root: Path) -> dict:
+    try:
+        st = json.loads(p.with_name("brain_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = None
+    st = st if isinstance(st, dict) else {}
+    return {"root": root.name} | {k: scrub(st[k]) if isinstance(st.get(k), str) else None for k in BRAIN_STATUS_FIELDS}
+
+
 def sec_brain(d: str, src: Sources) -> Frozen:
-    p = src.memo_path(d)
-    if not p.exists():
+    pk = src.memo_pick(d)
+    p = pk.path
+    if p is None:
         return missing(f"没有 research/daily/{d}/brain_memo.json（大脑当天没有运行）")
+    where = "" if pk.is_primary else f"（{pk.root.name} 根）"
     memo = json.loads(p.read_text(encoding="utf-8"))
     if memo.get("as_of") != d:
-        return missing(f"brain_memo 的 as_of 是 {memo.get('as_of')}，不是 {d}")
+        return missing(f"brain_memo{where} 的 as_of 是 {memo.get('as_of')}，不是 {d}")
     names = src.names()
     items = []
     for i, f in enumerate(memo.get("flags") or []):
@@ -229,10 +259,15 @@ def sec_brain(d: str, src: Sources) -> Frozen:
         items.append(make_item(d, "brain", f["ticker"], a, *BRAIN_SIDE[a], name=names.get(f["ticker"]), rationale=f.get("reason"),
                                confidence=f.get("confidence"), evidence_ids=f.get("evidence_ids") or [],
                                suffix=None if not any(x.get("ticker") == f["ticker"] and x.get("action") == a for x in memo["flags"][:i]) else str(i)))
-    return Frozen(items=items, source=file_source(p, src.out),
-                  context={"summary": scrub(memo.get("summary")), "market_view": scrub(memo.get("market_view")),
-                           "n_questions_for_user": len(memo.get("questions_for_user") or []),
-                           "confidence_note": "大脑标记的源里没有 confidence 字段时存 null，不估算"})
+    context = {"summary": scrub(memo.get("summary")), "market_view": scrub(memo.get("market_view")),
+               "n_questions_for_user": len(memo.get("questions_for_user") or []),
+               "confidence_note": "大脑标记的源里没有 confidence 字段时存 null，不估算"}
+    if pk.is_primary:                      # 主根：记录与事后改动 17 之前逐字段相同
+        return Frozen(items=items, source=file_source(p, src.out), context=context)
+    # Claude 根（Haiku 临时大脑，序列 T-056-H）：记下来源根和模型；它的标记不进日报，网页也只读主根，所以没有展示过
+    return Frozen(items=items, source=file_source(p, pk.root) | {"root": pk.root.name}, shown_to_user=False,
+                  context=context | {"brain_source": _brain_source(p, pk.root),
+                                     "display_note": "来自 Claude 临时大脑的根：日报和网页都不展示这些标记"})
 
 
 def sec_premarket(d: str, src: Sources) -> Frozen:
@@ -320,8 +355,11 @@ def _check_drift(chain: Chain, d: str, sec: str, rec: dict, drift: set, src: Sou
     s = rec.get("source") or {}
     if s.get("kind") != "file":
         return
+    base = src.source_root(s.get("root"))   # 按冻结时记下的根找文件；没有 root 的旧记录在主根
+    if base is None:
+        return
     try:
-        now_sha = hashlib.sha256((src.out / s["path"]).read_bytes()).hexdigest()
+        now_sha = hashlib.sha256((base / s["path"]).read_bytes()).hexdigest()
     except OSError:                         # 删了、变成目录、读不了：这是附带检查，不能挡住冻结
         return
     if now_sha != s["sha256"] and now_sha not in drift:
