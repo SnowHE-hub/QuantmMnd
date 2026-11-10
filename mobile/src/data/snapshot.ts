@@ -1,10 +1,11 @@
 import { phoneExpected, type PhoneExpected } from '../contract/calendar'
-import type { Envelope, Latest, TradingCalendar } from '../contract/types'
+import type { Envelope, Latest, LiveNow, TradingCalendar } from '../contract/types'
 import { vCalendar, vLatest, type Check } from '../contract/validate'
 import { deriveViewState, isEnvelope, type ViewState } from '../contract/viewState'
 
-// 手机上的一份快照。目录形状与后端导出一致：入口是 latest.json，
-// 文件路径是 <数据日>/<树>/<文件>。
+// 手机上的一份快照。入口是 latest（网关 sync/latest 给出的那一段），
+// 文件的键是 <数据日>/<树>/<文件>，树的名字与网关路径一致：judge、research、ops、me。
+// 一份快照固定在一代上：同步时全部文件校验通过才整份换上，不会半新半旧。
 //
 // 每个文件的原始字节原样保存（这里是字符串原文），以后用来在电脑上复算哈希和摘要；
 // 解析只用于显示，任何地方都不重新序列化再存。
@@ -14,11 +15,14 @@ export interface Bundle {
   latestRaw: string | null
   /** 键是 <数据日>/<树>/<文件> */
   files: Record<string, string>
+  /** 同步那一刻服务器按它的时钟算的应到日。只作参考，过期判断以手机自己算的为准 */
+  serverNow?: LiveNow | null
 }
 
 export const EMPTY_BUNDLE: Bundle = { latestRaw: null, files: {} }
 
-export type Tree = 'judge' | 'research' | 'ops' | 'users/u01'
+/** me 是用户树：网关把它换成已验证设备的用户，路径里没有用户编号 */
+export type Tree = 'judge' | 'research' | 'ops' | 'me'
 
 export interface Doc<T> {
   raw: string

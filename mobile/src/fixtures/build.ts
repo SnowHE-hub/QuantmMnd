@@ -5,7 +5,8 @@
 // 每个文件是通用外层结构。序列化方式也照后端（键排序、缩进 1、结尾换行），
 // 生成之后就当作原始字节对待，应用里任何地方都不再重新序列化。
 //
-// users/u01/ 这棵树后端下一阶段才有，这里的结构是客户端的提议。
+// 用户树的键写 me（与网关路径一致）。today.json 照后端 B2 的字段；decisions.json 后端还没有，结构是客户端的提议。
+// 后端 v1 的快照里 personal_cards 永远是空数组。这里保留一个带个人持仓卡的场景，只用来验证禁止截图那条线。
 
 import type { Bundle } from '../data/snapshot'
 
@@ -87,6 +88,10 @@ export interface Opts {
   users?: boolean
   decisions?: boolean
   calendar?: boolean
+  /** false：造一份没有 due_rule 的旧日历 */
+  dueRule?: boolean
+  /** 这份快照生成时纸面合并卡已经记过的状态 */
+  paperStatus?: string
   productionFailed?: boolean
 }
 
@@ -146,7 +151,25 @@ export function makeBundle(o: Opts): Bundle {
       }),
     )
   if (o.calendar !== false) {
-    put('judge', 'calendar.json', e('ok', { days: DAYS, through: DAYS[DAYS.length - 1] }, null, [], ['手机用它判断今天应有哪个数据日；日历到期前要更新']))
+    // 日历本身没有陈旧这回事：as_of 写的是应到日。
+    put(
+      'judge',
+      'calendar.json',
+      env(
+        'ok',
+        E,
+        E,
+        gen,
+        {
+          days: DAYS,
+          through: DAYS[DAYS.length - 1],
+          ...(o.dueRule === false ? {} : { due_rule: { tz: 'Australia/Sydney', time: '07:30', day_offset: 1, text: '某个交易日的数据应在悉尼次日 07:30 前到齐；在那之前数据日落后一天不算过期' } }),
+        },
+        null,
+        [],
+        ['手机用它判断今天应有哪个数据日；日历到期前要更新'],
+      ),
+    )
   }
   put('judge', 'regime.json', e('ok', { state: 'S3', state_name: '震荡轮动', raw_state: 'S3', raw_state_name: '震荡轮动', warmup: false, days_in_state: 7, rule_version: 'ex' }))
   const tier = (a: number, c: number, dd: number, cdd: number, ex: number): J => ({
@@ -304,30 +327,76 @@ export function makeBundle(o: Opts): Bundle {
   )
   put('ops', 'ledger.json', e('ok', { n: 21, head: '7f2a91c0d3e4f5a6b7c8d9e0f1a2b3c4', head_recorded_at: gen, by_kind: {}, hash_ok: true, errors: [], partial_tail: false, n_drift: 1, n_user_action: 0, status_verify_ok: true, status_run_at: gen, views_n: null }))
 
-  // ---- users/u01/（客户端提议的结构）----
+  // ---- 用户树（me）：today.json 照后端 B2 的 users_today ----
   if (o.users !== false) {
     const items: { [k: string]: J } = {}
-    const can = o.paperCan ?? true
+    const can = o.paperCan ?? D === E
+    const rec: J = {
+      can,
+      reason: can ? null : D < E ? `这是 ${D} 的内容，已经不是最新的决策日。现在记录会标为 late，不进主指标。` : `已过记录截止（${next.slice(5)} 北京 15:00）。现在记录会标为 late，不进主指标。`,
+    }
+    const noAction: J[] = []
+    const empty: string[] = []
+    // 纸面调仓：逐条和合并卡都在 items 里；空的合并卡不在。
     if (paper === 'rebalance') {
-      items[`card:${D}:paper_orders`] = { my_status: '未记录', recordable: { can, reason: can ? null : `已过记录截止（${next.slice(5)} 北京 15:00）。现在记录会标为 late，不进主指标。` } }
+      for (let i = 1; i <= 30; i++) {
+        const t = `EX${String(i).padStart(2, '0')}`
+        items[`${D}:paper_orders:${t}:${i <= 16 ? '买入' : '卖出'}`] = { my_status: o.paperStatus ?? '未记录', recordable: rec }
+      }
+      items[`card:${D}:paper_orders`] = { my_status: o.paperStatus ?? '未记录', recordable: rec }
+    } else if (paper === 'none') {
+      noAction.push({ text: '今天不是调仓日，纸面账户没有委托，下一个调仓日 2026-11-25', hint: null })
+    } else {
+      empty.push('纸面调仓：这一段还没有冻结')
+    }
+    if (brainMissing) empty.push('大脑标记：这一段还没有冻结')
+    else for (const i of [1, 2]) items[`${D}:brain:EX4${i}:提示`] = { my_status: '未记录', recordable: rec }
+    // 盘前候选不是待决定项：不进 items，只在这里有一行。
+    noAction.push({ text: '盘前候选 10 只，不需要逐条决定', hint: '在研究页查看' })
+    noAction.push({ text: '否决命中 216 条，已排除在候选之外', hint: null })
+    const hasItems = Object.keys(items).length > 0
+    if (!hasItems) {
+      empty.push(`产物 ${o.updatedAt.slice(5, 16).replace('T', ' ')} 到齐（北京时间）`)
+      empty.push(`账本冻结 ${frozenN}/5 段`)
     }
     const personal = o.personal ?? []
-    for (const p of personal) items[p.item_id] = { my_status: '未记录', recordable: { can: p.can, reason: p.reason } }
     put(
-      'users/u01',
+      'me',
       'today.json',
-      e('ok', {
-        decision_date: D,
-        items,
-        personal_cards: personal.map((p) =>
-          card({ item_id: p.item_id, section: 'personal_diagnosis', ref: p.ref, kind: 'view', ticker: p.ticker, name: p.name, action: p.action, side: 'sell', rationale: p.rationale, evidence: p.evidence, visible, deadline, labels: ['待验证'] }),
-        ),
-      }),
+      e(
+        'ok',
+        {
+          decision_date: D,
+          items,
+          personal_cards: personal.map((p) =>
+            card({ item_id: p.item_id, section: 'personal_diagnosis', ref: p.ref, kind: 'view', ticker: p.ticker, name: p.name, action: p.action, side: 'sell', rationale: p.rationale, evidence: p.evidence, visible, deadline, labels: ['待验证'] }),
+          ),
+          personal_note: '个人持仓不在这个文件里；比例版由另一个任务生成，本阶段还没有',
+          system: {
+            artifacts_ready_at: st === 'ok' ? o.updatedAt : null,
+            late: st === 'ok' && new Date(o.updatedAt).getTime() >= new Date(visible).getTime(),
+            frozen_sections: frozenN,
+            total_sections: 5,
+          },
+          no_action: noAction,
+          empty_reasons: hasItems ? [] : empty,
+          failure:
+            st !== 'ok'
+              ? { raw: st === 'failed' ? '夜间生产失败（原话：FAILED），之后没有见到完成标记' : '夜间生产已开始，没有见到完成或失败标记（可能还在运行）', runbook: null, last_success: '2026-11-20' }
+              : failedNight
+                ? { raw: '夜间生产失败（原话：FAILED），之后没有见到完成标记', runbook: null, last_success: D }
+                : null,
+          review: null,
+        },
+        null,
+        [],
+        ['recordable 是生成这份文件那一刻的判断；手机要拿卡片上的 act_deadline 再比一次'],
+      ),
     )
   }
   if (o.decisions !== false) {
     put(
-      'users/u01',
+      'me',
       'decisions.json',
       e('ok', {
         days: [

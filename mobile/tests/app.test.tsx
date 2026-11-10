@@ -29,8 +29,15 @@ beforeEach(() => {
 describe('Judge C-4：哪些页面要求禁止截图', () => {
   it('今日页有个人持仓卡时要求禁止截图', () => {
     render(<App />)
+    scenario('含个人持仓卡')
     expect(screen.getByTestId('today').textContent).toContain('示例甲')
     expect(last()).toBe(true)
+  })
+
+  it('今日页只有公开卡片时不要求（后端 v1 的快照就是这样）', () => {
+    render(<App />)
+    expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
+    expect(last()).toBe(false)
   })
 
   it('我的持仓页要求禁止截图；纸面账本不要求', () => {
@@ -76,6 +83,7 @@ describe('Judge C-4：禁止截图确认不了时，不显示个人层内容', (
   it.each(['failed', 'pending'] as const)('%s', (state) => {
     secure.state = state
     render(<App />)
+    scenario('含个人持仓卡')
     const today = screen.getByTestId('today').textContent!
     expect(today).not.toContain('示例甲')
     expect(today).not.toContain('600xxx')
@@ -123,7 +131,7 @@ describe('Judge C-3：错误边界', () => {
 })
 
 describe('各场景各标签都不白屏', () => {
-  const labels = ['正常', '空', '产物晚到', '陈旧（电脑标的）', '陈旧（电脑关机）', '失败', '缺失', '未知', '机器离线', '从未同步', '没写日期', '没有日历', '内层缺字段', '个人层缺字段', '坏响应']
+  const labels = ['正常', '含个人持仓卡', '空', '产物晚到', '已过结果可见', '收盘后数据未到', '陈旧（电脑标的）', '陈旧（电脑关机）', '失败', '缺失', '未知', '机器离线', '从未同步', '没写日期', '没有日历', '内层缺字段', '用户树缺字段', '坏响应']
   it.each(labels)('%s', (label) => {
     render(<App />)
     scenario(label)
@@ -161,6 +169,36 @@ describe('离线待发队列：恢复联网后自动补发', () => {
     const r = within(screen.getAllByTestId('today-card')[1]).getByTestId('receipt')
     expect(r.dataset.state).toBe('sent')
     expect(r.textContent).toContain('已有显示回执')
+    vi.useRealTimers()
+  })
+})
+
+describe('设备被吊销：清空本地缓存', () => {
+  it('网关回 401 revoked 之后，手机上的内容和待发记录都清掉，各页都没有旧内容', async () => {
+    vi.useFakeTimers()
+    render(<App />)
+    expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
+    tab('我')
+    fireEvent.click(screen.getByTestId('simulate-revoke'))
+    tab('今日')
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    await act(async () => {
+      fireEvent.click(screen.getByText('现在提交'))
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    expect(screen.getByTestId('revoked-bar').textContent).toContain('这台设备已被吊销')
+    const today = screen.getByTestId('today')
+    expect(today.dataset.view).toBe('missing')
+    expect(today.textContent).not.toContain('合并 30 条')
+    expect(screen.queryAllByTestId('today-card')).toHaveLength(0)
+    tab('账本')
+    expect(screen.getByTestId('paper').dataset.view).toBe('missing')
+    expect(screen.queryAllByTestId('paper-tier')).toHaveLength(0)
+    tab('决策')
+    expect(screen.getByTestId('decisions').textContent).not.toContain('示例乙')
+    tab('我')
+    expect(screen.getByTestId('health').dataset.view).toBe('missing')
+    expect(screen.getByTestId('queue-count').textContent).toContain('待发 0 条')
     vi.useRealTimers()
   })
 })

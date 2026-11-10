@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { latestClosed, phoneExpected, type PhoneExpected } from '../src/contract/calendar'
+import { DEFAULT_DUE_RULE, dueAt, lagOf, latestClosed, phoneExpected, zonedTime } from '../src/contract/calendar'
 import type { Envelope } from '../src/contract/types'
 import { FALSIFY_CODES, IDEM_RE, STATUSES } from '../src/contract/types'
 import { vCard, vHealth, vJudgeStatus, vSectionDoc, vUsersToday } from '../src/contract/validate'
@@ -9,9 +9,10 @@ import { makeClock, parseDoc, readDoc, readLatest } from '../src/data/snapshot'
 import { SCENARIOS, EXAMPLE } from '../src/fixtures'
 import { dumps, exampleDays, patchFile, withFile } from '../src/fixtures/build'
 import { dualHm, md, parseTs, remainText, weekday } from '../src/util/time'
-import { NOW_OK, P, findAmounts, findForbidden } from './helpers'
+import { NOW_OK, P, findAmounts, findForbidden, phoneAt } from './helpers'
 
-const PHONE: PhoneExpected = { ok: true, expected: '2026-11-25' }
+// 北京 11-26 06:13：应到日 11-25，它的应到时刻（悉尼 11-26 07:30，即北京 04:30）已过
+const PHONE = phoneAt(NOW_OK)
 
 function env(over: Partial<Envelope<unknown>>): Envelope<unknown> {
   return {
@@ -52,7 +53,52 @@ describe('手机自己算应到的数据日（口径同后端 latest_closed）',
     expect(phoneExpected(null, at(NOW_OK)).ok).toBe(false)
     expect(phoneExpected({ days, through: '2026-11-30' }, at('2026-12-01T10:00:00+08:00'))).toMatchObject({ ok: false })
     expect(phoneExpected({ days, through: '2026-11-30' }, at('2026-11-19T10:00:00+08:00'))).toMatchObject({ ok: false })
-    expect(phoneExpected({ days, through: '2026-11-30' }, at(NOW_OK))).toEqual({ ok: true, expected: '2026-11-25' })
+    expect(phoneExpected({ days, through: '2026-11-30' }, at(NOW_OK))).toMatchObject({ ok: true, expected: '2026-11-25' })
+  })
+})
+
+describe('应到时刻和过期（口径同后端的 due_rule 和网关的 overdue）', () => {
+  it('悉尼次日 07:30，夏令时和冬令时都对', () => {
+    // 11 月是夏令时（UTC+11）；6 月是标准时间（UTC+10）
+    expect(dueAt('2026-11-25', DEFAULT_DUE_RULE)!.toISOString()).toBe('2026-11-25T20:30:00.000Z')
+    expect(dueAt('2026-06-10', DEFAULT_DUE_RULE)!.toISOString()).toBe('2026-06-10T21:30:00.000Z')
+    expect(zonedTime('2026-11-26', '07:30', 'Asia/Shanghai')!.toISOString()).toBe('2026-11-25T23:30:00.000Z')
+    expect(zonedTime('2026-11-26', '7点半', 'Australia/Sydney')).toBeNull()
+    expect(zonedTime('2026-11-26', '07:30', 'Nowhere/City')).toBeNull()
+  })
+
+  it('收盘之后、应到时刻之前，落后一天：不算过期', () => {
+    const p = phoneAt('2026-11-26T19:00:00+08:00')
+    expect(p.ok && p.expected).toBe('2026-11-26')
+    if (!p.ok) throw new Error('unreachable')
+    expect(lagOf('2026-11-25', '2026-11-26', p)).toMatchObject({ behind: true, gap: 1, overdue: false })
+    expect(deriveViewState(env({}), p)).toMatchObject({ kind: 'ok', pending: { expected: '2026-11-26' } })
+  })
+
+  it('过了应到时刻还落后：过期', () => {
+    // 悉尼 11-27 07:30 是北京 11-27 04:30
+    const before = phoneAt('2026-11-27T04:29:00+08:00')
+    const after = phoneAt('2026-11-27T04:30:00+08:00')
+    expect(deriveViewState(env({}), before).kind).toBe('ok')
+    expect(deriveViewState(env({}), after)).toMatchObject({ kind: 'stale', asOf: '2026-11-25', expected: '2026-11-26', by: 'phone' })
+  })
+
+  it('落后不止一个交易日：不用等应到时刻，直接算过期', () => {
+    const p = phoneAt('2026-11-27T16:00:00+08:00')
+    expect(p.ok && p.expected).toBe('2026-11-27')
+    expect(deriveViewState(env({}), p).kind).toBe('stale')
+  })
+
+  it('不落后时没有提示', () => {
+    expect(deriveViewState(env({}), PHONE)).toEqual({ kind: 'ok' })
+  })
+
+  it('旧日历里没有 due_rule：用缺省规则，结果相同', () => {
+    expect(deriveViewState(env({}), phoneAt('2026-11-26T19:00:00+08:00', false))).toMatchObject({ kind: 'ok', pending: { expected: '2026-11-26' } })
+  })
+
+  it('证据不足的内容同样带这个提示', () => {
+    expect(deriveViewState(env({ status: 'insufficient' }), phoneAt('2026-11-26T19:00:00+08:00'))).toMatchObject({ kind: 'insufficient', pending: { expected: '2026-11-26' } })
   })
 })
 
@@ -72,7 +118,7 @@ describe('通用状态字段到页面状态', () => {
   })
 
   it('Judge C-1：快照自己两个日期相等，但手机算出今天应有更晚的数据日，判陈旧', () => {
-    const v = deriveViewState(env({}), { ok: true, expected: '2026-11-30' })
+    const v = deriveViewState(env({}), phoneAt('2026-12-01T10:00:00+08:00'))
     expect(v).toMatchObject({ kind: 'stale', asOf: '2026-11-25', expected: '2026-11-30', by: 'phone' })
   })
 
@@ -94,7 +140,7 @@ describe('通用状态字段到页面状态', () => {
   })
 
   it('数据日晚于手机算出的应到日：手机时间多半不对，按未知处理', () => {
-    expect(deriveViewState(env({}), { ok: true, expected: '2026-11-24' }).kind).toBe('unknown')
+    expect(deriveViewState(env({}), phoneAt('2026-11-25T10:00:00+08:00')).kind).toBe('unknown')
   })
 
   it('status 写着 ok 但没有 data，按缺失处理', () => {
@@ -142,7 +188,7 @@ describe('Judge C-3：内层结构校验', () => {
     expect(vJudgeStatus(okStatus.data, 'data')).toBeNull()
     expect(vSectionDoc(JSON.parse(EXAMPLE.OK.files[`${P}/research/paper_orders.json`]).data, 'data')).toBeNull()
     expect(vHealth(JSON.parse(EXAMPLE.OK.files[`${P}/ops/health.json`]).data, 'data')).toBeNull()
-    expect(vUsersToday(JSON.parse(EXAMPLE.OK.files[`${P}/users/u01/today.json`]).data, 'data')).toBeNull()
+    expect(vUsersToday(JSON.parse(EXAMPLE.OK.files[`${P}/me/today.json`]).data, 'data')).toBeNull()
   })
 
   it('data 是空对象、缺字段、类型不对，都指出是哪个字段', () => {
@@ -193,8 +239,8 @@ describe('快照的读法', () => {
   })
 
   it('示例时钟下各场景的日历判断', () => {
-    expect(makeClock(EXAMPLE.OK, new Date(NOW_OK)).phone).toEqual({ ok: true, expected: P })
-    expect(makeClock(EXAMPLE.OK, new Date('2026-12-01T10:00:00+08:00')).phone).toEqual({ ok: true, expected: '2026-11-30' })
+    expect(makeClock(EXAMPLE.OK, new Date(NOW_OK)).phone).toMatchObject({ ok: true, expected: P, rule: { tz: 'Australia/Sydney', time: '07:30', day_offset: 1 } })
+    expect(makeClock(EXAMPLE.OK, new Date('2026-12-01T10:00:00+08:00')).phone).toMatchObject({ ok: true, expected: '2026-11-30' })
     expect(makeClock(withFile(EXAMPLE.OK, `${P}/judge/calendar.json`, null), new Date(NOW_OK)).phone.ok).toBe(false)
   })
 })

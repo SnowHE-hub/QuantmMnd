@@ -1,15 +1,23 @@
-import type { PhoneExpected } from './calendar'
+import { lagOf, type PhoneExpected } from './calendar'
 import type { Envelope, Status } from './types'
 import { STATUSES } from './types'
 
 // 页面的显示状态，与契约里的六种 status 一一对应。
 export type ViewState =
-  | { kind: 'ok' }
+  | { kind: 'ok'; pending?: Pending }
   | { kind: 'stale'; asOf: string; expected: string; reason: string | null; by: 'server' | 'phone' }
   | { kind: 'missing'; reason: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'unknown'; reason: string }
-  | { kind: 'insufficient'; reason: string }
+  | { kind: 'insufficient'; reason: string; pending?: Pending }
+
+/** 应到日的数据还没到，但还没过应到时刻：不算陈旧，只提示一句 */
+export interface Pending {
+  /** 还没到的那个数据日 */
+  expected: string
+  /** 它应到的时刻 */
+  dueAt: Date
+}
 
 const DEFAULT_REASON: Record<Exclude<Status, 'ok'>, string> = {
   stale: '数据没有更新到应有的日期',
@@ -47,8 +55,11 @@ export function isEnvelope(x: unknown): x is Envelope<unknown> {
  *   - data 为空：缺失。
  *   - as_of 或 expected_as_of 为空：未知。没写明是哪天的内容，不能当最新的显示。
  *   - 手机算不出今天应有哪个数据日（没有日历、日历过期）：未知。
- *   - 数据日早于"服务器写的应到日"和"手机算的应到日"中较晚的那个：陈旧。
- *     电脑关机几天，快照里两个日期永远相等，靠手机这一侧才看得出来。
+ *   - 应到日取"服务器写的应到日"和"手机算的应到日"中较晚的那个。数据日落后于它时：
+ *       已经过了应到时刻（悉尼次日 07:30），或者落后不止一个交易日：陈旧。
+ *         电脑关机几天，快照里两个日期永远相等，靠手机这一侧才看得出来。
+ *       还没过应到时刻、只落后一天：不算陈旧，带一个"今天的数据还没到"的提示。
+ *         每天收盘后到次日早上都是这种情形，当天的数据本来就要夜里才到。
  *   - 数据日晚于手机算的应到日：未知。手机时间多半不对。
  */
 export function deriveViewState(env: Envelope<unknown> | null, phone: PhoneExpected): ViewState {
@@ -72,20 +83,21 @@ export function deriveViewState(env: Envelope<unknown> | null, phone: PhoneExpec
       if (env.as_of > phone.expected) {
         return { kind: 'unknown', reason: `内容的数据日 ${env.as_of} 晚于手机算出的应到日 ${phone.expected}，手机时间可能不对` }
       }
-      const serverSays = env.status === 'stale' || env.as_of < env.expected_as_of
-      const phoneSays = env.as_of < phone.expected
-      if (serverSays || phoneSays) {
-        const expected = env.expected_as_of > phone.expected ? env.expected_as_of : phone.expected
+      const expected = env.expected_as_of > phone.expected ? env.expected_as_of : phone.expected
+      const lag = lagOf(env.as_of, expected, phone)
+      if (lag.overdue) {
+        const serverSays = env.status === 'stale' || env.as_of < env.expected_as_of
         return {
           kind: 'stale',
           asOf: env.as_of,
           expected,
           reason: serverSays ? reason : '家里的电脑没有送来更新的内容',
-          by: phoneSays ? 'phone' : 'server',
+          by: env.as_of < phone.expected ? 'phone' : 'server',
         }
       }
-      if (env.status === 'insufficient') return { kind: 'insufficient', reason: reason ?? DEFAULT_REASON.insufficient }
-      return { kind: 'ok' }
+      const pending = lag.behind ? { expected, dueAt: lag.dueAt } : undefined
+      if (env.status === 'insufficient') return { kind: 'insufficient', reason: reason ?? DEFAULT_REASON.insufficient, ...(pending ? { pending } : {}) }
+      return pending ? { kind: 'ok', pending } : { kind: 'ok' }
     }
   }
 }

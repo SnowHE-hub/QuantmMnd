@@ -13,6 +13,13 @@ export function nullable(c: Check): Check {
   return (x, p) => (x === null ? null : c(x, p))
 }
 
+/** 字段可以不出现；出现了就要合规 */
+export function optional(c: Check): Check {
+  const f: Check = (x, p) => c(x, p)
+  ;(f as Check & { optional?: boolean }).optional = true
+  return f
+}
+
 export function oneOf(...values: string[]): Check {
   return (x, p) => (typeof x === 'string' && values.includes(x) ? null : `${p} 不在允许的取值里`)
 }
@@ -33,7 +40,10 @@ export function obj(shape: Record<string, Check>): Check {
     if (typeof x !== 'object' || x === null || Array.isArray(x)) return `${p} 不是对象`
     const o = x as Record<string, unknown>
     for (const [k, c] of Object.entries(shape)) {
-      if (!(k in o)) return `${p}.${k} 缺失`
+      if (!(k in o)) {
+        if ((c as Check & { optional?: boolean }).optional) continue
+        return `${p}.${k} 缺失`
+      }
       const e = c(o[k], `${p}.${k}`)
       if (e) return e
     }
@@ -76,7 +86,14 @@ export const vJudgeStatus = obj({
   arrived_after_result_visible: bool,
 })
 
-export const vCalendar = obj({ days: arr(date), through: date })
+export const vCalendar = obj({
+  days: arr(date),
+  through: date,
+  due_rule: optional(obj({ tz: str, time: str, day_offset: num, text: nullable(str) })),
+})
+
+const liveNow = obj({ expected_as_of: date, due_at: ts, behind: bool, overdue: bool, stale_trading_days: num, calendar_through: date })
+export const vSyncLatest = obj({ latest: nullable(vLatest), now: nullable(liveNow) })
 
 export const vRegime = obj({ state: str, state_name: nullable(str), warmup: bool, days_in_state: nullable(num) })
 
@@ -165,7 +182,37 @@ const userItem = obj({
   my_status: oneOf('未记录', '照做', '不照做', '部分照做', '冲突', 'late'),
   recordable: obj({ can: bool, reason: nullable(str) }),
 })
-export const vUsersToday = obj({ decision_date: date, items: dict(userItem), personal_cards: arr(vCard) })
+export const vUsersToday = obj({
+  decision_date: date,
+  items: dict(userItem),
+  personal_cards: arr(vCard),
+  personal_note: nullable(str),
+  system: obj({ artifacts_ready_at: nullable(ts), late: bool, frozen_sections: nullable(num), total_sections: nullable(num) }),
+  no_action: arr(obj({ text: str, hint: nullable(str) })),
+  empty_reasons: arr(str),
+  failure: nullable(obj({ raw: nullable(str), runbook: nullable(str), last_success: nullable(str) })),
+  review: anyValue,
+})
+
+export const vActionReceipt = obj({
+  seq: num,
+  hash: str,
+  recorded_at: ts,
+  timing: oneOf('结果可见前', '结果可见后', 'late'),
+  seen: bool,
+  n: num,
+  items: arr(obj({ item_id: str, seq: num, hash: str })),
+  replay: bool,
+  receipt_where: str,
+})
+
+export const vSeenReceipt = obj({ rid: num, recorded_at: ts, first: bool, where: str })
+
+/** 网关响应的外层 */
+export const vGwResponse = obj({ status: STATUS, reason: nullable(str), generated_at: str, data: anyValue })
+
+export const vManifest = obj({ tree: str, files: arr(obj({ path: str, sha256: str, bytes: num, status: str })), tree_sha256: str })
+export const vIndex = obj({ data_date: date, trees: dict(obj({ manifest: str, manifest_sha256: str, tree_sha256: str, n_files: num })) })
 
 const decisionItem = obj({
   item_id: str,

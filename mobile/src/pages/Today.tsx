@@ -31,7 +31,7 @@ function Top({ model, now, sync, stale, localZone }: { model: TodayModel; now: D
   const remain = visibleAt ? remainText(visibleAt, now) : null
   // 晚到时写的是产物到齐那一刻离结果可见还有多久，不随现在的时刻变化
   const readyGap = visibleAt && readyAt ? remainText(visibleAt, readyAt) : null
-  const late = f.arrived_after_result_visible
+  const late = model.late
   // 到齐时离结果可见不到一小时才把这个间隔写出来，免得平时顶栏太长。这只是显示上的取舍，不是"晚到"的判定。
   const tight = visibleAt !== null && readyAt !== null && visibleAt.getTime() - readyAt.getTime() < 3600000
   const fz = model.freeze
@@ -114,6 +114,7 @@ export function Today({
         </div>
         <ErrorState kind={kind} reason={reason} barText="今天没有可记录项。不显示旧内容。" detail={failure?.raw ? `机器上的原话：${failure.raw}` : null}>
           {failure?.expectedDay ? <p className="my-0.5 text-xs text-sub">应到的那一天 {failure.expectedDay}</p> : null}
+          {failure?.lastSuccess ? <p className="my-0.5 text-xs text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
           <p className="my-0.5 text-xs text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
         </ErrorState>
         <Row>
@@ -149,7 +150,12 @@ export function Today({
           <StatusTag status="insufficient" /> {view.reason}
         </Bar>
       ) : null}
-      {f.arrived_after_result_visible ? <Bar tone="amber">产物在结果可见之后才到。现在的记录都会标为结果可见后，1 日结果要打折。</Bar> : null}
+      {'pending' in view && view.pending ? (
+        <Bar tone="fix" testId="pending-bar">
+          {md(view.pending.expected)} 的数据还没到，应在 本地 {mdhm(view.pending.dueAt, localZone)} 前到齐。以下是 {md(model.asOf)} 的内容。
+        </Bar>
+      ) : null}
+      {model.late ? <Bar tone="amber">产物在结果可见之后才到。现在的记录都会标为结果可见后，1 日结果要打折。</Bar> : null}
       {model.notes.map((n) => (
         <Bar key={n} tone="fix">
           {n}

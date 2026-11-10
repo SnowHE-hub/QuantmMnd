@@ -4,9 +4,9 @@ import { PageHead } from './components/layout'
 import { Bar, EmptyState } from './components/status'
 import type { SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
-import { MockGateway, type KnownItem } from './data/gateway'
+import { MockGateway, knownFromBundle } from './data/gateway'
 import { useRecorder } from './data/recorder'
-import { makeClock } from './data/snapshot'
+import { EMPTY_BUNDLE, makeClock } from './data/snapshot'
 import { buildToday } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
 import { useSecureScreen } from './native/privacyScreen'
@@ -86,31 +86,35 @@ function Shell({
     return () => window.clearInterval(t)
   }, [sc])
 
-  const clock = useMemo(() => makeClock(sc.bundle, now), [sc, now])
-  const model = useMemo(() => buildToday(sc.bundle, clock), [sc, clock])
+  // 设备被吊销后，本地的快照整份清掉。
+  const [revoked, setRevoked] = useState(false)
+  const bundle = revoked ? EMPTY_BUNDLE : sc.bundle
+  const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
+  const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
 
   const gateway = useMemo(() => {
     const base = new Date(sc.now).getTime()
     const started = Date.now()
-    const items = (): KnownItem[] =>
-      buildToday(sc.bundle, makeClock(sc.bundle, new Date(sc.now))).cards.map((c) => ({
-        item_id: c.item_id,
-        view_ref: c.view_ref,
-        result_visible_at: c.result_visible_at,
-        act_deadline: c.act_deadline,
-        n_items: c.n_items,
-      }))
-    return new MockGateway(items, () => new Date(base + (Date.now() - started)))
+    const items = knownFromBundle(sc.bundle)
+    return new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
   }, [sc])
-  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online)
+  // 网关回 401 且代号是 revoked：清空本地缓存和密钥（密钥本阶段还没有落地，接上配对后在同一处清）。
+  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, () => setRevoked(true))
 
   const secure = useSecureScreen(isSensitive(tab, ledgerSub, model.hasPersonal))
   const tabs = hasProbe ? [...TABS, { id: 'probe' as Tab, text: '验证' }] : TABS
 
   const fixtureBar = (
-    <Bar tone="fix" testId="fixture-bar">
-      示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
-    </Bar>
+    <>
+      <Bar tone="fix" testId="fixture-bar">
+        示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
+      </Bar>
+      {revoked ? (
+        <Bar tone="bad" testId="revoked-bar">
+          这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
+        </Bar>
+      ) : null}
+    </>
   )
 
   return (
@@ -119,7 +123,7 @@ function Shell({
         {tab === 'today' ? (
           <ErrorBoundary name="今日">
             {fixtureBar}
-            <Today model={model} sync={sync} now={now} records={records} secure={secure} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
+            <Today model={model} sync={sync} now={now} records={revoked ? {} : records} secure={secure} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
           </ErrorBoundary>
         ) : null}
         {tab === 'ledger' ? (
@@ -143,13 +147,13 @@ function Shell({
                 </button>
               ))}
             </div>
-            {ledgerSub === 'paper' ? <Paper bundle={sc.bundle} clock={clock} sync={sync} /> : <Holdings secure={secure} />}
+            {ledgerSub === 'paper' ? <Paper bundle={bundle} clock={clock} sync={sync} /> : <Holdings secure={secure} />}
           </ErrorBoundary>
         ) : null}
         {tab === 'decisions' ? (
           <ErrorBoundary name="决策日志">
             {fixtureBar}
-            <Decisions bundle={sc.bundle} clock={clock} sync={sync} secure={secure} records={records} />
+            <Decisions bundle={bundle} clock={clock} sync={sync} secure={secure} records={revoked ? {} : records} />
           </ErrorBoundary>
         ) : null}
         {tab === 'judge' ? <NotBuilt title="裁判" /> : null}
@@ -157,7 +161,7 @@ function Shell({
         {tab === 'me' ? (
           <ErrorBoundary name="我">
             {fixtureBar}
-            <Health bundle={sc.bundle} clock={clock} sync={sync} />
+            <Health bundle={bundle} clock={clock} sync={sync} />
             <div data-testid="me">
               <div className="px-[14px] pb-1 pt-4 text-xs tracking-wider text-sub">示例场景（只用于开发时看各种状态）</div>
               <div className="flex flex-wrap gap-1.5 px-[14px] py-1">
@@ -173,9 +177,19 @@ function Shell({
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2 px-[14px] py-2 text-xs text-sub">
+              <div className="flex flex-wrap items-center gap-2 px-[14px] py-2 text-xs text-sub">
                 <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-md border border-line px-[9px] py-1" data-testid="toggle-online">
                   {sync.online ? '示例：断开联网' : '示例：恢复联网'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gateway.revoked = true
+                  }}
+                  className="rounded-md border border-line px-[9px] py-1"
+                  data-testid="simulate-revoke"
+                >
+                  示例：吊销这台设备
                 </button>
                 <span data-testid="queue-count">待发 {queued} 条（只在内存里，关掉应用就没了）</span>
               </div>

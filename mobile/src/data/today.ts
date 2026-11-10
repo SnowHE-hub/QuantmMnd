@@ -15,16 +15,17 @@ import type {
 } from '../contract/types'
 import { vHealth, vJudgeStatus, vRegime, vSectionDoc, vUsersToday, vVetoSummary } from '../contract/validate'
 import type { ViewState } from '../contract/viewState'
-import { md } from '../util/time'
+import { beijingMdhm, md, parseTs } from '../util/time'
 import { load, type Bundle, type Clock, type Loaded } from './snapshot'
 
-// 今日页的内容由手机从快照的几个文件拼出来。后端目前没有"今日"这个文件：
+// 今日页的内容由手机从快照的几个文件拼出来：
 //   judge/status.json          决策日、下一交易日、结果可见时刻、截止时刻、产物几点到齐
 //   research/paper_orders.json 纸面调仓的合并卡
-//   research/brain.json、candidates.json、veto_summary.json  只取条数
+//   research/brain.json、candidates.json、veto_summary.json  只看有没有冻结
 //   judge/regime.json          态势
 //   ops/health.json            冻结了几段、失败时的原话
-//   users/u01/today.json       每张卡的记录状态和个人持仓卡（后端下一阶段才有，结构是客户端的提议）
+//   me/today.json              每张卡的记录状态、不需要你做的事、空状态的原因、失败原话、冻结段数
+//                              （用户树，网关路径里写 me。个人持仓卡在 v1 的快照里永远是空的）
 // 整页的状态跟 judge/status.json 走。它失败、缺失、未知时，其余文件一概不显示。
 
 /** 界面上的一张卡 */
@@ -49,6 +50,8 @@ export interface UiCard {
   recordable: Recordable
   /** 这张卡所在的文件自己是陈旧的 */
   docStale: boolean
+  /** 不为空：这张卡在手机上不能记，写的是原因；没有任何记录入口 */
+  noRecord: string | null
 }
 
 export interface SectionRow {
@@ -70,7 +73,9 @@ export interface TodayModel {
   emptyReasons: string[]
   regime: { text: string; labels: string[]; status: Status; reason: string | null; asOf: string | null } | null
   /** 失败时机器上的原话；只来自 ops/，只有站长有 */
-  failure: { raw: string | null; expectedDay: string | null } | null
+  failure: { raw: string | null; expectedDay: string | null; lastSuccess: string | null } | null
+  /** 产物是否晚于结果可见才到（服务器判定） */
+  late: boolean
   notes: string[]
   source: string | null
   asOf: string | null
@@ -139,15 +144,20 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
     source: status.env?.source ?? null,
     asOf: status.env?.as_of ?? null,
     hasPersonal: false,
+    late: false,
   }
+  const users = load<UsersToday>(bundle, clock, 'me', 'today.json', vUsersToday)
 
   if (status.data === null) {
     if (status.view.kind === 'failed') {
+      // 失败原话优先取用户树里服务器写好的那份，没有再看健康摘要。
       const prod = health.data?.steps.find((s) => s.id === 'production') ?? null
       const exp = health.data?.expected_day ?? null
+      const uf = users.data?.failure ?? null
       base.failure = {
-        raw: prod?.reason ?? null,
+        raw: uf?.raw ?? prod?.reason ?? null,
         expectedDay: exp ? `${md(exp.date)}：${exp.reason ?? exp.status}` : null,
+        lastSuccess: uf?.last_success ?? null,
       }
     }
     return base
@@ -162,7 +172,6 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
   const cand = load<SectionDoc>(bundle, clock, 'research', 'candidates.json', vSectionDoc)
   const veto = load<VetoSummary>(bundle, clock, 'research', 'veto_summary.json', vVetoSummary)
   const regime = load<Regime>(bundle, clock, 'judge', 'regime.json', vRegime)
-  const users = load<UsersToday>(bundle, clock, 'users/u01', 'today.json', vUsersToday)
 
   // 只用与决策日相同的那一天的内容；日期对不上的文件当作没有，不拿别的日子顶替。
   const same = <T extends { decision_date: string }>(l: Loaded<T>): T | null => (l.data && l.data.decision_date === D ? l.data : null)
@@ -195,15 +204,32 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       })
     }
   }
-  // 账本一共冻结几段以健康摘要里账本自己的说法为准；读不到就只说公开的四段。
+  // 账本一共冻结几段：先用用户树里服务器写的数，其次健康摘要里账本自己的说法，都读不到就只说公开的四段。
+  const us = usersD?.system
   const lf = health.data?.steps.find((s) => s.id === 'ledger_freeze')?.detail
   const lfOk = lf && lf.decision_date === D && typeof lf.n_ok === 'number' && typeof lf.n_sections === 'number'
-  base.freeze = lfOk ? { frozen: lf.n_ok as number, total: lf.n_sections as number, state: worst } : { frozen, total: sections.length, state: worst }
+  base.freeze =
+    us && us.frozen_sections !== null && us.total_sections !== null
+      ? { frozen: us.frozen_sections, total: us.total_sections, state: worst }
+      : lfOk
+        ? { frozen: lf.n_ok as number, total: lf.n_sections as number, state: worst }
+        : { frozen, total: sections.length, state: worst }
+  base.late = us ? us.late : frame.arrived_after_result_visible
 
-  const stateOf = (id: string) => usersD?.items[id]
+  // recordable 是生成快照那一刻的判断，快照不会自己变，所以拿卡片上的 act_deadline 再比一次。
+  // can 为假不等于服务器会拒绝：晚记的照样收下、标成 late。能不能点由页面按陈旧页的规则定。
+  const stateOf = (id: string, deadline: string): { my_status: MyStatus; recordable: Recordable } | undefined => {
+    const u = usersD?.items[id]
+    if (!u) return undefined
+    const at = parseTs(deadline)
+    if (u.recordable.can && at !== null && clock.now.getTime() >= at.getTime()) {
+      return { my_status: u.my_status, recordable: { can: false, reason: `已过记录截止（${beijingMdhm(at).replace(' ', ' 北京 ')}）。现在记录会标为 late，不进主指标。` } }
+    }
+    return u
+  }
 
   if (paperD && paperD.card_id && paperD.n_items > 0) {
-    const u = stateOf(paperD.card_id)
+    const u = stateOf(paperD.card_id, paperD.act_deadline)
     base.cards.push({
       item_id: paperD.card_id,
       merged: true,
@@ -222,11 +248,39 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       my_status: u?.my_status ?? '未记录',
       recordable: u?.recordable ?? NOT_SYNCED,
       docStale: paper.view.kind === 'stale',
+      noRecord: null,
     })
   }
 
+  // 大脑标记：一条一张卡。只有用户树里列为待决定项的才上首页；用户树读不到时只在下面给条数。
+  for (const c of brainD?.cards ?? []) {
+    const u = stateOf(c.item_id, c.act_deadline)
+    if (!u) continue
+    base.cards.push({
+      item_id: c.item_id,
+      merged: false,
+      n_items: 1,
+      section: 'brain',
+      view_ref: c.view_ref,
+      freeze_state: c.freeze_state,
+      frozen_at: brainD!.frozen_at,
+      drift: c.drift,
+      title: itemTitle(c),
+      rationale: c.rationale,
+      evidence_count: c.evidence_count,
+      labels: c.labels,
+      result_visible_at: c.result_visible_at,
+      act_deadline: c.act_deadline,
+      my_status: u.my_status,
+      recordable: u.recordable,
+      docStale: brain.view.kind === 'stale',
+      noRecord: null,
+    })
+  }
+
+  // 个人持仓卡：v1 的快照里永远没有（比例版另走内存同步，本阶段不接）。
+  // 这段代码留着是为了那条线接上之后不用再改页面；网关现在不收 pv: 开头的记录，所以这里一律不给记录入口。
   for (const c of usersD?.personal_cards ?? []) {
-    const u = stateOf(c.item_id)
     base.cards.push({
       item_id: c.item_id,
       merged: false,
@@ -242,27 +296,23 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       labels: c.labels,
       result_visible_at: c.result_visible_at,
       act_deadline: c.act_deadline,
-      my_status: u?.my_status ?? '未记录',
-      recordable: u?.recordable ?? NOT_SYNCED,
+      my_status: '未记录',
+      recordable: { can: false, reason: null },
       docStale: users.view.kind === 'stale',
+      noRecord: '个人持仓的行本阶段还不能在手机上记录',
     })
   }
   base.hasPersonal = base.cards.some((c) => c.section === 'personal_diagnosis')
 
-  if (candD) base.noAction.push({ text: `公开候选 ${candD.n_items} 条`, hint: '未开启候选记录' })
-  if (brainD) base.noAction.push({ text: `大脑标记 ${brainD.n_items} 条`, hint: null })
-  if (vetoD) base.noAction.push({ text: `否决 ${vetoD.n_items} 只`, hint: null })
-
-  if (base.cards.length === 0) {
-    if (paperD) {
-      const ctx = paperD.context
-      if (ctx.today_is_rebalance === false) {
-        base.emptyReasons.push(typeof ctx.next_rebalance === 'string' ? `不是调仓日，下次调仓 ${md(ctx.next_rebalance)}` : '不是调仓日')
-      } else if (paperD.n_items === 0) {
-        base.emptyReasons.push('纸面调仓这一段是 0 条')
-      }
-    }
-    if (usersD) base.emptyReasons.push('个人持仓里没有需要决定的行')
+  if (usersD) {
+    // 不需要你做的事、空状态的原因都由服务器写好，原样显示。
+    base.noAction = usersD.no_action
+    if (base.cards.length === 0) base.emptyReasons = usersD.empty_reasons
+  } else {
+    // 用户树读不到时，只能从研究层说出各段有几条。
+    if (candD) base.noAction.push({ text: `盘前候选 ${candD.n_items} 只`, hint: null })
+    if (brainD) base.noAction.push({ text: `大脑标记 ${brainD.n_items} 条`, hint: null })
+    if (vetoD) base.noAction.push({ text: `否决命中 ${vetoD.n_items} 条`, hint: null })
   }
   if (!usersD) {
     const wrongDay = users.data !== null

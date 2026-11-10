@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SyncState } from '../src/contract/types'
+import { phoneExpected, type PhoneExpected } from '../src/contract/calendar'
+import type { ActionReceipt, SyncState } from '../src/contract/types'
+import { exampleDays } from '../src/fixtures/build'
 import { makeClock, type Bundle, type Clock } from '../src/data/snapshot'
 import { buildToday, type TodayModel } from '../src/data/today'
 
@@ -13,6 +15,33 @@ export const OFFLINE: SyncState = { online: false, last_sync_at: '2026-11-26T02:
 /** 示例"正常"场景的时刻：北京 11-26 06:13，离结果可见 3 小时 12 分 */
 export const NOW_OK = '2026-11-26T06:13:00+08:00'
 export const P = '2026-11-25'
+
+const DAYS = exampleDays()
+
+/** 示例日历下，某个时刻手机算出的应到日 */
+export function phoneAt(now: string, dueRule = true): PhoneExpected {
+  return phoneExpected(
+    { days: DAYS, through: DAYS[DAYS.length - 1], ...(dueRule ? { due_rule: { tz: 'Australia/Sydney', time: '07:30', day_offset: 1, text: null } } : {}) },
+    new Date(now),
+  )
+}
+
+/** 一条动作响应，缺省是单条 */
+export function receipt(over: Partial<ActionReceipt> = {}): ActionReceipt {
+  const seq = over.seq ?? 143
+  return {
+    seq,
+    hash: '7f2a91c0',
+    recorded_at: '2026-11-26T08:41:00+08:00',
+    timing: '结果可见前',
+    seen: true,
+    n: 1,
+    items: [{ item_id: 'x', seq, hash: '7f2a91c0' }],
+    replay: false,
+    receipt_where: '网关日志',
+    ...over,
+  }
+}
 
 export function findForbidden(text: string): string[] {
   return FORBIDDEN.filter((w) => text.includes(w))

@@ -4,9 +4,10 @@
 //   1. 窗口属性里有没有 SECURE 标志（dumpsys window）；
 //   2. 真的截一张屏，数非黑像素。
 // 期望：
-//   冷启动后窗口一出现就带 SECURE（默认开，不等网页来要求）；
-//   今日页（有个人持仓卡）、我的持仓、决策日志：带 SECURE，截屏全黑；
-//   纸面账本、裁判、我、今日页的空场景：不带 SECURE，截屏有内容。
+//   冷启动后窗口一出现就带 SECURE（默认开，不等网页来要求）；网页确认首页只有公开卡片之后才关掉；
+//   今日页有个人持仓卡时、我的持仓、决策日志：带 SECURE，截屏全黑；
+//   纸面账本、裁判、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
+// 后端 v1 的快照里没有个人持仓卡，所以用示例场景"含个人持仓卡"来验证今日页那一条。
 // 任何一项不符，退出码为 1。
 //
 // 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug.apk>]
@@ -125,23 +126,30 @@ if (apk) {
 sh(`am force-stop ${PKG}`)
 await sleep(500)
 adb(['shell', `am start -n ${ACT}`])
-let seen = 0
-let bare = 0
-for (let i = 0; i < 20; i++) {
+// 窗口一出现就连续采样。期望：一开始带 SECURE；网页加载完、确认首页只有公开卡片之后才变成不带。
+// 所以不带 SECURE 的采样只能出现在带 SECURE 的采样之后，不能出现在最前面。
+const samples = []
+for (let i = 0; i < 30; i++) {
   const f = secureFlag()
-  if (f !== null) {
-    seen += 1
-    if (!f) bare += 1
-  }
-  await sleep(150)
+  if (f !== null) samples.push(f)
+  await sleep(120)
 }
-const coldOk = seen > 0 && bare === 0
-results.push({ name: '冷启动', wantSecure: true, flag: bare === 0, samples: seen, bare, ok: coldOk })
-console.log(`${coldOk ? '符合' : '不符'}  冷启动：窗口出现后采样 ${seen} 次，其中不带 SECURE 的 ${bare} 次`)
+const lead = samples.findIndex((x) => !x)
+const leading = lead < 0 ? samples.length : lead
+const coldOk = samples.length > 0 && leading >= 1
+results.push({ name: '冷启动', wantSecure: true, samples: samples.length, leadingSecure: leading, ok: coldOk })
+console.log(`${coldOk ? '符合' : '不符'}  冷启动：窗口出现后采样 ${samples.length} 次，最前面连续 ${leading} 次带 SECURE（内容画出来之前就已经禁止截图）`)
 await sleep(2500)
 
 // ---- 逐页 ----
-check('今日页（正常场景，有个人持仓卡）', true)
+const pickScenario = async (label) => {
+  await tab('我')
+  for (let i = 0; i < 6; i++) sh('input swipe 500 1800 500 500 120')
+  await sleep(600)
+  await tapText(label)
+}
+
+check('今日页（正常场景，只有公开卡片）', false)
 await tab('账本')
 check('账本 › 纸面', false)
 await tapText('我的持仓')
@@ -152,15 +160,18 @@ await tab('裁判')
 check('裁判', false)
 await tab('我')
 check('我（系统健康）', false)
-await tab('今日')
-check('回到今日页（正常场景）', true)
 
-// 空场景：今日页没有个人持仓卡
-await tab('我')
-for (let i = 0; i < 4; i++) sh('input swipe 500 1800 500 600 120')
-await sleep(600)
-await tapText('空')
-check('今日页（空场景，没有个人持仓卡）', false)
+// 含个人持仓卡的示例场景：今日页要禁止截图；离开再回来仍然是
+await pickScenario('含个人持仓卡')
+check('今日页（含个人持仓卡）', true)
+await tab('裁判')
+check('从含个人持仓卡的今日页切到裁判', false)
+await tab('今日')
+check('回到今日页（含个人持仓卡）', true)
+
+// 空场景：今日页没有任何卡
+await pickScenario('空')
+check('今日页（空场景）', false)
 
 sh(`am force-stop ${PKG}`)
 const bad = results.filter((r) => !r.ok)

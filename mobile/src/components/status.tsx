@@ -145,6 +145,7 @@ export function SectionStateRow({
     <div data-testid="section-state" className="border-b border-line px-[14px] py-[9px] text-[13px] text-sub">
       {name}：{unfrozen ? <StatusPill text="未冻结" /> : null}
       {statusLabel(status, null, reason)}
+      {(status === 'failed' || status === 'unknown') && reason ? `（${reason}）` : null}
     </div>
   )
 }

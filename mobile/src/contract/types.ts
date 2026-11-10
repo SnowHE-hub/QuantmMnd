@@ -48,9 +48,36 @@ export interface JudgeStatus {
   arrived_after_result_visible: boolean
 }
 
+/** 数据应到的时刻：某个交易日的数据应在 tz 时区、往后 day_offset 天的 time 之前到齐 */
+export interface DueRule {
+  tz: string
+  /** HH:MM 或 HH:MM:SS */
+  time: string
+  day_offset: number
+  text: string | null
+}
+
 export interface TradingCalendar {
   days: string[]
   through: string
+  /** 旧快照里可能没有；没有时用缺省规则（悉尼次日 07:30） */
+  due_rule?: DueRule
+}
+
+/** sync/latest 响应里按服务器现在的时刻算的应到日 */
+export interface LiveNow {
+  expected_as_of: string
+  due_at: string
+  behind: boolean
+  overdue: boolean
+  stale_trading_days: number
+  calendar_through: string
+}
+
+export interface SyncLatest {
+  latest: Latest | null
+  now: LiveNow | null
+  server_time?: string
 }
 
 export interface Regime {
@@ -169,7 +196,7 @@ export interface LedgerDoc {
   status_verify_ok: boolean | null
 }
 
-// ---- users/<uid>/：后端下一阶段才产出，这里的结构是客户端的提议 ----
+// ---- 用户树（网关路径里写 me）。today.json 由后端 B2 产出；decisions.json 还没有，结构是客户端的提议 ----
 export type MyStatus = '未记录' | '照做' | '不照做' | '部分照做' | '冲突' | 'late'
 
 export interface Recordable {
@@ -185,10 +212,26 @@ export interface UserItemState {
 
 export interface UsersToday {
   decision_date: string
-  /** 键是条目编号或合并卡编号 */
+  /** 键是条目编号或合并卡编号。空的合并卡和盘前候选不在里面 */
   items: Record<string, UserItemState>
-  /** 个人持仓里需要决定的行，比例版，没有任何金额 */
+  /** v1 的快照里永远是空数组：持仓比例版另走内存同步，本阶段不接 */
   personal_cards: ResearchCard[]
+  personal_note: string | null
+  system: {
+    /** 夜间生产完成的时刻；没完成为空 */
+    artifacts_ready_at: string | null
+    /** 是否晚于结果可见 */
+    late: boolean
+    frozen_sections: number | null
+    total_sections: number | null
+  }
+  /** 不需要你做的事，由服务器写好 */
+  no_action: { text: string; hint: string | null }[]
+  /** 只在没有任何可记录项时给 */
+  empty_reasons: string[]
+  failure: { raw: string | null; runbook: string | null; last_success: string | null } | null
+  /** 复盘：现在没有来源，恒为空 */
+  review: unknown
 }
 
 export type Timing = '结果可见前' | '结果可见后' | 'late'
@@ -258,15 +301,38 @@ export interface ActionRequest {
 }
 
 export interface ActionReceipt {
+  /** 这批第一条的序号 */
   seq: number
-  /** 哈希前 8 位 */
+  /** 这批第一条的哈希前 8 位 */
   hash: string
   recorded_at: string
   timing: Timing
   /** 是否找到显示回执 */
   seen: boolean
-  /** 合并卡：这次点击由服务器展开成了几条，序号从 seq 起连续 */
-  batch_n?: number
+  /** 这批几条。合并卡由服务器展开，单条是 1 */
+  n: number
+  items: { item_id: string; seq: number; hash: string }[]
+  /** 是不是同一个幂等编号的重放（没有新增） */
+  replay: boolean
+  /** 回执记在哪里。退路期间是网关日志，不在链上 */
+  receipt_where: string
+}
+
+export interface SeenReceipt {
+  rid: number
+  recorded_at: string
+  /** 同一版本的同一张卡只记第一次 */
+  first: boolean
+  where: string
+}
+
+/** 网关写接口和 sync/latest 的响应外层。比快照文件的外层少几个字段，多一个 code */
+export interface GwResponse<T> {
+  status: Status
+  reason: string | null
+  code?: string | null
+  generated_at: string
+  data: T | null
 }
 
 // 不带停留时长（W3）。

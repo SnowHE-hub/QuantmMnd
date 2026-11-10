@@ -82,7 +82,9 @@ export function ReceiptBlock({ entry }: { entry: RecordEntry }) {
   const r = entry.receipt
   const at = parseTs(r.recorded_at)
   const timing = r.timing === 'late' ? '已记为 late，不进主指标' : r.timing
-  const seqText = r.batch_n && r.batch_n > 1 ? `第 ${r.seq} 到 ${r.seq + r.batch_n - 1} 条（共 ${r.batch_n} 条）` : `第 ${r.seq} 条`
+  // 合并卡由服务器展开成 n 条。序号连续时写成一个范围，不连续就只写第一条和条数。
+  const last = r.items.length > 0 ? r.items[r.items.length - 1].seq : r.seq
+  const seqText = r.n > 1 ? (last - r.seq === r.n - 1 ? `第 ${r.seq} 到 ${last} 条（共 ${r.n} 条）` : `第 ${r.seq} 条起，共 ${r.n} 条`) : `第 ${r.seq} 条`
   return (
     <div data-testid="receipt" data-state="sent" className="num mt-2 rounded-[10px] bg-ok-soft px-3 py-[9px] text-[12.5px] text-ok">
       已记录 · {seqText} · {r.hash}
@@ -90,6 +92,9 @@ export function ReceiptBlock({ entry }: { entry: RecordEntry }) {
       {at ? `北京 ${beijingHm(at)}` : r.recorded_at} · {timing} · {r.seen ? '已有显示回执' : '没有看到显示回执'}
       <br />
       你的记录：{mine}
+      <br />
+      回执记在：{r.receipt_where}
+      {r.replay ? '（这是重放，没有新增）' : ''}
     </div>
   )
 }
@@ -131,7 +136,7 @@ export function TodayCard({
     : stale
       ? '数据未更新，等更新后再记'
       : null
-  const canOverride = !card.recordable.can
+  const canOverride = !card.recordable.can && card.noRecord === null
   const disabled = blockedReason !== null && !(canOverride && lateOverride)
   const hasEntries = entries.length > 0
   const showButtons = !hasEntries || again
@@ -178,7 +183,12 @@ export function TodayCard({
         <ReceiptBlock key={e.req.idem} entry={e} />
       ))}
 
-      {blockedReason ? (
+      {card.noRecord ? (
+        <p className="my-1 text-[13px] text-sub" data-testid="no-record">
+          {card.noRecord}
+        </p>
+      ) : null}
+      {blockedReason && !card.noRecord ? (
         <p className="my-1 text-[13px] text-sub" data-testid="blocked-reason">
           {blockedReason}
         </p>
@@ -190,7 +200,7 @@ export function TodayCard({
         <p className="my-1 text-[13px] text-sub">可以先点。联网后自动提交，时刻以电脑收到为准，可能成为 late。</p>
       ) : null}
 
-      {showButtons ? (
+      {card.noRecord ? null : showButtons ? (
         <>
           <div className="mt-2 text-xs text-sub">你实际做了什么</div>
           <div className="mt-1 flex gap-1.5">

@@ -6,7 +6,7 @@ import { patchFile, withFile } from '../src/fixtures/build'
 import { Decisions } from '../src/pages/Decisions'
 import { Health } from '../src/pages/Health'
 import { Paper } from '../src/pages/Paper'
-import { NOW_OK, ONLINE, OFFLINE, P, ZONE, clockOf, findAmounts, findForbidden } from './helpers'
+import { NOW_OK, ONLINE, OFFLINE, P, ZONE, clockOf, findAmounts, findForbidden, receipt } from './helpers'
 
 const props = (b: Bundle, now = NOW_OK, sync = ONLINE) => ({ bundle: b, clock: clockOf(b, now), sync, localZone: ZONE })
 
@@ -152,7 +152,7 @@ describe('系统健康（读 ops/health.json 和 ops/ledger.json）', () => {
   })
 })
 
-describe('决策日志（读 users/u01/decisions.json）', () => {
+describe('决策日志（读 me/decisions.json）', () => {
   const p = (b: Bundle) => ({ ...props(b), secure: 'ok' as const, records: {} })
 
   it('列表按决策日一行：待决定、已记录、结果可见前、late', () => {
@@ -193,7 +193,7 @@ describe('决策日志（读 users/u01/decisions.json）', () => {
   })
 
   it('没有任何记录', () => {
-    const b = patchFile(EXAMPLE.OK, `${P}/users/u01/decisions.json`, (d) => {
+    const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
       d.data = { days: [], summary: null }
     })
     render(<Decisions {...p(b)} />)
@@ -202,7 +202,7 @@ describe('决策日志（读 users/u01/decisions.json）', () => {
   })
 
   it('文件还没有（后端下一阶段才产出）：缺失，不白屏', () => {
-    render(<Decisions {...p(withFile(EXAMPLE.OK, `${P}/users/u01/decisions.json`, null))} />)
+    render(<Decisions {...p(withFile(EXAMPLE.OK, `${P}/me/decisions.json`, null))} />)
     expect(screen.getByTestId('decisions').dataset.view).toBe('missing')
     expect(screen.getByTestId('error-state')).toBeTruthy()
   })
@@ -217,7 +217,7 @@ describe('决策日志（读 users/u01/decisions.json）', () => {
             {
               state: 'sent',
               req: { idem: 'a', ...c, did: '照做', client: 'x' },
-              receipt: { seq: 143, hash: '7f2a91c0', recorded_at: '2026-11-26T08:41:00+08:00', timing: '结果可见前', seen: true },
+              receipt: receipt(),
             },
           ],
         }}

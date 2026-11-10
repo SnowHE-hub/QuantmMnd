@@ -36,8 +36,11 @@ function seenKey(card: CardRef): string {
  *
  * 离线时两者都进待发队列，回执排在动作前面；恢复联网后按入队顺序自动补发。
  * 队列只在内存里，不写入手机存储：应用被关掉，待发的记录就没了。界面上要写明这一点。
+ *
+ * 网关回 401 且代号是 revoked（这台设备被吊销）时：清空待发队列，不再发任何东西，
+ * 并通知上层清空本地缓存和密钥。
  */
-export function useRecorder(gateway: Gateway, online: boolean) {
+export function useRecorder(gateway: Gateway, online: boolean, onRevoked?: () => void) {
   const [records, setRecords] = useState<Records>({})
   const [queued, setQueued] = useState(0)
   const seenDone = useRef(new Map<string, Promise<void>>())
@@ -45,6 +48,21 @@ export function useRecorder(gateway: Gateway, online: boolean) {
   const flushing = useRef(false)
   const onlineRef = useRef(online)
   onlineRef.current = online
+  const revoked = useRef(false)
+  const onRevokedRef = useRef(onRevoked)
+  onRevokedRef.current = onRevoked
+
+  const handleRevoked = useCallback((e: unknown): boolean => {
+    if (!(e instanceof GatewayError) || e.httpStatus !== 401 || e.code !== 'revoked') return false
+    if (!revoked.current) {
+      revoked.current = true
+      queue.current = []
+      setQueued(0)
+      seenDone.current.clear()
+      onRevokedRef.current?.()
+    }
+    return true
+  }, [])
 
   const put = useCallback((itemId: string, idem: string, next: RecordEntry) => {
     setRecords((r) => {
@@ -62,15 +80,16 @@ export function useRecorder(gateway: Gateway, online: boolean) {
         .seen({ ref_kind: card.view_ref.ref_kind, ref: card.view_ref.ref, item_id: card.item_id, client: APP_VERSION })
         .then(
           () => undefined,
-          () => {
+          (e) => {
             // 回执没发成：下次再试。
             seenDone.current.delete(key)
+            handleRevoked(e)
           },
         )
       seenDone.current.set(key, p)
       return p
     },
-    [gateway],
+    [gateway, handleRevoked],
   )
 
   const sendAct = useCallback(
@@ -84,11 +103,12 @@ export function useRecorder(gateway: Gateway, online: boolean) {
         }
         put(req.item_id, req.idem, { state: 'sent', req, receipt: res.data })
       } catch (e) {
+        handleRevoked(e)
         const reason = e instanceof GatewayError ? e.message : '没有发出去，没有记录'
         put(req.item_id, req.idem, { state: 'rejected', req, reason })
       }
     },
-    [gateway, put],
+    [gateway, put, handleRevoked],
   )
 
   /** 回执：这张卡的这一版只发一次。离线时入队。 */
@@ -131,6 +151,10 @@ export function useRecorder(gateway: Gateway, online: boolean) {
       }
       // 先有回执（已发过就等它的确认，没发过就现在发），再有动作。
       await ensureSeen(card)
+      if (revoked.current) {
+        put(card.item_id, req.idem, { state: 'rejected', req, reason: '这台设备已被吊销，没有记录' })
+        return
+      }
       if (!onlineRef.current) {
         queue.current.push({ kind: 'act', req })
         setQueued(queue.current.length)
@@ -147,10 +171,11 @@ export function useRecorder(gateway: Gateway, online: boolean) {
     if (flushing.current) return
     flushing.current = true
     try {
-      while (onlineRef.current && queue.current.length > 0) {
+      while (onlineRef.current && !revoked.current && queue.current.length > 0) {
         const item = queue.current[0]
         if (item.kind === 'seen') await sendSeen(item.card)
         else await sendAct(item.req)
+        if (revoked.current) break
         queue.current.shift()
         setQueued(queue.current.length)
       }

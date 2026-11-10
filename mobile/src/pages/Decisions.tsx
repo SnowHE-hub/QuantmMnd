@@ -11,7 +11,7 @@ import type { SecureState } from '../native/privacyScreen'
 import { md, weekday } from '../util/time'
 
 // 决策日志（产品方案 5.7）。先看过程，再看结果：结果栏默认折叠。
-// 读 users/u01/decisions.json。这个文件后端下一阶段才产出，结构是客户端的提议。
+// 读用户树的 decisions.json。这个文件后端还没有产出，结构是客户端的提议。
 // 这一页有个人的决定，禁止截图没有确认打开时不显示内容。
 
 function Process({ it }: { it: DecisionItem }) {
@@ -114,7 +114,7 @@ export function Decisions({
   /** 这次打开应用之后记下的，还没有出现在快照里 */
   records: Records
 }) {
-  const doc = load<UsersDecisions>(bundle, clock, 'users/u01', 'decisions.json', vUsersDecisions)
+  const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
   const session = Object.values(records).flat()
 
   if (secure !== 'ok') {
