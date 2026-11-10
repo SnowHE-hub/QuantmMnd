@@ -1,10 +1,11 @@
+import type { PhoneExpected } from './calendar'
 import type { Envelope, Status } from './types'
 import { STATUSES } from './types'
 
 // 页面的显示状态，与契约里的六种 status 一一对应。
 export type ViewState =
   | { kind: 'ok' }
-  | { kind: 'stale'; asOf: string | null; expected: string | null; reason: string | null }
+  | { kind: 'stale'; asOf: string; expected: string; reason: string | null; by: 'server' | 'phone' }
   | { kind: 'missing'; reason: string }
   | { kind: 'failed'; reason: string }
   | { kind: 'unknown'; reason: string }
@@ -31,20 +32,27 @@ export function isEnvelope(x: unknown): x is Envelope<unknown> {
     typeof e.generated_at === 'string' &&
     typeof e.source === 'string' &&
     Array.isArray(e.labels) &&
+    e.labels.every((l) => typeof l === 'string') &&
     Array.isArray(e.notes) &&
+    e.notes.every((n) => typeof n === 'string') &&
     'data' in e
   )
 }
 
 /**
- * 从外层字段得出页面状态。规则：
+ * 从外层字段、手机时钟和交易日历得出页面状态。规则：
  * - 没有快照：缺失。
- * - status 不是 ok：照服务器写的来，reason 原样显示。
- * - status 是 ok 但 as_of 与 expected_as_of 不同：陈旧。旧数据不能冒充新数据。
- * - status 是 ok 但 data 为空：缺失。
+ * - status 是 failed、missing、unknown：照服务器写的来，reason 原样显示。
+ * - 有内容（ok、stale、insufficient）时：
+ *   - data 为空：缺失。
+ *   - as_of 或 expected_as_of 为空：未知。没写明是哪天的内容，不能当最新的显示。
+ *   - 手机算不出今天应有哪个数据日（没有日历、日历过期）：未知。
+ *   - 数据日早于"服务器写的应到日"和"手机算的应到日"中较晚的那个：陈旧。
+ *     电脑关机几天，快照里两个日期永远相等，靠手机这一侧才看得出来。
+ *   - 数据日晚于手机算的应到日：未知。手机时间多半不对。
  */
-export function deriveViewState(env: Envelope<unknown> | null): ViewState {
-  if (env === null) return { kind: 'missing', reason: '手机上还没有同步到任何内容' }
+export function deriveViewState(env: Envelope<unknown> | null, phone: PhoneExpected): ViewState {
+  if (env === null) return { kind: 'missing', reason: '手机上还没有同步到这部分内容' }
   const reason = env.reason && env.reason.trim() !== '' ? env.reason : null
   switch (env.status) {
     case 'failed':
@@ -54,22 +62,36 @@ export function deriveViewState(env: Envelope<unknown> | null): ViewState {
     case 'unknown':
       return { kind: 'unknown', reason: reason ?? DEFAULT_REASON.unknown }
     case 'stale':
-      if (env.data === null) return { kind: 'missing', reason: reason ?? DEFAULT_REASON.missing }
-      return { kind: 'stale', asOf: env.as_of, expected: env.expected_as_of, reason }
     case 'insufficient':
+    case 'ok': {
       if (env.data === null) return { kind: 'missing', reason: reason ?? DEFAULT_REASON.missing }
-      return { kind: 'insufficient', reason: reason ?? DEFAULT_REASON.insufficient }
-    case 'ok':
-      if (env.data === null) return { kind: 'missing', reason: reason ?? DEFAULT_REASON.missing }
-      if (env.as_of !== null && env.expected_as_of !== null && env.as_of !== env.expected_as_of) {
-        return { kind: 'stale', asOf: env.as_of, expected: env.expected_as_of, reason }
+      if (env.as_of === null || env.expected_as_of === null) {
+        return { kind: 'unknown', reason: '这份内容没有写明是哪天的、本该到哪天，不能当作最新内容显示' }
       }
+      if (!phone.ok) return { kind: 'unknown', reason: phone.reason }
+      if (env.as_of > phone.expected) {
+        return { kind: 'unknown', reason: `内容的数据日 ${env.as_of} 晚于手机算出的应到日 ${phone.expected}，手机时间可能不对` }
+      }
+      const serverSays = env.status === 'stale' || env.as_of < env.expected_as_of
+      const phoneSays = env.as_of < phone.expected
+      if (serverSays || phoneSays) {
+        const expected = env.expected_as_of > phone.expected ? env.expected_as_of : phone.expected
+        return {
+          kind: 'stale',
+          asOf: env.as_of,
+          expected,
+          reason: serverSays ? reason : '家里的电脑没有送来更新的内容',
+          by: phoneSays ? 'phone' : 'server',
+        }
+      }
+      if (env.status === 'insufficient') return { kind: 'insufficient', reason: reason ?? DEFAULT_REASON.insufficient }
       return { kind: 'ok' }
+    }
   }
 }
 
 /** 这个状态下 data 是否可以显示出来（陈旧时带着陈旧条显示，且不可记录） */
-export function showsContent(v: ViewState): boolean {
+export function showsContent(v: ViewState): v is Extract<ViewState, { kind: 'ok' | 'insufficient' | 'stale' }> {
   return v.kind === 'ok' || v.kind === 'insufficient' || v.kind === 'stale'
 }
 

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { latestClosed, phoneExpected, type PhoneExpected } from '../src/contract/calendar'
 import type { Envelope } from '../src/contract/types'
-import { STATUSES } from '../src/contract/types'
+import { FALSIFY_CODES, IDEM_RE, STATUSES } from '../src/contract/types'
+import { vCard, vHealth, vJudgeStatus, vSectionDoc, vUsersToday } from '../src/contract/validate'
 import { deriveViewState, isEnvelope, showsContent, statusLabel } from '../src/contract/viewState'
-import { loadToday } from '../src/data/snapshot'
-import { SCENARIOS } from '../src/fixtures'
+import { newIdem } from '../src/data/gateway'
+import { makeClock, parseDoc, readDoc, readLatest } from '../src/data/snapshot'
+import { SCENARIOS, EXAMPLE } from '../src/fixtures'
+import { dumps, exampleDays, patchFile, withFile } from '../src/fixtures/build'
 import { dualHm, md, parseTs, remainText, weekday } from '../src/util/time'
-import { FIXTURE_NAMES, fixture, rawFixture } from './helpers'
+import { NOW_OK, P, findAmounts, findForbidden } from './helpers'
+
+const PHONE: PhoneExpected = { ok: true, expected: '2026-11-25' }
 
 function env(over: Partial<Envelope<unknown>>): Envelope<unknown> {
   return {
@@ -22,44 +28,91 @@ function env(over: Partial<Envelope<unknown>>): Envelope<unknown> {
   }
 }
 
+describe('手机自己算应到的数据日（口径同后端 latest_closed）', () => {
+  const days = ['2026-11-20', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-30']
+  const at = (s: string) => new Date(s)
+
+  it('北京 15:00 收盘之后当天才算已收盘', () => {
+    expect(latestClosed(days, at('2026-11-26T14:59:00+08:00'))).toBe('2026-11-25')
+    expect(latestClosed(days, at('2026-11-26T15:00:00+08:00'))).toBe('2026-11-26')
+  })
+  it('周末和非交易日往回找', () => {
+    expect(latestClosed(days, at('2026-11-28T10:00:00+08:00'))).toBe('2026-11-27')
+    expect(latestClosed(days, at('2026-11-30T09:00:00+08:00'))).toBe('2026-11-27')
+  })
+  it('按北京时间算，不按手机所在时区', () => {
+    // 悉尼 11-26 17:30 是北京 11-26 14:30，还没收盘
+    expect(latestClosed(days, at('2026-11-26T17:30:00+11:00'))).toBe('2026-11-25')
+    expect(latestClosed(days, at('2026-11-26T18:00:00+11:00'))).toBe('2026-11-26')
+  })
+  it('早于日历起点返回空', () => {
+    expect(latestClosed(days, at('2026-11-20T10:00:00+08:00'))).toBeNull()
+  })
+  it('没有日历、日历过期、日期早于起点时不猜，给出原因', () => {
+    expect(phoneExpected(null, at(NOW_OK)).ok).toBe(false)
+    expect(phoneExpected({ days, through: '2026-11-30' }, at('2026-12-01T10:00:00+08:00'))).toMatchObject({ ok: false })
+    expect(phoneExpected({ days, through: '2026-11-30' }, at('2026-11-19T10:00:00+08:00'))).toMatchObject({ ok: false })
+    expect(phoneExpected({ days, through: '2026-11-30' }, at(NOW_OK))).toEqual({ ok: true, expected: '2026-11-25' })
+  })
+})
+
 describe('通用状态字段到页面状态', () => {
   it('六种 status 各自对应一种页面状态', () => {
-    expect(deriveViewState(env({})).kind).toBe('ok')
-    expect(deriveViewState(env({ status: 'stale' })).kind).toBe('stale')
-    expect(deriveViewState(env({ status: 'missing', data: null })).kind).toBe('missing')
-    expect(deriveViewState(env({ status: 'failed' })).kind).toBe('failed')
-    expect(deriveViewState(env({ status: 'unknown', data: null })).kind).toBe('unknown')
-    expect(deriveViewState(env({ status: 'insufficient' })).kind).toBe('insufficient')
+    expect(deriveViewState(env({}), PHONE).kind).toBe('ok')
+    expect(deriveViewState(env({ status: 'stale', as_of: '2026-11-24' }), PHONE).kind).toBe('stale')
+    expect(deriveViewState(env({ status: 'missing', data: null }), PHONE).kind).toBe('missing')
+    expect(deriveViewState(env({ status: 'failed' }), PHONE).kind).toBe('failed')
+    expect(deriveViewState(env({ status: 'unknown', data: null }), PHONE).kind).toBe('unknown')
+    expect(deriveViewState(env({ status: 'insufficient' }), PHONE).kind).toBe('insufficient')
     expect(STATUSES).toHaveLength(6)
   })
 
   it('没有快照是缺失，不是空白', () => {
-    const v = deriveViewState(null)
-    expect(v.kind).toBe('missing')
+    expect(deriveViewState(null, PHONE).kind).toBe('missing')
   })
 
-  it('status 写着 ok 但日期对不上，按陈旧处理：旧数据不能冒充新数据', () => {
-    const v = deriveViewState(env({ as_of: '2026-11-24', expected_as_of: '2026-11-25' }))
-    expect(v).toMatchObject({ kind: 'stale', asOf: '2026-11-24', expected: '2026-11-25' })
+  it('Judge C-1：快照自己两个日期相等，但手机算出今天应有更晚的数据日，判陈旧', () => {
+    const v = deriveViewState(env({}), { ok: true, expected: '2026-11-30' })
+    expect(v).toMatchObject({ kind: 'stale', asOf: '2026-11-25', expected: '2026-11-30', by: 'phone' })
+  })
+
+  it('服务器写的应到日比手机算的还晚时，取较晚的那个', () => {
+    const v = deriveViewState(env({ as_of: '2026-11-24', expected_as_of: '2026-11-26' }), PHONE)
+    expect(v).toMatchObject({ kind: 'stale', expected: '2026-11-26' })
+  })
+
+  it('Judge C-2：status 是 ok 但 as_of 或 expected_as_of 为空，按未知处理', () => {
+    expect(deriveViewState(env({ as_of: null }), PHONE).kind).toBe('unknown')
+    expect(deriveViewState(env({ expected_as_of: null }), PHONE).kind).toBe('unknown')
+    expect(deriveViewState(env({ status: 'stale', as_of: null }), PHONE).kind).toBe('unknown')
+    expect(deriveViewState(env({ status: 'insufficient', expected_as_of: null }), PHONE).kind).toBe('unknown')
+  })
+
+  it('手机算不出应到日（没有日历）时按未知处理，不当正常', () => {
+    const v = deriveViewState(env({}), { ok: false, reason: '手机上没有交易日历' })
+    expect(v).toEqual({ kind: 'unknown', reason: '手机上没有交易日历' })
+  })
+
+  it('数据日晚于手机算出的应到日：手机时间多半不对，按未知处理', () => {
+    expect(deriveViewState(env({}), { ok: true, expected: '2026-11-24' }).kind).toBe('unknown')
   })
 
   it('status 写着 ok 但没有 data，按缺失处理', () => {
-    expect(deriveViewState(env({ data: null })).kind).toBe('missing')
+    expect(deriveViewState(env({ data: null }), PHONE).kind).toBe('missing')
   })
 
   it('reason 原样带出；服务器没给时用固定说明，不留空', () => {
-    expect(deriveViewState(env({ status: 'failed', reason: '昨晚的生产没有完成' }))).toMatchObject({
-      reason: '昨晚的生产没有完成',
-    })
-    const v = deriveViewState(env({ status: 'failed', reason: '  ' }))
+    expect(deriveViewState(env({ status: 'failed', reason: '这一天的数据更新没有完成' }), PHONE)).toMatchObject({ reason: '这一天的数据更新没有完成' })
+    const v = deriveViewState(env({ status: 'failed', reason: '  ' }), PHONE)
     expect(v.kind === 'failed' && v.reason.length > 0).toBe(true)
   })
 
   it('失败、缺失、未知时不显示内容', () => {
-    expect(showsContent(deriveViewState(env({ status: 'failed' })))).toBe(false)
-    expect(showsContent(deriveViewState(env({ status: 'missing' })))).toBe(false)
-    expect(showsContent(deriveViewState(env({ status: 'unknown' })))).toBe(false)
-    expect(showsContent(deriveViewState(env({ status: 'stale' })))).toBe(true)
+    expect(showsContent(deriveViewState(env({ status: 'failed' }), PHONE))).toBe(false)
+    expect(showsContent(deriveViewState(env({ status: 'missing' }), PHONE))).toBe(false)
+    expect(showsContent(deriveViewState(env({ status: 'unknown' }), PHONE))).toBe(false)
+    expect(showsContent(deriveViewState(env({ as_of: null }), PHONE))).toBe(false)
+    expect(showsContent(deriveViewState(env({ status: 'stale', as_of: '2026-11-24' }), PHONE))).toBe(true)
   })
 
   it('状态标签文字', () => {
@@ -75,63 +128,140 @@ describe('通用状态字段到页面状态', () => {
     expect(isEnvelope(env({}))).toBe(true)
     expect(isEnvelope({ status: 'fine', data: {} })).toBe(false)
     expect(isEnvelope({ ...env({}), status: 'OK' })).toBe(false)
+    expect(isEnvelope({ ...env({}), labels: [1] })).toBe(false)
     const { labels: _labels, ...noLabels } = env({})
     expect(isEnvelope(noLabels)).toBe(false)
     expect(isEnvelope(null)).toBe(false)
   })
 })
 
-describe('快照读取', () => {
-  it('保留原始字节，不重新序列化', () => {
-    const raw = rawFixture('ok')
-    const snap = loadToday(raw)
-    expect(snap?.raw).toBe(raw)
-    expect(snap?.raw).not.toBe(JSON.stringify(snap?.env))
+describe('Judge C-3：内层结构校验', () => {
+  const okStatus = JSON.parse(EXAMPLE.OK.files[`${P}/judge/status.json`])
+
+  it('合结构的内容通过', () => {
+    expect(vJudgeStatus(okStatus.data, 'data')).toBeNull()
+    expect(vSectionDoc(JSON.parse(EXAMPLE.OK.files[`${P}/research/paper_orders.json`]).data, 'data')).toBeNull()
+    expect(vHealth(JSON.parse(EXAMPLE.OK.files[`${P}/ops/health.json`]).data, 'data')).toBeNull()
+    expect(vUsersToday(JSON.parse(EXAMPLE.OK.files[`${P}/users/u01/today.json`]).data, 'data')).toBeNull()
   })
 
-  it('不是 JSON、或不合契约的内容按失败处理，不去猜', () => {
-    expect(loadToday('<html>')?.env.status).toBe('failed')
-    expect(loadToday('{"status":"fine","data":{"cards":[]}}')?.env.status).toBe('failed')
-    expect(loadToday('{"status":"fine","data":{"cards":[]}}')?.env.data).toBeNull()
-    expect(loadToday(null)).toBeNull()
+  it('data 是空对象、缺字段、类型不对，都指出是哪个字段', () => {
+    expect(vJudgeStatus({}, 'data')).toContain('data.data_through 缺失')
+    expect(vJudgeStatus({ ...okStatus.data, result_visible_at: '2026-11-26T09:25:00' }, 'data')).toContain('result_visible_at')
+    expect(vJudgeStatus([], 'data')).toContain('不是对象')
+    const card = JSON.parse(EXAMPLE.OK.files[`${P}/research/paper_orders.json`]).data.cards[0]
+    expect(vCard(card, 'c')).toBeNull()
+    expect(vCard({ ...card, rationale: null, action: null }, 'c')).toBeNull()
+    expect(vCard({ ...card, freeze_state: '未冻结' }, 'c')).toContain('freeze_state')
+    const { view_ref: _v, ...noRef } = card
+    expect(vCard(noRef, 'c')).toContain('view_ref 缺失')
+  })
+
+  it('内层不合结构的文件按失败处理，data 置空，原因里写明字段', () => {
+    const doc = parseDoc(dumps({ ...okStatus, data: {} }), vJudgeStatus)
+    expect(doc?.env.status).toBe('failed')
+    expect(doc?.env.data).toBeNull()
+    expect(doc?.env.reason).toContain('data_through')
+  })
+
+  it('不是 JSON、外层不合契约的内容同样按失败处理，不去猜', () => {
+    expect(parseDoc('<html>', vJudgeStatus)?.env.status).toBe('failed')
+    expect(parseDoc('{"status":"fine","data":{"cards":[]}}', vJudgeStatus)?.env.status).toBe('failed')
+    expect(parseDoc(undefined, vJudgeStatus)).toBeNull()
+  })
+})
+
+describe('快照的读法', () => {
+  it('入口是 latest.json，路径是 <数据日>/<树>/<文件>', () => {
+    expect(readLatest(EXAMPLE.OK)).toMatchObject({ data_date: P, path: P })
+    expect(Object.keys(EXAMPLE.OK.files)).toContain(`${P}/judge/status.json`)
+    expect(Object.keys(EXAMPLE.OK.files)).toContain(`${P}/research/veto_summary.json`)
+    expect(Object.keys(EXAMPLE.OK.files)).toContain(`${P}/ops/health.json`)
+  })
+
+  it('入口缺失或坏掉时，什么都读不到', () => {
+    expect(readDoc({ latestRaw: null, files: EXAMPLE.OK.files }, 'judge', 'status.json', vJudgeStatus)).toBeNull()
+    expect(readDoc({ latestRaw: '{"data_date":1}', files: EXAMPLE.OK.files }, 'judge', 'status.json', vJudgeStatus)).toBeNull()
+  })
+
+  it('保留原始字节，不重新序列化', () => {
+    const raw = EXAMPLE.OK.files[`${P}/judge/status.json`]
+    const odd = raw.replace('{\n', '{\n\n  ')
+    const doc = readDoc(withFile(EXAMPLE.OK, `${P}/judge/status.json`, odd), 'judge', 'status.json', vJudgeStatus)
+    expect(doc?.raw).toBe(odd)
+    expect(doc?.raw).not.toBe(JSON.stringify(doc?.env))
+  })
+
+  it('示例时钟下各场景的日历判断', () => {
+    expect(makeClock(EXAMPLE.OK, new Date(NOW_OK)).phone).toEqual({ ok: true, expected: P })
+    expect(makeClock(EXAMPLE.OK, new Date('2026-12-01T10:00:00+08:00')).phone).toEqual({ ok: true, expected: '2026-11-30' })
+    expect(makeClock(withFile(EXAMPLE.OK, `${P}/judge/calendar.json`, null), new Date(NOW_OK)).phone.ok).toBe(false)
   })
 })
 
 describe('示例快照', () => {
-  it.each(FIXTURE_NAMES)('%s 合契约的外层结构，时间都带时区', (name) => {
-    const e = fixture(name)
-    expect(isEnvelope(e)).toBe(true)
-    expect(parseTs(e.generated_at)).not.toBeNull()
-    if (e.status !== 'ok') expect(e.reason).toBeTruthy()
-    for (const c of e.data?.cards ?? []) {
-      expect(parseTs(c.result_visible_at)).not.toBeNull()
-      expect(parseTs(c.act_deadline)).not.toBeNull()
-      expect(c.view_ref.ref).toBeTruthy()
+  const all = SCENARIOS.flatMap((s) => Object.entries(s.bundle.files).map(([path, raw]) => [s.id, path, raw] as const))
+
+  it('每个文件都标明是示例', () => {
+    for (const [, , raw] of all) {
+      const x = JSON.parse(raw)
+      if (isEnvelope(x)) expect(x.source).toContain('示例')
     }
   })
 
-  it.each(FIXTURE_NAMES)('%s 里没有任何金额：没有 amounts 字段，没有货币符号，没有股数和金额类键名', (name) => {
-    const raw = rawFixture(name)
-    expect(raw).not.toMatch(/amounts?"/)
-    expect(raw).not.toMatch(/[¥￥$]/)
-    expect(raw).not.toMatch(/"(shares|qty|quantity|cost|market_value|pnl|principal|cash|proceeds|price)"/)
-    expect(raw).not.toMatch(/股数|市值|本金|到手|成本/)
+  it('没有任何金额：没有 amounts 字段，没有货币符号，没有股数和金额类键名', () => {
+    for (const [id, path, raw] of all) expect([id, path, findAmounts(raw)]).toEqual([id, path, []])
   })
 
-  it.each(FIXTURE_NAMES)('%s 里的代码都是带 x 的占位写法，不是真实代码', (name) => {
-    const raw = rawFixture(name)
-    expect(raw).not.toMatch(/\b[0-9]{6}\b/)
-    for (const c of fixture(name).data?.cards ?? []) {
-      if (c.ticker !== null) expect(c.ticker).toMatch(/^\d{3}xxx$/)
+  it('代码都是占位写法，没有 6 位数字的真实代码', () => {
+    for (const [id, path, raw] of all) {
+      if (path.endsWith('calendar.json')) continue
+      expect([id, path, /(?<![0-9a-f])[0-9]{6}(?![0-9a-f])/.test(raw)]).toEqual([id, path, false])
     }
   })
 
-  it('每个场景都标明是示例', () => {
-    for (const s of SCENARIOS) {
-      if (s.raw && isEnvelope(JSON.parse(s.raw))) {
-        expect(JSON.parse(s.raw).source).toContain('示例')
-      }
+  it('没有禁用词', () => {
+    for (const [id, path, raw] of all) expect([id, path, findForbidden(raw)]).toEqual([id, path, []])
+  })
+
+  it('时间都带时区；状态不是 ok 时都有原因', () => {
+    for (const [, , raw] of all) {
+      const x = JSON.parse(raw)
+      if (!isEnvelope(x)) continue
+      expect(parseTs(x.generated_at)).not.toBeNull()
+      if (x.status !== 'ok') expect(x.reason).toBeTruthy()
     }
+  })
+
+  it('"未冻结"在快照里是 status=missing 加标签，不是 freeze_state 的取值', () => {
+    const brain = JSON.parse(EXAMPLE.EMPTY.files['2026-11-19/research/brain.json'])
+    expect(brain.status).toBe('missing')
+    expect(brain.labels).toContain('未冻结')
+    for (const [, , raw] of all) expect(raw).not.toContain('"freeze_state": "未冻结"')
+  })
+
+  it('示例日历只含周一到周五', () => {
+    const d = exampleDays('2026-11-20', '2026-11-30')
+    expect(d).toEqual(['2026-11-20', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-30'])
+  })
+
+  it('patchFile 只改指定的文件', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/judge/status.json`, (d) => {
+      d.as_of = null
+    })
+    expect(b.files[`${P}/judge/regime.json`]).toBe(EXAMPLE.OK.files[`${P}/judge/regime.json`])
+    expect(JSON.parse(b.files[`${P}/judge/status.json`]).as_of).toBeNull()
+  })
+})
+
+describe('写接口的约定', () => {
+  it('证伪条件的四个代码以预登记增补 W4 为准', () => {
+    expect([...FALSIFY_CODES].sort()).toEqual(['below_ma20', 'downgrade_event', 'earnings_miss', 'underperform_pool_20d'])
+  })
+  it('幂等编号是 32 位小写十六进制', () => {
+    for (let i = 0; i < 50; i++) expect(newIdem()).toMatch(IDEM_RE)
+    expect(IDEM_RE.test('ABCDEF0123456789abcdef0123456789')).toBe(false)
+    expect(IDEM_RE.test('abc')).toBe(false)
   })
 })
 
@@ -141,19 +271,15 @@ describe('时间显示', () => {
     expect(parseTs('2026-11-26T09:25:00+08:00')).not.toBeNull()
     expect(parseTs(null)).toBeNull()
   })
-
   it('同时给出北京时间和手机本地时间', () => {
-    const d = parseTs('2026-11-26T09:25:00+08:00')!
-    expect(dualHm(d, 'Australia/Sydney')).toBe('北京 09:25 / 本地 12:25')
+    expect(dualHm(parseTs('2026-11-26T09:25:00+08:00')!, 'Australia/Sydney')).toBe('北京 09:25 / 本地 12:25')
   })
-
   it('倒计时文字', () => {
     const t = parseTs('2026-11-26T09:25:00+08:00')!
     expect(remainText(t, parseTs('2026-11-26T06:13:00+08:00')!)).toBe('3 小时 12 分')
     expect(remainText(t, parseTs('2026-11-26T09:19:00+08:00')!)).toBe('6 分钟')
     expect(remainText(t, parseTs('2026-11-26T09:25:00+08:00')!)).toBeNull()
   })
-
   it('日期和星期', () => {
     expect(md('2026-11-25')).toBe('11-25')
     expect(weekday('2026-11-25')).toBe('周三')

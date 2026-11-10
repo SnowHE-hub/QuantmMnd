@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Card, Confidence, Did, FalsifyCode } from '../contract/types'
+import type { Confidence, Did, FalsifyCode } from '../contract/types'
+import type { UiCard } from '../data/today'
 
 // 记录弹层（产品方案 6.2 节）。
 // 点了按钮之后有一个撤回窗口，窗口内还没有发出；到点或点"现在提交"才发出。
-// 可选的两样（证伪条件、信心）都可以跳过。本阶段只给预制短语，不收自由文字。
+// 可选的两样（证伪条件、信心）都可以跳过。v1 有意不做自由文字：只有四个预制短语，
+// 对应预登记增补 W4 的四个 falsify_code，没有输入框，也就没有文字闸。
 
 export const UNDO_WINDOW_MS = 5000
 
 export const FALSIFY_OPTIONS: { code: FalsifyCode; text: string }[] = [
   { code: 'below_ma20', text: '跌破 MA20' },
-  { code: 'lag_pool_20d', text: '20 日内跑输等权池' },
-  { code: 'derisk_event', text: '出现降仓级事件' },
-  { code: 'miss_guidance', text: '下季报不达预告' },
+  { code: 'underperform_pool_20d', text: '20 日内跑输等权池' },
+  { code: 'downgrade_event', text: '出现降仓级事件' },
+  { code: 'earnings_miss', text: '下季报不达预告' },
 ]
 
 const FRACTIONS: { value: number; text: string }[] = [
@@ -53,7 +55,7 @@ export function RecordSheet({
   onCommit,
   windowMs = UNDO_WINDOW_MS,
 }: {
-  card: Card
+  card: UiCard
   did: Did
   offline: boolean
   onCancel: () => void
@@ -105,7 +107,7 @@ export function RecordSheet({
 
   const touch = () => setEpoch((n) => n + 1)
   const left = Math.max(0, Math.ceil((windowMs - elapsed) / 1000))
-  const title = card.ticker ? `${card.ticker} ${card.name ?? ''}` : card.action
+  const title = card.title
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-end bg-black/30" data-testid="record-sheet">
@@ -115,6 +117,9 @@ export function RecordSheet({
         className="rounded-t-2xl border-t border-line bg-paper px-[14px] pb-[calc(14px+env(safe-area-inset-bottom))] pt-3 shadow-[0_-6px_20px_rgba(0,0,0,0.12)]"
       >
         <div className="text-xs text-sub">{title} · 你实际做了什么？</div>
+        {card.merged ? (
+          <div className="mt-0.5 text-xs text-sub">这是合并卡：点一次，对其中 {card.n_items} 条各记一条同样的决定。</div>
+        ) : null}
         <div className="mt-1 font-semibold">
           {did}
           {armed ? (
@@ -187,7 +192,7 @@ export function RecordSheet({
 
         {offline ? (
           <p className="my-1 text-xs text-amber">
-            现在联系不上家里的电脑。提交后先放在待发队列里，尚未写入账本；写入时刻以电脑收到为准，可能成为 late。
+            现在联系不上家里的电脑。提交后先放在待发队列里，尚未写入账本；写入时刻以电脑收到为准，可能成为 late。待发的记录只在内存里，关掉应用就没了。
           </p>
         ) : null}
 

@@ -101,17 +101,19 @@ export function ErrorState({
   kind,
   reason,
   detail,
+  barText,
   children,
 }: {
   kind: 'failed' | 'missing' | 'unknown'
   reason: string
   detail?: string | null
+  barText?: string
   children?: ReactNode
 }) {
   return (
     <div data-testid="error-state" data-kind={kind}>
       <Bar tone={kind === 'failed' ? 'bad' : kind === 'missing' ? 'amber' : 'fix'}>
-        今天没有可记录项。不显示旧内容。
+        {barText ?? '这部分内容没有显示。不拿旧内容顶替。'}
       </Bar>
       <div className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5">
         <div className="my-0.5 font-semibold">
@@ -126,11 +128,23 @@ export function ErrorState({
 }
 
 /** 某一段缺失时的一行灰字。不拿旧内容顶替。 */
-export function SectionStateRow({ name, status, reason }: { name: string; status: Status; reason: string | null }) {
+export function SectionStateRow({
+  name,
+  status,
+  reason,
+  unfrozen,
+}: {
+  name: string
+  status: Status
+  reason: string | null
+  /** 快照里"未冻结"表示为该段缺失加标签 */
+  unfrozen?: boolean
+}) {
   if (status === 'ok') return null
   return (
     <div data-testid="section-state" className="border-b border-line px-[14px] py-[9px] text-[13px] text-sub">
-      {name}：{statusLabel(status, null, reason)}
+      {name}：{unfrozen ? <StatusPill text="未冻结" /> : null}
+      {statusLabel(status, null, reason)}
     </div>
   )
 }

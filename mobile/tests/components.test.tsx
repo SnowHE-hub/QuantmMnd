@@ -75,7 +75,7 @@ describe('错误态', () => {
     const el = screen.getByTestId('error-state')
     expect(el.dataset.kind).toBe(kind)
     expect(el.textContent).toContain('昨晚的生产没有完成')
-    expect(el.textContent).toContain('不显示旧内容')
+    expect(el.textContent).toContain('不拿旧内容顶替')
     expect(el.textContent).toContain('FAILED step=x rc=2')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })

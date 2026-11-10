@@ -1,17 +1,24 @@
-import { EmptyState, Bar } from '../components/status'
-import { useSecureScreen } from '../native/privacyScreen'
+import { PageHead } from '../components/layout'
+import { Bar, EmptyState } from '../components/status'
+import type { SecureState } from '../native/privacyScreen'
 
-// 账本标签下的"我的持仓"。页面内容排在后面的阶段做，这里先把禁止截图接上：
-// 只要这一页在屏幕上，系统就拒绝截图和录屏，最近任务里也不显示内容。
+// 账本标签下的"我的持仓"。页面内容排在后面的阶段做。
+// 这一页属于个人层：禁止截图没有确认打开时，什么内容都不画。
 // v1 只做比例版，页面上没有任何金额位置（主控裁决 D3）。
-export function Holdings() {
-  useSecureScreen(true)
-  return (
-    <div data-testid="holdings">
-      <div className="border-b border-line px-[14px] pb-2.5 pt-[14px]">
-        <h3 className="m-0 text-base font-semibold">我的持仓</h3>
-        <div className="mt-0.5 text-[12.5px] text-sub">只读 · 比例版 · 这一页禁止截图和录屏</div>
+export function Holdings({ secure }: { secure: SecureState }) {
+  if (secure !== 'ok') {
+    return (
+      <div data-testid="holdings" data-view="hidden">
+        <PageHead title="我的持仓" />
+        <Bar tone="amber" testId="secure-hidden">
+          {secure === 'pending' ? '正在确认禁止截图已经打开。' : '禁止截图没有打开，这一页的内容不显示。'}
+        </Bar>
       </div>
+    )
+  }
+  return (
+    <div data-testid="holdings" data-view="shown">
+      <PageHead title="我的持仓" sub="只读 · 比例版 · 这一页禁止截图和录屏" />
       <Bar tone="fix">这一页还没有接数据。</Bar>
       <EmptyState
         title="这里现在没有内容"
