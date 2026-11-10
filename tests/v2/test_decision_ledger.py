@@ -1865,6 +1865,8 @@ def test_research_root_rule_is_deterministic_and_ignores_env_and_mtime(tmp_path,
     assert pk.root == b and not pk.is_primary and pk.usable
     assert rr.pick("2026-11-10", "brain_memo.json", a, usable=rr.memo_usable).path is None
     assert rr.roots_for("2026-11-10", a) == [a] and rr.roots_for(D17, a) == [a, b] and rr.roots_for("2026-12-01", a) == [a, b]
+    assert rr.roots_for(D17, a, allow_claude=False) == [a]
+    assert rr.pick(D17, "brain_memo.json", a, usable=rr.memo_usable, allow_claude=False).path is None      # 主根那份已删，Claude 根不看
     with pytest.raises(ValueError):
         rr.pick("20261111", "brain_memo.json", a)
     with pytest.raises(ValueError):

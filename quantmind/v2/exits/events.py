@@ -7,8 +7,10 @@ EventSource.scan(代码列表, as_of, 起, 解禁窗口终点) → ({代码: [Ev
 - 巨潮公告：text/cninfo/_parts/<自然日>.parquet，发布日在 [起, as_of]，标题用 quantmind.line_a.evidence.ann_types 的规则分类
   （每日旁路对 14 类另用 MacBERT；这里统一用规则，历史日期也能复现）；
 - 旁路：窗口内每个有每日运行的日子的 bypass（api_analytics.day_outputs(d)['bypass']），只补充上面没覆盖到的证据编号；
-- 大脑：research/daily/<d>/brain_memo.json 的 flags（公开数据推理，不含个人持仓）。读哪个根见 quantmind.v2.research_root：
-  先主根 data/line_a_v2，后 Claude 临时大脑的根 data/line_a_v2_claude（只对 2026-11-11 及以后的运行日）；来自后者的事件 attrs 带 root。
+- 大脑：research/daily/<d>/brain_memo.json 的 flags（公开数据推理，不含个人持仓）。**现在只读主根 data/line_a_v2**：
+  Claude 临时大脑（Haiku，序列 T-056-H）的根 data/line_a_v2_claude 由开关 READ_CLAUDE_BRAIN 控制，默认关
+  （docs/v2/prereg/D1_decision_ledger.md 事后改动 17.7：usage 复核通过、站长知情之前，Haiku 标记不能改变诊断动作）。
+  打开后的读法见 quantmind.v2.research_root（先主根，后 Claude 根，只对 2026-11-11 及以后的运行日），来自 Claude 根的事件 attrs 带 root。
 证据编号沿用 event_monitor 的格式：tushare:<表>:<主键…>、cninfo:ann:<id>；旁路 bypass:<日>:<代码>；大脑 brain:<日>:<代码>。
 缺失的来源在返回的 sources 里写明原因，不当作"没有事件"。
 """
@@ -25,6 +27,7 @@ from quantmind.v2.research_root import claude_root, memo_usable, pick
 ROOT = Path("/home/lenovo/projects/quantmind")
 LAKE = ROOT / "data/lake"
 OUT = ROOT / "data/line_a_v2"
+READ_CLAUDE_BRAIN = False           # 大脑事件读不读 Claude 根。打开只改这一处；打开之前先在 D1 预登记里记一条事后改动（17.7）
 
 
 def _ymd(d) -> str:
@@ -172,7 +175,7 @@ class EventSource:
                     add(EventItem(row.ticker, ds, "bypass", "bypass", f"bypass:{ds}:{row.ticker}",
                                   "旁路事件监测：" + "；".join(str(s) for s in list(row.summaries)[:2]),
                                   {"importance": row.importance, "rules": row.rules, "evidence_ids": new}))
-            pk = pick(ds, "brain_memo.json", self.out, claude=self.claude_out, usable=memo_usable)
+            pk = pick(ds, "brain_memo.json", self.out, claude=self.claude_out, usable=memo_usable, allow_claude=READ_CLAUDE_BRAIN)
             p = pk.path
             if p is not None:
                 n_br += 1

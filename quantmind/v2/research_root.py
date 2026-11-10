@@ -1,6 +1,7 @@
 """quantmind.v2.research_root — 每日研究产物（research/daily/<日>/<文件>）在哪个根.
 
-口径见 docs/v2/prereg/D1_decision_ledger.md 的“事后改动 17”。决策账本冻结、B4 的大脑事件、盘后复盘三处共用。
+口径见 docs/v2/prereg/D1_decision_ledger.md 的“事后改动 17”。决策账本冻结、盘后复盘两处按下面的规则读两个根；
+B4 的大脑事件（exits/events.py）也经过这里，但按 17.7 暂时只读主根（allow_claude=False）。
 
 生产上有两个根（qm-t035 的 scripts/line_a/daily_shadow.sh）：
 - 主根 data/line_a_v2：DeepSeek 连得上时，研究和大脑写这里，日报和网页读这里；
@@ -40,12 +41,12 @@ def claude_root(primary: Path) -> Path:
     return primary.with_name(primary.name + CLAUDE_SUFFIX)
 
 
-def roots_for(d: str, primary: Path, claude: Path | None = None) -> list[Path]:
-    """d 这一天的候选根，按优先顺序。"""
+def roots_for(d: str, primary: Path, claude: Path | None = None, *, allow_claude: bool = True) -> list[Path]:
+    """d 这一天的候选根，按优先顺序。allow_claude=False：任何日期都只看主根。"""
     if not isinstance(d, str) or not _ISO.fullmatch(d):
         raise ValueError(f"日期要写成 YYYY-MM-DD：{d!r}")
     primary = Path(primary)
-    if d < CLAUDE_FROM:
+    if not allow_claude or d < CLAUDE_FROM:
         return [primary]
     return [primary, Path(claude) if claude is not None else claude_root(primary)]
 
@@ -59,13 +60,14 @@ def memo_usable(p: Path, d: str) -> bool:
     return isinstance(m, dict) and m.get("as_of") == d
 
 
-def pick(d: str, name: str, primary: Path, *, claude: Path | None = None, usable: Callable[[Path, str], bool] | None = None) -> Pick:
-    """research/daily/<d>/<name> 取哪个根里的那份。name 只能是单个文件名。"""
+def pick(d: str, name: str, primary: Path, *, claude: Path | None = None, usable: Callable[[Path, str], bool] | None = None,
+         allow_claude: bool = True) -> Pick:
+    """research/daily/<d>/<name> 取哪个根里的那份。name 只能是单个文件名。allow_claude=False：只看主根。"""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError(f"文件名不合法：{name!r}")
     primary = Path(primary)
     have = []
-    for r in roots_for(d, primary, claude):
+    for r in roots_for(d, primary, claude, allow_claude=allow_claude):
         p = r / "research/daily" / d / name
         if not p.exists():
             continue
