@@ -6,7 +6,7 @@ import { RecordSheet } from '../components/RecordSheet'
 import { SECTION_NAME, TodayCard } from '../components/TodayCard'
 import { Bar, Dot, EmptyState, ErrorState, OfflineBar, SectionStateRow, StaleBar, StatusPill, StatusTag } from '../components/status'
 import type { Records } from '../data/recorder'
-import { dualHm, hm, md, mdhm, parseTs, remainText, weekday } from '../lib/time'
+import { dualHm, hm, md, mdhm, parseTs, remainText, weekday } from '../util/time'
 
 const MAX_CARDS = 5
 

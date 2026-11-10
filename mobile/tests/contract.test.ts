@@ -4,7 +4,7 @@ import { STATUSES } from '../src/contract/types'
 import { deriveViewState, isEnvelope, showsContent, statusLabel } from '../src/contract/viewState'
 import { loadToday } from '../src/data/snapshot'
 import { SCENARIOS } from '../src/fixtures'
-import { dualHm, md, parseTs, remainText, weekday } from '../src/lib/time'
+import { dualHm, md, parseTs, remainText, weekday } from '../src/util/time'
 import { FIXTURE_NAMES, fixture, rawFixture } from './helpers'
 
 function env(over: Partial<Envelope<unknown>>): Envelope<unknown> {

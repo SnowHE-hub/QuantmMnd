@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Status, SyncState } from '../contract/types'
 import { statusLabel } from '../contract/viewState'
-import { md, mdhm, parseTs } from '../lib/time'
+import { md, mdhm, parseTs } from '../util/time'
 
 // 通用状态组件。覆盖契约第 3 节的六种 status，加上手机自己的离线状态。
 // 小标签只用灰色和琥珀色（产品方案 4.2 节）。

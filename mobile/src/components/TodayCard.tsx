@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Card, Did, Section } from '../contract/types'
 import type { RecordEntry } from '../data/recorder'
-import { beijingHm, hm, parseTs } from '../lib/time'
+import { beijingHm, hm, parseTs } from '../util/time'
 import { FALSIFY_OPTIONS } from './RecordSheet'
 import { StatusPill } from './status'
 
