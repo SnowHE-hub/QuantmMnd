@@ -11,7 +11,8 @@
 //   D 记录：过期快照上"仍要记为 late"，网关的临时账本里多出记录
 //   E 解锁门：模拟器没有锁屏密码，我的持仓不显示并写明原因
 //   F 时钟偏差：把模拟器时间拨快 20 分钟，页面提示手机时间与电脑相差过大
-//   G 缓存期限：把时间拨快 25 小时，缓存不再显示并提示
+//   G 缓存期限：断网并把时间拨快 25 小时，缓存不再显示并提示
+//   I 决策日志：读同步下来的真数据（不是示例）；设了锁屏密码并输对之后才显示
 //   H 吊销：网关吊销设备后，应用回到配对页，vault 目录清空
 // 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。
 //
@@ -132,9 +133,12 @@ function restoreClock() {
   sh('settings put global auto_time 1')
 }
 
-const stateDir = infoPath.replace(/[^/\\]+$/, '') // 只用来拼出网关状态目录在 Windows 侧的路径
+// 只在模拟器上临时设的锁屏密码，用完清掉
+const PIN = '2580'
+let pinSet = false
+
+// 网关状态目录在 WSL 里；从信息文件的路径拼出它在 Windows 侧的路径
 const winPath = (wsl) => infoPath.replace(/\/tmp\/[^/]+$/, '') + wsl
-void stateDir
 
 try {
   // 装一份干净的
@@ -150,6 +154,9 @@ try {
   let t = await waitText(/配对这台手机/)
   check('A1 第一次打开停在配对页', /配对这台手机/.test(t) && !/需要你决定/.test(t))
   check('A2 配对页的窗口带 SECURE', secureFlag() === true)
+  // 配对码只有 10 分钟、只能用一次：每次跑之前让网关新生成一个
+  writeFileSync(ctlPath, 'paircode')
+  await sleep(2500)
   const code = info().pairing_code_live
   const field = screenText().filter((n) => /EditText/.test(n.cls))[0]
   if (!field) throw new Error('找不到配对码输入框')
@@ -172,10 +179,10 @@ try {
   // ---- B 加密落地 ----
   const v = vault()
   check('B1 vault 目录里有设备编号和快照两份文件', v.includes('device.bin') && v.includes('snapshot.bin'), v.join(' '))
-  const plain = sh(`run-as ${PKG} sh -c 'cat files/vault/snapshot.bin | grep -c -a -e paper_orders -e decision_date'`).trim()
+  const plain = sh(`run-as ${PKG} sh -c 'cat files/vault/snapshot.bin | grep -c -a -e paper_orders -e decision_date; true'`).trim()
   const magic = sh(`run-as ${PKG} sh -c 'head -c 4 files/vault/snapshot.bin'`).trim()
   check('B2 快照文件是密文（搜不到明文关键字）', plain === '0' && magic === 'QMV1', `明文命中 ${plain}，文件头 ${magic}`)
-  const devPlain = sh(`run-as ${PKG} sh -c 'cat files/vault/device.bin | grep -c -a deviceId'`).trim()
+  const devPlain = sh(`run-as ${PKG} sh -c 'cat files/vault/device.bin | grep -c -a deviceId; true'`).trim()
   check('B3 设备编号文件是密文', devPlain === '0')
   const anyCode = sh(`run-as ${PKG} sh -c 'grep -r -c -a ${code} files shared_prefs databases 2>/dev/null | grep -v ":0" | wc -l'`).trim()
   check('B4 应用私有目录里搜不到配对码', anyCode === '0')
@@ -192,7 +199,11 @@ try {
   const before = wslCount(actions)
   await tap('仍要记为 late ›', 'first')
   await tap('照做', 'first')
-  await tap('现在提交')
+  try {
+    await tap('现在提交')
+  } catch {
+    // 撤回窗口只有几秒，读一次屏幕就可能过去了：到点会自己提交，这里不算错
+  }
   t = await waitText(/已记录|没有记录|待发/, 20000)
   await sleep(1500)
   const after = wslCount(actions)
@@ -221,15 +232,43 @@ try {
   check('F2 这时没有清掉任何东西', vault().includes('snapshot.bin') && !/配对这台手机/.test(t))
 
   // ---- G 缓存 24 小时 ----
+  // 断着网做：真实情形是手机离线超过一天。（联着网拨时间的话，网关会先以时钟不对拒绝，那是 F 核对的事）
+  sh('svc wifi disable')
+  sh('svc data disable')
+  await sleep(1500)
   setClockOffset(25 * 3600 * 1000)
   await restart()
   t = await waitText(/超过 24 小时/, 20000)
   check('G1 时间拨快 25 小时：缓存不再显示，并提示已清掉', /超过 24 小时/.test(t) && !/合并 \d+ 条/.test(t))
   check('G2 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'))
   restoreClock()
+  sh('svc wifi enable')
+  sh('svc data enable')
+  await sleep(6000)
   await restart()
   t = await waitText(/合并 \d+ 条/, 30000)
   check('G3 时间调回来之后重新同步到内容，不用重新配对', /合并 \d+ 条/.test(t) && !/配对这台手机/.test(t))
+
+  // ---- I 决策日志读真数据；解锁门的通过路径（给模拟器设一个锁屏密码，结束时清掉） ----
+  writeFileSync(ctlPath, 'export') // 让网关把刚才的记录导出进新的一份快照
+  await sleep(4000)
+  sh(`locksettings set-pin ${PIN}`)
+  pinSet = true
+  await restart()
+  await waitText(/合并 \d+ 条/, 30000)
+  await tap('决策')
+  await sleep(2500)
+  sh(`input text ${PIN}`)
+  await sleep(500)
+  sh('input keyevent 66')
+  t = await waitText(/来源：/, 20000)
+  check('I1 设了锁屏密码并输对之后，决策日志显示出来', /来源：主链加网关日志/.test(t), (/(\d\d-\d\d 到[^\n]*)/.exec(t) ?? [])[1] ?? t.slice(0, 80))
+  check('I2 决策日志没有示例数据的标记，二乘二表写的是服务器的说明', !/示例数据/.test(t) && /不给 0/.test(t))
+  check('I3 重新导出之后，刚才在手机上记的那几条出现在决策日志里（late）', /已记录 [1-9]\d* · 结果可见前 \d+ · late [1-9]/.test(t), (/(待决定 \d+ · 已记录[^\n（]*)/.exec(t) ?? [])[1] ?? '')
+  check('I4 决策日志页的窗口带 SECURE', secureFlag() === true)
+  await tap('今日')
+  sh(`locksettings clear --old ${PIN}`)
+  pinSet = false
 
   // ---- H 吊销 ----
   writeFileSync(ctlPath, 'revoke')
@@ -245,6 +284,7 @@ try {
   check('脚本中途出错', false, String(e && e.message ? e.message : e))
 } finally {
   try {
+    if (pinSet) sh(`locksettings clear --old ${PIN}`)
     restoreClock()
     sh('svc wifi enable')
     sh('svc data enable')

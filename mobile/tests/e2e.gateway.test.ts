@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { ActionRequest, SyncLatest } from '../src/contract/types'
-import { vSyncLatest } from '../src/contract/validate'
+import type { ActionRequest, SyncLatest, UsersDecisions, UsersToday } from '../src/contract/types'
+import { vSyncLatest, vUsersDecisions, vUsersToday } from '../src/contract/validate'
 import { GatewayError, newIdem } from '../src/data/gateway'
-import { makeClock, type Bundle } from '../src/data/snapshot'
+import { makeClock, readDoc, type Bundle } from '../src/data/snapshot'
 import { buildToday } from '../src/data/today'
 import { GwClient, HttpGateway, fetchTransport, memoryDeviceStore, pair, type DeviceStore, type Transport } from '../src/net/client'
 import { sha256Hex } from '../src/net/sign'
@@ -13,16 +13,20 @@ import { SyncError, syncSnapshot } from '../src/net/sync'
 
 // 端到端联调：客户端的签名、同步、读法、回执和动作，对着真的后端网关跑一遍。
 //
-// 网关要先在本机起好：后端 b2 分支的代码、临时目录里的合成数据和临时账本、只监听 127.0.0.1。
+// 网关要先在本机起好：后端 b3 分支（89ccde2）的代码、临时目录里的合成数据和临时账本、只监听 127.0.0.1。
 // 起法见 mobile/README.md。这个测试平时跳过；设了环境变量 QM_E2E_INFO（网关启动时写下的
 // 信息文件的路径）才跑：
 //   QM_E2E_INFO=//wsl.localhost/Ubuntu/tmp/qm_e2e_info.json npx vitest run tests/e2e.gateway.test.ts
+// 再设 QM_E2E_CTL（网关的控制文件）时，多跑"记录之后重新导出，决策日志里有刚记的那几条"；
+// 网关起的时候给了 QM_E2E_UC_PORT 时，多跑用户链模式的那一条。
 //
 // 它不连任何生产地址：信息文件里写的端口只在 127.0.0.1 上。
 
 const INFO_PATH = process.env.QM_E2E_INFO
 const enabled = !!INFO_PATH && existsSync(INFO_PATH)
 const d = enabled ? describe : describe.skip
+const CTL_PATH = process.env.QM_E2E_CTL
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 interface Info {
   data_date: string
@@ -31,6 +35,9 @@ interface Info {
   pairing_code: string
   port_a: number
   port_b: number
+  port_uc?: number
+  exports?: number
+  export_error?: string
 }
 
 d('对着本机的后端网关端到端联调', () => {
@@ -74,7 +81,7 @@ d('对着本机的后端网关端到端联调', () => {
     expect(res.latest.data_date).toBe(info.data_date)
     expect(res.skipped).toEqual([])
     const keys = Object.keys(bundle.files)
-    for (const f of ['judge/status.json', 'judge/calendar.json', 'judge/regime.json', 'judge/paper_summary.json', 'research/paper_orders.json', 'research/veto_summary.json', 'ops/health.json', 'ops/ledger.json', 'me/today.json']) {
+    for (const f of ['judge/status.json', 'judge/calendar.json', 'judge/regime.json', 'judge/paper_summary.json', 'research/paper_orders.json', 'research/veto_summary.json', 'ops/health.json', 'ops/ledger.json', 'me/today.json', 'me/decisions.json']) {
       expect(keys).toContain(`${info.data_date}/${f}`)
     }
     expect(res.nFiles).toBe(keys.length)
@@ -118,7 +125,36 @@ d('对着本机的后端网关端到端联调', () => {
     expect(m.noAction.length).toBeGreaterThan(0)
   })
 
-  it('回执和动作：合并卡用卡片编号，服务器展开；回执先于动作；响应带 n、items、replay、receipt_where', async () => {
+  it('后端 B3：真的 me/decisions.json 过结构校验；二乘二表为空并带说明；还没有任何记录', () => {
+    const doc = readDoc<UsersDecisions>(bundle, 'me', 'decisions.json', vUsersDecisions)
+    expect(doc).not.toBeNull()
+    expect(doc!.env.status).toBe('ok')
+    const x = doc!.env.data!
+    expect(x.summary).toBeNull()
+    expect(x.summary_note).toContain('不给 0')
+    expect(x.mode).toBe('主链加网关日志')
+    expect(x.incomplete_batches).toBe(0)
+    expect(x.voided_batches).toEqual({ n: 0, n_actions: 0 })
+    expect(x.window.to).toBe(info.data_date)
+    expect(x.days.length).toBeGreaterThan(0)
+    expect(x.days[0].decision_date).toBe(info.data_date)
+    expect(x.days[0].recorded).toBe(0)
+    expect(x.days[0].pending).toBeGreaterThan(0)
+    expect(x.days[0].items).toEqual([])
+  })
+
+  it('后端 B3：真的 me/today.json 里合并卡带 recorded_items 和 total_items', () => {
+    const doc = readDoc<UsersToday>(bundle, 'me', 'today.json', vUsersToday)
+    const card = doc!.env.data!.items[`card:${info.data_date}:paper_orders`]
+    expect(card.my_status).toBe('未记录')
+    expect(card.recorded_items).toBe(0)
+    expect(card.total_items).toBeGreaterThan(1)
+    const m = buildToday(bundle, makeClock(bundle, new Date(info.now))).cards.find((c) => c.merged)!
+    expect(m.total_items).toBe(card.total_items)
+    expect(m.n_items).toBe(card.total_items)
+  })
+
+  it('回执和动作：合并卡用卡片编号，服务器展开；回执先于动作；响应带 n、batch_n、items、replay、receipt_where', async () => {
     const gw = new HttpGateway(a)
     const card = buildToday(bundle, makeClock(bundle, new Date(info.now))).cards.find((c) => c.merged)!
     const seen = await gw.seen({ ref_kind: card.view_ref.ref_kind, ref: card.view_ref.ref, item_id: card.item_id, client: '0.1.0' })
@@ -129,6 +165,7 @@ d('对着本机的后端网关端到端联调', () => {
     const req: ActionRequest = { idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did: '照做', falsify_code: 'underperform_pool_20d', confidence: '中', client: '0.1.0' }
     const r = (await gw.act(req)).data!
     expect(r.n).toBe(card.n_items)
+    expect(r.batch_n).toBe(card.n_items)
     expect(r.items).toHaveLength(card.n_items)
     expect(r.items.every((x) => x.item_id.startsWith(`${info.data_date}:paper_orders:`))).toBe(true)
     expect(r.seen).toBe(true)
@@ -143,6 +180,56 @@ d('对着本机的后端网关端到端联调', () => {
     expect(replay.items).toEqual(r.items)
 
     await expect(gw.act({ ...req, did: '不照做' })).rejects.toMatchObject({ httpStatus: 409, code: 'idem' })
+  })
+
+  it('后端 B3：记录之后重新导出再同步，决策日志里有刚记的那几条（逐条、主链、有回执、信心和证伪代码对得上），今日的合并卡全部记完', async () => {
+    if (!CTL_PATH) return
+    writeFileSync(CTL_PATH, 'export')
+    let after: Info = info
+    for (let i = 0; i < 40; i++) {
+      await sleep(500)
+      after = JSON.parse(readFileSync(INFO_PATH!, 'utf8')) as Info
+      if ((after.exports ?? 0) > 0 || after.export_error) break
+    }
+    expect(after.export_error).toBeUndefined()
+    expect(after.exports).toBe(1)
+    // 重新导出用的是"几天之后"的时刻，所以从那个网关同步
+    const res = await syncSnapshot(b, { data_date: info.data_date, generation: (JSON.parse(bundle.latestRaw!) as { generation: string }).generation })
+    const x = readDoc<UsersDecisions>(res.bundle, 'me', 'decisions.json', vUsersDecisions)!.env.data!
+    const day = x.days.find((y) => y.decision_date === info.data_date)!
+    const n = buildToday(bundle, makeClock(bundle, new Date(info.now))).cards.find((c) => c.merged)!.n_items
+    expect(day.recorded).toBe(n)
+    expect(day.items).toHaveLength(n)
+    for (const it of day.items) {
+      expect(it).toMatchObject({ section: 'paper_orders', did: '照做', timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'underperform_pool_20d', confidence: '中', chain: '主链', scorable: true })
+      expect(it.hash).toMatch(/^[0-9a-f]{10}$/)
+    }
+    expect(x.mode).toBe('主链加网关日志')
+    expect(x.incomplete_batches).toBe(0)
+    expect(x.summary).toBeNull()
+    const t = readDoc<UsersToday>(res.bundle, 'me', 'today.json', vUsersToday)!.env.data!
+    const card = t.items[`card:${info.data_date}:paper_orders`]
+    expect(card.my_status).toBe('照做')
+    expect(card.recorded_items).toBe(card.total_items)
+  })
+
+  it('后端 B3：用户链模式下同一个编号内容不同，返回第一次的结果并标重放（不再 409）；回执和动作记在用户链', async () => {
+    if (!info.port_uc) return
+    const uc = new GwClient({ base: `http://127.0.0.1:${info.port_uc}`, transport: fetchTransport, store, clock: () => new Date(info.now) })
+    const gw = new HttpGateway(uc)
+    const card = buildToday(bundle, makeClock(bundle, new Date(info.now))).cards.find((c) => c.merged)!
+    const seen = await gw.seen({ ref_kind: card.view_ref.ref_kind, ref: card.view_ref.ref, item_id: card.item_id, client: '0.1.0' })
+    expect(seen.data!.where).toBe('用户链')
+    const req: ActionRequest = { idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did: '不照做', confidence: '低', client: '0.1.0' }
+    const first = (await gw.act(req)).data!
+    expect(first.replay).toBe(false)
+    expect(first.receipt_where).toBe('用户链')
+    expect(first.batch_n).toBe(card.n_items)
+    expect(first.seen).toBe(true)
+    const other = (await gw.act({ ...req, did: '照做' })).data!
+    expect(other.replay).toBe(true)
+    expect(other.seq).toBe(first.seq)
+    expect(other.items).toEqual(first.items)
   })
 
   it('网关的拒绝：时间字段、个人持仓行、不存在的版本、写法不对的幂等编号', async () => {
