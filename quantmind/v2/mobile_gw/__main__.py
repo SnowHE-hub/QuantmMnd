@@ -5,11 +5,11 @@
   python -m quantmind.v2.mobile_gw devices                   列出设备（不打印公钥）
   python -m quantmind.v2.mobile_gw revoke --device d…        吊销一台设备，立即生效
 
-环境变量：QM_MOBILE_EXPORT_ROOT（快照目录，缺省 ~/qm_app/snapshots）、QM_DECISION_LEDGER_DIR（账本目录）、
-QM_MOBILE_GW_STATE（网关状态目录，缺省 ~/.local/state/qm-mobile）、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
+环境变量：QM_MOBILE_EXPORT_ROOT（快照目录）、QM_DECISION_LEDGER_DIR（账本目录）、QM_MOBILE_GW_STATE（网关状态目录）：
+三个都必须显式设，没有缺省值。账本目录指向生产数据目录时，serve 还要加 --production-ledger 才肯起来、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
 QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）、
 QM_DECISION_USER_CHAIN=1（增补 W15.1：回执和动作写进按用户的链；缺省不设，走退路）。
-只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。TLS 证书和私钥放在仓库外。
+只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。监听局域网地址必须带 TLS。TLS 证书和私钥放在仓库外。
 """
 from __future__ import annotations
 
@@ -29,24 +29,38 @@ from quantmind.v2.mobile_gw.app import (
     READ_PER_MIN,
     WRITE_PER_MIN,
     Config,
+    ConfigError,
     Gateway,
     Request,
+    check_config,
 )
 from quantmind.v2.mobile_gw.state import State, StateError
 
-LEDGER = Path("/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger")
+REQUIRED = ("QM_MOBILE_EXPORT_ROOT", "QM_DECISION_LEDGER_DIR", "QM_MOBILE_GW_STATE")
 
 
-def config_from_env() -> Config:
+def state_from_env() -> State:
+    """配对、列设备、吊销只用状态目录。它也必须显式给。"""
+    p = os.environ.get("QM_MOBILE_GW_STATE")
+    if not p:
+        raise ConfigError("没有设 QM_MOBILE_GW_STATE。网关的目录一律显式配置，没有缺省值")
+    return State(Path(p))
+
+
+def config_from_env(*, production_ledger: bool = False) -> Config:
+    """三个目录都必须显式给，没有任何缺省值（Judge B2 的 BL-3）：以前账本目录缺省是生产主链，照着说明敲一行就会写进去。"""
     env = os.environ.get
+    missing = [k for k in REQUIRED if not env(k)]
+    if missing:
+        raise ConfigError("没有设 " + "、".join(missing) + "。网关的目录一律显式配置，没有缺省值；联调和测试用临时目录")
     gate = None
     if env("QM_MOBILE_GW_GATE_FILE"):
         gate = Path(env("QM_MOBILE_GW_GATE_FILE")).read_text(encoding="utf-8").strip() or None
-    return Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT") or Path.home() / "qm_app/snapshots"),
-                  ledger_dir=Path(env("QM_DECISION_LEDGER_DIR") or LEDGER),
-                  state=State(Path(env("QM_MOBILE_GW_STATE") or Path.home() / ".local/state/qm-mobile")), gate=gate,
-                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
-                  user_chain=us.enabled())
+    cfg = Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT")), ledger_dir=Path(env("QM_DECISION_LEDGER_DIR")), state=state_from_env(), gate=gate,
+                 read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
+                 user_chain=us.enabled(), production_ledger=production_ledger)
+    check_config(cfg)
+    return cfg
 
 
 def check_host(host: str) -> None:
@@ -90,6 +104,8 @@ def make_handler(gw: Gateway):
 
 def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
     check_host(host)
+    if not ipaddress.ip_address(host).is_loopback and not (cert and key):
+        raise ValueError("监听局域网地址必须带 TLS（--tls-cert 和 --tls-key）。不带 TLS 只能监听本机，由前面的 nginx 终止 TLS")
     srv = ThreadingHTTPServer((host, port), make_handler(gw))
     srv.daemon_threads = True
     if cert and key:
@@ -108,6 +124,7 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=8791)
     s.add_argument("--tls-cert")
     s.add_argument("--tls-key")
+    s.add_argument("--production-ledger", action="store_true", help="账本目录指向生产数据目录时必须显式给。联调和测试不要给")
     p = sub.add_parser("pair")
     p.add_argument("--uid", default="u01")
     sub.add_parser("devices")
@@ -115,25 +132,26 @@ def main(argv=None) -> int:
     r.add_argument("--device", required=True)
     a = ap.parse_args(argv)
     try:
-        cfg = config_from_env()
-    except (StateError, OSError) as e:
-        print(e, file=sys.stderr)
+        state = state_from_env() if a.cmd != "serve" else None
+        cfg = config_from_env(production_ledger=a.production_ledger) if a.cmd == "serve" else None
+    except (ConfigError, StateError, OSError) as e:
+        print(f"起不来：{e}", file=sys.stderr)
         return 2
     if a.cmd == "pair":
         try:
-            code = cfg.state.new_pairing_code(a.uid, utcnow())
+            code = state.new_pairing_code(a.uid, utcnow())
         except StateError as e:
             print(e, file=sys.stderr)
             return 2
         print(json.dumps({"uid": a.uid, "code": code, "valid_seconds": 600}, ensure_ascii=False))       # 码只在这里出现一次，磁盘上只有它的哈希
         return 0
     if a.cmd == "devices":
-        ds = cfg.state.devices()
+        ds = state.devices()
         print(json.dumps([{"device": k, **{x: v.get(x) for x in ("uid", "role", "name", "created_at", "revoked_at")}} for k, v in ds.items()],
                          ensure_ascii=False))
         return 0
     if a.cmd == "revoke":
-        ok = cfg.state.revoke(a.device, utcnow())
+        ok = state.revoke(a.device, utcnow())
         print(json.dumps({"device": a.device, "revoked": ok}, ensure_ascii=False))
         return 0 if ok else 2
     try:

@@ -54,6 +54,22 @@
 
 `REHASHED` 是 `test_verify_catches_tamper_even_after_full_rehash` 的 29 种改法：每一种改完都把整条链的哈希和链头重算一遍，链自身是自洽的，只有跨链检查抓得住。`RAW` 是另外 7 种不重算哈希的（改内容、删行、对调、截尾、重放）。
 
+### 2.1 增补 W16（事后改动：晚于 W 代码 `d122df4`，早于任何 W 事件）
+
+W16 的文档提交是 `819547b`，它之后才改的代码。
+
+| 增补 | 规定 | 代码 | 测试 |
+|---|---|---|---|
+| W16.1 | 用户链第三种事件 `void`；只能作废不完整的批；只有命令行能写 | `users.write_void`、`USER_KINDS`；命令行 `void-batch` | `test_w16_void_recovers_…`、`test_w16_only_incomplete_batches_can_be_voided`、`test_w16_void_via_cli_…` |
+| W16.1 第 5 条 | `verify` 对被作废的批放宽条数、连续、条目集合三项，改查子集和序号不重复；`void` 指向完整的批、不存在的批、作废后又写，都失败 | `verify_user`、`_check_batch(voided=…)`、`batch_state` | `test_w16_verify_checks_void_events`（8 种） |
+| W16.1 第 6 条 | 被作废的批里的动作不算数 | `users.live_rows`、`merged_actions` | `test_w16_void_recovers_…` |
+| W16.2 | 同一批用同一个时刻，`recorded_at`、`late` 批内相同 | `Chain.append_many` 锁内只取一次时钟；`BATCH_SAME` | `test_w16_same_instant_for_the_whole_batch` |
+| W16.3 | 退路的半批：已写入的各算一条；单列不完整的批数 | 网关 `incomplete_batches`；`decisions.json` 的 `incomplete_batches` | 网关 `test_bl2a_…` |
+| W16.4 | 合并卡有的条目有记录、有的没有：`部分写入` | 导出 `users_today` | 导出 `test_users_today_my_status_follows_the_chain`、网关 `test_decisions_json_in_fallback_mode` |
+| W16.5 | 重放不重写：先记“准备写”，重放时到链上认领 | 网关 `h_action` | 网关 `test_bl2a_…` 两条 |
+
+另外两处与截止时刻有关的改动（Judge B2 的 BL-1），不改口径，只是不再写错的值：`users.next_session_for` 先用冻结事件自己记的下一交易日，再拿日历核对；日历不含这个决策日时不信它（`Calendar.next_session` 对早于起点的日期不报错，会返回日历的第一天）；两边不一致或都没有就拒绝。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
@@ -118,6 +134,7 @@
 | `items[].seen` | 有回执且版本是当前冻结版：“看到了当前冻结版”；有回执但版本不同：“看到的是旧版”；没有：“没有看到回执” |
 | `items[].hash` | 前 10 位 |
 | `summary` | 恒为空（W6 没有实现）。`summary_note` 写明原因 |
+| `incomplete_batches`、`voided_batches` | 没写完的批的个数（退路：网关日志里登记了 n 条、写成的不足 n 条；用户链：不完整且还没有作废的批）；已经作废的批的个数和动作条数 |
 | `window`、`mode` | 时间窗；现在读的是哪种模式 |
 
 - 合并卡在这里是逐条的：一次点击写了几条，就列几条。

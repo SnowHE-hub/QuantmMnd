@@ -68,6 +68,23 @@ class Chain:
             return []
         return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
+    def _scan(self) -> tuple[dict | None, set]:
+        """调用方已经持锁。追加只需要最后一行和全部唯一键：逐行读，不把整条链留在内存里。
+
+        以前这里是 _read()，把整条链解析成对象，内存是文件大小的七八倍；常驻的网关每写一条就来一次。
+        """
+        if not self.path.exists():
+            return None, set()
+        last, keys = None, set()
+        with open(self.path, "rb") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                last = json.loads(line)
+                if last.get("key") is not None:
+                    keys.add(last["key"])
+        return last, keys
+
     def append(self, event: dict, *, block: bool = True) -> dict:
         """写一条事件，返回完整记录。调用方不能指定受保护字段。
 
@@ -98,15 +115,14 @@ class Chain:
                 fcntl.flock(lk, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
-            rows = self._read()
-            have = {r.get("key") for r in rows}
+            last, have = self._scan()
             for key in new_keys:
                 if key in have:
                     raise DuplicateKeyError(key)
             now = self.clock()
-            if rows and now < parse_ts(rows[-1]["recorded_at"]):
-                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {rows[-1]['recorded_at']}")
-            seq, prev, recs = (rows[-1]["seq"] if rows else 0), (rows[-1]["hash"] if rows else GENESIS), []
+            if last is not None and now < parse_ts(last["recorded_at"]):
+                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {last['recorded_at']}")
+            seq, prev, recs = (last["seq"] if last else 0), (last["hash"] if last else GENESIS), []
             for event in events:
                 seq += 1
                 rec = {"schema": SCHEMA, **event, "seq": seq, "recorded_at": iso(now), "prev_hash": prev}

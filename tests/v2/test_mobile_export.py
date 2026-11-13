@@ -18,6 +18,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from quantmind.v2 import research_root
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, iso
@@ -100,11 +101,11 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     pd.DataFrame({"state": states, "raw_state": states, "warmup": [False] * len(idx)}, index=idx).to_parquet(rd / f"regime_{D}.parquet")
     _w(rd / f"regime_{D}.manifest.json", {"rule_version": "regime-v3-test", "end": D})
     _w(data / "v2/regime/regime-v4-test" / f"regime_v4_{D}.manifest.json", {"end": D})
-    rs = claude / "research/daily" / D
+    rs = data / "research/daily" / D                       # 11-06 早于 Claude 根的生效日：只看主根（D1 事后改动 17）
     _w(rs / "status.json", {"as_of": D, "state": "partial", "n_selected": 5, "n_ok": 4, "by_status": {"ok": 4, "budget": 1}, "cost_rmb": 987654.32,
                             "ledger": "/x/金丝雀账户甲.jsonl", "day_spent_usd": 0.33, "daily_cap_usd": 0.5, "temporary_until": "2026-11-30",
                             "cap_stop": "日上限：已用 987654.32"})
-    _w(rs / "brain_memo.json", {"flags": [{"ticker": "688999.SH", "note": "CANARYNOTE 金丝雀账户甲 987654.32"}]})
+    _w(rs / "brain_memo.json", {"as_of": D, "flags": [{"ticker": "688999.SH", "note": "CANARYNOTE 金丝雀账户甲 987654.32"}]})
     _w(rs / "brain_status.json", {"state": "ok", "n_flags": 4, "usage_a0": {"cost_usd": 31415926}})
     _w(logs / "cron.log", "\n".join([
         "2026-11-06 00:30:05 END=2026-11-05 LAST=2026-11-04 open=1", "2026-11-06 03:10:00 done 2026-11-05",
@@ -150,7 +151,7 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     for p in logs.rglob("*"):
         if p.is_file():
             os.utime(p, (MTIME, MTIME))
-    return src.Paths(data_root=data, research_roots=(claude, data), log_dir=logs, lake=lake, out_root=tmp / "qm_app/snapshots",
+    return src.Paths(data_root=data, claude_root=claude, log_dir=logs, lake=lake, out_root=tmp / "qm_app/snapshots",
                      marker=tmp / "qm_app/export.enabled", allow_roots=(tmp,), gw_state=tmp / "state/qm-mobile")
 
 
@@ -187,7 +188,7 @@ def test_disabled_by_default_reads_and_writes_nothing(tmp_path, monkeypatch, cap
 def _cli_env(monkeypatch, paths):
     monkeypatch.setenv("QM_MOBILE_EXPORT_ROOT", str(paths.out_root))
     monkeypatch.setenv("QM_MOBILE_EXPORT_DATA_ROOT", str(paths.data_root))
-    monkeypatch.setenv("QM_MOBILE_EXPORT_RESEARCH_ROOTS", ":".join(str(x) for x in paths.research_roots))
+    monkeypatch.setenv("QM_MOBILE_EXPORT_CLAUDE_ROOT", str(paths.claude_root))
     monkeypatch.setenv("QM_MOBILE_EXPORT_LOG_DIR", str(paths.log_dir))
     monkeypatch.setenv("QM_MOBILE_EXPORT_LAKE", str(paths.lake))
     monkeypatch.setenv("QM_MOBILE_EXPORT_ALLOW_ROOT", str(paths.out_root.parent.parent))
@@ -240,7 +241,7 @@ def test_symlink_cannot_smuggle_output_or_sources_into_a_personal_dir(world, tmp
     (tmp_path / "repo/.git").mkdir(parents=True)
     (tmp_path / "plain").symlink_to(tmp_path / "repo")
     for kw in ({"out_root": tmp_path / "innocent/snapshots"}, {"data_root": tmp_path / "innocent"}, {"log_dir": tmp_path / "innocent/logs"},
-               {"research_roots": (tmp_path / "innocent",)}, {"out_root": tmp_path / "plain/snapshots"}):
+               {"claude_root": tmp_path / "innocent"}, {"out_root": tmp_path / "plain/snapshots"}):
         with pytest.raises(ValueError):
             src.Paths(**{**world.__dict__, **kw}).check()
         with pytest.raises(ValueError):
@@ -399,7 +400,7 @@ def test_each_missing_source_marks_its_step_missing(world, victim, sid, judge_fi
 
 
 def test_missing_research_and_brain(world):
-    shutil.rmtree(world.research_roots[0] / "research/daily" / D)
+    shutil.rmtree(world.data_root / "research/daily" / D)
     export(world)
     s = steps(world)
     assert s["research"]["status"] == "missing" and s["brain"]["status"] == "missing"
@@ -608,7 +609,7 @@ def test_health_step_shape(world):
     assert s["research"]["detail"]["by_status"] == [{"state": "budget", "n": 1}, {"state": "ok", "n": 4}]
     assert s["research"]["detail"]["llm_quota"] == {"day_spent_usd": 0.33, "daily_cap_usd": 0.5, "temporary_until": "2026-11-30", "cap_stopped": True,
                                                     "breach": False}
-    assert s["regime_v4"]["labels"] == ["待验证"] and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    assert s["regime_v4"]["labels"] == ["待验证"] and s["brain"]["detail"]["root"] == "line_a_v2"
 
 
 # ---------------------------------------------------------------------------- 原子性
@@ -783,7 +784,7 @@ print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
     home.mkdir()
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(REPO), "QM_MOBILE_EXPORT": "1",
            "QM_MOBILE_EXPORT_ROOT": str(world.out_root), "QM_MOBILE_EXPORT_DATA_ROOT": str(world.data_root),
-           "QM_MOBILE_EXPORT_RESEARCH_ROOTS": ":".join(str(x) for x in world.research_roots), "QM_MOBILE_EXPORT_LOG_DIR": str(world.log_dir),
+           "QM_MOBILE_EXPORT_CLAUDE_ROOT": str(world.claude_root), "QM_MOBILE_EXPORT_LOG_DIR": str(world.log_dir),
            "QM_MOBILE_EXPORT_LAKE": str(world.lake), "QM_MOBILE_EXPORT_ALLOW_ROOT": str(tmp_path)}
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
     line = next(x for x in r.stdout.splitlines() if x.startswith("RESULT "))
@@ -1041,8 +1042,9 @@ def test_users_today_fresh(world):
     assert set(t) == {"decision_date", "items", "personal_cards", "personal_note", "system", "no_action", "empty_reasons", "failure", "review"}
     assert t["decision_date"] == D and t["personal_cards"] == [] and t["review"] is None and t["failure"] is None
     assert sorted(t["items"]) == sorted([*PO, CARD])
-    for v in t["items"].values():
-        assert v == {"my_status": "未记录", "recordable": {"can": True, "reason": None}}
+    for k, v in t["items"].items():
+        extra = {"recorded_items": 0, "total_items": 2} if k == CARD else {}
+        assert v == {"my_status": "未记录", "recordable": {"can": True, "reason": None}} | extra
     assert t["system"] == {"artifacts_ready_at": "2026-11-06T23:53:01.000000+08:00", "late": False, "frozen_sections": 3, "total_sections": 4}
     assert {"text": "盘前候选 1 只，不需要逐条决定", "hint": "在研究页查看"} in t["no_action"]
     assert {"text": "否决命中 1 条，已排除在候选之外", "hint": None} in t["no_action"]
@@ -1057,7 +1059,8 @@ def test_users_today_my_status_follows_the_chain(world):
     act(world, PO[0], "照做")
     export(world)
     t = today(world)["items"]
-    assert t[PO[0]]["my_status"] == "照做" and t[PO[1]]["my_status"] == "未记录" and t[CARD]["my_status"] == "照做"
+    assert t[PO[0]]["my_status"] == "照做" and t[PO[1]]["my_status"] == "未记录"
+    assert t[CARD]["my_status"] == "部分写入" and (t[CARD]["recorded_items"], t[CARD]["total_items"]) == (1, 2)      # 不能显示成照做（W16.4）
     act(world, PO[1], "不照做")
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     t = today(world)["items"]
@@ -1071,7 +1074,11 @@ def test_users_today_late_action_and_past_deadline(world):
     act(world, PO[0], "照做", when=datetime(2026, 11, 9, 8, 0, tzinfo=UTC))        # 北京 11-09 16:00，过了截止
     export(world, now=datetime(2026, 11, 9, 8, 30, tzinfo=UTC), data_date=D)       # 这时 11-09 已收盘，D 落后
     t = today(world)["items"]
-    assert t[PO[0]]["my_status"] == "late" and t[CARD]["my_status"] == "late"
+    assert t[PO[0]]["my_status"] == "late" and t[CARD]["my_status"] == "部分写入"
+    act(world, PO[1], "照做", when=datetime(2026, 11, 9, 8, 10, tzinfo=UTC))
+    export(world, now=datetime(2026, 11, 9, 8, 40, tzinfo=UTC), data_date=D)
+    t = today(world)["items"]
+    assert t[CARD]["my_status"] == "late"                                               # 两条都记了，都过了截止
     assert t[CARD]["recordable"]["can"] is False and D in t[CARD]["recordable"]["reason"] and "late" in t[CARD]["recordable"]["reason"]
 
 
@@ -1106,3 +1113,48 @@ def test_users_today_failure_block(world):
     t = today(world)
     assert t["failure"] == {"raw": "夜间生产失败（原话：FAILED），之后没有见到完成标记", "runbook": None, "last_success": D}
     assert doc(world, "users/u01/today.json")["status"] == "stale"
+
+
+# ============================================================================ 研究产物的根：共用 research_root.pick（D1 事后改动 17）
+ON = "2026-11-11"                    # Claude 根的生效日
+
+
+def _research(root: Path, d: str, state: str, memo_ok: bool = True) -> None:
+    rs = root / "research/daily" / d
+    _w(rs / "status.json", {"as_of": d, "state": state, "n_selected": 1, "n_ok": 1, "by_status": {"ok": 1}})
+    _w(rs / "brain_memo.json", {"as_of": d, "flags": []} if memo_ok else {})
+    _w(rs / "brain_status.json", {"state": state, "n_flags": 0})
+
+
+def _steps_on(world, d=ON):
+    _cron(world, [f"2026-11-12 02:53:01 done {d}"])
+    export(world, now=datetime(2026, 11, 11, 20, 0, tzinfo=UTC), data_date=d)
+    return {s["id"]: s for s in doc(world, "ops/health.json", d)["data"]["steps"]}
+
+
+def test_research_root_is_picked_by_the_shared_rule_main_root_first(world):
+    assert research_root.CLAUDE_FROM == ON
+    _research(world.data_root, ON, "ok")
+    _research(world.claude_root, ON, "partial")
+    s = _steps_on(world)                                                                 # 两个根都有：取主根
+    assert s["research"]["detail"]["root"] == "line_a_v2" and s["research"]["detail"]["state_raw"] == "ok"
+    assert s["brain"]["detail"]["root"] == "line_a_v2" and s["brain"]["status"] == "ok"
+    pk = world.research_pick(ON, "brain_memo.json")
+    assert pk == research_root.pick(ON, "brain_memo.json", world.data_root, claude=world.claude_root, usable=research_root.memo_usable)      # 与冻结同一个函数、同样的参数
+
+
+def test_research_root_falls_back_to_claude_only_from_the_effective_day(tmp_path):
+    w = make_world(tmp_path)
+    _research(w.claude_root, ON, "partial")
+    s = _steps_on(w)                                                                     # 主根没有、Claude 根有、日期在生效日当天：取 Claude 根
+    assert s["research"]["detail"]["root"] == "line_a_v2_claude" and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    _research(w.data_root, ON, "ok", memo_ok=False)                                      # 主根的备忘是空对象（没得出备忘）：不可用，用 Claude 根的
+    s = _steps_on(w)
+    assert s["research"]["detail"]["root"] == "line_a_v2" and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    early = "2026-11-10"
+    _research(w.claude_root, early, "partial")                                           # 生效日之前：Claude 根不算数
+    s = _steps_on(w, early)
+    assert s["research"]["status"] == "missing" and s["brain"]["status"] == "missing"
+    text = (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8") + (REPO / "quantmind/v2/mobile_export/sources.py").read_text(encoding="utf-8")
+    assert "research_roots" not in text and "line_a_v2_claude" not in text                # 导出里不再有自己的一套顺序
+    assert src.Paths().research_claude == Path("/home/lenovo/projects/quantmind/data/line_a_v2_claude")

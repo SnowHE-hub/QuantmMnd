@@ -135,7 +135,7 @@ def rewrite(chain: Chain, rows: list[dict], rehash: bool = True) -> None:
 
 # ---------------------------------------------------------------------------- W1、W2：目录与链
 def test_user_chain_accepts_only_seen_and_user_action_and_main_chain_refuses_seen(led):
-    assert us.USER_KINDS == ("seen", "user_action") and KINDS == ("freeze", "drift", "user_action", "score", "view")      # 主链的事件类型没有动
+    assert us.USER_KINDS == ("seen", "user_action", "void") and KINDS == ("freeze", "drift", "user_action", "score", "view")      # 主链的事件类型没有动
     uc = us.user_chain(led.root, "u01")
     for kind in ("freeze", "drift", "score", "view"):
         with pytest.raises(ChainError):
@@ -502,7 +502,7 @@ def test_cross_chain_references_must_exist_in_the_other_chains(led):
 
 
 def test_verify_on_missing_or_broken_user_chain(led):
-    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None}
+    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None, "n_void": 0}
     led.act()
     led.chain().path.chmod(0o644)
     led.chain().path.write_text("{不是 JSON\n")
@@ -648,3 +648,127 @@ def test_users_module_is_stdlib_only_and_never_touches_holdings():
     imports = [x for x in text.splitlines() if x.startswith(("import ", "from "))]
     for bad in ("holdings", "pandas", "numpy", "sqlite3", "fastapi", "requests", "exits", "assistant", "mobile_"):
         assert not [x for x in imports if bad in x], bad
+
+
+# ============================================================================ Judge B2 的条件（增补 W16）
+def half_batch(led: Led) -> tuple[str, list[dict]]:
+    """造一个只写进 2 条的 3 条批（哈希链自洽）。"""
+    led.seen(CARD)
+    idem = secrets.token_hex(16)
+    led.act(CARD, idem=idem)
+    rows = led.chain().read()
+    rewrite(led.chain(), rows[:-1], rehash=True)
+    return idem, led.chain().read()
+
+
+def test_w16_void_recovers_an_incomplete_batch(led):
+    idem, rows = half_batch(led)
+    assert not led.verify()["ok"]
+    led.now[0] = T1 + timedelta(minutes=30)
+    v = us.write_void(led.root, "u01", idem, clock=lambda: led.now[0])
+    assert set(v) == {"kind", "key", "batch_id", "reason", "schema", "seq", "recorded_at", "prev_hash", "hash"}
+    assert (v["key"], v["batch_id"], v["reason"]) == (f"void:{idem}", idem, "incomplete_batch")
+    res = led.verify()
+    assert res["ok"] and res["n_void"] == 1                                              # 作废之后校验恢复
+    m, vw_ = led.rows()
+    acts = us.merged_actions(m, vw_, led.chain().read())
+    assert acts == {}                                                                    # 被作废的批里的动作不算数
+    assert [r["kind"] for r in us.live_rows(led.chain().read())] == ["seen", "void"]
+    recs, _ = led.act(CARD)                                                              # 作废之后可以重新记：新的编号，新的一批
+    assert len(recs) == 3 and led.verify()["ok"]
+    acts = us.merged_actions(m, vw_, led.chain().read())
+    assert sorted(acts) == sorted(PO) and all(len(x) == 1 for x in acts.values())
+
+
+def test_w16_only_incomplete_batches_can_be_voided(led):
+    led.seen(CARD)
+    idem = secrets.token_hex(16)
+    led.act(CARD, idem=idem)
+    single, _ = led.act(PO[0])
+    for bad, code in ((idem, "void"), (secrets.token_hex(16), "version"), (single[0]["key"][4:], "version"), ("x", "format"), (None, "format")):
+        with pytest.raises(us.RefusedError) as ex:
+            us.write_void(led.root, "u01", bad)
+        assert ex.value.code == code                                                     # 完整的批、不存在的批号、单条动作，都不能作废
+    assert [r["kind"] for r in led.chain().read()].count("void") == 0 and led.verify()["ok"]
+    root2 = led.root.parent / "led2"
+    idem2, _rows = half_batch(Led(root2, led.cal))
+    later = T1 + timedelta(hours=1)
+    us.write_void(root2, "u01", idem2, clock=lambda: later)
+    with pytest.raises(us.RefusedError) as ex:                                           # 不能作废两次
+        us.write_void(root2, "u01", idem2, clock=lambda: later)
+    assert ex.value.code == "void"
+    for chain in (led.main, led.views):                                                  # 主链和 views/ 链不收作废事件
+        with pytest.raises(ChainError):
+            chain.append({"kind": "void", "key": f"void:{idem}", "batch_id": idem, "reason": "incomplete_batch"})
+
+
+VOID_TAMPER = {
+    "作废一个完整的批": (lambda rows, idem: rows.append(_void_row(rows, idem)), "作废事件指向的是一个完整的批"),
+    "作废一个不存在的批": (lambda rows, idem: rows.append(_void_row(rows, "7" * 32)), "作废事件指向的批号在本链里没有动作"),
+    "作废事件的键与批号不符": (lambda rows, idem: (rows.pop(), rows.append(_void_row(rows, idem) | {"key": "void:" + "6" * 32})), "作废事件的格式不对"),
+    "作废事件的原因被改": (lambda rows, idem: (rows.pop(), rows.append(_void_row(rows, idem) | {"reason": "看了结果不想要了"})), "作废事件的格式不对"),
+    "作废之后这一批又写了动作": (lambda rows, idem: (rows.pop(), rows.insert(2, _void_row(rows, idem))), "作废之后这一批又写了动作"),
+    "被作废的批里混进别的条目": (lambda rows, idem: (rows.pop(), rows[1].update(item_id=PM), rows.append(_void_row(rows, idem))), "不属于被指认的冻结事件"),
+    "被作废的批里序号重复": (lambda rows, idem: (rows.pop(), rows[2].update(batch=rows[2]["batch"] | {"i": 0}, key=rows[1]["key"] + "x"), rows.append(_void_row(rows, idem))),
+                    "序号重复或越界"),
+    "被作废的批内字段不一致": (lambda rows, idem: (rows.pop(), rows[2].update(did="不照做"), rows.append(_void_row(rows, idem))), "同一批里的 did 不一致"),
+}
+
+
+def _void_row(rows, bid):
+    return {"schema": 1, "kind": "void", "key": f"void:{bid}", "batch_id": bid, "reason": "incomplete_batch", "recorded_at": rows[-1]["recorded_at"]}
+
+
+@pytest.mark.parametrize("name", sorted(VOID_TAMPER))
+def test_w16_verify_checks_void_events(led, name):
+    led.seen(CARD)
+    idem = secrets.token_hex(16)
+    led.act(CARD, idem=idem)
+    rows = led.chain().read()                                                            # 回执 + 完整的 3 条批
+    mutate, expect = VOID_TAMPER[name]
+    mutate(rows, idem)
+    rewrite(led.chain(), rows, rehash=True)
+    v = led.verify()
+    assert not v["ok"] and any(expect in e for e in v["errors"]), (name, v["errors"])
+
+
+def test_w16_void_via_cli_and_not_via_gateway_kinds(cli_env, capsys, monkeypatch):
+    led = cli_env
+    idem, _rows = half_batch(led)
+    assert cli(["verify"]) == 4
+    assert cli(["void-batch", "--uid", "u01", "--batch", "0" * 32]) == 2 and cli(["void-batch", "--uid", "nope", "--batch", idem]) == 2
+    assert cli(["void-batch", "--uid", "u01", "--batch", idem]) == 0
+    out = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert out["batch_id"] == idem and out["chain"] == "users/u01"
+    assert cli(["verify"]) == 0 and cli(["void-batch", "--uid", "u01", "--batch", idem]) == 2
+    text = (REPO / "quantmind/v2/mobile_gw/app.py").read_text(encoding="utf-8")
+    assert "write_void" not in text and '"void"' not in text                             # 网关没有作废的入口（W16.1 第 4 条）
+
+
+def test_w16_same_instant_for_the_whole_batch(led):
+    ticks = iter([datetime(2026, 11, 9, 6, 59, 59, tzinfo=UTC) + timedelta(seconds=k) for k in range(50)])      # 北京 14:59:59 起，每问一次走一秒
+    m, v = led.rows()
+    recs, _ = us.write_action(led.root, "u01", led.cal, idem=secrets.token_hex(16), item_id=CARD, view_ref={"ref_kind": "freeze", "ref": led.ref()},
+                              did="照做", client="a1", main_rows=m, view_rows=v, clock=lambda: next(ticks))
+    assert len({r["recorded_at"] for r in recs}) == 1 and {r["late"] for r in recs} == {False}       # 截止不会落在一批中间
+    assert "recorded_at" in us.BATCH_SAME and "late" in us.BATCH_SAME
+    rows = led.chain().read()
+    rows[-1]["late"] = True
+    rewrite(led.chain(), rows, rehash=True)
+    assert any("同一批里的 late 不一致" in e for e in led.verify()["errors"])
+
+
+def test_append_does_not_hold_the_whole_chain_in_memory(led, monkeypatch):
+    """BL-5：追加只扫最后一行和唯一键，不再调用把整条链解析成对象的 _read。"""
+    called = []
+    monkeypatch.setattr(Chain, "_read", lambda self: called.append(1) or [])
+    led.now[0] = T1
+    led.main.append({"kind": "drift", "key": "drift:x", "decision_date": D, "section": "veto", "note": "n", "old_sha256": "a" * 64, "new_sha256": "b" * 64})
+    with pytest.raises(DuplicateKeyError):
+        led.main.append({"kind": "drift", "key": "drift:x", "decision_date": D, "section": "veto"})
+    with pytest.raises(DuplicateKeyError):
+        led.main.append(freeze(led.cal, D, "premarket", []))
+    assert called == []
+    monkeypatch.undo()
+    rows = led.main.read()
+    assert [r["seq"] for r in rows] == [1, 2, 3, 4] and led.main.verify(led.cal)["ok"]

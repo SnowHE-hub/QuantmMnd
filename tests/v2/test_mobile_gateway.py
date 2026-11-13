@@ -44,9 +44,11 @@ from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
+from quantmind.v2.mobile_gw import __main__ as gwmain
 from quantmind.v2.mobile_gw import app as gwapp
 from quantmind.v2.mobile_gw.__main__ import check_host
 from quantmind.v2.mobile_gw.app import Config, Gateway, Request, sign
+from quantmind.v2.mobile_gw.chainindex import FREEZE_KEEP, ChainIndex
 from quantmind.v2.mobile_gw.state import State, StateError
 
 REPO = Path(__file__).resolve().parents[2]
@@ -310,10 +312,10 @@ def test_c10_states_never_500(tmp_path):
     assert e.call("GET", f"/m/v1/sync/g/{D}/20261106T180000Z/judge/status.json").status == 404
     ref = Chain(w.ledger_dir).read()[0]["hash"][:16]
     body = {"idem": secrets.token_hex(16), "item_id": PO[0], "view_ref": {"ref_kind": "freeze", "ref": ref}, "did": "照做", "client": "a1"}
-    r = e.call("POST", "/m/v1/me/actions", body)                          # 没有日历：定不了截止，不写
-    assert r.status == 503 and r.json["code"] == "calendar"
+    r = e.call("POST", "/m/v1/me/actions", body)                          # 没有快照日历也能记：截止时刻用冻结事件自己记的下一交易日
+    assert r.status == 200 and Chain(w.ledger_dir).read()[-1]["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
     export(w)
-    assert e.call("POST", "/m/v1/me/actions", body).status == 200
+    assert e.call("POST", "/m/v1/me/actions", body).json["data"]["replay"] is True
     stj = json.loads((w.ledger_dir / "status.json").read_text())
     _w(w.ledger_dir / "status.json", stj | {"chain": {"verify_ok": False}})
     r = e.call("POST", "/m/v1/me/actions", body | {"idem": secrets.token_hex(16)})
@@ -497,6 +499,8 @@ def test_merged_card_expands_on_the_server(env):
         assert set(a) == CLI_KEYS and a["did"] == "照做"                                       # 退路期间：与命令行写出的事件一模一样，没有新字段
     assert d["seq"] == acts[0]["seq"] and d["hash"] == acts[0]["hash"][:8] and d["items"][1]["seq"] == acts[1]["seq"]
     log = e.state.rows("actions.jsonl")
+    assert [x["t"] for x in e.state.rows("actions.jsonl")] == ["intent", "done", "intent", "done"]      # 先记“准备写”，再写链，再记结果
+    log = [x for x in log if x["t"] == "done"]
     assert [x["card"] for x in log] == [CARD, CARD] and [x["i"] for x in log] == [0, 1] and log[0]["confidence"] == "高"
     assert log[0]["falsify_code"] == "below_ma20" and log[0]["view_ref"]["ref"] == e.refs()["paper_orders"]
     for extra in ({"items": PO}, {"card_id": CARD}, {"batch": {"n": 1}}):
@@ -561,7 +565,7 @@ def test_action_validation_and_text_gate(env):
     assert r.status == 200
     a = e.actions_on_chain()[0]
     assert (a["did"], a["fraction"], a["falsify"], a["note"]) == ("部分照做", 0.5, "跌破 20 日线就认错", "先做一半")
-    assert e.call("GET", "/m/v1/me/chain/head").json["data"] == {"main": {"seq": a["seq"], "hash": a["hash"]}, "gateway_log": {"n_actions": 1, "n_receipts": 0}}
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"] == {"main": {"seq": a["seq"], "hash": a["hash"]}, "gateway_log": {"n_actions": 1, "n_receipts": 0, "incomplete_batches": 0, "unreadable_lines": 0, "repairs": 0}}
 
 
 # ---------------------------------------------------------------------------- 日志、金丝雀
@@ -677,6 +681,12 @@ json.dump({"rss_kb": rss, "hwm_kb": hwm, "bad": bad, "touched": touched}, open(s
         with pytest.raises(ssl.SSLError):                               # 不信任这张证书的客户端连不上
             c = http.client.HTTPSConnection("127.0.0.1", port, context=ssl.create_default_context(), timeout=20)
             c.request("GET", "/m/v1/sync/latest")
+        old_tls = ssl.create_default_context(cafile=str(cert))          # Judge G20：只会 TLS 1.2 的客户端握不上手
+        old_tls.maximum_version = ssl.TLSVersion.TLSv1_2
+        with pytest.raises((ssl.SSLError, ConnectionError)):
+            c = http.client.HTTPSConnection("127.0.0.1", port, context=old_tls, timeout=20)
+            c.request("GET", "/m/v1/sync/latest")
+            c.getresponse()
         files = ["judge/status.json", "judge/calendar.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
                  "research/paper_orders.json", "ops/health.json", "ops/ledger.json", "me/today.json"]
         for i in range(200):
@@ -797,9 +807,9 @@ def test_w_mode_ledger_problems_refuse_writes(tmp_path):
     _w(e.world.ledger_dir / "status.json", stj | {"chain": {"verify_ok": False}})
     assert e.action().json["code"] == "ledger"
     _w(e.world.ledger_dir / "status.json", stj)
-    (e.world.out_root / "latest.json").unlink()
+    (e.world.out_root / "latest.json").unlink()                           # 没有快照日历：公开项照样能记，截止用冻结事件记的
     r = e.action()
-    assert r.status == 503 and r.json["code"] == "calendar" and not (e.world.ledger_dir / "users").exists()
+    assert r.status == 200 and uchain(e).read()[-1]["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
 
 
 # ---------------------------------------------------------------------------- 导出：两种模式下的今日和决策日志
@@ -823,7 +833,8 @@ def test_decisions_json_in_fallback_mode(env):
     assert day["items"] == [{"item_id": PO[0], "title": "600000.SH 浦发银行 · 买入", "section": "paper_orders", "did": "照做", "fraction": None,
                              "timing": "结果可见前", "seen": "看到了当前冻结版", "falsify_code": "below_ma20", "confidence": "高", "seq": a["seq"],
                              "hash": Chain(e.world.ledger_dir).read()[-1]["hash"][:10], "scorable": True, "chain": "主链"}]
-    assert today["items"][PO[0]]["my_status"] == "照做" and today["items"][CARD]["my_status"] == "照做"
+    assert today["items"][PO[0]]["my_status"] == "照做" and today["items"][CARD]["my_status"] == "部分写入"      # 只记了一条（W16.4）
+    assert (today["items"][CARD]["recorded_items"], today["items"][CARD]["total_items"]) == (1, 2)
     e.now[0] = datetime(2026, 11, 9, 7, 30, tzinfo=UTC)                                 # 过了截止才记另一条：late，没有回执
     e.action(PO[1], did="不照做")
     _today, dec = reexport(e, datetime(2026, 11, 9, 7, 40, tzinfo=UTC))
@@ -881,3 +892,341 @@ def test_decisions_window_and_states(tmp_path):
     d = json.loads((w.out_root / D / "users/u01/decisions.json").read_bytes())
     assert d["status"] == "ok" and d["data"]["days"] == [] and d["data"]["window"]["to"] == D and d["data"]["window"]["trading_days"] == 30
     assert d["data"]["summary"] is None and "不给 0" in d["data"]["summary_note"]
+
+
+# ============================================================================ Judge B2 的条件
+# ---------------------------------------------------------------------------- BL-3：没有缺省账本目录；生产主链要显式开关
+def test_bl3_gateway_refuses_to_start_without_explicit_dirs(tmp_path, monkeypatch, capsys):
+    assert not hasattr(gwmain, "LEDGER")                                                # 以前这里有一个指向生产主链的缺省值
+    for k in gwmain.REQUIRED:
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(gwapp.ConfigError):
+        gwmain.config_from_env()
+    assert gwmain.main(["serve", "--port", "0"]) == 2 and "QM_DECISION_LEDGER_DIR" in capsys.readouterr().err
+    for cmd in (["pair"], ["devices"], ["revoke", "--device", "d000000000000"]):
+        assert gwmain.main(cmd) == 2                                                    # 状态目录也没有缺省值
+    monkeypatch.setenv("QM_MOBILE_EXPORT_ROOT", str(tmp_path / "snap"))
+    monkeypatch.setenv("QM_MOBILE_GW_STATE", str(tmp_path / "state"))
+    with pytest.raises(gwapp.ConfigError):                                              # 只差账本目录：照样不起来
+        gwmain.config_from_env()
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(tmp_path / "led"))
+    assert gwmain.config_from_env().ledger_dir == tmp_path / "led"
+    assert not (tmp_path / "state").exists() and not (tmp_path / "led").exists()         # 读配置不建任何目录
+
+
+def test_bl3_production_ledger_needs_an_explicit_switch(tmp_path, monkeypatch, capsys):
+    assert Path("/home/lenovo/projects/quantmind/data") in gwapp.PRODUCTION_ROOTS
+    prod = tmp_path / "fakeprod/data"                                                    # 拿临时目录当“生产数据根”，不碰真的
+    led = prod / "line_a_v2/v2/decision_ledger"
+    led.mkdir(parents=True)
+    (tmp_path / "innocent").symlink_to(led)
+    monkeypatch.setattr(gwapp, "PRODUCTION_ROOTS", (prod,))
+    st = State(tmp_path / "state")
+    for bad in (led, prod, tmp_path / "innocent", tmp_path / "innocent" / "sub", prod / "x/../line_a_v2/v2/decision_ledger"):
+        with pytest.raises(gwapp.ConfigError):
+            Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=bad, state=st))
+        with pytest.raises(gwapp.ConfigError):
+            gwapp.check_config(Config(snapshots=tmp_path / "snap", ledger_dir=bad, state=st, user_chain=True))
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=st, production_ledger=True))      # 显式开关：可以
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=tmp_path / "elsewhere", state=st))            # 临时目录：不需要开关
+    monkeypatch.setenv("QM_MOBILE_EXPORT_ROOT", str(tmp_path / "snap"))
+    monkeypatch.setenv("QM_MOBILE_GW_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(tmp_path / "innocent"))
+    with pytest.raises(gwapp.ConfigError):
+        gwmain.config_from_env()
+    assert gwmain.main(["serve", "--port", "0"]) == 2 and "--production-ledger" in capsys.readouterr().err
+    assert gwmain.config_from_env(production_ledger=True).production_ledger is True
+    assert list(led.iterdir()) == []                                                     # 被拒的配置什么都没有写
+
+
+# ---------------------------------------------------------------------------- BL-1：截止时刻从账本算，算不出就拒绝
+def _odd_freeze(e, d, section, items, **over):
+    ev = {"kind": "freeze", "key": f"freeze:{d}:{section}", "decision_date": d, "section": section, "status": "ok",
+          "result_visible_at": "2026-11-09T09:25:00.000000+08:00", "items": items, "context": {}, "source": {"kind": "file"}, "shown_to_user": True,
+          "computed_at_freeze": False} | over
+    return Chain(e.world.ledger_dir, clock=lambda: e.now[0]).append(ev)
+
+
+@pytest.mark.parametrize("w_mode", [False, True])
+def test_bl1_deadline_comes_from_the_ledger_or_the_write_is_refused(tmp_path, w_mode):
+    e = Env(tmp_path, user_chain=w_mode)
+    n0 = len(Chain(e.world.ledger_dir).read())
+    old = "2026-09-30"                                                                   # 早于快照日历的第一天（10-01）
+    it = make_item(old, "brain", "600000.SH", "caution", "risk", "none")
+    r1 = _odd_freeze(e, old, "brain", [it], result_visible_at="2026-10-01T09:25:00.000000+08:00")      # 冻结事件没有记下一交易日，日历里也没有这一天
+    body = {"idem": secrets.token_hex(16), "item_id": it["item_id"], "view_ref": {"ref_kind": "freeze", "ref": r1["hash"][:16]}, "did": "照做", "client": "a1"}
+    r = e.call("POST", "/m/v1/me/actions", body)
+    assert r.status == 503 and r.json["code"] == "calendar" and "日历不够长" in r.json["reason"]
+    it2 = make_item(D, "brain", "600036.SH", "caution", "risk", "none")
+    r2 = _odd_freeze(e, D, "brain", [it2], next_session="2026-11-10")                    # 账本记的下一交易日与日历对不上
+    r = e.call("POST", "/m/v1/me/actions", body | {"idem": secrets.token_hex(16), "item_id": it2["item_id"], "view_ref": {"ref_kind": "freeze", "ref": r2["hash"][:16]}})
+    assert r.status == 503 and r.json["code"] == "calendar" and "对不上" in r.json["reason"]
+    it3 = make_item("2026-09-29", "brain", "600519.SH", "caution", "risk", "none")
+    r3 = _odd_freeze(e, "2026-09-29", "brain", [it3], next_session="2026-09-30", result_visible_at="2026-09-30T09:25:00.000000+08:00")
+    r = e.call("POST", "/m/v1/me/actions", body | {"idem": secrets.token_hex(16), "item_id": it3["item_id"], "view_ref": {"ref_kind": "freeze", "ref": r3["hash"][:16]}})
+    assert r.status == 200 and r.json["data"]["timing"] == "late"                        # 日历够不着，但账本自己记着：用账本的
+    rows = uchain(e).read() if w_mode else e.actions_on_chain()
+    assert len(rows) == 1 and rows[0]["act_deadline"] == "2026-09-30T15:00:00.000000+08:00"
+    if not w_mode:
+        assert len(Chain(e.world.ledger_dir).read()) == n0 + 3 + 1                       # 三条冻结事件加一条动作；被拒的两次什么都没写
+    full = Calendar(sorted({*DAYS, "2026-09-29", "2026-09-30"}))
+    assert Chain(e.world.ledger_dir).verify(full)["ok"]                                  # 用完整日历复核：没有写进错的截止时刻
+    if w_mode:
+        assert us.verify_user(e.world.ledger_dir, "u01", full, main_rows=Chain(e.world.ledger_dir).read(), view_rows=[])["ok"]
+
+
+def test_bl1_next_session_rule():
+    cal = Calendar(DAYS)
+    f = us.next_session_for
+    assert f(D, NEXT, cal) == NEXT and f(D, None, cal) == NEXT and f(D, NEXT, None) == NEXT
+    assert f("2026-09-29", "2026-09-30", cal) == "2026-09-30"                            # 日历不含这一天：只信账本
+    for args in ((D, "2026-11-10", cal), ("2026-09-30", None, cal), (D, None, None), ("2026-09-30", "2026-09-30", cal), ("2026-09-30", "x", cal),
+                 ("2026-09-30", 20261001, None)):
+        with pytest.raises(us.RefusedError) as ex:
+            f(*args)
+        assert ex.value.code == "calendar"
+    assert Calendar(DAYS).next_session("2026-09-30") == DAYS[0]                           # 这就是那个坑：早于起点不报错，返回第一天
+
+
+# ---------------------------------------------------------------------------- BL-2：重放不重写，旁注日志坏了不 500
+@pytest.mark.parametrize(("target", "n"), [(CARD, 2), (PO[0], 1)])
+def test_bl2a_chain_written_but_log_lost_then_replay_does_not_duplicate(env, monkeypatch, target, n):
+    e = env
+    real = State.append
+    fails = []
+
+    def flaky(self, name, rec):
+        if name == "actions.jsonl" and rec.get("t") == "done" and rec.get("i") == n - 1 and not fails:
+            fails.append(1)
+            raise OSError("磁盘满了")                                                      # 链已经写进去，旁注没记上
+        return real(self, name, rec)
+    monkeypatch.setattr(State, "append", flaky)
+    idem = secrets.token_hex(16)
+    r = e.action(target, idem=idem)
+    assert r.status == 500 and len(e.actions_on_chain()) == n
+    head = e.call("GET", "/m/v1/me/chain/head").json["data"]["gateway_log"]
+    assert head["incomplete_batches"] == 1                                               # 站长看得见有一批没写完
+    r = e.action(target, idem=idem)
+    acts = e.actions_on_chain()
+    assert r.status == 200 and r.json["data"]["n"] == n and len(acts) == n               # 以链为准：认领链上那一条，不再写
+    assert len({a["item_id"] for a in acts}) == n
+    done = [x for x in e.state.rows("actions.jsonl") if x["t"] == "done"]
+    assert [x["adopted"] for x in done] == [False] * (n - 1) + [True] and done[-1]["seq"] == acts[-1]["seq"] and done[-1]["hash"] == acts[-1]["hash"]
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"]["gateway_log"]["incomplete_batches"] == 0
+    assert e.action(target, idem=idem).json["data"]["replay"] is True and len(e.actions_on_chain()) == n
+    other = e.action(target)                                                             # 新的编号是新的一次记录：不会被认领成旧的
+    assert other.status == 200 and len(e.actions_on_chain()) == 2 * n
+
+
+def test_bl2a_adoption_ignores_rows_already_claimed_or_older(env, monkeypatch):
+    e = env
+    e.action(PO[0])                                                                      # 一条更早的、内容相同的动作，已经被认领
+    real = State.append
+    fails = []
+
+    def flaky(self, name, rec):
+        if name == "actions.jsonl" and rec.get("t") == "intent" and len(fails) == 0 and rec.get("idem") == idem:
+            fails.append(1)
+            real(self, name, rec)
+            raise OSError("写完“准备写”就断电")                                           # 链还没有写
+        return real(self, name, rec)
+    idem = secrets.token_hex(16)
+    monkeypatch.setattr(State, "append", flaky)
+    assert e.action(PO[0], idem=idem).status == 500 and len(e.actions_on_chain()) == 1
+    r = e.action(PO[0], idem=idem)                                                       # 链上那条旧的不能被拿来顶：它已经有主了，而且更早
+    assert r.status == 200 and len(e.actions_on_chain()) == 2 and r.json["data"]["seq"] == e.actions_on_chain()[-1]["seq"]
+
+
+def test_bl2b_torn_last_line_in_gateway_logs_is_survived_and_recorded(env):
+    e = env
+    ref = e.refs()["paper_orders"]
+    e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"})
+    e.action(PO[0])
+    for name in ("actions.jsonl", "receipts.jsonl", "audit.jsonl"):
+        with open(e.state.root / name, "ab") as f:
+            f.write(b'{"t":"done","uid":"u01","idem":"0123')                             # 断电留下的半行，没有换行
+    assert e.call("GET", "/m/v1/me/chain/head").status == 200                            # 以前这里是 500
+    r = e.action(PO[1])
+    assert r.status == 200 and r.json["data"]["seen"] is False
+    assert e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[1], "client": "a1"}).status == 200
+    assert e.action(PO[0]).json["data"]["seen"] is True                                  # 半行之前的回执还认得
+    gl = e.call("GET", "/m/v1/me/chain/head").json["data"]["gateway_log"]
+    assert gl["unreadable_lines"] == 2 and gl["repairs"] >= 2 and gl["n_actions"] == 3 and gl["n_receipts"] == 2
+    for name in ("actions.jsonl", "receipts.jsonl"):
+        lines = (e.state.root / name).read_text().splitlines()
+        bad = [x for x in lines if not x.endswith("}")]
+        assert len(bad) == 1 and bad[0].endswith('"0123')                                # 半行自己占一行：新的一行没有接在它后面
+        json.loads(lines[-1])
+    rep = e.state.rows("repairs.jsonl")
+    assert {x["file"] for x in rep} >= {"actions.jsonl", "receipts.jsonl"} and all("补了换行" in x["what"] for x in rep)
+    m = e.add_user("u02", True)
+    assert "unreadable_lines" not in e.call("GET", "/m/v1/me/chain/head", None, m).json["data"]["gateway_log"]      # 运维细节只给站长
+
+
+# ---------------------------------------------------------------------------- BL-5：主链增量读
+def test_bl5_chain_index_reads_only_the_new_tail(env):
+    e = env
+    ix = ChainIndex(e.world.ledger_dir)
+    p = e.world.ledger_dir / "chain.jsonl"
+    r = ix.refresh()
+    assert r["hash_ok"] and len(r["rows"]) == 5 and ix.reads == p.stat().st_size
+    fr = next(x for x in r["rows"] if x["kind"] == "freeze" and x["section"] == "paper_orders")
+    assert set(fr) == {*FREEZE_KEEP, "items"} and set(fr["items"][0]) == {"item_id", "decision_date", "section"}       # 没有理由、名称、证据
+    assert "rationale" not in json.dumps(r["rows"]) and "浦发银行" not in json.dumps(r["rows"], ensure_ascii=False)
+    before = ix.reads
+    assert ix.refresh()["hash_ok"] and ix.reads == before                                # 没有新内容：一个字节都不读
+    size0 = p.stat().st_size
+    e.action(PO[0])
+    r = ix.refresh()
+    assert len(r["rows"]) == 6 and ix.reads - before == p.stat().st_size - size0         # 只读了新增的那一行
+    assert r["rows"][-1] == {k: Chain(e.world.ledger_dir).read()[-1][k] for k in ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late")}
+    os.chmod(p, 0o644)
+    with open(p, "ab") as f:
+        f.write(b'{"kind":"freeze","seq":7,"dec')                                        # 正在写的半行：这次不读，也不算错
+    r = ix.refresh()
+    assert r["hash_ok"] and len(r["rows"]) == 6
+    raw = p.read_bytes()
+    p.write_bytes(raw[:raw.rindex(b'{"kind":"freeze","seq":7')])
+    assert ix.refresh()["hash_ok"]                                                       # 文件变短：从头重读
+    lines = p.read_bytes().split(b"\n")
+    p.write_bytes(b"\n".join(lines[:-2]) + b"\n")                                        # 整行被截掉：链头超前
+    r = ix.refresh()
+    assert not r["hash_ok"] and "尾部被截断" in r["errors"][0]
+    p.write_bytes(raw[:raw.rindex(b'{"kind":"freeze","seq":7')].replace("浦发银行".encode(), "浦发银航".encode()))
+    r = ix.refresh()
+    assert not r["hash_ok"] and "与哈希链对不上" in r["errors"][0]
+    assert e.action(PO[1]).status == 503                                                 # 网关用的就是这个索引
+    p.write_bytes(raw[:raw.rindex(b'{"kind":"freeze","seq":7')])
+    assert ix.refresh()["hash_ok"] and e.action(PO[1]).status == 200                     # 修好之后自己恢复，不用重启
+    assert ChainIndex(tmp := e.world.ledger_dir / "nope").refresh() == {"exists": False, "hash_ok": False, "errors": ["没有 chain.jsonl"], "rows": []} and not tmp.exists()
+
+
+def _big_chain(root: Path, mb: float) -> dict:
+    """直接写出一条几 MB 到十几 MB 的合成主链（不经过 Chain.append：那样每追加一条都要把整条链扫一遍）。"""
+    from quantmind.v2.decision_ledger.chain import GENESIS, canonical, record_hash
+    cal = Calendar(DAYS)
+    root.mkdir(parents=True)
+    pad = "四维否决规则命中，说明文字用来把这一行撑大。" * 6
+    rows, prev, size, i = [], GENESIS, 0, 0
+    with open(root / "chain.jsonl", "wb") as f:
+        def put(ev):
+            nonlocal prev, size
+            r = {"schema": 1, **ev, "seq": len(rows) + 1, "recorded_at": "2026-11-07T01:00:00.000000+08:00", "prev_hash": prev}
+            r["frozen_at"], r["backfilled"], r["reconstructed"] = r["recorded_at"], False, False
+            r["hash"] = prev = record_hash(prev, r)
+            b = (canonical(r) + "\n").encode()
+            f.write(b)
+            size += len(b)
+            rows.append({"hash": r["hash"], "section": r["section"]})
+        while size < mb * 1e6:
+            i += 1
+            items = [make_item(D, "veto", f"{600000 + k:06d}.SH", f"r{i}", "sell", "none", rationale=pad, evidence_ids=[f"e{k}"]) for k in range(200)]
+            put(freeze_event(cal, "veto", items) | {"key": f"freeze:{D}:veto:{i}", "shown_to_user": False})
+        put(freeze_event(cal, "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy"),
+                                               make_item(D, "paper_orders", "000001.SZ", "sell", "sell", "sell")]))
+    (root / "head.json").write_text(json.dumps({"seq": len(rows), "hash": prev, "recorded_at": "2026-11-07T01:00:00.000000+08:00"}))
+    return {"ref": rows[-1]["hash"][:16], "bytes": size, "n": len(rows)}
+
+
+def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path):
+    """Judge 量过：主链 15 MB 时写一次的峰值是 139 MB，8 路并发写是 641 MB。改成增量读之后，两样都要低于 120 MB。
+
+    量的是真进程的 /proc/<pid>/status 里的 VmHWM（不用 ru_maxrss：它会带上 exec 之前父进程的峰值）。
+    """
+    led = tmp_path / "led"
+    info = _big_chain(led, 15)
+    assert info["bytes"] > 15e6
+    state = State(tmp_path / "state")
+    key = ec.generate_private_key(ec.SECP256R1())
+    code = state.new_pairing_code("u01", datetime.now(UTC))
+    dev = state.redeem(code, pub_b64(key), "测试机", datetime.now(UTC))["device_id"]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO), "QM_MOBILE_EXPORT_ROOT": str(tmp_path / "snap"),
+           "QM_DECISION_LEDGER_DIR": str(led), "QM_MOBILE_GW_STATE": str(state.root), "QM_MOBILE_GW_WRITE_PER_MIN": "100000"}
+    (tmp_path / "home").mkdir()
+    p = subprocess.Popen([sys.executable, "-m", "quantmind.v2.mobile_gw", "serve", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env, cwd=tmp_path)
+    try:
+        port = int(json.loads(p.stdout.readline())["listening"].rsplit(":", 1)[1])
+
+        def hwm() -> float:
+            return int(next(x for x in open(f"/proc/{p.pid}/status") if x.startswith("VmHWM")).split()[1]) / 1024
+
+        def write(item):
+            b = json.dumps({"idem": secrets.token_hex(16), "item_id": item, "view_ref": {"ref_kind": "freeze", "ref": info["ref"]}, "did": "照做",
+                            "client": "a1"}, ensure_ascii=False).encode()
+            ts, nonce = str(int(_time.time())), secrets.token_hex(12)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+            c.request("POST", "/m/v1/me/actions", body=b, headers={"X-QM-Device": dev, "X-QM-Ts": ts, "X-QM-Nonce": nonce,
+                                                                 "X-QM-Sig": sign(key, "POST", "/m/v1/me/actions", ts, nonce, b)})
+            r = c.getresponse()
+            out = (r.status, r.read())
+            c.close()
+            return out
+        idle = hwm()
+        st, body = write(f"{D}:paper_orders:600000.SH:buy")
+        assert st == 200, body
+        one = hwm()
+        results = []
+        for _ in range(2):
+            ts_ = [threading.Thread(target=lambda: results.append(write(f"{D}:paper_orders:000001.SZ:sell")[0])) for _ in range(8)]
+            for t in ts_:
+                t.start()
+            for t in ts_:
+                t.join()
+        many = hwm()
+    finally:
+        p.terminate()
+        p.wait(timeout=30)
+    assert results == [200] * 16
+    print(f"15 MB 主链：空闲 {idle:.1f} MB，写 1 次后峰值 {one:.1f} MB，8 路并发写 2 轮后峰值 {many:.1f} MB")
+    assert one < 120 and many < 120, (idle, one, many)
+    lines = (led / "chain.jsonl").read_bytes().count(b"\n")
+    assert lines == info["n"] + 17
+
+
+# ---------------------------------------------------------------------------- Judge 留下的 5 个存活变异
+def test_g06_g22_symlinks_inside_the_snapshot_tree_are_not_followed_out(env, tmp_path):
+    e = env
+    gen = e.world.out_root / "_gen" / D / e.latest["generation"]
+    secret = tmp_path / "outside/secret.json"
+    _w(secret, {"status": "ok", "data": "不该出去的内容"})
+    (gen / "judge/leak.json").symlink_to(secret)                                         # G06：文件是指向这一代目录之外的链接
+    r = e.call("GET", e.g + "/judge/leak.json")
+    assert r.status == 404 and "不该出去" not in r.body.decode()
+    (gen / "judge/inner.json").symlink_to(gen / "judge/status.json")                      # 指向这一代里面的链接可以
+    assert e.call("GET", e.g + "/judge/inner.json").status == 200
+    _w(tmp_path / "outside/gen/judge/status.json", {"status": "ok", "data": "不该出去的内容"})
+    _w(tmp_path / "outside/gen/index.json", {"data": "不该出去的内容"})
+    (e.world.out_root / "_gen" / D / "20000101T000000Z").symlink_to(tmp_path / "outside/gen")      # G22：整代目录是指向 _gen 之外的链接
+    for t in ("/judge/status.json", "/index.json"):
+        r = e.call("GET", f"/m/v1/sync/g/{D}/20000101T000000Z{t}")
+        assert r.status == 404 and "不该出去" not in r.body.decode(), t
+
+
+def test_g07_query_string_is_refused_before_routing(env):
+    e = env
+    for t in ("/m/v1/sync/latest?x=1", "/m/v1/me/chain/head?", "/m/v1/sync/latest#a", e.g + "/judge/status.json?uid=u01"):
+        r = e.call("GET", t)
+        assert r.status == 404 and r.json["code"] == "query", t
+    assert e.call("GET", "/m/v1/nope").json["code"] is None
+    assert e.state.rows("audit.jsonl")[-2]["route"] == "-"
+
+
+def test_g23_last_export_is_for_the_owner_only(env):
+    e = env
+    _w(e.world.out_root / "last_run.json", {"finished_at": "2026-11-07T02:00:00+08:00", "rc": 3, "published": True, "unchanged": False, "data_date": D,
+                                           "error": None, "generation": "x"})
+    m = e.add_user("u02", True)
+    mine = e.call("GET", "/m/v1/sync/latest").json["data"]["last_export"]
+    assert mine == {"finished_at": "2026-11-07T02:00:00+08:00", "rc": 3, "published": True, "unchanged": False, "data_date": D}
+    r = e.call("GET", "/m/v1/sync/latest", None, m)
+    assert r.json["data"]["last_export"] is None and b"finished_at" not in r.body
+
+
+def test_lan_listening_requires_tls(env, tmp_path):
+    for host in ("192.168.1.20", "10.0.0.5"):
+        with pytest.raises(ValueError, match="TLS"):
+            gwmain.serve(env.gw, host, 0)                                                # 没有证书：在绑定端口之前就拒绝
+        with pytest.raises(ValueError, match="TLS"):
+            gwmain.serve(env.gw, host, 0, cert=str(tmp_path / "c.pem"))                   # 只给一半也不行
+    srv = gwmain.serve(env.gw, "127.0.0.1", 0)                                           # 本机可以不带：TLS 在前面的 nginx 上
+    srv.server_close()

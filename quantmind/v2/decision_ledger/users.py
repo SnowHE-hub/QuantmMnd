@@ -1,6 +1,6 @@
 """按用户的动作链（预登记增补 W、W13、W14、W15）.
 
-每个用户一条链 decision_ledger/users/<uid>/，只放两种事件：seen（“显示”回执）和 user_action。
+每个用户一条链 decision_ledger/users/<uid>/，放三种事件：seen（“显示”回执）、user_action，和 void（作废一个不完整的批，W16.1）。
 事件里不写 uid：是谁只由目录名决定。成员没有盐，没有 view 事件。
 默认不启用：只有设了 QM_DECISION_USER_CHAIN=1（W15.1）才往这里写；没有设时账本的写入路径与以前完全相同。
 这个模块只用标准库，不导入持仓库，不打开个人目录。
@@ -19,7 +19,7 @@ from quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError
 from quantmind.v2.decision_ledger.privacy import assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, utcnow
 
-USER_KINDS = ("seen", "user_action")
+USER_KINDS = ("seen", "user_action", "void")                  # void：作废一个不完整的批（W16.1）
 OWNER = "u01"
 UID_RE = re.compile(r"^u\d{2}$")
 IDEM_RE = re.compile(r"^[0-9a-f]{32}$")                       # W4、W12 第 7 条：别的写法会被隐私闸误拒
@@ -32,7 +32,9 @@ DID = ("照做", "不照做", "部分照做")
 CONFIDENCE = ("低", "中", "高")
 FALSIFY_CODES = ("below_ma20", "underperform_pool_20d", "downgrade_event", "earnings_miss")
 BATCH_SAME = ("did", "fraction", "falsify", "falsify_code", "confidence", "note", "view_ref", "client", "decision_date", "seen_seq",
-              "act_deadline")                                 # W15.3
+              "act_deadline", "recorded_at", "late")          # W15.3；后两项是 W16.2：同一批用同一个时刻
+VOID_REASON = "incomplete_batch"
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_BATCH = 999                                               # 键里的序号是三位
 
 
@@ -115,11 +117,35 @@ def resolve(main_rows: list[dict], view_rows: list[dict], item_id, ref_kind, ref
             raise RefusedError("这张卡没有条目，不可记录", "empty_card")
         if len(items) > MAX_BATCH:
             raise RefusedError("这张卡的条目太多，要逐条记录", "card")
-        return {"decision_date": ev["decision_date"], "items": items, "card": item_id, "section": ev["section"]}
+        return {"decision_date": ev["decision_date"], "items": items, "card": item_id, "section": ev["section"], **_times(ev)}
     hit = [it for it in ev.get("items") or [] if it.get("item_id") == item_id]
     if not hit:
         raise RefusedError("账本里没有这张卡的这个版本。先同步，再记录。", "version")
-    return {"decision_date": ev["decision_date"], "items": hit, "card": None, "section": ev["section"]}
+    return {"decision_date": ev["decision_date"], "items": hit, "card": None, "section": ev["section"], **_times(ev)}
+
+
+def _times(ev: dict) -> dict:
+    return {"next_session": ev.get("next_session"), "result_visible_at": ev.get("result_visible_at")}
+
+
+def next_session_for(d: str, ledger_next, cal: Calendar | None) -> str:
+    """决策日的下一个交易日。先看冻结事件自己记的，再看日历；两边都有而不一致、或者都没有，就拒绝，绝不写一个猜的值。
+
+    日历只在它确实包含这个决策日时才算数：Calendar.next_session 对早于日历起点的日期不报错，会返回日历的第一天，
+    那样写下去的截止时刻是错的，而且链只能追加，改不回来（Judge B2 的 BL-1）。
+    """
+    led = ledger_next if isinstance(ledger_next, str) and ISO_DATE_RE.match(ledger_next) and ledger_next > d else None
+    from_cal = None
+    if cal is not None and cal.is_trading(d):
+        try:
+            from_cal = cal.next_session(d)
+        except LookupError:
+            from_cal = None
+    if led and from_cal and led != from_cal:
+        raise RefusedError("账本记的下一交易日与日历对不上，定不了截止时刻，没有写入", "calendar")
+    if not (led or from_cal):
+        raise RefusedError("日历不够长，定不了这个决策日的截止时刻，没有写入", "calendar")
+    return led or from_cal
 
 
 # ---------------------------------------------------------------------------- 写：回执（W3）
@@ -185,7 +211,7 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
         t = resolve(main_rows, view_rows, item_id, view_ref["ref_kind"], view_ref["ref"])
         ref = view_ref["ref"]
     d = t["decision_date"]
-    deadline = iso(close_of(cal.next_session(d)))
+    deadline = iso(close_of(next_session_for(d, t.get("next_session"), cal)))
     _prepare(root)
     chain = user_chain(root, uid, clock)
     rows = chain.read()
@@ -214,6 +240,48 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
         return _batch_rows(chain.read(), idem), True          # 并发的同一个编号：另一个请求先写完了
 
 
+def batch_state(rows: list[dict]) -> dict:
+    """批号 → {rows, n, complete, void}。complete：恰好 n 条、序号 0 到 n−1 各一次（W14.3 第 1 条）。"""
+    out: dict = {}
+    for r in rows:
+        b = r.get("batch")
+        if r.get("kind") == "user_action" and isinstance(b, dict) and "id" in b:
+            out.setdefault(b["id"], {"rows": [], "void": None})["rows"].append(r)
+        elif r.get("kind") == "void":
+            out.setdefault(r.get("batch_id"), {"rows": [], "void": None})["void"] = r
+    for x in out.values():
+        ns = {r["batch"].get("n") for r in x["rows"]}
+        x["n"] = ns.pop() if len(ns) == 1 else None
+        idx = [r["batch"].get("i") for r in x["rows"]]
+        x["complete"] = isinstance(x["n"], int) and len(idx) == x["n"] and sorted(idx, key=repr) == sorted(range(x["n"]), key=repr)
+    return out
+
+
+def voided_ids(rows: list[dict]) -> set:
+    return {r.get("batch_id") for r in rows if r.get("kind") == "void"}
+
+
+def live_rows(rows: list[dict]) -> list[dict]:
+    """去掉被作废的批里的动作：它们不算数，不参与卡片状态，不进任何表（W16.1 第 6 条）。"""
+    dead = voided_ids(rows)
+    return [r for r in rows if not (r.get("kind") == "user_action" and isinstance(r.get("batch"), dict) and r["batch"].get("id") in dead)]
+
+
+def write_void(root: Path, uid: str, batch_id, clock: Callable[[], datetime] = utcnow) -> dict:
+    """作废一个不完整的批（W16.1）。只有命令行调用它；网关没有这个入口。完整的批、不存在的批号、已经作废过的，都拒绝。"""
+    if not isinstance(batch_id, str) or not IDEM_RE.match(batch_id):
+        raise RefusedError("批号要是 32 位小写十六进制", "format")
+    chain = user_chain(root, uid, clock)
+    st = batch_state(chain.read()).get(batch_id)
+    if st is None or not st["rows"]:
+        raise RefusedError("这条链上没有这个批号的动作", "version")
+    if st["void"] is not None:
+        raise RefusedError("这一批已经作废过了", "void")
+    if st["complete"]:
+        raise RefusedError("这一批是完整的，不能作废", "void")
+    return chain.append({"kind": "void", "key": f"void:{batch_id}", "batch_id": batch_id, "reason": VOID_REASON})
+
+
 def _batch_rows(rows: list[dict], idem: str) -> list[dict]:
     single, prefix = f"act:{idem}", f"act:{idem}:"
     return [r for r in rows if r.get("kind") == "user_action" and (r.get("key") == single or str(r.get("key", "")).startswith(prefix))]
@@ -233,7 +301,7 @@ def _resolve_without_ref(main_rows: list[dict], view_rows: list[dict], item_id) 
         if r.get("kind") == "freeze" and r.get("status") == "ok":
             hit = [it for it in r.get("items") or [] if it.get("item_id") == item_id]
             if hit:
-                return {"decision_date": r["decision_date"], "items": hit, "card": None, "section": r["section"]}
+                return {"decision_date": r["decision_date"], "items": hit, "card": None, "section": r["section"], **_times(r)}
     raise RefusedError("账本里没有这条决策", "version")
 
 
@@ -260,6 +328,8 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
         if kind not in USER_KINDS:
             errors.append(f"{where}：用户链里不该有 {kind} 事件")
             continue
+        if kind == "void":
+            continue                                          # 在下面按批一起查
         if kind == "seen":
             errors += [f"{where}：{e}" for e in _check_seen(r, main_rows, view_rows)]
             continue
@@ -289,9 +359,22 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
                 batches.setdefault(b["id"], []).append(r)
         elif not (r.get("key") is None or IDEM_RE.match(str(r["key"])[4:]) and str(r["key"]).startswith("act:")):
             errors.append(f"{where}：动作的唯一键写法不对")
-    for bid, rs in batches.items():                           # W14.3
-        errors += [f"批 {str(bid)[:8]}…：{e}" for e in _check_batch(bid, rs, main_rows)]
-    return res | {"ok": not errors, "errors": errors}
+    state = batch_state(rows)
+    for bid, rs in batches.items():                           # W14.3；被作废的批按 W16.1 第 5 条放宽
+        errors += [f"批 {str(bid)[:8]}…：{e}" for e in _check_batch(bid, rs, main_rows, voided=state[bid]["void"] is not None)]
+    for bid, x in state.items():                              # W16.1：void 只能指向本链里一个不完整的批
+        v = x["void"]
+        if v is None:
+            continue
+        if not isinstance(bid, str) or v.get("key") != f"void:{bid}" or v.get("reason") != VOID_REASON:
+            errors.append(f"第 {v.get('seq')} 行：作废事件的格式不对")
+        elif not x["rows"]:
+            errors.append(f"第 {v.get('seq')} 行：作废事件指向的批号在本链里没有动作")
+        elif x["complete"]:
+            errors.append(f"第 {v.get('seq')} 行：作废事件指向的是一个完整的批")
+        elif any(r.get("seq", 0) > v.get("seq", 0) for r in x["rows"]):
+            errors.append(f"第 {v.get('seq')} 行：作废之后这一批又写了动作")
+    return res | {"ok": not errors, "errors": errors, "n_void": sum(x["void"] is not None for x in state.values())}
 
 
 def _check_seen(r: dict, main_rows: list[dict], view_rows: list[dict]) -> list[str]:
@@ -307,15 +390,19 @@ def _check_seen(r: dict, main_rows: list[dict], view_rows: list[dict]) -> list[s
     return out
 
 
-def _check_batch(bid, rs: list[dict], main_rows: list[dict]) -> list[str]:
+def _check_batch(bid, rs: list[dict], main_rows: list[dict], *, voided: bool = False) -> list[str]:
     out = []
     n = rs[0]["batch"].get("n")
     if not isinstance(n, int) or isinstance(n, bool) or any(x["batch"].get("n") != n for x in rs):
         return ["同一批里的 n 不一致"]
-    if sorted((x["batch"].get("i") for x in rs), key=str) != sorted(range(n), key=str) or len(rs) != n:
+    idx = [x["batch"].get("i") for x in rs]
+    if voided:
+        if len(set(map(repr, idx))) != len(idx) or any(not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < n for i in idx):
+            out.append("被作废的批里序号重复或越界")
+    elif sorted(idx, key=str) != sorted(range(n), key=str) or len(rs) != n:
         out.append(f"应有 {n} 条、序号从 0 到 {n - 1} 各一次，实际 {len(rs)} 条")
     seqs = sorted(x.get("seq", 0) for x in rs)
-    if seqs != list(range(seqs[0], seqs[0] + len(rs))):
+    if not voided and seqs != list(range(seqs[0], seqs[0] + len(rs))):
         out.append("这一批的 seq 不连续")
     for k in BATCH_SAME:
         if any(x.get(k) != rs[0].get(k) for x in rs):
@@ -329,7 +416,10 @@ def _check_batch(bid, rs: list[dict], main_rows: list[dict]) -> list[str]:
     else:
         want = [it["item_id"] for it in ev.get("items") or []]
         got = [x.get("item_id") for x in sorted(rs, key=lambda x: str(x["batch"].get("i")).zfill(6))]
-        if n != len(want) or sorted(got) != sorted(want):
+        if voided:
+            if not set(got) <= set(want) or n != len(want):
+                out.append("被作废的批里有不属于被指认的冻结事件的条目")
+        elif n != len(want) or sorted(got) != sorted(want):
             out.append("这一批的条目与被指认的冻结事件的条目不一致")
     return out
 
@@ -341,7 +431,8 @@ def verify_all(root: Path, cal: Calendar | None, *, main_rows: list[dict], view_
 # ---------------------------------------------------------------------------- 读：合并（W1、W15.6）
 def merged_actions(main_rows: list[dict], view_rows: list[dict], user_rows: list[dict]) -> dict:
     """item_id → 这个用户的动作，按时间。给 u01 用时传进主链和 views/ 链里 W 之前的动作；成员只传自己的链。"""
-    tagged = [(r["recorded_at"], order, r) for order, rows in enumerate((main_rows, view_rows, user_rows)) for r in rows if r.get("kind") == "user_action"]
+    tagged = [(r["recorded_at"], order, r) for order, rows in enumerate((main_rows, view_rows, live_rows(user_rows))) for r in rows
+              if r.get("kind") == "user_action"]
     acts: dict = {}
     for _t, _o, r in sorted(tagged, key=lambda x: (x[0], x[1], x[2].get("seq", 0))):
         acts.setdefault(r["item_id"], []).append(r)

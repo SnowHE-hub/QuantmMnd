@@ -74,21 +74,62 @@ class State:
         os.replace(tmp, self.root / name)
 
     def append(self, name: str, rec: dict) -> None:
-        """只追加一行，写完 fsync。调用方自己拿锁。"""
+        """只追加一行，写完 fsync。调用方自己拿锁。
+
+        文件最后一行是半行（上次写到一半断电）时，先补一个换行再写：不然新的一行会接在半行后面，两行都废掉。
+        """
         self._ensure()
-        fd = os.open(self.root / name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        p = self.root / name
+        torn = False
         try:
-            os.write(fd, (json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
+            with open(p, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell() > 0:
+                    f.seek(-1, os.SEEK_END)
+                    torn = f.read(1) != b"\n"
+        except FileNotFoundError:
+            pass
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (b"\n" if torn else b"") + (json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"))
             os.fsync(fd)
         finally:
             os.close(fd)
+        if torn and name != "repairs.jsonl":
+            self.append("repairs.jsonl", {"file": name, "what": "补了换行：上一行没写完", "at_bytes": p.stat().st_size})
 
     def rows(self, name: str) -> list[dict]:
+        """读一份只追加日志。不是合法 JSON 的行（写到一半的）跳过，不让整个接口因为一行坏掉而 500。"""
         try:
-            lines = (self.root / name).read_text(encoding="utf-8").splitlines()
+            lines = (self.root / name).read_text(encoding="utf-8", errors="replace").splitlines()
         except FileNotFoundError:
             return []
-        return [json.loads(x) for x in lines if x.strip()]
+        out = []
+        for x in lines:
+            if not x.strip():
+                continue
+            try:
+                r = json.loads(x)
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                out.append(r)
+        return out
+
+    def bad_lines(self, name: str) -> int:
+        """这份日志里有几行读不出来。给站长看的（me/chain/head）。"""
+        try:
+            lines = (self.root / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            return 0
+        n = 0
+        for x in lines:
+            if x.strip():
+                try:
+                    json.loads(x)
+                except ValueError:
+                    n += 1
+        return n
 
     # ------------------------------------------------------------------ 用户与设备
     def users(self) -> dict:

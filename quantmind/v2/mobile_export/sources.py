@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from quantmind.v2 import research_root
 from quantmind.v2.decision_ledger.chain import GENESIS, record_hash
 from quantmind.v2.decision_ledger.timing import Calendar, iso
 
@@ -28,7 +29,7 @@ class Paths:
     """全部路径都能换，测试用临时目录。缺省值指向生产产物（只读）和新的输出路径。"""
 
     data_root: Path = PROD / "line_a_v2"
-    research_roots: tuple[Path, ...] = (PROD / "line_a_v2_claude", PROD / "line_a_v2")   # research/daily/<D>/ 先找到的算数
+    claude_root: Path | None = None            # research/daily/ 的第二个根；None = 主根同级、名字加 _claude（research_root 的缺省）
     log_dir: Path = Path("/home/lenovo/t030_scratch/logs/daily")
     lake: Path = PROD / "lake"
     out_root: Path = Path.home() / "qm_app/snapshots"
@@ -41,12 +42,24 @@ class Paths:
     def ledger_dir(self) -> Path:
         return self.data_root / "v2/decision_ledger"
 
+    @property
+    def research_claude(self) -> Path:
+        return self.claude_root if self.claude_root is not None else research_root.claude_root(self.data_root)
+
+    def research_pick(self, d: str, name: str) -> research_root.Pick:
+        """research/daily/<d>/<name> 取哪个根里的那份。规则只有一处：quantmind/v2/research_root.py（D1 事后改动 17）。
+
+        主根优先；Claude 根从生效日起才算候选；大脑备忘要“是 JSON 对象且 as_of 等于当天”才算可用。与冻结用的是同一个函数、同样的参数。
+        """
+        usable = research_root.memo_usable if name == "brain_memo.json" else None
+        return research_root.pick(d, name, self.data_root, claude=self.claude_root, usable=usable, allow_claude=True)
+
     def check(self) -> None:
         """输出只能写在白名单前缀下（缺省只有 ~/qm_app），并且不在任何 git 检出、生产数据目录或个人目录里。
 
         先按字面查一遍个人目录（连 resolve 都不做，不去碰那个目录），resolve 之后再查一遍：符号链接绕不过去。
         """
-        every = (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, self.gw_state, *self.research_roots, *self.allow_roots)
+        every = (self.data_root, self.lake, self.log_dir, self.out_root, self.marker, self.gw_state, self.research_claude, *self.allow_roots)
         for p in every:
             if PERSONAL in str(p):
                 raise ValueError("数据源和快照都不能指向个人目录")
@@ -57,7 +70,7 @@ class Paths:
         out = real[self.out_root]
         if not any(_under(out, real[a]) for a in self.allow_roots):
             raise ValueError("快照只能写在 " + "、".join(str(a) for a in self.allow_roots) + " 下（临时目录要用 QM_MOBILE_EXPORT_ALLOW_ROOT 显式放行）")
-        for b in (self.data_root, self.lake, self.log_dir, *self.research_roots):
+        for b in (self.data_root, self.lake, self.log_dir, self.research_claude):
             if _under(out, real[b]):
                 raise ValueError(f"快照只能写到新路径，不能写在 {b} 下")
         for d in (out, *out.parents):
@@ -72,7 +85,7 @@ def _under(p: Path, root: Path) -> bool:
 def paths_from_env() -> Paths:
     """环境变量换路径。QM_MOBILE_EXPORT_ROOT 换输出目录（marker 跟着它走），QM_MOBILE_EXPORT_MARKER 单独换 marker；
 
-    QM_MOBILE_EXPORT_DATA_ROOT、_RESEARCH_ROOTS（冒号分隔）、_LOG_DIR、_LAKE 换数据源，给演练和测试用，生产不用设。
+    QM_MOBILE_EXPORT_DATA_ROOT、_CLAUDE_ROOT、_LOG_DIR、_LAKE 换数据源，给演练和测试用，生产不用设。
     """
     env = os.environ.get
     kw: dict = {}
@@ -88,8 +101,8 @@ def paths_from_env() -> Paths:
         kw["allow_roots"] = (Path.home() / "qm_app", *(Path(x) for x in env("QM_MOBILE_EXPORT_ALLOW_ROOT").split(":") if x))
     if env("QM_MOBILE_GW_STATE"):
         kw["gw_state"] = Path(env("QM_MOBILE_GW_STATE"))
-    if env("QM_MOBILE_EXPORT_RESEARCH_ROOTS"):
-        kw["research_roots"] = tuple(Path(x) for x in env("QM_MOBILE_EXPORT_RESEARCH_ROOTS").split(":") if x)
+    if env("QM_MOBILE_EXPORT_CLAUDE_ROOT"):
+        kw["claude_root"] = Path(env("QM_MOBILE_EXPORT_CLAUDE_ROOT"))
     return Paths(**kw)
 
 

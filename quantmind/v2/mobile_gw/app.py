@@ -27,6 +27,7 @@ from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
 from quantmind.v2.mobile_export.sources import read_chain, read_json
+from quantmind.v2.mobile_gw.chainindex import ChainIndex
 from quantmind.v2.mobile_gw.state import State, _b64d
 
 SCHEMA = 1
@@ -80,6 +81,23 @@ class Config:
     write_per_min: int = WRITE_PER_MIN
     pair_per_hour: int = PAIR_PER_HOUR
     user_chain: bool = False         # 增补 W15.1：真 = 回执和动作写进按用户的链；假（缺省）= 退路，主链加网关日志
+    production_ledger: bool = False  # 账本目录解析到生产数据目录下时，必须显式给这个开关才肯起来（Judge B2 的 BL-3）
+
+
+PRODUCTION_ROOTS = (Path("/home/lenovo/projects/quantmind/data"),)      # 生产数据根：主链就在它下面
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def check_config(cfg: Config) -> None:
+    """联调和测试一律用临时目录。账本目录（解析符号链接之后）落在生产数据根下，而又没有显式开关：拒绝。"""
+    led = Path(cfg.ledger_dir).resolve()
+    for root in PRODUCTION_ROOTS:
+        r = root.resolve()
+        if (led == r or r in led.parents) and not cfg.production_ledger:
+            raise ConfigError("账本目录指向生产数据目录。联调和测试要用临时目录；确实要写生产主链，启动时加 --production-ledger")
 
 
 class RejectError(Exception):
@@ -118,7 +136,9 @@ def load_pub(pub_b64: str) -> ec.EllipticCurvePublicKey:
 
 class Gateway:
     def __init__(self, cfg: Config):
+        check_config(cfg)
         self.cfg = cfg
+        self.index = ChainIndex(cfg.ledger_dir)
         self.limiter = Limiter()
         self.nonces: dict = {}
         self.nonce_lock = threading.Lock()
@@ -156,7 +176,7 @@ class Gateway:
         if self.cfg.gate is not None and req.headers.get("x-qm-gate") != self.cfg.gate:
             raise RejectError(404, "没有这个接口")
         if "?" in req.target or "#" in req.target:
-            raise RejectError(404, "没有这个接口")                       # 任何接口都不接受查询参数：造不出“读别人”的请求，个人数据也进不了地址
+            raise RejectError(404, "没有这个接口", "query")              # 任何接口都不接受查询参数：造不出“读别人”的请求，个人数据也进不了地址
         hit = next(((rx.match(req.target), name, fn, need) for method, rx, name, fn, need in self.routes
                     if method == req.method and rx.match(req.target)), None)
         if hit is None:
@@ -340,12 +360,27 @@ class Gateway:
 
     # ------------------------------------------------------------------ 写：回执与动作（增补 W0 第一步）
     def _chain(self) -> list[dict]:
-        ch = read_chain(self.cfg.ledger_dir)
+        """主链的精简索引，增量读（BL-5）。不是整条链：每条事件只有网关用得着的几个字段。"""
+        ch = self.index.refresh()
         if not ch["exists"] or not ch["hash_ok"]:
             raise RejectError(503, "账本链读不了或校验没有通过，现在不接受记录", "ledger")
         if ((read_json(self.cfg.ledger_dir / "status.json") or {}).get("chain") or {}).get("verify_ok") is False:
             raise RejectError(503, "账本自己的校验没有通过，现在不接受记录", "ledger")
         return ch["rows"]
+
+    def _times(self, d: str, ev: dict) -> tuple[str, datetime]:
+        """(截止时刻, 结果可见时刻)。先用冻结事件自己记的，再用日历核对；定不了就拒绝，不写猜的值（BL-1）。"""
+        cal = self._calendar(read_json(self.cfg.snapshots / "latest.json") or {})
+        try:
+            nxt = us.next_session_for(d, ev.get("next_session"), cal)
+        except us.RefusedError as e:
+            raise RejectError(503, str(e), "calendar") from e
+        vis = ev.get("result_visible_at")
+        try:
+            visible = parse_ts(vis) if isinstance(vis, str) else datetime.combine(date.fromisoformat(nxt), time(9, 25), tzinfo=ZoneInfo("Asia/Shanghai"))
+        except ValueError as e:
+            raise RejectError(503, "账本记的结果可见时刻读不出来，没有写入", "calendar") from e
+        return iso(close_of(nxt)), visible
 
     @staticmethod
     def _target(rows: list[dict], item_id, view_ref) -> tuple[dict, list[dict], str | None]:
@@ -429,39 +464,52 @@ class Gateway:
         rows = self._chain()
         ev, items, card = self._target(rows, b.get("item_id"), b.get("view_ref"))
         d = ev["decision_date"]
-        latest = read_json(self.cfg.snapshots / "latest.json") or {}
-        cal = self._calendar(latest)
-        try:
-            deadline, visible = iso(close_of(cal.next_session(d))), cal.result_visible_at(d)
-        except (AttributeError, LookupError) as e:
-            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar") from e
+        deadline, visible = self._times(d, ev)
         fp = hashlib.sha256(json.dumps([b.get("item_id"), b["view_ref"], did, frac, b.get("falsify_code"), b.get("falsify"), b.get("confidence"),
                                         b.get("note")], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
         st = self.cfg.state
         chain = Chain(self.cfg.ledger_dir, clock=self.cfg.clock)
         with self.write_lock, st.lock("actions"):                   # 同一个幂等编号并发提交：排队，后来的直接拿到第一次的结果
             log = st.rows("actions.jsonl")
-            mine = [r for r in log if r["uid"] == dev["uid"] and r["idem"] == idem]
-            if mine and mine[0]["fp"] != fp:
+            mine = [r for r in log if r.get("uid") == dev["uid"] and r.get("idem") == idem]
+            if mine and mine[0].get("fp") != fp:
                 raise RejectError(409, "同一个幂等编号对应了不同的内容", "idem")
-            done = {r["i"]: r for r in mine}
+            done = {r["i"]: r for r in mine if r.get("t") == "done"}
+            intent = {r["i"]: r for r in mine if r.get("t") == "intent"}
             replay = len(done) == len(items)
             receipts = st.rows("receipts.jsonl")
             whole = f"card:{d}:{ev['section']}" if ev["section"] in MERGED_CARD else None      # 条目级回执没有时，认卡片级的（增补 W13.2）
             seen = next((r["rid"] for r in receipts if r["uid"] == dev["uid"] and r["ref"] == b["view_ref"]["ref"]
                          and r["item_id"] in (b["item_id"], whole)), None)
+            claimed = {r.get("seq") for r in log if r.get("t") == "done"}
+
+            def result(i: int, it: dict, rec: dict, adopted: bool) -> dict:
+                row = {"t": "done", "uid": dev["uid"], "device": dev["id"], "idem": idem, "fp": fp, "i": i, "n": len(items), "card": card,
+                       "item_id": it["item_id"], "seq": rec["seq"], "hash": rec["hash"], "recorded_at": rec["recorded_at"], "late": rec["late"],
+                       "view_ref": b["view_ref"], "seen_rid": seen, "confidence": b.get("confidence"), "falsify_code": b.get("falsify_code"),
+                       "client": b["client"], "adopted": adopted}
+                st.append("actions.jsonl", row)
+                claimed.add(rec["seq"])
+                return row
+
             for i, it in enumerate(items):
                 if i in done:
-                    continue                                          # 上次写到一半：从断点补完，不重写（增补 W14.8）
+                    continue                                          # 已经写成了：不重写（增补 W14.8）
+                if i in intent:
+                    # 上次“准备写”之后没有结果：也许链已经写进去了，只是没来得及记。到链上找，找到就认它，不再写（增补 W16.5）
+                    rows = self._chain()
+                    hit = next((r for r in rows if r.get("kind") == "user_action" and r.get("item_id") == it["item_id"] and r.get("did") == did
+                                and r.get("seq") not in claimed and str(r.get("recorded_at", "")) >= intent[i]["at"]), None)
+                    if hit is not None:
+                        done[i] = result(i, it, hit, True)
+                        continue
+                else:
+                    st.append("actions.jsonl", {"t": "intent", "uid": dev["uid"], "idem": idem, "fp": fp, "i": i, "n": len(items), "card": card,
+                                                "item_id": it["item_id"], "at": iso(self.cfg.clock())})
                 # 与命令行 act 完全相同的事件：不带任何新字段（增补 W0 第一步）
                 rec = chain.append({"kind": "user_action", "item_id": it["item_id"], "decision_date": d, "did": did, "falsify": b.get("falsify"),
                                     "fraction": frac, "note": b.get("note"), "act_deadline": deadline})
-                row = {"uid": dev["uid"], "device": dev["id"], "idem": idem, "fp": fp, "i": i, "n": len(items), "card": card, "item_id": it["item_id"],
-                       "seq": rec["seq"], "hash": rec["hash"], "recorded_at": rec["recorded_at"], "late": rec["late"],
-                       "view_ref": b["view_ref"], "seen_rid": seen, "confidence": b.get("confidence"), "falsify_code": b.get("falsify_code"),
-                       "client": b["client"]}
-                st.append("actions.jsonl", row)
-                done[i] = row
+                done[i] = result(i, it, rec, False)
         out = [done[i] for i in range(len(items))]
         first = out[0]
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
@@ -496,8 +544,6 @@ class Gateway:
             raise RejectError(422, "卡片编号或所见版本的格式不对", "format")
         main, views = self._w_rows(dev)
         cal = self._calendar(read_json(self.cfg.snapshots / "latest.json") or {})
-        if cal is None:
-            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar")
         try:
             with self.write_lock:
                 recs, replay = us.write_action(
@@ -507,14 +553,9 @@ class Gateway:
         except PrivacyError as e:
             raise RejectError(422, TEXT_REFUSED, "text") from e
         except us.RefusedError as e:
-            raise RejectError(422, str(e), e.code) from e
-        except LookupError as e:
-            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar") from e
+            raise RejectError(503 if e.code == "calendar" else 422, str(e), e.code) from e
         first = recs[0]
-        try:
-            visible = cal.result_visible_at(first["decision_date"])
-        except LookupError as e:
-            raise RejectError(503, "没有可用的交易日历，定不了截止时刻，现在不接受记录", "calendar") from e
+        visible = parse_ts(first["act_deadline"]).replace(hour=9, minute=25)      # 结果可见 = 截止那一天的北京 09:25
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
         data = {"seq": first["seq"], "hash": first["hash"][:8], "recorded_at": first["recorded_at"], "timing": timing, "seen": first.get("seen_seq") is not None,
                 "n": len(recs), "batch_n": len(recs), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in recs],
@@ -530,9 +571,25 @@ class Gateway:
             return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")},
                              "user": None if mine is None else {"seq": mine.get("seq"), "hash": mine.get("hash")}}, now)
         st = self.cfg.state
-        mine_a = sum(r["uid"] == dev["uid"] for r in st.rows("actions.jsonl"))
-        mine_r = sum(r["uid"] == dev["uid"] for r in st.rows("receipts.jsonl"))
-        return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")}, "gateway_log": {"n_actions": mine_a, "n_receipts": mine_r}}, now)
+        log = [r for r in st.rows("actions.jsonl") if r.get("uid") == dev["uid"]]
+        mine_r = sum(r.get("uid") == dev["uid"] for r in st.rows("receipts.jsonl"))
+        gl = {"n_actions": sum(r.get("t") == "done" for r in log), "n_receipts": mine_r, "incomplete_batches": len(incomplete_batches(log))}
+        if dev["role"] == "owner":
+            gl["unreadable_lines"] = st.bad_lines("actions.jsonl") + st.bad_lines("receipts.jsonl")
+            gl["repairs"] = len(st.rows("repairs.jsonl"))
+        return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")}, "gateway_log": gl}, now)
+
+
+def incomplete_batches(log: list[dict]) -> list[str]:
+    """网关日志里登记了 n 条、写成的不足 n 条的幂等编号（增补 W16.3 第 2 条）。log 是同一个用户的行。"""
+    want: dict = {}
+    got: dict = {}
+    for r in log:
+        if r.get("t") in ("intent", "done"):
+            want[r["idem"]] = r.get("n")
+        if r.get("t") == "done":
+            got.setdefault(r["idem"], set()).add(r.get("i"))
+    return sorted(k for k, n in want.items() if isinstance(n, int) and len(got.get(k, ())) < n)
 
 
 def sign(priv: ec.EllipticCurvePrivateKey, method: str, target: str, ts: str, nonce: str, body: bytes) -> str:
@@ -542,4 +599,4 @@ def sign(priv: ec.EllipticCurvePrivateKey, method: str, target: str, ts: str, no
     return base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode()
 
 
-__all__ = ["Config", "Gateway", "Request", "Response", "canonical", "load_pub", "sign"]
+__all__ = ["Config", "ConfigError", "Gateway", "Request", "Response", "canonical", "check_config", "incomplete_batches", "load_pub", "sign"]

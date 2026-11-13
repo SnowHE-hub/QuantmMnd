@@ -33,6 +33,7 @@ SRC_FREEZE = "账本冻结事件"
 DUE_TZ, DUE_TIME = "Australia/Sydney", "07:30"      # 执行计划 5.3：生产按时完成的日子，手机在悉尼 07:30 前显示正确数据日
 TITLES = {"paper_orders": "纸面委托", "brain": "大脑标记", "premarket": "盘前候选", "veto": "否决"}
 SRC_USER = "主链的冻结事件和站长的动作"
+PARTIAL = "部分写入"
 DECISION_DAYS = 30                                  # 决策日志往回带多少个交易日
 DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整卡决定的段；盘前候选不逐条决定
 ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
@@ -123,11 +124,9 @@ def production_state(ctx: Ctx, d: str) -> dict:
 
 
 def _research_root(ctx: Ctx, name: str) -> Path | None:
-    for r in ctx.paths.research_roots:
-        p = r / "research/daily" / ctx.d / name
-        if p.is_file():
-            return p
-    return None
+    """当日研究产物在哪个根：交给共用的 research_root.pick，这里不自己排顺序。不可用的（例如备忘的 as_of 不是当天）当作没有。"""
+    pk = ctx.paths.research_pick(ctx.d, name)
+    return pk.path if pk.usable else None
 
 
 def _quota(st: dict | None) -> dict | None:
@@ -437,7 +436,11 @@ def users_today(ctx: Ctx, research: dict) -> dict:
         for i in ids:
             items[i] = {"my_status": did_valid(i, acts), "recordable": rec}
         if sec in MERGED_CARD:
-            items[data["card_id"]] = {"my_status": merged_did(ids, acts), "recordable": rec}
+            each = [items[i]["my_status"] for i in ids]
+            n_rec = sum(x != "未记录" for x in each)
+            # 有的条目有记录、有的没有：整张卡是“部分写入”，不显示成照做或不照做（增补 W16.4）
+            status = PARTIAL if 0 < n_rec < len(ids) else merged_did(ids, acts)
+            items[data["card_id"]] = {"my_status": status, "recordable": rec, "recorded_items": n_rec, "total_items": len(ids)}
     veto = research["veto_summary.json"]
     if veto["status"] in ("ok", "stale"):
         no_action.append({"text": f"否决命中 {veto['data']['n_items']} 条，已排除在候选之外", "hint": None})
@@ -491,7 +494,17 @@ def users_decisions(ctx: Ctx) -> dict:
     acts = my_actions(ctx)
     user_rows = ctx.user["rows"] if ctx.user else []
     seen_w = {(r.get("ref"), r.get("item_id")) for r in user_rows if r.get("kind") == "seen"}
-    gw_acts = {r.get("seq"): r for r in src.read_jsonl(ctx.paths.gw_state / "actions.jsonl") if r.get("uid") == us.OWNER}
+    gw_log = [r for r in src.read_jsonl(ctx.paths.gw_state / "actions.jsonl") if r.get("uid") == us.OWNER]
+    gw_acts = {r.get("seq"): r for r in gw_log if r.get("t", "done") == "done" and r.get("seq") is not None}
+    want, got = {}, {}
+    for r in gw_log:                                   # 退路：登记了 n 条、写成的不足 n 条的幂等编号（增补 W16.3）
+        if r.get("t") in ("intent", "done") and isinstance(r.get("n"), int):
+            want[r.get("idem")] = r["n"]
+        if r.get("t") == "done":
+            got.setdefault(r.get("idem"), set()).add(r.get("i"))
+    state = us.batch_state(user_rows)                  # 用户链：没有作废的不完整的批；已经作废的批
+    incomplete = sum(len(got.get(k, ())) < n for k, n in want.items()) + sum(not x["complete"] and x["void"] is None and bool(x["rows"]) for x in state.values())
+    voided = [x for x in state.values() if x["void"] is not None]
     days = ctx.cal.days
     i = ctx.cal.index(ctx.d)
     window = set(days[max(0, i - DECISION_DAYS + 1):i + 1])
@@ -532,6 +545,7 @@ def users_decisions(ctx: Ctx) -> dict:
             out.append(row)
     data = {"days": out, "summary": None, "summary_note": "过程与结果的二乘二表还没有实现，这里不给数，也不给 0",
             "window": {"from": min(window), "to": ctx.d, "trading_days": DECISION_DAYS},
+            "incomplete_batches": incomplete, "voided_batches": {"n": len(voided), "n_actions": sum(len(x["rows"]) for x in voided)},
             "mode": "用户链" if ctx.user is not None else "主链加网关日志"}
     return ctx.env("ok", SRC_USER + "；网关日志里的回执和信心", data=data,
                    notes=["退路期间的回执记在网关日志里，不是哈希链"] if ctx.user is None else [])
