@@ -371,6 +371,112 @@ def test_crash_after_append_before_index_is_detected(chain, cal, monkeypatch, st
     assert v["ok"] and v["n"] == 5
 
 
+def test_only_index_dir_deleted_triggers_rebuild(chain, cal):
+    """R1：只删 index/、index.json 还在，旧键不能再写一次。"""
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    assert chain.index_meta.exists()
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("z"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 4
+
+
+def test_empty_index_dir_triggers_rebuild(chain, cal):
+    """R1：index/ 还在但被清空。"""
+    _three(chain)
+    for x in chain.index_dir.iterdir():
+        shutil.rmtree(x)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("c"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 3
+
+
+def test_index_dir_replaced_by_file_triggers_rebuild(chain, cal):
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    chain.index_dir.write_text("x")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert chain.index_dir.is_dir() and chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("bad", [{}, {"n_keys": None}, {"n_keys": "3"}, {"n_keys": True}, {"n_keys": -1}])
+def test_meta_without_valid_key_count_triggers_rebuild(chain, monkeypatch, bad):
+    """旧版本写的 index.json 没有 n_keys，或者 n_keys 不对劲：重建一次。"""
+    _three(chain)
+    m = {k: v for k, v in json.loads(chain.index_meta.read_text()).items() if k != "n_keys"} | bad
+    chain.index_meta.write_text(json.dumps(m))
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert len(n) == 1 and json.loads(chain.index_meta.read_text())["n_keys"] == 3
+
+
+def test_key_count_tracks_keyed_events_only(chain):
+    _three(chain)
+    chain.append({"kind": "user_action", "item_id": "x", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+    chain.append(ev("d"))
+    m = json.loads(chain.index_meta.read_text())
+    assert m["n_keys"] == 4 and m["seq"] == 5
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    chain.append(ev("e"))
+    assert json.loads(chain.index_meta.read_text())["n_keys"] == 5
+
+
+def test_key_file_with_right_key_wrong_seq_is_repaired(chain, monkeypatch):
+    """X09：回链要同时核对 key 和 seq。seq 被改的键文件算坏，重建后修好，仍报重复。"""
+    _three(chain)
+    p = chain._key_path("b")
+    seq, off = p.read_text().split()
+    p.write_text(f"{int(seq) + 7} {off}")
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert len(n) == 1 and p.read_text().split()[0] == seq
+
+
+def test_rebuild_writes_meta_matching_tail(chain, monkeypatch):
+    """X13：重建后的 index.json 要和链尾对得上，否则之后每次写入都重建。"""
+    _three(chain)
+    chain.index_meta.unlink()
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("d"))
+    tail = chain.read()[-1]
+    m = json.loads(chain.index_meta.read_text())
+    assert len(n) == 1 and m["seq"] == tail["seq"] and m["hash"] == tail["hash"]
+
+
+def test_index_files_are_git_ignored(tmp_path, cal):
+    """主检出没有忽略 data/line_a_v2/：账本目录自己写 .gitignore，git add -A 不带上索引，链本身照旧可见。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    c = Chain(repo / "data" / "led", Clock(cst("2026-11-06T20:00:00")))
+    for k in "ab":
+        c.append(ev(k))
+    out = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=True).stdout
+    assert "chain.jsonl" in out and "head.json" in out
+    assert "index" not in out.replace(".gitignore", "")
+
+
+def test_views_dir_stays_fully_ignored_whichever_comes_first(tmp_path):
+    """views/ 里盐和链谁先建都行：最后都是忽略全部。"""
+    from quantmind.v2.decision_ledger import views as vw
+    root = tmp_path / "led"
+    Chain(root / "views", Clock(cst("2026-11-06T20:00:00"))).append(ev("a"))
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") != "*\n"
+    vw.load_salt(root, create=True)
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    Chain(root / "views", Clock(cst("2026-11-06T21:00:00"))).append(ev("b"))
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
 def test_meta_with_wrong_hash_triggers_rebuild(chain, monkeypatch):
     _three(chain)
     m = json.loads(chain.index_meta.read_text())

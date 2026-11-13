@@ -104,19 +104,42 @@ class Chain:
         h = hashlib.sha256(key.encode("utf-8")).hexdigest()
         return self.index_dir / h[:2] / h
 
-    def _index_ok(self, tail: dict | None) -> bool:
+    def _load_meta(self) -> dict | None:
         try:
             m = json.loads(self.index_meta.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
+            return None
+        return m if isinstance(m, dict) else None
+
+    def _index_ok(self, tail: dict | None, m: dict | None) -> bool:
+        """索引可信：index.json 和链尾对得上、有键数、index/ 是目录、有键时目录不空（预登记 V14）。
+
+        不精确数键文件：那要列整个目录，持锁时间会随键数增长。删掉部分键文件查不出，由 verify 报重复键。
+        """
+        if m is None or not isinstance(m.get("n_keys"), int) or isinstance(m.get("n_keys"), bool) or m["n_keys"] < 0:
             return False
+        if not self.index_dir.is_dir():
+            return False
+        if m["n_keys"] > 0:
+            with os.scandir(self.index_dir) as it:
+                if next(it, None) is None:
+                    return False
         if tail is None:
             return m.get("seq") == 0
         return m.get("seq") == tail["seq"] and m.get("hash") == tail["hash"]
 
-    def _write_meta(self, seq: int, h: str | None) -> None:
+    def _write_meta(self, seq: int, h: str | None, n_keys: int) -> None:
         tmp = self.index_meta.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"seq": seq, "hash": h}), encoding="utf-8")
+        tmp.write_text(json.dumps({"seq": seq, "hash": h, "n_keys": n_keys}), encoding="utf-8")
         os.replace(tmp, self.index_meta)
+
+    def _ensure_gitignore(self) -> None:
+        """索引是缓存，随时能从链上重建，不进 git：主检出没有忽略 data/line_a_v2/，git add -A 会带上两万个键文件。
+        只忽略索引相关的文件；已有 .gitignore（比如 views/ 里忽略全部的那个）不动。chain.jsonl 进不进 git 由用户定。"""
+        p = self.root / ".gitignore"
+        if not p.exists():
+            p.write_text("# 决策账本的键索引是缓存，可以从 chain.jsonl 重建，不进 git\nindex/\nindex.json\nindex.json.tmp\nindex.rebuild.*\nindex.old.*\n",
+                         encoding="utf-8")
 
     def _write_key(self, key: str, seq: int, offset: int) -> None:
         p = self._key_path(key)
@@ -125,10 +148,12 @@ class Chain:
 
     def _rebuild_index(self) -> None:
         """从链上整个重建。只在索引对不上时走这里（崩溃、丢失、被改），代价随链长增长。"""
+        self._ensure_gitignore()
         tmp = self.root / f"index.rebuild.{os.getpid()}"
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
         last = None
+        keys: set[str] = set()
         if self.path.exists():
             data = self.path.read_bytes()
             off = 0
@@ -138,17 +163,21 @@ class Chain:
                     last = r
                     k = r.get("key")
                     if k is not None:
+                        keys.add(k)
                         h = hashlib.sha256(k.encode("utf-8")).hexdigest()
                         p = tmp / h[:2] / h
                         p.parent.mkdir(exist_ok=True)              # 链上有重复键（只能是篡改）时留最后一条，查重结果一样，verify 会报
                         p.write_text(f"{r['seq']} {off}", encoding="utf-8")
                 off += len(line)
         old = self.root / f"index.old.{os.getpid()}"
-        if self.index_dir.exists():
+        if self.index_dir.exists() or self.index_dir.is_symlink():
             os.replace(self.index_dir, old)
         os.replace(tmp, self.index_dir)
-        shutil.rmtree(old, ignore_errors=True)
-        self._write_meta(last["seq"] if last else 0, last["hash"] if last else None)
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            old.unlink(missing_ok=True)
+        self._write_meta(last["seq"] if last else 0, last["hash"] if last else None, len(keys))
 
     def _key_status(self, key: str) -> bool | None:
         """True 链上有；False 没有；None 键文件和链对不上（索引坏了）。"""
@@ -185,13 +214,16 @@ class Chain:
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
             tail = self._tail()
-            if not self._index_ok(tail):
+            meta = self._load_meta()
+            if not self._index_ok(tail, meta):
                 self._rebuild_index()
+                meta = self._load_meta()
             key = event.get("key")
             if key is not None:
                 st = self._key_status(key)
                 if st is None:                                   # 键文件指向的那一行对不上：重建后再查
                     self._rebuild_index()
+                    meta = self._load_meta()
                     st = self._key_status(key)
                     if st is None:
                         raise ChainError(f"重建索引后键仍对不上：{key}")
@@ -222,7 +254,7 @@ class Chain:
             # 顺序：链 → 键文件 → index.json → head.json。任何一步之前崩溃，下次 index.json 和链尾对不上，整个重建
             if key is not None:
                 self._write_key(key, rec["seq"], offset)
-            self._write_meta(rec["seq"], rec["hash"])
+            self._write_meta(rec["seq"], rec["hash"], meta["n_keys"] + (key is not None))
             tmp = self.head_path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"seq": rec["seq"], "hash": rec["hash"], "recorded_at": rec["recorded_at"]}), encoding="utf-8")
             os.replace(tmp, self.head_path)

@@ -70,8 +70,8 @@ def _create_salt(p: Path) -> None:
     """先写临时文件再 link：两个请求同时首次写入时只有一个生效，读到的永远是完整的 32 字节。"""
     p.parent.mkdir(parents=True, exist_ok=True)
     ignore = p.parent / ".gitignore"
-    if not ignore.exists():                 # 主检出没有忽略 data/line_a_v2/，git add -A 不能把盐带上
-        ignore.write_text("*\n", encoding="utf-8")
+    if not ignore.exists() or ignore.read_text(encoding="utf-8") != "*\n":   # 主检出没有忽略 data/line_a_v2/，git add -A 不能把盐带上
+        ignore.write_text("*\n", encoding="utf-8")                          # 链先建时写的是只忽略索引的窄规则，这里改成忽略全部
     tmp = p.with_name(f".salt.{os.getpid()}.{secrets.token_hex(4)}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
