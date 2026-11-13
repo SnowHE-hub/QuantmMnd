@@ -8,6 +8,7 @@ import { makeClock, type Bundle } from '../src/data/snapshot'
 import { buildToday } from '../src/data/today'
 import { GwClient, HttpGateway, fetchTransport, memoryDeviceStore, pair, type DeviceStore, type Transport } from '../src/net/client'
 import { sha256Hex } from '../src/net/sign'
+import { webCryptoKey } from '../src/platform/memory'
 import { SyncError, syncSnapshot } from '../src/net/sync'
 
 // 端到端联调：客户端的签名、同步、读法、回执和动作，对着真的后端网关跑一遍。
@@ -46,7 +47,7 @@ d('对着本机的后端网关端到端联调', () => {
   beforeAll(async () => {
     info = JSON.parse(readFileSync(INFO_PATH!, 'utf8')) as Info
     store = memoryDeviceStore()
-    deviceId = await pair({ base: baseA(), transport: fetchTransport, store, code: info.pairing_code, name: 'e2e' })
+    deviceId = await pair({ base: baseA(), transport: fetchTransport, key: webCryptoKey(), store, code: info.pairing_code, name: 'e2e' })
     const onRevoked = () => {
       revokedCalls += 1
     }
@@ -56,7 +57,7 @@ d('对着本机的后端网关端到端联调', () => {
 
   it('配对：一次性配对码换到设备编号；同一个码不能再用', async () => {
     expect(deviceId).toMatch(/^d[0-9a-f]{12}$/)
-    await expect(pair({ base: baseA(), transport: fetchTransport, store: memoryDeviceStore(), code: info.pairing_code, name: 'again' })).rejects.toBeInstanceOf(GatewayError)
+    await expect(pair({ base: baseA(), transport: fetchTransport, key: webCryptoKey(), store: memoryDeviceStore(), code: info.pairing_code, name: 'again' })).rejects.toBeInstanceOf(GatewayError)
   })
 
   it('签名被网关接受；不带签名、改了路径的请求被拒', async () => {

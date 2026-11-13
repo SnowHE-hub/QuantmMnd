@@ -1,7 +1,8 @@
 import type { ActionReceipt, ActionRequest, GwResponse, SeenReceipt, SeenRequest } from '../contract/types'
 import { vActionReceipt, vGwResponse, vSeenReceipt, type Check } from '../contract/validate'
 import { GatewayError, type Gateway } from '../data/gateway'
-import { generateKeyPair, signedHeaders, type DeviceIdentity } from './sign'
+import type { DeviceKey } from '../platform/types'
+import { signedHeaders, type DeviceIdentity } from './sign'
 
 // 网关的客户端：给每个请求签名，统一处理拒绝和吊销。
 // 传输层是注入的：测试和联调用 fetch；装进手机后换成原生通道（CapacitorHttp），本阶段还没有接。
@@ -22,7 +23,7 @@ export interface HttpResponse {
 
 export type Transport = (req: HttpRequest) => Promise<HttpResponse>
 
-/** 手机上的设备身份。本阶段只放内存 */
+/** 当前这次运行里的设备身份（设备编号加签名函数）。设备编号另外加密落地，见 src/app/session.ts */
 export interface DeviceStore {
   get(): DeviceIdentity | null
   set(id: DeviceIdentity): void
@@ -129,12 +130,12 @@ export class HttpGateway implements Gateway {
 }
 
 /**
- * 配对：用一次性配对码换设备编号。密钥在手机上生成，私钥不可导出，只把公钥交给网关。
- * 配对码由站长在自己的终端里生成，手动输入；不写进任何文件。
+ * 配对：用一次性配对码换设备编号。密钥在手机上生成（真机上在 Android Keystore 里），私钥不可导出，只把公钥交给网关。
+ * 配对码由站长在自己的终端里生成，手动输入；不写进任何文件，也不落地。
  */
-export async function pair(o: { base: string; transport: Transport; store: DeviceStore; code: string; name: string }): Promise<string> {
-  const kp = await generateKeyPair()
-  const body = ENC.encode(JSON.stringify({ code: o.code, pub: kp.publicKeyB64, name: o.name }))
+export async function pair(o: { base: string; transport: Transport; key: DeviceKey; store: DeviceStore; code: string; name: string }): Promise<string> {
+  const pub = await o.key.generate()
+  const body = ENC.encode(JSON.stringify({ code: o.code, pub, name: o.name }))
   const res = await o.transport({ method: 'POST', url: `${o.base}/m/v1/pair`, headers: { 'Content-Type': 'application/json' }, body })
   let j: { reason?: unknown; code?: unknown; data?: { device_id?: unknown } | null }
   try {
@@ -145,7 +146,7 @@ export async function pair(o: { base: string; transport: Transport; store: Devic
   if (res.status !== 200 || typeof j.data?.device_id !== 'string') {
     throw new GatewayError(res.status, typeof j.reason === 'string' ? j.reason : '配对没有成功', typeof j.code === 'string' ? j.code : null)
   }
-  o.store.set({ deviceId: j.data.device_id, privateKey: kp.privateKey })
+  o.store.set({ deviceId: j.data.device_id, sign: (m) => o.key.sign(m) })
   return j.data.device_id
 }
 

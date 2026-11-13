@@ -47,19 +47,17 @@ export function newNonce(): string {
   return hex(a)
 }
 
-/** 一台已配对的设备。私钥生成时就设成不可导出，页面脚本拿不到它的原文 */
+/**
+ * 一台已配对的设备。应用代码拿不到私钥，只拿得到一个"替我签名"的函数：
+ * 真机上私钥在 Android Keystore 里，签名由原生薄层做；测试里用 WebCrypto 的不可导出密钥。
+ */
 export interface DeviceIdentity {
   deviceId: string
-  privateKey: CryptoKey
+  /** ECDSA-SHA256，返回 r‖s 共 64 字节 */
+  sign(message: Uint8Array): Promise<Uint8Array>
 }
 
 const ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const
-
-export async function generateKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = await crypto.subtle.generateKey(ALG, false, ['sign', 'verify'])
-  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))
-  return { privateKey: kp.privateKey, publicKeyB64: b64(raw) }
-}
 
 /** 四个请求头：设备、时间戳、随机数、签名 */
 export async function signedHeaders(
@@ -72,7 +70,8 @@ export async function signedHeaders(
 ): Promise<Record<string, string>> {
   const ts = String(Math.floor(now.getTime() / 1000))
   const msg = ENC.encode(canonical(method, target, ts, nonce, await sha256Hex(body)))
-  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, id.privateKey, msg as BufferSource))
+  const sig = await id.sign(msg)
+  if (sig.length !== 64) throw new Error('签名的长度不对')
   return { 'X-QM-Device': id.deviceId, 'X-QM-Ts': ts, 'X-QM-Nonce': nonce, 'X-QM-Sig': b64(sig) }
 }
 

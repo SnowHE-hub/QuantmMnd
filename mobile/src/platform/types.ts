@@ -1,0 +1,46 @@
+import type { Transport } from '../net/client'
+
+// 应用和手机系统之间的四个接口。真机上由原生薄层实现（android/app/src/main/java/app/qmm/client/），
+// 测试和桌面浏览器里由内存实现顶替。应用代码只认这里的接口。
+
+export type Stored = { kind: 'found'; data: string; savedAt: number } | { kind: 'absent' } | { kind: 'expired'; savedAt: number }
+
+/** 加密存储。真机上用 Android Keystore 里的密钥加密后写进应用私有目录 */
+export interface SecureStore {
+  /** maxAgeMs 给了并且这份已经超过这个时长：删掉它，返回 expired，不返回内容 */
+  get(name: string, maxAgeMs?: number): Promise<Stored>
+  put(name: string, data: string): Promise<void>
+  remove(name: string): Promise<void>
+}
+
+/** 设备签名密钥。真机上在 Android Keystore 里，不可导出；应用只拿得到公钥和签名结果 */
+export interface DeviceKey {
+  has(): Promise<boolean>
+  /** 生成一把新的（旧的作废），返回公钥：65 字节未压缩点的 base64 */
+  generate(): Promise<string>
+  /** ECDSA-SHA256，返回 r‖s 共 64 字节 */
+  sign(message: Uint8Array): Promise<Uint8Array>
+}
+
+export type UnlockResult = { ok: true } | { ok: false; reason: 'unsupported' | 'not_set_up' | 'cancelled' | 'failed' }
+
+/** 让系统确认是机主本人：指纹（Class 3）或设备凭据 */
+export interface Unlocker {
+  unlock(title: string): Promise<UnlockResult>
+}
+
+export interface Platform {
+  store: SecureStore
+  key: DeviceKey
+  unlocker: Unlocker
+  transport: Transport
+  /** 把密钥和全部存储清掉。设备被吊销时调用 */
+  wipe(): Promise<void>
+}
+
+/** 传输层报的错：连不上，或者证书不被信任 */
+export class TransportError extends Error {
+  constructor(public readonly kind: 'network' | 'tls' | 'unconfigured') {
+    super(kind)
+  }
+}

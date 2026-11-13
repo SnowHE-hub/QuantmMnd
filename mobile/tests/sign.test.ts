@@ -4,7 +4,14 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GatewayError } from '../src/data/gateway'
 import { GwClient, memoryDeviceStore, type HttpRequest, type Transport } from '../src/net/client'
-import { b64decode, canonical, generateKeyPair, hex, sha256Hex, signedHeaders, verifySignature } from '../src/net/sign'
+import { b64decode, canonical, hex, sha256Hex, signedHeaders, verifySignature } from '../src/net/sign'
+import { webCryptoKey } from '../src/platform/memory'
+
+async function newKey() {
+  const key = webCryptoKey()
+  const publicKeyB64 = await key.generate()
+  return { key, publicKeyB64, id: { deviceId: 'd0123456789ab', sign: (m: Uint8Array) => key.sign(m) } }
+}
 
 // 固定向量由后端 b2 分支的 canonical() 和 sign() 产出（tests/vectors/gateway_signature.json）。
 // 里面只有公钥和签名，没有私钥。它证明两件事：
@@ -62,10 +69,10 @@ describe('签名格式：后端签的，客户端这边验得过', () => {
 
 describe('客户端自己签的请求', () => {
   it('四个头齐全；签名 64 字节；随机数是十六进制；时间戳是秒', async () => {
-    const kp = await generateKeyPair()
+    const kp = await newKey()
     const now = new Date('2026-11-26T06:13:00+08:00')
     const body = ENC.encode('{"a":1}')
-    const h = await signedHeaders({ deviceId: 'd0123456789ab', privateKey: kp.privateKey }, 'post', '/m/v1/me/seen', body, now)
+    const h = await signedHeaders(kp.id, 'post', '/m/v1/me/seen', body, now)
     expect(Object.keys(h).sort()).toEqual(['X-QM-Device', 'X-QM-Nonce', 'X-QM-Sig', 'X-QM-Ts'])
     expect(h['X-QM-Device']).toBe('d0123456789ab')
     expect(h['X-QM-Ts']).toBe(String(Math.floor(now.getTime() / 1000)))
@@ -77,17 +84,14 @@ describe('客户端自己签的请求', () => {
   })
 
   it('每次请求的随机数都不同', async () => {
-    const kp = await generateKeyPair()
-    const id = { deviceId: 'd0123456789ab', privateKey: kp.privateKey }
+    const { id } = await newKey()
     const seen = new Set<string>()
     for (let i = 0; i < 20; i++) seen.add((await signedHeaders(id, 'GET', '/m/v1/sync/latest', new Uint8Array(0), new Date()))['X-QM-Nonce'])
     expect(seen.size).toBe(20)
   })
 
-  it('私钥不可导出', async () => {
-    const kp = await generateKeyPair()
-    expect(kp.privateKey.extractable).toBe(false)
-    await expect(crypto.subtle.exportKey('pkcs8', kp.privateKey)).rejects.toBeTruthy()
+  it('签名函数给出的长度不对时不发请求', async () => {
+    await expect(signedHeaders({ deviceId: 'd0123456789ab', sign: async () => new Uint8Array(70) }, 'GET', '/m/v1/sync/latest', new Uint8Array(0), new Date())).rejects.toBeTruthy()
   })
 })
 
@@ -95,9 +99,9 @@ describe('网关客户端', () => {
   const reply = (status: number, obj: unknown) => ({ status, headers: {}, body: ENC.encode(JSON.stringify(obj)) })
 
   async function client(transport: Transport, onRevoked?: () => void) {
-    const kp = await generateKeyPair()
+    const kp = await newKey()
     const store = memoryDeviceStore()
-    store.set({ deviceId: 'd0123456789ab', privateKey: kp.privateKey })
+    store.set(kp.id)
     return { store, c: new GwClient({ base: 'http://gw.invalid', transport, store, clock: () => new Date('2026-11-26T06:13:00+08:00'), onRevoked }) }
   }
 
