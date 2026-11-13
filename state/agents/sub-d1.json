@@ -1,6 +1,6 @@
 {
   "agent": "Sub-D1",
-  "updated_at": "2026-11-14T01:20:00+11:00",
+  "updated_at": "2026-11-14T10:45:00+11:00",
   "tasks": {
     "D1": {
       "status": "awaiting_judge",
@@ -36,10 +36,13 @@
         "f2afc78",
         "a2ddc1a",
         "5c06477",
-        "285de30"
+        "285de30",
+        "a0a9c14",
+        "abf08f7",
+        "8f117d5"
       ],
       "notes": [
-        "C-a 场景 B 已修：键索引 + 进程内排队，三种链长都是 0 漏记；已合入 integration 8e27022；待 Judge 复验；开关仍关闭，未部署",
+        "Judge D1-V 复验 r2 有条件：R1 与 C1–C5 已处理，待复核；开关仍关闭，未部署",
         "决策账本：预登记 docs/v2/prereg/D1_decision_ledger.md；结果 docs/v2/prereg/D1_decision_ledger_results.md"
       ],
       "blockers": []
