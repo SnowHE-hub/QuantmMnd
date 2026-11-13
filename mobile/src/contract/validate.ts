@@ -179,7 +179,8 @@ export const vLedger = obj({
 })
 
 const userItem = obj({
-  my_status: oneOf('未记录', '照做', '不照做', '部分照做', '冲突', 'late'),
+  // 取值不设死：服务器以后加状态（例如部分写入）时原样显示，不让整份文件因此读不出来
+  my_status: str,
   recordable: obj({ can: bool, reason: nullable(str) }),
 })
 export const vUsersToday = obj({

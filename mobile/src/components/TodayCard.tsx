@@ -45,7 +45,7 @@ function useSeen(onSeen: (() => void) | undefined) {
   return ref
 }
 
-export function ReceiptBlock({ entry }: { entry: RecordEntry }) {
+export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合并卡应有的条数 */ expectedN?: number }) {
   const did =
     entry.req.did === '部分照做' && entry.req.fraction !== undefined
       ? `部分照做（${entry.req.fraction * 100}%）`
@@ -66,15 +66,23 @@ export function ReceiptBlock({ entry }: { entry: RecordEntry }) {
   if (entry.state === 'queued') {
     return (
       <div data-testid="receipt" data-state="queued" className="mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
+        <span aria-hidden>▲ </span>
         待发：{mine}
         <br />
-        尚未写入账本。联网后自动提交，写入时刻以电脑收到为准，可能成为 late。关掉应用，待发的记录就没了。
+        {entry.retry ? (
+          <>
+            {entry.retry}
+            <br />
+          </>
+        ) : null}
+        尚未写入账本。这条记录留在待发队列里，会用同一个编号自动重发，直到电脑确认收到；写入时刻以电脑收到为准，可能成为 late。
       </div>
     )
   }
   if (entry.state === 'rejected') {
     return (
-      <div data-testid="receipt" data-state="rejected" className="mt-2 rounded-[10px] bg-bad-soft px-3 py-[9px] text-[12.5px] text-bad">
+      <div data-testid="receipt" data-state="rejected" className="mt-2 rounded-[10px] border border-line bg-grey-soft px-3 py-[9px] text-[12.5px] text-ink">
+        <span aria-hidden>✕ </span>
         没有记录：{entry.reason}
       </div>
     )
@@ -84,9 +92,22 @@ export function ReceiptBlock({ entry }: { entry: RecordEntry }) {
   const timing = r.timing === 'late' ? '已记为 late，不进主指标' : r.timing
   // 合并卡由服务器展开成 n 条。序号连续时写成一个范围，不连续就只写第一条和条数。
   const last = r.items.length > 0 ? r.items[r.items.length - 1].seq : r.seq
+  // 合并卡只写进了一部分：不能显示成已记录。用同一个编号重发，电脑会从断点补完。
+  const partial = expectedN !== undefined && expectedN > 1 && (r.n < expectedN || r.items.length < r.n)
+  if (partial) {
+    return (
+      <div data-testid="receipt" data-state="partial" className="num mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
+        <span aria-hidden>▲ </span>
+        部分写入：{expectedN} 条里只写进了 {Math.min(r.n, r.items.length)} 条
+        <br />
+        你选的是：{mine}。这张卡还不算记完。
+      </div>
+    )
+  }
   const seqText = r.n > 1 ? (last - r.seq === r.n - 1 ? `第 ${r.seq} 到 ${last} 条（共 ${r.n} 条）` : `第 ${r.seq} 条起，共 ${r.n} 条`) : `第 ${r.seq} 条`
   return (
-    <div data-testid="receipt" data-state="sent" className="num mt-2 rounded-[10px] bg-ok-soft px-3 py-[9px] text-[12.5px] text-ok">
+    <div data-testid="receipt" data-state="sent" className="num mt-2 rounded-[10px] bg-accent-soft px-3 py-[9px] text-[12.5px] text-ink">
+      <span aria-hidden>✓ </span>
       已记录 · {seqText} · {r.hash}
       <br />
       {at ? `北京 ${beijingHm(at)}` : r.recorded_at} · {timing} · {r.seen ? '已有显示回执' : '没有看到显示回执'}
@@ -176,11 +197,13 @@ export function TodayCard({
         {card.evidence_count !== null ? <span className="mr-2.5 text-[12.5px] text-accent">证据 {card.evidence_count} ›</span> : null}
       </p>
       {card.my_status !== '未记录' && !hasEntries ? (
-        <p className="my-0.5 text-[13px] text-sub">之前已记录：{card.my_status}</p>
+        <p className="my-0.5 text-[13px] text-sub" data-testid="my-status">
+          {card.my_status === '部分写入' ? '之前的记录只写进了一部分（部分写入），这张卡还不算记完' : `之前已记录：${card.my_status}`}
+        </p>
       ) : null}
 
       {entries.map((e) => (
-        <ReceiptBlock key={e.req.idem} entry={e} />
+        <ReceiptBlock key={e.req.idem} entry={e} expectedN={card.merged ? card.n_items : undefined} />
       ))}
 
       {card.noRecord ? (

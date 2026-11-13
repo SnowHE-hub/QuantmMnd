@@ -197,7 +197,9 @@ export interface LedgerDoc {
 }
 
 // ---- 用户树（网关路径里写 me）。today.json 由后端 B2 产出；decisions.json 还没有，结构是客户端的提议 ----
-export type MyStatus = '未记录' | '照做' | '不照做' | '部分照做' | '冲突' | 'late'
+// 部分写入：合并卡只写进了一部分。后端 B3 还没有定这个状态在 today.json 里的字段名，这里先按 my_status 的一个取值接。
+// 服务器以后给出别的取值时原样显示，不当成照做。
+export type MyStatus = '未记录' | '照做' | '不照做' | '部分照做' | '冲突' | 'late' | '部分写入' | (string & {})
 
 export interface Recordable {
   can: boolean

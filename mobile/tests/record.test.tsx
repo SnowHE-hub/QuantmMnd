@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ActionRequest } from '../src/contract/types'
 import { TodayCard } from '../src/components/TodayCard'
@@ -217,15 +217,125 @@ describe('记录器', () => {
     expect(entry.state === 'sent' && entry.receipt.n).toBe(30)
   })
 
-  it('回执没发成不挡记录：动作照样发出，回执如实标没有看到', async () => {
+  it('主控裁决：回执没有得到确认，动作就不发；回执补发成功之后才发，不会出现没有看到显示回执的动作', async () => {
+    const inner = gw('2026-11-27T10:00:00+08:00')
+    const order: string[] = []
+    let failSeen = 2
+    const g: Gateway = {
+      seen: async (r) => {
+        if (failSeen > 0) {
+          failSeen -= 1
+          order.push('seen-failed')
+          throw new GatewayError(503, '网关内部出错')
+        }
+        order.push('seen-confirmed')
+        return inner.seen(r)
+      },
+      act: async (r) => {
+        order.push('act-sent')
+        return inner.act(r)
+      },
+    }
+    const saved: unknown[][] = []
+    const persist = { load: async () => [], save: async (items: unknown[]) => void saved.push(items) }
+    const { result } = renderHook(() => useRecorder(g, true, { persist, retryDelaysMs: [15] }))
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(merged(), { did: '照做' })
+    })
+    // 回执失败：动作没有发出，留在待发队列里并且落地
+    expect(order).toEqual(['seen-failed'])
+    const waiting = result.current.records[merged().item_id][0]
+    expect(waiting.state).toBe('queued')
+    expect((saved[saved.length - 1] as { kind: string }[]).map((x) => x.kind)).toEqual(['seen', 'act'])
+    expect(inner.log).toHaveLength(0)
+
+    await tick(100)
+    expect(order).toEqual(['seen-failed', 'seen-failed', 'seen-confirmed', 'act-sent'])
+    const done = result.current.records[merged().item_id][0]
+    expect(done.state === 'sent' && done.receipt.timing).toBe('late')
+    expect(done.state === 'sent' && done.receipt.seen).toBe(true)
+    expect(done.req.idem).toBe(waiting.req.idem)
+  })
+
+  it('回执连不上时同样等着，不抢先发动作', async () => {
     const inner = gw(T)
-    const failing: Gateway = { seen: () => Promise.reject(new Error('x')), act: (r) => inner.act(r) }
-    const { result } = renderHook(() => useRecorder(failing, true))
+    let down = true
+    const sent: string[] = []
+    const g: Gateway = {
+      seen: async (r) => {
+        if (down) throw new Error('network')
+        return inner.seen(r)
+      },
+      act: async (r) => {
+        sent.push(r.item_id)
+        return inner.act(r)
+      },
+    }
+    const { result } = renderHook(() => useRecorder(g, true, { retryDelaysMs: [15] }))
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    const entry = result.current.records[single().item_id][0]
-    expect(entry.state === 'sent' && entry.receipt.seen).toBe(false)
+    await tick(60)
+    expect(sent).toEqual([])
+    expect(result.current.records[single().item_id][0].state).toBe('queued')
+    down = false
+    await tick(60)
+    const e = result.current.records[single().item_id][0]
+    expect(sent).toEqual([single().item_id])
+    expect(e.state === 'sent' && e.receipt.seen).toBe(true)
+  })
+
+  it('回执被网关明确拒绝：这张卡的动作不发，标为没有记录并写明原因；别的卡不受影响', async () => {
+    const inner = gw(T)
+    const sent: string[] = []
+    const g: Gateway = {
+      seen: async (r) => {
+        if (r.item_id === single().item_id) throw new GatewayError(422, '账本里没有这张卡的这个版本。先同步，再记录。', 'version')
+        return inner.seen(r)
+      },
+      act: async (r) => {
+        sent.push(r.item_id)
+        return inner.act(r)
+      },
+    }
+    const { result } = renderHook(() => useRecorder(g, true))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+      await result.current.commit(merged(), { did: '不照做' })
+    })
+    const e = result.current.records[single().item_id][0]
+    expect(e.state === 'rejected' && e.reason).toContain('显示回执被电脑拒绝')
+    expect(sent).toEqual([merged().item_id])
+    expect(result.current.queued).toBe(0)
+    const m = result.current.records[merged().item_id][0]
+    expect(m.state === 'sent' && m.receipt.seen).toBe(true)
+  })
+
+  it('经记录器发出去的动作，没有一条是没有看到显示回执的', async () => {
+    const inner = gw(T)
+    const results: boolean[] = []
+    let n = 0
+    const g: Gateway = {
+      seen: async (r) => {
+        n += 1
+        if (n % 2 === 1) throw new GatewayError(500, '网关内部出错')
+        return inner.seen(r)
+      },
+      act: async (r) => {
+        const res = await inner.act(r)
+        results.push(res.data!.seen)
+        return res
+      },
+    }
+    const { result } = renderHook(() => useRecorder(g, true, { retryDelaysMs: [5] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+      await result.current.commit(merged(), { did: '照做' })
+      await result.current.commit(cards()[2], { did: '不照做' })
+    })
+    await tick(120)
+    expect(results).toEqual([true, true, true])
   })
 
   it('再记一条：两条都保留', async () => {
@@ -304,13 +414,15 @@ describe('记录器', () => {
     })
     const e = result.current.records[ghost.item_id][0]
     expect(e.state).toBe('rejected')
-    expect(e.state === 'rejected' && e.reason).toBe('账本里没有这张卡的这个版本。先同步，再记录。')
+    // 这张卡的这个版本网关不认：回执先被拒，动作就不发了
+    expect(e.state === 'rejected' && e.reason).toBe('显示回执被电脑拒绝（账本里没有这张卡的这个版本。先同步，再记录。），这条记录没有发出')
+    expect(g.log).toHaveLength(0)
   })
 
   it('收到 401 revoked：通知上层清空本地，待发队列清掉，之后的记录不再发出', async () => {
     const g = gw(T)
     let told = 0
-    const { result, rerender } = renderHook(({ online }) => useRecorder(g, online, () => (told += 1)), { initialProps: { online: false } })
+    const { result, rerender } = renderHook(({ online }) => useRecorder(g, online, { onRevoked: () => (told += 1) }), { initialProps: { online: false } })
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
       await result.current.commit(merged(), { did: '照做' })
@@ -334,11 +446,217 @@ describe('记录器', () => {
   it('别的拒绝（比如版本对不上）不触发清空', async () => {
     const g = gw(T)
     let told = 0
-    const { result } = renderHook(() => useRecorder(g, true, () => (told += 1)))
+    const { result } = renderHook(() => useRecorder(g, true, { onRevoked: () => (told += 1) }))
     await act(async () => {
       await result.current.commit({ ...single(), item_id: '2026-11-25:brain:GONE:提示' }, { did: '照做' })
     })
     expect(told).toBe(0)
+  })
+})
+
+/** 可以按次数安排失败的网关：fail(n, 造错) 让接下来 n 次 act 失败。lost=true 表示服务器其实已经记下了，只是答复没回来 */
+function flakyGateway(inner: MockGateway) {
+  const plan: { make: () => unknown; lost: boolean }[] = []
+  const sent: ActionRequest[] = []
+  let seenPlan: (() => unknown)[] = []
+  const g: Gateway = {
+    seen: async (r) => {
+      const f = seenPlan.shift()
+      if (f) throw f()
+      return inner.seen(r)
+    },
+    act: async (r) => {
+      sent.push(r)
+      const p = plan.shift()
+      if (p) {
+        if (p.lost) await inner.act(r)
+        throw p.make()
+      }
+      return inner.act(r)
+    },
+  }
+  return {
+    g,
+    sent,
+    fail: (n: number, make: () => unknown, lost = false) => {
+      for (let i = 0; i < n; i++) plan.push({ make, lost })
+    },
+    failSeen: (n: number, make: () => unknown) => {
+      seenPlan = Array.from({ length: n }, () => make)
+    },
+  }
+}
+
+const netDown = () => new Error('network')
+
+describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的 BL-2）', () => {
+  it('连不上：记录留在待发队列并落地，稍后用同一个编号重发，服务器上只有一条', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    const saved: unknown[][] = []
+    const persist = { load: async () => [], save: async (items: unknown[]) => void saved.push(items) }
+    f.fail(2, netDown)
+    const { result } = renderHook(() => useRecorder(f.g, true, { persist, retryDelaysMs: [15] }))
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    const e1 = result.current.records[single().item_id][0]
+    expect(e1.state).toBe('queued')
+    expect(e1.state === 'queued' && e1.retry).toContain('用同一个编号自动重发')
+    expect(result.current.queued).toBe(1)
+    const last = saved[saved.length - 1] as { kind: string; req?: ActionRequest }[]
+    expect(last.map((x) => x.kind)).toEqual(['act'])
+    expect(last[0].req!.idem).toBe(e1.req.idem)
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(0)
+
+    await tick(80)
+    const e2 = result.current.records[single().item_id][0]
+    expect(e2.state).toBe('sent')
+    expect(result.current.records[single().item_id]).toHaveLength(1)
+    expect(result.current.queued).toBe(0)
+    expect(f.sent).toHaveLength(3)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+    expect(f.sent[2]).toEqual(f.sent[0])
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+    expect(saved[saved.length - 1]).toEqual([])
+  })
+
+  it('服务器其实记下了、只是答复丢了：用同一个编号重发，网关按重放处理，不会多记一条', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(1, netDown, true)
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [15] }))
+    await act(async () => {
+      await result.current.commit(merged(), { did: '照做' })
+    })
+    expect(result.current.records[merged().item_id][0].state).toBe('queued')
+    await tick(60)
+    const e = result.current.records[merged().item_id][0]
+    expect(e.state === 'sent' && e.receipt.replay).toBe(true)
+    expect(e.state === 'sent' && e.receipt.n).toBe(30)
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+  })
+
+  it.each([
+    ['5xx', () => new GatewayError(503, '账本链读不了或校验没有通过，现在不接受记录', 'ledger')],
+    ['429', () => new GatewayError(429, '请求太频繁，稍后再试', 'rate')],
+    ['401 clock', () => new GatewayError(401, '请求时刻与服务器相差太多', 'clock')],
+    ['响应读不懂', () => new GatewayError(200, '网关的响应不是合法的 JSON')],
+  ] as const)('可重试的失败（%s）：留着重发，编号不变', async (_name, make) => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(1, make)
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [15] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '不照做' })
+    })
+    expect(result.current.records[single().item_id][0].state).toBe('queued')
+    expect(result.current.queued).toBe(1)
+    await tick(60)
+    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+  })
+
+  it.each([
+    ['422 版本对不上', () => new GatewayError(422, '账本里没有这张卡的这个版本。先同步，再记录。', 'version')],
+    ['409 同一编号内容不同', () => new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem')],
+    ['403', () => new GatewayError(403, '没有权限', 'forbidden')],
+    ['401 签名不对', () => new GatewayError(401, '签名不对', 'unauthenticated')],
+  ] as const)('明确的拒绝（%s）：标为没有记录并写明原因，不再重发', async (_name, make) => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(1, make)
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [15] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '不照做' })
+    })
+    const e = result.current.records[single().item_id][0]
+    expect(e.state).toBe('rejected')
+    expect(e.state === 'rejected' && e.reason).toBe((make() as GatewayError).message)
+    expect(result.current.queued).toBe(0)
+    await tick(60)
+    expect(f.sent).toHaveLength(1)
+  })
+
+  it('队头卡住时后面的不抢先发；顺序不变', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(2, netDown)
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [40] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+      await result.current.commit(merged(), { did: '不照做' })
+    })
+    // 第二条进队时会顺带再试一次队头，但轮不到它自己
+    expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id, single().item_id])
+    expect(result.current.records[merged().item_id][0].state).toBe('queued')
+    await tick(120)
+    expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id, single().item_id, single().item_id, merged().item_id])
+    expect(inner.log.filter((l) => l.kind === 'act').map((l) => (l.body as ActionRequest).item_id)).toEqual([single().item_id, merged().item_id])
+  })
+
+  it('失败后的重发间隔依次拉长，不会打转', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(50, netDown)
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [10, 1000] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(120)
+    expect(f.sent.length).toBe(2)
+  })
+
+  it('重开应用后读回来的待发记录，编号和内容都不变', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(1, netDown)
+    let stored: unknown[] = []
+    const persist = { load: async () => stored as never, save: async (items: unknown[]) => void (stored = items) }
+    const first = renderHook(() => useRecorder(f.g, true, { persist, retryDelaysMs: [100000] }))
+    await tick(5)
+    await act(async () => {
+      await first.result.current.commit(single(), { did: '部分照做', fraction: 0.5, confidence: '高' })
+    })
+    const original = first.result.current.records[single().item_id][0].req
+    first.unmount()
+    const second = renderHook(() => useRecorder(f.g, true, { persist }))
+    await tick(40)
+    const e = second.result.current.records[single().item_id][0]
+    expect(e.state).toBe('sent')
+    expect(e.req).toEqual(original)
+    expect(f.sent[1]).toEqual(original)
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+  })
+
+  it('只有 401 revoked 才算吊销；别的 401 不触发清空', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    let told = 0
+    f.fail(1, () => new GatewayError(401, '签名不对', 'unauthenticated'))
+    const { result } = renderHook(() => useRecorder(f.g, true, { onRevoked: () => (told += 1) }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    expect(told).toBe(0)
+    expect(result.current.records[single().item_id][0].state).toBe('rejected')
+  })
+
+  it('吊销之后界面上的待发和已记录字样一起清掉', async () => {
+    const g = gw(T)
+    const { result, rerender } = renderHook(({ online }) => useRecorder(g, online, {}), { initialProps: { online: false } })
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    expect(result.current.records[single().item_id][0].state).toBe('queued')
+    g.revoked = true
+    act(() => rerender({ online: true }))
+    await tick(30)
+    expect(result.current.records).toEqual({})
+    expect(result.current.queued).toBe(0)
   })
 })
 
@@ -379,8 +697,34 @@ describe('卡片上的回执', () => {
       { item_id: 'a', seq: 143, hash: 'x' },
       { item_id: 'b', seq: 150, hash: 'x' },
     ]
-    render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 2, items: gappy }) }]} />)
+    const two = { ...c, n_items: 2 }
+    render(<TodayCard {...base} card={two} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 2, items: gappy }) }]} />)
     expect(screen.getByTestId('receipt').textContent).toContain('第 143 条起，共 2 条')
+  })
+
+  it('合并卡只写进了一部分：显示部分写入，不显示成已记录', () => {
+    const c = merged()
+    const items = Array.from({ length: 12 }, (_, i) => ({ item_id: `i${i}`, seq: 143 + i, hash: 'x' }))
+    render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 12, items }) }]} />)
+    const r = screen.getByTestId('receipt')
+    expect(r.dataset.state).toBe('partial')
+    expect(r.textContent).toContain('部分写入：30 条里只写进了 12 条')
+    expect(r.textContent).toContain('这张卡还不算记完')
+    expect(r.textContent).not.toContain('已记录')
+  })
+
+  it('快照里标着部分写入的卡：照样显示成部分写入，不显示成照做', () => {
+    const c = { ...merged(), my_status: '部分写入' }
+    render(<TodayCard {...base} card={c} entries={[]} />)
+    const t = screen.getByTestId('my-status').textContent!
+    expect(t).toContain('部分写入')
+    expect(t).not.toContain('之前已记录：照做')
+  })
+
+  it('服务器给出不认识的记录状态：原样显示，不猜', () => {
+    const c = { ...merged(), my_status: '以后才有的状态' }
+    render(<TodayCard {...base} card={c} entries={[]} />)
+    expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：以后才有的状态')
   })
 
   it('重放、late、没有显示回执都如实写出', () => {
@@ -405,18 +749,21 @@ describe('卡片上的回执', () => {
     expect(r).toContain('这是重放，没有新增')
   })
 
-  it('待发：写明尚未写入账本，关掉应用就没了', () => {
+  it('待发：写明尚未写入账本，会用同一个编号自动重发；试过没发成时写出原因', () => {
     const c = single()
     render(<TodayCard {...base} offline card={c} entries={[{ state: 'queued', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('queued')
     expect(r.textContent).toContain('尚未写入账本')
-    expect(r.textContent).toContain('关掉应用，待发的记录就没了')
+    expect(r.textContent).toContain('会用同一个编号自动重发，直到电脑确认收到')
+    cleanup()
+    render(<TodayCard {...base} card={c} entries={[{ state: 'queued', retry: '没有发出去。稍后用同一个编号自动重发', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
+    expect(screen.getByTestId('receipt').textContent).toContain('没有发出去。稍后用同一个编号自动重发')
   })
 
   it('被拒：写明没有记录', () => {
     const c = single()
     render(<TodayCard {...base} card={c} entries={[{ state: 'rejected', reason: '账本里没有这张卡的这个版本。先同步，再记录。', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
-    expect(screen.getByTestId('receipt').textContent).toBe('没有记录：账本里没有这张卡的这个版本。先同步，再记录。')
+    expect(screen.getByTestId('receipt').textContent).toBe('✕ 没有记录：账本里没有这张卡的这个版本。先同步，再记录。')
   })
 })
