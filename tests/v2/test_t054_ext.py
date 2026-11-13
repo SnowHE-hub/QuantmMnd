@@ -441,8 +441,18 @@ def test_summary_separates_errors_from_abstentions():
 
 
 # ---------------------------------------------------------------------------- N12：real_parts（替身 run_slice、临时账本、真 ProviderBudget）
+def _registered_pit(pit, monkeypatch, built="2026-10-22"):
+    """替身的登记快照：pit/manifest.json，并把登记的 sha256 换成它的（run_case 开始时核对 manifest 与登记值）。"""
+    import hashlib
+    pit.mkdir(parents=True, exist_ok=True)
+    (pit / "manifest.json").write_text(f'{{"built": "{built}"}}', encoding="utf-8")
+    monkeypatch.setattr(tx, "LAKE_PIT_MANIFEST_SHA256", hashlib.sha256((pit / "manifest.json").read_bytes()).hexdigest())
+    return pit
+
+
 def _real(tmp_path, monkeypatch, behaviours, pins):
     from quantmind.line_a.harness import evalset, slices
+    _registered_pit(tmp_path / "pit", monkeypatch)
 
     def pin():
         pins.append(1)
@@ -500,9 +510,7 @@ def test_case_is_dropped_and_all_arms_stop_when_lake_pit_moves_mid_case(tmp_path
     SnapshotMovedError：这一案不写、不记完成，全部臂停；没切的案照常写。"""
     import json as _json
     data = tmp_path / "data"
-    pit = data / "lake_pit"
-    pit.mkdir(parents=True)
-    (pit / "manifest.json").write_text('{"built": "2026-10-22"}', encoding="utf-8")
+    pit = _registered_pit(data / "lake_pit", monkeypatch)
     snaps = data / "lake_pit_snapshots"
     (snaps / "20261101").mkdir(parents=True)
     (snaps / "20261101" / "manifest.json").write_text('{"built": "2026-11-07"}', encoding="utf-8")
@@ -539,6 +547,74 @@ def test_case_is_dropped_and_all_arms_stop_when_lake_pit_moves_mid_case(tmp_path
     assert not list((tmp_path / "o2").rglob("results.jsonl"))
 
 
+def _switch_now(pit, snaps):
+    import json as _json
+    pit.rename(snaps / "20261022")
+    pit.symlink_to("lake_pit_snapshots/20261101")
+    with (snaps / "_pointer_log.jsonl").open("a", encoding="utf-8") as f:
+        f.write(_json.dumps({"to": "20261101"}) + "\n")
+
+
+def _moved_setup(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    pit = _registered_pit(data / "lake_pit", monkeypatch)
+    snaps = data / "lake_pit_snapshots"
+    (snaps / "20261101").mkdir(parents=True)
+    (snaps / "20261101" / "manifest.json").write_text('{"built": "2026-11-07"}', encoding="utf-8")
+    monkeypatch.setattr(tx, "DATA", data)
+    from quantmind.line_a.harness import evalset, slices
+    monkeypatch.setattr(evalset, "gold_facts_a1", lambda lake, t, d: [])
+    return pit, snaps, slices
+
+
+def test_toctou_switch_between_pin_check_and_state_capture_is_detected(tmp_path, monkeypatch):
+    """Judge T1（移植 ~/c3_scratch/judge_u15/test_judge_moved.py 的 TOCTOU 用例，期望反过来）：pinned_lake_pit() 核对完 sha、
+    返回 data/lake_pit 之后、取状态之前指针被切走 → 开始与结束的状态都是 20261101，彼此相等；
+    现在开始时就和登记的 sha256 比，SnapshotMovedError，run_slice 一次都不调（这一案不花钱）。"""
+    pit, snaps, slices = _moved_setup(tmp_path, monkeypatch)
+    seen = []
+
+    def pinned():
+        p = pit.resolve()                     # 真实 pinned_lake_pit() 在第一次切换前返回的就是它（sha 已核对）
+        _switch_now(pit, snaps)               # 切换正好落在核对之后
+        return p
+    monkeypatch.setattr(tx, "pinned_lake_pit", pinned)
+    monkeypatch.setattr(slices, "run_slice", lambda *a, **k: seen.append(1))
+    _, run_case = tx.real_parts(tmp_path / "lake", tmp_path / "out", ledger_dir=tmp_path / "ledger",
+                                key_fn_for=lambda env: (lambda: "FAKE-KEY"))
+    with pytest.raises(tx.SnapshotMovedError, match="开始时"):
+        run_case(tx.ARMS["RG"], {"case_id": "c1", "as_of": "20240101", "ticker": "600000.SH"})
+    assert seen == []
+
+
+def test_pointer_log_is_ignored_once_the_pinned_path_is_a_fixed_snapshot_dir(tmp_path, monkeypatch):
+    """Judge T2：第一次切换之后 T-054 读 lake_pit_snapshots/20261022 这个真实目录，指针再怎么切都动不了它，
+    指针日志变大不算（原来会误报、全部停）；真实路径和 manifest 照样核对。"""
+    pit, snaps, slices = _moved_setup(tmp_path, monkeypatch)
+    _switch_now(pit, snaps)                                                      # 批跑开始前已经第一次切换
+    home = snaps / "20261022"
+    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: home.resolve())
+    act = {"what": "log"}
+
+    def fake_run_slice(llm, dt, ticker, role, out_root, **kw):
+        import json as _json
+        if act["what"] == "log":                                                 # 案中途指针来回切：只有日志变
+            with (snaps / "_pointer_log.jsonl").open("a", encoding="utf-8") as f:
+                f.write(_json.dumps({"to": "20261022"}) + "\n")
+        else:                                                                    # 登记快照本身的 manifest 被改
+            (home / "manifest.json").write_text('{"built": "x"}', encoding="utf-8")
+        return {"output": None, "checks": [], "status": "abstain", "cost_rmb": 0.0, "errors": [], "steps": [], "evidence": None, "path": None}
+    monkeypatch.setattr(slices, "run_slice", fake_run_slice)
+    _, run_case = tx.real_parts(tmp_path / "lake", tmp_path / "out", ledger_dir=tmp_path / "ledger",
+                                key_fn_for=lambda env: (lambda: "FAKE-KEY"))
+    c = {"case_id": "c1", "as_of": "20240101", "ticker": "600000.SH"}
+    assert run_case(tx.ARMS["RG"], c)["status"] == "abstain"
+    assert tx.snapshot_state(home)["pointer_log_bytes"] is None
+    act["what"] = "manifest"
+    with pytest.raises(tx.SnapshotMovedError):
+        run_case(tx.ARMS["RG"], {**c, "case_id": "c2"})
+
+
 @pytest.mark.parametrize(("arm_name", "outside"), [("RC", "2026-11-15"), ("RG", "2026-11-30"), ("RGX", "2026-11-30")])
 def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_sending(tmp_path, monkeypatch, arm_name, outside):
     """Judge P6.5-U19 B2：缓存命中不查窗口后，t054_ext 不会多发请求。
@@ -564,7 +640,7 @@ def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_s
         def __init__(self, cfg, **kw):
             super().__init__(cfg, today=lambda: day["v"], today_bj=lambda: day["v"], **kw)
     monkeypatch.setattr(hl, "ProviderBudget", DayBudget)
-    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: tmp_path / "pit")
+    monkeypatch.setattr(tx, "pinned_lake_pit", lambda: _registered_pit(tmp_path / "pit", monkeypatch))
     monkeypatch.setattr(evalset, "gold_facts_a1", lambda lake, t, d: [])
 
     def fake_run_slice(llm, dt, ticker, role, out_root, **kw):       # 和 A1 单次调用一样，只调一次 llm.chat

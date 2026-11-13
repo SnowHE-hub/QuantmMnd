@@ -57,18 +57,24 @@
 - **默认**：`data/lake_pit` 仍是 10-22 的真实目录，当前快照 = 20261022。本任务没有切换。
 - **切换**（人工或主控决定）：`python scripts/v2/lake_pit_pointer.py --data-root /home/lenovo/projects/quantmind switch <日期>`
   - 第一次切换：先建一个指向 `lake_pit_snapshots/<日期>` 的临时链接，用 `renameat2(RENAME_EXCHANGE)` 把它和真实目录原子对调，
-    再把换下来的真实目录改名到 `data/lake_pit_snapshots/20261022/`（同一文件系统，不复制不删除，字节和 mtime 不变）。
+    再用 `renameat2(RENAME_NOREPLACE)` 把换下来的真实目录改名到 `data/lake_pit_snapshots/20261022/`（同一文件系统，不复制不删除，字节和 mtime 不变；目标已存在就失败，不覆盖）。
     `data/lake_pit` 全程存在（11-08 改：原来先改名后建链接，中间有一小段路径不存在）；
+  - 中途失败（11-14 加）：
+    - 对调失败：删掉临时链接 `data/.lake_pit.link.<pid>`，原样抛出，什么都没变；
+    - 改名失败：对调回去（`data/lake_pit` 回到真实目录），删掉临时链接，抛出；
+    - 连对调回去也失败：10-22 的真实目录还在临时路径下，把这个路径（`hidden_real_dir`）、当前指向和两次的错误写进 `_pointer_log.jsonl`，退出并提示人工处理；
+    - "20261022 是否已存在"在拿到锁之后再查一次。
   - 之后的切换用 `os.replace` 原子替换链接；
   - 每次切换记一行到 `data/lake_pit_snapshots/_pointer_log.jsonl`；
-  - `--dry-run` 只打印要做的操作和读取方检查的结果；`status` 查看当前指向。
+  - `--dry-run` 只打印要做的操作、锁的状态和读取方检查的结果（不等锁）；`status` 查看当前指向。
+  - **heavy_run 的全局锁**：平时几乎总有人拿着，所以像 `flock -w` 那样最多等 `--lock-wait` 秒（默认 1800），拿到后一直拿到切换完成，切换期间不会有新的重任务开始。等不到就拒绝，`--force-busy` 越不过这把锁（11-14 改）。
   - **可能有人在读就拒绝切换**（11-08 加）：
     - 在运行的 `qm-*` 用户单元，或在运行的 python / sh 进程，命令匹配读取方的名字（U16 / t054、pillars、daily_v2、regime、arena、助手、回填等）；
-    - heavy_run 的全局锁被占着：拿不到就拒绝，拿到就一直拿着直到切换完成；
     - 有进程在 `data/lake_pit` 下有打开的文件、mmap 或工作目录（扫 `/proc`，只看得到本用户的进程）；
     - 查不清（例如 systemctl 不可用）也按"可能在读"算；
-    - `--force-busy "<原因>"` 越过检查，原因和当时的检查结果写进日志。
+    - `--force-busy "<原因>"` 只越过这些读取方检查，原因和当时的检查结果写进日志。
   - 读取方按路径反复打开 `data/lake_pit`（`pit_versions._read`、`pillars/sources.py` 多处），一次计算中途切换会前后读到两份快照，事后看不出来，所以要拒绝。
+  - **已知边界 A**：名字不匹配读取方名单、又只是间歇打开文件的读取方（例如系统 cron 直接起的、名字中性的脚本），在它两次打开之间检查不到。这类任务切换前要人工确认。
 - **回退**：`switch 20261022`。
 - **为什么用符号链接而不是配置项**：
   - 四维的输入签名（`sources._pit_fina` 的 `inputs_sig`）和产物清单记录了路径字符串、大小与 mtime；
@@ -188,14 +194,17 @@
     - 31 行的新日期和旧快照的第一个日期都早于这只股票的上市日（`stock_basic_full.list_date`），是上市前的报告期；
     - 1 行是 301686.SZ，`stock_basic_full`（6 月那次）里没有它，6 月之后才上市；
     - 所以这 32 行不影响上市期间的 as_of 视图。301686.SZ 的上市日没有核实，如果早于 2026-09-02，这一行会把它 2025 中报的可用日提前。
-- 删掉的 128 个版本（3 + 25 + 100）是接口原地改写：
-  - 按 (代码, 报告期, 公告日) 配上新行的，income 3、cashflow 25、fina_indicator 44；按 (代码, 报告期, 公告日, `update_flag`) 配，结果相同。
-    Judge 说的"不带 `update_flag` 是 56"这里没有复现（脚本 `~/c3_scratch/u15_verify.py`，比较前按 `lake_pit_diff._norm` 规整）；
-  - cashflow 配上的 25 行里，13 行 `n_cashflow_act` 变了，变化幅度中位数约 56%；22 行 `free_cashflow` 变了，中位数约 16%。带不带 `update_flag` 配对，结果相同。
+- 删掉的 128 个版本（3 + 25 + 100），"删掉"指新快照里没有一模一样的行（`lake_pit_diff` 的版本键 + 取值）：
+  - **3 + 25 + 44 行配上了新版本**：同一 (代码, 报告期, 公告日) 下，新快照有一行新增的版本取代了它。按 (代码, 报告期, 公告日, `update_flag`) 配，结果相同；
+  - **另有 12 个 fina_indicator 版本消失，没有新版本取代**：同一 (代码, 报告期, 公告日) 在新快照里只剩原来就有的别的行，例如 000671.SZ 20251231、ann 20260430 那一期只剩 `update_flag` 0 的行；
+  - fina_indicator 剩下 44 行的 (代码, 报告期, 公告日) 在新快照里完全没有，公告日被改了；
+  - cashflow 配上的 25 行里，13 行 `n_cashflow_act` 变了，变化幅度中位数约 56%；22 行 `free_cashflow` 变了，中位数约 16%。带不带 `update_flag` 配对，结果相同；
+  - 核对脚本 `~/c3_scratch/u15_verify.py`，比较前按 `lake_pit_diff._norm` 规整。Judge 复核：fina 是 44，不是 56（56 是按"新快照任意一行"配，包括那 12 行）。
 - **10-22 快照必须保留**：
-  - 有些旧版本的内容在新快照同组里哪一行都找不到，生效日又都不晚于 10-22。按"同一期取当时最新一版"算，它们在当时都是可见的版本：cashflow 23 行、fina_indicator 94 行；
-  - fina_indicator 其中 27 行能由冻结 lake 补回（`v1a_supplement_rows` 67 → 94）；
-  - Judge 用另一种口径数出 51 个，这里没有复现。口径不同，结论相同：这些历史上可见的版本只在 10-22 快照里，删掉它就无法还原当时的视图。
+  - **117 = cashflow 23 + fina_indicator 94**。口径：删掉的版本里，取值在新快照同一 (代码, 报告期) 的任何一行里都找不到，生效日又都不晚于 10-22。按"同一期取当时最新一版"算，这 117 行在当时都是可见的版本；
+  - **27** 是读取方能自己补回的数：fina_indicator 里能由冻结 lake 补回的行（`pit_fundamentals` 的 `v1a_supplement_rows` 67 → 94）。其余 90 行只在 10-22 快照里；
+  - 补充指标：第一可用日变晚的组 51 个（cashflow 9 + fina_indicator 42），Judge 用这个口径；
+  - 删掉 10-22 就无法还原当时的视图。
 
 ### 6.4 切换前的对照
 - `lake_pit_switch_check.py`（as_of 2026-11-06，heavy_run 4G，rc 0，报告 `lake_pit_switch_check_20261106.json`）：四维、v4、助手逐字节相同，71 个产物相同；as_of 当天的四维和 v4 文件与生产也相同。
@@ -219,7 +228,10 @@
     `pit_versions._read` 每次调用都按路径重新读，记录里的 `lake_pit` 字段又是常量，事后看不出来（Judge 独立核实）。
   - 11-08 起两道防线（都在 v2/delta，运行中的 U16 用的是 qmv2-integration 的代码，不受影响，重启后才生效）：
     - `lake_pit_pointer.py switch` 看到 `qm-u16-t054ext` 单元或 t054 进程在运行就拒绝；
-    - `t054_ext.py` 每案结束再核对 lake_pit：解析到的真实路径、manifest sha256、`_pointer_log.jsonl` 的大小（切过去又切回来也算），任何一项变了就抛 `SnapshotMovedError`。
+    - `t054_ext.py` 每案结束再核对 lake_pit：解析到的真实路径、manifest sha256、`_pointer_log.jsonl` 的大小（切过去又切回来也算），任何一项变了就抛 `SnapshotMovedError`；
+    - 11-14 补两处：
+      - 一案开始取状态时，就拿 manifest sha256 和登记值比。`pinned_lake_pit()` 核对完到取状态之间如果被切走，开始和结束的状态都是新快照、彼此相等，原来查不出来；现在开始时就停，这一案不花钱；
+      - 登记快照已经解析到 `lake_pit_snapshots/<日期>/`（第一次切换之后）时，不再看指针日志，只核对真实路径和 manifest。指针怎么切都动不了那个目录，看日志只会误报、全部停。
   - `t054_ext` 选的是"案后核对、整案作废并全部停"，没有选"直接传真实快照路径"，原因：
     - 第一次切换之前，10-22 的真实目录就是 `data/lake_pit` 本身，没有别的路径可传；
     - 如果把作废的案写进结果、标成无效，就要改预登记的汇总口径（`is_error` / `summarize`），案例集还会少一案；

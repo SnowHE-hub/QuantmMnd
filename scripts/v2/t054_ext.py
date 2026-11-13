@@ -55,12 +55,15 @@ def snapshot_state(pit: Path, data: Path | None = None) -> dict:
     """一案开始 / 结束时 lake_pit 的状态：pit 解析到的真实路径、它的 manifest sha256、指针日志的大小。
     U15 Judge 跟进：pinned_lake_pit() 在第一次切换前返回的就是 data/lake_pit 本身（10-22 真实目录没有别的路径），
     ResearchTools / pit_versions 每次按路径重新打开文件，中途切换会让后半段读到新快照，事后只看记录里的常量看不出来。
-    所以每案结束再核对一次：真实路径、manifest、指针日志（切过去又切回来也算）任何一项变了就是这一案混了口径。"""
+    所以每案结束再核对一次：真实路径、manifest、指针日志（切过去又切回来也算）任何一项变了就是这一案混了口径。
+    pit 已经解析到 lake_pit_snapshots/<日期>/（第一次切换之后）时，指针怎么切都动不了这个路径，不看指针日志（只会误报）。"""
     data = DATA if data is None else data
     m, lg = pit / "manifest.json", data / "lake_pit_snapshots" / "_pointer_log.jsonl"
     import hashlib
-    return {"resolved": os.path.realpath(pit), "manifest_sha256": hashlib.sha256(m.read_bytes()).hexdigest() if m.is_file() else None,
-            "pointer_log_bytes": lg.stat().st_size if lg.is_file() else 0}
+    real = os.path.realpath(pit)
+    fixed = Path(real).parent.name == "lake_pit_snapshots"
+    return {"resolved": real, "manifest_sha256": hashlib.sha256(m.read_bytes()).hexdigest() if m.is_file() else None,
+            "pointer_log_bytes": None if fixed else (lg.stat().st_size if lg.is_file() else 0)}
 
 
 def pinned_lake_pit(data: Path = DATA) -> Path:
@@ -468,6 +471,8 @@ def real_parts(lake: Path, out: Path, *, ledger_dir: Path | None = None, key_fn_
                           key_fn=key_fn_for(arm.key_env), guard=guard(), timeout_s=900.0, max_retries=4)
         pit = pinned_lake_pit()                     # 每案核对：仍是登记的 10-22 快照（找不到抛 SnapshotError，全部停）
         pit_state = snapshot_state(pit)
+        if pit_state["manifest_sha256"] != LAKE_PIT_MANIFEST_SHA256:   # 核对 sha 与取状态之间切了指针：开始时就已不是登记的那份
+            raise SnapshotMovedError(f"{c['case_id']}：开始时 lake_pit 已不是登记的 {LAKE_PIT_SNAPSHOT}（{pit_state}）")
         before = used(arm)
         t0 = time.time()
         raw: dict = {}

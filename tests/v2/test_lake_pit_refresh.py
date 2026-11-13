@@ -340,7 +340,12 @@ def test_switch_refuses_while_heavy_lock_is_held_and_holds_it_while_switching(tm
     with open(lockf, "a") as other:
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)                                        # 有重任务拿着锁
         with pytest.raises(SystemExit, match="heavy_run"):
-            ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: [], heavy_lock=lockf)
+            ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: [], heavy_lock=lockf, lock_wait_s=0)
+        with pytest.raises(SystemExit, match="不越过这把锁"):                                    # --force-busy 越不过锁（Judge E）
+            ptr.switch(root, "20261101", log=lambda *a: None, check=lambda r: [], heavy_lock=lockf, lock_wait_s=0,
+                       force="想强切")
+        rec = ptr.switch(root, "20261101", dry_run=True, log=lambda *a: None, check=lambda r: [], heavy_lock=lockf)
+        assert "heavy_run" in rec["heavy_lock"]                                                  # 试运行不等锁，只报告
     assert not (root / "data/lake_pit").is_symlink()
     held = []
 
@@ -356,6 +361,111 @@ def test_switch_refuses_while_heavy_lock_is_held_and_holds_it_while_switching(tm
     assert held == [True] and (root / "data/lake_pit").is_symlink()
     with open(lockf, "a") as after:                                                              # 切完就放
         fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_heavy_lock_is_waited_for_until_free_or_timeout(tmp_path):
+    """Judge E：heavy 锁平时几乎总有人拿着，切换像 flock -w 那样等它空出来；等到超时才拒绝。"""
+    import fcntl
+    lockf = tmp_path / "heavy.lock"
+    other = open(lockf, "a")                                                                     # noqa: SIM115
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    t = {"now": 0.0, "sleeps": 0}
+
+    def sleep(s):
+        t["now"] += s
+        t["sleeps"] += 1
+        if t["sleeps"] == 3:
+            other.close()                                                                       # 第 3 秒重任务结束、放锁
+    f, why = ptr.take_heavy_lock(lockf, 60, sleep=sleep, clock=lambda: t["now"])
+    assert why is None and f is not None and t["sleeps"] == 3
+    f.close()
+    held = open(lockf, "a")                                                                      # noqa: SIM115
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    t.update(now=0.0, sleeps=0)
+    f, why = ptr.take_heavy_lock(lockf, 5, sleep=lambda s: t.__setitem__("now", t["now"] + s), clock=lambda: t["now"])
+    assert f is None and "5 秒" in why
+    held.close()
+
+
+def test_failed_exchange_leaves_no_orphan_link(tmp_path, monkeypatch):
+    """Judge C1：renameat2 对调失败时，临时链接 data/.lake_pit.link.<pid> 要删掉，data/lake_pit 原样。"""
+    root = fake_root(tmp_path)
+    snapshot(root, "20261101", b"new-income")
+
+    def boom(a, b):
+        raise OSError(22, "exchange not supported")
+    monkeypatch.setattr(ptr, "exchange", boom)
+    with pytest.raises(OSError, match="exchange not supported"):
+        sw(root, "20261101")
+    cur = root / "data/lake_pit"
+    assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"
+    assert not [p for p in (root / "data").iterdir() if p.name.startswith(".lake_pit.link.")]
+    assert not (root / "data/lake_pit_snapshots/20261022").exists()
+
+
+def test_failed_rename_after_exchange_is_rolled_back(tmp_path, monkeypatch):
+    """Judge C2：对调成功、改名到 lake_pit_snapshots/20261022 失败 → 对调回去（data/lake_pit 回到真实目录），删临时链接，抛出。"""
+    root = fake_root(tmp_path)
+    snapshot(root, "20261101", b"new-income")
+
+    def boom(a, b):
+        raise OSError(5, "rename failed")
+    monkeypatch.setattr(ptr, "rename_noreplace", boom)
+    with pytest.raises(OSError, match="rename failed"):
+        sw(root, "20261101")
+    cur = root / "data/lake_pit"
+    assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"
+    assert not [p for p in (root / "data").iterdir() if p.name.startswith(".lake_pit.link.")]
+    assert not (root / "data/lake_pit_snapshots/20261022").exists()
+
+
+def test_failed_rollback_logs_where_the_real_dir_is(tmp_path, monkeypatch):
+    """Judge C2：改名失败、连对调回去也失败 → 真实目录还在临时路径下：把这个路径和两次的错误写进 _pointer_log.jsonl，SystemExit。"""
+    root = fake_root(tmp_path)
+    snapshot(root, "20261101", b"new-income")
+    real_exchange, n = ptr.exchange, {"x": 0}
+
+    def exchange_once(a, b):
+        n["x"] += 1
+        if n["x"] > 1:
+            raise OSError(5, "exchange back failed")
+        real_exchange(a, b)
+    monkeypatch.setattr(ptr, "exchange", exchange_once)
+    monkeypatch.setattr(ptr, "rename_noreplace", lambda a, b: (_ for _ in ()).throw(OSError(5, "rename failed")))
+    with pytest.raises(SystemExit, match="要人工处理"):
+        sw(root, "20261101")
+    rec = json.loads((root / "data/lake_pit_snapshots/_pointer_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    hidden = Path(rec["hidden_real_dir"])
+    assert hidden.name.startswith(".lake_pit.link.") and (hidden / "income.parquet").read_bytes() == b"old-income"
+    assert "rename failed" in rec["error"] and "exchange back failed" in rec["error"] and rec["pointer_now"] == "lake_pit_snapshots/20261101"
+
+
+def test_home_appearing_after_the_first_check_is_not_overwritten(tmp_path, monkeypatch):
+    """Judge C2 TOCTOU：锁外检查之后 lake_pit_snapshots/20261022 才出现 → 锁内再查一次拒绝；对调之后才出现 → 不覆盖（RENAME_NOREPLACE），回滚。"""
+    root = fake_root(tmp_path)
+    snapshot(root, "20261101", b"new-income")
+    home = root / "data/lake_pit_snapshots/20261022"
+    cur = root / "data/lake_pit"
+
+    def check(r):                                                                                 # 在锁内检查读取方时 home 出现了
+        home.mkdir()
+        return []
+    with pytest.raises(SystemExit, match="已存在"):
+        ptr.switch(root, "20261101", log=lambda *a: None, check=check, heavy_lock=None)
+    assert not cur.is_symlink() and not list(home.iterdir())
+    home.rmdir()
+    real_exchange = ptr.exchange
+
+    def exchange_then_appear(a, b):                                                              # 对调之后、改名之前 home 出现（空目录）
+        real_exchange(a, b)
+        if not home.exists():
+            home.mkdir()
+    monkeypatch.setattr(ptr, "exchange", exchange_then_appear)
+    with pytest.raises(OSError):
+        sw(root, "20261101")
+    assert not cur.is_symlink() and (cur / "income.parquet").read_bytes() == b"old-income"      # 回滚
+    assert home.is_dir() and not list(home.iterdir())                                           # 那个空目录没被覆盖
+    assert not [p for p in (root / "data").iterdir() if p.name.startswith(".lake_pit.link.")]
 
 
 def test_first_switch_never_leaves_lake_pit_missing(tmp_path, monkeypatch):
