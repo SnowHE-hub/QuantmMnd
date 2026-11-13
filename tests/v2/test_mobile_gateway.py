@@ -1303,6 +1303,7 @@ def test_gateway_logs_are_read_incrementally(env):
     assert t.read_bytes == size1                                                        # 没有新内容：一个字节都不再读
     e.action(CARD)
     assert len(e.state.rows("actions.jsonl")) == 6 and t.read_bytes == p.stat().st_size  # 只读了新增的四行
+    assert t.total_read == p.stat().st_size                                             # 读了这么多次，每个字节只读过一遍
     with open(p, "ab") as f:
         f.write(b'{"t":"done","uid":"u01"')                                             # 半行：先不读
     n = t.read_bytes

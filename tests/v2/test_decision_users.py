@@ -909,7 +909,8 @@ def test_ready_check_picks_friday_on_saturday_and_needs_done(tmp_path, cal):
     log = tmp_path / "cron.log"
     log.write_text("2026-11-13 00:30:05 END=2026-11-12 LAST=2026-11-11 open=1\n2026-11-13 03:10:00 done 2026-11-12\n"
                    "2026-11-14 00:30:19 END=2026-11-13 LAST=2026-11-12 open=1\n2026-11-14 00:39:59 FAILED 2026-11-13 (see x)\n"
-                   "2026-11-14 02:00:00 HELD 2026-11-13 (line A finished)\n")
+                   "2026-11-14 02:00:00 HELD 2026-11-13 (line A finished)\n2026-11-14 02:10:00 HELD 2026-11-13\n2026-11-14 02:11:00 FAILED 2026-11-13\n"
+                   "2026-11-14 02:12:00 STALE 2026-11-13\nnot a timestamp done 2026-11-13\n")
     sat = datetime(2026, 11, 13, 21, 30, tzinfo=UTC)                                    # 悉尼周六 08:30 = 北京周六 05:30
     r = ready.check(sat, cal, log)
     assert r["decision_date"] == "2026-11-13" and r["production_done"] is False          # 周六冻结的是周五；FAILED、HELD 都不算完成

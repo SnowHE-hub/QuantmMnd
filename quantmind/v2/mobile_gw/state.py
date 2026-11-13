@@ -39,6 +39,7 @@ class LogTail:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.lock = threading.Lock()
+        self.total_read = 0               # 这个对象一共从文件里读过多少字节，重读也累计（测试用：证明不是每次从头读）
         self._reset()
 
     def _reset(self) -> None:
@@ -68,6 +69,7 @@ class LogTail:
                             break
                         self.offset += len(line)
                         self.read_bytes += len(line)
+                        self.total_read += len(line)
                         if not line.strip():
                             continue
                         try:
