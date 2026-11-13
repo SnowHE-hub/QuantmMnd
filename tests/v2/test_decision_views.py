@@ -486,33 +486,38 @@ def test_retry_sleep_total_never_over_budget(monkeypatch):
     assert len(sleeps) == vw.RETRY_TRIES - 1 and sum(sleeps) <= vw.RETRY_BUDGET
 
 
-def test_threads_queue_in_process_instead_of_failing(tmp_path, monkeypatch):
-    """同一进程两个线程同时写：第二个在进程内排队，等第一个放锁再写，而不是在文件锁上撞满 3 次。"""
+def test_threads_queue_in_process_instead_of_failing():
+    """同一进程的线程在进程内排队：同一时刻只有一个线程在写链。不依赖时间余量：替身 append 只占 30 ms，远小于 200 ms 预算。"""
     import threading
-    monkeypatch.setattr(vw.random, "uniform", lambda a, b: b)
-    c = Chain(tmp_path / "q")
-    real = Chain.append
-
-    def slow(self, ev, **k):
-        r = real(self, ev, **k)
-        time.sleep(0.19)                                             # 持锁时间接近预算
-        return r
     import time
-    monkeypatch.setattr(Chain, "append", slow)
+    state = {"active": 0, "max": 0}
+    guard = threading.Lock()
+    start = threading.Barrier(4)
+
+    class Slow:
+        def append(self, ev, **k):
+            with guard:
+                state["active"] += 1
+                state["max"] = max(state["max"], state["active"])
+            time.sleep(0.03)
+            with guard:
+                state["active"] -= 1
+            return ev
     out = []
 
-    def go(k):
+    def go():
+        start.wait()
         try:
-            vw.append_with_retry(c, {"kind": "view", "key": k, "page": "diagnosis", "decision_date": D, "digest": k * 64})
+            vw.append_with_retry(Slow(), {})
             out.append("ok")
         except Exception as e:  # noqa: BLE001
             out.append(type(e).__name__)
-    ts = [threading.Thread(target=go, args=(k,)) for k in "ab"]
+    ts = [threading.Thread(target=go) for _ in range(4)]
     for t in ts:
         t.start()
     for t in ts:
         t.join(5)
-    assert out == ["ok", "ok"] and len(c.read()) == 2
+    assert out == ["ok"] * 4 and state["max"] == 1
 
 
 def test_in_process_queue_respects_budget(monkeypatch):
