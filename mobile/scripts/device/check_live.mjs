@@ -1,0 +1,259 @@
+// 联网模式的端到端核对，只在模拟器上跑：装在模拟器里的应用，经原生传输层和 TLS，连本机起的后端网关。
+//
+// 准备（见 mobile/README.md 第 3 节）：
+//   1. WSL 里起联调网关，带 TLS 和控制文件（gateway_harness.py，证书是仓库之外的测试证书，SAN 里有 10.0.2.2）；
+//   2. 用同一张测试 CA 和 -PqmGwHost=10.0.2.2 构建正式应用的调试包。
+//
+// 核对的内容：
+//   A 配对页：窗口带 SECURE；输入一次性配对码之后进入内容页（走的是原生 HTTPS 和 Keystore 签名）
+//   B 加密落地：vault 目录里有三份文件，内容是密文（搜不到明文关键字）
+//   C 冷启动：断网后重开，不用重新配对，直接看到缓存，并标出离线
+//   D 记录：过期快照上"仍要记为 late"，网关的临时账本里多出记录
+//   E 解锁门：模拟器没有锁屏密码，我的持仓不显示并写明原因
+//   F 时钟偏差：把模拟器时间拨快 20 分钟，页面提示手机时间与电脑相差过大
+//   G 缓存期限：把时间拨快 25 小时，缓存不再显示并提示
+//   H 吊销：网关吊销设备后，应用回到配对页，vault 目录清空
+// 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。
+//
+// 用法：
+//   node scripts/device/check_live.mjs --serial emulator-5554 --apk <调试包> \
+//     --info //wsl.localhost/Ubuntu/tmp/qm_e2e_info.json --ctl //wsl.localhost/Ubuntu/tmp/qm_e2e_ctl
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+const args = process.argv.slice(2)
+const opt = (n) => {
+  const i = args.indexOf(n)
+  return i >= 0 ? args[i + 1] : undefined
+}
+const serial = opt('--serial')
+const apk = opt('--apk')
+const infoPath = opt('--info')
+const ctlPath = opt('--ctl')
+const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
+const PKG = 'app.qmm.client.dev'
+const ACT = `${PKG}/app.qmm.client.MainActivity`
+
+if (!serial || !serial.startsWith('emulator-')) {
+  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
+  process.exit(2)
+}
+for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
+  if (!p || !existsSync(p)) {
+    console.error(`${n} 没有给，或者文件不存在`)
+    process.exit(2)
+  }
+}
+
+const env = { ...process.env, MSYS_NO_PATHCONV: '1' }
+const adb = (a) => execFileSync(ADB, ['-s', serial, ...a], { maxBuffer: 64 * 1024 * 1024, env })
+const sh = (cmd) => adb(['shell', cmd]).toString('utf8')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const info = () => JSON.parse(readFileSync(infoPath, 'utf8'))
+
+function screenText() {
+  try {
+    sh('uiautomator dump /sdcard/qm_ui.xml >/dev/null 2>&1')
+    const xml = sh('cat /sdcard/qm_ui.xml')
+    sh('rm -f /sdcard/qm_ui.xml')
+    const nodes = []
+    for (const m of xml.matchAll(/text="([^"]*)"[^>]*class="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)) {
+      nodes.push({ text: m[1], cls: m[2], x: (Number(m[3]) + Number(m[5])) / 2, y: (Number(m[4]) + Number(m[6])) / 2 })
+    }
+    return nodes
+  } catch {
+    return []
+  }
+}
+const allText = () => screenText().map((n) => n.text).join('\n')
+
+async function waitText(re, ms = 20000) {
+  const end = Date.now() + ms
+  let t = ''
+  while (Date.now() < end) {
+    t = allText()
+    if (re.test(t)) return t
+    await sleep(700)
+  }
+  return t
+}
+
+async function tap(text, pick = 'last') {
+  const hits = screenText().filter((n) => n.text === text)
+  if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
+  const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
+  sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
+  await sleep(1200)
+}
+
+function secureFlag() {
+  const out = sh('dumpsys window windows')
+  const i = out.indexOf(`${ACT}}:`)
+  if (i < 0) return null
+  const m = /\bfl=([^\n]*)/.exec(out.slice(i, i + 1500))
+  return m ? /\bSECURE\b/.test(m[1]) : null
+}
+
+const vault = () => sh(`run-as ${PKG} sh -c 'ls files/vault 2>/dev/null'`).split(/\s+/).filter(Boolean).sort()
+const wslCount = (file) => {
+  try {
+    return readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).length
+  } catch {
+    return 0
+  }
+}
+
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok })
+  console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
+}
+
+async function restart() {
+  sh(`am force-stop ${PKG}`)
+  await sleep(500)
+  sh(`am start -n ${ACT}`)
+  await sleep(3500)
+}
+
+// 时间：模拟器镜像允许 root。拨时间之前先关掉自动对时，结束时恢复。
+function setClockOffset(ms) {
+  adb(['root'])
+  execFileSync(ADB, ['-s', serial, 'wait-for-device'])
+  sh('settings put global auto_time 0')
+  const t = new Date(Date.now() + ms)
+  const p = (n) => String(n).padStart(2, '0')
+  const stamp = `${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}${p(t.getUTCHours())}${p(t.getUTCMinutes())}${t.getUTCFullYear()}.${p(t.getUTCSeconds())}`
+  sh(`TZ=UTC date ${stamp}`)
+}
+function restoreClock() {
+  setClockOffset(0)
+  sh('settings put global auto_time 1')
+}
+
+const stateDir = infoPath.replace(/[^/\\]+$/, '') // 只用来拼出网关状态目录在 Windows 侧的路径
+const winPath = (wsl) => infoPath.replace(/\/tmp\/[^/]+$/, '') + wsl
+void stateDir
+
+try {
+  // 装一份干净的
+  try {
+    adb(['uninstall', PKG])
+  } catch {
+    // 本来就没装
+  }
+  console.log(adb(['install', '-r', apk]).toString().trim().split('\n').pop())
+  sh(`am start -n ${ACT}`)
+
+  // ---- A 配对 ----
+  let t = await waitText(/配对这台手机/)
+  check('A1 第一次打开停在配对页', /配对这台手机/.test(t) && !/需要你决定/.test(t))
+  check('A2 配对页的窗口带 SECURE', secureFlag() === true)
+  const code = info().pairing_code_live
+  const field = screenText().filter((n) => /EditText/.test(n.cls))[0]
+  if (!field) throw new Error('找不到配对码输入框')
+  sh(`input tap ${Math.round(field.x)} ${Math.round(field.y)}`)
+  await sleep(600)
+  sh(`input text ${code}`)
+  await sleep(600)
+  sh('input keyevent 4') // 收起键盘
+  await sleep(600)
+  await tap('配对')
+  t = await waitText(/的待决定项|需要你决定|今天没有需要你做的事/, 30000)
+  check('A3 配对后经原生 HTTPS 同步到内容', /合并 \d+ 条/.test(t), (/(合并 \d+ 条[^\n]*)/.exec(t) ?? [])[1] ?? t.slice(0, 80))
+  check('A4 屏幕上没有留下配对码', !t.includes(code))
+  const i0 = info()
+  const audit = winPath(`${i0.state_dir}/audit.jsonl`)
+  const actions = winPath(`${i0.state_dir}/actions.jsonl`)
+  check('A5 网关一侧记到了这台设备的请求', wslCount(audit) > 5, `审计日志 ${wslCount(audit)} 行`)
+  check('A6 过期的快照显示为陈旧（合成数据的数据日是几天前）', /不是今天的/.test(t))
+
+  // ---- B 加密落地 ----
+  const v = vault()
+  check('B1 vault 目录里有设备编号和快照两份文件', v.includes('device.bin') && v.includes('snapshot.bin'), v.join(' '))
+  const plain = sh(`run-as ${PKG} sh -c 'cat files/vault/snapshot.bin | grep -c -a -e paper_orders -e decision_date'`).trim()
+  const magic = sh(`run-as ${PKG} sh -c 'head -c 4 files/vault/snapshot.bin'`).trim()
+  check('B2 快照文件是密文（搜不到明文关键字）', plain === '0' && magic === 'QMV1', `明文命中 ${plain}，文件头 ${magic}`)
+  const devPlain = sh(`run-as ${PKG} sh -c 'cat files/vault/device.bin | grep -c -a deviceId'`).trim()
+  check('B3 设备编号文件是密文', devPlain === '0')
+  const anyCode = sh(`run-as ${PKG} sh -c 'grep -r -c -a ${code} files shared_prefs databases 2>/dev/null | grep -v ":0" | wc -l'`).trim()
+  check('B4 应用私有目录里搜不到配对码', anyCode === '0')
+
+  // ---- E 解锁门（放在前面做：模拟器没有锁屏密码） ----
+  await tap('账本')
+  await tap('我的持仓')
+  t = await waitText(/没有设置锁屏密码或指纹|比例版/, 8000)
+  check('E1 没有锁屏密码时，我的持仓不显示并写明原因', /没有设置锁屏密码或指纹/.test(t) && !/比例版/.test(t))
+  check('E2 我的持仓页的窗口带 SECURE', secureFlag() === true)
+  await tap('今日')
+
+  // ---- D 记录 ----
+  const before = wslCount(actions)
+  await tap('仍要记为 late ›', 'first')
+  await tap('照做', 'first')
+  await tap('现在提交')
+  t = await waitText(/已记录|没有记录|待发/, 20000)
+  await sleep(1500)
+  const after = wslCount(actions)
+  check('D1 记录发到了网关，临时账本的旁注日志多了几行', after > before, `${before} → ${after}`)
+  check('D2 页面显示已记录并标为 late', /已记录/.test(t) && /late/.test(allText()))
+
+  // ---- C 冷启动（断网） ----
+  sh('svc wifi disable')
+  sh('svc data disable')
+  await sleep(1500)
+  const n1 = wslCount(audit)
+  await restart()
+  t = await waitText(/联系不上家里的电脑|配对这台手机/, 15000)
+  check('C1 断网后重开：不用重新配对', !/配对这台手机/.test(t))
+  check('C2 直接看到缓存，并标出离线', /合并 \d+ 条/.test(t) && /联系不上家里的电脑/.test(t))
+  check('C3 这次重开没有任何请求到达网关', wslCount(audit) === n1)
+  sh('svc wifi enable')
+  sh('svc data enable')
+  await sleep(6000)
+
+  // ---- F 时钟偏差 ----
+  setClockOffset(20 * 60 * 1000)
+  await restart()
+  t = await waitText(/手机时间与电脑相差过大/, 20000)
+  check('F1 手机时间拨快 20 分钟：提示手机时间与电脑相差过大', /手机时间与电脑相差过大/.test(t))
+  check('F2 这时没有清掉任何东西', vault().includes('snapshot.bin') && !/配对这台手机/.test(t))
+
+  // ---- G 缓存 24 小时 ----
+  setClockOffset(25 * 3600 * 1000)
+  await restart()
+  t = await waitText(/超过 24 小时/, 20000)
+  check('G1 时间拨快 25 小时：缓存不再显示，并提示已清掉', /超过 24 小时/.test(t) && !/合并 \d+ 条/.test(t))
+  check('G2 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'))
+  restoreClock()
+  await restart()
+  t = await waitText(/合并 \d+ 条/, 30000)
+  check('G3 时间调回来之后重新同步到内容，不用重新配对', /合并 \d+ 条/.test(t) && !/配对这台手机/.test(t))
+
+  // ---- H 吊销 ----
+  writeFileSync(ctlPath, 'revoke')
+  await sleep(2500)
+  await restart()
+  t = await waitText(/这台设备已被吊销|配对这台手机/, 20000)
+  check('H1 吊销后回到配对页，并写明已清空', /配对这台手机/.test(t) && /已被吊销/.test(t) && !/合并 \d+ 条/.test(t))
+  check('H2 vault 目录清空', vault().length === 0, vault().join(' ') || '空')
+  await restart()
+  t = await waitText(/配对这台手机/, 10000)
+  check('H3 再重开仍是未配对，没有任何旧内容', /配对这台手机/.test(t) && !/合并 \d+ 条/.test(t))
+} catch (e) {
+  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+} finally {
+  try {
+    restoreClock()
+    sh('svc wifi enable')
+    sh('svc data enable')
+    sh(`am force-stop ${PKG}`)
+  } catch {
+    // 收尾失败不影响结论
+  }
+}
+
+const bad = results.filter((r) => !r.ok)
+console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
+process.exit(bad.length === 0 ? 0 : 1)
