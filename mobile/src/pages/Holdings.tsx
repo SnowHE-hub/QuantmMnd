@@ -3,7 +3,7 @@ import { Bar, EmptyState } from '../components/status'
 import type { SecureState } from '../native/privacyScreen'
 
 // 账本标签下的"我的持仓"。页面内容排在后面的阶段做。
-// 这一页属于个人层：禁止截图没有确认打开时，什么内容都不画。
+// 这一页属于个人层：禁止截图没有确认打开、或者没有通过指纹或锁屏密码确认时，什么内容都不画。
 // v1 只做比例版，页面上没有任何金额位置（主控裁决 D3）。
 export function Holdings({ secure }: { secure: SecureState }) {
   if (secure !== 'ok') {
@@ -11,7 +11,7 @@ export function Holdings({ secure }: { secure: SecureState }) {
       <div data-testid="holdings" data-view="hidden">
         <PageHead title="我的持仓" />
         <Bar tone="amber" testId="secure-hidden">
-          {secure === 'pending' ? '正在确认禁止截图已经打开。' : '禁止截图没有打开，这一页的内容不显示。'}
+          {secure === 'pending' ? '正在确认可以显示个人内容。' : '这一页的内容没有显示，原因见上方。'}
         </Bar>
       </div>
     )

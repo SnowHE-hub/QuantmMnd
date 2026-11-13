@@ -15,6 +15,8 @@ import App, { isSensitive } from '../src/App'
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
 
 const last = () => secure.calls[secure.calls.length - 1]
+// 个人层的页面还要过一道解锁确认（示例模式下总是通过，但结果是异步回来的）
+const settle = () => act(async () => undefined)
 const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name))
 const scenario = (label: string) => {
   tab('我')
@@ -27,9 +29,10 @@ beforeEach(() => {
 })
 
 describe('Judge C-4：哪些页面要求禁止截图', () => {
-  it('今日页有个人持仓卡时要求禁止截图', () => {
+  it('今日页有个人持仓卡时要求禁止截图', async () => {
     render(<App />)
     scenario('含个人持仓卡')
+    await settle()
     expect(screen.getByTestId('today').textContent).toContain('示例甲')
     expect(last()).toBe(true)
   })
@@ -100,12 +103,14 @@ describe('Judge C-4：禁止截图确认不了时，不显示个人层内容', (
     expect(screen.getByTestId('decisions').textContent).not.toContain('示例乙')
   })
 
-  it('确认打开之后才显示', () => {
+  it('确认打开之后才显示', async () => {
     render(<App />)
     tab('账本')
     fireEvent.click(screen.getByText('我的持仓'))
+    await settle()
     expect(screen.getByTestId('holdings').dataset.view).toBe('shown')
     tab('决策')
+    await settle()
     expect(screen.getByTestId('decisions').dataset.view).toBe('ok')
   })
 })

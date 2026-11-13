@@ -1,0 +1,369 @@
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SecureState } from '../src/native/privacyScreen'
+
+// 禁止截图的原生调用换成替身（这里一律当作已确认打开；它自己的测试在 secure.test.tsx 和 app.test.tsx）。
+const secure = vi.hoisted(() => ({ state: 'ok' as SecureState }))
+vi.mock('../src/native/privacyScreen', () => ({ useSecureScreen: (s: boolean): SecureState => (s ? secure.state : 'ok') }))
+
+import { LiveApp } from '../src/App'
+import { UNLOCK_VALID_MS, useUnlock } from '../src/app/unlock'
+import { useRecorder } from '../src/data/recorder'
+import { EXAMPLE } from '../src/fixtures'
+import { memoryPlatform } from '../src/platform/memory'
+import type { Unlocker, UnlockResult } from '../src/platform/types'
+import { fakeGateway, type FakeGateway } from './fakeGateway'
+import { NOW_OK, ZONE, findForbidden } from './helpers'
+
+let now: Date
+const clock = () => now
+let gw: FakeGateway
+let plat: ReturnType<typeof memoryPlatform>
+let unlockResult: UnlockResult
+let unlockCalls: number
+const unlocker: Unlocker = {
+  unlock: async () => {
+    unlockCalls += 1
+    return unlockResult
+  },
+}
+
+const settle = (ms = 30) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
+const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name))
+const mount = () => render(<LiveApp platform={plat} clock={clock} localZone={ZONE} />)
+
+async function pairThroughUi() {
+  fireEvent.change(screen.getByTestId('pair-code'), { target: { value: gw.code } })
+  fireEvent.change(screen.getByTestId('pair-name'), { target: { value: '测试机' } })
+  fireEvent.click(screen.getByTestId('pair-submit'))
+  await settle(80)
+}
+
+beforeEach(async () => {
+  now = new Date(NOW_OK)
+  secure.state = 'ok'
+  unlockResult = { ok: true }
+  unlockCalls = 0
+  gw = await fakeGateway(EXAMPLE.OK, clock)
+  plat = memoryPlatform(gw.transport, () => now.getTime(), unlocker)
+})
+
+describe('联网模式：配对页', () => {
+  it('第一次打开停在配对页，没有任何内容', async () => {
+    mount()
+    await settle()
+    expect(screen.getByTestId('pairing')).toBeTruthy()
+    expect(screen.queryByTestId('today')).toBeNull()
+    expect(findForbidden(document.body.textContent ?? '')).toEqual([])
+  })
+
+  it('配对码写法不对：说明原因，输入框清空，不发请求', async () => {
+    mount()
+    await settle()
+    fireEvent.change(screen.getByTestId('pair-code'), { target: { value: 'not-a-code' } })
+    fireEvent.click(screen.getByTestId('pair-submit'))
+    await settle()
+    expect(screen.getByTestId('pair-error').textContent).toContain('没有配对成功')
+    expect((screen.getByTestId('pair-code') as HTMLInputElement).value).toBe('')
+    expect(gw.requests).toHaveLength(0)
+  })
+
+  it('配对成功之后直接同步并进入今日页；配对码不留在页面上', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    expect(screen.queryByTestId('pairing')).toBeNull()
+    expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
+    expect(document.body.textContent).not.toContain(gw.code)
+    tab('我')
+    expect(screen.getByTestId('me').textContent).toContain('d000000000001')
+    expect(screen.getByTestId('me').textContent).toContain('本地 11-26 09:13')
+  })
+})
+
+describe('联网模式：持久化之后的冷启动', () => {
+  it('关掉再开：不用重新配对，断网也直接看到缓存，并标出离线和上次同步时刻', async () => {
+    const first = mount()
+    await settle()
+    await pairThroughUi()
+    first.unmount()
+    gw.flags.down = true
+    const n = gw.requests.length
+    mount()
+    await settle(80)
+    expect(screen.queryByTestId('pairing')).toBeNull()
+    expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
+    expect(screen.getByTestId('offline-bar').textContent).toContain('最后联系：本地 11-26 09:13')
+    expect(gw.requests.length).toBe(n)
+  })
+
+  it('缓存超过 24 小时：不再显示，提示已经清掉', async () => {
+    const first = mount()
+    await settle()
+    await pairThroughUi()
+    first.unmount()
+    gw.flags.down = true
+    now = new Date(now.getTime() + 24 * 3600 * 1000 + 1000)
+    mount()
+    await settle(80)
+    expect(screen.getByTestId('notice-expired').textContent).toContain('超过 24 小时')
+    expect(screen.getByTestId('today').dataset.view).toBe('missing')
+    expect(screen.queryAllByTestId('today-card')).toHaveLength(0)
+    expect(document.body.textContent).not.toContain('合并 30 条')
+  })
+
+  it('离线时记下的待发记录：关掉再开还在，恢复联网后自动发出', async () => {
+    const first = mount()
+    await settle()
+    await pairThroughUi()
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(60)
+    tab('今日')
+    expect(screen.getByTestId('offline-bar')).toBeTruthy()
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(60)
+    expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued')
+    expect(plat.store.names()).toContain('queue')
+    first.unmount()
+
+    mount()
+    await settle(80)
+    expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued')
+    tab('我')
+    expect(screen.getByTestId('queue-count').textContent).toBe('2 条')
+    gw.flags.down = false
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(screen.getByTestId('queue-count').textContent).toBe('0 条'), { timeout: 5000 })
+    expect(gw.mock.log.map((l) => l.kind)).toEqual(['seen', 'act'])
+    expect(plat.store.names()).not.toContain('queue')
+    tab('今日')
+    const r = within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
+    expect(r.dataset.state).toBe('sent')
+    expect(r.textContent).toContain('共 30 条')
+  })
+})
+
+describe('联网模式：时钟偏差和吊销', () => {
+  it('手机时间与电脑相差过大：页面顶上给出提示', async () => {
+    const first = mount()
+    await settle()
+    await pairThroughUi()
+    first.unmount()
+    const skewed = () => new Date(now.getTime() + 20 * 60 * 1000)
+    render(<LiveApp platform={plat} clock={skewed} localZone={ZONE} />)
+    await settle(80)
+    expect(screen.getByTestId('notice-clock').textContent).toContain('手机时间与电脑相差过大')
+    expect(screen.queryByTestId('pairing')).toBeNull()
+  })
+
+  it('写接口被以 clock 拒绝：卡片上写明原因，顶上也有提示', async () => {
+    // 只在写接口上让网关的时钟比手机快 40 分钟
+    const orig = plat.transport
+    plat.transport = async (req) => {
+      if (req.method !== 'POST' || !req.url.startsWith('/m/v1/me/')) return orig(req)
+      const keep = now
+      now = new Date(keep.getTime() + 40 * 60 * 1000)
+      try {
+        return await orig(req)
+      } finally {
+        now = keep
+      }
+    }
+    mount()
+    await settle()
+    await pairThroughUi()
+    expect(screen.queryByTestId('notice-clock')).toBeNull()
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(80)
+    const r = within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
+    // 时间不对是可以重试的失败：记录留在待发队列里，不丢
+    expect(r.dataset.state).toBe('queued')
+    expect(r.textContent).toContain('手机时间与电脑相差过大，电脑拒绝了这次请求，没有记录')
+    expect(plat.store.names()).toContain('queue')
+    expect(screen.getByTestId('notice-clock').textContent).toContain('手机时间与电脑相差过大')
+  })
+
+  it('吊销：下一次请求之后回到配对页并写明已清空；存储和密钥都没了', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    gw.revoke('d000000000001')
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(80)
+    expect(screen.getByTestId('pairing')).toBeTruthy()
+    expect(screen.getByTestId('revoked-bar').textContent).toContain('这台设备已被吊销')
+    expect(document.body.textContent).not.toContain('合并 30 条')
+    expect(plat.store.names()).toEqual([])
+    expect(await plat.key.has()).toBe(false)
+  })
+})
+
+describe('联网模式：决策日志标示例', () => {
+  it('后端还没有决策日志：页面明说下面是示例数据', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    tab('决策')
+    await settle()
+    const bar = screen.getByTestId('decisions-example').textContent!
+    expect(bar).toContain('示例数据')
+    expect(bar).toContain('不是你的记录')
+    expect(screen.getAllByTestId('decision-day').length).toBeGreaterThan(0)
+  })
+})
+
+describe('个人层页面的解锁门', () => {
+  async function ready() {
+    mount()
+    await settle()
+    await pairThroughUi()
+  }
+
+  it('进个人层页面要先过指纹或锁屏密码确认；通过才显示', async () => {
+    await ready()
+    expect(unlockCalls).toBe(0)
+    tab('账本')
+    fireEvent.click(screen.getByText('我的持仓'))
+    expect(screen.getByTestId('holdings').dataset.view).toBe('hidden')
+    await settle()
+    expect(unlockCalls).toBe(1)
+    expect(screen.getByTestId('holdings').dataset.view).toBe('shown')
+  })
+
+  it.each([
+    ['not_set_up', '没有设置锁屏密码或指纹'],
+    ['cancelled', '你取消了确认'],
+    ['failed', '确认没有通过'],
+    ['unsupported', '系统版本太旧'],
+  ] as const)('确认不了（%s）：个人内容不显示，写明原因', async (reason, text) => {
+    unlockResult = { ok: false, reason }
+    await ready()
+    tab('决策')
+    await settle()
+    expect(screen.getByTestId('decisions').dataset.view).toBe('hidden')
+    expect(screen.getByTestId('gate-bar').textContent).toContain(text)
+    expect(document.body.textContent).not.toContain('示例乙')
+  })
+
+  it('可以再试一次；成功之后 5 分钟内不再问', async () => {
+    unlockResult = { ok: false, reason: 'cancelled' }
+    await ready()
+    tab('决策')
+    await settle()
+    expect(unlockCalls).toBe(1)
+    unlockResult = { ok: true }
+    fireEvent.click(screen.getByTestId('unlock-retry'))
+    await settle()
+    expect(screen.getByTestId('decisions').dataset.view).not.toBe('hidden')
+    tab('账本')
+    fireEvent.click(screen.getByText('我的持仓'))
+    await settle()
+    expect(unlockCalls).toBe(2)
+    expect(screen.getByTestId('holdings').dataset.view).toBe('shown')
+  })
+
+  it('不涉及个人层的页面不问', async () => {
+    await ready()
+    for (const t of ['账本', '裁判', '我', '今日']) tab(t)
+    await settle()
+    expect(unlockCalls).toBe(0)
+  })
+
+  it('一次确认管 5 分钟，过了要重新确认；从后台回来时立刻重新判断', async () => {
+    let t = 1_000_000
+    const u: Unlocker = { unlock: async () => ((unlockCalls += 1), { ok: true }) }
+    const { result, rerender } = renderHook(({ req }) => useUnlock(req, u, () => t), { initialProps: { req: true } })
+    expect(result.current.unlock.state).toBe('pending')
+    await settle(5)
+    expect(result.current.unlock.state).toBe('ok')
+    expect(unlockCalls).toBe(1)
+    t += UNLOCK_VALID_MS - 1
+    rerender({ req: true })
+    expect(result.current.unlock.state).toBe('ok')
+    t += 2
+    rerender({ req: true })
+    expect(result.current.unlock.state).toBe('pending')
+    await settle(5)
+    expect(unlockCalls).toBe(2)
+    expect(result.current.unlock.state).toBe('ok')
+    // 切到后台 6 分钟
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    t += 6 * 60 * 1000
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    await settle(5)
+    expect(unlockCalls).toBe(3)
+  })
+})
+
+describe('待发队列的落地（记录器）', () => {
+  it('每次变动都存一遍；重开后读回来，回执仍排在动作前面', async () => {
+    const saved: unknown[][] = []
+    const persistA = { load: async () => [], save: async (items: unknown[]) => void saved.push(items) }
+    const g = gw.mock
+    const { result, unmount } = renderHook(() => useRecorder(g, false, { persist: persistA }))
+    await settle(5)
+    const card = { item_id: 'card:2026-11-25:paper_orders', view_ref: { ref_kind: 'freeze', ref: 'a1b2c3d4e5f60718' } }
+    await act(async () => {
+      await result.current.commit(card, { did: '照做' })
+    })
+    const last = saved[saved.length - 1] as { kind: string }[]
+    expect(last.map((x) => x.kind)).toEqual(['seen', 'act'])
+    unmount()
+
+    const persistB = { load: async () => last as never, save: async (items: unknown[]) => void saved.push(items) }
+    const { result: r2, rerender } = renderHook(({ online }) => useRecorder(g, online, { persist: persistB }), { initialProps: { online: false } })
+    await settle(5)
+    expect(r2.current.queued).toBe(2)
+    expect(r2.current.records[card.item_id][0].state).toBe('queued')
+    act(() => rerender({ online: true }))
+    await settle(30)
+    expect(g.log.map((l) => l.kind)).toEqual(['seen', 'act'])
+    expect(r2.current.records[card.item_id][0].state).toBe('sent')
+    expect(saved[saved.length - 1]).toEqual([])
+  })
+})
+
+describe('颜色：不用红绿表示好坏', () => {
+  const root = join(__dirname, '..')
+  function walk(dir: string, out: string[] = []): string[] {
+    for (const n of readdirSync(dir)) {
+      const p = join(dir, n)
+      if (statSync(p).isDirectory()) walk(p, out)
+      else if (/\.(tsx?|css)$/.test(n)) out.push(p)
+    }
+    return out
+  }
+  const files = [...walk(join(root, 'src')), join(root, 'tailwind.config.js')]
+
+  it('样式变量和类名里没有红、绿、涨跌色', () => {
+    for (const f of files) {
+      const s = readFileSync(f, 'utf8')
+      expect([f, /--(ok|bad|up|down)\b|\b(bg|text|border)-(ok|bad|red|green|emerald|rose|lime)(-|\b)|accent-(emerald|rose)/.test(s)]).toEqual([f, false])
+    }
+  })
+
+  it('颜色值里没有偏红或偏绿的颜色', () => {
+    const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8')
+    const hexes = [...css.matchAll(/#([0-9a-f]{6})\b/gi)].map((m) => m[1])
+    expect(hexes.length).toBeGreaterThan(10)
+    for (const h of hexes) {
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))
+      const max = Math.max(r, g, b)
+      const min = Math.min(r, g, b)
+      const sat = max === 0 ? 0 : (max - min) / max
+      // 饱和度明显、并且红或绿是唯一的主色：算红色或绿色。琥珀（红绿都高、蓝低）和蓝灰不算。
+      const reddish = sat > 0.35 && r === max && r - g > 60 && r - b > 40
+      const greenish = sat > 0.35 && g === max && g - r > 40 && g - b > 20
+      expect([h, reddish || greenish]).toEqual([h, false])
+    }
+  })
+})

@@ -59,7 +59,7 @@ function Top({ model, now, sync, stale, localZone }: { model: TodayModel; now: D
             ) : null}
           </div>
           <div className="mt-0.5 text-[12.5px] text-sub">
-            <Dot tone={late || readyAt === null ? 'amber' : 'ok'} />
+            <Dot tone={late || readyAt === null ? 'amber' : 'normal'} />
             {readyAt === null
               ? '产物到齐的时刻读不出来'
               : `产物 ${hm(readyAt, localZone)} 到齐${!readyGap ? '（到齐时结果已经可见）' : tight ? `（到齐时距结果可见 ${readyGap}）` : ''}`}
@@ -87,7 +87,7 @@ export function Today({
   now: Date
   localZone?: string
   records: Records
-  /** 禁止截图是否已确认打开。没确认时个人持仓卡不画出来 */
+  /** 个人内容的两道门（禁止截图已确认打开、已通过指纹或锁屏密码确认）是否都过了。没过时个人持仓卡不画出来 */
   secure: SecureState
   onCommit: (card: UiCard, draft: Draft) => void
   onSeen?: (card: UiCard) => void
@@ -108,7 +108,7 @@ export function Today({
         <div className="border-b border-line px-[14px] pb-2.5 pt-[14px]">
           <h3 className="m-0 text-base font-semibold">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
           <div className="mt-0.5 text-[12.5px] text-sub">
-            <Dot tone={kind === 'failed' ? 'bad' : kind === 'missing' ? 'amber' : 'grey'} />
+            <Dot tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'grey'} />
             {reason}
           </div>
         </div>
@@ -163,7 +163,7 @@ export function Today({
       ))}
       {hidden > 0 ? (
         <Bar tone="amber" testId="secure-hidden">
-          {secure === 'pending' ? '正在确认禁止截图已经打开，' : '禁止截图没有打开，'}
+          {secure === 'pending' ? '正在确认可以显示个人内容，' : ''}
           {hidden} 张个人持仓卡没有显示。
         </Bar>
       ) : null}

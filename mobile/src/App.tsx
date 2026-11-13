@@ -1,22 +1,29 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Session, type Notice, type SessionState } from './app/session'
+import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { PageHead } from './components/layout'
+import { PageHead, Row, SecTitle } from './components/layout'
 import { Bar, EmptyState } from './components/status'
 import type { SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
-import { MockGateway, knownFromBundle } from './data/gateway'
-import { useRecorder } from './data/recorder'
-import { EMPTY_BUNDLE, makeClock } from './data/snapshot'
+import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
+import { useRecorder, type RecorderOptions } from './data/recorder'
+import { EMPTY_BUNDLE, makeClock, type Bundle } from './data/snapshot'
 import { buildToday } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
-import { useSecureScreen } from './native/privacyScreen'
+import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { Decisions } from './pages/Decisions'
 import { Health } from './pages/Health'
 import { Holdings } from './pages/Holdings'
+import { Pairing } from './pages/Pairing'
 import { Paper } from './pages/Paper'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
-import { beijingMdhm } from './util/time'
+import { alwaysUnlocked } from './platform/memory'
+import { liveConfigured, nativePlatform } from './platform/native'
+import type { Platform, Unlocker } from './platform/types'
+import { beijingMdhm, mdhm, parseTs } from './util/time'
 
 type Tab = 'today' | 'ledger' | 'decisions' | 'judge' | 'me' | 'probe'
 
@@ -38,8 +45,8 @@ function NotBuilt({ title }: { title: string }) {
 }
 
 /**
- * 哪些页面需要禁止截图。原生一侧默认是开的，这里只列出"明确没有个人层内容"的情形，
- * 其余一律要求保护：
+ * 哪些页面属于个人层。原生一侧禁止截图默认是开的，这里只列出"明确没有个人层内容"的情形，
+ * 其余一律按个人层对待：禁止截图，并且要先过指纹或锁屏密码确认。
  *   今日页：只有在没有任何个人持仓卡时才算安全；
  *   账本：纸面账本安全，我的持仓不安全；
  *   决策日志：不安全；裁判、我、验证：安全。
@@ -59,76 +66,84 @@ export function isSensitive(tab: Tab, ledgerSub: 'paper' | 'holdings', todayHasP
   }
 }
 
-function Shell({
-  scenarioId,
-  onScenario,
-  hasProbe,
-  initialTab,
+/** 应用的外壳：五个标签和它们的页面。数据从哪来（示例还是家里的电脑）由外面给。 */
+export function Shell({
+  bundle,
+  sync,
+  now,
+  gateway,
+  recorder,
+  unlocker,
+  banner,
+  mePanel,
+  decisionsExample,
+  hasProbe = false,
+  initialTab = 'today',
+  localZone,
 }: {
-  scenarioId: string
-  onScenario: (id: string) => void
-  hasProbe: boolean
-  initialTab: Tab
+  bundle: Bundle
+  sync: SyncState
+  now: Date
+  gateway: Gateway
+  recorder?: RecorderOptions
+  unlocker: Unlocker
+  /** 每一页顶上都显示的横条 */
+  banner: ReactNode
+  /** "我"页下半部分 */
+  mePanel: (o: { queued: number }) => ReactNode
+  /** 决策日志用示例数据显示（后端还没有这个文件） */
+  decisionsExample?: { bundle: Bundle; now: Date }
+  hasProbe?: boolean
+  initialTab?: Tab
+  localZone?: string
 }) {
-  const sc = scenarioById(scenarioId)
   const [tab, setTab] = useState<Tab>(initialTab)
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
-  // 示例里的联网开关：用来看离线待发队列在恢复联网后自动补发。
-  const [onlineOverride, setOnlineOverride] = useState<boolean | null>(null)
-  const sync: SyncState = { ...sc.sync, online: onlineOverride ?? sc.sync.online }
-
-  // 示例时钟：从示例的"现在"起，按真实流逝往前走。
-  const [now, setNow] = useState(() => new Date(sc.now))
-  useEffect(() => {
-    const base = new Date(sc.now).getTime()
-    const started = Date.now()
-    const t = window.setInterval(() => setNow(new Date(base + (Date.now() - started))), 15000)
-    return () => window.clearInterval(t)
-  }, [sc])
-
-  // 设备被吊销后，本地的快照整份清掉。
-  const [revoked, setRevoked] = useState(false)
-  const bundle = revoked ? EMPTY_BUNDLE : sc.bundle
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
   const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
+  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, recorder)
 
-  const gateway = useMemo(() => {
-    const base = new Date(sc.now).getTime()
-    const started = Date.now()
-    const items = knownFromBundle(sc.bundle)
-    return new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
-  }, [sc])
-  // 网关回 401 且代号是 revoked：清空本地缓存和密钥（密钥本阶段还没有落地，接上配对后在同一处清）。
-  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, () => setRevoked(true))
-
-  const secure = useSecureScreen(isSensitive(tab, ledgerSub, model.hasPersonal))
+  // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
+  const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal)
+  const secure = useSecureScreen(sensitive)
+  const { unlock, retry } = useUnlock(sensitive, unlocker)
+  const gate: SecureState = secure !== 'ok' ? secure : unlock.state
   const tabs = hasProbe ? [...TABS, { id: 'probe' as Tab, text: '验证' }] : TABS
 
-  const fixtureBar = (
-    <>
-      <Bar tone="fix" testId="fixture-bar">
-        示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
+  const gateBar =
+    sensitive && gate !== 'ok' ? (
+      <Bar tone="amber" testId="gate-bar">
+        {secure === 'failed'
+          ? '禁止截图没有打开，个人内容不显示。'
+          : secure === 'pending'
+            ? '正在确认禁止截图已经打开。'
+            : unlock.state === 'failed'
+              ? `${UNLOCK_REASON[unlock.reason]}，个人内容不显示。`
+              : '正在等你用指纹或锁屏密码确认。'}
+        {secure === 'ok' && unlock.state === 'failed' ? (
+          <button type="button" onClick={retry} className="ml-2 underline" data-testid="unlock-retry">
+            再试一次
+          </button>
+        ) : null}
       </Bar>
-      {revoked ? (
-        <Bar tone="bad" testId="revoked-bar">
-          这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
-        </Bar>
-      ) : null}
-    </>
-  )
+    ) : null
+
+  const dx = decisionsExample
+  const dClock = useMemo(() => (dx ? makeClock(dx.bundle, dx.now) : null), [dx])
 
   return (
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-paper">
       <main className="flex-1 overflow-y-auto pb-2.5 pt-[env(safe-area-inset-top)]">
         {tab === 'today' ? (
           <ErrorBoundary name="今日">
-            {fixtureBar}
-            <Today model={model} sync={sync} now={now} records={revoked ? {} : records} secure={secure} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
+            {banner}
+            {gateBar}
+            <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
           </ErrorBoundary>
         ) : null}
         {tab === 'ledger' ? (
           <ErrorBoundary name="账本">
-            {fixtureBar}
+            {banner}
             <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
               {(
                 [
@@ -147,54 +162,24 @@ function Shell({
                 </button>
               ))}
             </div>
-            {ledgerSub === 'paper' ? <Paper bundle={bundle} clock={clock} sync={sync} /> : <Holdings secure={secure} />}
+            {gateBar}
+            {ledgerSub === 'paper' ? <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : <Holdings secure={gate} />}
           </ErrorBoundary>
         ) : null}
         {tab === 'decisions' ? (
           <ErrorBoundary name="决策日志">
-            {fixtureBar}
-            <Decisions bundle={bundle} clock={clock} sync={sync} secure={secure} records={revoked ? {} : records} />
+            {banner}
+            {gateBar}
+            <Decisions bundle={dx ? dx.bundle : bundle} clock={dClock ?? clock} sync={sync} localZone={localZone} secure={gate} records={records} example={dx !== undefined} />
           </ErrorBoundary>
         ) : null}
         {tab === 'judge' ? <NotBuilt title="裁判" /> : null}
         {tab === 'probe' ? <Probe autoRun /> : null}
         {tab === 'me' ? (
           <ErrorBoundary name="我">
-            {fixtureBar}
-            <Health bundle={bundle} clock={clock} sync={sync} />
-            <div data-testid="me">
-              <div className="px-[14px] pb-1 pt-4 text-xs tracking-wider text-sub">示例场景（只用于开发时看各种状态）</div>
-              <div className="flex flex-wrap gap-1.5 px-[14px] py-1">
-                {SCENARIOS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    aria-pressed={s.id === scenarioId}
-                    onClick={() => onScenario(s.id)}
-                    className={'rounded-md border px-[9px] py-1 text-xs ' + (s.id === scenarioId ? 'border-accent bg-accent text-white' : 'border-line bg-paper')}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 px-[14px] py-2 text-xs text-sub">
-                <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-md border border-line px-[9px] py-1" data-testid="toggle-online">
-                  {sync.online ? '示例：断开联网' : '示例：恢复联网'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gateway.revoked = true
-                  }}
-                  className="rounded-md border border-line px-[9px] py-1"
-                  data-testid="simulate-revoke"
-                >
-                  示例：吊销这台设备
-                </button>
-                <span data-testid="queue-count">待发 {queued} 条（只在内存里，关掉应用就没了）</span>
-              </div>
-              <p className="px-[14px] py-2 text-xs text-sub">版本 {APP_VERSION} · 本版本不联网，只读示例数据。通知、使用镜、设置还没有做。</p>
-            </div>
+            {banner}
+            <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+            <div data-testid="me">{mePanel({ queued })}</div>
           </ErrorBoundary>
         ) : null}
       </main>
@@ -215,10 +200,251 @@ function Shell({
   )
 }
 
+// ---------------------------------------------------------------------------- 示例模式
+
+function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenarioId: string; onScenario: (id: string) => void; hasProbe: boolean; initialTab: Tab }) {
+  const sc = scenarioById(scenarioId)
+  // 示例里的联网开关：用来看离线待发队列在恢复联网后自动补发。
+  const [onlineOverride, setOnlineOverride] = useState<boolean | null>(null)
+  const sync: SyncState = { ...sc.sync, online: onlineOverride ?? sc.sync.online }
+
+  // 示例时钟：从示例的"现在"起，按真实流逝往前走。
+  const [now, setNow] = useState(() => new Date(sc.now))
+  useEffect(() => {
+    const base = new Date(sc.now).getTime()
+    const started = Date.now()
+    const t = window.setInterval(() => setNow(new Date(base + (Date.now() - started))), 15000)
+    return () => window.clearInterval(t)
+  }, [sc])
+
+  // 设备被吊销后，本地的快照整份清掉。
+  const [revoked, setRevoked] = useState(false)
+  const bundle = revoked ? EMPTY_BUNDLE : sc.bundle
+
+  const gateway = useMemo(() => {
+    const base = new Date(sc.now).getTime()
+    const started = Date.now()
+    const items = knownFromBundle(sc.bundle)
+    return new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
+  }, [sc])
+  const recorder = useMemo<RecorderOptions>(() => ({ onRevoked: () => setRevoked(true) }), [])
+
+  const banner = (
+    <>
+      <Bar tone="fix" testId="fixture-bar">
+        示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
+      </Bar>
+      {revoked ? (
+        <Bar tone="strong" testId="revoked-bar">
+          这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
+        </Bar>
+      ) : null}
+    </>
+  )
+
+  return (
+    <Shell
+      bundle={bundle}
+      sync={sync}
+      now={now}
+      gateway={gateway}
+      recorder={recorder}
+      unlocker={alwaysUnlocked}
+      banner={banner}
+      hasProbe={hasProbe}
+      initialTab={initialTab}
+      mePanel={({ queued }) => (
+        <>
+          <div className="px-[14px] pb-1 pt-4 text-xs tracking-wider text-sub">示例场景（只用于开发时看各种状态）</div>
+          <div className="flex flex-wrap gap-1.5 px-[14px] py-1">
+            {SCENARIOS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={s.id === scenarioId}
+                onClick={() => onScenario(s.id)}
+                className={'rounded-md border px-[9px] py-1 text-xs ' + (s.id === scenarioId ? 'border-accent bg-accent text-white' : 'border-line bg-paper')}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 px-[14px] py-2 text-xs text-sub">
+            <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-md border border-line px-[9px] py-1" data-testid="toggle-online">
+              {sync.online ? '示例：断开联网' : '示例：恢复联网'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                gateway.revoked = true
+              }}
+              className="rounded-md border border-line px-[9px] py-1"
+              data-testid="simulate-revoke"
+            >
+              示例：吊销这台设备
+            </button>
+            <span data-testid="queue-count">待发 {queued} 条</span>
+          </div>
+          <p className="px-[14px] py-2 text-xs text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。通知、使用镜、设置还没有做。</p>
+        </>
+      )}
+    />
+  )
+}
+
+function FixtureApp({ hasProbe }: { hasProbe: boolean }) {
+  const [scenarioId, setScenarioId] = useState('ok')
+  // 换场景等于换了一份快照：整棵树重建，记录和队列清空。
+  return <FixtureShell key={scenarioId} scenarioId={scenarioId} onScenario={setScenarioId} hasProbe={hasProbe} initialTab={hasProbe ? 'probe' : 'today'} />
+}
+
+// ---------------------------------------------------------------------------- 联网模式
+
+const DECISIONS_EXAMPLE = (() => {
+  const sc = scenarioById('ok')
+  return { bundle: sc.bundle, now: new Date(sc.now) }
+})()
+
+function NoticeBar({ notice }: { notice: Notice | null }) {
+  if (notice === null) return null
+  switch (notice.kind) {
+    case 'clock':
+      return (
+        <Bar tone="amber" testId="notice-clock">
+          手机时间与电脑相差过大，电脑拒绝了请求。把手机的日期和时间调准（打开自动设置时间）之后再同步。
+        </Bar>
+      )
+    case 'tls':
+      return (
+        <Bar tone="strong" testId="notice-tls">
+          家里电脑的证书没有通过校验，没有连接。不要继续使用这个网络；回到家里的网络后再试。
+        </Bar>
+      )
+    case 'rejected':
+      return (
+        <Bar tone="strong" testId="notice-rejected">
+          刚才同步下来的内容没有通过核对，已经整份拒收：{notice.message}。手机上原来那份没有动。
+        </Bar>
+      )
+    case 'cache_expired':
+      return (
+        <Bar tone="amber" testId="notice-expired">
+          手机上的缓存超过 24 小时，已经清掉。联网同步之后才有内容。
+        </Bar>
+      )
+    case 'refused':
+      return (
+        <Bar tone="amber" testId="notice-refused">
+          电脑拒绝了请求：{notice.message}
+        </Bar>
+      )
+  }
+}
+
+/** 联网模式。platform 和 base 可以注入，测试里用内存实现和假的网关。 */
+export function LiveApp({ platform, base = '', clock, localZone }: { platform: Platform; base?: string; clock?: () => Date; localZone?: string }) {
+  const [state, setState] = useState<SessionState | null>(null)
+  const session = useMemo(() => new Session(platform, { base, clock, onChange: setState }), [platform, base, clock])
+  const [now, setNow] = useState(() => (clock ? clock() : new Date()))
+
+  useEffect(() => {
+    let alive = true
+    void session.boot().then(() => {
+      if (alive) void session.syncNow()
+    })
+    const t = window.setInterval(() => setNow(clock ? clock() : new Date()), 15000)
+    // 回到前台时同步一次
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void session.syncNow()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      alive = false
+      window.clearInterval(t)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [session, clock])
+
+  const recorder = useMemo<RecorderOptions>(
+    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.queue }),
+    [session],
+  )
+
+  if (state === null || state.phase === 'boot') {
+    return (
+      <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="boot">
+        <PageHead title="QM" sub="正在读取手机上的缓存" />
+      </div>
+    )
+  }
+  if (state.phase === 'unpaired' || state.phase === 'revoked') {
+    return (
+      <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]">
+        <Pairing
+          revoked={state.phase === 'revoked'}
+          onPair={async (code, name) => {
+            const r = await session.pairWith(code, name)
+            if (r.ok) void session.syncNow()
+            return r
+          }}
+        />
+      </div>
+    )
+  }
+
+  const last = parseTs(state.sync.last_sync_at)
+  return (
+    <Shell
+      key={state.deviceId}
+      bundle={state.bundle}
+      sync={state.sync}
+      now={now}
+      gateway={session.gateway}
+      recorder={recorder}
+      unlocker={platform.unlocker}
+      localZone={localZone}
+      decisionsExample={DECISIONS_EXAMPLE}
+      banner={<NoticeBar notice={state.notice} />}
+      mePanel={({ queued }) => (
+        <>
+          <SecTitle>这台手机</SecTitle>
+          <Row left="设备编号" right={<span className="num">{state.deviceId}</span>} />
+          <Row left="上次同步" right={last ? `本地 ${mdhm(last, localZone)}` : '还没有同步成功过'} />
+          <Row left="待发的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
+          <div className="px-[14px] py-2">
+            <button
+              type="button"
+              data-testid="sync-now"
+              disabled={state.syncing}
+              onClick={() => void session.syncNow()}
+              className="rounded-md border border-line px-[9px] py-1 text-xs disabled:opacity-45"
+            >
+              {state.syncing ? '正在同步' : '现在同步'}
+            </button>
+          </div>
+          <p className="px-[14px] py-2 text-xs text-sub">
+            版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。通知、使用镜、设置还没有做。
+          </p>
+        </>
+      )}
+    />
+  )
+}
+
 export default function App() {
   // 测试应用多一个验证标签，并且一打开就停在它上面。正式应用里没有这个标签。
   const [hasProbe] = useState(() => probeAvailable())
-  const [scenarioId, setScenarioId] = useState('ok')
-  // 换场景等于换了一份快照：整棵树重建，记录和队列清空。
-  return <Shell key={scenarioId} scenarioId={scenarioId} onScenario={setScenarioId} hasProbe={hasProbe} initialTab={hasProbe ? 'probe' : 'today'} />
+  // 装在手机里并且打包时配了网关地址：联网模式。否则只看示例数据。
+  const [mode, setMode] = useState<'checking' | 'live' | 'fixture'>(() => (Capacitor.isNativePlatform() ? 'checking' : 'fixture'))
+  useEffect(() => {
+    let alive = true
+    void liveConfigured().then((live) => {
+      if (alive) setMode(live ? 'live' : 'fixture')
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+  if (mode === 'checking') return <div data-testid="boot" />
+  return mode === 'live' ? <LiveApp platform={nativePlatform} /> : <FixtureApp hasProbe={hasProbe} />
 }

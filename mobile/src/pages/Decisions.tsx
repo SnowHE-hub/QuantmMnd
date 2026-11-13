@@ -105,6 +105,7 @@ export function Decisions({
   localZone,
   secure,
   records,
+  example = false,
 }: {
   bundle: Bundle
   clock: Clock
@@ -113,6 +114,8 @@ export function Decisions({
   secure: SecureState
   /** 这次打开应用之后记下的，还没有出现在快照里 */
   records: Records
+  /** 下面的列表是示例数据：后端还没有决策日志这个文件 */
+  example?: boolean
 }) {
   const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
   const session = Object.values(records).flat()
@@ -122,7 +125,7 @@ export function Decisions({
       <div data-testid="decisions" data-view="hidden">
         <PageHead title="决策日志" />
         <Bar tone="amber" testId="secure-hidden">
-          {secure === 'pending' ? '正在确认禁止截图已经打开。' : '禁止截图没有打开，这一页的内容不显示。'}
+          {secure === 'pending' ? '正在确认可以显示个人内容。' : '这一页的内容没有显示，原因见上方。'}
         </Bar>
       </div>
     )
@@ -131,6 +134,11 @@ export function Decisions({
   return (
     <div data-testid="decisions" data-view={doc.view.kind}>
       <PageHead title="决策日志" sub="先看过程，再看结果 · 这一页禁止截图" />
+      {example ? (
+        <Bar tone="amber" testId="decisions-example">
+          示例数据。家里的电脑还没有导出决策日志，下面"过程乘结果"和"按决策日"两块的内容是编的，不是你的记录。你这次打开之后记下的在最上面，那是真的。
+        </Bar>
+      ) : null}
       {session.length > 0 ? (
         <>
           <SecTitle>这次打开之后记下的（还没有进快照）</SecTitle>
