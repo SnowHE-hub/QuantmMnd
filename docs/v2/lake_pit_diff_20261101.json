@@ -1,0 +1,788 @@
+{
+ "old": "/home/lenovo/projects/quantmind/data/lake_pit",
+ "new": "/home/lenovo/projects/quantmind/data/lake_pit_snapshots/20261101",
+ "tables": {
+  "income": {
+   "all_report_types": {
+    "rows_old": 225486,
+    "rows_new": 235214,
+    "tickers_old": 5505,
+    "tickers_new": 5506,
+    "added_versions": 9730,
+    "removed_versions": 3,
+    "by_kind": {
+     "new_period": 8536,
+     "new_ann": 724,
+     "restated_same_ann": 470
+    },
+    "correction_versions": 1194,
+    "groups_affected_by_corrections": 1194,
+    "groups_restated_same_ann": 470,
+    "groups_new_period": 5659,
+    "groups_with_removed_versions": 3,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261106",
+    "corrections_effective_after_old_max_f_ann": 28,
+    "examples": [
+     {
+      "ts_code": "000018.SZ",
+      "ann_date": "20200529",
+      "f_ann_date": "20200529",
+      "end_date": "20191231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240830",
+      "f_ann_date": "20240830",
+      "end_date": "20240630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20241031",
+      "f_ann_date": "20241031",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250828",
+      "f_ann_date": "20250828",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20251031",
+      "f_ann_date": "20251031",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260424",
+      "f_ann_date": "20260424",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260430",
+      "f_ann_date": "20260430",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     }
+    ]
+   },
+   "report_type_1": {
+    "rows_old": 225486,
+    "rows_new": 235214,
+    "tickers_old": 5505,
+    "tickers_new": 5506,
+    "added_versions": 9730,
+    "removed_versions": 3,
+    "by_kind": {
+     "new_period": 8536,
+     "new_ann": 724,
+     "restated_same_ann": 470
+    },
+    "correction_versions": 1194,
+    "groups_affected_by_corrections": 1194,
+    "groups_restated_same_ann": 470,
+    "groups_new_period": 5659,
+    "groups_with_removed_versions": 3,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261106",
+    "corrections_effective_after_old_max_f_ann": 28,
+    "examples": [
+     {
+      "ts_code": "000018.SZ",
+      "ann_date": "20200529",
+      "f_ann_date": "20200529",
+      "end_date": "20191231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240830",
+      "f_ann_date": "20240830",
+      "end_date": "20240630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20241031",
+      "f_ann_date": "20241031",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250828",
+      "f_ann_date": "20250828",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20251031",
+      "f_ann_date": "20251031",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260424",
+      "f_ann_date": "20260424",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260430",
+      "f_ann_date": "20260430",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     }
+    ]
+   }
+  },
+  "balancesheet": {
+   "all_report_types": {
+    "rows_old": 214781,
+    "rows_new": 222605,
+    "tickers_old": 5505,
+    "tickers_new": 5506,
+    "added_versions": 7824,
+    "removed_versions": 0,
+    "by_kind": {
+     "new_period": 7804,
+     "restated_same_ann": 20
+    },
+    "correction_versions": 20,
+    "groups_affected_by_corrections": 20,
+    "groups_restated_same_ann": 20,
+    "groups_new_period": 5004,
+    "groups_with_removed_versions": 0,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261107",
+    "corrections_effective_after_old_max_f_ann": 19,
+    "examples": [
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20220430",
+      "f_ann_date": "20261028",
+      "end_date": "20211231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20250429",
+      "f_ann_date": "20261028",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20260429",
+      "f_ann_date": "20261028",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20260429",
+      "f_ann_date": "20261028",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20241024",
+      "f_ann_date": "20261030",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250425",
+      "f_ann_date": "20261030",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250425",
+      "f_ann_date": "20261030",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250825",
+      "f_ann_date": "20261030",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20251022",
+      "f_ann_date": "20261030",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20260403",
+      "f_ann_date": "20261030",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     }
+    ]
+   },
+   "report_type_1": {
+    "rows_old": 214781,
+    "rows_new": 222605,
+    "tickers_old": 5505,
+    "tickers_new": 5506,
+    "added_versions": 7824,
+    "removed_versions": 0,
+    "by_kind": {
+     "new_period": 7804,
+     "restated_same_ann": 20
+    },
+    "correction_versions": 20,
+    "groups_affected_by_corrections": 20,
+    "groups_restated_same_ann": 20,
+    "groups_new_period": 5004,
+    "groups_with_removed_versions": 0,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261107",
+    "corrections_effective_after_old_max_f_ann": 19,
+    "examples": [
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20220430",
+      "f_ann_date": "20261028",
+      "end_date": "20211231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20250429",
+      "f_ann_date": "20261028",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20260429",
+      "f_ann_date": "20261028",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "002717.SZ",
+      "ann_date": "20260429",
+      "f_ann_date": "20261028",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20241024",
+      "f_ann_date": "20261030",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250425",
+      "f_ann_date": "20261030",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250425",
+      "f_ann_date": "20261030",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20250825",
+      "f_ann_date": "20261030",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20251022",
+      "f_ann_date": "20261030",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "300600.SZ",
+      "ann_date": "20260403",
+      "f_ann_date": "20261030",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     }
+    ]
+   }
+  },
+  "cashflow": {
+   "all_report_types": {
+    "rows_old": 240357,
+    "rows_new": 245665,
+    "tickers_old": 5503,
+    "tickers_new": 5504,
+    "added_versions": 5333,
+    "removed_versions": 25,
+    "by_kind": {
+     "new_period": 5074,
+     "new_ann": 228,
+     "restated_same_ann": 31
+    },
+    "correction_versions": 259,
+    "groups_affected_by_corrections": 259,
+    "groups_restated_same_ann": 31,
+    "groups_new_period": 5062,
+    "groups_with_removed_versions": 25,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261107",
+    "corrections_effective_after_old_max_f_ann": 23,
+    "examples": [
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240830",
+      "f_ann_date": "20240830",
+      "end_date": "20240630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20241031",
+      "f_ann_date": "20241031",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250828",
+      "f_ann_date": "20250828",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20251031",
+      "f_ann_date": "20251031",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260424",
+      "f_ann_date": "20260424",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260430",
+      "f_ann_date": "20260430",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000150.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     }
+    ]
+   },
+   "report_type_1": {
+    "rows_old": 240357,
+    "rows_new": 245665,
+    "tickers_old": 5503,
+    "tickers_new": 5504,
+    "added_versions": 5333,
+    "removed_versions": 25,
+    "by_kind": {
+     "new_period": 5074,
+     "new_ann": 228,
+     "restated_same_ann": 31
+    },
+    "correction_versions": 259,
+    "groups_affected_by_corrections": 259,
+    "groups_restated_same_ann": 31,
+    "groups_new_period": 5062,
+    "groups_with_removed_versions": 25,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261106",
+    "max_f_ann_date_new": "20261107",
+    "corrections_effective_after_old_max_f_ann": 23,
+    "examples": [
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20240830",
+      "f_ann_date": "20240830",
+      "end_date": "20240630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20241031",
+      "f_ann_date": "20241031",
+      "end_date": "20240930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20241231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250430",
+      "f_ann_date": "20250430",
+      "end_date": "20250331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20250828",
+      "f_ann_date": "20250828",
+      "end_date": "20250630",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20251031",
+      "f_ann_date": "20251031",
+      "end_date": "20250930",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260424",
+      "f_ann_date": "20260424",
+      "end_date": "20251231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000046.SZ",
+      "ann_date": "20260430",
+      "f_ann_date": "20260430",
+      "end_date": "20260331",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000150.SZ",
+      "ann_date": "20240430",
+      "f_ann_date": "20240430",
+      "end_date": "20231231",
+      "report_type": "1",
+      "update_flag": "0",
+      "_kind": "new_ann"
+     }
+    ]
+   }
+  },
+  "fina_indicator": {
+   "all_report_types": {
+    "rows_old": 253018,
+    "rows_new": 258867,
+    "tickers_old": 5505,
+    "tickers_new": 5506,
+    "added_versions": 5949,
+    "removed_versions": 100,
+    "by_kind": {
+     "new_period": 5847,
+     "new_ann": 57,
+     "restated_same_ann": 45
+    },
+    "correction_versions": 102,
+    "groups_affected_by_corrections": 102,
+    "groups_restated_same_ann": 45,
+    "groups_new_period": 5037,
+    "groups_with_removed_versions": 100,
+    "max_ann_date_old": "20261022",
+    "max_ann_date_new": "20261107",
+    "examples": [
+     {
+      "ts_code": "000671.SZ",
+      "ann_date": "20260429",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "000703.SZ",
+      "ann_date": "20251030",
+      "end_date": "20250930",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "000961.SZ",
+      "ann_date": "20260430",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "001232.SZ",
+      "ann_date": "20260716",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "001237.SZ",
+      "ann_date": "20260430",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "001246.SZ",
+      "ann_date": "20260910",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "001248.SZ",
+      "ann_date": "20260611",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     },
+     {
+      "ts_code": "001257.SZ",
+      "ann_date": "20260428",
+      "end_date": "20251231",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "001280.SZ",
+      "ann_date": "20251113",
+      "end_date": "20250930",
+      "update_flag": "1",
+      "_kind": "restated_same_ann"
+     },
+     {
+      "ts_code": "001299.SZ",
+      "ann_date": "20261029",
+      "end_date": "20250630",
+      "update_flag": "1",
+      "_kind": "new_ann"
+     }
+    ]
+   }
+  }
+ }
+}

@@ -7,7 +7,8 @@
 - 数据文件指纹（input_stamp）：整页读到的输入文件的 (相对路径, mtime_ns, 字节数)，按根目录汇总成 (文件数, 最大 mtime_ns, 总字节数)：
   本机持仓库（含 -wal / -shm：任何一次录入、修改、删除都会变）、数据湖顶层与 events/ 的 parquet、
   巨潮公告（lake/text/cninfo/_parts，按公告日分文件、事后会补写；exits/events.py 读）、价格面板（data/raw 顶层）、
-  每日运行 / 正式日报 / 研究产物 / V2 各模块产物（data/line_a_v2 整棵树）、配置（configs/v2/*.yaml、postmarket.yaml）。
+  每日运行 / 正式日报 / 研究产物 / V2 各模块产物（data/line_a_v2 整棵树）、Claude 临时研究的每日产物
+  （data/line_a_v2_claude/research/daily，review.default_f7 从 2026-11-11 起也读）、配置（configs/v2/*.yaml、postmarket.yaml）。
   文件被重建、新增、删除都会改变指纹；指纹一变，旧条目全部丢掉（不留过期的个人数据）。
 - 另设存活时间 ttl_s（postmarket.yaml cache）：万一有指纹没覆盖到的输入，最多旧这么久。
 - 只缓存整页的结果（clean 之后的 dict），同一个键返回的是同一份结果，序列化后逐字节相同。
@@ -82,6 +83,7 @@ def input_stamp(holdings_db: Path | None, data: Path = DATA, repo: Path = REPO) 
             ("lake", _top(data / "lake", "*.parquet")), ("lake_events", _top(data / "lake" / "events", "*.parquet")),
             ("cninfo", _top(data / "lake" / "text" / "cninfo" / "_parts", "*.parquet")),
             ("raw", _top(data / "raw", "*.parquet")), ("line_a_v2", _walk(data / "line_a_v2")),
+            ("research_claude", _walk(data / "line_a_v2_claude" / "research" / "daily")),   # 复盘从 2026-11-11 起也读这里的 f7_claims
             ("configs", _top(repo / "configs" / "v2", "*.yaml")),
             ("postmarket_cfg", _agg([repo / "quantmind" / "v2" / "postmarket" / "postmarket.yaml"])))
 

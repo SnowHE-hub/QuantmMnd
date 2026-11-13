@@ -121,6 +121,34 @@ def test_gate_pauses_before_a_call_and_lets_the_current_call_finish(tmp_path):
     assert gate.pauses == 1 and slept[0] == pytest.approx((3 * 60 + 30) * 60 - (15 * 60 + 5))
 
 
+def test_progress_lines_are_flushed_at_once(tmp_path, monkeypatch):
+    """输出重定向到文件时 print 块缓冲（11-07 那次运行，进度行积到块满或进程结束才进日志）：进度行和禁跑暂停行都要立即写出。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    class Stream:
+        def __init__(self):
+            self.pending, self.flushed = "", ""
+
+        def write(self, s):
+            self.pending += s
+            return len(s)
+
+        def flush(self):
+            self.flushed, self.pending = self.flushed + self.pending, ""
+
+    out = Stream()
+    monkeypatch.setattr(sys, "stdout", out)
+    at = datetime(2026, 11, 2, 1, 0, tzinfo=ZoneInfo("Australia/Sydney"))
+    gate = rl.Gate(rl.parse_blackout(rl.BLACKOUT_DEFAULT), clock=lambda: at, sleep=lambda s: None)
+    has = {api: set() for api in rl.ffv.SPEC}
+    f = rl.Fetcher(tmp_path, lambda api, **kw: rows_for(api, kw["ts_code"]), has, "20190101", "20261231", retries=0, retry_wait=0,
+                   sleep=lambda s: None, gate=gate)
+    assert f.run(["000001.SZ"]) == []
+    assert out.pending == ""
+    assert "[pass0] 1/1" in out.flushed and "进入禁跑时段" in out.flushed
+
+
 def test_stop_file_stops_after_the_current_ticker_and_resume_continues(tmp_path, provider):
     _, calls, state = provider
     root = fake_root(tmp_path)

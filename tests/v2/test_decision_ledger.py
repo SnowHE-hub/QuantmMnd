@@ -1862,3 +1862,200 @@ def test_daily_single_instance(tmp_path):
         import fcntl
         fcntl.flock(f, fcntl.LOCK_EX)
         assert run_daily(tmp_path, "exit 0\n").returncode == 75
+
+
+# ---------------------------------------------------------------------------- 事后改动 17：研究产物的来源根
+D17 = "2026-11-11"                      # 生效日当天
+OLD_BRAIN_MISSING = "没有 research/daily/{d}/brain_memo.json（大脑当天没有运行）"      # 改动之前的原因文字，逐字
+
+
+def claude_root_of(src) -> Path:
+    return src.out.with_name(src.out.name + "_claude")
+
+
+def to_claude(src, d, *, status=True, body=None) -> Path:
+    """把 d 的大脑备忘放到 Claude 根（生产上 Haiku 大脑的写法），主根里不留。返回 Claude 根里的备忘路径。"""
+    src.memo_path(d).unlink(missing_ok=True)
+    day = claude_root_of(src) / "research/daily" / d
+    day.mkdir(parents=True, exist_ok=True)
+    (day / "brain_memo.json").write_text(json.dumps(memo(d) if body is None else body, ensure_ascii=False), encoding="utf-8")
+    if status:
+        (day / "brain_status.json").write_text(json.dumps(
+            {"as_of": d, "state": "ok", "provider": "claude", "model": "claude-haiku-5-5", "effort": "high", "series": "T-056-H",
+             "ledger": "/x/llm_external_agent_eval/ledger/prod.jsonl", "usage_a0": {"cost_usd": 0.017857}, "day_spent_usd": 0.348054,
+             "daily_cap_usd": 0.5}), encoding="utf-8")
+    return day / "brain_memo.json"
+
+
+def live17(clock):
+    clock.t = cst(f"{D17}T20:00:00")
+
+
+def brain_rows(chain, d):
+    return [r for r in chain.read() if r["kind"] == "freeze" and r["section"] == "brain" and r["decision_date"] == d]
+
+
+def sha_of(p: Path) -> str:
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def test_brain_memo_under_claude_root_is_frozen(chain, cal, src, clock):
+    """回归：11-09 起大脑的产物在 line_a_v2_claude 下，冻结只找 line_a_v2，brain 段成了 missing。"""
+    build_out(src.out, D17)
+    p = to_claude(src, D17)
+    live17(clock)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "ok"
+    r = sec(chain, "brain", D17)
+    assert r["source"]["root"] == claude_root_of(src).name == "data_claude"
+    assert r["source"]["path"] == f"research/daily/{D17}/brain_memo.json"
+    assert r["source"]["sha256"] == sha_of(p)
+    assert r["shown_to_user"] is False and r["backfilled"] is False
+    assert r["context"]["brain_source"] == {"root": "data_claude", "provider": "claude", "model": "claude-haiku-5-5", "effort": "high",
+                                            "series": "T-056-H"}
+    assert [i["action"] for i in r["items"]] == ["avoid_new_buy", "caution"]
+    dumped = json.dumps(r, ensure_ascii=False)
+    assert "0.017857" not in dumped and "cost_usd" not in dumped and "llm_external" not in dumped      # 状态文件只取四个字段
+    assert chain.verify(cal)["ok"]
+
+
+def test_brain_claude_root_without_status_file(chain, cal, src, clock):
+    build_out(src.out, D17)
+    to_claude(src, D17, status=False)
+    live17(clock)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "ok"
+    assert sec(chain, "brain", D17)["context"]["brain_source"] == {"root": "data_claude", "provider": None, "model": None, "effort": None,
+                                                                   "series": None}
+
+
+def test_brain_both_roots_primary_wins_and_is_unchanged(chain, cal, src, clock):
+    """两个根都有可用备忘：取 line_a_v2，记录格式与改动之前相同；重复算不变。"""
+    build_out(src.out, D17)
+    keep = src.memo_path(D17).read_text(encoding="utf-8")
+    to_claude(src, D17, body=memo(D17) | {"flags": [{"ticker": "600000.SH", "action": "caution", "reason": "另一份", "evidence_ids": []}]})
+    src.memo_path(D17).write_text(keep, encoding="utf-8")
+    live17(clock)
+    picks = {src.memo_pick(D17).path for _ in range(5)}
+    assert picks == {src.memo_path(D17)}
+    assert freeze_day(chain, cal, src, D17)["brain"] == "ok"
+    r = sec(chain, "brain", D17)
+    assert "root" not in r["source"] and "brain_source" not in r["context"] and r["shown_to_user"] is True
+    assert set(r["source"]) == {"kind", "path", "sha256", "mtime"}
+    assert [i["ticker"] for i in r["items"]] == ["301489.SZ", "300475.SZ"]
+
+
+def test_brain_empty_primary_memo_falls_through_to_claude(chain, cal, src, clock):
+    """DeepSeek 大脑没得出备忘时写 {}；这时取 Claude 根里可用的那份。"""
+    build_out(src.out, D17)
+    to_claude(src, D17)
+    src.memo_path(D17).write_text("{}", encoding="utf-8")
+    live17(clock)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "ok"
+    assert sec(chain, "brain", D17)["source"]["root"] == "data_claude"
+
+
+def test_brain_neither_usable_reports_first_existing(chain, cal, src, clock):
+    build_out(src.out, D17)
+    to_claude(src, D17, body=memo("2026-11-10"))
+    live17(clock)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "missing"
+    assert "as_of 是 2026-11-10" in brain_rows(chain, D17)[0]["reason"] and "data_claude" in brain_rows(chain, D17)[0]["reason"]
+    src.memo_path(D17).write_text("{}", encoding="utf-8")                  # 主根也有一份不可用的：报主根那份，写法同改动之前
+    clock.t += timedelta(minutes=1)
+    freeze_day(chain, cal, src, D17)
+    assert brain_rows(chain, D17)[-1]["reason"] == f"brain_memo 的 as_of 是 None，不是 {D17}"
+
+
+def test_brain_missing_in_both_roots_keeps_old_reason(chain, cal, src, clock):
+    build_out(src.out, D17)
+    src.memo_path(D17).unlink()
+    live17(clock)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "missing"
+    assert brain_rows(chain, D17)[0]["reason"] == OLD_BRAIN_MISSING.format(d=D17)
+
+
+def test_brain_before_effective_date_ignores_claude_root(chain, cal, src, clock):
+    """生效日之前的决策日只看 line_a_v2：Claude 根里有备忘也不读，原因文字逐字不变。"""
+    for d in (D, "2026-11-09", "2026-11-10"):
+        build_out(src.out, d)
+        to_claude(src, d)
+        assert src.memo_pick(d).path is None
+    live(clock)
+    assert freeze_day(chain, cal, src, D)["brain"] == "missing"
+    assert brain_rows(chain, D)[0]["reason"] == OLD_BRAIN_MISSING.format(d=D)
+
+
+def test_auto_does_not_backfill_days_before_effective_date(chain, cal, src, clock):
+    """生产上的顺序：11-09 已按旧原因记 missing；改动合入后的补缺口不给 11-09、11-10 追加任何 brain 记录。"""
+    for d in ("2026-11-09", "2026-11-10", D17):
+        build_out(src.out, d)
+        to_claude(src, d)
+    clock.t = cst("2026-11-10T08:20:00")
+    freeze_auto(chain, cal, src)
+    clock.t = cst("2026-11-11T08:20:00")
+    freeze_auto(chain, cal, src)
+    before = [(r["seq"], r["hash"]) for r in chain.read()]
+    assert [r["reason"] for r in brain_rows(chain, "2026-11-09")] == [OLD_BRAIN_MISSING.format(d="2026-11-09")]
+    assert [r["status"] for r in brain_rows(chain, "2026-11-10")] == ["missing"]
+    clock.t = cst("2026-11-12T08:20:00")
+    latest, res = freeze_auto(chain, cal, src)
+    rows = chain.read()
+    assert latest == D17 and res[D17]["brain"] == "ok" and res["2026-11-09"]["brain"] == "missing" and res["2026-11-10"]["brain"] == "missing"
+    assert [(r["seq"], r["hash"]) for r in rows[:len(before)]] == before                      # 旧记录原样
+    new = rows[len(before):]
+    assert {r["decision_date"] for r in new} == {D17} and not [r for r in new if r["kind"] == "drift"]
+    assert len(brain_rows(chain, "2026-11-09")) == 1 and len(brain_rows(chain, "2026-11-10")) == 1
+    assert sec(chain, "brain", D17)["source"]["root"] == "data_claude"
+    assert chain.verify(cal)["ok"]
+
+
+def test_drift_follows_recorded_root(chain, cal, src, clock):
+    """Claude 根里的备忘在冻结后被重写：drift 按记录里的 root 找文件；主根里后来多出一份不算 drift，也不改选择。"""
+    build_out(src.out, D17)
+    p = to_claude(src, D17)
+    live17(clock)
+    freeze_day(chain, cal, src, D17)
+    build_out(src.out, D17)                                                # 主根后来也有了一份（补跑）
+    clock.t += timedelta(minutes=5)
+    assert freeze_day(chain, cal, src, D17)["brain"] == "already"
+    assert not [r for r in chain.read() if r["kind"] == "drift" and r["section"] == "brain"]
+    p.write_text(json.dumps(memo(D17) | {"summary": "改过"}, ensure_ascii=False), encoding="utf-8")
+    clock.t += timedelta(minutes=5)
+    freeze_day(chain, cal, src, D17)
+    freeze_day(chain, cal, src, D17)
+    dr = [r for r in chain.read() if r["kind"] == "drift" and r["section"] == "brain"]
+    assert len(dr) == 1 and dr[0]["new_sha256"] == sha_of(p)
+    assert chain.verify(cal)["ok"]
+
+
+def test_drift_unknown_root_is_skipped(chain, cal, src, clock):
+    from quantmind.v2.decision_ledger.freeze import _check_drift
+    n = len(chain.read())
+    _check_drift(chain, D17, "brain", {"source": {"kind": "file", "root": "somewhere_else", "path": "x", "sha256": "0" * 64}}, set(), src)
+    assert len(chain.read()) == n
+
+
+def test_research_root_rule_is_deterministic_and_ignores_env_and_mtime(tmp_path, monkeypatch):
+    from quantmind.v2 import research_root as rr
+    a, b = tmp_path / "line_a_v2", tmp_path / "line_a_v2_claude"
+    assert rr.claude_root(a) == b and rr.CLAUDE_FROM == "2026-11-11"
+    for root in (a, b):
+        (root / "research/daily" / D17).mkdir(parents=True)
+        (root / "research/daily" / D17 / "brain_memo.json").write_text(json.dumps({"as_of": D17}), encoding="utf-8")
+    os.utime(a / "research/daily" / D17 / "brain_memo.json", (1, 1))        # 主根那份更旧也照取主根
+    monkeypatch.setenv("QM_MOBILE_EXPORT_RESEARCH_ROOTS", str(b))
+    pk = rr.pick(D17, "brain_memo.json", a, usable=rr.memo_usable)
+    assert pk.path == a / "research/daily" / D17 / "brain_memo.json" and pk.is_primary and pk.usable
+    (a / "research/daily" / D17 / "brain_memo.json").unlink()
+    pk = rr.pick(D17, "brain_memo.json", a, usable=rr.memo_usable)
+    assert pk.root == b and not pk.is_primary and pk.usable
+    assert rr.pick("2026-11-10", "brain_memo.json", a, usable=rr.memo_usable).path is None
+    assert rr.roots_for("2026-11-10", a) == [a] and rr.roots_for(D17, a) == [a, b] and rr.roots_for("2026-12-01", a) == [a, b]
+    assert rr.roots_for(D17, a, allow_claude=False) == [a]
+    assert rr.pick(D17, "brain_memo.json", a, usable=rr.memo_usable, allow_claude=False).path is None      # 主根那份已删，Claude 根不看
+    with pytest.raises(ValueError):
+        rr.pick("20261111", "brain_memo.json", a)
+    with pytest.raises(ValueError):
+        rr.pick(D17, "../x", a)
+    src_txt = (REPO / "quantmind/v2/research_root.py").read_text(encoding="utf-8")
+    assert "environ" not in src_txt and "getenv" not in src_txt and "st_mtime" not in src_txt and "research_claude.json" not in src_txt

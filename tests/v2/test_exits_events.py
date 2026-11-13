@@ -99,3 +99,95 @@ def test_missing_daily_runs_message_comes_from_run_dates(tmp_path):
     _, st = EventSource(tmp_path / "nolake", tmp_path / "noout", run_dates=runs).scan(
         [T], AS_OF, pd.Timestamp("2026-09-24"), pd.Timestamp("2026-11-20"))
     assert "2026-11-02 ～ 2026-11-05" in st["bypass"] and "2026-10-12" not in st["bypass"]
+
+
+# ---------------------------------------------------------------------------- D1 事后改动 17 / 17.7：大脑备忘在 Claude 根
+def _memo(root, ds, ticker, action="review_holding"):
+    p = root / "research/daily" / ds / "brain_memo.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"as_of": ds, "flags": [{"ticker": ticker, "action": action, "reason": "r", "evidence_ids": ["x"]}]}),
+                 encoding="utf-8")
+
+
+def _run_day(out, ds):
+    (out / "runs" / ds).mkdir(parents=True, exist_ok=True)
+    (out / "runs" / ds / "day_x.json").write_text(json.dumps({"outputs": {}}), encoding="utf-8")
+
+
+def _brain(lk, out, runs, as_of):
+    src = EventSource(lk, out, run_dates=[pd.Timestamp(r) for r in runs])
+    ev, st = src.scan([T, U], pd.Timestamp(as_of), pd.Timestamp("2026-10-20"), pd.Timestamp("2026-12-20"))
+    return [e for v in ev.values() for e in v if e.kind == "brain"], st["brain"]
+
+
+@pytest.fixture
+def claude_on(monkeypatch):
+    """把开关打开：只用来证明打开后的读法，生产默认是关的。"""
+    from quantmind.v2.exits import events as ev_mod
+    monkeypatch.setattr(ev_mod, "READ_CLAUDE_BRAIN", True)
+
+
+def test_claude_root_brain_memo_is_not_read_by_default(lake):
+    """17.7：Haiku 标记在复核之前不能进 B4。Claude 根里有可用备忘（生效日及以后），B4 的大脑来源仍然报 missing，一条事件也没有。"""
+    from quantmind.v2.exits import events as ev_mod
+    assert ev_mod.READ_CLAUDE_BRAIN is False
+    lk, out = lake
+    claude = out.with_name(out.name + "_claude")
+    for ds in ("2026-11-11", "2026-11-12"):
+        _memo(claude, ds, T)
+        _run_day(out, ds)
+    br, st = _brain(lk, out, ["2026-11-11", "2026-11-12"], "2026-11-12")
+    assert br == [] and st == "missing: 窗口内的运行日没有 Agent 大脑备忘"
+    (out / "research/daily/2026-11-12").mkdir(parents=True)
+    (out / "research/daily/2026-11-12/brain_memo.json").write_text("{}", encoding="utf-8")       # 主根是空备忘：也不落到 Claude 根
+    br, st = _brain(lk, out, ["2026-11-11", "2026-11-12"], "2026-11-12")
+    assert br == [] and st == "ok"                                         # 与改动之前相同：主根有文件就算来源在
+    _memo(out, "2026-11-12", U, action="caution")                          # 主根（DeepSeek）的备忘照旧读
+    br, st = _brain(lk, out, ["2026-11-11", "2026-11-12"], "2026-11-12")
+    assert st == "ok" and [(e.ticker, e.date, e.attrs) for e in br] == [(U, "2026-11-12", {"action": "caution", "evidence_ids": ["x"]})]
+
+
+def test_claude_root_does_not_change_diagnosis_inputs_by_default(lake):
+    """同一批输入，Claude 根有没有备忘，scan 的全部结果逐项相同。"""
+    lk, out = lake
+    _run_day(out, "2026-11-11")
+    args = ([T, U], pd.Timestamp("2026-11-11"), pd.Timestamp("2026-09-24"), pd.Timestamp("2026-12-20"))
+    before = EventSource(lk, out, run_dates=[pd.Timestamp("2026-10-22"), pd.Timestamp("2026-11-11")]).scan(*args)
+    _memo(out.with_name(out.name + "_claude"), "2026-11-11", T)
+    after = EventSource(lk, out, run_dates=[pd.Timestamp("2026-10-22"), pd.Timestamp("2026-11-11")]).scan(*args)
+    assert after == before
+
+
+def test_switch_on_reads_claude_root_from_effective_date(lake, claude_on):
+    """开关打开后的读法（现在不生效）：生效日起读 Claude 根，事件带 root，review_holding 算中等事件。"""
+    lk, out = lake
+    claude = out.with_name(out.name + "_claude")
+    _memo(claude, "2026-11-11", T)
+    _run_day(out, "2026-11-11")
+    br, st = _brain(lk, out, ["2026-11-11"], "2026-11-11")
+    assert st == "ok" and [(e.ticker, e.date, e.evidence_id) for e in br] == [(T, "2026-11-11", f"brain:2026-11-11:{T}")]
+    assert br[0].attrs["root"] == "out_claude" and classify_event(br[0], P6) == "moderate"
+
+
+def test_switch_on_effective_date_and_priority(lake, claude_on):
+    lk, out = lake
+    claude = out.with_name(out.name + "_claude")
+    for ds in ("2026-11-10", "2026-11-11"):
+        _run_day(out, ds)
+    _memo(claude, "2026-11-10", T)                                         # 生效日之前：Claude 根不读
+    br, st = _brain(lk, out, ["2026-11-10"], "2026-11-10")
+    assert br == [] and st.startswith("missing")
+    _memo(claude, "2026-11-11", T)
+    _memo(out, "2026-11-11", U, action="caution")                          # 两个根都有：取主根，事件不带 root
+    br, st = _brain(lk, out, ["2026-11-10", "2026-11-11"], "2026-11-11")
+    assert [(e.ticker, e.attrs["action"]) for e in br] == [(U, "caution")] and "root" not in br[0].attrs
+    (out / "research/daily/2026-11-11/brain_memo.json").write_text("{}", encoding="utf-8")   # 主根是空备忘：取 Claude 根
+    br, _ = _brain(lk, out, ["2026-11-11"], "2026-11-11")
+    assert [(e.ticker, e.attrs.get("root")) for e in br] == [(T, "out_claude")]
+
+
+def test_old_fixture_memo_without_as_of_still_read_from_primary(lake):
+    """改动之前的读法不查 as_of：主根里的备忘照旧读，事件内容与之前相同。"""
+    lk, out = lake
+    br, st = _brain(lk, out, ["2026-10-22"], "2026-10-23")
+    assert st == "ok" and [(e.ticker, e.attrs) for e in br] == [(U, {"action": "caution", "evidence_ids": ["x"]})]
