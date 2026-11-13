@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { SyncState } from '../contract/types'
 import type { Loaded } from '../data/snapshot'
-import { md } from '../util/time'
+import { md, mdhm } from '../util/time'
 import { Bar, ErrorState, OfflineBar, StaleBar, StatusTag } from './status'
 
 export function PageHead({ title, sub }: { title: string; sub?: ReactNode }) {
@@ -46,6 +46,11 @@ export function DocView<T>({
     <>
       <OfflineBar sync={sync} localZone={localZone} />
       {v.kind === 'stale' ? <StaleBar asOf={v.asOf} expected={v.expected} reason={v.reason} /> : null}
+      {'pending' in v && v.pending ? (
+        <Bar tone="fix" testId="pending-bar">
+          {md(v.pending.expected)} 的数据还没到，应在 本地 {mdhm(v.pending.dueAt, localZone)} 前到齐。以下是 {md(doc.env?.as_of)} 的内容。
+        </Bar>
+      ) : null}
       {v.kind === 'insufficient' ? (
         <Bar tone="fix">
           <StatusTag status="insufficient" /> {v.reason}

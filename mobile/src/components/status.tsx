@@ -37,13 +37,21 @@ export function StatusTag({ status, asOf, reason }: { status: Status; asOf?: str
   return text ? <StatusPill text={text} /> : null
 }
 
-type BarTone = 'amber' | 'bad' | 'fix'
+/** fix 是普通说明；amber 是要留意；strong 是出了问题。都不用红绿，strong 用深色底加叉号 */
+type BarTone = 'amber' | 'strong' | 'fix'
+
+const BAR_ICON: Record<BarTone, string | null> = { fix: null, amber: '▲', strong: '✕' }
 
 export function Bar({ tone, children, testId }: { tone: BarTone; children: ReactNode; testId?: string }) {
   const cls =
-    tone === 'amber' ? 'bg-amber-soft text-amber' : tone === 'bad' ? 'bg-bad-soft text-bad' : 'bg-grey-soft text-sub'
+    tone === 'amber' ? 'bg-amber-soft text-amber' : tone === 'strong' ? 'bg-ink text-paper' : 'bg-grey-soft text-sub'
   return (
-    <div role="status" data-testid={testId} className={`px-[14px] py-2 text-[12.5px] ${cls}`}>
+    <div role="status" data-testid={testId} data-tone={tone} className={`px-[14px] py-2 text-[12.5px] ${cls}`}>
+      {BAR_ICON[tone] ? (
+        <span aria-hidden className="mr-1.5">
+          {BAR_ICON[tone]}
+        </span>
+      ) : null}
       {children}
     </div>
   )
@@ -112,7 +120,7 @@ export function ErrorState({
 }) {
   return (
     <div data-testid="error-state" data-kind={kind}>
-      <Bar tone={kind === 'failed' ? 'bad' : kind === 'missing' ? 'amber' : 'fix'}>
+      <Bar tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'fix'}>
         {barText ?? '这部分内容没有显示。不拿旧内容顶替。'}
       </Bar>
       <div className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5">
@@ -150,7 +158,13 @@ export function SectionStateRow({
   )
 }
 
-export function Dot({ tone }: { tone: 'ok' | 'amber' | 'bad' | 'grey' }) {
-  const bg = tone === 'ok' ? 'bg-ok' : tone === 'amber' ? 'bg-amber' : tone === 'bad' ? 'bg-bad' : 'bg-sub'
-  return <span aria-hidden className={`mr-[5px] inline-block h-2 w-2 rounded-full align-[1px] ${bg}`} />
+/** 状态小图标：形状和颜色一起区分，不靠红绿。正常是实心圆，留意是三角，出问题是叉，未知是空心圆 */
+export function Dot({ tone }: { tone: 'normal' | 'amber' | 'strong' | 'grey' }) {
+  const glyph = tone === 'normal' ? '●' : tone === 'amber' ? '▲' : tone === 'strong' ? '✕' : '○'
+  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-amber' : tone === 'strong' ? 'font-bold text-ink' : 'text-sub'
+  return (
+    <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-[5px] text-[10px] ${cls}`}>
+      {glyph}
+    </span>
+  )
 }

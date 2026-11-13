@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
-// 颜色取自《页面样机》的 CSS 变量。状态标签只用灰色和琥珀色，不用红绿表示涨跌以外的含义。
+// 颜色取自《页面样机》的 CSS 变量，去掉了其中的红和绿（主控裁决：不用红绿表示好坏或涨跌）。
+// 状态用中性的状态色加图标和文字。
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
@@ -13,8 +14,6 @@ export default {
         soft: 'var(--soft)',
         accent: { DEFAULT: 'var(--accent)', soft: 'var(--accent-soft)' },
         amber: { DEFAULT: 'var(--amber)', soft: 'var(--amber-soft)' },
-        bad: { DEFAULT: 'var(--bad)', soft: 'var(--bad-soft)' },
-        ok: { DEFAULT: 'var(--ok)', soft: 'var(--ok-soft)' },
         grey: { soft: 'var(--grey-soft)' },
       },
       fontFamily: {

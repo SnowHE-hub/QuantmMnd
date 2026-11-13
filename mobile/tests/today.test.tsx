@@ -247,6 +247,14 @@ describe('今日页：陈旧', () => {
     expect(text()).not.toContain('今天的内容到此为止')
   })
 
+  it('Judge C2 K-1：整份快照被电脑标了陈旧，应到时刻之前打开也显示陈旧，不显示成数据还没到', () => {
+    // 数据日 11-20，应到 11-23；悉尼 11-24 07:00 是北京 04:00，还没到 11-23 那份数据的应到时刻
+    show(EXAMPLE.STALE, { now: '2026-11-24T04:00:00+08:00' })
+    expect(view()).toBe('stale')
+    expect(screen.getByTestId('stale-bar').textContent).toContain('以下是 11-20 的内容，不是今天的')
+    expect(screen.queryByTestId('pending-bar')).toBeNull()
+  })
+
   it('Judge C-1：电脑关机几天，快照自己两个日期相等，手机照样判陈旧，按钮置灰', () => {
     show(EXAMPLE.OK, { now: '2026-12-01T10:00:00+08:00' })
     expect(view()).toBe('stale')
@@ -558,13 +566,13 @@ describe('记录弹层', () => {
     expect(onCommit.mock.calls[0][1]).toMatchObject({ did: '部分照做', fraction: 0.5 })
   })
 
-  it('离线时弹层写明先进待发队列、尚未写入账本、只在内存里', () => {
+  it('离线时弹层写明先进待发队列、尚未写入账本、会自动重发', () => {
     show(EXAMPLE.OK, { sync: OFFLINE })
     fireEvent.click(within(cards()[0]).getByText('照做'))
     const t = screen.getByRole('dialog').textContent!
     expect(t).toContain('尚未写入账本')
     expect(t).toContain('可能成为 late')
-    expect(t).toContain('关掉应用就没了')
+    expect(t).toContain('会用同一个编号自动重发')
   })
 
   it('v1 有意不做自由文字：弹层里只有预制短语，没有文字输入框', () => {

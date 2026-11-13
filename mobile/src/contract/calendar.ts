@@ -80,6 +80,9 @@ export function phoneExpected(cal: TradingCalendar | null, now: Date): PhoneExpe
   if (cal === null || cal.days.length === 0) {
     return { ok: false, reason: '手机上没有交易日历，判断不了内容是不是过期了' }
   }
+  if (cal.days[cal.days.length - 1] !== cal.through) {
+    return { ok: false, reason: '手机上的交易日历前后对不上，判断不了内容是不是过期了' }
+  }
   const { date } = beijing(now)
   if (date > cal.through) {
     return { ok: false, reason: `手机上的交易日历只到 ${cal.through}，判断不了内容是不是过期了` }

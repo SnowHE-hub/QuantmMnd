@@ -71,6 +71,49 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
   })
 })
 
+describe('服务器标了 stale 的单个文件，和"数据还没到"的提示（Judge C2 的 K-1）', () => {
+  // 纸面账本停在 11-24，被导出任务单独标了 stale；其余文件正常
+  const STUCK = patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
+    d.status = 'stale'
+    d.as_of = '2026-11-24'
+    d.reason = '纸面账本停在 2026-11-24，不是 2026-11-25'
+  })
+
+  it('悉尼 06:40（应到时刻之前）打开纸面页：显示陈旧，写明原因', () => {
+    render(<Paper {...props(STUCK, '2026-11-26T03:40:00+08:00')} />)
+    expect(screen.getByTestId('paper').dataset.view).toBe('stale')
+    const bar = screen.getByTestId('stale-bar').textContent!
+    expect(bar).toContain('以下是 11-24 的内容，不是今天的')
+    expect(bar).toContain('纸面账本停在 2026-11-24')
+    expect(screen.queryByTestId('pending-bar')).toBeNull()
+  })
+
+  it('同一时刻健康页不受影响（它自己的文件是好的）', () => {
+    render(<Health {...props(STUCK, '2026-11-26T03:40:00+08:00')} />)
+    expect(screen.getByTestId('health').dataset.view).toBe('ok')
+  })
+
+  it('收盘后、应到时刻之前：纸面、健康、决策三页都提示数据还没到，不显示陈旧', () => {
+    const pr = props(EXAMPLE.OK, '2026-11-26T19:00:00+08:00')
+    render(
+      <>
+        <Paper {...pr} />
+        <Health {...pr} />
+        <Decisions {...pr} secure="ok" records={{}} />
+      </>,
+    )
+    expect(screen.queryAllByTestId('stale-bar')).toHaveLength(0)
+    const bars = screen.getAllByTestId('pending-bar')
+    expect(bars).toHaveLength(3)
+    for (const b of bars) expect(b.textContent).toBe('11-26 的数据还没到，应在 本地 11-27 07:30 前到齐。以下是 11-25 的内容。')
+  })
+
+  it('不落后时没有这条提示', () => {
+    render(<Paper {...props(EXAMPLE.OK)} />)
+    expect(screen.queryByTestId('pending-bar')).toBeNull()
+  })
+})
+
 describe('系统健康（读 ops/health.json 和 ops/ledger.json）', () => {
   it('整体结论、各环节原话、账本、额度；没有任何按钮', () => {
     render(<Health {...props(EXAMPLE.OK)} />)

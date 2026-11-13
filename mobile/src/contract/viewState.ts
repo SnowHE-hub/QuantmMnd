@@ -55,10 +55,11 @@ export function isEnvelope(x: unknown): x is Envelope<unknown> {
  *   - data 为空：缺失。
  *   - as_of 或 expected_as_of 为空：未知。没写明是哪天的内容，不能当最新的显示。
  *   - 手机算不出今天应有哪个数据日（没有日历、日历过期）：未知。
- *   - 应到日取"服务器写的应到日"和"手机算的应到日"中较晚的那个。数据日落后于它时：
- *       已经过了应到时刻（悉尼次日 07:30），或者落后不止一个交易日：陈旧。
- *         电脑关机几天，快照里两个日期永远相等，靠手机这一侧才看得出来。
- *       还没过应到时刻、只落后一天：不算陈旧，带一个"今天的数据还没到"的提示。
+ *   - 服务器的判断和手机的判断取更差的那个：
+ *       服务器已经标了 stale，或者它写的数据日早于它自己写的应到日：陈旧。手机不替它降级。
+ *       服务器说没问题，但手机按自己的时钟和日历算出已经过期（过了悉尼次日 07:30 的应到时刻，
+ *         或者落后不止一个交易日）：陈旧。电脑关机几天，快照里两个日期永远相等，靠手机这一侧才看得出来。
+ *       服务器说没问题，手机算出只落后一天、还没过应到时刻：不算陈旧，带一个"今天的数据还没到"的提示。
  *         每天收盘后到次日早上都是这种情形，当天的数据本来就要夜里才到。
  *   - 数据日晚于手机算的应到日：未知。手机时间多半不对。
  */
@@ -85,14 +86,14 @@ export function deriveViewState(env: Envelope<unknown> | null, phone: PhoneExpec
       }
       const expected = env.expected_as_of > phone.expected ? env.expected_as_of : phone.expected
       const lag = lagOf(env.as_of, expected, phone)
-      if (lag.overdue) {
-        const serverSays = env.status === 'stale' || env.as_of < env.expected_as_of
+      const serverSays = env.status === 'stale' || env.as_of < env.expected_as_of
+      if (lag.overdue || serverSays) {
         return {
           kind: 'stale',
           asOf: env.as_of,
           expected,
           reason: serverSays ? reason : '家里的电脑没有送来更新的内容',
-          by: env.as_of < phone.expected ? 'phone' : 'server',
+          by: serverSays ? 'server' : 'phone',
         }
       }
       const pending = lag.behind ? { expected, dueAt: lag.dueAt } : undefined

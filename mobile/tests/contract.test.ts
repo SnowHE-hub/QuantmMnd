@@ -102,6 +102,56 @@ describe('应到时刻和过期（口径同后端的 due_rule 和网关的 overd
   })
 })
 
+describe('服务器标了 stale，手机必须显示陈旧（Judge C2 的 K-1）', () => {
+  // 悉尼 11-26 06:40 是北京 03:40：应到日 11-25，它的应到时刻（悉尼 07:30）还没到
+  const EARLY = phoneAt('2026-11-26T03:40:00+08:00')
+
+  it('这个时刻手机自己的判断是：11-25 的数据没过期', () => {
+    expect(deriveViewState(env({}), EARLY)).toEqual({ kind: 'ok' })
+  })
+
+  it('服务器对停住的纸面账本单独标了 stale（落后一天）：应到时刻之前也显示陈旧', () => {
+    const v = deriveViewState(env({ status: 'stale', as_of: '2026-11-24', expected_as_of: '2026-11-25', reason: '纸面账本停在 2026-11-24，不是 2026-11-25' }), EARLY)
+    expect(v).toMatchObject({ kind: 'stale', asOf: '2026-11-24', expected: '2026-11-25', reason: '纸面账本停在 2026-11-24，不是 2026-11-25', by: 'server' })
+    expect('pending' in v).toBe(false)
+  })
+
+  it('服务器写的数据日早于它自己写的应到日，哪怕 status 写着 ok：陈旧，不显示成数据还没到', () => {
+    const p = phoneAt('2026-11-24T04:00:00+08:00')
+    const v = deriveViewState(env({ status: 'ok', as_of: '2026-11-20', expected_as_of: '2026-11-23' }), p)
+    expect(v.kind).toBe('stale')
+  })
+
+  it('整份快照被导出任务标了 stale：应到时刻之前也是陈旧，不是数据还没到', () => {
+    // 数据日 11-20，应到 11-23，悉尼 11-24 07:00（北京 04:00）
+    const v = deriveViewState(env({ status: 'stale', as_of: '2026-11-20', expected_as_of: '2026-11-23', reason: '应为 2026-11-23，现为 2026-11-20' }), phoneAt('2026-11-24T04:00:00+08:00'))
+    expect(v).toMatchObject({ kind: 'stale', by: 'server' })
+  })
+
+  it('status 是 stale 而两个日期相等：照样显示陈旧', () => {
+    expect(deriveViewState(env({ status: 'stale', reason: '服务器说它旧了' }), EARLY)).toMatchObject({ kind: 'stale', reason: '服务器说它旧了' })
+  })
+
+  it('两边取更差的：服务器说没问题、手机算出过期，也是陈旧', () => {
+    expect(deriveViewState(env({}), phoneAt('2026-12-01T10:00:00+08:00'))).toMatchObject({ kind: 'stale', by: 'phone' })
+  })
+
+  it('数据还没到的提示只在服务器说 ok、手机算出落后一天且没过应到时刻时出现', () => {
+    const evening = phoneAt('2026-11-26T19:00:00+08:00')
+    expect(deriveViewState(env({}), evening)).toMatchObject({ kind: 'ok', pending: { expected: '2026-11-26' } })
+    expect(deriveViewState(env({ status: 'stale' }), evening).kind).toBe('stale')
+  })
+})
+
+describe('日历自相矛盾时不猜', () => {
+  it('days 的最后一天和 through 对不上：判断不了，按未知处理', () => {
+    const days = ['2026-11-24', '2026-11-25']
+    const p = phoneExpected({ days, through: '2027-12-31' }, new Date('2026-12-10T10:00:00+08:00'))
+    expect(p.ok).toBe(false)
+    expect(deriveViewState(env({}), p).kind).toBe('unknown')
+  })
+})
+
 describe('通用状态字段到页面状态', () => {
   it('六种 status 各自对应一种页面状态', () => {
     expect(deriveViewState(env({}), PHONE).kind).toBe('ok')

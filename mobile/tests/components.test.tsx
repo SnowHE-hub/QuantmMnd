@@ -94,7 +94,7 @@ describe('某一段的状态行', () => {
 
 describe('横条', () => {
   it('带 status 角色，读屏能读到', () => {
-    render(<Bar tone="amber">提示</Bar>)
+    render(<Bar tone="fix">提示</Bar>)
     expect(screen.getByRole('status').textContent).toBe('提示')
   })
 })
