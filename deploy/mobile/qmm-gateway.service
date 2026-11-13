@@ -1,0 +1,29 @@
+# 手机网关（常驻）。systemd 用户单元。没有安装；装法和前置条件见 deploy/mobile/README.md。
+# 装到 ~/.config/systemd/user/qmm-gateway.service。名字用 qmm- 开头，和生产的 qm-* 单元分开，避免误操作。
+[Unit]
+Description=QuantMind mobile gateway (qmm)
+After=network.target
+
+[Service]
+Type=simple
+# 代码从 qmv2-integration 检出运行：和定时冻结任务用同一份账本代码（主控已定）。不从开发工作树跑
+WorkingDirectory=/home/lenovo/projects/qmv2-integration
+Environment=PYTHONPATH=/home/lenovo/projects/qmv2-integration
+Environment=PYTHONUNBUFFERED=1
+Environment=CUDA_VISIBLE_DEVICES=
+# 三个目录必须显式给，网关没有缺省值。这个文件由站长本人建，权限 600，不进任何仓库
+EnvironmentFile=%h/.config/qmm/gateway.env
+# 只监听本机；TLS 在前面的 nginx 上终止。--production-ledger：这个单元写的是生产主链，必须显式给
+ExecStart=/home/lenovo/miniforge3/envs/quantmind/bin/python -u -m quantmind.v2.mobile_gw serve --host 127.0.0.1 --port 8791 --production-ledger
+Restart=on-failure
+RestartSec=10
+# 内存：实测空闲约 31 MB，主链 15 MB 时写入峰值 40 到 75 MB
+MemoryHigh=120M
+MemoryMax=160M
+MemorySwapMax=0
+OOMScoreAdjust=800
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

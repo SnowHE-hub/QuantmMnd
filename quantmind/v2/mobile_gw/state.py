@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -28,6 +29,66 @@ class StateError(RuntimeError):
     pass
 
 
+class LogTail:
+    """一份只追加日志的增量读取：记住读到了哪个字节，下次只读新增的尾部，不把整份文件再解析一遍。
+
+    读不出来的行跳过并计数。最后一行没写完（没有换行）先不读：下次追加会先给它补上换行，那时它才算一行（坏行）。
+    文件被换掉或变短了就从头读。这些日志只是旁注，不做防篡改；防篡改的是账本链。
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self._reset()
+
+    def _reset(self) -> None:
+        self.rows: list[dict] = []
+        self.offset = 0
+        self.ident: tuple | None = None
+        self.bad = 0
+        self.read_bytes = 0               # 读过多少字节（测试用）
+
+    def refresh(self) -> list[dict]:
+        """返回全部行。调用方不要改这个列表。"""
+        with self.lock:
+            try:
+                s = os.stat(self.path)
+            except FileNotFoundError:
+                self._reset()
+                return self.rows
+            ident = (s.st_dev, s.st_ino)
+            if ident != self.ident or s.st_size < self.offset:
+                self._reset()
+                self.ident = ident
+            if s.st_size > self.offset:
+                with open(self.path, "rb") as f:
+                    f.seek(self.offset)
+                    for line in f:
+                        if not line.endswith(b"\n"):
+                            break
+                        self.offset += len(line)
+                        self.read_bytes += len(line)
+                        if not line.strip():
+                            continue
+                        try:
+                            r = json.loads(line)
+                        except ValueError:
+                            self.bad += 1
+                            continue
+                        if isinstance(r, dict):
+                            self.rows.append(r)
+                        else:
+                            self.bad += 1
+            return self.rows
+
+    def pending(self) -> bool:
+        """末尾有没有一段没写完的半行。"""
+        try:
+            return os.stat(self.path).st_size > self.offset
+        except FileNotFoundError:
+            return False
+
+
 def _b64d(s: str) -> bytes:
     return base64.b64decode(s + "=" * (-len(s) % 4), altchars=b"-_", validate=True)
 
@@ -40,6 +101,7 @@ class State:
         self.root = Path(self.root)
         if PERSONAL in str(self.root) or PERSONAL in str(self.root.resolve()):
             raise StateError("网关的状态不能放在个人目录下")
+        self._tails: dict = {}
 
     # ------------------------------------------------------------------ 基础
     def _ensure(self) -> None:
@@ -98,38 +160,20 @@ class State:
         if torn and name != "repairs.jsonl":
             self.append("repairs.jsonl", {"file": name, "what": "补了换行：上一行没写完", "at_bytes": p.stat().st_size})
 
+    def tail(self, name: str) -> LogTail:
+        if name not in self._tails:
+            self._tails[name] = LogTail(self.root / name)
+        return self._tails[name]
+
     def rows(self, name: str) -> list[dict]:
-        """读一份只追加日志。不是合法 JSON 的行（写到一半的）跳过，不让整个接口因为一行坏掉而 500。"""
-        try:
-            lines = (self.root / name).read_text(encoding="utf-8", errors="replace").splitlines()
-        except FileNotFoundError:
-            return []
-        out = []
-        for x in lines:
-            if not x.strip():
-                continue
-            try:
-                r = json.loads(x)
-            except ValueError:
-                continue
-            if isinstance(r, dict):
-                out.append(r)
-        return out
+        """读一份只追加日志：增量读，只解析上次之后新增的行。读不出来的行跳过，不让整个接口因为一行坏掉而 500。"""
+        return self.tail(name).refresh()
 
     def bad_lines(self, name: str) -> int:
-        """这份日志里有几行读不出来。给站长看的（me/chain/head）。"""
-        try:
-            lines = (self.root / name).read_text(encoding="utf-8", errors="replace").splitlines()
-        except FileNotFoundError:
-            return 0
-        n = 0
-        for x in lines:
-            if x.strip():
-                try:
-                    json.loads(x)
-                except ValueError:
-                    n += 1
-        return n
+        """这份日志里有几行读不出来（含末尾还没补上换行的半行）。给站长看的（me/chain/head）。"""
+        t = self.tail(name)
+        t.refresh()
+        return t.bad + int(t.pending())
 
     # ------------------------------------------------------------------ 用户与设备
     def users(self) -> dict:

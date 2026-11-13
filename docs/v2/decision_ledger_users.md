@@ -70,17 +70,32 @@ W16 的文档提交是 `819547b`，它之后才改的代码。
 
 另外两处与截止时刻有关的改动（Judge B2 的 BL-1），不改口径，只是不再写错的值：`users.next_session_for` 先用冻结事件自己记的下一交易日，再拿日历核对；日历不含这个决策日时不信它（`Calendar.next_session` 对早于起点的日期不报错，会返回日历的第一天）；两边不一致或都没有就拒绝。
 
+### 2.2 增补 W17：P2 按用户算（APP-B4）
+
+W17 的文档提交是 `43089ec`，它之后才改的 `report.py`。
+
+| 增补 | 规定 | 代码 | 测试（`test_decision_users.py`） |
+|---|---|---|---|
+| W17.1、W15.6 | 一条动作只在一个地方；同一个条目切换前后各记一次，合并后只取最后一条有效的 | `users.merged_actions`；`report.metrics(acts=…)` | `test_report_p2_per_user_counts_each_action_once`（64 条，34 条在主链、34 条在用户链，其中 4 条两处都有：合计 64，不重不漏；差值手算） |
+| W17.2 | 主链里的动作一律算站长的；成员只有自己的链；`pv:` 只计数；作废的批不算数 | `report.metrics_with_users` | 同上；`test_report_voided_batch_and_failed_chain` |
+| W17.3 | 没有 `users/` 时与改动之前逐字相同 | `metrics_with_users` 第一行就返回原来的 `metrics` | `test_report_without_user_chains_is_identical_to_before`（与提交 `6851bf3` 的 `report.py` 逐项比）；真实主链的副本另核对过，见交付报告 |
+| W17.3 | 顶层是站长的；`by_user` 每人只有自己的 P2；没有跨用户的合计 | 同上 | `test_report_p2_per_user_…` |
+| W17.4 | 某条链校验不过：那个人的 P2 不出，别人照出；站长的链不过时顶层 P2 也不出，P1 照出 | 同上 | `test_report_voided_batch_and_failed_chain` |
+| W17.6 | `report` 不看开关，只看 `users/` 在不在 | `__main__` 的 `report` | `test_report_cli_reads_user_chains_regardless_of_the_switch` |
+
+P1、S1、S2、`dl-score-v1`、P2 的算法和门槛都没有动。`metrics` 只多了一个可选参数 `acts`，不给时走原来的路。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
 |---|---|---|
 | W6 | 过程达标、结果有利、二乘二表、信心校准、`dl-metrics-v3` | `report` 仍是 `dl-metrics-v2`，只读主链。`decisions.json` 的 `summary` 恒为空，并写明“不给 0” |
-| W10 | P2 按用户分别算 | `report` 没有改。开关打开后写在用户链里的动作，`report` 现在读不到 |
+| W10 | P2 按用户分别算 | **已实现（APP-B4，见 2.2）** |
 | W7 | 本机个人映射和个人 P2 | 没有 |
 | W13.1 | `diagnosis_ratio` 批处理事件 | `views.py` 的页面名没有加第五个。它属于站长持仓的一次性任务 |
 | W2 | 停用成员的命令 | 没有命令，手工删目录 |
 
-第二行要特别注意：**在 `report` 学会读用户链之前打开开关，开关打开之后的动作不会进 P2。** 这不丢数据（动作在链上），但报告是不全的。建议把“`report` 按用户读链”排在打开开关之前。
+（APP-B3 时这里写过一条提醒：`report` 读不到用户链，所以不能先开开关。APP-B4 已经补上，这条提醒作废。）
 
 ## 4. 两种模式
 
@@ -98,7 +113,7 @@ W16 的文档提交是 `819547b`，它之后才改的代码。
 
 ### 4.1 切到用户链（由主控在 11-17 判定点之后做）
 
-前提：W 的实现过了 Judge；站长同意；第 3 节的 `report` 一项已有安排。
+前提：W 的实现（含 `report` 按用户读链）过了 Judge；站长同意。
 
 1. 在冻结任务和网关共用的那个检出（`qmv2-integration`）里合入本分支。
 2. 给**网关**的服务环境加 `QM_DECISION_USER_CHAIN=1`，重启网关。站长要用命令行 `act` 的话，那个终端也要设同一个变量，否则命令行仍写主链。

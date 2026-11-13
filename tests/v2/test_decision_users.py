@@ -21,6 +21,7 @@ import pandas as pd
 import pytest
 from test_mobile_export import _touched
 
+from quantmind.v2.decision_ledger import report as rp
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.__main__ import main as cli
 from quantmind.v2.decision_ledger.chain import (
@@ -772,3 +773,176 @@ def test_append_does_not_hold_the_whole_chain_in_memory(led, monkeypatch):
     monkeypatch.undo()
     rows = led.main.read()
     assert [r["seq"] for r in rows] == [1, 2, 3, 4] and led.main.verify(led.cal)["ok"]
+
+
+# ============================================================================ APP-B4：P2 按用户算（增补 W10、W17）
+SELL = [f"{D}:paper_orders:{600000 + k:06d}.SH:sell" for k in range(64)]
+
+
+def _scored_ledger(root: Path, cal: Calendar) -> Led:
+    """主链：64 条卖出类委托，三个持有期都打过分。ex_pool 第 k 条是 k/1000。"""
+    led = Led.__new__(Led)
+    led.root, led.cal, led.now = root, cal, [T0]
+    led.main = Chain(root, clock=lambda: led.now[0])
+    led.views = Chain(root / "views", clock=lambda: led.now[0])
+    led.main.append(freeze(cal, D, "paper_orders", [make_item(D, "paper_orders", f"{600000 + k:06d}.SH", "sell", "sell", "sell", name=f"股{k}") for k in range(64)]))
+    led.views.append({"kind": "view", "key": f"view:diagnosis:{D}:{DIGEST}", "page": "diagnosis", "decision_date": D, "digest": DIGEST})
+    for h in (1, 5, 20):
+        led.main.append({"kind": "score", "key": f"score:{D}:paper_orders:{h}", "decision_date": D, "section": "paper_orders", "h": h,
+                         "exit_date": cal.nth_after(D, h), "rule": "dl-score-v1",
+                         "rows": [{"item_id": SELL[k], "status": "ok", "ret": 0.0, "ex_hs300": k / 1000, "ex_pool": k / 1000, "ex_industry": None, "mae": 0.01,
+                                   "industry": None, "note": None} for k in range(64)]})
+    led.now[0] = T1
+    return led
+
+
+def _old_report_module():
+    src = subprocess.run(["git", "-C", str(REPO), "show", "6851bf3:quantmind/v2/decision_ledger/report.py"], capture_output=True, text=True, check=True).stdout
+    assert "metrics_with_users" not in src
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("old_report", loader=None))
+    exec(compile(src, "old_report.py", "exec"), mod.__dict__)                          # noqa: S102  仓库自己的历史版本
+    return mod
+
+
+def _main_act(led, item, did):
+    return led.main.append({"kind": "user_action", "item_id": item, "decision_date": D, "did": did, "falsify": None, "fraction": None, "note": None,
+                            "act_deadline": "2026-11-09T15:00:00.000000+08:00"})
+
+
+def test_report_without_user_chains_is_identical_to_before(tmp_path, cal):
+    """增补 W17.3：没有 users/ 时，新旧 report 对同一条主链的输出逐字相同。"""
+    old = _old_report_module()
+    led = _scored_ledger(tmp_path / "led", cal)
+    for k in range(40):
+        _main_act(led, SELL[k], "照做" if k < 32 else "不照做")
+    led.now[0] = datetime(2026, 11, 9, 8, 0, tzinfo=UTC)
+    _main_act(led, SELL[50], "照做")                                                   # late
+    rows, views = led.rows()
+    for inc in (False, True):
+        new = rp.metrics_with_users(rows, views, cal, led.root, include_backfilled=inc)
+        assert new == old.metrics(rows, cal, include_backfilled=inc) == rp.metrics(rows, cal, include_backfilled=inc)
+        assert "by_user" not in new and "user_chains" not in new
+    assert json.dumps(new, ensure_ascii=False, sort_keys=True) == json.dumps(old.metrics(rows, cal, include_backfilled=True), ensure_ascii=False, sort_keys=True)
+    assert new["primary"]["5"]["P2_followed_diff"]["counts"]["照做"] == 32 and new["primary"]["5"]["P2_followed_diff"]["pool"]["followed"]["n"] == 32
+
+
+def test_report_p2_per_user_counts_each_action_once(tmp_path, cal):
+    led = _scored_ledger(tmp_path / "led", cal)
+    for k in range(0, 34):
+        _main_act(led, SELL[k], "不照做")                                              # 切换之前：写在主链里
+    led.now[0] = T1 + timedelta(minutes=10)                                             # 切换之后：写在站长自己的链里
+    for k in range(30, 64):
+        led.act(SELL[k], did="照做")                                                    # 30 到 33 这四条两处都有：只算一次，取后写的那条
+    led.now[0] = T1 + timedelta(minutes=20)
+    for k in range(0, 10):
+        led.act(SELL[k], uid="u02", did="照做")                                         # 成员的动作不进站长的格子
+    led.act(PV, uid="u01", view_ref={"ref_kind": "view", "ref": DIGEST[:16]})           # pv: 动作只计数，不进 P2
+    rows, views = led.rows()
+    res = rp.metrics_with_users(rows, views, cal, led.root)
+    p2 = res["primary"]["5"]["P2_followed_diff"]
+    assert p2["counts"] == {"照做": 34, "不照做": 30, "部分照做": 0, "late": 0, "冲突": 0, "未记录": 0}       # 64 条，一条不重、一条不漏
+    assert res["counts"]["user_action"] == {"照做": 34, "不照做": 30}
+    fol, nf = [k / 1000 for k in range(30, 64)], [k / 1000 for k in range(0, 30)]
+    assert p2["pool"]["followed"]["n"] == 34 and p2["pool"]["not_followed"]["n"] == 30
+    assert p2["pool"]["diff"] == round(round(sum(fol) / 34, 6) - round(sum(nf) / 30, 6), 6)                  # 手算
+    assert res["by_user"]["u01"]["P2_followed_diff"]["5"] == p2 and res["by_user"]["u01"]["n_pv_actions"] == 1
+    u2 = res["by_user"]["u02"]
+    assert u2["P2_followed_diff"]["5"]["counts"] == {"照做": 10, "不照做": 0, "部分照做": 0, "late": 0, "冲突": 0, "未记录": 54}
+    assert u2["user_action"] == {"照做": 10, "未记录": 54} and u2["P2_followed_diff"]["5"]["pool"]["diff"] is None      # 各算各的门槛
+    assert res["user_chains"] == {"u01": {"n": 35, "verify_ok": True}, "u02": {"n": 10, "verify_ok": True}}
+    assert rp.NO_CROSS_USER in res["notes"]
+    flat = json.dumps(res, ensure_ascii=False)
+    assert '"照做": 44' not in flat and "all_users" not in flat and "total" not in res["by_user"]                   # 没有任何跨用户的合计
+    base = rp.metrics(rows, cal)                                                                                    # P1、S1、S2 与用户无关，只有一份
+    for h in ("1", "5", "20"):
+        assert res["primary"][h]["P1_sell_excess"] == base["primary"][h]["P1_sell_excess"] and res["secondary"][h] == base["secondary"][h]
+    assert base["primary"]["5"]["P2_followed_diff"]["counts"]["不照做"] == 34                                          # 只读主链的旧读法会漏掉切换之后的
+
+
+def test_report_voided_batch_and_failed_chain(tmp_path, cal):
+    led = _scored_ledger(tmp_path / "led", cal)
+    idem = secrets.token_hex(16)
+    led.act(CARD, idem=idem, did="照做")                                               # 一批 64 条
+    urows = led.chain().read()
+    rewrite(led.chain(), urows[:40], rehash=True)                                       # 只剩 40 条：不完整的批
+    rows, views = led.rows()
+    res = rp.metrics_with_users(rows, views, cal, led.root)
+    assert res["by_user"]["u01"] == {"verify_ok": False, "reason": rp.P2_NOT_COMPUTED, "n_events": 40}              # 校验不过：这个人的 P2 不出
+    assert res["primary"]["5"]["P2_followed_diff"] == {"status": "not_computed", "reason": rp.P2_NOT_COMPUTED}
+    assert res["counts"]["user_action"] == {"status": "not_computed", "reason": rp.P2_NOT_COMPUTED}
+    assert res["primary"]["5"]["P1_sell_excess"] == rp.metrics(rows, cal)["primary"]["5"]["P1_sell_excess"]         # P1 照出
+    led.act(SELL[0], uid="u02", did="不照做")
+    res = rp.metrics_with_users(rows, views, cal, led.root)
+    assert res["by_user"]["u02"]["verify_ok"] is True and res["by_user"]["u02"]["user_action"]["不照做"] == 1       # 别人不受影响
+    led.now[0] = T1 + timedelta(minutes=30)
+    us.write_void(led.root, "u01", idem, clock=lambda: led.now[0])
+    res = rp.metrics_with_users(rows, views, cal, led.root)
+    u1 = res["by_user"]["u01"]
+    assert u1["verify_ok"] is True and u1["n_void"] == 1 and u1["user_action"] == {"未记录": 64}                    # 作废的批不算数
+    assert res["primary"]["5"]["P2_followed_diff"]["counts"]["照做"] == 0
+    led.act(SELL[3], did="照做")                                                       # 作废之后重新记的算数
+    assert rp.metrics_with_users(rows, views, cal, led.root)["counts"]["user_action"] == {"照做": 1, "未记录": 63}
+
+
+def test_report_cli_reads_user_chains_regardless_of_the_switch(tmp_path, cal, monkeypatch, capsys):
+    led = _scored_ledger(tmp_path / "led", cal)
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(led.root))
+    monkeypatch.setattr(Calendar, "load", classmethod(lambda c, lake=None: Calendar(DAYS)))
+    _main_act(led, SELL[0], "不照做")
+    assert cli(["report"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    first = json.loads(Path(out[-1]).read_text(encoding="utf-8"))
+    assert "by_user" not in first and first["counts"]["user_action"] == {"不照做": 1, "未记录": 63}
+    led.now[0] = T1 + timedelta(minutes=5)
+    led.act(SELL[0], did="照做")
+    led.act(SELL[1], did="照做")
+    assert us.enabled() is False and cli(["report"]) == 0                                # 开关关着：照样把用户链读出来（W17.6）
+    out = capsys.readouterr().out.splitlines()
+    assert json.loads(out[-2]) == {**first["counts"], "user_action": {"照做": 2, "未记录": 62}}
+    second = json.loads(Path(out[-1]).read_text(encoding="utf-8"))
+    assert second["by_user"]["u01"]["user_action"] == {"照做": 2, "未记录": 62} and "views" in second
+
+
+# ============================================================================ APP-B4：更早的冻结（主控裁决 D5）
+def test_ready_check_picks_friday_on_saturday_and_needs_done(tmp_path, cal):
+    from quantmind.v2.decision_ledger import ready
+    log = tmp_path / "cron.log"
+    log.write_text("2026-11-13 00:30:05 END=2026-11-12 LAST=2026-11-11 open=1\n2026-11-13 03:10:00 done 2026-11-12\n"
+                   "2026-11-14 00:30:19 END=2026-11-13 LAST=2026-11-12 open=1\n2026-11-14 00:39:59 FAILED 2026-11-13 (see x)\n"
+                   "2026-11-14 02:00:00 HELD 2026-11-13 (line A finished)\n")
+    sat = datetime(2026, 11, 13, 21, 30, tzinfo=UTC)                                    # 悉尼周六 08:30 = 北京周六 05:30
+    r = ready.check(sat, cal, log)
+    assert r["decision_date"] == "2026-11-13" and r["production_done"] is False          # 周六冻结的是周五；FAILED、HELD 都不算完成
+    assert r["result_visible_at"] == "2026-11-16T09:25:00.000000+08:00"
+    with open(log, "a") as f:
+        f.write("2026-11-14 03:54:28 done 2026-11-13\n")
+    assert ready.check(sat, cal, log)["production_done"] is True
+    assert ready.check(datetime(2026, 11, 14, 21, 30, tzinfo=UTC), cal, log) == ready.check(sat, cal, log) | {"now": "2026-11-15T05:30:00.000000+08:00"}      # 周日早上也还是周五
+    mon = datetime(2026, 11, 15, 21, 30, tzinfo=UTC)                                    # 悉尼周一 08:30 = 北京周一 05:30：还没开盘，仍是周五
+    assert ready.check(mon, cal, log)["decision_date"] == "2026-11-13"
+    tue = datetime(2026, 11, 16, 21, 30, tzinfo=UTC)                                    # 悉尼周二 08:30：该冻结周一，周一的生产还没 done
+    r = ready.check(tue, cal, log)
+    assert r["decision_date"] == "2026-11-16" and r["production_done"] is False
+    assert ready.done_days(log) == {"2026-11-12", "2026-11-13"}
+    assert ready.main(["--log", str(tmp_path / "nope.log")]) == 2
+
+
+def test_early_script_starts_nothing_when_production_is_not_done(tmp_path):
+    script = REPO / "scripts/v2/decision_ledger_early.sh"
+    assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
+    daily = tmp_path / "daily.sh"
+    daily.write_text("#!/bin/bash\necho ran > \"$MARK\"\nexit 3\n")
+    for rc, started, want in ((3, False, 0), (0, True, 3), (2, False, 2)):
+        py = tmp_path / f"py{rc}"
+        py.write_text(f"#!/bin/bash\necho '{{\"decision_date\": \"2026-11-13\"}}'\nexit {rc}\n")
+        py.chmod(0o755)
+        mark = tmp_path / f"mark{rc}"
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "QM_PY": str(py), "QM_DL_DAILY": str(daily), "QM_CRON_LOG": str(tmp_path / "cron.log"),
+               "MARK": str(mark)}
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, check=False)
+        assert r.returncode == want and mark.exists() is started, (rc, r.stdout, r.stderr)
+        if rc == 3:
+            assert "no unit started" in r.stdout
+    text = "\n".join(x for x in script.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#"))
+    for bad in ("crontab", "systemctl", "run_unit", "flock", "rm ", "kill"):
+        assert bad not in text, bad                                                     # 它自己不起单元、不拿锁；这些都在每日脚本里

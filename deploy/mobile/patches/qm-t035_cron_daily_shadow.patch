@@ -1,0 +1,34 @@
+--- a/scripts/line_a/cron_daily_shadow.sh
++++ b/scripts/line_a/cron_daily_shadow.sh
+@@ -17,6 +17,8 @@
+ P=/home/lenovo/miniforge3/envs/quantmind/bin/python
+ KEEP=3
+ REL=$W/scripts/line_a/rel_gate.py; REL_PY=${QM_REL_PY:-$P}; RL=$D/rel_shadow.log    # 可靠性模式的说明见 daily_shadow.sh
++# 手机 App 的外部心跳：只发不带正文的 GET；地址在仓库外权限 600 的文件里，不进日志。关掉 9 号描述符，不带走本脚本的 flock
++hb() { [ -r "$HOME/.config/qmm/heartbeat_nightly.url" ] && curl -fsS -m 10 --retry 2 -o /dev/null "$(cat "$HOME/.config/qmm/heartbeat_nightly.url")" 2>/dev/null 9>&- || true; }
+ REL_MODE=${QM_REL_MODE:-$(cat "$D/reliability_mode" 2>/dev/null || echo shadow)}
+ case "$REL_MODE" in off|shadow|on) ;; *) REL_MODE=shadow;; esac
+ rel_shadow() {  # 只记录，永远不影响运行
+@@ -83,7 +85,7 @@
+   echo "$(date '+%F %T') trade_cal call gave no answer; local calendar says open=$OPEN" >> $D/cron.log
+ fi
+ echo "$(date '+%F %T') END=$END LAST=$LAST open=$OPEN" >> $D/cron.log
+-[ "$OPEN" = "1" ] || exit 0
++[ "$OPEN" = "1" ] || { [ "$OPEN" = "0" ] && hb; exit 0; }      # 只有确认是非交易日才报到；日历没有答案（-1 或空）不报
+ [ "$END" \> "$LAST" ] || exit 0
+ TAG=${END//-/}
+ # cron 环境里没有用户会话的总线变量：补上；用户管理器不在时退回直接运行（WSL 总内存已限 8 GB）
+@@ -124,6 +126,7 @@
+     echo "$(date '+%F %T') HELD $END (line A finished; V2 waits, see status)" >> $D/cron.log       # 不能写成 " done <日期>"：V2 按它开工
+   else
+     echo "$(date '+%F %T') done $END" >> $D/cron.log
++    hb
+   fi
+ else
+   echo "$(date '+%F %T') FAILED $END (see $D/$TAG/status)" >> $D/cron.log
+@@ -139,3 +142,5 @@
+     partial|core_only) echo "$(date '+%F %T') STALE $END $KIND ${DETAIL:-}" >> $D/cron.log;;
+   esac
+ fi
++# 手机快照导出：默认关（没有开关文件就什么都不做）；后台跑；另写日志；关掉 9 号描述符
++( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh >> $D/mobile_export.log 2>&1 9>&- & )

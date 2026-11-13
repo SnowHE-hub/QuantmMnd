@@ -39,7 +39,7 @@ from quantmind.v2.decision_ledger.report import (
     DID_ALIAS,
     UNRECORDED,
     load,
-    metrics,
+    metrics_with_users,
     user_status,
 )
 from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
@@ -231,7 +231,8 @@ def main(argv=None) -> int:
             write_status(root, chain, cal, st["decision_date"], v | {"ok": ok})
         return 0 if ok else 4
     if a.cmd == "report":
-        res = metrics(chain.read(), cal, include_backfilled=a.include_backfilled) | {"views": vw.summary(vchain.read(), cal)}
+        # 不看开关，只看 users/ 在不在：开关管往哪里写，报告管都读出来（增补 W17.6）
+        res = metrics_with_users(chain.read(), vchain.read(), cal, root, include_backfilled=a.include_backfilled) | {"views": vw.summary(vchain.read(), cal)}
         d = root / "reports"
         d.mkdir(parents=True, exist_ok=True)
         p = d / f"metrics_{datetime.now(CST).strftime('%Y%m%dT%H%M%S%f')}.json"

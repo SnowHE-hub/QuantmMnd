@@ -1287,3 +1287,49 @@ def test_lan_listening_requires_tls(env, tmp_path):
             gwmain.serve(env.gw, host, 0, cert=str(tmp_path / "c.pem"))                   # 只给一半也不行
     srv = gwmain.serve(env.gw, "127.0.0.1", 0)                                           # 本机可以不带：TLS 在前面的 nginx 上
     srv.server_close()
+
+
+# ============================================================================ APP-B4：网关日志增量读
+def test_gateway_logs_are_read_incrementally(env):
+    e = env
+    t = e.state.tail("actions.jsonl")
+    assert e.state.rows("actions.jsonl") == [] and t.read_bytes == 0
+    e.action(PO[0])
+    p = e.state.root / "actions.jsonl"
+    size1 = p.stat().st_size
+    assert len(e.state.rows("actions.jsonl")) == 2 and t.read_bytes == size1
+    e.state.rows("actions.jsonl")
+    e.call("GET", "/m/v1/me/chain/head")
+    assert t.read_bytes == size1                                                        # 没有新内容：一个字节都不再读
+    e.action(CARD)
+    assert len(e.state.rows("actions.jsonl")) == 6 and t.read_bytes == p.stat().st_size  # 只读了新增的四行
+    with open(p, "ab") as f:
+        f.write(b'{"t":"done","uid":"u01"')                                             # 半行：先不读
+    n = t.read_bytes
+    assert len(e.state.rows("actions.jsonl")) == 6 and t.read_bytes == n and e.state.bad_lines("actions.jsonl") == 1
+    e.action(PO[1])                                                                      # 追加时补上换行：半行成了一行坏行，后面的照读
+    assert len(e.state.rows("actions.jsonl")) == 8 and t.bad == 1 and t.pending() is False
+    lines = p.read_bytes().split(b"\n")
+    p.write_bytes(b"\n".join(lines[:3]) + b"\n")                                         # 文件变短：从头重读
+    assert len(e.state.rows("actions.jsonl")) == 3 and t.bad == 0
+    old = p.read_bytes()
+    p.unlink()
+    assert e.state.rows("actions.jsonl") == []
+    p.write_bytes(old)                                                                   # 换了一个文件：从头重读
+    assert len(e.state.rows("actions.jsonl")) == 3
+    other = State(e.state.root)                                                          # 另一个进程（比如导出）各读各的
+    assert len(other.rows("actions.jsonl")) == 3
+
+
+def test_replay_and_idempotency_still_hold_with_the_incremental_log(env):
+    e = env
+    idem = secrets.token_hex(16)
+    first = e.action(CARD, idem=idem).json["data"]
+    for _ in range(3):
+        again = e.action(CARD, idem=idem).json["data"]
+        assert again == first | {"replay": True}
+    assert len(e.actions_on_chain()) == 2 and e.action(CARD, idem=idem, did="不照做").status == 409
+    fresh = Gateway(Config(snapshots=e.world.out_root, ledger_dir=e.world.ledger_dir, state=State(e.state.root), clock=lambda: e.now[0],
+                           write_per_min=1000, read_per_min=100000))                    # 网关重启：从文件重建，不靠内存
+    e.gw = fresh
+    assert e.action(CARD, idem=idem).json["data"] == first | {"replay": True} and len(e.actions_on_chain()) == 2

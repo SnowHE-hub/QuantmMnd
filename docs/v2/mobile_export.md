@@ -166,6 +166,8 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 - 第 87 行（`END` 不大于 `LAST`，当天已经跑完，这是 01:30 的重试）不发：00:30 那次已经发过。
 - 导出的心跳加在 `mobile_export.sh` 末尾，同样的写法，地址文件是 `~/.config/qmm/heartbeat_export.url`。**本分支的脚本里没有这一行**，装的时候再加。它盖住的是“导出不跑”这件事（Judge N-1）：手机自己能用日历发现陈旧，但站长不看手机的时候，只有这个心跳会来找人。
 
+这一节的补丁已经正式化成文件，放在 `deploy/mobile/patches/`（四个），连同单元文件和安装脚本草稿。装在哪个检出、前置条件、回滚，见 `deploy/mobile/README.md`。更早的冻结那一行 crontab 的验证和建议见 `docs/v2/ledger_early_freeze.md`。下面的 diff 是说明用的，以补丁文件为准。
+
 ### 6.3 安装前检查单（Judge 7.2 的 12 条）
 
 | # | 条件 | 状态 |

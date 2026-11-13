@@ -1,0 +1,10 @@
+--- a/scripts/v2/daily_v2.sh
++++ b/scripts/v2/daily_v2.sh
+@@ -278,5 +278,7 @@
+   PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/paper_control.py" || say "paper_control failed (soft)"
+   PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/f3_manifest.py" || say "f3_manifest failed (soft)"
+ fi
++# 手机快照导出：态势和纸面对照是这里生成的，生成完再导出一次。默认关；测试和 dry-run 不触发；失败不影响本脚本的 rc
++[ "$DRY" = 0 ] && [ -z "${QM_V2_OUT:-}" ] && { bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true; }
+ say "finished rc=$FINAL"
+ exit "$FINAL"
