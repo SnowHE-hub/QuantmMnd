@@ -26,6 +26,7 @@ from quantmind.v2.exits.schema import clean
 from quantmind.v2.postmarket import evaluate as ev
 from quantmind.v2.postmarket import market as mk
 from quantmind.v2.postmarket.attribution import day_attribution, pillar_grouper, style_grouper
+from quantmind.v2.research_root import pick
 
 CFG_PATH = Path(__file__).with_name("postmarket.yaml")
 OUT = Path("/home/lenovo/projects/quantmind/data/line_a_v2")
@@ -68,8 +69,15 @@ def default_arena() -> dict:
 
 
 def default_f7(d) -> pd.DataFrame | None:
-    p = OUT / "research/daily" / str(pd.Timestamp(d).date()) / "f7_claims.parquet"
-    return pd.read_parquet(p, columns=["ticker", "ref", "check"]) if p.exists() else None
+    """当天研究的 F7 声明核对。读哪个根见 quantmind.v2.research_root：先 data/line_a_v2，后 Claude 临时研究的根
+    （只对 2026-11-11 及以后的日期）；来自后者时 attrs["root"] 写根的名字。"""
+    pk = pick(str(pd.Timestamp(d).date()), "f7_claims.parquet", OUT)
+    if pk.path is None:
+        return None
+    f7 = pd.read_parquet(pk.path, columns=["ticker", "ref", "check"])
+    if not pk.is_primary:
+        f7.attrs["root"] = pk.root.name
+    return f7
 
 
 def default_formal(d) -> dict | None:
@@ -264,6 +272,8 @@ def hitrates_section(deps: PMDeps, d) -> dict:
         out["agents"] = _missing(f"{dh.date()} 没有每日运行：{e}")
     f7 = deps.f7_fn(d)
     out["f7_by_role"] = ev.f7_rates(f7, min_n)
+    if f7 is not None and f7.attrs.get("root"):          # 不是主根的研究（Claude 临时研究）：标明来源根
+        out["f7_root"] = f7.attrs["root"]
     return out
 
 

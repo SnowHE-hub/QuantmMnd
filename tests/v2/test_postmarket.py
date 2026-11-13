@@ -400,3 +400,42 @@ def test_no_llm_network_or_logging(path):
 
 def test_config_is_json_serializable():
     json.dumps(rv.load_cfg(), ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------- D1 事后改动 17：研究产物在 Claude 根
+def _claims(root, ds, ticker="600000.SH"):
+    p = root / "research/daily" / ds / "f7_claims.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"ticker": [ticker], "ref": ["A1:c1"], "check": ["verified"], "extra": [1]}).to_parquet(p)
+
+
+def test_default_f7_reads_claude_root_from_effective_date(tmp_path, monkeypatch):
+    """回归：11-09 起研究产物写在 line_a_v2_claude 下，复盘只找 line_a_v2，读不到 f7_claims。"""
+    out, claude = tmp_path / "line_a_v2", tmp_path / "line_a_v2_claude"
+    monkeypatch.setattr(rv, "OUT", out)
+    _claims(claude, "2026-11-11")
+    f7 = rv.default_f7(pd.Timestamp("2026-11-11"))
+    assert f7 is not None and list(f7.columns) == ["ticker", "ref", "check"] and f7.attrs["root"] == "line_a_v2_claude"
+    _claims(claude, "2026-11-10")                                          # 生效日之前：不读 Claude 根
+    assert rv.default_f7("2026-11-10") is None
+    _claims(out, "2026-11-11", ticker="000001.SZ")                         # 两个根都有：取主根，不带 root
+    f7 = rv.default_f7("2026-11-11")
+    assert list(f7["ticker"]) == ["000001.SZ"] and "root" not in f7.attrs
+    assert rv.default_f7("2026-11-12") is None
+
+
+def test_hitrates_marks_claude_root(deps):
+    f7 = pd.DataFrame({"ticker": [A], "ref": ["A1:c1"], "check": ["verified"]})
+    deps.f7_fn = lambda d: f7
+    assert "f7_root" not in rv.hitrates_section(deps, D)
+    f7.attrs["root"] = "line_a_v2_claude"
+    h = rv.hitrates_section(deps, D)
+    assert h["f7_root"] == "line_a_v2_claude" and h["f7_by_role"][0]["role"] == "A1"
+
+
+def test_input_stamp_tracks_claude_research(tmp_path):
+    from quantmind.v2.postmarket.cache import input_stamp
+    data, repo = tmp_path / "data", tmp_path / "repo"
+    f0 = input_stamp(None, data, repo)
+    _claims(data / "line_a_v2_claude", "2026-11-11")
+    assert input_stamp(None, data, repo) != f0
