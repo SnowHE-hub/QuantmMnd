@@ -13,6 +13,8 @@ public class MainActivity extends BridgeActivity {
         // 只有页面明确声明没有个人层内容时，才经 PrivacyScreenPlugin 关掉。
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         registerPlugin(PrivacyScreenPlugin.class);
+        registerPlugin(QmVaultPlugin.class);
+        registerPlugin(QmNetPlugin.class);
         FlavorPlugins.register(this);
         super.onCreate(savedInstanceState);
     }

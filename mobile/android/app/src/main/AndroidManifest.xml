@@ -38,6 +38,7 @@
         </activity>
     </application>
 
-    <!-- 只有联网一项权限。没有存储、定位、电话、读取应用列表等权限。 -->
+    <!-- 两项普通权限：联网；调起系统的指纹或锁屏密码确认。没有存储、定位、电话、读取应用列表等权限。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 </manifest>

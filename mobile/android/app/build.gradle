@@ -15,6 +15,20 @@ def probePort = (project.findProperty('qmProbePort') ?: '8443').toString()
 def probeBadPort = (project.findProperty('qmProbeBadPort') ?: '8444').toString()
 def probeGenRes = layout.buildDirectory.dir('generated/qmProbe/res')
 
+// 正式应用连家里电脑的网关。地址和私有 CA 在构建时给出，不写进仓库：
+//   -PqmGwHost=<网关主机名或地址> -PqmGwPort=<端口，默认 443> -PqmGwCa=<私有 CA 公钥证书的路径，必须在仓库之外>
+// 不给这三项时，应用里没有网关地址，只能看示例数据。
+def gwHost = (project.findProperty('qmGwHost') ?: '').toString()
+def gwPort = (project.findProperty('qmGwPort') ?: '443').toString()
+def gwCa = project.findProperty('qmGwCa')
+def gwBase = gwHost ? "https://${gwHost}${gwPort == '443' ? '' : ':' + gwPort}" : ''
+def gwGenRes = layout.buildDirectory.dir('generated/qmGw/res')
+
+// 发布构建的签名：keystore 在仓库之外，路径和口令只从环境变量读，不写进任何文件。
+//   QM_KEYSTORE、QM_KEYSTORE_PASS、QM_KEY_ALIAS（默认 qmm）、QM_KEY_PASS（默认同 QM_KEYSTORE_PASS）
+def relKs = System.getenv('QM_KEYSTORE')
+def repoRootDir = rootProject.projectDir.parentFile.parentFile.canonicalFile
+
 android {
     namespace = "app.qmm.client"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -29,6 +43,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "0.1.0"
+        buildConfigField 'String', 'GW_BASE', "\"${gwBase}\""
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -50,11 +65,24 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            if (relKs) {
+                storeFile file(relKs)
+                storePassword System.getenv('QM_KEYSTORE_PASS')
+                keyAlias System.getenv('QM_KEY_ALIAS') ?: 'qmm'
+                keyPassword System.getenv('QM_KEY_PASS') ?: System.getenv('QM_KEYSTORE_PASS')
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix ".dev"
         }
         release {
+            debuggable false
+            signingConfig relKs ? signingConfigs.release : null
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -63,6 +91,11 @@ android {
     sourceSets {
         probe {
             res.srcDirs += probeGenRes.get().asFile
+        }
+        if (gwHost) {
+            client {
+                res.srcDirs += gwGenRes.get().asFile
+            }
         }
     }
 }
@@ -118,9 +151,83 @@ tasks.register('qmGenerateProbeRes') {
     }
 }
 
+// 为正式应用生成网络安全配置：私有 CA 只对配置的那一个主机生效，其余只信任系统证书；不允许明文。
+tasks.register('qmGenerateGwRes') {
+    def outDir = gwGenRes.get().asFile
+    inputs.property('host', gwHost)
+    inputs.property('ca', gwCa ?: '')
+    outputs.dir(outDir)
+    onlyIf { gwHost }
+    doLast {
+        if (!gwCa) {
+            throw new GradleException('给了 -PqmGwHost 就必须同时给 -PqmGwCa=<私有 CA 公钥证书路径>。')
+        }
+        def ca = new File(gwCa.toString()).canonicalFile
+        if (!ca.isFile()) {
+            throw new GradleException("找不到网关的 CA 证书：${ca}")
+        }
+        if (ca.toPath().startsWith(repoRootDir.toPath())) {
+            throw new GradleException('网关的 CA 证书必须放在仓库之外。')
+        }
+        def pem = ca.getText('US-ASCII')
+        if (pem.contains('PRIVATE KEY')) {
+            throw new GradleException('给的是私钥，不是证书。只能把公钥证书打进安装包。')
+        }
+        if (!pem.contains('BEGIN CERTIFICATE')) {
+            throw new GradleException('给的文件不是 PEM 证书。')
+        }
+        if (!(gwHost ==~ /[A-Za-z0-9.-]+/) || !(gwPort ==~ /[0-9]{1,5}/)) {
+            throw new GradleException("网关地址不合法：${gwHost}:${gwPort}")
+        }
+        new File(outDir, 'raw').mkdirs()
+        new File(outDir, 'xml').mkdirs()
+        new File(outDir, 'raw/qm_gw_ca.pem').setText(pem, 'US-ASCII')
+        new File(outDir, 'xml/network_security_config.xml').setText("""<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">${gwHost}</domain>
+        <trust-anchors>
+            <certificates src="@raw/qm_gw_ca" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
+""", 'UTF-8')
+    }
+}
+
+// 发布构建前检查签名的环境变量。口令不落在任何文件里。
+tasks.register('qmCheckReleaseSigning') {
+    doLast {
+        if (!relKs) {
+            throw new GradleException('发布构建要先设环境变量 QM_KEYSTORE（仓库之外的 keystore 路径）和 QM_KEYSTORE_PASS。见 mobile/README.md。')
+        }
+        def ks = new File(relKs).canonicalFile
+        if (!ks.isFile()) {
+            throw new GradleException("找不到 keystore：${ks}")
+        }
+        if (ks.toPath().startsWith(repoRootDir.toPath())) {
+            throw new GradleException('keystore 必须放在仓库之外。')
+        }
+        if (!System.getenv('QM_KEYSTORE_PASS')) {
+            throw new GradleException('没有设 QM_KEYSTORE_PASS。口令只从环境变量读，不写进任何文件。')
+        }
+    }
+}
+
 tasks.configureEach { t ->
     if (t.name ==~ /preProbe(Debug|Release)Build/) {
         t.dependsOn('qmGenerateProbeRes')
+    }
+    if (t.name ==~ /preClient(Debug|Release)Build/) {
+        t.dependsOn('qmGenerateGwRes')
+    }
+    if (t.name ==~ /pre(Client|Probe)ReleaseBuild/) {
+        t.dependsOn('qmCheckReleaseSigning')
     }
 }
 
