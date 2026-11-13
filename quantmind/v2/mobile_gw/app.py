@@ -142,7 +142,7 @@ class Gateway:
         self.limiter = Limiter()
         self.nonces: dict = {}
         self.nonce_lock = threading.Lock()
-        self.write_lock = threading.Lock()
+        self.write_lock = threading.RLock()      # 可重入：整个写请求在它里面，里面的步骤还会再拿一次
         self._cal: tuple | None = None
         self.routes = [
             ("POST", re.compile(r"^/m/v1/pair$"), "pair", self.h_pair, None),
@@ -191,6 +191,10 @@ class Gateway:
             if not self.limiter.allow(f"{'w' if write else 'r'}:{dev['id']}", self.cfg.write_per_min if write else self.cfg.read_per_min, 60, now.timestamp()):
                 raise RejectError(429, "请求太频繁，稍后再试", "rate")
             self._authorize(dev, need, m)
+            if write:
+                # 写请求从读链到写完整个串行：同一时刻只有一个线程在碰主链，内存峰值不随并发数增长（BL-5）
+                with self.write_lock:
+                    return self._tag(fn(req, now, dev, m), name)
             return self._tag(fn(req, now, dev, m), name)
         except RejectError as r:
             resp = self._json(r.status, {"status": "failed", "reason": r.reason, "code": r.code, "data": None}, now)

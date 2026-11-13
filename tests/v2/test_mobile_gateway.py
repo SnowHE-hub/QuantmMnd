@@ -41,7 +41,7 @@ from test_mobile_export import (
 )
 
 from quantmind.v2.decision_ledger import users as us
-from quantmind.v2.decision_ledger.chain import Chain
+from quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
 from quantmind.v2.mobile_gw import __main__ as gwmain
@@ -1101,7 +1101,7 @@ def test_bl5_chain_index_reads_only_the_new_tail(env):
     assert ChainIndex(tmp := e.world.ledger_dir / "nope").refresh() == {"exists": False, "hash_ok": False, "errors": ["没有 chain.jsonl"], "rows": []} and not tmp.exists()
 
 
-def _big_chain(root: Path, mb: float) -> dict:
+def _big_chain(root: Path, mb: float, one_line: bool = False) -> dict:
     """直接写出一条几 MB 到十几 MB 的合成主链（不经过 Chain.append：那样每追加一条都要把整条链扫一遍）。"""
     from quantmind.v2.decision_ledger.chain import GENESIS, canonical, record_hash
     cal = Calendar(DAYS)
@@ -1118,6 +1118,9 @@ def _big_chain(root: Path, mb: float) -> dict:
             f.write(b)
             size += len(b)
             rows.append({"hash": r["hash"], "section": r["section"]})
+        if one_line:                 # Judge 的探针就是这样造的：一条冻结事件带一万多个条目，整条链几乎只有一行
+            items = [make_item(D, "veto", f"{k:06d}.SH", "veto", "sell", "none", rationale=pad, evidence_ids=[f"e{k}"]) for k in range(int(mb * 1e6 / 700))]
+            put(freeze_event(cal, "veto", items) | {"shown_to_user": False})
         while size < mb * 1e6:
             i += 1
             items = [make_item(D, "veto", f"{600000 + k:06d}.SH", f"r{i}", "sell", "none", rationale=pad, evidence_ids=[f"e{k}"]) for k in range(200)]
@@ -1128,14 +1131,15 @@ def _big_chain(root: Path, mb: float) -> dict:
     return {"ref": rows[-1]["hash"][:16], "bytes": size, "n": len(rows)}
 
 
-def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path):
+@pytest.mark.parametrize("one_line", [False, True])
+def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path, one_line):
     """Judge 量过：主链 15 MB 时写一次的峰值是 139 MB，8 路并发写是 641 MB。改成增量读之后，两样都要低于 120 MB。
 
     量的是真进程的 /proc/<pid>/status 里的 VmHWM（不用 ru_maxrss：它会带上 exec 之前父进程的峰值）。
     """
     led = tmp_path / "led"
-    info = _big_chain(led, 15)
-    assert info["bytes"] > 15e6
+    info = _big_chain(led, 15, one_line)
+    assert info["bytes"] > 15e6 and (not one_line or max(len(x) for x in (led / "chain.jsonl").read_bytes().split(b"\n")) > 10e6)
     state = State(tmp_path / "state")
     key = ec.generate_private_key(ec.SECP256R1())
     code = state.new_pairing_code("u01", datetime.now(UTC))
@@ -1177,10 +1181,63 @@ def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path):
         p.terminate()
         p.wait(timeout=30)
     assert results == [200] * 16
-    print(f"15 MB 主链：空闲 {idle:.1f} MB，写 1 次后峰值 {one:.1f} MB，8 路并发写 2 轮后峰值 {many:.1f} MB")
+    print(f"15 MB 主链（{'一行 15 MB' if one_line else '一百多行'}）：空闲 {idle:.1f} MB，写 1 次后峰值 {one:.1f} MB，8 路并发写 2 轮后峰值 {many:.1f} MB")
     assert one < 120 and many < 120, (idle, one, many)
     lines = (led / "chain.jsonl").read_bytes().count(b"\n")
     assert lines == info["n"] + 17
+
+
+def test_bl5_very_long_lines_are_not_parsed_whole(tmp_path):
+    """一行十几 MB 的冻结事件（上万个条目）：不整行解析。哈希在原始字节上复核，条目只取编号。结果要和整行解析的一致。"""
+    from quantmind.v2.decision_ledger import chain as ch
+    led = tmp_path / "led"
+    info = _big_chain(led, 3, one_line=True)
+    raw = (led / "chain.jsonl").read_bytes().split(b"\n")
+    big = raw[0]
+    assert len(big) > ch.BIG_LINE * 8
+    full = json.loads(big)
+    sk = ch.skeleton(big)
+    assert [x["item_id"] for x in sk["items"]] == [x["item_id"] for x in full["items"]] and len(sk["items"]) > 4000
+    assert {k: v for k, v in sk.items() if k != "items"} == {k: v for k, v in full.items() if k != "items"}       # 除了条目内容，一个字段都不差
+    assert ch.line_hash_ok(ch.GENESIS, big) == full["hash"] == ch.record_hash(ch.GENESIS, full)
+    assert ch.line_hash_ok("1" * 64, big) is None and ch.line_hash_ok(ch.GENESIS, big.replace(b"600", b"601", 1)) is None
+    tricky = dict(full, context={"hash": "f" * 64, "items": [1], "x": '],"key":"骗你的'})                              # 嵌套里也有叫 hash、items 的键，文字里有像结构的片段
+    tricky["hash"] = ch.record_hash(ch.GENESIS, tricky)
+    tb = ch.canonical(tricky).encode()
+    assert ch.line_hash_ok(ch.GENESIS, tb) == tricky["hash"]
+    sk2 = ch.skeleton(tb)
+    assert sk2["context"] == tricky["context"] and len(sk2["items"]) == len(full["items"]) and sk2["hash"] == tricky["hash"]
+    assert ch.skeleton(b'{"a":1}') is None and ch.skeleton(json.dumps(full).encode()) is None                         # 不是规范化写法：认不出，调用方退回整行解析
+    assert ch.parse_line(json.dumps(full).encode()) == full and ch.parse_line(raw[1]) == json.loads(raw[1])
+    calls = []
+    real = json.loads
+
+    def spy(s, *a, **kw):
+        calls.append(len(s))
+        return real(s, *a, **kw)
+    ix = ChainIndex(led)
+    import quantmind.v2.mobile_gw.chainindex as cim
+    cim.json.loads, ch.json.loads = spy, spy
+    try:
+        r = ix.refresh()
+        c = Chain(led, clock=lambda: datetime(2026, 11, 8, tzinfo=UTC))
+        rec = c.append({"kind": "drift", "key": "drift:x", "decision_date": D, "section": "veto", "note": "n"})         # 账本自己的追加也不整行解析
+        with pytest.raises(DuplicateKeyError):
+            c.append(freeze_event(Calendar(DAYS), "veto", []))                                                           # 大行里的唯一键照样查得到
+    finally:
+        cim.json.loads = ch.json.loads = real
+    assert r["hash_ok"] and len(r["rows"]) == info["n"] and len(r["rows"][0]["items"]) == len(full["items"])
+    assert r["rows"][0]["items"][0] == {"item_id": full["items"][0]["item_id"], "decision_date": D, "section": "veto"}
+    assert max(calls) < ch.BIG_LINE, max(calls)                                                                          # 没有任何一次解析碰过那一整行
+    assert rec["seq"] == info["n"] + 1 and rec["prev_hash"] == json.loads(raw[info["n"] - 1])["hash"]
+    assert Chain(led).verify(Calendar(DAYS))["ok"]                                                                       # 账本自己的完整校验（整行解析）也通过
+    p = led / "chain.jsonl"
+    os.chmod(p, 0o644)
+    data = p.read_bytes()
+    k = data.index(b"000123.SH")
+    p.write_bytes(data[:k] + b"000124.SH" + data[k + 9:])                                                                # 大行中间改一个条目编号
+    r = ChainIndex(led).refresh()
+    assert not r["hash_ok"] and "第 1 行与哈希链对不上" in r["errors"][0]
 
 
 # ---------------------------------------------------------------------------- Judge 留下的 5 个存活变异

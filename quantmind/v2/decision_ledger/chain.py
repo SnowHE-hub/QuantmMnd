@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,11 @@ GENESIS = "0" * 64
 SCHEMA = 1
 KINDS = ("freeze", "drift", "user_action", "score", "view")
 PROTECTED = ("seq", "prev_hash", "hash", "recorded_at", "frozen_at", "backfilled", "reconstructed", "late", "schema")
+
+
+BIG_LINE = 256 * 1024                 # 超过这么长的行不整行解析（见 skeleton）
+_HASH_MEMBER = re.compile(rb'"hash":"([0-9a-f]{64})",')
+_ITEM_ID = re.compile(rb'"item_id":("(?:[^"\\]|\\.)*")')
 
 
 class ChainError(RuntimeError):
@@ -42,6 +48,56 @@ def canonical(rec: dict) -> str:
 def record_hash(prev: str, rec: dict) -> str:
     body = {k: v for k, v in rec.items() if k != "hash"}
     return hashlib.sha256((prev + canonical(body)).encode("utf-8")).hexdigest()
+
+
+def line_hash_ok(prev: str, line: bytes) -> str | None:
+    """不解析，直接在原始字节上复核一行的哈希。对得上返回这一行的 hash，对不上返回 None。
+
+    链上的行是规范化写出的（键排序、紧凑分隔），所以“去掉 hash 之后的规范化原文”就是把这一行里的 "hash":"…", 这一段挖掉。
+    嵌套对象里万一也有叫 hash 的键也不怕：每个候选都拿去算一遍，只有顶层那个对得上。
+    只用于很长的行（上万个条目的冻结事件），省掉把它解析成对象的那几倍内存。行不是规范化写法时对不上，调用方再退回整行解析。
+    """
+    mv = memoryview(line)
+    for m in _HASH_MEMBER.finditer(line):
+        h = hashlib.sha256(prev.encode("utf-8"))
+        h.update(mv[:m.start()])
+        h.update(mv[m.end():])
+        if h.hexdigest().encode() == m.group(1):
+            return m.group(1).decode()
+    return None
+
+
+def skeleton(line: bytes) -> dict | None:
+    """很长的一行（冻结事件带上万个条目）：把 items 数组挖掉再解析，条目只留编号。认不出结构就返回 None，调用方退回整行解析。
+
+    靠的是规范化写法里键的顺序：顶层的 hash 后面紧跟 items，items 之后的顶层键从 key 或 kind 开始。
+    JSON 字符串里的引号一定带反斜杠，所以 ],"key":" 这样的字节序列只可能是结构，不可能出现在某段文字里。
+    """
+    for m in _HASH_MEMBER.finditer(line):
+        if not line.startswith(b'"items":[', m.end()):
+            continue
+        start = m.end() + len(b'"items":[')
+        end = max(line.rfind(b'],"key":"'), line.rfind(b'],"kind":"'))
+        if end < start:
+            continue
+        try:
+            r = json.loads(line[:start] + line[end:])
+            ids = [json.loads(x) for x in _ITEM_ID.findall(line, start, end)]
+        except ValueError:
+            continue                          # 这个候选是嵌套对象里的 hash：换下一个
+        if isinstance(r, dict) and r.get("hash") == m.group(1).decode() and r.get("items") == [] and r.get("kind") == "freeze":
+            r["items"] = [{"item_id": i} for i in ids]
+            return r
+    return None
+
+
+def parse_line(line: bytes) -> dict:
+    """一行 → 事件。很长的行尽量走 skeleton（条目只有编号），其余整行解析。只给“不需要条目内容”的调用方用。"""
+    if len(line) > BIG_LINE:
+        r = skeleton(line)
+        if r is not None:
+            return r
+    return json.loads(line)
 
 
 class Chain:
@@ -80,7 +136,7 @@ class Chain:
             for line in f:
                 if not line.strip():
                     continue
-                last = json.loads(line)
+                last = parse_line(line)                  # 只要最后一行的 seq、hash、时刻和每行的唯一键，不要条目内容
                 if last.get("key") is not None:
                     keys.add(last["key"])
         return last, keys

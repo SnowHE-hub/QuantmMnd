@@ -3,6 +3,7 @@
 网关的写接口要查三样：哪条冻结事件的哈希前缀是这个版本、它有哪些条目、链是不是自洽的。
 以前每个请求把整条链读进来解析一遍，内存是链大小的七八倍，并发几个请求就是几份。现在：
 - 逐行读、逐行复核哈希，每行只留几个要用的字段（冻结事件留条目编号，不留理由和证据）；
+- 很长的行（上万个条目的冻结事件）不整行解析：哈希在原始字节上复核，条目编号用正则取（chain.py 的 line_hash_ok、skeleton）；
 - 记住读到了哪个字节，下次只解析新增的尾部；每次先把读过的那一段重新算一遍哈希（只算哈希，不解析），原地篡改瞒不过去；
 - 全程只有一把锁，同一时刻最多一个线程在读。
 只读，不拿账本的锁。最后一行没写完（没有换行）就先不读它，下次再来。
@@ -16,11 +17,17 @@ import threading
 import time
 from pathlib import Path
 
-from quantmind.v2.decision_ledger.chain import GENESIS, record_hash
+from quantmind.v2.decision_ledger.chain import (
+    BIG_LINE,
+    GENESIS,
+    line_hash_ok,
+    record_hash,
+    skeleton,
+)
 
 FREEZE_KEEP = ("kind", "status", "hash", "seq", "decision_date", "section", "next_session", "result_visible_at", "shown_to_user")
 ACTION_KEEP = ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late")
-ITEM_KEEP = ("item_id", "decision_date", "section")
+ITEM_KEEP = ("item_id", "decision_date", "section")     # 精简后的条目有这三项；后两项取自所在的事件
 
 
 def lean(r: dict) -> dict:
@@ -28,7 +35,8 @@ def lean(r: dict) -> dict:
     kind = r.get("kind")
     if kind == "freeze":
         out = {k: r.get(k) for k in FREEZE_KEEP}
-        out["items"] = [{k: it.get(k) for k in ITEM_KEEP} for it in r.get("items") or []]
+        # 条目的决策日和段就是事件的，不从条目里取：大行走 skeleton 时条目只有编号
+        out["items"] = [{"item_id": it.get("item_id"), "decision_date": r.get("decision_date"), "section": r.get("section")} for it in r.get("items") or []]
         return out
     if kind == "user_action":
         return {k: r.get(k) for k in ACTION_KEEP}
@@ -110,12 +118,18 @@ class ChainIndex:
                 self.reads += len(line)
                 if line.strip():
                     i = len(self.rows) + 1
-                    try:
-                        r = json.loads(line)
-                    except ValueError:
-                        self.error = f"第 {i} 行不是合法 JSON"
-                        return
-                    if r.get("seq") != i or r.get("prev_hash") != self.prev or record_hash(r.get("prev_hash", ""), r) != r.get("hash"):
+                    body = line[:-1]
+                    r = skeleton(body) if len(body) > BIG_LINE else None
+                    if r is not None:                                # 很长的行：不整行解析，哈希在原始字节上复核
+                        ok = line_hash_ok(self.prev, body) == r.get("hash")
+                    else:
+                        try:
+                            r = json.loads(body)
+                        except ValueError:
+                            self.error = f"第 {i} 行不是合法 JSON"
+                            return
+                        ok = record_hash(r.get("prev_hash", ""), r) == r.get("hash")
+                    if not ok or r.get("seq") != i or r.get("prev_hash") != self.prev:
                         self.error = f"第 {i} 行与哈希链对不上"
                         return
                     self.prev = r["hash"]
