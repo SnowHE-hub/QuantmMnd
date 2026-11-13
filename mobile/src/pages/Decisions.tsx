@@ -11,7 +11,8 @@ import type { SecureState } from '../native/privacyScreen'
 import { md, weekday } from '../util/time'
 
 // 决策日志（产品方案 5.7）。先看过程，再看结果：结果栏默认折叠。
-// 读用户树的 decisions.json。这个文件后端还没有产出，结构是客户端的提议。
+// 读用户树的 decisions.json（后端导出，字段见 docs/v2/decision_ledger_users.md 第 5 节）。
+// 二乘二表现在没有来源：summary 为空时显示服务器写的 summary_note，不显示 0。
 // 这一页有个人的决定，禁止截图没有确认打开时不显示内容。
 
 function Process({ it }: { it: DecisionItem }) {
@@ -43,7 +44,7 @@ function Process({ it }: { it: DecisionItem }) {
         <tr>
           <td className="py-0.5 text-sub">回执</td>
           <td className="num py-0.5">
-            第 {it.seq} 条 · {it.hash.slice(0, 8)}
+            第 {it.seq} 条 · {it.hash.slice(0, 8)} · 记在{it.chain}
           </td>
         </tr>
       </tbody>
@@ -105,7 +106,6 @@ export function Decisions({
   localZone,
   secure,
   records,
-  example = false,
 }: {
   bundle: Bundle
   clock: Clock
@@ -114,8 +114,6 @@ export function Decisions({
   secure: SecureState
   /** 这次打开应用之后记下的，还没有出现在快照里 */
   records: Records
-  /** 下面的列表是示例数据：后端还没有决策日志这个文件 */
-  example?: boolean
 }) {
   const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
   const session = Object.values(records).flat()
@@ -134,11 +132,6 @@ export function Decisions({
   return (
     <div data-testid="decisions" data-view={doc.view.kind}>
       <PageHead title="决策日志" sub="先看过程，再看结果 · 这一页禁止截图" />
-      {example ? (
-        <Bar tone="amber" testId="decisions-example">
-          示例数据。家里的电脑还没有导出决策日志，下面"过程乘结果"和"按决策日"两块的内容是编的，不是你的记录。你这次打开之后记下的在最上面，那是真的。
-        </Bar>
-      ) : null}
       {session.length > 0 ? (
         <>
           <SecTitle>这次打开之后记下的（还没有进快照）</SecTitle>
@@ -175,8 +168,29 @@ export function Decisions({
                   过程达标的定义事先写死：结果可见前记录，有显示回执，写了证伪条件。样本不够时只给个数，不给比率。
                 </p>
               </>
+            ) : (
+              <>
+                <SecTitle>过程乘结果</SecTitle>
+                <p className="px-[14px] py-1 text-[12.5px] text-sub" data-testid="decision-summary-note">
+                  <StatusPill text="还没有" />
+                  {d.summary_note ?? '这一块还没有数。不是 0，是没有算。'}
+                </p>
+              </>
+            )}
+            {d.incomplete_batches > 0 ? (
+              <Bar tone="amber" testId="decisions-incomplete">
+                有 {d.incomplete_batches} 批记录没有写完（部分写入）。已经写进去的各算一条，列在下面；没写完的批会在同一个编号重发时补完。
+              </Bar>
+            ) : null}
+            {d.voided_batches.n > 0 ? (
+              <p className="px-[14px] py-1 text-xs text-sub" data-testid="decisions-voided">
+                已作废 {d.voided_batches.n} 批，共 {d.voided_batches.n_actions} 条动作。作废的不算数，不列在下面。
+              </p>
             ) : null}
             <SecTitle>按决策日</SecTitle>
+            <p className="px-[14px] pb-1 text-xs text-sub" data-testid="decisions-window">
+              {md(d.window.from)} 到 {md(d.window.to)}，最近 {d.window.trading_days} 个交易日 · 来源：{d.mode}
+            </p>
             {d.days.length === 0 ? (
               <EmptyState
                 title="还没有记录"

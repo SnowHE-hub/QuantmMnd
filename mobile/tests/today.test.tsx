@@ -218,6 +218,37 @@ describe('今日页：收盘之后、应到时刻之前', () => {
     expect(actionButtons(c).every((b) => !b.disabled)).toBe(true)
   })
 
+  it('后端 B3：快照里合并卡的 recorded_items、total_items 带到卡片上，显示成部分写入：已记 x/y 条', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/me/today.json`, (d) => {
+      const it = (d.data as { items: Record<string, Record<string, unknown>> }).items['card:2026-11-25:paper_orders']
+      it.my_status = '部分写入'
+      it.recorded_items = 12
+      it.total_items = 30
+    })
+    const m = modelOf(b, NOW_OK).cards[0]
+    expect([m.my_status, m.recorded_items, m.total_items]).toEqual(['部分写入', 12, 30])
+    show(b)
+    const s = within(cards()[0]).getByTestId('my-status').textContent!
+    expect(s).toBe('部分写入：已记 12/30 条，这张卡还不算记完')
+    expect(text()).not.toContain('之前已记录：照做')
+    // 单条的卡没有这两个数
+    expect(modelOf(b, NOW_OK).cards[1].recorded_items).toBeNull()
+  })
+
+  it('后端 B3：过了截止之后手机改写 recordable，条数不能跟着丢', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/me/today.json`, (d) => {
+      const it = (d.data as { items: Record<string, Record<string, unknown>> }).items['card:2026-11-25:paper_orders']
+      it.my_status = '部分写入'
+      it.recorded_items = 12
+      it.total_items = 30
+    })
+    const m = modelOf(b, EVENING).cards[0]
+    expect(m.recordable.can).toBe(false)
+    expect([m.recorded_items, m.total_items]).toEqual([12, 30])
+    show(b, { now: EVENING })
+    expect(within(cards()[0]).getByTestId('my-status').textContent).toContain('已记 12/30 条')
+  })
+
   it('截止前一分钟还可以直接记', () => {
     show(EXAMPLE.OK, { now: '2026-11-26T14:59:00+08:00' })
     expect(actionButtons(cards()[0]).every((b) => !b.disabled)).toBe(true)

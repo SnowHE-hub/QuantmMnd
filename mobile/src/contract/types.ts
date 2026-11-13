@@ -196,8 +196,8 @@ export interface LedgerDoc {
   status_verify_ok: boolean | null
 }
 
-// ---- 用户树（网关路径里写 me）。today.json 由后端 B2 产出；decisions.json 还没有，结构是客户端的提议 ----
-// 部分写入：合并卡只写进了一部分。后端 B3 还没有定这个状态在 today.json 里的字段名，这里先按 my_status 的一个取值接。
+// ---- 用户树（网关路径里写 me）。today.json 和 decisions.json 都由后端导出（docs/v2/mobile_gateway.md 6.2、decision_ledger_users.md 第 5 节） ----
+// 部分写入：合并卡里有的条目有记录、有的没有（增补 W16.4）。这时带 recorded_items 和 total_items，界面写"已记 x/y 条"，不当成照做。
 // 服务器以后给出别的取值时原样显示，不当成照做。
 export type MyStatus = '未记录' | '照做' | '不照做' | '部分照做' | '冲突' | 'late' | '部分写入' | (string & {})
 
@@ -210,6 +210,9 @@ export interface Recordable {
 export interface UserItemState {
   my_status: MyStatus
   recordable: Recordable
+  /** 只有合并卡带：已有记录的条目数和总条目数 */
+  recorded_items?: number
+  total_items?: number
 }
 
 export interface UsersToday {
@@ -253,6 +256,8 @@ export interface DecisionItem {
   hash: string
   /** 个人持仓的动作能记不能打分 */
   scorable: boolean
+  /** 这条记录在哪条链上：主链，或用户链 */
+  chain: string
 }
 
 export interface DecisionDay {
@@ -273,8 +278,17 @@ export interface DecisionSummary {
 
 export interface UsersDecisions {
   days: DecisionDay[]
-  /** 二乘二表：只有独立决定的个数。比率由服务器在样本够时才给，这里没有比率字段 */
+  /** 二乘二表：只有独立决定的个数。比率由服务器在样本够时才给，这里没有比率字段。现在恒为空 */
   summary: DecisionSummary | null
+  /** summary 为空的原因，原样显示。summary 为空时不准显示成 0 */
+  summary_note: string | null
+  window: { from: string; to: string; trading_days: number }
+  /** 没写完的批的个数 */
+  incomplete_batches: number
+  /** 已经作废的批：个数和动作条数 */
+  voided_batches: { n: number; n_actions: number }
+  /** 现在读的是哪种模式：主链加网关日志，或用户链 */
+  mode: string
 }
 
 // ---- 写接口 ----
@@ -313,6 +327,8 @@ export interface ActionReceipt {
   seen: boolean
   /** 这批几条。合并卡由服务器展开，单条是 1 */
   n: number
+  /** 同 n。后端 B3 起带这个字段 */
+  batch_n?: number
   items: { item_id: string; seq: number; hash: string }[]
   /** 是不是同一个幂等编号的重放（没有新增） */
   replay: boolean
@@ -350,6 +366,8 @@ export interface SyncState {
   online: boolean
   /** 上次同步成功的时刻，带时区；从未同步为空 */
   last_sync_at: string | null
+  /** 这次打开应用之后同步成功了几次。时刻只精确到秒，靠它分辨"又同步成功了一次" */
+  n_synced?: number
 }
 
 export function isMergedCardId(id: string): boolean {

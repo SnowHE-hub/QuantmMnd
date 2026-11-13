@@ -77,7 +77,9 @@ function ok<T>(data: T, now: Date): GwResponse<T> {
  * - 合并卡编号由服务器展开，逐条写；条目数为 0 的合并卡不可记录；
  * - pv: 开头的个人持仓行本阶段不能记；
  * - 晚记的照样收下，timing 标成 late；
- * - 设备被吊销后一律 401，代号 revoked。
+ * - 设备被吊销后一律 401，代号 revoked；
+ * - 定不了截止时刻（calendarDown）回 503，代号 calendar，不写；
+ * - 同一个编号内容不同：退路模式回 409；用户链模式（userChain）返回第一次的结果并标 replay。
  * 序号和哈希是编的，不是账本里的值。
  */
 export class MockGateway implements Gateway {
@@ -87,6 +89,10 @@ export class MockGateway implements Gateway {
   readonly log: { kind: 'seen' | 'act'; body: unknown }[] = []
   /** 置为 true 模拟这台设备被吊销 */
   revoked = false
+  /** 置为 true 模拟服务器定不了截止时刻 */
+  calendarDown = false
+  /** 置为 true 模拟用户链模式：同一个编号内容不同时返回第一次的结果，回执记在用户链 */
+  userChain = false
 
   constructor(
     private readonly items: () => KnownItem[],
@@ -125,7 +131,7 @@ export class MockGateway implements Gateway {
     const now = this.clock()
     const old = this.receipts.get(key)
     if (old) return ok({ ...old, first: false }, now)
-    const rec: SeenReceipt = { rid: this.receipts.size + 1, recorded_at: isoBeijing(now), first: true, where: WHERE }
+    const rec: SeenReceipt = { rid: this.receipts.size + 1, recorded_at: isoBeijing(now), first: true, where: this.userChain ? '用户链' : WHERE }
     this.receipts.set(key, rec)
     this.log.push({ kind: 'seen', body: req })
     return ok(rec, now)
@@ -147,9 +153,10 @@ export class MockGateway implements Gateway {
     const prior = this.byIdem.get(b.idem)
     const now = this.clock()
     if (prior) {
-      if (prior.fp !== fp) throw new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem')
+      if (prior.fp !== fp && !this.userChain) throw new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem')
       return ok({ ...prior.data, replay: true }, now)
     }
+    if (this.calendarDown) throw new GatewayError(503, '日历不够长，定不了这个决策日的截止时刻，没有写入', 'calendar')
     // 晚记的照样收下，只是标成 late。
     let timing: Timing = '结果可见前'
     if (now.getTime() >= new Date(it.act_deadline).getTime()) timing = 'late'
@@ -160,7 +167,7 @@ export class MockGateway implements Gateway {
     })
     const whole = this.items().find((c) => c.members.length > 1 && c.view_ref.ref === it.view_ref.ref && c.members.includes(it.members[0]))
     const seen = this.receipts.has(`${b.view_ref.ref}|${b.item_id}`) || (whole !== undefined && this.receipts.has(`${b.view_ref.ref}|${whole.item_id}`))
-    const data: ActionReceipt = { seq: rows[0].seq, hash: rows[0].hash, recorded_at: isoBeijing(now), timing, seen, n: rows.length, items: rows, replay: false, receipt_where: WHERE }
+    const data: ActionReceipt = { seq: rows[0].seq, hash: rows[0].hash, recorded_at: isoBeijing(now), timing, seen, n: rows.length, batch_n: rows.length, items: rows, replay: false, receipt_where: this.userChain ? '用户链' : WHERE }
     this.byIdem.set(b.idem, { fp, data })
     this.log.push({ kind: 'act', body: req })
     return ok(data, now)

@@ -93,12 +93,13 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   // 合并卡由服务器展开成 n 条。序号连续时写成一个范围，不连续就只写第一条和条数。
   const last = r.items.length > 0 ? r.items[r.items.length - 1].seq : r.seq
   // 合并卡只写进了一部分：不能显示成已记录。用同一个编号重发，电脑会从断点补完。
-  const partial = expectedN !== undefined && expectedN > 1 && (r.n < expectedN || r.items.length < r.n)
+  const written = Math.min(r.batch_n ?? r.n, r.n, r.items.length)
+  const partial = expectedN !== undefined && expectedN > 1 && written < expectedN
   if (partial) {
     return (
       <div data-testid="receipt" data-state="partial" className="num mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
         <span aria-hidden>▲ </span>
-        部分写入：{expectedN} 条里只写进了 {Math.min(r.n, r.items.length)} 条
+        部分写入：已记 {written}/{expectedN} 条
         <br />
         你选的是：{mine}。这张卡还不算记完。
       </div>
@@ -115,7 +116,7 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
       你的记录：{mine}
       <br />
       回执记在：{r.receipt_where}
-      {r.replay ? '（这是重放，没有新增）' : ''}
+      {r.replay ? '（这是重放，没有新增；账本里以第一次收到的内容为准）' : ''}
     </div>
   )
 }
@@ -160,6 +161,10 @@ export function TodayCard({
   const canOverride = !card.recordable.can && card.noRecord === null
   const disabled = blockedReason !== null && !(canOverride && lateOverride)
   const hasEntries = entries.length > 0
+  // 合并卡只记了一部分：服务器的状态写"部分写入"，或者条数自己就对不上。两种都不显示成照做。
+  const partialBefore =
+    card.my_status === '部分写入' ||
+    (card.recorded_items !== null && card.total_items !== null && card.recorded_items > 0 && card.recorded_items < card.total_items)
   const showButtons = !hasEntries || again
 
   const right =
@@ -198,7 +203,11 @@ export function TodayCard({
       </p>
       {card.my_status !== '未记录' && !hasEntries ? (
         <p className="my-0.5 text-[13px] text-sub" data-testid="my-status">
-          {card.my_status === '部分写入' ? '之前的记录只写进了一部分（部分写入），这张卡还不算记完' : `之前已记录：${card.my_status}`}
+          {partialBefore
+            ? card.recorded_items !== null && card.total_items !== null
+              ? `部分写入：已记 ${card.recorded_items}/${card.total_items} 条，这张卡还不算记完`
+              : '之前的记录只写进了一部分（部分写入），这张卡还不算记完'
+            : `之前已记录：${card.my_status}`}
         </p>
       ) : null}
 

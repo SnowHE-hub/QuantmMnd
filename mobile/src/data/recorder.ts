@@ -10,12 +10,16 @@ import { GatewayError, newIdem, type Gateway } from './gateway'
 // 1. 一条记录一旦由用户确认，就带着它的幂等编号进发件箱，并且落地。之后不管发了几次，都用同一个编号。
 // 2. 发送失败不丢记录、不换编号：留在发件箱里，稍后原样重发，直到拿到确认，或者收到明确的拒绝。
 //    可重试的失败：连不上、超时、5xx、429、401 clock（手机时间不对）。
-//    明确的拒绝：其余 4xx（格式不对、版本对不上、同一编号内容不同的 409 等）。这时这条记录标为"没有记录"并写明原因。
+//    明确的拒绝：其余 4xx（格式不对、版本对不上、退路模式下同一编号内容不同的 409 等）。这时这条记录标为"没有记录"并写明原因。
 // 3. 重放语义以网关为准：同一个编号、同样的内容，网关返回第一次的结果并标 replay；客户端照常当作已确认。
+//    同一个编号、内容不同：退路模式回 409（按明确的拒绝处理）；用户链模式返回第一次的结果并标 replay
+//    （按已确认处理，回执上写明"账本里以第一次收到的内容为准"）。客户端自己从不拿旧编号发新内容。
 // 4. 对同一张卡，"显示"回执排在动作前面，收到确认之后才发动作（主控裁决）。
 //    回执没有得到确认，动作就留在发件箱里等：先补发回执，确认之后再发动作。
 //    回执被网关明确拒绝（例如版本对不上）时，它后面那张卡的动作不发，标为"没有记录"并写明原因。
 //    所以从这里发出去的动作，不会是"没有看到显示回执"的。
+//    例外：503 且代号是 calendar（服务器定不了截止时刻，mobile_gateway.md 4.2）。这不是等几秒就会好的事，
+//    不按上面的间隔反复重发：记录留在发件箱里，写明"服务器暂时无法确定截止时间"，等下一次同步成功之后再用原编号发。
 // 5. 网关回 401 revoked：发件箱清空，不再发任何东西，并通知上层清空本地缓存和密钥。
 //
 // 发件箱按顺序发：队头没有结果，后面的不发。
@@ -52,10 +56,18 @@ export interface RecorderOptions {
   persist?: QueuePersist
   /** 发送失败后隔多久再试，毫秒。依次取用，最后一个一直用下去 */
   retryDelaysMs?: number[]
+  /** 每次同步成功后变一次的值（上次同步成功的时刻）。因为 calendar 停下来的发件箱，等它变了才再发 */
+  syncKey?: string | null
 }
 
 export const CLOCK_REASON = '手机时间与电脑相差过大，电脑拒绝了这次请求，没有记录。把手机时间调准后会自动重发'
+export const CALENDAR_REASON = '服务器暂时无法确定截止时间，没有写入。这条记录留在待发队列里，下次同步之后用同一个编号再发'
 export const DEFAULT_RETRY_MS = [5000, 15000, 60000]
+
+/** 503 且代号是 calendar：服务器定不了截止时刻。留在队列里，但不按间隔反复重发，等下一次同步 */
+export function isCalendarHold(e: unknown): boolean {
+  return e instanceof GatewayError && e.httpStatus === 503 && e.code === 'calendar'
+}
 
 /** 这个失败值不值得原样重发 */
 export function isRetryable(e: unknown): boolean {
@@ -90,6 +102,8 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
   const attempts = useRef(0)
   /** 队头发送失败，正在等定时重试 */
   const waiting = useRef(false)
+  /** 队头遇到 503 calendar：停下来，等下一次同步成功 */
+  const held = useRef(false)
   const timer = useRef<number | undefined>(undefined)
   const onlineRef = useRef(online)
   onlineRef.current = online
@@ -141,7 +155,7 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
     window.clearTimeout(timer.current)
     let again = false
     try {
-      while (onlineRef.current && !revoked.current && queue.current.length > 0) {
+      while (onlineRef.current && !revoked.current && !held.current && queue.current.length > 0) {
         const item = queue.current[0]
         try {
           if (item.kind === 'seen') {
@@ -157,6 +171,12 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
         } catch (e) {
           if (handleRevoked(e)) break
           if (e instanceof GatewayError) optsRef.current.onRejected?.(e)
+          if (isCalendarHold(e)) {
+            // 留在队头，编号不变；不排定时重发，等下一次同步成功再发。
+            held.current = true
+            for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: CALENDAR_REASON })
+            break
+          }
           if (isRetryable(e)) {
             // 不丢、不换编号：这一条留在队头，稍后原样重发。
             // 队头卡住了，后面的也都在等：给每条待发的动作写上原因。
@@ -213,7 +233,7 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
         do {
           rerun.current = false
           await run()
-        } while (rerun.current && !waiting.current)
+        } while (rerun.current && !waiting.current && !held.current)
       } catch {
         // 意料之外的错：这一轮到此为止，下次有人叫再发
       } finally {
@@ -264,7 +284,7 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
       // 先有回执，再有动作：回执没发过就排在这条动作前面。两样一起进发件箱并落地，然后才开始发。
       enqueueSeen(card)
       queue.current.push({ kind: 'act', req })
-      put(card.item_id, req.idem, { state: 'queued', req })
+      put(card.item_id, req.idem, held.current ? { state: 'queued', req, retry: CALENDAR_REASON } : { state: 'queued', req })
       changed()
       await flush()
     },
@@ -299,6 +319,17 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
   useEffect(() => {
     if (online && loaded) void flush()
   }, [online, loaded, flush])
+
+  // 同步成功了一次：因为 calendar 停下来的发件箱再发一次（快照和日历可能已经更新）。
+  const syncKey = opts.syncKey
+  const lastSyncKey = useRef(syncKey)
+  useEffect(() => {
+    if (lastSyncKey.current === syncKey) return
+    lastSyncKey.current = syncKey
+    if (!held.current) return
+    held.current = false
+    void flush()
+  }, [syncKey, flush])
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 

@@ -92,7 +92,7 @@ describe('配对', () => {
 describe('同步和加密缓存', () => {
   it('同步成功：内容换上，并整份落地；文件原文逐字节不变', async () => {
     const s = await paired()
-    expect(s.state.sync).toEqual({ online: true, last_sync_at: '2026-11-25T22:13:00Z' })
+    expect(s.state.sync).toEqual({ online: true, last_sync_at: '2026-11-25T22:13:00Z', n_synced: 1 })
     expect(Object.keys(s.state.bundle.files).sort()).toEqual(Object.keys(EXAMPLE.OK.files).sort())
     for (const [k, v] of Object.entries(EXAMPLE.OK.files)) expect(s.state.bundle.files[k]).toBe(v)
     expect(plat.store.names().sort()).toEqual(['device', 'snapshot'])
@@ -198,7 +198,7 @@ describe('同步和加密缓存', () => {
     const s = await paired()
     gw.flags.down = true
     await s.syncNow()
-    expect(s.state.sync).toEqual({ online: false, last_sync_at: '2026-11-25T22:13:00Z' })
+    expect(s.state.sync).toEqual({ online: false, last_sync_at: '2026-11-25T22:13:00Z', n_synced: 1 })
   })
 })
 

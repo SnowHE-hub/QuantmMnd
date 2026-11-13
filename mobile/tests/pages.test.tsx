@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Bundle } from '../src/data/snapshot'
 import { EXAMPLE, SCENARIOS } from '../src/fixtures'
@@ -216,8 +216,8 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(a).toContain('理由写了证伪条件：跌破 MA20')
     expect(a).toContain('信心中')
     expect(a).toContain('动作不照做')
-    expect(a).toContain('第 143 条 · 7f2a91c0')
-    expect(a).toContain('个人持仓的动作：能记，不能打分')
+    expect(a).toContain('第 143 条 · 7f2a91c0 · 记在主链')
+    expect(a).not.toContain('个人持仓的动作')
     expect(items[1].textContent).toContain('所见没有看到回执')
     expect(items[1].textContent).toContain('没写证伪条件')
     expect(items[1].textContent).toContain('信心没填')
@@ -227,8 +227,74 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('decision-result').textContent).toContain('1 日结果要打折')
   })
 
-  it('二乘二表只写个数，四格的名字直说，没有比率', () => {
+  it('后端 B3：summary 为空时显示服务器写的 summary_note，不显示 0，也没有四格', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
+    expect(screen.queryByTestId('decision-summary')).toBeNull()
+    const n = screen.getByTestId('decision-summary-note').textContent!
+    expect(n).toContain('过程与结果的二乘二表还没有实现，这里不给数，也不给 0')
+    const all = screen.getByTestId('decisions').textContent!
+    for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(all).not.toContain(name)
+  })
+
+  it('summary 和 summary_note 都为空：写明没有算，不显示 0', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
+      ;(d.data as Record<string, unknown>).summary_note = null
+    })
+    render(<Decisions {...p(b)} />)
+    expect(screen.getByTestId('decision-summary-note').textContent).toContain('不是 0，是没有算')
+    expect(screen.queryByTestId('decision-summary')).toBeNull()
+  })
+
+  it('时间窗和模式写在列表上面；没有"示例数据"的标记', () => {
+    render(<Decisions {...p(EXAMPLE.OK)} />)
+    const w = screen.getByTestId('decisions-window').textContent!
+    expect(w).toContain('10-14 到 11-25')
+    expect(w).toContain('最近 30 个交易日')
+    expect(w).toContain('来源：主链加网关日志')
+    expect(screen.queryByTestId('decisions-example')).toBeNull()
+    expect(screen.getByTestId('decisions').textContent).not.toContain('示例数据')
+  })
+
+  it('没写完的批、作废的批：有才显示，写出个数', () => {
+    render(<Decisions {...p(EXAMPLE.OK)} />)
+    expect(screen.queryByTestId('decisions-incomplete')).toBeNull()
+    expect(screen.queryByTestId('decisions-voided')).toBeNull()
+    cleanup()
+    const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
+      const x = d.data as Record<string, unknown>
+      x.incomplete_batches = 2
+      x.voided_batches = { n: 1, n_actions: 30 }
+      x.mode = '用户链'
+    })
+    render(<Decisions {...p(b)} />)
+    expect(screen.getByTestId('decisions-incomplete').textContent).toContain('有 2 批记录没有写完（部分写入）')
+    expect(screen.getByTestId('decisions-voided').textContent).toContain('已作废 1 批，共 30 条动作')
+    expect(screen.getByTestId('decisions-window').textContent).toContain('来源：用户链')
+  })
+
+  it('缺了后端 B3 的字段（比如 summary_note、chain）：按结构不对处理，不显示', () => {
+    for (const drop of ['summary_note', 'window', 'incomplete_batches', 'voided_batches', 'mode']) {
+      const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
+        delete (d.data as Record<string, unknown>)[drop]
+      })
+      render(<Decisions {...p(b)} />)
+      expect(screen.getByTestId('decisions').dataset.view).toBe('failed')
+      cleanup()
+    }
+    const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
+      const days = (d.data as { days: { items: Record<string, unknown>[] }[] }).days
+      delete days[0].items[0].chain
+    })
+    render(<Decisions {...p(b)} />)
+    expect(screen.getByTestId('decisions').dataset.view).toBe('failed')
+  })
+
+  it('二乘二表（以后服务器给了才有）只写个数，四格的名字直说，没有比率', () => {
+    const withSummary = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
+      ;(d.data as Record<string, unknown>).summary = { good_good: 3, good_bad: 1, bad_good: 0, bad_bad: 2 }
+    })
+    render(<Decisions {...p(withSummary)} />)
+    expect(screen.queryByTestId('decision-summary-note')).toBeNull()
     const s = screen.getByTestId('decision-summary').textContent!
     for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(s).toContain(name)
     expect(s).not.toContain('%')
@@ -237,7 +303,7 @@ describe('决策日志（读 me/decisions.json）', () => {
 
   it('没有任何记录', () => {
     const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
-      d.data = { days: [], summary: null }
+      d.data = { ...(d.data as object), days: [] }
     })
     render(<Decisions {...p(b)} />)
     expect(screen.getByTestId('empty-state').textContent).toContain('还没有记录')

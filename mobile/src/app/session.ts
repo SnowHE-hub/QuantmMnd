@@ -144,6 +144,8 @@ export class Session {
     return '没有成功'
   }
 
+  private nSynced = 0
+
   /** 同步一次。成功才换上新的一份并落地；失败时手机上原来那份不动。 */
   async syncNow(): Promise<void> {
     if (this.state.phase !== 'ready' || this.state.syncing) return
@@ -154,7 +156,8 @@ export class Session {
       const at = this.now().toISOString().replace(/\.\d{3}Z$/, 'Z')
       const cache: CacheFile = { v: 1, synced_at: at, bundle: r.bundle }
       await this.p.store.put('snapshot', JSON.stringify(cache))
-      this.set({ bundle: r.bundle, sync: { online: true, last_sync_at: at }, notice: null, syncing: false })
+      this.nSynced += 1
+      this.set({ bundle: r.bundle, sync: { online: true, last_sync_at: at, n_synced: this.nSynced }, notice: null, syncing: false })
     } catch (e) {
       if ((this.state.phase as string) !== 'ready') {
         // 同步途中被吊销：已经清空，不再改状态
@@ -163,15 +166,15 @@ export class Session {
       }
       const last = this.state.sync.last_sync_at
       if (e instanceof TransportError) {
-        this.set({ sync: { online: false, last_sync_at: last }, notice: e.kind === 'tls' ? { kind: 'tls' } : this.state.notice, syncing: false })
+        this.set({ sync: { online: false, last_sync_at: last, n_synced: this.nSynced }, notice: e.kind === 'tls' ? { kind: 'tls' } : this.state.notice, syncing: false })
       } else if (e instanceof GatewayError && e.code === 'clock') {
-        this.set({ sync: { online: true, last_sync_at: last }, notice: { kind: 'clock' }, syncing: false })
+        this.set({ sync: { online: true, last_sync_at: last, n_synced: this.nSynced }, notice: { kind: 'clock' }, syncing: false })
       } else if (e instanceof SyncError) {
-        this.set({ sync: { online: true, last_sync_at: last }, notice: { kind: 'rejected', message: e.message }, syncing: false })
+        this.set({ sync: { online: true, last_sync_at: last, n_synced: this.nSynced }, notice: { kind: 'rejected', message: e.message }, syncing: false })
       } else if (e instanceof GatewayError) {
-        this.set({ sync: { online: e.httpStatus !== 0, last_sync_at: last }, notice: { kind: 'refused', message: e.message }, syncing: false })
+        this.set({ sync: { online: e.httpStatus !== 0, last_sync_at: last, n_synced: this.nSynced }, notice: { kind: 'refused', message: e.message }, syncing: false })
       } else {
-        this.set({ sync: { online: false, last_sync_at: last }, syncing: false })
+        this.set({ sync: { online: false, last_sync_at: last, n_synced: this.nSynced }, syncing: false })
       }
     }
   }

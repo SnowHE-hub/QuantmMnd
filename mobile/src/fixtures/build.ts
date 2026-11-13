@@ -5,7 +5,7 @@
 // 每个文件是通用外层结构。序列化方式也照后端（键排序、缩进 1、结尾换行），
 // 生成之后就当作原始字节对待，应用里任何地方都不再重新序列化。
 //
-// 用户树的键写 me（与网关路径一致）。today.json 照后端 B2 的字段；decisions.json 后端还没有，结构是客户端的提议。
+// 用户树的键写 me（与网关路径一致）。today.json 和 decisions.json 照后端 B3 的字段。
 // 后端 v1 的快照里 personal_cards 永远是空数组。这里保留一个带个人持仓卡的场景，只用来验证禁止截图那条线。
 
 import type { Bundle } from '../data/snapshot'
@@ -343,7 +343,8 @@ export function makeBundle(o: Opts): Bundle {
         const t = `EX${String(i).padStart(2, '0')}`
         items[`${D}:paper_orders:${t}:${i <= 16 ? '买入' : '卖出'}`] = { my_status: o.paperStatus ?? '未记录', recordable: rec }
       }
-      items[`card:${D}:paper_orders`] = { my_status: o.paperStatus ?? '未记录', recordable: rec }
+      // 合并卡带条数（后端 B3）。示例里要么都没记，要么都记了
+      items[`card:${D}:paper_orders`] = { my_status: o.paperStatus ?? '未记录', recordable: rec, recorded_items: (o.paperStatus ?? '未记录') === '未记录' ? 0 : 30, total_items: 30 }
     } else if (paper === 'none') {
       noAction.push({ text: '今天不是调仓日，纸面账户没有委托，下一个调仓日 2026-11-25', hint: null })
     } else {
@@ -407,13 +408,18 @@ export function makeBundle(o: Opts): Bundle {
             before_visible: 2,
             late: 0,
             items: [
-              { item_id: 'pv:81c2aa04d9e3b7f0:r02', title: '300xxx 示例乙 · 建议卖出 50%', section: 'personal_diagnosis', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: false },
-              { item_id: 'pv:81c2aa04d9e3b7f0:r03', title: '002xxx 示例丙 · 建议减仓', section: 'personal_diagnosis', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: false },
+              { item_id: '2026-11-24:brain:300xxx.SZ', title: '300xxx 示例乙 · 关注', section: 'brain', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: true, chain: '主链' },
+              { item_id: '2026-11-24:paper_orders:002xxx.SZ', title: '002xxx 示例丙 · 卖出', section: 'paper_orders', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: true, chain: '主链' },
             ],
           },
           { decision_date: '2026-11-23', pending: 0, recorded: 0, before_visible: 0, late: 0, items: [] },
         ],
-        summary: { good_good: 0, good_bad: 0, bad_good: 0, bad_bad: 0 },
+        summary: null,
+        summary_note: '过程与结果的二乘二表还没有实现，这里不给数，也不给 0',
+        window: { from: '2026-10-14', to: D, trading_days: 30 },
+        incomplete_batches: 0,
+        voided_batches: { n: 0, n_actions: 0 },
+        mode: '主链加网关日志',
       }),
     )
   }

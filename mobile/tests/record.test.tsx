@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActionRequest } from '../src/contract/types'
 import { TodayCard } from '../src/components/TodayCard'
 import { GatewayError, MockGateway, knownFromBundle, newIdem, type Gateway } from '../src/data/gateway'
-import { useRecorder } from '../src/data/recorder'
+import { CALENDAR_REASON, isCalendarHold, isRetryable, useRecorder } from '../src/data/recorder'
 import type { UiCard } from '../src/data/today'
 import { EXAMPLE } from '../src/fixtures'
 import { NOW_OK, findForbidden, modelOf, receipt } from './helpers'
@@ -37,6 +37,26 @@ describe('模拟网关：规则照后端网关（mobile_gateway.md 第 4 节）'
     expect(r.items).toEqual([{ item_id: single().item_id, seq: 143, hash: r.hash }])
     expect(r.replay).toBe(false)
     expect(r.receipt_where).toBe('网关日志')
+    expect(r.batch_n).toBe(1)
+  })
+
+  it('用户链模式：同一个 idem 内容不同，返回第一次的结果并标 replay，不多记；回执写明记在用户链', async () => {
+    const g = gw(T)
+    g.userChain = true
+    const r = req()
+    const first = (await g.act(r)).data!
+    const again = (await g.act({ ...r, did: '照做' })).data!
+    expect(again.replay).toBe(true)
+    expect(again.seq).toBe(first.seq)
+    expect(again.receipt_where).toBe('用户链')
+    expect(g.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+  })
+
+  it('定不了截止时刻：503，代号 calendar，什么都不写', async () => {
+    const g = gw(T)
+    g.calendarDown = true
+    await rejects(g.act(req()), 503, 'calendar')
+    expect(g.log.filter((l) => l.kind === 'act')).toHaveLength(0)
   })
 
   it('时机只由服务器时钟决定；晚记的照样收下，标成 late', async () => {
@@ -660,6 +680,155 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
   })
 })
 
+describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
+  const E = (s: number, code: string | null = null) => new GatewayError(s, 'x', code)
+
+  it('网络错误、5xx、429 留在队列里重发；其余 4xx 才算被拒', () => {
+    expect(isRetryable(new Error('network'))).toBe(true)
+    for (const s of [500, 502, 503, 504, 429]) expect(isRetryable(E(s))).toBe(true)
+    for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s))).toBe(false)
+    expect(isRetryable(E(401, 'unauthenticated'))).toBe(false)
+    expect(isRetryable(E(401, 'clock'))).toBe(true)
+  })
+
+  it('只有 503 加代号 calendar 才是"等下次同步"；别的 503 照常按间隔重发', () => {
+    expect(isCalendarHold(E(503, 'calendar'))).toBe(true)
+    expect(isCalendarHold(E(503, 'ledger'))).toBe(false)
+    expect(isCalendarHold(E(503))).toBe(false)
+    expect(isCalendarHold(E(422, 'calendar'))).toBe(false)
+    expect(isCalendarHold(new Error('network'))).toBe(false)
+  })
+
+  it('503 calendar：不反复重发，记录留在队列里并写明原因，编号不变；下次同步之后用原编号再发', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    const saved: unknown[][] = []
+    const persist = { load: async () => [], save: async (items: unknown[]) => void saved.push(items) }
+    inner.calendarDown = true
+    const { result, rerender } = renderHook(({ k }: { k: string }) => useRecorder(f.g, true, { persist, retryDelaysMs: [5], syncKey: k }), { initialProps: { k: 's1' } })
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(120)
+    // 重发间隔只有 5 毫秒，等了 120 毫秒：如果按间隔重发，这里早就发了十几次
+    expect(f.sent).toHaveLength(1)
+    const e1 = result.current.records[single().item_id][0]
+    expect(e1.state).toBe('queued')
+    expect(e1.state === 'queued' ? e1.retry : '').toBe(CALENDAR_REASON)
+    expect(CALENDAR_REASON).toContain('服务器暂时无法确定截止时间')
+    expect(result.current.queued).toBe(1)
+    const last = saved[saved.length - 1] as { kind: string; req?: ActionRequest }[]
+    expect(last.map((x) => x.kind)).toEqual(['act'])
+    expect(last[0].req!.idem).toBe(e1.req.idem)
+
+    // 同步成功了一次，服务器这时已经能定截止时刻
+    inner.calendarDown = false
+    rerender({ k: 's2' })
+    await tick(30)
+    const e2 = result.current.records[single().item_id][0]
+    expect(e2.state).toBe('sent')
+    expect(f.sent).toHaveLength(2)
+    expect(f.sent[1]).toEqual(f.sent[0])
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+    expect(result.current.queued).toBe(0)
+  })
+
+  it('503 calendar 之后同步了、服务器仍然定不了：只再试一次，又停下', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    inner.calendarDown = true
+    const { result, rerender } = renderHook(({ k }: { k: string }) => useRecorder(f.g, true, { retryDelaysMs: [5], syncKey: k }), { initialProps: { k: 's1' } })
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    rerender({ k: 's2' })
+    await tick(80)
+    expect(f.sent).toHaveLength(2)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+    expect(result.current.records[single().item_id][0].state).toBe('queued')
+  })
+
+  it('因为 calendar 停着的时候再记一条：进队列、写明原因，不抢先发', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    inner.calendarDown = true
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [5], syncKey: 's1' }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await act(async () => {
+      await result.current.commit(merged(), { did: '不照做' })
+    })
+    await tick(60)
+    expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id])
+    const e = result.current.records[merged().item_id][0]
+    expect(e.state === 'queued' ? e.retry : '').toBe(CALENDAR_REASON)
+    expect(result.current.queued).toBeGreaterThanOrEqual(2)
+  })
+
+  it('别的 503（账本读不了）照常按间隔用原编号重发', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(2, () => new GatewayError(503, '账本链读不了', 'ledger'))
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [10] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(100)
+    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    expect(f.sent).toHaveLength(3)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+  })
+
+  it('同一个编号内容不同，退路模式回 409：标为没有记录，不重发', async () => {
+    const inner = gw(T)
+    const f = flakyGateway(inner)
+    f.fail(1, () => new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem'))
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [5] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(60)
+    const e = result.current.records[single().item_id][0]
+    expect(e.state).toBe('rejected')
+    expect(e.state === 'rejected' ? e.reason : '').toContain('同一个幂等编号')
+    expect(f.sent).toHaveLength(1)
+    expect(result.current.queued).toBe(0)
+  })
+
+  it('同一个编号内容不同，用户链模式返回第一次的结果：按已确认处理，回执上写明以第一次收到的为准', async () => {
+    const inner = gw(T)
+    inner.userChain = true
+    // 服务器上这个编号已经对应着另一份内容
+    let stolen: ActionRequest | null = null
+    const g: Gateway = {
+      seen: (r) => inner.seen(r),
+      act: async (r) => {
+        if (stolen === null) {
+          stolen = r
+          await inner.act({ ...r, did: '不照做' })
+        }
+        return inner.act(r)
+      },
+    }
+    const { result } = renderHook(() => useRecorder(g, true, { retryDelaysMs: [5] }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(30)
+    const e = result.current.records[single().item_id][0]
+    expect(e.state).toBe('sent')
+    expect(e.state === 'sent' ? e.receipt.replay : false).toBe(true)
+    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+    cleanup()
+    render(<TodayCard now={new Date(T)} stale={false} offline={false} onPick={() => undefined} card={single()} entries={[e]} />)
+    const t = screen.getByTestId('receipt').textContent!
+    expect(t).toContain('这是重放，没有新增；账本里以第一次收到的内容为准')
+    expect(t).toContain('回执记在：用户链')
+  })
+})
+
 describe('卡片上的回执', () => {
   const now = new Date(T)
   const base = { now, stale: false, offline: false, onPick: () => undefined }
@@ -708,17 +877,50 @@ describe('卡片上的回执', () => {
     render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 12, items }) }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('部分写入：30 条里只写进了 12 条')
+    expect(r.textContent).toContain('部分写入：已记 12/30 条')
     expect(r.textContent).toContain('这张卡还不算记完')
     expect(r.textContent).not.toContain('已记录')
   })
 
+  it('动作响应的 batch_n 比应有的条数少：同样是部分写入', () => {
+    const c = merged()
+    const items = Array.from({ length: 30 }, (_, i) => ({ item_id: `i${i}`, seq: 143 + i, hash: 'x' }))
+    render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 30, batch_n: 7, items }) }]} />)
+    const r = screen.getByTestId('receipt')
+    expect(r.dataset.state).toBe('partial')
+    expect(r.textContent).toContain('已记 7/30 条')
+    expect(r.textContent).not.toContain('已记录')
+  })
+
+  it('后端 B3：快照里的合并卡带 recorded_items 和 total_items，显示成已记 x/y 条，不显示成照做', () => {
+    const c = { ...merged(), my_status: '部分写入', recorded_items: 12, total_items: 30 }
+    render(<TodayCard {...base} card={c} entries={[]} />)
+    const t = screen.getByTestId('my-status').textContent!
+    expect(t).toContain('部分写入：已记 12/30 条')
+    expect(t).not.toContain('之前已记录')
+  })
+
+  it('条数对不上而状态写的是照做：仍按部分写入显示，不显示成照做', () => {
+    const c = { ...merged(), my_status: '照做', recorded_items: 12, total_items: 30 }
+    render(<TodayCard {...base} card={c} entries={[]} />)
+    const t = screen.getByTestId('my-status').textContent!
+    expect(t).toContain('已记 12/30 条')
+    expect(t).not.toContain('之前已记录：照做')
+  })
+
+  it('全部记完的合并卡（条数相等）：照常显示之前的记录', () => {
+    const c = { ...merged(), my_status: '照做', recorded_items: 30, total_items: 30 }
+    render(<TodayCard {...base} card={c} entries={[]} />)
+    expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：照做')
+  })
+
   it('快照里标着部分写入的卡：照样显示成部分写入，不显示成照做', () => {
-    const c = { ...merged(), my_status: '部分写入' }
+    const c = { ...merged(), my_status: '部分写入', recorded_items: null, total_items: null }
     render(<TodayCard {...base} card={c} entries={[]} />)
     const t = screen.getByTestId('my-status').textContent!
     expect(t).toContain('部分写入')
-    expect(t).not.toContain('之前已记录：照做')
+    expect(t).toContain('这张卡还不算记完')
+    expect(t).not.toContain('之前已记录')
   })
 
   it('服务器给出不认识的记录状态：原样显示，不猜', () => {

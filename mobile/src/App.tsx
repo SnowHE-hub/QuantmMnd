@@ -67,6 +67,11 @@ export function isSensitive(tab: Tab, ledgerSub: 'paper' | 'holdings', todayHasP
 }
 
 /** 应用的外壳：五个标签和它们的页面。数据从哪来（示例还是家里的电脑）由外面给。 */
+/** 每同步成功一次就变一次的值：因为 calendar 停下来的待发记录靠它知道"可以再试了" */
+export function syncKeyOf(sync: SyncState): string {
+  return `${sync.last_sync_at ?? ''}#${sync.n_synced ?? 0}`
+}
+
 export function Shell({
   bundle,
   sync,
@@ -76,7 +81,6 @@ export function Shell({
   unlocker,
   banner,
   mePanel,
-  decisionsExample,
   hasProbe = false,
   initialTab = 'today',
   localZone,
@@ -91,8 +95,6 @@ export function Shell({
   banner: ReactNode
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
-  /** 决策日志用示例数据显示（后端还没有这个文件） */
-  decisionsExample?: { bundle: Bundle; now: Date }
   hasProbe?: boolean
   initialTab?: Tab
   localZone?: string
@@ -101,7 +103,8 @@ export function Shell({
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
   const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
-  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, recorder)
+  const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync) }), [recorder, sync])
+  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, recorderOpts)
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
   const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal)
@@ -127,9 +130,6 @@ export function Shell({
         ) : null}
       </Bar>
     ) : null
-
-  const dx = decisionsExample
-  const dClock = useMemo(() => (dx ? makeClock(dx.bundle, dx.now) : null), [dx])
 
   return (
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-paper">
@@ -170,7 +170,7 @@ export function Shell({
           <ErrorBoundary name="决策日志">
             {banner}
             {gateBar}
-            <Decisions bundle={dx ? dx.bundle : bundle} clock={dClock ?? clock} sync={sync} localZone={localZone} secure={gate} records={records} example={dx !== undefined} />
+            <Decisions bundle={bundle} clock={clock} sync={sync} localZone={localZone} secure={gate} records={records} />
           </ErrorBoundary>
         ) : null}
         {tab === 'judge' ? <NotBuilt title="裁判" /> : null}
@@ -300,11 +300,6 @@ function FixtureApp({ hasProbe }: { hasProbe: boolean }) {
 
 // ---------------------------------------------------------------------------- 联网模式
 
-const DECISIONS_EXAMPLE = (() => {
-  const sc = scenarioById('ok')
-  return { bundle: sc.bundle, now: new Date(sc.now) }
-})()
-
 function NoticeBar({ notice }: { notice: Notice | null }) {
   if (notice === null) return null
   switch (notice.kind) {
@@ -403,7 +398,6 @@ export function LiveApp({ platform, base = '', clock, localZone }: { platform: P
       recorder={recorder}
       unlocker={platform.unlocker}
       localZone={localZone}
-      decisionsExample={DECISIONS_EXAMPLE}
       banner={<NoticeBar notice={state.notice} />}
       mePanel={({ queued }) => (
         <>

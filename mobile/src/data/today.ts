@@ -1,4 +1,5 @@
 import type {
+  UserItemState,
   FreezeState,
   Health,
   JudgeStatus,
@@ -47,6 +48,9 @@ export interface UiCard {
   result_visible_at: string
   act_deadline: string
   my_status: MyStatus
+  /** 合并卡：快照里已有记录的条目数和总条目数。服务器没给就是空 */
+  recorded_items: number | null
+  total_items: number | null
   recordable: Recordable
   /** 这张卡所在的文件自己是陈旧的 */
   docStale: boolean
@@ -218,12 +222,12 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
 
   // recordable 是生成快照那一刻的判断，快照不会自己变，所以拿卡片上的 act_deadline 再比一次。
   // can 为假不等于服务器会拒绝：晚记的照样收下、标成 late。能不能点由页面按陈旧页的规则定。
-  const stateOf = (id: string, deadline: string): { my_status: MyStatus; recordable: Recordable } | undefined => {
+  const stateOf = (id: string, deadline: string): UserItemState | undefined => {
     const u = usersD?.items[id]
     if (!u) return undefined
     const at = parseTs(deadline)
     if (u.recordable.can && at !== null && clock.now.getTime() >= at.getTime()) {
-      return { my_status: u.my_status, recordable: { can: false, reason: `已过记录截止（${beijingMdhm(at).replace(' ', ' 北京 ')}）。现在记录会标为 late，不进主指标。` } }
+      return { ...u, recordable: { can: false, reason: `已过记录截止（${beijingMdhm(at).replace(' ', ' 北京 ')}）。现在记录会标为 late，不进主指标。` } }
     }
     return u
   }
@@ -246,6 +250,8 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       result_visible_at: paperD.result_visible_at,
       act_deadline: paperD.act_deadline,
       my_status: u?.my_status ?? '未记录',
+      recorded_items: u?.recorded_items ?? null,
+      total_items: u?.total_items ?? null,
       recordable: u?.recordable ?? NOT_SYNCED,
       docStale: paper.view.kind === 'stale',
       noRecord: null,
@@ -272,6 +278,8 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       result_visible_at: c.result_visible_at,
       act_deadline: c.act_deadline,
       my_status: u.my_status,
+      recorded_items: null,
+      total_items: null,
       recordable: u.recordable,
       docStale: brain.view.kind === 'stale',
       noRecord: null,
@@ -297,6 +305,8 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       result_visible_at: c.result_visible_at,
       act_deadline: c.act_deadline,
       my_status: '未记录',
+      recorded_items: null,
+      total_items: null,
       recordable: { can: false, reason: null },
       docStale: users.view.kind === 'stale',
       noRecord: '个人持仓的行本阶段还不能在手机上记录',

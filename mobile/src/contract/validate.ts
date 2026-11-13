@@ -182,6 +182,8 @@ const userItem = obj({
   // 取值不设死：服务器以后加状态（例如部分写入）时原样显示，不让整份文件因此读不出来
   my_status: str,
   recordable: obj({ can: bool, reason: nullable(str) }),
+  recorded_items: optional(num),
+  total_items: optional(num),
 })
 export const vUsersToday = obj({
   decision_date: date,
@@ -202,6 +204,7 @@ export const vActionReceipt = obj({
   timing: oneOf('结果可见前', '结果可见后', 'late'),
   seen: bool,
   n: num,
+  batch_n: optional(num),
   items: arr(obj({ item_id: str, seq: num, hash: str })),
   replay: bool,
   receipt_where: str,
@@ -228,8 +231,14 @@ const decisionItem = obj({
   seq: num,
   hash: str,
   scorable: bool,
+  chain: str,
 })
 export const vUsersDecisions = obj({
   days: arr(obj({ decision_date: date, pending: num, recorded: num, before_visible: num, late: num, items: arr(decisionItem) })),
   summary: nullable(obj({ good_good: num, good_bad: num, bad_good: num, bad_bad: num })),
+  summary_note: nullable(str),
+  window: obj({ from: date, to: date, trading_days: num }),
+  incomplete_batches: num,
+  voided_batches: obj({ n: num, n_actions: num }),
+  mode: str,
 })

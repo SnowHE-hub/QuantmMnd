@@ -189,6 +189,50 @@ describe('联网模式：时钟偏差和吊销', () => {
     expect(screen.getByTestId('notice-clock').textContent).toContain('手机时间与电脑相差过大')
   })
 
+  it('后端 B3：写接口回 503 calendar，卡片上提示服务器暂时无法确定截止时间，记录留在加密队列里；下次同步成功之后用原编号发出', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    gw.mock.calendarDown = true
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(120)
+    const card = () => within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
+    expect(card().dataset.state).toBe('queued')
+    expect(card().textContent).toContain('服务器暂时无法确定截止时间')
+    expect(plat.store.names()).toContain('queue')
+    const posts = () => gw.requests.filter((r) => r.path === '/m/v1/me/actions').length
+    expect(posts()).toBe(1)
+    // 不反复重发：等一会儿，请求数不变
+    await settle(150)
+    expect(posts()).toBe(1)
+    // 同步失败不算"下次同步"：内容没通过核对被拒收（这时仍然在线）
+    gw.flags.tamper = 'regime.json'
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(screen.getByTestId('notice-rejected')).toBeTruthy(), { timeout: 5000 })
+    await settle(100)
+    gw.flags.tamper = null
+    expect(posts()).toBe(1)
+    // 连不上也不算
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(300)
+    gw.flags.down = false
+    expect(posts()).toBe(1)
+    // 同步成功一次（服务器这时能定截止时刻了）
+    gw.mock.calendarDown = false
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(posts()).toBe(2), { timeout: 5000 })
+    await waitFor(() => expect(screen.getByTestId('queue-count').textContent).toBe('0 条'), { timeout: 5000 })
+    expect(posts()).toBe(2)
+    expect(screen.getByTestId('queue-count').textContent).toBe('0 条')
+    tab('今日')
+    expect(card().dataset.state).toBe('sent')
+    expect(gw.mock.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+  })
+
   it('吊销：下一次请求之后回到配对页并写明已清空；存储和密钥都没了', async () => {
     mount()
     await settle()
@@ -205,16 +249,18 @@ describe('联网模式：时钟偏差和吊销', () => {
   })
 })
 
-describe('联网模式：决策日志标示例', () => {
-  it('后端还没有决策日志：页面明说下面是示例数据', async () => {
+describe('联网模式：决策日志读同步下来的 me/decisions.json', () => {
+  it('后端 B3：不再标示例数据，显示的就是快照里那一份', async () => {
     mount()
     await settle()
     await pairThroughUi()
     tab('决策')
     await settle()
-    const bar = screen.getByTestId('decisions-example').textContent!
-    expect(bar).toContain('示例数据')
-    expect(bar).toContain('不是你的记录')
+    expect(screen.queryByTestId('decisions-example')).toBeNull()
+    expect(screen.getByTestId('decisions').textContent).not.toContain('示例数据')
+    expect(screen.getByTestId('decisions').dataset.view).toBe('ok')
+    expect(screen.getByTestId('decisions-window').textContent).toContain('来源：主链加网关日志')
+    expect(screen.getByTestId('decision-summary-note').textContent).toContain('不给 0')
     expect(screen.getAllByTestId('decision-day').length).toBeGreaterThan(0)
   })
 })

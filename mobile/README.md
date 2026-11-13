@@ -41,7 +41,7 @@ node scripts/check_class_version.mjs
 
 ## 2. 契约说明（客户端一侧）
 
-依据：《接口与权限契约》；后端的 `docs/v2/mobile_export.md`、`docs/v2/mobile_gateway.md`（B2）；预登记 `D1_decision_ledger.md` 文末的增补 W、W13。
+依据：《接口与权限契约》；后端的 `docs/v2/mobile_export.md`、`docs/v2/mobile_gateway.md`、`docs/v2/decision_ledger_users.md`（B3，`v2/app-backend-b3` 的 `89ccde2`）；预登记 `D1_decision_ledger.md` 文末的增补 W、W13。
 
 ### 签名
 
@@ -153,15 +153,18 @@ v1 的记录弹层没有任何文字输入框。证伪条件只有四个预制�
 - 配对页：输入电脑上生成的一次性配对码（32 位十六进制）。密钥在 Keystore 里生成，只把公钥交给网关。
 - 被网关以 `clock` 拒绝（手机时间与电脑相差超过 5 分钟）：页面顶上提示"手机时间与电脑相差过大"，记录留在待发队列里，时间调准后自动重发。
 
-### 发送失败的记录（后端 Judge B2 的 BL-2）
+### 发送失败的记录（后端 Judge B2 的 BL-2；后端 B3 的 mobile_gateway.md 4.2、4.4）
 
 `src/data/recorder.ts`。一条记录由用户确认之后就带着它的幂等编号进待发队列并落地，之后不管发几次都用同一个编号。
 
 - 可重试的失败（连不上、超时、5xx、429、401 `clock`、响应读不懂）：留在队列里，按 5 秒、15 秒、60 秒的间隔原样重发，直到拿到确认。
-- 明确的拒绝（其余 4xx，包括同一编号内容不同的 409）：标为"没有记录"并写明原因，不再重发。
+- 明确的拒绝（其余 4xx，包括退路模式下同一编号内容不同的 409）：标为"没有记录"并写明原因，不再重发。
+- 503 且代号是 `calendar`（服务器定不了截止时刻）：不按上面的间隔反复重发。记录留在队列里，卡片上写"服务器暂时无法确定截止时间"，等下一次同步成功之后用原编号再发一次；还是定不了就再停下。同步失败不算。
+- 同一个编号、内容不同：退路模式回 409，按明确的拒绝处理；用户链模式返回第一次的结果并标重放，按已确认处理，回执上写"账本里以第一次收到的内容为准"。客户端自己从不拿旧编号发新内容，这两条只是兜底。
+- 与后端文档的一处差别：4.4 说"只有 4xx（429 除外）才算被拒"。客户端把 401 `clock` 也算作可重试（时间调准之后自动重发），把 401 `revoked` 单独处理（清空）。其余 4xx 照文档算被拒。
 - 网关按重放处理时（同一编号、同样内容），照常当作已确认，并注明是重放。
-- 队列按顺序发，队头没有结果后面的不发；回执排在它对应的动作前面。回执被网关拒绝或网关出错不挡记录。
-- 合并卡只写进一部分时显示"部分写入"，不显示成已记录。快照里的 `my_status` 取值不设死，服务器以后标出的状态原样显示。
+- 队列按顺序发，队头没有结果后面的不发；回执排在它对应的动作前面，收到确认之后才发动作。回执没有确认，动作留在队列里等；回执被明确拒绝，这张卡这一版的动作不发，标为"没有记录"。
+- 合并卡只写进一部分时显示"部分写入：已记 x/y 条"，不显示成已记录，也不显示成照做。两处来源：快照里合并卡的 `my_status` 是 `部分写入`（带 `recorded_items`、`total_items`；条数自己对不上时也按部分写入显示）；动作响应里的 `batch_n`（和 `n`、`items` 的条数取最小）比卡片应有的条数少。快照里的 `my_status` 取值不设死，服务器以后标出的状态原样显示。
 
 ### 发布构建
 
@@ -179,7 +182,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
 ### 今日页的字段从哪来
 
-今日页由客户端从几个文件拼出来，见 `src/data/today.ts` 顶部的清单。`me/today.json` 照后端 B2 的字段；`me/decisions.json` 后端还没有，结构是客户端的提议（`src/contract/types.ts` 的 `UsersDecisions`）。
+今日页由客户端从几个文件拼出来，见 `src/data/today.ts` 顶部的清单。`me/today.json` 和 `me/decisions.json` 照后端 B3 的字段（`src/contract/types.ts` 的 `UsersToday`、`UsersDecisions`）。决策日志页读的就是同步下来的 `me/decisions.json`，没有示例数据：二乘二表 `summary` 现在恒为空，页面显示服务器写的 `summary_note`，不显示 0；另外写出时间窗、模式（主链加网关日志，或用户链）、没写完的批数、作废的批数，每条记录写明记在哪条链上。
 
 下面这些内容现在没有来源，页面上没有显示，也没有编：
 
@@ -190,7 +193,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 | 个人持仓摘要和个人持仓卡 | "持仓 6 只：坚定持有 5" | 比例版另走内存同步，本阶段不接 |
 | 各任务应在几点完成 | 系统健康的一列 | 没有成文的定义，后端没有导出 |
 | 纸面账户的持仓、成交、下次调仓 | 纸面账本的后三块 | 后端排在后面 |
-| 决策日志的列表、汇总和结果栏 | 整个决策日志页 | 后端 B3 在做。到之前联网模式下这一页顶上标"示例数据"，只有"这次打开之后记下的"是真的 |
+| 决策日志的二乘二表和结果栏 | "过程乘结果"四格、每条记录的结果 | 后端没有实现（增补 W6）。四格不显示，显示服务器写的说明；结果栏只写"未到期，或结果还没有导出到手机" |
 
 ## 3. 对着后端网关联调
 
@@ -199,16 +202,18 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 在 WSL 里（不动任何工作树，代码用 `git archive` 导出到临时目录）：
 
 ```
-S=/tmp/qm_e2e_src_b2; rm -rf "$S"; mkdir -p "$S"
-git -C ~/projects/quantmind archive v2/app-backend-b2 quantmind tests/v2 configs | tar -x -C "$S"
-cd /tmp && PYTHONDONTWRITEBYTECODE=1 ~/miniforge3/envs/quantmind/bin/python \
+S=/tmp/qm_e2e_src_b3; rm -rf "$S"; mkdir -p "$S"
+git -C ~/projects/quantmind archive v2/app-backend-b3 quantmind tests/v2 configs | tar -x -C "$S"
+cd /tmp && QM_E2E_UC_PORT=18794 QM_E2E_CTL=/tmp/qm_e2e_ctl PYTHONDONTWRITEBYTECODE=1 ~/miniforge3/envs/quantmind/bin/python \
   <本仓库>/mobile/scripts/e2e/gateway_harness.py "$S" 18791 18792 /tmp/qm_e2e_info.json
 ```
 
 看到 `ready` 之后，在 Windows 一侧的 `mobile/` 下：
 
 ```
-QM_E2E_INFO=//wsl.localhost/Ubuntu/tmp/qm_e2e_info.json npx vitest run tests/e2e.gateway.test.ts
+QM_E2E_INFO=//wsl.localhost/Ubuntu/tmp/qm_e2e_info.json QM_E2E_CTL=//wsl.localhost/Ubuntu/tmp/qm_e2e_ctl npx vitest run tests/e2e.gateway.test.ts
 ```
+
+账本、快照、网关状态三个目录都由脚本显式指定为临时目录（后端 B3 起没有缺省值），起之前先过后端自己的 `check_config`，账本目录落在生产数据目录下就起不来。`QM_E2E_UC_PORT` 多起一个用户链模式的网关，用来核对"同一个编号内容不同"在两种模式下的两种答复；`QM_E2E_CTL` 是控制文件，测试用它让网关在记录之后重新导出一次，再同步回来核对决策日志里有刚记的那几条。这两项不给，对应的用例跳过。
 
 最后一条用例会吊销这台测试设备，配对码也只能用一次，所以每跑一遍要重起一次网关。联调走的是本机回环上的明文 HTTP；TLS 和私有 CA 那一段由装机验证工具单独验证（`scripts/probe/`）。
