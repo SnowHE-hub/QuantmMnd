@@ -1354,3 +1354,102 @@ def test_reconcile_system_without_a_run_log_is_all_unknown(world):
     export(world, data_date=D)
     d = doc(world, "judge/reconcile_system.json")["data"]
     assert d["by_cell"]["未知"] == 20 and d["on_time"] == 0
+
+
+# ============================================================================ APP-B6：Judge B5 的 C1、C2、C3 和记分牌的排序
+def _scores_with(world, ticker: str, **cols) -> None:
+    """把当日评分文件里某只票的几格改掉（合成数据）。"""
+    p = next((world.data_root / "v2/pillars/scores").rglob(f"{D}.parquet"))
+    df = pd.read_parquet(p)
+    for k, v in cols.items():
+        df[k] = df[k].astype(object)
+        df.at[ticker, k] = v
+    df.to_parquet(p)
+
+
+@pytest.mark.parametrize(("label", "value"), [("对象", '{"feature": "f_a", "subscore": 0.9}'), ("数", "5"), ("字符串", '"x"')])
+def test_b6_c1_a_malformed_drivers_cell_degrades_only_that_stock(world, label, value):
+    """Judge B5 的 C1：某一格驱动子项不是数组时，只有这只票的四维拆解没有，别的票和整份快照照常发布。"""
+    _scores_with(world, "600109.SH", drivers_flow=value)
+    res = export(world)
+    assert res["published"] and core.verify_snapshot(world.out_root / D)["ok"]
+    s = doc(world, "research/stock_600109_sh.json")
+    assert s["status"] == "ok" and s["data"]["pillars"] is None and s["data"]["on_lists"]                 # 冻结时的那部分照常
+    assert s["data"]["pillars_reason"] == "评分文件里这只票“资金情绪”一维的驱动子项格式不对，四维拆解没有给出", label
+    assert s["data"]["wrong_if"]["stock"]["veto"] is None
+    other = doc(world, "research/stock_600000_sh.json")["data"]
+    assert other["pillars"] is not None and other["pillars"]["dims"]["fundamental"]["score"] == 64.5
+    idx = {x["ticker"]: x["has_pillars"] for x in doc(world, "research/stocks.json")["data"]["stocks"]}
+    assert idx == {"000001.SZ": False, "600000.SH": True, "600109.SH": False}
+
+
+def test_b6_c1_any_error_in_one_stock_marks_only_that_file_missing(world, monkeypatch):
+    real = build._pillar_block
+
+    def flaky(rec, fail):
+        if rec is not None and rec.get("industry_sw_l1") == "炸":
+            raise KeyError("x")
+        return real(rec, fail)
+    monkeypatch.setattr(build, "_pillar_block", flaky)
+    _scores_with(world, "600109.SH", industry_sw_l1="炸")
+    res = export(world)
+    assert res["published"]
+    s = doc(world, "research/stock_600109_sh.json")
+    assert s["status"] == "missing" and s["data"] is None and s["reason"] == "这只票的个股详情没有生成出来（KeyError），别的票不受影响"
+    assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
+    assert {x["ticker"] for x in doc(world, "research/stocks.json")["data"]["stocks"]} == {"000001.SZ", "600000.SH", "600109.SH"}
+
+
+def test_b6_c3_not_in_pool_and_unknown_veto_rules(world):
+    """Judge B5 的 C3（变异 M15、M16）：in_pool 为假的票不给四维；不认识的否决规则名不出去。"""
+    _scores_with(world, "600000.SH", in_pool=False)
+    _scores_with(world, "600109.SH", veto_rules="veto_st,veto_made_up_rule", veto_unknown="veto_unlock,veto_another_new_one")
+    export(world)
+    s = doc(world, "research/stock_600000_sh.json")["data"]
+    assert s["pillars"] is None and s["pillars_reason"] == "这只票不在今天的研究池，四维评分不计算"
+    v = doc(world, "research/stock_600109_sh.json")["data"]["wrong_if"]["stock"]["veto"]
+    assert v["hits"] == [{"rule": "veto_st", "name": "ST 或 *ST"}] and v["unknown"] == [{"rule": "veto_unlock", "name": "限售解禁"}]
+    blob = b"".join(all_bytes((world.out_root / D).resolve()).values())
+    assert b"made_up" not in blob and b"another_new" not in blob
+
+
+def test_b6_c3_finishing_exactly_at_result_visible_is_late(world):
+    """Judge B5 的 C3（变异 M12）：承诺是“在结果可见之前”到齐，恰好在那一刻完成算晚到；早一秒算按时。11-05 的结果可见是北京 11-06 09:25 = 悉尼 12:25。"""
+    _cron(world, ["2026-11-05 00:30:00 END=2026-11-04 LAST=2026-11-03 open=1", "2026-11-05 12:24:59 done 2026-11-04",
+                  "2026-11-06 00:30:00 END=2026-11-05 LAST=2026-11-04 open=1", "2026-11-06 12:25:00 done 2026-11-05",
+                  "2026-11-07 00:30:07 END=2026-11-06 LAST=2026-11-05 open=1", "2026-11-07 02:53:01 done 2026-11-06"])
+    export(world)
+    cells = {c["date"]: c["cell"] for c in doc(world, "judge/reconcile_system.json")["data"]["days"]}
+    assert (cells["2026-11-04"], cells["2026-11-05"], cells[D]) == ("按时", "晚到", "按时")
+
+
+def test_b6_c2_the_unknown_bound_is_the_first_log_line_not_the_earliest_event_date(world):
+    """Judge B5 的 C2（它的 E5d）：日志从 11-02 才开始（之前被覆盖），第一行是给 10-15 的补跑。10-16 到 10-30 查不到记录，只能是“未知”。"""
+    _cron(world, ["2026-11-02 09:00:00 END=2026-10-15 LAST=2026-10-14 open=1", "2026-11-02 10:00:00 done 2026-10-15",
+                  "2026-11-03 00:30:00 END=2026-11-02 LAST=2026-10-30 open=1", "2026-11-03 02:00:00 done 2026-11-02",
+                  "2026-11-04 00:30:00 END=2026-11-03 LAST=2026-11-02 open=1", "2026-11-04 02:00:00 done 2026-11-03",
+                  "2026-11-05 00:30:00 END=2026-11-04 LAST=2026-11-03 open=1", "2026-11-05 02:00:00 done 2026-11-04",
+                  "2026-11-06 00:30:00 END=2026-11-05 LAST=2026-11-04 open=1", "2026-11-06 03:10:00 done 2026-11-05",
+                  "2026-11-07 00:30:07 END=2026-11-06 LAST=2026-11-05 open=1", "2026-11-07 02:53:01 done 2026-11-06"])
+    export(world)
+    cells = {c["date"]: c["cell"] for c in doc(world, "judge/reconcile_system.json")["data"]["days"]}
+    gap = {d: c for d, c in cells.items() if "2026-10-16" <= d <= "2026-10-30"}
+    assert len(gap) == 11 and set(gap.values()) == {"未知"}
+    assert cells["2026-10-15"] == "补跑" and cells["2026-11-02"] == "按时"                 # 补跑的那一天照样有格子
+    (world.log_dir / "cron.log").write_text("retention: no timestamp here\n2026-11-04 00:30:00 END=2026-11-03 LAST=2026-11-02 open=1\n"
+                                            "2026-11-04 02:00:00 done 2026-11-03\n2026-11-07 02:53:01 done 2026-11-06\n")
+    export(world, now=datetime(2026, 11, 6, 18, 5, tzinfo=UTC))
+    cells = {c["date"]: c["cell"] for c in doc(world, "judge/reconcile_system.json")["data"]["days"]}
+    assert cells["2026-11-03"] == "按时" and cells["2026-11-02"] == "未知" and cells["2026-11-04"] == "未运行"   # 没有时刻的行不算第一行
+
+
+def test_b6_scoreboard_is_ordered_by_the_preregistered_date(world, tmp_path, monkeypatch):
+    c = {"prereg": "x.md", "alpha_one_sided": 0.0125, "z_downgrade": 1.645,
+         "objects": {"AAA_late": {"first_as_of": "2026-12-01", "horizon": "5d"}, "ZZZ_early": {"first_as_of": "2026-10-01", "horizon": "5d"},
+                     "MMM_same_day": {"first_as_of": "2026-10-01", "horizon": "5d"}}}
+    p = tmp_path / "consts.json"
+    p.write_text(json.dumps(c))
+    monkeypatch.setattr(build, "M1_CONSTANTS", p)
+    export(world)
+    d = doc(world, "judge/scoreboard.json")["data"]
+    assert [r["object"] for r in d["rows"]] == ["MMM_same_day", "ZZZ_early", "AAA_late"] and "前瞻起点日期" in d["order_note"]

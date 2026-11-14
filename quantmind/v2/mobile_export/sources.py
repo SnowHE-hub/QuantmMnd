@@ -194,6 +194,23 @@ def cron_events(paths: Paths) -> list[dict] | None:
     return out
 
 
+def cron_log_start(paths: Paths) -> str | None:
+    """cron.log 第一行（带时刻的那一行）的日期，也就是这份日志从哪天开始记的。日志被覆盖或轮转之后，这一天之前的日子查不到记录。
+
+    不用“所有事件日期的最小值”：日志里补跑旧日期的一行（END=更早的日子）会把它拉到日志根本没覆盖的地方（Judge B5 的 C2）。
+    """
+    p = paths.log_dir / "cron.log"
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                m = _CRON_RE.match(ln)
+                if m:
+                    return m.group(1)[:10]
+    except OSError:
+        return None
+    return None
+
+
 def last_done(events: list[dict] | None) -> str | None:
     """所有 done <日期> 里最大的那个，不是最后一行：晚完成的日子不会被漏掉。"""
     done = [e["date"] for e in events or [] if e["kind"] == "done"]
