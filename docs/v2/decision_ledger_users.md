@@ -177,6 +177,20 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 | C2 / 事后改动 20.2 | 重跑时认出“上一次已经截好（或补好换行符）但没登记，之后链又写了”：补写 `done`，链和后来的事件一个字节不动；接着若又有半行，同一次运行里另起一对 `intent`、`done`。主链和用户链同一段代码 | `users._finished_then_appended`、`_hash_chain`、`repair_chain_tail` | `test_c2_b7_a_finished_but_unlogged_repair_…`（主链、用户链 × 半行、少换行）、`test_c2_b7_then_a_new_torn_tail_…`（Judge 的 t3b）、`test_c2_b7_one_condition_off_…`（`.bin` 不在、那一行不是规范化写法、哈希断了：拒绝且文件不变） |
 | J28 | `torn` 是普通文件、指向别处的符号链接、悬空的符号链接：拒绝，链和别处都不动 | `repair_chain_tail` 开头（B6 就有） | `test_j28_torn_that_is_not_a_plain_directory_is_refused` |
 
+### 2.7 隐私闸的豁免和吃整个数：生产零影响的核对（APP-B8）
+
+规则见预登记事后改动 22 和《隐私闸对照表》`docs/v2/privacy_gate.md`。这里只记“合入之后冻结内容会不会变”的核对。
+
+**冻结逐日重放**（照 Judge B7 的 `hist.sh`）：13 个有真实源文件的决策日（10-22、10-23、10-27 到 10-30、11-05、11-06、11-09 到 11-13），每天跑一次 `freeze --date D --allow-backfill`，integration `3127911`（B7）和本次 `5038ac3` 各写一份空账本；时钟钉在 2026-11-15T00:00Z，代码版本钉成同一个字符串；在只读沙盒里跑（`/home/lenovo` 只读，只有我的临时目录可写，没有网络，账本副本 bind 到生产账本的路径上）。结果：
+
+- 退出码逐日相同（12 天 3，11-13 是 0），标准输出和标准错误逐日相同；
+- 两份 `chain.jsonl` **逐字节相同**：65 条记录，1861684 字节，2996 个条目，40 个 ok 段、25 个 missing 段，两边都有 42 处“〔已隐去〕”；`head.json` 相同。
+- 也就是说，在这 13 天的真实源文件上，事后改动 22 的豁免、吃整个数、补的写法，一个字节都没有改变冻结内容（“少遮”一处也没有出现，因为这 13 天的源文件里没有被豁免的写法）。
+
+**字符串级的核对**：Judge B7 的 `measure_all`（13 天、101446 个字符串），同时拿 `3127911` 的 `privacy.py` 对照：B8 比 B7 多拦 0、少拦 0、脱敏结果不同 0，导出被拦 0。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{setup.sh,hist.sh,hist.log}`、`~/c3_scratch/app_b5/gate/{measure_b8.py,measure_b8.out}`。
+
 另外顺手修了 Judge B4 第 3.2、3.3 节列的三处原有小事（不是条件，B4 之前就如此）：追加时写入返回的字节数不对（短写）就不再写键文件、`index.json`、`head.json`，抛错，链尾留下的半行按事后改动 19 处理；写失败之后链文件也回到 444；整个重建索引时旧索引搬到每次不同名的 `index.old.<pid>.<随机>`，被杀之后留下的旧目录不再挡住同一个 pid 的下一次重建（留下的不删）。测试 `test_b6_a_short_append_write_…`、`test_b6_a_leftover_old_index_…`，在之前的代码上都失败。
 
 ## 3. 没有实现的（口径不变，见增补 W15.7）
