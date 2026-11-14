@@ -202,7 +202,7 @@ Judge 的 `probe_mem.py` 我没有原样重跑：它的夹具用的是导出里�
 
 客户端要的字段里**补不了的两项**：
 
-- `review`（复盘）：恒为空。复盘的导出排在 11-21，现在没有来源。
+- `review`（复盘）：恒为空。APP-B5 加了 `research/review.json`，但它恒为 `missing`：复盘是桌面接口收到请求时现算的，磁盘上没有产物，导出不替它算（《手机快照导出》第 12 节）。
 - `failure.runbook`（处置手册链接）：恒为空。手册 `reliability.md` 不在这个检出里，手机上也没有能打开它的地方。
 
 客户端原来的 `system.freeze_state` 是一个值，而各段的冻结方式可以不同，所以没有给。每张卡片上有自己的 `freeze_state`。

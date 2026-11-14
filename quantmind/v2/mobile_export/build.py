@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -392,6 +394,237 @@ def veto_doc(ctx: Ctx) -> dict:
     return doc | {"data": {k: doc["data"][k] for k in keep}}
 
 
+# ---------------------------------------------------------------------------- APP-B5：对账、记分牌、个股详情、复盘
+RECONCILE_DAYS = 20
+SRC_RECONCILE = "夜间更新的运行记录和账本的冻结事件"
+CELLS = ("按时", "晚到", "补跑", "失败", "未运行", "未知")
+M1_CONSTANTS = Path(__file__).resolve().parents[3] / "docs/v2/prereg/M1_constants.json"
+SRC_SCOREBOARD = "预登记的常数文件（M1 前瞻判定）"
+SCOREBOARD_NO_SOURCE = [
+    {"object": "相对 Ridge 的增益", "reason": "没有机器可读的来源：结论只在 M1 材料的文字里"},
+    {"object": "退出规则 X1 对 X0", "reason": "没有接：竞技场的确认性结论要读竞技场的批次产物，导出本阶段不读它"},
+    {"object": "止损方案", "reason": "没有机器可读的来源：探索性结果只在 M1 材料的文字里"},
+    {"object": "四维合成", "reason": "没有机器可读的来源：前瞻还没有判定文件"},
+    {"object": "否决规则", "reason": "没有接：事件研究的结论在研究报告里，没有常数文件"},
+    {"object": "大脑标记", "reason": "没有机器可读的来源"},
+    {"object": "态势 v4", "reason": "没有机器可读的来源：影子运行，没有判定文件"},
+]
+STOCK_SECTIONS = ("premarket", "paper_orders", "brain")          # 否决段不逐条展示（事后改动 8），不进个股详情
+PILLAR_CN = {"fundamental": "基本面", "events": "消息事件", "flow": "资金情绪", "price": "量价波动"}      # 与 pillars/spec.py 相同；这里不导入评分模块
+VETO_CN = {"veto_investigation": "立案调查", "veto_audit_nonstd": "非标审计意见", "veto_st": "ST 或 *ST", "veto_holder_reduction": "大股东减持",
+           "veto_unlock": "限售解禁", "veto_delisting_risk": "退市风险"}
+SRC_PILLARS = "当日的四维评分文件（夜间生产算好的，不是冻结版）"
+COMPOSITE_NOTE = "四维合成分是等权占位，未经验证"
+DIRECTION_NOTE = "方向是常规解读，不是已验证的预测方向"
+NO_RAW_VALUE = "子项的原值没有导出：导出不读子项的单位表，分不出哪些原值是价位，所以一律只给子项分、方向和贡献"
+NO_PRICES = "走势没有导出：导出不读行情文件"
+NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
+NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
+NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
+DRIVER = wl.record({"feature": wl.text(41, re.compile(r"^[a-z][a-z0-9_]{1,40}$")), "subscore": wl.num(0, 1), "direction": wl.integer(-1, 1),
+                    "contribution": wl.num(-100, 100)})        # 驱动子项的白名单：没有 value（原值）
+
+
+def reconcile_system(ctx: Ctx) -> dict:
+    """judge/reconcile_system.json：最近 20 个交易日，系统承诺（产物在结果可见前到齐、各段冻结）对实际。一天一格。
+
+    格子只取自运行日志和冻结事件，不推断：日志里没有这一天写“未运行”，说明不了是不是关机；日志够不着的日子写“未知”。
+    """
+    days = [x for x in ctx.cal.days if x <= ctx.e][-RECONCILE_DAYS:]
+    first_logged = min((x["date"] for x in ctx.events), default=None) if ctx.events else None
+    frz: dict = {}
+    ledger_ok = bool(ctx.chain.get("hash_ok")) and not verify_failed(ctx)
+    for r in (ctx.chain["rows"] if ledger_ok else []):
+        if r.get("kind") == "freeze":
+            f = frz.setdefault(r["decision_date"], {"sections": set(), "ok": 0, "backfilled": 0})
+            f["sections"].add(r.get("section"))
+            if r.get("status") == "ok":
+                f["ok"] += 1
+                f["backfilled"] += bool(r.get("backfilled"))
+    cells = []
+    for d in days:                   # 原因文字是固定的几句：裁判层不转述运行日志的原话（原话只进 ops/）
+        vis = ctx.cal.result_visible_at(d)
+        prod = production_state(ctx, d)
+        det = prod["detail"]
+        if ctx.events is None:
+            cell, why = "未知", "读不到运行记录"
+        elif prod["status"] == "missing" and (first_logged is None or d < first_logged):
+            cell, why = "未知", "运行记录够不着这一天"
+        elif prod["status"] == "ok":
+            late = parse_ts(prod["arrived_at"]) >= vis
+            started_late = bool(det.get("started_at")) and parse_ts(det["started_at"]) >= vis
+            cell = "补跑" if late and started_late else "晚到" if late else "按时"
+            why = {"补跑": "结果可见之后才开始运行", "晚到": "产物在结果可见之后才到齐"}.get(cell)
+            if det.get("retried_after_failure"):
+                why = "；".join(x for x in (why, "失败后重试成功") if x)
+        elif prod["status"] == "failed":
+            cell, why = "失败", "这一天的数据更新没有完成"
+        elif prod["status"] == "missing":
+            cell, why = "未运行", "运行记录里没有这一天"
+        else:
+            cell, why = "未知", "查不到这一天数据更新的状态（可能还在运行，或在等待）"
+        f = frz.get(d) or {"sections": (), "ok": 0, "backfilled": 0}            # 链可信而这一天没有冻结事件：给 0；链不可信：给空
+        cells.append({"date": d, "cell": cell, "reason": why, "arrived_at": prod["arrived_at"], "result_visible_at": iso(vis),
+                      "frozen_ok": f["ok"] if ledger_ok else None, "frozen_sections": len(f["sections"]) if ledger_ok else None,
+                      "frozen_backfilled": f["backfilled"] if ledger_ok else None})
+    n = Counter(c["cell"] for c in cells)
+    data = {"promise": ["每个交易日的产物在结果可见前到齐", "各段都冻结", "冻结是实时的，不是补建的"], "days": cells, "n_days": len(cells),
+            "on_time": n["按时"], "by_cell": {k: n[k] for k in CELLS},
+            "frozen_note": None if ledger_ok else "账本链读不了或校验没有通过，冻结情况没有给出",
+            "cell_note": "“未运行”只说明运行记录里没有这一天，说明不了原因（关机、补跑没有发生等），所以不写成“关机”"}
+    return ctx.env("ok", SRC_RECONCILE, as_of=ctx.e, data=data)
+
+
+def scoreboard(ctx: Ctx) -> dict:
+    """judge/scoreboard.json：只放预登记写定的东西。前瞻数不算、不显示；档位不由导出推断。"""
+    c = src.read_json(M1_CONSTANTS)
+    if not isinstance(c, dict) or not isinstance(c.get("objects"), dict):
+        return ctx.env("missing", SRC_SCOREBOARD, reason="读不到预登记的常数文件")
+    rows = []
+    for name, o in sorted(c["objects"].items()):
+        if not isinstance(o, dict):
+            continue
+        rows.append({"object": name, "horizon": o.get("horizon"), "forward_since": o.get("first_as_of"), "segment_weeks": o.get("segment_weeks"),
+                     "looks_at_segments": o.get("looks"), "look_boundaries": o.get("z_look"), "research_ic": o.get("theta_R"),
+                     "breakeven_ic": o.get("theta_BE"), "min_weeks_to_decide": o.get("d_min_weeks"),
+                     "tier": None, "tier_note": "档位由判定报告给出，导出不推断；现在没有读到判定报告",
+                     "forward": None, "forward_note": "前瞻数不显示：导出不计算前瞻标签；两次看点之间按预登记也不该显示",
+                     "trials": None, "trials_note": "未计算"})
+    # prereg 只给名字，不给文件路径（契约第 6 节）
+    data = {"prereg": "M1 前瞻判定的预登记", "alpha_one_sided": c.get("alpha_one_sided"), "z_downgrade": c.get("z_downgrade"), "rows": rows,
+            "not_available": SCOREBOARD_NO_SOURCE, "order_note": "按对象名排，不按收益排"}
+    return ctx.env("ok", SRC_SCOREBOARD, as_of=ctx.e, data=data)
+
+
+def stock_file(ticker: str) -> str:
+    return "stock_" + ticker.lower().replace(".", "_") + ".json"
+
+
+def pillars_rule_version() -> str | None:
+    """盘前名单用的是哪一版四维评分：premarket.yaml 指定的，没指定就是 pillars.yaml 的当前版（与 premarket/build.py 同一条规则）。"""
+    try:
+        import yaml
+        pm = yaml.safe_load((REPO / "configs/v2/premarket.yaml").read_text(encoding="utf-8")) or {}
+        rv = (pm.get("inputs") or {}).get("pillars_rule_version")
+        return str(rv or yaml.safe_load((REPO / "configs/v2/pillars.yaml").read_text(encoding="utf-8"))["rule_version"])
+    except Exception:  # noqa: BLE001  读不到配置就当作没有评分文件，不猜
+        return None
+
+
+def _split(v) -> list[str]:
+    return [x for x in v.split(",") if x] if isinstance(v, str) else []
+
+
+def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
+    """当日评分文件里这几只票的四维拆解。返回 {"status", "reason", "rows": {代码: 行}}。
+
+    只读这几列、这几行；不读特征文件，不现算子项分。那一天没有评分文件就是没有，不拿更早的顶替，只说最近一份是哪天。
+    """
+    rv = pillars_rule_version()
+    base = ctx.paths.data_root / "v2/pillars/scores" / (rv or "_")
+    p = base / f"{ctx.d}.parquet"
+    if rv is None or not p.is_file():
+        last = max((x.stem for x in base.glob("2*.parquet") if x.stem < ctx.d and src.DATE_RE.match(x.stem)), default=None) if rv else None
+        return {"status": "missing", "reason": f"{ctx.d} 没有四维评分文件" + (f"。最近一份是 {last}，不拿它顶替" if last else ""), "rows": {}}
+    cols = ["in_pool", "industry_sw_l1", "composite_eqw", "veto_rules", "veto_unknown"]
+    cols += [f"{k}_{p_}" for p_ in PILLAR_CN for k in ("score", "coverage", "n", "drivers")]
+    try:
+        import pandas as pd
+        sc = pd.read_parquet(p, columns=cols)
+        sc = sc.loc[[t for t in tickers if t in sc.index]]
+    except Exception as ex:  # noqa: BLE001  只记类型
+        return {"status": "failed", "reason": f"四维评分文件读不了（{type(ex).__name__}）", "rows": {}}
+    rows = {}
+    for t, r in sc.iterrows():
+        rec = {k: (None if v is None or (isinstance(v, float) and v != v) else v) for k, v in r.items()}
+        rows[str(t)] = rec
+    return {"status": "ok", "reason": None, "rows": rows}
+
+
+def _pillar_block(rec: dict | None, fail: dict) -> tuple[dict | None, str | None, list]:
+    """一只票的四维拆解：(块, 不给块时的原因, 覆盖率不足的维度)。全部字段过白名单。"""
+    if rec is None:
+        return None, fail["reason"] if fail["status"] != "ok" else "这只票不在今天的研究池，四维评分不计算", []
+    if not rec.get("in_pool"):
+        return None, "这只票不在今天的研究池，四维评分不计算", []
+    dims, thin = {}, []
+    for p, cn in PILLAR_CN.items():
+        score, cov = wl.num(-1, 101)(rec.get(f"score_{p}")), wl.num(0, 1)(rec.get(f"coverage_{p}"))
+        n = wl.text(12, re.compile(r"^\d{1,3}/\d{1,3}$"))(rec.get(f"n_{p}"))
+        try:
+            raw = json.loads(rec[f"drivers_{p}"]) if isinstance(rec.get(f"drivers_{p}"), str) else None
+        except ValueError:
+            raw = None
+        drivers = [d for d in (DRIVER(x) for x in (raw or [])[:3]) if d is not wl.DROP and d.get("feature")]
+        score = None if score is wl.DROP else score
+        if score is None:
+            thin.append(cn)
+        dims[p] = {"name": cn, "score": score, "coverage": None if cov is wl.DROP else cov, "n_available": None if n is wl.DROP else n,
+                   "drivers": drivers if score is not None else [],
+                   "reason": None if score is not None else "可用子项不足一半（覆盖率低于 50%），这一维不给分"}
+    comp = wl.num(-1, 101)(rec.get("composite_eqw"))
+    ind = wl.text(40)(rec.get("industry_sw_l1"))
+    return {"industry_sw_l1": None if ind is wl.DROP else ind, "in_pool": True, "composite_eqw": None if comp is wl.DROP else comp,
+            "composite_note": COMPOSITE_NOTE, "direction_note": DIRECTION_NOTE, "raw_value_note": NO_RAW_VALUE, "dims": dims}, None, thin
+
+
+def stock_docs(ctx: Ctx, research: dict) -> dict:
+    """research/stock_<代码>.json：今天出现在名单上的每只票一个文件，加一个目录 stocks.json（产品方案 5.2，契约 4.2）。
+
+    “为什么在名单上”来自已经过白名单的冻结卡片（冻结时的版本）；四维拆解来自当日的评分文件（不是冻结版）。两者分开标来源。
+    这棵树成员也可能读到：这里没有任何个人内容，我自己的记录在“我的”那棵树里。
+    """
+    by: dict = {}
+    for sec in STOCK_SECTIONS:
+        doc = research[CARD_SECTIONS[sec]]
+        if doc["status"] not in ("ok", "stale"):
+            continue
+        for c in doc["data"]["cards"]:
+            if c.get("ticker"):                              # 合并委托这类没有单一代码、或代码没过白名单的，不建个股文件
+                by.setdefault(c["ticker"], []).append((sec, c))
+    pil = read_pillars(ctx, sorted(by)) if by else {"status": "ok", "reason": None, "rows": {}}
+    m1 = src.read_json(M1_CONSTANTS)
+    system = ["产生盘前名单的模型，前瞻判定还没有结论；档位和看点见记分牌"]
+    if isinstance(m1, dict) and m1.get("z_downgrade") is not None:
+        system.append("降级线和下线线是预登记写定的，不由页面推断；数值见记分牌")
+    out, index = {}, []
+    for t in sorted(by):
+        cards = by[t]
+        rec = pil["rows"].get(t)
+        block, why, thin = _pillar_block(rec, pil)
+        flags = [f for sec, c in cards if sec == "premarket" for f in (c["detail"].get("risk_flags") or [])]
+        brain = [{"action": c["action"], "rationale": c["rationale"], "item_id": c["item_id"]} for sec, c in cards if sec == "brain"]
+        veto = None
+        if block is not None:
+            veto = {"hits": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_rules")) if r in VETO_CN],
+                    "unknown": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_unknown")) if r in VETO_CN],
+                    "note": "“无法核查”不算未命中"}
+        data = {"ticker": t, "name": next((c["name"] for _s, c in cards if c.get("name")), None), "decision_date": ctx.d,
+                "on_lists": [{"section": sec, "title": TITLES[sec], "item_id": c["item_id"], "view_ref": c["view_ref"], "action": c["action"],
+                              "side_class": c["side_class"], "rationale": c["rationale"], "evidence_count": c["evidence_count"],
+                              "freeze_state": c["freeze_state"], "detail": c["detail"]} for sec, c in cards],
+                "on_lists_note": "以下是冻结时的版本", "evidence_note": NO_EVIDENCE,
+                "pillars": block, "pillars_reason": why, "pillars_source": SRC_PILLARS,
+                "wrong_if": {"system": system,
+                             "stock": {"veto": veto, "veto_note": None if veto is not None else "没有当日评分，否决命中和无法核查项给不出",
+                                       "thin_pillars": thin, "risk_flags": flags, "brain": brain},
+                             "price": None, "price_note": NO_PRICE_LAYER,
+                             "mine_note": "我写下的证伪条件在我自己的决策日志里，不在这个文件里"},
+                "prices": None, "prices_note": NO_PRICES}
+        out[stock_file(t)] = ctx.env("ok", SRC_FREEZE + "；" + SRC_PILLARS, data=data,
+                                     labels=["待验证"] if block is not None else [],
+                                     notes=["“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版", COMPOSITE_NOTE])
+        index.append({"ticker": t, "name": data["name"], "file": stock_file(t), "sections": [sec for sec, _c in cards],
+                      "has_pillars": block is not None})
+    out["stocks.json"] = ctx.env("ok", SRC_FREEZE, data={"decision_date": ctx.d, "stocks": index,
+                                                         "pillars_status": pil["status"], "pillars_reason": pil["reason"]})
+    return out
+
+
+def review_doc(ctx: Ctx) -> dict:
+    return ctx.env("missing", "桌面的复盘接口（没有落盘的产物）", reason=NO_REVIEW)
+
+
 # ---------------------------------------------------------------------------- 汇总
 def _recordable(ctx: Ctx, deadline: str) -> dict:
     """现在还能不能记。这是写快照那一刻的判断；之后手机要自己拿 act_deadline 再比一次。"""
@@ -557,8 +790,8 @@ def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
     """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。"""
     research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
-                     "paper_summary.json": judge_paper(ctx)},
-           "research": research,
+                     "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx)},
+           "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
     trees: dict = {}
