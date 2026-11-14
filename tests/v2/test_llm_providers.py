@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
+from llm_budget_testcfg import llm_test_cfg
 
 from quantmind.line_a.harness import llm as hl
 from quantmind.v2 import llm_keys
@@ -152,7 +153,7 @@ TEST_EXPIRES_ON = "2026-12-31"          # 测试用的资源包到期日（仓�
 
 
 def _cfg(tmp_path, expires_on: str | None = TEST_EXPIRES_ON) -> dict:
-    cfg = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+    cfg = llm_test_cfg()                 # 仓库 yaml 的价格与上限 + 测试自己的 Claude 窗口（yaml 续期不影响这里）
     cfg["ledger_dir"] = str(tmp_path / "ledger")
     for pack in cfg["glm"]["packs"].values():
         pack["expires_on"] = expires_on
@@ -709,6 +710,21 @@ def test_n3_glm_expiry_uses_beijing_date():
         g.check("glm", "glm-5.3-flash", 10, 10)
     g = hl.ProviderBudget(cfg, ledger_dir=Path("/nonexistent-ledger-dir"))
     assert g.today_bj() == hl.datetime.now(hl.BJ).strftime("%Y-%m-%d")
+
+
+@pytest.mark.parametrize(("iso", "utc_day", "bj_day"), [
+    ("2026-11-02T20:00:00+00:00", "2026-11-02", "2026-11-03"),       # 北京已经是第二天
+    ("2026-11-03T15:59:59+00:00", "2026-11-03", "2026-11-03"),       # 北京当天最后一秒
+    ("2026-11-03T16:00:00+00:00", "2026-11-03", "2026-11-04"),       # 北京零点
+])
+def test_default_today_is_utc_date_and_today_bj_is_beijing_date(tmp_path, llm_clock, iso, utc_day, bj_day):
+    """不注入时：today 取 UTC 日期（Claude 窗口按账本 utc 日期计），today_bj 取北京日期（GLM 资源包到期日）。
+    时钟放在两个日期不同的时刻，两者搞反就失败；固定时钟的缺省时刻两个日期相同，发现不了。"""
+    llm_clock(iso)
+    g = hl.ProviderBudget(_cfg(tmp_path), ledger_dir=Path("/nonexistent-ledger-dir"))
+    assert (g.today(), g.today_bj()) == (utc_day, bj_day)
+    only = hl.ProviderBudget(_cfg(tmp_path), ledger_dir=Path("/nonexistent-ledger-dir"), today=lambda: "2026-01-01")
+    assert (only.today(), only.today_bj()) == ("2026-01-01", "2026-01-01")     # 只注入 today 时两者取同一个
 
 
 def test_n4_glm_exactly_full_pack_allowed_one_more_refused(tmp_path):

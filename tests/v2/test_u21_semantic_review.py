@@ -7,13 +7,13 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
+from llm_budget_testcfg import llm_test_cfg
 
 from quantmind.line_a.harness.llm import BudgetExceededError, PrivateContentError
 from quantmind.v2.assistant import semantic_review as SR  # noqa: N812
 
 ROOT = Path(__file__).resolve().parents[2]
-CFG = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+CFG = llm_test_cfg()                     # 仓库 yaml 的价格、上限、目录 + 测试自己的 Claude 窗口（yaml 续期不影响这里）
 FX = json.loads((Path(__file__).with_name("fixtures") / "assistant_s1_smoke_600519_20261026.json").read_text(encoding="utf-8"))
 OUT = json.loads(FX["model_output"])
 EV = FX["evidence"]

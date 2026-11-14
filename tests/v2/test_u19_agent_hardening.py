@@ -16,11 +16,19 @@ from pathlib import Path
 
 import httpx
 import pytest
-import yaml
+from llm_budget_testcfg import llm_test_cfg, pin_test_windows, shipped_cfg
 from pydantic import BaseModel
 
 from quantmind.line_a.harness import llm as hl
-from quantmind.line_a.harness.loop import DATA_NOTICE, STOP_REASONS, RoleSpec, StopReason, Tool, example_args, run_role
+from quantmind.line_a.harness.loop import (
+    DATA_NOTICE,
+    STOP_REASONS,
+    RoleSpec,
+    StopReason,
+    Tool,
+    example_args,
+    run_role,
+)
 
 # 账本行的 utc 由 llm.py 读时钟写；这里所有测试都用固定时钟（conftest 的 llm_clock），结果不随运行日期变
 pytestmark = pytest.mark.usefixtures("llm_clock")
@@ -37,16 +45,21 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
 
 
-def _shipped() -> dict:
-    return yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+def _tmp_ledgers(cfg: dict, tmp_path) -> dict:
+    cfg["ledger_dir"] = str(tmp_path / "u16_ledger")
+    cfg["claude_agent_eval"]["ledger_dir"] = str(tmp_path / "agent_ledger")
+    return cfg
 
 
 # ============================================================================ G0 独立预算桶
 def _cfg(tmp_path) -> dict:
-    cfg = _shipped()
-    cfg["ledger_dir"] = str(tmp_path / "u16_ledger")
-    cfg["claude_agent_eval"]["ledger_dir"] = str(tmp_path / "agent_ledger")
-    return cfg
+    """仓库 yaml 的价格与上限 + 测试自己的 Claude 窗口（yaml 续期不影响用它的测试）。"""
+    return _tmp_ledgers(llm_test_cfg(), tmp_path)
+
+
+def _shipped_cfg(tmp_path) -> dict:
+    """仓库 yaml 原样（含窗口），只换账本目录。只给"续期钉子"用。"""
+    return _tmp_ledgers(shipped_cfg(), tmp_path)
 
 
 def _row(cost, utc="2026-11-02T00:00:00+00:00", **kw):
@@ -71,7 +84,8 @@ def _agent_llm(tmp_path, guard, **kw):
 
 
 def test_g0_shipped_buckets_and_u16_bucket_unchanged():
-    cfg = _shipped()
+    # 续期钉子：llm_budget.yaml 的窗口续期时，这里要一起改（两个窗口的起止日）
+    cfg = shipped_cfg()
     assert cfg["claude"]["cap_usd"] == 80.0 and cfg["claude"]["window"] == {"start": "2026-10-31", "end": "2026-11-14"}
     assert cfg["ledger_dir"].endswith("/v2/llm_external/ledger")                       # U16 的账本目录不变
     a = cfg["claude_agent_eval"]
@@ -120,9 +134,10 @@ def test_g0_agent_bucket_spend_counts_by_row_utc_date(tmp_path, monkeypatch, llm
 
 
 def test_g0_agent_cap_20_and_window_30(tmp_path, monkeypatch):
+    # 续期钉子：llm_budget.yaml 的窗口续期时，这里要一起改（窗口内的 2026-11-02、窗口后的 2026-12-01、账本行的日期）
     net = ClaudeNet()
     monkeypatch.setattr(httpx, "post", net)
-    cfg = _cfg(tmp_path)
+    cfg = _shipped_cfg(tmp_path)
     (tmp_path / "agent_ledger").mkdir()
     (tmp_path / "agent_ledger" / "old.jsonl").write_text(_row(19.999), encoding="utf-8")
     g = hl.ProviderBudget(cfg, bucket="claude_agent_eval", today=lambda: "2026-11-02")
@@ -688,6 +703,8 @@ def test_b4_golden_request_bytes_identical_to_a94de23(tmp_path, monkeypatch, mak
     spec = importlib.util.spec_from_file_location("u19_golden_scenarios", GOLDEN_DIR / "scenarios.py")
     sc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sc)
+    sc_cfg = sc._cfg                     # 场景文件的哈希记在金标准里，不能改它：在这里把它读到的窗口换成测试窗口
+    monkeypatch.setattr(sc, "_cfg", lambda root, tmp: pin_test_windows(sc_cfg(root, tmp)))
     got = sc.run_all(ROOT, tmp_path, monkeypatch, make_ref, assistant_sources, scripted)
     assert sorted(got) == sorted(gold)
     assert {"u16/RC.body", "u16/RG.body", "u16/RGX.body", "loop/timeouterror.req1", "loop/sockettimeout.req1", "loop/etimedout.req1",
@@ -1051,7 +1068,8 @@ def test_r4_nan_cap_of_other_bucket(tmp_path, monkeypatch):
 
 def test_r4_shipped_and_valid_caps_pass(tmp_path):
     """现有 yaml 的所有桶都通过；整数可以；0 也通过，但每次调用都超上限。"""
-    cfg = _cfg(tmp_path)
+    # 续期钉子：llm_budget.yaml 的窗口续期时，这里要一起改（窗口内的 2026-11-02）
+    cfg = _shipped_cfg(tmp_path)
     assert cfg["claude_global"]["buckets"] == ["claude", "claude_agent_eval"]
     for b in cfg["claude_global"]["buckets"]:
         hl.ProviderBudget(cfg, bucket=b)
