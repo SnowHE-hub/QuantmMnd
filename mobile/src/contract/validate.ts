@@ -383,11 +383,15 @@ const vHoldingRow = exact({
   action: str,
 })
 export const vHoldingsPage = exact({ as_of: date, whitelist: oneOf('hr-1'), holdings: arr(vHoldingRow) })
+// 记录编号和摘要只许约定的字符集和长度（Judge C5 复核的 F-1）：它们不显示，但会落地，不能借它们夹带文字
+const pattern = (re: RegExp, what: string): Check => (x, p) => (typeof x === 'string' && re.test(x) ? null : `${p} 不是${what}`)
+const vRowId = pattern(/^pv:[0-9a-f]{16}:[0-9a-f]{16}$/, '记录编号（pv:16 位十六进制:16 位十六进制）')
+const vDigest = pattern(/^[0-9a-f]{64}$/, '64 位十六进制的摘要')
 export const vHoldingsData = exact({
   page: vHoldingsPage,
   page_raw: str,
-  view: nullable(exact({ page: str, decision_date: date, digest: str })),
-  items: arr(exact({ ticker: vTicker, decision_item_id: str })),
+  view: nullable(exact({ page: oneOf('diagnosis_ratio'), decision_date: date, digest: vDigest })),
+  items: arr(exact({ ticker: vTicker, decision_item_id: vRowId })),
   recordable: bool,
   notes: arr(str),
 })

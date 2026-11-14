@@ -2,7 +2,7 @@ import { lagOf, type PhoneExpected } from '../contract/calendar'
 import type { HoldingsRatioData, HoldingsRatioDoc, Status } from '../contract/types'
 import { HOLD_ACTIONS, STATUSES } from '../contract/types'
 import { findViolation } from '../contract/privacy'
-import { findDuplicateKey } from '../contract/strictJson'
+import { jsonShapeProblem } from '../contract/strictJson'
 import { vHoldingsData } from '../contract/validate'
 import type { ViewState } from '../contract/viewState'
 
@@ -60,8 +60,8 @@ export function checkHoldingsPage(page: HoldingsRatioData['page']): string | nul
 /** 解析并核对。返回文件，或者拒收的原因（拒收的不落地、不显示） */
 export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } | { ok: false; reason: string } {
   // 重复的键：JSON.parse 会悄悄取后一个，前一个原样留在原文里落地。出现了就整份不要
-  const dup = findDuplicateKey(raw)
-  if (dup) return { ok: false, reason: `持仓比例版里有重复的键（${dup}），整份没有保存` }
+  const shape = jsonShapeProblem(raw)
+  if (shape) return { ok: false, reason: `持仓比例版${shape}，整份没有保存` }
   let x: unknown
   try {
     x = JSON.parse(raw)
@@ -97,8 +97,8 @@ export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } 
   if (pageErr) return { ok: false, reason: `持仓比例版的内容不合规矩（${pageErr}），整份没有保存` }
   const notesErr = findViolation(data.notes, '$.data.notes')
   if (notesErr) return { ok: false, reason: `持仓比例版的说明里有金额样式的内容（${notesErr}），整份没有保存` }
-  const dupRaw = findDuplicateKey(data.page_raw)
-  if (dupRaw) return { ok: false, reason: `持仓比例版的 page_raw 里有重复的键（${dupRaw}），整份没有保存` }
+  const shapeRaw = jsonShapeProblem(data.page_raw)
+  if (shapeRaw) return { ok: false, reason: `持仓比例版的 page_raw ${shapeRaw}，整份没有保存` }
   let fromRaw: unknown
   try {
     fromRaw = JSON.parse(data.page_raw)
@@ -108,6 +108,13 @@ export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } 
   if (!same(fromRaw, data.page)) return { ok: false, reason: '持仓比例版的 page_raw 和 page 对不上，没有保存' }
   if (doc.as_of !== data.page.as_of) return { ok: false, reason: '持仓比例版外层的日期和页面里的日期不一致，没有保存' }
   if (data.view !== null && data.items.length !== data.page.holdings.length) return { ok: false, reason: '持仓比例版的记录编号和持仓行对不上，没有保存' }
+  // 记录编号和持仓行一一对应、次序相同；编号的前 16 位是摘要的前 16 位（mobile_gateway.md 6.4）
+  if (data.view === null && data.items.length > 0) return { ok: false, reason: '持仓比例版没有旁路事件却带着记录编号，没有保存' }
+  for (let i = 0; i < data.items.length; i++) {
+    const it = data.items[i]
+    if (it.ticker !== data.page.holdings[i].ticker) return { ok: false, reason: '持仓比例版的记录编号和持仓行的次序对不上，没有保存' }
+    if (data.view !== null && it.decision_item_id.slice(3, 19) !== data.view.digest.slice(0, 16)) return { ok: false, reason: '持仓比例版的记录编号和摘要对不上，没有保存' }
+  }
   return { ok: true, doc: { ...doc, data } }
 }
 

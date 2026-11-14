@@ -238,7 +238,50 @@ tasks.register('qmGenerateGwRes') {
 }
 
 // 发布构建前检查签名的环境变量。口令不落在任何文件里。
+// Android Gradle 插件的注入签名属性（-Pandroid.injected.signing.store.file 等，Android Studio 的"生成签名包"向导用的就是它们）
+// 会盖掉 signingConfig，让包用别的 keystore 签名，而上面的检查查的还是环境变量里那一把（Judge C5 复核的 F-2）。出现任何一个就失败。
+def qmInjectedSigning = {
+    def names = (project.properties.keySet() + gradle.startParameter.projectProperties.keySet())
+            .collect { it.toString() }.findAll { it.startsWith('android.injected.signing') }.unique().sort()
+    if (names) {
+        throw new GradleException("发布构建不接受注入的签名属性（${names.join('、')}）。签名只用环境变量 QM_KEYSTORE 指定的 keystore，见 mobile/README.md。")
+    }
+}
+
+/** QM_KEYSTORE 里那个别名的证书的 SHA-256（十六进制） */
+def qmExpectedSignerSha256 = {
+    def alias = System.getenv('QM_KEY_ALIAS') ?: 'qmm'
+    def store = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType())
+    new File(relKs).withInputStream { store.load(it, System.getenv('QM_KEYSTORE_PASS').toCharArray()) }
+    def cert = store.getCertificate(alias)
+    if (cert == null) {
+        throw new GradleException("keystore 里没有别名 ${alias} 的证书。")
+    }
+    return java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).encodeHex().toString()
+}
+
+/** 打包之后：包里的签名证书必须恰好是 QM_KEYSTORE 里那个别名的证书（Judge C5 复核的 F-2） */
+def qmCheckApkSigner = { File dir ->
+    def apks = (dir.listFiles() ?: []).findAll { it.name.endsWith('.apk') }
+    if (apks.isEmpty()) {
+        throw new GradleException("打包之后在 ${dir} 里没有找到安装包，没法核对签名。")
+    }
+    def want = qmExpectedSignerSha256()
+    apks.each { apk ->
+        def res = new com.android.apksig.ApkVerifier.Builder(apk).build().verify()
+        if (!res.verified) {
+            throw new GradleException("${apk.name} 的签名校验没有通过。")
+        }
+        def got = res.signerCertificates.collect { java.security.MessageDigest.getInstance('SHA-256').digest(it.encoded).encodeHex().toString() }
+        if (got != [want]) {
+            throw new GradleException("${apk.name} 的签名证书不是 QM_KEYSTORE 里那一把（包里是 ${got.join(',')}，应为 ${want}）。")
+        }
+        logger.lifecycle("签名证书核对通过：${apk.name} SHA-256 ${want}")
+    }
+}
+
 def qmCheckReleaseSigningNow = {
+    qmInjectedSigning()
     if (!relKs) {
         throw new GradleException('发布构建要先设环境变量 QM_KEYSTORE（仓库之外的 keystore 路径）和 QM_KEYSTORE_PASS。见 mobile/README.md。')
     }
@@ -294,6 +337,10 @@ tasks.configureEach { t ->
     if (t.name ==~ /(package|sign)(Client|Probe)Release(Bundle)?/) {
         t.dependsOn('qmCheckReleaseSigning')
         t.doFirst { qmCheckReleaseSigningNow() }
+        // 打完包再核对一次：实际签名用的证书和 QM_KEYSTORE 里那一把相同
+        if (t.hasProperty('outputDirectory')) {
+            t.doLast { qmCheckApkSigner(t.outputDirectory.get().asFile) }
+        }
     }
 }
 

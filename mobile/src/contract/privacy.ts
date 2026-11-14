@@ -39,7 +39,19 @@ export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   'slippage', 'stamp', 'transfer', 'amount',
 ])
 
-/** 第一处违规的路径；没有违规返回 null。只给路径，不回显内容 */
+/** 零宽字符：U+200B、U+200C、U+200D、U+2060、U+FEFF。夹在数字和单位中间（数字和"万"之间夹一个零宽空格）会让正则对不上 */
+const ZERO_WIDTH = new RegExp(`[${String.fromCharCode(0x200b, 0x200c, 0x200d, 0x2060, 0xfeff)}]`, 'g')
+
+/**
+ * 检查之前的归一化（Judge C5 复核的 F-1）：先去掉零宽字符，再做 NFKC（全角数字、全角字母变成半角，"８５３４９２元"→"853492元"，"ＲＭＢ"→"RMB"）。
+ * 这是客户端比后端多做的一步：后端的 privacy.py 不做归一化（Python 的 \d 本来就认全角数字，但不认全角字母，也不去零宽字符）。
+ * 只用于检查；显示和落地的仍是原文。
+ */
+export function normalizeForCheck(s: string): string {
+  return s.replace(ZERO_WIDTH, '').normalize('NFKC')
+}
+
+/** 第一处违规的路径；没有违规返回 null。只给路径，不回显内容。键名和文字都先归一化再查 */
 export function findViolation(x: unknown, path = '$'): string | null {
   if (Array.isArray(x)) {
     for (let i = 0; i < x.length; i++) {
@@ -50,13 +62,14 @@ export function findViolation(x: unknown, path = '$'): string | null {
   }
   if (typeof x === 'object' && x !== null) {
     for (const [k, v] of Object.entries(x)) {
-      if (FORBIDDEN_KEYS.has(k.toLowerCase())) return `${path}.${k}（禁用键名）`
-      if (AMOUNT_RE.test(k)) return `${path}.<键名>（金额样式）`
+      const nk = normalizeForCheck(k)
+      if (FORBIDDEN_KEYS.has(nk.toLowerCase())) return `${path}.${k}（禁用键名）`
+      if (AMOUNT_RE.test(nk)) return `${path}.<键名>（金额样式）`
       const hit = findViolation(v, `${path}.${k}`)
       if (hit) return hit
     }
     return null
   }
-  if (typeof x === 'string' && AMOUNT_RE.test(x)) return `${path}（金额样式）`
+  if (typeof x === 'string' && AMOUNT_RE.test(normalizeForCheck(x))) return `${path}（金额样式）`
   return null
 }

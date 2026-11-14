@@ -241,6 +241,8 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 - keystore 丢了就只能卸载重装；手机上的缓存会丢，账本不受影响。
 
 - 签名检查不只是一个任务，挂了三处：`pre*ReleaseBuild` 依赖它；任务图定下来之后，只要这次要跑的任务里有发布打包任务就当场检查；**发布的打包任务（`packageClientRelease`、`packageProbeRelease`）自己在开始时也检查**（`doFirst`）。`-x qmCheckReleaseSigning` 排除不掉；要绕过只能把打包任务本身排除，那样也就没有安装包。检查不只看环境变量在不在：用给的口令真的打开 keystore，里面要有那个别名的密钥，打不开就失败。
+- 命令行里出现 Android Gradle 插件的注入签名属性（`-Pandroid.injected.signing.*`，Android Studio 的"生成签名包"向导用的就是它们）就直接失败：它们会盖掉签名配置，让包用别的 keystore 签名（Judge C5 复核的 F-2）。
+- 打包之后再核对一次：用 Android Gradle 插件自带的 apksig 读出包里的签名证书，必须恰好是 `QM_KEYSTORE` 里那个别名的证书，不是就失败（这一步挂在打包任务本身的 `doLast` 上，`-x` 排除不掉）。
 - 签名配置本身就来自环境变量（keystore 路径和口令都不许写进文件），所以"设好了环境变量、keystore 合格"的终端里，带 `-x qmCheckReleaseSigning` 构建会**成功**：打包任务开始时还会再查一遍，查的结果是合格。这是对的行为。要验证 `-x` 绕不过检查，得在**没有设**这两个环境变量的终端里做，那时必定失败。
 - 网关 CA 和测试 CA 按**文件内容**登记为生成任务的输入（`inputs.file`，另加一项内容的 SHA-256 `caSha256`）：路径不变、内容换了（CA 轮换）也会重新生成，包里不会留着旧 CA；内容换成私钥同样构建失败。轮换 CA 之后仍然要核对一次包里那张证书的指纹，见下一条。
 - **核对包里的 CA（Judge C4 I-2）**：发布构建会缩短资源路径，`res/raw/qm_gw_ca.pem` 在发布包里变成 `res/vk.pem` 之类，每次构建的名字可能不同，所以不能直接按原名 `unzip`。
@@ -281,7 +283,17 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
   | `exits/schema.py` 的 `ACTIONS` | `src/contract/types.ts` 的 `HOLD_ACTIONS` | 坚定持有、分批止盈、止损卖出、逻辑证伪清仓、弱转强加仓、换股调仓 |
   | `decision_ledger/privacy.py` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍：键名在禁用表里、键名或文字有金额样式（带货币符号、千分位、万元、股数、手数等），整份拒收 |
 
-  后端改了这几处，客户端要跟着改（测试里有一组"该中的中、不该中的不中"的样例）。
+  后端改了这几处，客户端要跟着改（测试里有一组"该中的中、不该中的不中"的样例，含大小写变体）。
+
+  **客户端比后端多做的几步（两边在这几处有差异）**（Judge C5 复核的 F-1）：
+
+  | 客户端多做的 | 后端 privacy.py 的情况 | 后果 |
+  |---|---|---|
+  | 检查之前先去掉零宽字符（U+200B、U+200C、U+200D、U+2060、U+FEFF），再做 NFKC 归一化（`normalizeForCheck`）。只用于检查，显示和落地的仍是原文 | 不做归一化。Python 的 `\d` 认全角数字，所以 `８５３４９２元` 两边都拦；全角字母 `ＲＭＢ５０００`、零宽字符隔开的 `85万` 后端放过、客户端拦下 | 后端写得出、客户端不收的文件可能出现，客户端整份拒收并写明原因 |
+  | `items[].decision_item_id` 只许 `pv:` 加 16 位小写十六进制、冒号、16 位小写十六进制；`view.digest` 只许 64 位小写十六进制；`view.page` 只许 `diagnosis_ratio`；编号和持仓行一一对应、次序相同，编号的前 16 位等于摘要的前 16 位；没有旁路事件时不许有编号 | 后端由代码生成，不过隐私闸 | 这两处不显示但会落地，不能借它们夹带文字 |
+  | 原文在 `JSON.parse` 之前查重复键和极深的嵌套（`jsonShapeProblem`），扫描自己接住异常，按"结构不对"拒收 | Python 的 `json.dumps` 产生不了重复键 | 只有被改过的内容会碰到 |
+
+  持仓那一路出了任何意料之外的错，都只记一句"处理持仓比例版时出了错"，快照同步照常算成功（两条路隔开，F-3）。
 - **重复的键**（Judge C5 G-1）：`JSON.parse` 遇到重复键取后一个，前一个悄悄留在原文里。持仓比例版的原文、`page_raw`，以及快照的每个文件，解析之前先扫一遍（`src/contract/strictJson.ts`），有重复键就整份拒收或按失败显示。
 - 过了才加密落地（`holdings.bin`），和快照分开、同样 24 小时。
 - 页面只有五列：代码、名称、占比、持有天数、诊断动作。没有任何金额，也没有给金额留的位置或"金额需要联网"之类的提示（裁决 D3）。

@@ -95,3 +95,16 @@ export function findDuplicateKey(text: string): string | null {
   const r = value('$')
   return r === undefined ? null : r
 }
+
+/**
+ * 原文在 JSON.parse 之前的结构检查：有重复键，或者嵌套深到扫描本身出错（Judge C5 复核的 F-3：十万层的数组让递归溢出），
+ * 都返回一句原因；没问题返回 null。调用方据此整份拒收。这里自己接住所有异常，不往外抛。
+ */
+export function jsonShapeProblem(text: string): string | null {
+  try {
+    const dup = findDuplicateKey(text)
+    return dup === null ? null : `有重复的键（${dup}）`
+  } catch {
+    return '结构不对（嵌套太深，或者读不了）'
+  }
+}

@@ -1,4 +1,4 @@
-import { findDuplicateKey } from '../contract/strictJson'
+import { jsonShapeProblem } from '../contract/strictJson'
 import { phoneExpected, type PhoneExpected } from '../contract/calendar'
 import type { Envelope, Latest, LiveNow, TradingCalendar } from '../contract/types'
 import { vCalendar, vLatest, type Check } from '../contract/validate'
@@ -53,8 +53,8 @@ export function readLatest(bundle: Bundle): Latest | null {
 export function parseDoc<T>(raw: string | undefined | null, check: Check): Doc<T> | null {
   if (raw === undefined || raw === null) return null
   // 重复的键：JSON.parse 会悄悄取后一个。出现了说明内容被改过，整份不要（主控 C6 第 4 条）
-  const dup = findDuplicateKey(raw)
-  if (dup) return { raw, env: broken(`收到的内容里有重复的键（${dup}），没有显示`) }
+  const shape = jsonShapeProblem(raw)
+  if (shape) return { raw, env: broken(`收到的内容${shape}，没有显示`) }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)

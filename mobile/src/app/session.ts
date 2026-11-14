@@ -295,8 +295,12 @@ export class Session {
       this.nSynced += 1
       this.failures = 0
       this.set({ bundle: r.bundle, sync: { online: true, last_sync_at: at, n_synced: this.nSynced }, notice: null, syncing: false })
-      // 持仓比例版另走一条路由、另存一份。它取不到不影响快照
-      await this.syncHoldings(ep)
+      // 持仓比例版另走一条路由、另存一份。它取不到、或者处理时出了意料之外的错，都不影响快照（Judge C5 复核的 F-3：两条路隔开）
+      try {
+        await this.syncHoldings(ep)
+      } catch {
+        if (ep === this.epoch && this.state.phase === 'ready') this.set({ holdingsNote: '处理持仓比例版时出了错，没有保存；快照不受影响' })
+      }
     } catch (e) {
       if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
         // 同步途中被吊销：已经清空，不再改状态
