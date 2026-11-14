@@ -83,6 +83,7 @@ def fake_diagnose(store, account, acts=ACTS):
     for i, lot in enumerate(sorted(store.list_lots(account), key=lambda x: x["id"])):
         t = lot["ticker"]
         rows.append({"ticker": t, "name": {"600000.SH": "浦发银行", "300750.SZ": "宁德时代", "688981.SH": "中芯国际"}[t], "board": "MAIN", "action": acts[i],
+                     "triggered_rules": [["R1_atr_stop", "R2_ma_break"], [], ["R3b_tp_ladder"]][i],
                      "reason": "[R1] 跌破摊薄成本 27.1828", "suggested_shares": 31400, "estimated_sell": {"net_cash": 777777.77},
                      "price_levels": {"stop": 25.55}, "evidence_ids": [f"holding:{t}:{AS_OF}"],
                      "position": {"shares": lot["shares"], "sellable_today": lot["shares"], "avg_cost": 27.1828, "diluted_cost": 27.1828, "close": 27.17,
@@ -168,16 +169,17 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
     d = doc["data"]
     assert set(d) == {"page", "page_raw", "view", "items", "recordable", "notes"} and d["recordable"] is True and d["notes"] == []
     page = d["page"]
-    assert set(page) == {"as_of", "whitelist", "holdings"} and page["as_of"] == AS_OF and page["whitelist"] == "hr-1"
+    assert set(page) == {"as_of", "whitelist", "holdings"} and page["as_of"] == AS_OF and page["whitelist"] == "hr-2"
     assert page["holdings"] == [
-        {"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 75.0, "holding_days": 11, "action": "止损卖出"},
-        {"ticker": "300750.SZ", "name": "宁德时代", "weight_pct": 25.0, "holding_days": 12, "action": "坚定持有"},
-        {"ticker": "688981.SH", "name": "中芯国际", "weight_pct": None, "holding_days": 13, "action": "分批止盈"}]     # 没有市值的行：占比为空，分母不含它
+        {"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 75.0, "holding_days": 11, "action": "止损卖出", "rules": ["R1_atr_stop", "R2_ma_break"]},
+        {"ticker": "300750.SZ", "name": "宁德时代", "weight_pct": 25.0, "holding_days": 12, "action": "坚定持有", "rules": []},
+        {"ticker": "688981.SH", "name": "中芯国际", "weight_pct": None, "holding_days": 13, "action": "分批止盈", "rules": ["R3b_tp_ladder"]}]     # 没有市值的行：占比为空，分母不含它
     assert json.loads(d["page_raw"]) == page and d["page_raw"].encode("utf-8") == vw.page_bytes(page)
     blob = all_output(world) + capsys.readouterr().out.encode("utf-8") + json.dumps(st, ensure_ascii=False).encode("utf-8")
     for c in CANARY:
         assert c.encode("utf-8") not in blob, c                          # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
-    for word in (b"shares", b"cost", b"market_value", b"capital", b"pnl", b"price", b"account", b"reason", b"rules", b"amount"):
+    for word in (b"shares", b"cost", b"market_value", b"capital", b"pnl", b"price", b"account", b"reason", b"rule_id", b"numbers", b"amount",
+                 b"unrealized", b"levels", b"take_profit"):                   # hr-2 只有规则编号：没有规则的说明、数、价位、浮动比例（W21）
         assert word not in d["page_raw"].encode("utf-8") and (word == b"reason" or word not in raw), word
     assert (world["db"].read_bytes(), world["db"].stat().st_mtime_ns) == before             # 持仓库一个字节都没有变
     assert sorted(x.name for x in world["db"].parent.iterdir()) == ["holdings.sqlite"]       # 旁边没有多出日志文件
@@ -208,7 +210,7 @@ def test_view_event_is_on_the_ratio_page_and_can_be_rechecked(world):
     assert len({x["decision_item_id"] for x in d["items"]}) == 3 and "decision_item_id" not in d["page_raw"]
     chk = vw.check_page(rows, json.loads(d["page_raw"]))                 # view-check：用下发文件里的原文复算，能对上
     assert chk["digest"] == ev["digest"] and [m["page"] for m in chk["matches"]] == ["diagnosis_ratio"]
-    assert vw.check_page(rows, d["page"] | {"whitelist": "hr-2"})["matches"] == []
+    assert vw.check_page(rows, d["page"] | {"whitelist": "hr-1"})["matches"] == []
     assert not Chain(world["led"]).path.exists()                         # 主链没有被碰
     assert vw.view_chain(world["led"]).verify(Calendar([AS_OF, "2026-10-26"]))["ok"]
 
@@ -240,7 +242,7 @@ def test_without_the_view_switch_there_is_no_event_and_rows_are_not_recordable(w
 def test_no_holdings_is_published_but_not_recorded(world):
     assert go(diagnose=lambda s, a: {"as_of": AS_OF, "holdings": []})[0] == 0
     doc = json.loads(world["file"].read_bytes())
-    assert doc["status"] == "ok" and doc["data"]["page"] == {"as_of": AS_OF, "whitelist": "hr-1", "holdings": []}
+    assert doc["status"] == "ok" and doc["data"]["page"] == {"as_of": AS_OF, "whitelist": "hr-2", "holdings": []}
     assert doc["data"]["view"] is None and doc["data"]["notes"] == ["现在没有持仓"] and not (world["led"] / "views/chain.jsonl").exists()
 
 
@@ -331,19 +333,22 @@ def test_missing_store_no_account_and_ambiguous_account(world, db, monkeypatch, 
 
 # ---------------------------------------------------------------------------- 白名单本身
 def _page(**row):
-    r = {"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 12.5, "holding_days": 3, "action": "坚定持有"} | row
-    return {"as_of": AS_OF, "whitelist": "hr-1", "holdings": [r]}
+    r = {"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 12.5, "holding_days": 3, "action": "坚定持有", "rules": ["R2_ma_break"]} | row
+    return {"as_of": AS_OF, "whitelist": "hr-2", "holdings": [r]}
 
 
 def test_whitelist_is_exact():
-    assert ratio.WHITELIST == "hr-1" and ratio.PAGE_KEYS == ("as_of", "whitelist", "holdings")
-    assert ratio.ROW_KEYS == ("ticker", "name", "weight_pct", "holding_days", "action")
+    assert ratio.WHITELIST == "hr-2" and ratio.PAGE_KEYS == ("as_of", "whitelist", "holdings")
+    assert ratio.ROW_KEYS == ("ticker", "name", "weight_pct", "holding_days", "action", "rules")
     ratio.check_page(_page(), ("坚定持有",))
-    bad = [_page() | {"account": "x"}, {k: v for k, v in _page().items() if k != "whitelist"}, _page() | {"whitelist": "hr-2"}, _page() | {"as_of": "20261023"},
+    ratio.check_page(_page(rules=[]), ("坚定持有",))
+    bad = [_page() | {"account": "x"}, {k: v for k, v in _page().items() if k != "whitelist"}, _page() | {"whitelist": "hr-1"}, _page() | {"as_of": "20261023"},
+           _page(rules=None), _page(rules="R2_ma_break"), _page(rules=["R2"]), _page(rules=["R2_ma_break", "R2_ma_break"]), _page(rules=[1]),
+           _page(rules=["R1_atr_stop 跌破摊薄成本 27.18"]), _page(rules=["r2_ma_break"]), _page(rules=[f"R{i}_x" for i in range(21)]),
            _page(ticker="600000"), _page(ticker="AAPL"), _page(name=5), _page(name="长" * 41), _page(weight_pct=101.0), _page(weight_pct=-0.1),
            _page(weight_pct=12.34), _page(weight_pct=12), _page(weight_pct=True), _page(holding_days=-1), _page(holding_days=1.5), _page(holding_days=True),
            _page(action=""), _page(action=None), _page(name="成本 30万元"), _page(action="x" * 21)]
-    for extra in ("shares", "market_value", "cost", "unrealized_pct", "decision_item_id", "note"):
+    for extra in ("shares", "market_value", "cost", "unrealized_pct", "decision_item_id", "note", "price_levels", "triggered_rules"):
         p = _page()
         p["holdings"][0][extra] = 1
         bad.append(p)
@@ -440,3 +445,18 @@ def test_unit_files_are_not_installed_by_the_install_script():
     assert "holdings" not in (d / "install.sh").read_text(encoding="utf-8")
     for doc in ("docs/v2/mobile_holdings.md", "docs/v2/mobile_gateway.md"):
         assert "holdings_ratio.json" in (REPO / doc).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------- APP-B6（Judge B5 的 C3：变异 M05）
+@pytest.mark.parametrize("exc", ["ChainError", "OSError"])
+def test_b6_view_chain_that_cannot_be_written_means_nothing_is_published(world, monkeypatch, exc):
+    """W19.2 第 6 条：链写不进（不是“同一版本已经记过”）就不发布这一版，不留下“手机上有、链上没有”的情形。"""
+    from quantmind.v2.decision_ledger import chain as chain_mod
+
+    def broken(self, event, **kw):
+        raise chain_mod.ChainError("写不进") if exc == "ChainError" else OSError(28, "No space left on device")
+    monkeypatch.setattr(chain_mod.Chain, "append", broken)
+    rc, st = go()
+    assert rc == 3 and st == {"status": "failed", "published": False, "error": exc}
+    assert not world["file"].exists()
+    assert json.loads((world["file"].parent / "last_run.json").read_text())["published"] is False
