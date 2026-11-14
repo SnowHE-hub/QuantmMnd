@@ -2586,7 +2586,7 @@ B10_CN_MONEY = ["市值", "本金", "资金", "余额", "净值", "名义", "账
                 "市价", "估值", "盈亏", "浮盈", "浮亏", "盈利", "亏损", "年薪", "月薪", "工资", "存款", "贷款", "负债", "融资", "投入", "本钱"]
 B10_EN_MONEY = ["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund",
                 "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget",
-                "position", "holding", "holdings", "mktval", "marketvalue", "exposure"]
+                "position", "mktval", "marketvalue", "exposure"]
 B10_MARKET = ["资金面", "资金流", "北向资金", "南向资金", "主力资金", "融资融券", "两融余额"]
 
 
@@ -2627,7 +2627,8 @@ def test_b10_k1_money_label_before_a_colon_is_not_an_id(text):
 
 @pytest.mark.parametrize("text", ["localhost:12345", "run:12345", "seq:12345", "pid:54321", "10:30:12345", "navigation:12345", "freeze:1234567890",
                                   "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "item 2026-11-06:paper_orders:600000.SH",
-                                  "pillars-v4-12345", "run-12345", "2026-11-06", "navigation-12345", "v2-2026-10-25"])
+                                  "pillars-v4-12345", "run-12345", "2026-11-06", "navigation-12345", "v2-2026-10-25",
+                                  "holding:302132.SZ:2026-11-06", "holdings:302132"])                    # 事后改动 24.8：代码表缺口里的代码
 def test_b10_ids_after_a_colon_still_pass(text):
     _passes(text)
 

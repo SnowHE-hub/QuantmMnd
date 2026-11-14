@@ -68,8 +68,8 @@ _MONEY_BEFORE = re.compile("市值|本金|资金|余额|净值|名义|账户|户
                            "|年薪|月薪|工资|存款|贷款|负债|融资|投入|本钱")
 _SENT_END = "。;!?\n"                                             # 句末（NFKC 之后；全角的；！？也是这些）。逗号不截断（事后改动 24.2）
 _MARKET = re.compile("资金面|资金流|北向资金|南向资金|主力资金|融资融券|两融余额")          # 市场用语，不算资金词（事后改动 24.3）
-# 英文资金词（事后改动 24.1）：不收 total、price、count
-ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "holding", "holdings", "mktval", "marketvalue", "exposure"])
+# 英文资金词（事后改动 24.1、24.8）：不收 total、price、count；也不收 holding(s)（真实数据里是条目编号前缀 holding:<代码>）
+ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "mktval", "marketvalue", "exposure"])
 _ASCII_WORD = re.compile(r"[A-Za-z0-9_]+")
 _WORD_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _TIME_UNITS = frozenset({"天", "日", "个交易日", "交易日", "周", "个月", "月", "年", "小时", "分钟", "秒", "期"})
