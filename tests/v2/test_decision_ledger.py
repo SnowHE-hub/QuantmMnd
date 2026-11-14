@@ -2310,7 +2310,7 @@ B7_MUST_BLOCK = [
     "1.2e5", "3e6", "8E+7", "5e10", "0.5e5",                                                 # 科学计数法
     "853.492.000", "1.234.567",                                                       # 点号千分位
     "８５３４９２", "市值８５３４９２", "５万",                                            # 全角
-    "85\u200b3492万", "8\u200d5万", "85\u00ad3492万", "8\u20625万", "8\u03015万", "85\u180e3492万", "8\ufeff5万",   # 不可见、组合记号
+    "85\u200b3492万", "8\u200d5万", "85\u00ad3492万", "8\u20625万", "8\u03015万", "85\u180e3492万", "8\ufeff5万", "EUR\u200b5000", "5\u2062000\u2062000", "€\u00ad5000",   # 不可见、组合记号
 ]
 # 不能误伤：代码、日期、时刻、哈希、编号、百分比、小数、正常的中文名称和外文名称
 B7_MUST_PASS = [
@@ -2357,7 +2357,7 @@ def test_b7_stored_text_is_not_rewritten_by_the_normalisation():
 
 
 def test_b7_user_text_is_stricter_for_currency_words():
-    for t in ("用港币算", "EUR 计价", "按 € 算", "几个 bn"):
+    for t in ("用港币算", "EUR 计价", "按 € 算", "几个 bn", "ＥＵＲ 计价", "买在 1\u200b234"):           # 后两个只有归一化之后才认得出
         with pytest.raises(PrivacyError):
             assert_user_text(t)
         assert pv.find_violation({"x": t}) is None                                       # 总检查只在挨着数字时才拦
