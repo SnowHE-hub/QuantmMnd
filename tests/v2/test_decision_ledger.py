@@ -2674,3 +2674,52 @@ def test_b10_time_units_followed_by_hou_qian_nei_are_a_boundary(unit, suffix):
 def test_b10_time_suffix_does_not_open_new_holes(text):
     _blocks(text)
 
+
+# ============================================================================ 热修复：号段缺 302；带交易所后缀的 6 位数是代码（D1 事后改动 25）
+HF_CODES = ["302132.SZ", "399006.SZ", "510300.SH", "159915.SZ", "588000.SH", "200002.SZ", "900901.SH", "589000.SH", "560050.SH", "518880.SH",
+            "302132", "399006", "510300", "159915", "588000", "200002", "900901", "589000", "560050", "518880"]
+
+
+@pytest.mark.parametrize("code", HF_CODES)
+def test_hotfix_codes_pass_as_ticker_field_and_in_text(code):
+    """Judge B10 P1：这些代码在 82bd046 上都被当成裸大数字（302132.SZ 就在选股池里）。"""
+    for doc in ({"ticker": code}, {"items": [{"ticker": code, "name": "中航成飞"}]}, {"x": f"关注 {code} 的走势"}, {"x": f"创业板指 {code}"},
+                {"x": f"中航成飞({code})"}):
+        assert pv.find_violation(doc) is None, doc
+        assert pv.scrub_tree(doc) == doc, doc
+
+
+@pytest.mark.parametrize("text", ["市值 302132", "853492", "市值:600000", "市值 600000", "余额：510300", "持仓 302132", "成本=399006", "cash 302132",
+                                  "NAV:399006", "Balance 159915", "市值 302132.sz", "853492 元", "市值 853492", "302132 元", "302132万"])
+def test_hotfix_money_next_to_a_code_shaped_number_is_still_money(text):
+    """事后改动 25.4：资金词紧挨着的号段数照常算；带后缀只认大写的 .SH .SZ .BJ。"""
+    import re as _re
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert pv.MASK in out and not _re.search(r"\d{5,}", pv.normalize(out)), (text, out)
+
+
+@pytest.mark.parametrize("text", ["853492.SZ", "市值 853492.SH", "123456.BJ"])
+def test_hotfix_exchange_suffix_makes_any_six_digits_a_code(text):
+    """事后改动 25.2 的代价（对照表 3.1 已列）：冒充代码的写法在页面层放过，用户文字层照常拦。"""
+    assert pv.find_violation({"x": text}) is None
+    with pytest.raises(PrivacyError):
+        assert_user_text(text)
+
+
+@pytest.mark.parametrize("text", ["8534921.SZ", "85349.SZ", "853492.SZA", "853492.5.SZ", "853492.sz"])
+def test_hotfix_suffix_rule_is_only_for_six_digit_integers(text):
+    assert pv.find_violation({"x": text}) is not None, text
+
+
+def test_hotfix_veto_section_with_302132_is_frozen_ok(chain, cal, src, clock, tmp_path):
+    """82bd046 上整段记成 missing（“记录含不允许进账本的内容：$.items[1].ticker（金额样式）”）。"""
+    vd = tmp_path / "data" / "v"
+    pd.DataFrame({"as_of": [D] * 3, "ticker": ["000002.SZ", "302132.SZ", "000410.SZ"], "rule": ["veto_audit_nonstd", "veto_unlock", "veto_unlock"],
+                  "evidence_id": ["e1", "tushare:share_float:302132.SZ:20261110", "e3"]}).to_parquet(vd / f"{D}.veto.parquet")
+    live(clock)
+    freeze_day(chain, cal, src, D)
+    r = sec(chain, "veto")
+    assert f"{D}:veto:302132.SZ:veto_unlock" in [i["item_id"] for i in r["items"]]
+    assert not [x for x in chain.read() if x.get("section") == "veto" and x.get("status") == "missing"]
+
