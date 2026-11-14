@@ -1,0 +1,189 @@
+"""手机网关命令行. 说明见 docs/v2/mobile_gateway.md。
+
+  python -m quantmind.v2.mobile_gw serve [--host 127.0.0.1] [--port 8791] [--tls-cert F --tls-key F]
+  python -m quantmind.v2.mobile_gw pair [--uid u01]          生成一次性配对码（10 分钟有效）。只由站长本人在自己的终端里运行
+  python -m quantmind.v2.mobile_gw devices                   列出设备（不打印公钥）
+  python -m quantmind.v2.mobile_gw revoke --device d…        吊销一台设备，立即生效
+
+环境变量：QM_MOBILE_EXPORT_ROOT（快照目录）、QM_DECISION_LEDGER_DIR（账本目录）、QM_MOBILE_GW_STATE（网关状态目录）：
+三个都必须显式设，没有缺省值。账本目录指向生产数据目录时，serve 还要加 --production-ledger 才肯起来、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
+QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）、
+QM_DECISION_USER_CHAIN=1（增补 W15.1：回执和动作写进按用户的链；缺省不设，走退路）。
+只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。监听局域网地址必须带 TLS。TLS 证书和私钥放在仓库外。
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import ssl
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from quantmind.v2.decision_ledger import users as us
+from quantmind.v2.decision_ledger.timing import utcnow
+from quantmind.v2.mobile_gw.app import (
+    MAX_BODY,
+    READ_PER_MIN,
+    WRITE_PER_MIN,
+    Config,
+    ConfigError,
+    Gateway,
+    Request,
+    check_config,
+)
+from quantmind.v2.mobile_gw.state import State, StateError
+
+REQUIRED = ("QM_MOBILE_EXPORT_ROOT", "QM_DECISION_LEDGER_DIR", "QM_MOBILE_GW_STATE")
+
+
+def state_from_env() -> State:
+    """配对、列设备、吊销只用状态目录。它也必须显式给。"""
+    p = os.environ.get("QM_MOBILE_GW_STATE")
+    if not p:
+        raise ConfigError("没有设 QM_MOBILE_GW_STATE。网关的目录一律显式配置，没有缺省值")
+    return State(Path(p))
+
+
+def config_from_env(*, production_ledger: bool = False) -> Config:
+    """三个目录都必须显式给，没有任何缺省值（Judge B2 的 BL-3）：以前账本目录缺省是生产主链，照着说明敲一行就会写进去。"""
+    env = os.environ.get
+    missing = [k for k in REQUIRED if not env(k)]
+    if missing:
+        raise ConfigError("没有设 " + "、".join(missing) + "。网关的目录一律显式配置，没有缺省值；联调和测试用临时目录")
+    gate = None
+    if env("QM_MOBILE_GW_GATE_FILE"):
+        gate = Path(env("QM_MOBILE_GW_GATE_FILE")).read_text(encoding="utf-8").strip() or None
+    cfg = Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT")), ledger_dir=Path(env("QM_DECISION_LEDGER_DIR")), state=state_from_env(), gate=gate,
+                 read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
+                 user_chain=us.enabled(), production_ledger=production_ledger)
+    check_config(cfg)
+    return cfg
+
+
+def tune_malloc() -> None:
+    """让大块内存用完就还给系统。只影响常驻内存的峰值，不影响任何行为；不是 glibc 就什么都不做。
+
+    读一条很长的账本行要几十 MB 的临时缓冲。glibc 缺省会把“多大算大块”的门槛自动调高，
+    调高之后这些缓冲就留在每个线程自己的内存池里不还，并发几个请求峰值就叠起来（实测 8 路并发从 74 MB 叠到 108 MB）。
+    """
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallopt(-3, 1 << 20)         # M_MMAP_THRESHOLD：1 MB 以上一律单独映射，释放即归还
+        libc.mallopt(-8, 2)               # M_ARENA_MAX：线程内存池最多两个
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def check_host(host: str) -> None:
+    ip = ipaddress.ip_address(host)
+    if ip.is_unspecified or not (ip.is_loopback or ip.is_private):
+        raise ValueError("只能监听本机或局域网地址")
+
+
+def make_handler(gw: Gateway):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "qmm"
+        sys_version = ""
+        timeout = 15
+
+        def _do(self):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > MAX_BODY:
+                self.send_error(413)
+                return
+            body = self.rfile.read(n) if n else b""
+            resp = gw.handle(Request(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body, self.client_address[0]))
+            self.send_response(resp.status)
+            self.send_header("Content-Type", resp.content_type)
+            self.send_header("Content-Length", str(len(resp.body)))
+            for k, v in resp.headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(resp.body)
+
+
+        def log_message(self, *a):                # 不用标准库的访问日志：它会记下完整的请求行
+            pass
+    for verb in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"):      # 不认识的方法也走同一条路，在路由那里变成 404
+        setattr(Handler, f"do_{verb}", Handler._do)
+    return Handler
+
+
+def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
+    check_host(host)
+    if not ipaddress.ip_address(host).is_loopback and not (cert and key):
+        raise ValueError("监听局域网地址必须带 TLS（--tls-cert 和 --tls-key）。不带 TLS 只能监听本机，由前面的 nginx 终止 TLS")
+    srv = ThreadingHTTPServer((host, port), make_handler(gw))
+    srv.daemon_threads = True
+    if cert and key:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.load_cert_chain(cert, key)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    return srv
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="mobile_gw", description="手机网关")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8791)
+    s.add_argument("--tls-cert")
+    s.add_argument("--tls-key")
+    s.add_argument("--production-ledger", action="store_true", help="账本目录指向生产数据目录时必须显式给。联调和测试不要给")
+    p = sub.add_parser("pair")
+    p.add_argument("--uid", default="u01")
+    sub.add_parser("devices")
+    r = sub.add_parser("revoke")
+    r.add_argument("--device", required=True)
+    a = ap.parse_args(argv)
+    try:
+        state = state_from_env() if a.cmd != "serve" else None
+        cfg = config_from_env(production_ledger=a.production_ledger) if a.cmd == "serve" else None
+    except (ConfigError, StateError, OSError) as e:
+        print(f"起不来：{e}", file=sys.stderr)
+        return 2
+    if a.cmd == "pair":
+        try:
+            code = state.new_pairing_code(a.uid, utcnow())
+        except StateError as e:
+            print(e, file=sys.stderr)
+            return 2
+        print(json.dumps({"uid": a.uid, "code": code, "valid_seconds": 600}, ensure_ascii=False))       # 码只在这里出现一次，磁盘上只有它的哈希
+        return 0
+    if a.cmd == "devices":
+        ds = state.devices()
+        print(json.dumps([{"device": k, **{x: v.get(x) for x in ("uid", "role", "name", "created_at", "revoked_at")}} for k, v in ds.items()],
+                         ensure_ascii=False))
+        return 0
+    if a.cmd == "revoke":
+        ok = state.revoke(a.device, utcnow())
+        print(json.dumps({"device": a.device, "revoked": ok}, ensure_ascii=False))
+        return 0 if ok else 2
+    tune_malloc()
+    try:
+        srv = serve(Gateway(cfg), a.host, a.port, a.tls_cert, a.tls_key)
+    except (ValueError, OSError) as e:
+        print(f"起不来：{e}", file=sys.stderr)
+        return 2
+    print(json.dumps({"listening": f"{a.host}:{srv.server_address[1]}", "tls": bool(a.tls_cert)}), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

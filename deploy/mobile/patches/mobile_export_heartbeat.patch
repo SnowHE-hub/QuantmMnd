@@ -1,0 +1,10 @@
+--- a/scripts/v2/mobile_export.sh
++++ b/scripts/v2/mobile_export.sh
+@@ -44,5 +44,7 @@
+   env PYTHONPATH=. CUDA_VISIBLE_DEVICES= PYTHONUNBUFFERED=1 "${PASS[@]}" \
+   "$PY" -u -m quantmind.v2.mobile_export run "$@"
+ RC=$?
++# 导出心跳：跑成了才发（0、3、5 都算发布过或内容没变）。只发不带正文的 GET；地址在仓库外权限 600 的文件里
++case "$RC" in 0|3|5) [ -r "$HOME/.config/qmm/heartbeat_export.url" ] && curl -fsS -m 10 --retry 2 -o /dev/null "$(cat "$HOME/.config/qmm/heartbeat_export.url")" 2>/dev/null || true;; esac
+ say "finished rc=$RC"
+ exit $RC

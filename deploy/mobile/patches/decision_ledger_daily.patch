@@ -1,0 +1,11 @@
+--- a/scripts/v2/decision_ledger_daily.sh
++++ b/scripts/v2/decision_ledger_daily.sh
+@@ -58,6 +58,8 @@
+ step verify --mem 1G --need-mb 400 --mem-wait-sec 300 --timeout-sec 300 --no-lock -- verify
+ RC_VERIFY=$?
+ say "verify rc=$RC_VERIFY"
++# 手机快照导出：冻结之后研究层的卡片才有内容。默认关；内容没变不发新的一代；失败不影响本脚本的 rc
++bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true
+ 
+ [ "$RC_VERIFY" = 0 ] || { say "finished rc=4 (chain verify failed)"; exit 4; }
+ case "$RC_FREEZE" in

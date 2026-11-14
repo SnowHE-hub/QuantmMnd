@@ -2165,3 +2165,132 @@ def test_research_root_rule_is_deterministic_and_ignores_env_and_mtime(tmp_path,
         rr.pick(D17, "../x", a)
     src_txt = (REPO / "quantmind/v2/research_root.py").read_text(encoding="utf-8")
     assert "environ" not in src_txt and "getenv" not in src_txt and "st_mtime" not in src_txt and "research_claude.json" not in src_txt
+
+
+# ============================================================================ APP-B4 与 D1-V 合并之后：批量写入接到键索引上；D1 事后改动 18 在索引那几条路上
+B4_SEPS = [" ", " ", "\u0085"]
+
+
+def test_batch_append_writes_one_offset_per_record_and_counts_keys(chain, cal, monkeypatch):
+    from quantmind.v2.decision_ledger.chain import canonical
+    _three(chain)
+    n = _count(monkeypatch, "_rebuild_index")
+    nokey = {k: v for k, v in ev().items() if k != "key"}
+    recs = chain.append_many([ev("p"), nokey, ev("q"), ev("r" * 300)])
+    assert [r["seq"] for r in recs] == [4, 5, 6, 7] and len({r["recorded_at"] for r in recs}) == 1
+    raw = chain.path.read_bytes()
+    offs = []
+    for r in recs:
+        if r.get("key") is None:
+            continue
+        seq, off = chain._key_path(r["key"]).read_text().split()
+        offs.append(int(off))
+        assert int(seq) == r["seq"] and raw[int(off):].split(b"\n", 1)[0] == canonical(r).encode("utf-8")      # 偏移指向它自己那一行的开头
+        assert chain._key_status(r["key"]) is True
+    assert len(set(offs)) == 3 and offs == sorted(offs)
+    assert json.loads(chain.index_meta.read_text()) == {"seq": 7, "hash": recs[-1]["hash"], "n_keys": 6}       # 原有 3 个键，加这一批带键的 3 条；没有键的那条不加
+    for k in ("p", "q", "r" * 300, "a"):
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    with pytest.raises(DuplicateKeyError):
+        chain.append_many([ev("new1"), ev("q")])                     # 批里有一个旧键：整批不写
+    with pytest.raises(DuplicateKeyError):
+        chain.append_many([ev("new1"), ev("new1")])
+    assert chain._key_status("new1") is False and len(chain.read()) == 7
+    chain.append(ev("s"))
+    assert len(n) == 0                                               # 偏移算对了：没有一次因为“键文件和链对不上”去重建
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 8 and json.loads(chain.index_meta.read_text())["n_keys"] == 7
+    assert json.loads(chain.head_path.read_text())["seq"] == 8
+
+
+def test_tail_skips_trailing_blank_lines_and_handles_long_and_torn_last_lines(chain):
+    _three(chain)
+    writable(chain)
+    raw = chain.path.read_bytes()
+    for extra in (b"\n\n", b"  \n", b"\n \t\n\n", b""):
+        chain.path.write_bytes(raw + extra)
+        assert chain._tail()["seq"] == 3 and chain._tail()["key"] == "c"
+    chain.path.write_bytes(raw[:-1])                                 # 最后一行没有换行符
+    assert chain._tail()["key"] == "c"
+    for empty in (b"", b"\n\n", b"  \n"):
+        chain.path.write_bytes(empty)
+        assert chain._tail() is None
+    chain.path.write_bytes(raw + b'{"kind":"dr')                     # 最后是半行：照旧抛错，不猜
+    with pytest.raises(json.JSONDecodeError):
+        chain._tail()
+    chain.path.write_bytes(raw)
+    rec = chain.append(ev("big") | {"note": "x" * 300000})          # 跨好几个 64 KB 的块
+    assert chain._tail() == rec and chain.append(ev("after"))["prev_hash"] == rec["hash"]
+
+
+def test_bl6_index_paths_only_split_on_newline(chain, cal, monkeypatch):
+    """D1 事后改动 18 在 D1-V 引入的三条路上：取链尾、重建索引、回链核对，都只在换行符处断行。"""
+    chain.append(ev("a") | {"note": f"变了{B4_SEPS[0]}再变{B4_SEPS[1]}又变{B4_SEPS[2]}完"})
+    chain.append(ev("b"))
+    last = chain.append(ev("c") | {"note": f"末行也带{B4_SEPS[0]}"})
+    raw = chain.path.read_bytes()
+    assert not any(c.encode("utf-8") in raw for c in B4_SEPS) and raw.count(b"\n") == 3
+    assert chain._tail() == last
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    n = _count(monkeypatch, "_rebuild_index")
+    for k in "abc":
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    assert len(n) == 1 and all(chain._key_status(k) is True for k in "abc") and chain._key_status("zz") is False
+    chain.append(ev("d"))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 4 and len(n) == 1
+    # 假如链上有旧写法写下的行（原样带这三个字符；现在的链上没有）：行的边界照样认得准，偏移按字节算，不被带偏
+    rows = chain.read()
+    writable(chain)
+    chain.path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+    assert all(c in chain.path.read_text(encoding="utf-8") for c in B4_SEPS)
+    shutil.rmtree(chain.index_dir)
+    assert chain._tail()["key"] == "d"
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert len(n) == 2 and all(chain._key_status(k) is True for k in "abcd")
+    assert chain.append(ev("e"))["seq"] == 5 and len(chain.read()) == 5
+
+
+def test_parse_top_does_not_depend_on_key_order(chain, cal):
+    """Judge B3 3.3 节第 3 条：很长的冻结行，顶层多一个排在 key 和 kind 之间的数组字段。skeleton 靠键的排序，会把 key 一起挖掉；
+    重建索引和回链核对用 parse_top，不受影响：重复的冻结键照样被拒。"""
+    from quantmind.v2.decision_ledger.chain import BIG_LINE, canonical, parse_top, skeleton
+    d = "2026-11-06"
+    fz = {"kind": "freeze", "key": f"freeze:{d}:veto", "decision_date": d, "section": "veto", "status": "ok", "next_session": "2026-11-09",
+          "result_visible_at": iso(cal.result_visible_at(d)), "context": {}, "source": {"kind": "file"}, "shown_to_user": True, "computed_at_freeze": False,
+          "keys": ["a", "b"], "items": [{"item_id": f"{d}:veto:{i:06d}.SH:r1", "pad": "x" * 200, "seq": i} for i in range(2000)]}
+    rec = chain.append(fz)
+    line = chain.path.read_bytes().rstrip(b"\n")
+    assert len(line) > BIG_LINE and line == canonical(rec).encode("utf-8")
+    t = parse_top(line)
+    assert (t["key"], t["seq"], t["hash"], t["keys"]) == (rec["key"], 1, rec["hash"], ["a", "b"]) and t["items"] == [None] * 2000 and t["context"] is None
+    assert set(t) == set(rec)
+    sk = skeleton(line)
+    assert sk is None or sk.get("key") != rec["key"]                 # skeleton 在这种形状上认不出 key：所以取键不能用它
+    with pytest.raises(DuplicateKeyError):
+        chain.append(fz)                                             # 索引在：回链核对
+    shutil.rmtree(chain.index_dir)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(fz)                                             # 索引不在：重建之后照样拒
+    assert chain.append(ev("after"))["seq"] == 2 and chain.verify(cal)["ok"]
+    assert parse_top(b'{"a":{"b":1}}') == {"a": {"b": 1}}             # 顶层认不出来：退回整行解析
+    assert parse_top(b'{"seq":1,"prev_hash":"0","x":{"seq":2,"prev_hash":"1","y":{"z":1}},"l":[{"k":1},2]}') == {
+        "seq": 1, "prev_hash": "0", "x": {"seq": 2, "prev_hash": "1", "y": None}, "l": [None, 2]}
+
+
+def test_rebuild_counts_blank_lines_into_offsets(chain, cal, monkeypatch):
+    """链文件中间夹了空行（手工动过的文件；读链时空行本来就跳过）：重建索引时偏移照样按字节算，空行后面的键指得准。"""
+    _three(chain)
+    writable(chain)
+    a, b, c = chain.path.read_bytes().splitlines(keepends=True)
+    chain.path.write_bytes(a + b"\n  \n" + b + b"\n" + c)
+    shutil.rmtree(chain.index_dir)
+    n = _count(monkeypatch, "_rebuild_index")
+    for k in "abc":
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    assert len(n) == 1 and all(chain._key_status(k) is True for k in "abc")     # 偏移错了的话，回链核对对不上，每个键都会再重建一次
+    assert chain.append(ev("d"))["seq"] == 4 and chain.verify(cal)["ok"]

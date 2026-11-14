@@ -5,10 +5,13 @@
   python -m quantmind.v2.decision_ledger list [--date D] [--section S]
   python -m quantmind.v2.decision_ledger act --item <item_id> --did 照做|不照做|部分照做 [--falsify 条件] [--fraction 0.5] [--note 说明]
   python -m quantmind.v2.decision_ledger score | verify | report | replay | status | views
+  python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>   作废用户链上一个不完整的批（增补 W16.1）
+  python -m quantmind.v2.decision_ledger repair-tail --uid u01               用户链最后一行没写完时，把半行隔离出去（增补 W18.1）
   python -m quantmind.v2.decision_ledger view-check --file 原始响应.json     要原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON；要本机的盐
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
 act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
+设了 QM_DECISION_USER_CHAIN=1（增补 W15.1）时，act 改写到站长自己的链 users/u01/，verify 同时校验每条用户链。没有设时与以前完全相同。
 退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误。
 """
 from __future__ import annotations
@@ -16,10 +19,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import (
@@ -35,7 +40,7 @@ from quantmind.v2.decision_ledger.report import (
     DID_ALIAS,
     UNRECORDED,
     load,
-    metrics,
+    metrics_with_users,
     user_status,
 )
 from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
@@ -87,10 +92,32 @@ def cmd_freeze(a, root: Path, chain: Chain, cal: Calendar) -> int:
 
 def cmd_list(a, chain: Chain) -> int:
     items, _s, acts = load(chain.read())
+    if us.list_uids(chain.root):                   # 站长的动作：W 之前写在主链里的，加上他自己链里的（增补 W1、W15.6）
+        acts = us.merged_actions(chain.read(), [], us.user_chain(chain.root, us.OWNER).read())
     for iid, it in sorted(items.items()):
         if (a.date and it["decision_date"] != a.date) or (a.section and it["section"] != a.section):
             continue
         print(f"{iid}\t{it.get('name') or ''}\t{it['side_class']}\t{'补建' if it['backfilled'] else '实时'}\t用户：{user_status(iid, acts)}")
+    return 0
+
+
+def cmd_act_user(a, root: Path, chain: Chain, cal: Calendar, vchain: Chain, did: str) -> int:
+    """增补 W10：命令行的动作写到 u01 的链，client = cli，没有所见版本，没有回执。"""
+    try:
+        recs, _replay = us.write_action(root, us.OWNER, cal, idem=secrets.token_hex(16), item_id=a.item, view_ref=None, did=did, fraction=a.fraction,
+                                        falsify=a.falsify, note=a.note, client="cli", main_rows=chain.read(), view_rows=vchain.read(), clock=chain.clock)
+    except PrivacyError:
+        print("备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
+              "比例、持有天数、三位以内的价位可以写，价位不带单位，也不要跟在持有、成本、买入这类词后面。", file=sys.stderr)
+        return 2
+    except us.RefusedError as e:
+        print(f"{e}（用 list 查 item_id）", file=sys.stderr)
+        return 2
+    r = recs[0]
+    print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "item_id": a.item, "did": did, "late": r["late"], "chain": f"users/{us.OWNER}"},
+                     ensure_ascii=False))
+    if r["late"]:
+        print(f"这条晚于截止 {r['act_deadline']}，标 late=true，只计数，不进照做差。", file=sys.stderr)
     return 0
 
 
@@ -102,6 +129,8 @@ def cmd_act(a, chain: Chain, cal: Calendar, vchain: Chain) -> int:
     if a.fraction is not None and (did != "部分照做" or not 0 < a.fraction < 1):
         print("--fraction 只用于部分照做，取值在 0 和 1 之间", file=sys.stderr)
         return 2
+    if us.enabled():
+        return cmd_act_user(a, chain.root, chain, cal, vchain, did)
     if a.item.startswith("pv:"):
         v = vw.find_item(vchain.read(), a.item)
         if v is None:
@@ -154,6 +183,11 @@ def main(argv=None) -> int:
     sub.add_parser("replay")
     sub.add_parser("status")
     sub.add_parser("views")
+    vb = sub.add_parser("void-batch", help="作废用户链上一个不完整的批（增补 W16.1）；只能在电脑上由站长运行")
+    vb.add_argument("--uid", required=True)
+    vb.add_argument("--batch", required=True)
+    rt = sub.add_parser("repair-tail", help="用户链最后一行没写完时的恢复（增补 W18.1）：半行搬到 torn/，只隔离不删除；只能在电脑上由站长运行")
+    rt.add_argument("--uid", required=True)
     vc = sub.add_parser("view-check")
     vc.add_argument("--file", required=True, help="原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON")
     a = ap.parse_args(argv)
@@ -172,21 +206,48 @@ def main(argv=None) -> int:
         return cmd_list(a, chain)
     if a.cmd == "act":
         return cmd_act(a, chain, cal, vchain)
+    if a.cmd == "void-batch":
+        try:
+            r = us.write_void(root, a.uid, a.batch, clock=chain.clock)
+        except (us.RefusedError, ValueError) as e:
+            print(f"没有作废：{e}", file=sys.stderr)
+            return 2
+        print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "batch_id": r["batch_id"], "chain": f"users/{a.uid}"}, ensure_ascii=False))
+        print("这次作废要在预登记的事后改动里记一条（增补 W16.1 第 8 条）。", file=sys.stderr)
+        return 0
+    if a.cmd == "repair-tail":
+        try:
+            e = us.repair_tail(root, a.uid, clock=chain.clock)
+            left = us.incomplete(us.user_chain(root, a.uid).read())
+        except (us.RefusedError, ValueError) as err:
+            print(f"没有修：{err}", file=sys.stderr)
+            return 2
+        print(json.dumps(e | {"chain": f"users/{a.uid}", "incomplete_batches": left}, ensure_ascii=False))
+        if left:
+            print("链上留着不完整的批，用 void-batch 逐个作废（增补 W16.1）。", file=sys.stderr)
+        print("这次恢复要在预登记的事后改动里记一条（增补 W18.1 第 7 条）。", file=sys.stderr)
+        return 0
     if a.cmd == "score":
         from quantmind.v2.decision_ledger.score import score_all
         print(json.dumps(score_all(chain, cal), ensure_ascii=False))
         return 0
     if a.cmd == "verify":
         v, vv = chain.verify(cal), vchain.verify(cal)
-        print(json.dumps(v | {"views": vv}, ensure_ascii=False))
+        out = v | {"views": vv}
         ok = v["ok"] and vv["ok"]
+        if us.list_uids(root):                     # 有用户链才多出这一块；没有时输出与以前逐字相同
+            uu = us.verify_all(root, cal, main_rows=chain.read(), view_rows=vchain.read())
+            out["users"] = uu
+            ok = ok and all(x["ok"] for x in uu.values())        # 任何一条链失败都是 4（增补 W5）
+        print(json.dumps(out, ensure_ascii=False))
         p = root / "status.json"
         if p.exists():
             st = json.loads(p.read_text(encoding="utf-8"))
             write_status(root, chain, cal, st["decision_date"], v | {"ok": ok})
         return 0 if ok else 4
     if a.cmd == "report":
-        res = metrics(chain.read(), cal, include_backfilled=a.include_backfilled) | {"views": vw.summary(vchain.read(), cal)}
+        # 不看开关，只看 users/ 在不在：开关管往哪里写，报告管都读出来（增补 W17.6）
+        res = metrics_with_users(chain.read(), vchain.read(), cal, root, include_backfilled=a.include_backfilled) | {"views": vw.summary(vchain.read(), cal)}
         d = root / "reports"
         d.mkdir(parents=True, exist_ok=True)
         p = d / f"metrics_{datetime.now(CST).strftime('%Y%m%dT%H%M%S%f')}.json"

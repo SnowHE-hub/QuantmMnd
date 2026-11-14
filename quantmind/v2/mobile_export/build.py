@@ -2,7 +2,7 @@
 
 规矩：
 - 每个文件都是通用外层结构；缺产物标 missing，不标 ok，不拿更早的数据顶替；
-- 字段走白名单，纸面资金档用化名，金额、股数、资金规模一概不取；
+- 三棵树的字段都走白名单（research/ 的卡片见 whitelist.py：点名、带类型和范围），纸面资金档用化名，金额、股数、资金规模一概不取；
 - judge/、research/ 的原因文字不带任务名、路径、预算；这些只进 ops/；
 - research/ 的卡片只从主链的冻结事件渲染（增补 W9 第 3 条），版本用冻结事件哈希的前 16 位指认。
 """
@@ -13,10 +13,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.freeze import tier_alias
 from quantmind.v2.decision_ledger.privacy import scrub
+from quantmind.v2.decision_ledger.report import did_valid, merged_did
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts
 from quantmind.v2.mobile_export import sources as src
+from quantmind.v2.mobile_export import whitelist as wl
 from quantmind.v2.mobile_export.core import envelope, gate, with_staleness
 
 REPO = Path(__file__).resolve().parents[3]
@@ -27,6 +30,13 @@ CARD_SECTIONS = {"premarket": "candidates.json", "paper_orders": "paper_orders.j
 MERGED_CARD = frozenset({"paper_orders"})          # 增补 W13.2：只有这一段用合并卡
 EXEMPT = frozenset({"brain", "regime_v4"})         # 不把整体结论拖下来的环节：大脑标记单列原因，影子态势没有进线上决策
 SRC_FREEZE = "账本冻结事件"
+DUE_TZ, DUE_TIME = "Australia/Sydney", "07:30"      # 执行计划 5.3：生产按时完成的日子，手机在悉尼 07:30 前显示正确数据日
+TITLES = {"paper_orders": "纸面委托", "brain": "大脑标记", "premarket": "盘前候选", "veto": "否决"}
+SRC_USER = "主链的冻结事件和站长的动作"
+PARTIAL = "部分写入"
+DECISION_DAYS = 30                                  # 决策日志往回带多少个交易日
+DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整卡决定的段；盘前候选不逐条决定
+ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
 
 
 @dataclass
@@ -40,6 +50,9 @@ class Ctx:
     chain: dict = field(default_factory=dict)
     regime: dict | None = None
     regime_error: str | None = None
+    ledger_status: dict | None = None
+    dropped: list = field(default_factory=list)      # 白名单丢掉的字段（只有位置和键名）
+    user: dict | None = None                         # 站长自己的链 users/u01/（增补 W）；没有这条链时是 None
 
     @property
     def gen(self) -> str:
@@ -62,7 +75,9 @@ def make_ctx(paths: src.Paths, cal: Calendar, now: datetime, data_date: str | No
         raise ValueError(f"{d} 不是交易日")
     if d > e:
         raise ValueError(f"{d} 还没有收盘")
-    ctx = Ctx(paths, cal, now, d, e, events, chain=src.read_chain(paths.ledger_dir))
+    ctx = Ctx(paths, cal, now, d, e, events, chain=src.read_chain(paths.ledger_dir), ledger_status=src.read_json(paths.ledger_dir / "status.json"))
+    if (paths.ledger_dir / "users" / us.OWNER / "chain.jsonl").is_file():
+        ctx.user = src.read_chain(paths.ledger_dir / "users" / us.OWNER)
     try:
         ctx.regime = src.regime_day(paths, d)
     except Exception as ex:  # noqa: BLE001  读坏了的文件不能挡住其余的导出；只记类型，不记内容
@@ -109,11 +124,9 @@ def production_state(ctx: Ctx, d: str) -> dict:
 
 
 def _research_root(ctx: Ctx, name: str) -> Path | None:
-    for r in ctx.paths.research_roots:
-        p = r / "research/daily" / ctx.d / name
-        if p.is_file():
-            return p
-    return None
+    """当日研究产物在哪个根：交给共用的 research_root.pick，这里不自己排顺序。不可用的（例如备忘的 as_of 不是当天）当作没有。"""
+    pk = ctx.paths.research_pick(ctx.d, name)
+    return pk.path if pk.usable else None
 
 
 def _quota(st: dict | None) -> dict | None:
@@ -213,7 +226,7 @@ def health(ctx: Ctx) -> dict:
                  _step(ctx, "paper_control", "纸面对照", "missing", reason="没有当日的纸面对照，或文件读不了",
                        last_available=src.last_dated_dir(p.data_root / "v2/paper_control", d)))
 
-    steps.append(ledger_step(ctx, src.read_json(p.ledger_dir / "status.json")))
+    steps.append(ledger_step(ctx, ctx.ledger_status))
     ch = ctx.chain
     steps.append(_step(ctx, "ledger_chain", "账本链", "ok", detail={"n": len(ch["rows"]), "partial_tail": ch["partial_tail"]}) if ch["hash_ok"] else
                  _step(ctx, "ledger_chain", "账本链", "failed" if ch["exists"] else "missing", reason="；".join(ch["errors"][:3]) or "链读不了"))
@@ -228,7 +241,10 @@ def health(ctx: Ctx) -> dict:
         overall = "部分陈旧"
     else:
         overall = "仅核心" if not_ok else "完整"
+    done = [x for x in ctx.events or [] if x["kind"] == "done"]
+    last = max(done, key=lambda x: x["date"]) if done else None
     data = {"data_date": d, "expected_data_date": ctx.e, "stale_trading_days": len(ctx.cal.between(d, ctx.e)),
+            "last_success": None if last is None else {"date": last["date"], "at": last["at"]},
             "next_session": ctx.cal.next_session(d), "result_visible_at": iso(ctx.visible),
             "minutes_to_result_visible": None if not prod["arrived_at"] else round((ctx.visible - parse_ts(prod["arrived_at"])).total_seconds() / 60, 1),
             "overall": overall, "not_ok": not_ok, "exempt_not_ok": [s["id"] for s in steps if s["id"] in EXEMPT and s["status"] not in ("ok", "stale")],
@@ -243,14 +259,24 @@ def ledger_doc(ctx: Ctx) -> dict:
     if not ch["exists"]:
         return ctx.env("missing", "决策账本主链", reason="没有账本链文件")
     rows = ch["rows"]
-    st = src.read_json(ctx.paths.ledger_dir / "status.json") or {}
+    st = ctx.ledger_status or {}
     data = {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "head_recorded_at": rows[-1]["recorded_at"] if rows else None,
             "by_kind": dict(Counter(r.get("kind") for r in rows)), "hash_ok": ch["hash_ok"], "errors": ch["errors"][:5], "partial_tail": ch["partial_tail"],
             "n_drift": sum(r.get("kind") == "drift" for r in rows), "n_user_action": sum(r.get("kind") == "user_action" for r in rows),
             "status_verify_ok": (st.get("chain") or {}).get("verify_ok"), "status_run_at": st.get("run_at"), "views_n": (st.get("views") or {}).get("n")}
     if not ch["hash_ok"]:
         return ctx.env("failed", "决策账本主链", reason="账本链的哈希复核没有通过：" + "；".join(ch["errors"][:3]))
-    return ctx.env("ok", "决策账本主链（只读，复核了哈希）", data=data)
+    if verify_failed(ctx):
+        return ctx.env("failed", "决策账本主链", reason="账本自己的校验（verify）没有通过；哈希是对得上的")
+    names = sorted({scrub(x) for x in ctx.dropped})
+    data["whitelist_dropped"] = {"n": len(ctx.dropped), "fields": names[:50]}
+    return ctx.env("ok", "决策账本主链（只读，复核了哈希）", data=data,
+                   notes=["研究层卡片里有字段被白名单丢掉了，见 whitelist_dropped"] if ctx.dropped else [])
+
+
+def verify_failed(ctx: Ctx) -> bool:
+    """账本自己的 verify 明确说不通过。没跑过（None）不算不通过。"""
+    return ((ctx.ledger_status or {}).get("chain") or {}).get("verify_ok") is False
 
 
 # ---------------------------------------------------------------------------- 裁判层（judge/）
@@ -271,7 +297,10 @@ def judge_status(ctx: Ctx) -> dict:
 def judge_calendar(ctx: Ctx) -> dict:
     days = ctx.cal.days
     i = max(0, ctx.cal.index(ctx.d) - CAL_BACK)
-    return ctx.env("ok", "交易日历（含未来）", data={"days": days[i:], "through": days[-1]},
+    data = {"days": days[i:], "through": days[-1],
+            "due_rule": {"tz": DUE_TZ, "time": DUE_TIME, "day_offset": 1,
+                         "text": "某个交易日的数据应在悉尼次日 07:30 前到齐；在那之前数据日落后一天不算过期"}}
+    return ctx.env("ok", "交易日历（含未来）", as_of=ctx.e, data=data,          # 日历本身没有陈旧这回事
                    notes=["手机用它判断今天应有哪个数据日；日历到期前要更新"])
 
 
@@ -327,6 +356,8 @@ def section_doc(ctx: Ctx, section: str) -> dict:
         return ctx.env("missing", SRC_FREEZE, reason="没有决策账本，这一段没有冻结")
     if not ch["hash_ok"]:
         return ctx.env("failed", SRC_FREEZE, reason="决策账本的链校验没有通过，不从它渲染卡片")
+    if verify_failed(ctx):
+        return ctx.env("failed", SRC_FREEZE, reason="决策账本自己的校验没有通过，不从它渲染卡片")
     evs = [r for r in ch["rows"] if r.get("kind") == "freeze" and r.get("decision_date") == ctx.d and r.get("section") == section]
     ev = next((r for r in evs if r.get("status") == "ok"), None)
     if ev is None:
@@ -335,16 +366,19 @@ def section_doc(ctx: Ctx, section: str) -> dict:
     state = _freeze_state(ev)
     ref = {"ref_kind": "freeze", "ref": ev["hash"][:16]}
     deadline = iso(close_of(ctx.cal.next_session(ctx.d)))
-    common = ("item_id", "section", "ticker", "name", "action", "side_class", "rationale", "evidence_ids", "rationale_sha256", "decision_date")
-    cards = [{"item_id": it["item_id"], "section": section, "view_ref": ref, "freeze_state": state, "drift": drift, "ticker": it.get("ticker"),
-              "name": it.get("name"), "action": it.get("action"), "side_class": it.get("side_class"), "rationale": it.get("rationale"),
-              "evidence_count": len(it.get("evidence_ids") or []), "labels": [] if state == "实时冻结" else [state],
-              "result_visible_at": ev["result_visible_at"], "act_deadline": deadline,
-              "detail": {k: v for k, v in it.items() if k not in common}} for it in ev.get("items", [])]
+    common = ("item_id", "section", "ticker", "name", "action", "side_class", "rationale", "evidence_ids", "rationale_sha256", "decision_date",
+              "trade_side")
+    cards = []
+    for it in ev.get("items", []):
+        pub = wl.keep({k: it.get(k) for k in wl.CARD}, wl.CARD, ctx.dropped, f"{section}.card")
+        detail = wl.keep({k: v for k, v in it.items() if k not in common}, wl.DETAIL.get(section, {}), ctx.dropped, f"{section}.detail")
+        cards.append({"item_id": it["item_id"], "section": section, "view_ref": ref, "freeze_state": state, "drift": drift, **pub,
+                      "evidence_count": len(it.get("evidence_ids") or []), "labels": [] if state == "实时冻结" else [state],
+                      "result_visible_at": ev["result_visible_at"], "act_deadline": deadline, "detail": detail})
     data = {"section": section, "decision_date": ctx.d, "view_ref": ref, "freeze_hash": ev["hash"], "frozen_at": ev["frozen_at"],
             "freeze_state": state, "drift": drift, "result_visible_at": ev["result_visible_at"], "act_deadline": deadline,
             "card_id": f"card:{ctx.d}:{section}" if section in MERGED_CARD else None, "n_items": len(cards), "cards": cards,
-            "context": ev.get("context") or {}}
+            "context": wl.keep(ev.get("context"), wl.CONTEXT.get(section, {}), ctx.dropped, f"{section}.context")}
     notes = ["冻结之后来源变过，这里显示的仍是冻结时的版本"] if drift else []
     return ctx.env("ok", SRC_FREEZE, data=data, labels=[] if state == "实时冻结" else [state], notes=notes)
 
@@ -359,12 +393,174 @@ def veto_doc(ctx: Ctx) -> dict:
 
 
 # ---------------------------------------------------------------------------- 汇总
+def _recordable(ctx: Ctx, deadline: str) -> dict:
+    """现在还能不能记。这是写快照那一刻的判断；之后手机要自己拿 act_deadline 再比一次。"""
+    if ctx.d < ctx.e:
+        return {"can": False, "reason": f"这是 {ctx.d} 的内容，已经不是最新的决策日。现在记录会标为 late，不进主指标。"}
+    t = parse_ts(deadline)
+    if ctx.now >= t:
+        return {"can": False, "reason": f"已过记录截止（{t.strftime('%m-%d')} 北京 {t.strftime('%H:%M')}）。现在记录会标为 late，不进主指标。"}
+    return {"can": True, "reason": None}
+
+
+def users_today(ctx: Ctx, research: dict) -> dict:
+    """users/u01/today.json：站长对公开卡片的记录状态，加“不需要你做的”和空状态的原因。
+
+    只来自主链（冻结事件和用户动作）和三棵共享树已有的材料。没有任何持仓内容：个人持仓的比例版不写在这里（见说明文件）。
+    """
+    if ctx.user is not None and not ctx.user["hash_ok"]:
+        return ctx.env("failed", SRC_USER, reason="你自己的记录链校验没有通过，不显示记录状态")
+    acts = my_actions(ctx)
+    items: dict = {}
+    no_action, empty = [], []
+    for sec, name in CARD_SECTIONS.items():
+        doc = research[name]
+        if doc["status"] not in ("ok", "stale"):
+            empty.append(f"{TITLES[sec]}：{doc['reason']}")
+            continue
+        data = doc["data"]
+        ids = [c["item_id"] for c in data["cards"]]
+        rec = _recordable(ctx, data["act_deadline"])
+        if sec == "premarket":                    # 候选不放首页，不逐条决定
+            no_action.append({"text": f"盘前候选 {len(ids)} 只，不需要逐条决定", "hint": "在研究页查看"})
+            continue
+        if not ids:
+            cx = data["context"]
+            if sec == "paper_orders":
+                why = "今天不是调仓日" if cx.get("today_is_rebalance") is False else "今天没有纸面委托"
+                nxt = f"，下一个调仓日 {cx['next_rebalance']}" if cx.get("next_rebalance") else ""
+                no_action.append({"text": f"{why}，纸面账户没有委托{nxt}", "hint": None})
+            else:
+                no_action.append({"text": f"{TITLES[sec]}今天没有条目", "hint": None})
+            continue                              # 空的合并卡不可记录（增补 W14.5），所以这里没有它
+        for i in ids:
+            items[i] = {"my_status": did_valid(i, acts), "recordable": rec}
+        if sec in MERGED_CARD:
+            each = [items[i]["my_status"] for i in ids]
+            n_rec = sum(x != "未记录" for x in each)
+            n_late = sum(x == "late" for x in each)
+            # 四种状态（增补 W16.4，按 W18.4 第 2 条）：全都没有记录是未记录；全都有有效记录，一致取它、矛盾是冲突；
+            # 全都只有 late 记录是 late；其余（有的有有效记录，有的只有 late 或没有）是“部分写入”，不显示成照做或不照做
+            status = merged_did(ids, acts) if n_rec == 0 or n_late == 0 and n_rec == len(ids) or n_late == len(ids) else PARTIAL
+            items[data["card_id"]] = {"my_status": status, "recordable": rec, "recorded_items": n_rec, "total_items": len(ids)}
+    veto = research["veto_summary.json"]
+    if veto["status"] in ("ok", "stale"):
+        no_action.append({"text": f"否决命中 {veto['data']['n_items']} 条，已排除在候选之外", "hint": None})
+    prod = production_state(ctx, ctx.d)
+    st = ctx.ledger_status or {}
+    frozen = st.get("n_ok") if st.get("decision_date") == ctx.d else 0
+    if not items:
+        if prod["arrived_at"]:
+            empty.append(f"产物 {parse_ts(prod['arrived_at']).strftime('%m-%d %H:%M')} 到齐（北京时间）")
+        if st.get("n_sections"):
+            empty.append(f"账本冻结 {frozen}/{st['n_sections']} 段")
+    bad = prod if prod["status"] != "ok" else (production_state(ctx, ctx.e) if ctx.d < ctx.e else None)
+    done = [x["date"] for x in ctx.events or [] if x["kind"] == "done"]
+    failure = None
+    if bad is not None and bad["status"] in ("failed", "unknown"):
+        failure = {"raw": bad["reason"], "runbook": None, "last_success": max(done) if done else None}
+    data = {"decision_date": ctx.d, "items": items, "personal_cards": [],
+            "personal_note": "个人持仓不在这个文件里；比例版由另一个任务生成，本阶段还没有",
+            "system": {"artifacts_ready_at": prod["arrived_at"], "late": bool(prod["arrived_at"]) and parse_ts(prod["arrived_at"]) >= ctx.visible,
+                       "frozen_sections": frozen, "total_sections": st.get("n_sections")},
+            "no_action": no_action, "empty_reasons": [] if items else empty, "failure": failure, "review": None}
+    return ctx.env("ok", SRC_USER + "；夜间更新的完成标记", data=data,
+                   notes=["recordable 是生成这份文件那一刻的判断；手机要拿卡片上的 act_deadline 再比一次"])
+
+
+def my_actions(ctx: Ctx) -> dict:
+    """站长的动作：主链里 W 之前写的，加上他自己链里的，按时间合并（增补 W1、W15.6）。"""
+    main = ctx.chain["rows"] if ctx.chain.get("hash_ok") else []
+    return us.merged_actions(main, [], ctx.user["rows"] if ctx.user else [])
+
+
+def _timing(ctx: Ctx, r: dict) -> str:
+    if r.get("late"):
+        return "late"
+    return "结果可见前" if parse_ts(r["recorded_at"]) < ctx.cal.result_visible_at(r["decision_date"]) else "结果可见后"
+
+
+def users_decisions(ctx: Ctx) -> dict:
+    """users/u01/decisions.json：最近 30 个交易日里站长的每条决定，按决策日分组。字段对齐客户端的 UsersDecisions。
+
+    两种模式都读得出来：退路期间信心、证伪代码、回执在网关日志里，用动作的 seq 对上；用户链启用后它们就在链上。
+    个人持仓的行本阶段记不了，所以这里没有它们。二乘二表（增补 W6）还没有实现，summary 恒为空，不给 0。
+    """
+    ch = ctx.chain
+    if not ch.get("exists"):
+        return ctx.env("missing", SRC_USER, reason="还没有决策账本")
+    if not ch["hash_ok"] or verify_failed(ctx):
+        return ctx.env("failed", SRC_USER, reason="决策账本的校验没有通过，不从它列出决定")
+    if ctx.user is not None and not ctx.user["hash_ok"]:
+        return ctx.env("failed", SRC_USER, reason="你自己的记录链校验没有通过，不从它列出决定")
+    acts = my_actions(ctx)
+    user_rows = ctx.user["rows"] if ctx.user else []
+    seen_w = {(r.get("ref"), r.get("item_id")) for r in user_rows if r.get("kind") == "seen"}
+    gw_log = [r for r in src.read_jsonl(ctx.paths.gw_state / "actions.jsonl") if r.get("uid") == us.OWNER]
+    gw_acts = {r.get("seq"): r for r in gw_log if r.get("t", "done") == "done" and r.get("seq") is not None}
+    want, got = {}, {}
+    for r in gw_log:                                   # 退路：登记了 n 条、写成的不足 n 条的幂等编号（增补 W16.3）
+        if r.get("t") in ("intent", "done") and isinstance(r.get("n"), int):
+            want[r.get("idem")] = r["n"]
+        if r.get("t") == "done":
+            got.setdefault(r.get("idem"), set()).add(r.get("i"))
+    state = us.batch_state(user_rows)                  # 用户链：没有作废的不完整的批；已经作废的批
+    incomplete = sum(len(got.get(k, ())) < n for k, n in want.items()) + sum(not x["complete"] and x["void"] is None and bool(x["rows"]) for x in state.values())
+    voided = [x for x in state.values() if x["void"] is not None]
+    days = ctx.cal.days
+    i = ctx.cal.index(ctx.d)
+    window = set(days[max(0, i - DECISION_DAYS + 1):i + 1])
+    out = []
+    by_day: dict = {}
+    for r in ch["rows"]:
+        if r.get("kind") == "freeze" and r.get("status") == "ok" and r.get("decision_date") in window and r.get("section") in DECISION_SECTIONS:
+            by_day.setdefault(r["decision_date"], []).append(r)
+    for d in sorted(by_day, reverse=True):
+        deadline = close_of(ctx.cal.next_session(d))
+        visible = ctx.cal.result_visible_at(d)
+        row = {"decision_date": d, "pending": 0, "recorded": 0, "before_visible": 0, "late": 0, "items": []}
+        for ev in by_day[d]:
+            ref = ev["hash"][:16]
+            for it in ev.get("items") or []:
+                recs = acts.get(it["item_id"]) or []
+                if not recs:
+                    row["pending"] += ctx.now < deadline          # 过了截止还没记的不再算待决定
+                    continue
+                ok = [x for x in recs if not x.get("late")]
+                r = (ok or recs)[-1]                               # 截止前的最后一条；只有截止后的就取最后一条，标 late
+                row["recorded"] += 1
+                row["late"] += not ok
+                row["before_visible"] += bool(ok) and parse_ts(r["recorded_at"]) < visible
+                extra = r if "view_ref" in r else (gw_acts.get(r["seq"]) or {})        # 用户链的事件自己带着；主链的去网关日志里找
+                if extra.get("hash") not in (None, r["hash"]):
+                    extra = {}                                     # seq 对上了但不是同一条：不认
+                vref = (extra.get("view_ref") or {}).get("ref")
+                has_seen = extra.get("seen_seq") is not None or extra.get("seen_rid") is not None or (vref, it["item_id"]) in seen_w
+                seen = "没有看到回执" if not has_seen else "看到了当前冻结版" if vref == ref else "看到的是旧版"
+                pub = wl.keep({k: it.get(k) for k in wl.CARD}, wl.CARD, [], "x")
+                title = " ".join(x for x in (pub["ticker"], pub["name"]) if x) + " · " + ACTION_CN.get(pub["action"], pub["action"] or "")
+                row["items"].append({"item_id": it["item_id"], "title": title, "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
+                                     "timing": _timing(ctx, r), "seen": seen, "falsify_code": extra.get("falsify_code"),
+                                     "confidence": extra.get("confidence"), "seq": r["seq"], "hash": r["hash"][:10], "scorable": True,
+                                     "chain": "用户链" if "view_ref" in r else "主链"})
+        if row["pending"] or row["recorded"] or any(ev.get("items") for ev in by_day[d]):
+            out.append(row)
+    data = {"days": out, "summary": None, "summary_note": "过程与结果的二乘二表还没有实现，这里不给数，也不给 0",
+            "window": {"from": min(window), "to": ctx.d, "trading_days": DECISION_DAYS},
+            "incomplete_batches": incomplete, "voided_batches": {"n": len(voided), "n_actions": sum(len(x["rows"]) for x in voided)},
+            "mode": "用户链" if ctx.user is not None else "主链加网关日志"}
+    return ctx.env("ok", SRC_USER + "；网关日志里的回执和信心", data=data,
+                   notes=["退路期间的回执记在网关日志里，不是哈希链"] if ctx.user is None else [])
+
+
 def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
     """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。"""
+    research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
                      "paper_summary.json": judge_paper(ctx)},
-           "research": {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)},
-           "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)}}
+           "research": research,
+           "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
+           "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
     trees: dict = {}
     blocked = []
     for t, docs in raw.items():

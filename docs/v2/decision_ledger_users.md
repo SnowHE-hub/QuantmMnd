@@ -1,0 +1,219 @@
+# 按用户的动作链：实现说明（APP-B3）
+
+2026-11-11。口径在 `docs/v2/prereg/D1_decision_ledger.md` 的增补 W、W13、W14、W15，本文不重复，也不改它。本文只说三件事：每一条落在哪段代码和哪个测试上；两种模式怎么切、怎么退；什么没有做。
+
+代码：`quantmind/v2/decision_ledger/users.py`（新），`chain.py`（两处改动），`__main__.py`（`act`、`verify`、`list`），`quantmind/v2/mobile_gw/app.py`（开关打开时的两个处理函数），`quantmind/v2/mobile_export/build.py`（今日和决策日志读用户链）。测试：`tests/v2/test_decision_users.py`，`tests/v2/test_mobile_gateway.py` 里名字带 `w_mode` 的几条。
+
+**现状：没有启用。** 开关默认关。生产账本目录下没有 `users/`，没有任何 W 事件。所有测试都在临时目录里，没有写过生产主链。
+
+## 1. 对 `chain.py` 的两处改动
+
+| 改动 | 为什么 | 对主链的影响 |
+|---|---|---|
+| `Chain(..., kinds=…)`：每条链自己的事件类型白名单，缺省就是原来的五种 | 用户链只收 `seen` 和 `user_action`；主链仍然不收 `seen`（W1） | 没有。缺省值不变 |
+| `append_many`：同一把锁内写一批，全部先过检查，一次 `write` 落盘；`append` 改成调用它 | 合并卡要么全写要么不写（W13.2） | 写出的字节与原来逐字相同（有测试：同一套事件用合入前的 `chain.py` 再写一遍，文件逐字节相等） |
+| `verify(cal, *, ext_items, ext_views)`：两个新参数只给用户链用 | 用户动作指向的决策在主链和 `views/` 链里（W5 第 1 条） | 没有。两个参数都不给时走原来的分支 |
+
+### 1.1 与 D1-V（键索引）合并之后的 `chain.py`（APP-B4，合入 integration `86a3a16`）
+
+两边原来在做同一件事：不在锁内把整条链解析一遍。这边是 `_scan`（逐行扫），D1-V 是“读链尾一行，加一个键一个小文件的索引”。合并后以 D1-V 的结构为底：
+
+| # | 取舍 | 说明 |
+|---|---|---|
+| 1 | `_scan` 去掉，`append_many` 留下，`append` 仍然转调它 | 锁内：`_tail()` 取链尾；`_index_ok` 不过就重建；这一批的每个键各查一次 `_key_status`（对不上先重建再查，仍对不上报错）；批内自己的重复键在进锁之前查 |
+| 2 | 每条记录的偏移逐条算 | 起始偏移是写之前文件的长度，第 i 条是它加上前面各行的字节数。写错不会坏链，但回链核对会判“索引坏了”，每次都重建；有测试数重建次数 |
+| 3 | `index.json` 的 `n_keys` 加这一批带键的条数，`seq`、`hash` 取最后一条 | 写的顺序保持 D1-V 的：链 → 键文件 → `index.json` → `head.json` |
+| 4 | `_tail()` 很长的最后一行走 `parse_line` | 它只要 `seq`、`hash`、`recorded_at`。冻结任务刚跑完、网关写第一条动作时，最后一行可能是上万个条目的冻结事件，不整行解析成对象。另外两处小改：每块只读一次、最后拼一次（原来每读一块就把缓冲整个复制一遍）；结尾的空白行跳过，取最后一个有内容的行（与合并前 `_scan` 的行为一致） |
+| 5 | `_rebuild_index()` 逐行读 | 原来是整个文件读进内存再切行。二进制逐行读，只在换行符处断行 |
+| 6 | 重建和回链核对取键用 `parse_top`，不用 `skeleton` | `skeleton` 靠规范化写法里键的排序，顶层多一个排在 `key` 和 `kind` 之间的数组字段时会把 `key` 一起挖掉（Judge B3 3.3 节第 3 条）。`parse_top` 是完整的 JSON 解析，嵌套的对象解析完就丢，只留顶层字段，没有那个假设；顶层认不出来时退回整行解析 |
+| 7 | D1 事后改动 18（行分隔符）覆盖 D1-V 的三条路 | `_tail`、`_rebuild_index`、`_key_status` 都在原始字节上只按换行符找行的边界；`canonical` 的转义对它们透明。有测试：新写法的链、和假设的旧写法（原样带这三个字符）的链，各走一遍 |
+| 8 | `kinds=`、`verify(ext_items, ext_views)`、O_NOFOLLOW 和写之前的符号链接检查照留 | 与索引无关 |
+| 9 | `skeleton`、`line_hash_ok`、`parse_line` 留着 | 网关的 `chainindex.py` 在用；`_tail` 用 `parse_line` |
+| 10 | 用户链也带索引 | `users/<uid>/` 下多出 `index/`、`index.json` 和一份只忽略索引的 `.gitignore`。`list_uids` 只认 `u` 加两位数字的目录，不受影响；删掉成员的整个目录仍然成立。网关的链接检查把 `index/`、`index.json` 也算进去 |
+| 11 | 什么时候会重建 | 索引只是缓存。不带索引的旧代码每写一条，带索引的代码下次就要重建一遍，所以网关必须和冻结任务从同一个检出跑。`repair-tail` 截掉半行之后、测试里整条重写之后，下一次追加也会重建一次 |
+
+主链 `verify` 结果不变的证据：
+
+- 合成主链（五种事件都有，含 W 之前的用户动作和补建的冻结），做 10 种改动、重算和不重算哈希各一遍、带和不带日历，共 40 种情况，用合入前的 `chain.py`（从提交 `6851bf3` 取出）和现在的各校验一遍，结果字典逐项相同。
+- 真实主链：把 `chain.jsonl` 和 `head.json` 只读复制到临时目录，新旧各校验一遍。结果见交付报告。
+
+## 2. 逐条对照
+
+| 增补 | 规定 | 代码 | 测试（`test_decision_users.py`，除非另注） |
+|---|---|---|---|
+| W1 | `users/<uid>/` 一条链，只有 `seen` 和 `user_action`；主链不收 `seen` | `users.user_chain`、`USER_KINDS`；`Chain.kinds` | `test_user_chain_accepts_only_…` |
+| W1 | `users/` 写内容为 `*` 的 `.gitignore` | `users._prepare` | `test_layout_gitignore_and_no_uid_inside_events` |
+| W1 | W 生效后新动作都写用户链，公开项和 `pv:` 项都是 | `users.write_action`；命令行 `cmd_act_user`；网关 `_action_w` | `test_action_fields_…`、`test_cli_with_the_switch_…`、网关 `test_w_mode_writes_…` |
+| W1、W15.6 | W 之前主链里的动作算 `u01`，读取时按时间合并 | `users.merged_actions`；导出 `build.my_actions`；命令行 `list` | `test_merged_actions_for_the_owner`、`test_cli_with_the_switch_…` |
+| W2 | `uid` 只在目录名里，事件里不写 | 事件里没有这个字段；`UID_RE` | `test_layout_…`（文件里搜不到编号） |
+| W2 | 删掉一个成员的整条链，别的链照常校验 | 没有删除的代码：就是删目录 | `test_deleting_one_user_leaves_everything_else_verifiable` |
+| W3 | `seen` 的字段、唯一键、只记第一次、时刻只有服务器的 | `users.write_seen` | `test_seen_event_fields_and_first_only` |
+| W3 | `ref` 找不到、条目不属于那条冻结事件：拒绝，不写 | `users.resolve` | `test_seen_is_refused_and_nothing_is_written`（13 种） |
+| W3 | 不记停留时长 | 请求体白名单（网关） | 网关 `test_c8_receipts` |
+| W4 | 新字段 `key, view_ref, seen_seq, confidence, client`，加 `falsify_code` | `users.write_action` | `test_action_fields_seen_seq_and_no_receipt`（字段集合逐个比对） |
+| W4、W12 第 7 条 | 幂等编号 32 位小写十六进制；重放返回第一次的结果 | `IDEM_RE`、`_batch_rows` | `test_action_idempotent_replay_…`、`test_action_is_refused_…` |
+| W4 | `seen_seq` 由服务器查；没有回执照样写入 | `users._find_seen` | `test_action_fields_…` |
+| W5.1 | 动作的 `item_id` 要在主链冻结项或 `views/` 摘要里 | `Chain._verify` 的 `ext_items`、`ext_views` | `REHASHED["动作指向主链里没有的决策"]`、`test_cross_chain_references_…` |
+| W5.2 | 回执的 `ref` 要找得到，决策日一致 | `users._check_seen` | `REHASHED` 里“回执指向…”“回执的…”共 4 种、“pv 回执…” |
+| W5.3、W13.2 | `seen_seq` 指向本链里更早的、同一张卡（或它的合并卡）同一版本的回执 | `users.verify_user` | `REHASHED` 里 `seen_seq` 的 3 种、“回执排到了动作后面” |
+| W5 | 任何一条链失败，`verify` 退出码 4 | `__main__` 的 `verify` | `test_cli_with_the_switch_…` |
+| W8 | 每条事件过隐私闸；文字过严格的文字闸 | `Chain.append_many` 里的 `assert_clean`；`assert_user_text` | `test_action_text_gate`、`REHASHED["金额混进备注"]` |
+| W9.3 | 版本用冻结事件哈希的前 16 位指认 | `users._freeze_by_ref` | 各处 |
+| W10 | 命令行 `act` 写 `u01` 的链，`client = cli`，没有 `seen_seq` | `cmd_act_user` | `test_cli_with_the_switch_…` |
+| W13.2 | 合并卡编号、只有 `paper_orders`、卡片级回执 | `CARD_RE`、`MERGED_CARD`、`resolve` | `test_seen_event_fields_…`、`test_seen_is_refused_…` |
+| W13.2 | 点一次每个条目一条；条目清单和顺序取自冻结事件；整批原子；`batch = {id, n, i}`；键 `act:<编号>:<三位序号>` | `write_action`、`Chain.append_many` | `test_merged_card_writes_one_action_per_item_atomically`、`test_batch_is_all_or_nothing` |
+| W13.2、W15.4 | 条目级回执没有时认卡片级的 | `_find_seen`、`card_of` | `test_action_fields_…` |
+| W14.3、W15.3 | `verify` 查整批：条数和序号、`seq` 连续、11 个字段相同、条目集合等于冻结事件的 | `users._check_batch`、`BATCH_SAME` | `REHASHED` 里以“批”“半批”开头的 10 种、`test_truncated_batch_with_head_fixed_…` |
+| W14.5 | 空的合并卡不可记录，不产生回执 | `resolve` | `test_seen_is_refused_…`、网关 `test_empty_merged_card_is_refused` |
+| W14.7 | 请求里的 `item_id` 可以是合并卡编号，服务器展开；响应给 `n` 和逐条的结果 | 网关 `_action_w` | 网关 `test_w_mode_writes_…` |
+| W15.1 | 开关 `QM_DECISION_USER_CHAIN=1`；关着就是退路 | `users.enabled`；网关 `Config.user_chain` | `test_cli_default_is_the_fallback_path`、网关 `test_default_mode_is_the_fallback_…` |
+| W15.2 | `verify` 也复核动作的 `view_ref` | `verify_user` | `REHASHED["动作的所见版本不存在"]`、“…是别的卡的” |
+| W15.5 | 卡片编号只在合并卡的段有效 | `resolve`；`verify` 里同一个函数 | `REHASHED["非合并卡的段出现卡片回执"]` |
+
+`REHASHED` 是 `test_verify_catches_tamper_even_after_full_rehash` 的 29 种改法：每一种改完都把整条链的哈希和链头重算一遍，链自身是自洽的，只有跨链检查抓得住。`RAW` 是另外 7 种不重算哈希的（改内容、删行、对调、截尾、重放）。
+
+### 2.1 增补 W16（事后改动：晚于 W 代码 `d122df4`，早于任何 W 事件）
+
+W16 的文档提交是 `819547b`，它之后才改的代码。
+
+| 增补 | 规定 | 代码 | 测试 |
+|---|---|---|---|
+| W16.1 | 用户链第三种事件 `void`；只能作废不完整的批；只有命令行能写 | `users.write_void`、`USER_KINDS`；命令行 `void-batch` | `test_w16_void_recovers_…`、`test_w16_only_incomplete_batches_can_be_voided`、`test_w16_void_via_cli_…` |
+| W16.1 第 5 条 | `verify` 对被作废的批放宽条数、连续、条目集合三项，改查子集和序号不重复；`void` 指向完整的批、不存在的批、作废后又写，都失败 | `verify_user`、`_check_batch(voided=…)`、`batch_state` | `test_w16_verify_checks_void_events`（8 种） |
+| W16.1 第 6 条 | 被作废的批里的动作不算数 | `users.live_rows`、`merged_actions` | `test_w16_void_recovers_…` |
+| W16.2 | 同一批用同一个时刻，`recorded_at`、`late` 批内相同 | `Chain.append_many` 锁内只取一次时钟；`BATCH_SAME` | `test_w16_same_instant_for_the_whole_batch` |
+| W16.3 | 退路的半批：已写入的各算一条；单列不完整的批数 | 网关 `incomplete_batches`；`decisions.json` 的 `incomplete_batches` | 网关 `test_bl2a_…` |
+| W16.4 | 合并卡有的条目有记录、有的没有：`部分写入` | 导出 `users_today` | 导出 `test_users_today_my_status_follows_the_chain`、网关 `test_decisions_json_in_fallback_mode` |
+| W16.5 | 重放不重写：先记“准备写”，重放时到链上认领 | 网关 `h_action` | 网关 `test_bl2a_…` 两条 |
+
+另外两处与截止时刻有关的改动（Judge B2 的 BL-1），不改口径，只是不再写错的值：`users.next_session_for` 先用冻结事件自己记的下一交易日，再拿日历核对；日历不含这个决策日时不信它（`Calendar.next_session` 对早于起点的日期不报错，会返回日历的第一天）；两边不一致或都没有就拒绝。
+
+### 2.2 增补 W17：P2 按用户算（APP-B4）
+
+W17 的文档提交是 `43089ec`，它之后才改的 `report.py`。
+
+| 增补 | 规定 | 代码 | 测试（`test_decision_users.py`） |
+|---|---|---|---|
+| W17.1、W15.6 | 一条动作只在一个地方；同一个条目切换前后各记一次，合并后只取最后一条有效的 | `users.merged_actions`；`report.metrics(acts=…)` | `test_report_p2_per_user_counts_each_action_once`（64 条，34 条在主链、34 条在用户链，其中 4 条两处都有：合计 64，不重不漏；差值手算） |
+| W17.2 | 主链里的动作一律算站长的；成员只有自己的链；`pv:` 只计数；作废的批不算数 | `report.metrics_with_users` | 同上；`test_report_voided_batch_and_failed_chain` |
+| W17.3 | 没有 `users/` 时与改动之前逐字相同 | `metrics_with_users` 第一行就返回原来的 `metrics` | `test_report_without_user_chains_is_identical_to_before`（与提交 `6851bf3` 的 `report.py` 逐项比）；真实主链的副本另核对过，见交付报告 |
+| W17.3 | 顶层是站长的；`by_user` 每人只有自己的 P2；没有跨用户的合计 | 同上 | `test_report_p2_per_user_…` |
+| W17.4 | 某条链校验不过：那个人的 P2 不出，别人照出；站长的链不过时顶层 P2 也不出，P1 照出 | 同上 | `test_report_voided_batch_and_failed_chain` |
+| W17.6 | `report` 不看开关，只看 `users/` 在不在 | `__main__` 的 `report` | `test_report_cli_reads_user_chains_regardless_of_the_switch` |
+
+P1、S1、S2、`dl-score-v1`、P2 的算法和门槛都没有动。`metrics` 只多了一个可选参数 `acts`，不给时走原来的路。
+
+### 2.3 D1 事后改动 18 和增补 W18：Judge 验收 B3 之后（APP-B4）
+
+文档提交是 `8ca349c`（纯文档），它之后才改的代码。来由是《QuantMind 手机 App Judge B3 20261114》。
+
+| 条目 | 规定 | 代码 | 测试 |
+|---|---|---|---|
+| 事后改动 18 | 规范化写法把 U+2028、U+2029、U+0085 写成转义；读链只按换行符切；用户手写的文字里有这三个字符就拒绝 | `chain.canonical`、`Chain._read`、`privacy.assert_user_text`；导出的 `read_jsonl` 也改成只按换行符切 | 用户链 `test_bl6_…` 五条；网关 `test_bl6_…` 两条 |
+| W18.1 | 用户链尾部半行：搬到 `users/<uid>/torn/`，链截到最后一个换行符，登记一行；只缺换行符时只补；别的情况都拒绝；只有命令行 | `users.repair_tail`、`torn_log`；命令行 `repair-tail --uid`；`verify` 的 `n_tail_repairs` | `test_w18_1_…` 四条（拒绝的八种情形各一例）；网关 `test_w18_1_gateway_says_503_…` |
+| W18.2 | 不完整的批、已作废的批用原编号重放：拒绝，不算成功 | `users._replayed`；网关回 409，`code` 是 `incomplete_batch` 或 `voided` | `test_w18_2_replay_…`；网关 `test_w18_2_gateway_answers_409_…` |
+| W18.3 | 没有给用户看过的冻结事件不能回执、不能记录；`verify` 同规则；命令行不受影响 | `users.resolve` | `test_w18_3_…` 两条；网关 `test_w18_3_not_shown_freeze_is_refused_in_both_modes` |
+| W18.4 第 2 条 | 合并卡的四种记录状态：未记录、一致或冲突、late、部分写入 | 导出 `users_today` | 导出 `test_w18_4_card_with_valid_and_late_only_items_is_partial`，加原有的三条 |
+| W18.4 第 3 条 | 认领时 `fraction`、`falsify`、`note` 也要相同 | 网关 `h_action`；索引 `ACTION_KEEP` 多留这三项 | 网关 `test_w18_4_adoption_compares_…`、`test_k26_…` |
+
+BL-3 的残留（账本目录是临时的，里面的文件是链接出来的）不涉及预登记，写在《手机网关》说明的 9.1 节。
+
+Judge 5.3 节列的 8 个存活变异各补了一条只触发那一个条件的测试：`test_each_cross_chain_condition_is_caught_on_its_own`（K05、K15、K17、K18、K19）、`test_k22_…`、`test_k24_…`、网关 `test_k26_…`。
+
+用户链尾部半行的处理顺序（都在电脑上，由站长运行）：
+
+```
+python -m quantmind.v2.decision_ledger verify                              # 退出码 4，用户链那一项说有一行不是合法 JSON
+python -m quantmind.v2.decision_ledger repair-tail --uid u01               # 半行搬到 users/u01/torn/，输出里列出还留着的不完整的批
+python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>  # 留着不完整的批时，逐个作废
+python -m quantmind.v2.decision_ledger verify                              # 退出码 0
+```
+
+两步各在预登记的事后改动里记一条。手机上那次记录用**新的编号**重新记；用原编号重发会得到 409。主链和 `views/` 链不在这条恢复路径里（W18.1 第 8 条）。
+
+## 3. 没有实现的（口径不变，见增补 W15.7）
+
+| 增补 | 内容 | 现在的样子 |
+|---|---|---|
+| W6 | 过程达标、结果有利、二乘二表、信心校准、`dl-metrics-v3` | `report` 仍是 `dl-metrics-v2`，只读主链。`decisions.json` 的 `summary` 恒为空，并写明“不给 0” |
+| W10 | P2 按用户分别算 | **已实现（APP-B4，见 2.2）** |
+| W7 | 本机个人映射和个人 P2 | 没有 |
+| W13.1 | `diagnosis_ratio` 批处理事件 | `views.py` 的页面名没有加第五个。它属于站长持仓的一次性任务 |
+| W2 | 停用成员的命令 | 没有命令，手工删目录 |
+
+（APP-B3 时这里写过一条提醒：`report` 读不到用户链，所以不能先开开关。APP-B4 已经补上，这条提醒作废。）
+
+## 4. 两种模式
+
+| | 退路（缺省） | 用户链 |
+|---|---|---|
+| 开关 | 不设 `QM_DECISION_USER_CHAIN` | `QM_DECISION_USER_CHAIN=1` |
+| 动作写到 | 主链，事件与命令行原来写的一模一样 | `users/<uid>/`，带 W4 的新字段 |
+| 回执 | 网关的 `receipts.jsonl`（不是哈希链） | `users/<uid>/` 里的 `seen` 事件 |
+| 信心、证伪代码、所见版本、幂等编号 | 网关的 `actions.jsonl` | 链上 |
+| 合并卡 | 逐条写，不原子，重放时从断点补完 | 一批原子 |
+| 同一个幂等编号、不同内容 | 409 | 返回第一次的结果（W4 的原话） |
+| 原编号重放时那一批不完整或已作废 | 从断点补完（W14.8） | 409，`code` 是 `incomplete_batch` 或 `voided`（W18.2） |
+| 没有给用户看过的冻结事件 | 422 | 422（W18.3） |
+| 谁能写 | 只有站长 | 站长；研究层已对他打开的成员（写自己的链） |
+| `me/chain/head` | 主链链头，加网关日志的条数和 `incomplete_batches` | 主链链头，加自己那条链的链头、`readable`、`incomplete_batches` |
+| 今日和决策日志 | 读主链，旁注去网关日志里按 `seq` 和哈希对 | 读主链里 W 之前的动作，加自己的链 |
+
+### 4.1 切到用户链（由主控在 11-17 判定点之后做）
+
+前提（缺一条不切）：
+
+- W 的实现过了 Judge，包括 `report` 按用户读链（W17）和 Judge B3 的条件（事后改动 18、W18）；站长同意。
+- 合进 `qmv2-integration` 的是**已经与 D1-V（`v2/d1-hmac`）合并、并且合并之后的 `chain.py` 重新验过的版本**，不是本分支单独的版本（Judge B3 3.5 节）。
+- **没有不完整的批，手机的发件箱是空的。** 具体查三处：`GET /m/v1/me/chain/head` 的 `gateway_log.incomplete_batches` 是 0；最新的 `users/u01/decisions.json` 里 `incomplete_batches` 是 0；手机“待发送”里没有东西（每一台配过对的设备都看）。原因：退路期间留着的半批，切换之后用原编号重放，用户链模式的网关不认识网关日志里的登记，会把整批写进用户链；主链上已有的那几条加上用户链上的一整批，同一次点击算了两遍。有半批时先在退路模式下用原编号重发到补完，再切。
+- **先在主链的副本上演练一遍。** 把账本目录整份复制到临时目录（只许复制，不许链接），网关指向副本、打开开关，走完下面第 5 步的验证。真链上不留试验动作：真链上第 5 步的那次记录就是第一条真实的 W 事件，要是站长真想记的一条。
+
+步骤：
+
+1. 在冻结任务和网关共用的那个检出（`qmv2-integration`）里合入上面说的那个版本。
+2. 给**网关**的服务环境加 `QM_DECISION_USER_CHAIN=1`，重启网关。站长要用命令行 `act` 的话，那个终端也要设同一个变量，否则命令行仍写主链。
+3. 定时的冻结、打分任务**不需要**设这个变量：它们不写用户动作。`verify` 不看开关，只要 `users/` 下有链就一起校验。
+4. 在 `D1_decision_ledger.md` 的“事后改动”里记一条：切换的时刻、**当时主链的 `seq` 和链头哈希**（`head.json` 里的两项，以后要能复核分界点）、切换前主链上的用户动作条数、网关日志里的回执条数（W0：两步的分界点要记）。
+5. 验证：在手机上对一张卡回执、记录一次；`python -m quantmind.v2.decision_ledger verify` 退出码 0，输出里有 `users.u01.ok = true`；主链的 `user_action` 条数没有变；`users/` 目录里有内容为 `*` 的 `.gitignore`。
+6. 网关日志里已有的回执**不补写进链**（W0）。`receipts.jsonl`、`actions.jsonl` 原样留着，以后的报告里单列。
+
+7. 有了成员之后要知道：任何一条成员的链坏了，每天的 `verify` 退出码都是 4，导出把 `research/` 标 `failed`，写接口 503（W5 的规定）。处理办法按情形分：
+   - 最后一行没写完：`repair-tail --uid <uid>`，再按需要 `void-batch`（2.3 节）。
+   - 别的损坏（中间的行读不出来、哈希对不上、链头对不上）：成员的链可以整条删掉，即删 `users/<uid>/` 这个目录（W2），别人的链和主链不受影响；删之前把目录另存一份，并在事后改动里记一条。**站长的链（`u01`）不能删**，只能按上一条恢复；恢复不了就停在这里，不要手改链文件。
+
+### 4.2 退回退路
+
+退回之前同样要求：**用户链上没有不完整的批**（`me/chain/head` 的 `user.incomplete_batches` 是 0；不是 0 就先 `void-batch`），**手机的发件箱是空的**。反方向的原因相同：写在用户链里的编号，退路模式的网关日志里没有，重放会在主链上再写一遍。退回之后也要再看一眼发件箱是空的。
+
+1. 去掉网关服务环境里的 `QM_DECISION_USER_CHAIN`，重启网关。新动作回到主链，新回执回到网关日志。
+2. **不要删 `users/`。** 已经写进用户链的事件原样保留，`verify` 照常校验它们，今日和决策日志照常把它们合并进来。
+3. 在“事后改动”里记一条（W15.1），同样带上当时主链的 `seq` 和链头哈希、用户链的 `seq` 和链头哈希。
+4. 退回之后同一个用户的动作分在两处：主链（切换前和退回后）和用户链（中间那一段）。合并读取按时间排，取截止前最后一条有效记录，规则不变（W15.6）。
+
+### 4.3 两种模式都要知道的
+
+- 开关是进程启动时读的。改了环境变量不重启，网关不会变。
+- 网关和命令行各读各的环境变量。两边不一致时，同一个用户的动作会分写两处；不会丢，但不整齐。
+- 导出不看开关，只看 `users/u01/` 这条链在不在。链在但哈希对不上时，今日和决策日志都是 `failed`，不显示记录状态。
+- 成员能不能写，在用户链模式下取决于研究层开关（网关的 `users.json`）。v1 只有站长。
+
+## 5. `users/u01/decisions.json`
+
+由导出任务生成。`data` 的字段对齐客户端的 `UsersDecisions`：
+
+| 字段 | 内容 |
+|---|---|
+| `days[]` | 最近 30 个交易日里，`paper_orders` 和 `brain` 两段有条目的决策日，新的在前 |
+| `days[].pending` | 还没记、并且还没过截止的条目数。过了截止没记的不算待决定 |
+| `days[].recorded`、`before_visible`、`late` | 记过的条目数；其中有效记录早于结果可见的；只有截止后记录的 |
+| `days[].items[]` | 每个记过的条目一行，取截止前最后一条有效记录（只有截止后的就取最后一条）：`item_id, title, section, did, fraction, timing, seen, falsify_code, confidence, seq, hash, scorable`，另加 `chain`（这条记录在主链还是用户链） |
+| `items[].seen` | 有回执且版本是当前冻结版：“看到了当前冻结版”；有回执但版本不同：“看到的是旧版”；没有：“没有看到回执” |
+| `items[].hash` | 前 10 位 |
+| `summary` | 恒为空（W6 没有实现）。`summary_note` 写明原因 |
+| `incomplete_batches`、`voided_batches` | 没写完的批的个数（退路：网关日志里登记了 n 条、写成的不足 n 条；用户链：不完整且还没有作废的批）；已经作废的批的个数和动作条数 |
+| `window`、`mode` | 时间窗；现在读的是哪种模式 |
+
+- 合并卡在这里是逐条的：一次点击写了几条，就列几条。
+- 盘前候选不在里面（不逐条决定）。个人持仓的行本阶段记不了，所以也没有；`scorable` 现在恒为真。
+- 退路期间，信心、证伪代码、回执要去网关的日志目录里读（只读）。按 `seq` 对上之后还要比哈希，对不上的不认。网关日志丢了，这三项就是空，记录本身不受影响。
+- 备注和自由文字的证伪条件不进这个文件。

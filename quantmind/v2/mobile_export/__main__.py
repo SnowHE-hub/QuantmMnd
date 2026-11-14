@@ -1,7 +1,7 @@
 """手机快照导出命令行. 说明见 docs/v2/mobile_export.md。
 
   python -m quantmind.v2.mobile_export run [--date D] [--dry-run]     导出一次。开关没开时什么都不写，退出码 0
-  python -m quantmind.v2.mobile_export verify [--date D]              复算已发布快照的全部哈希
+  python -m quantmind.v2.mobile_export verify [--date D]              复算已发布快照的全部哈希；不带 --date 时从 latest.json 起查
   python -m quantmind.v2.mobile_export status                         开关、输出目录、latest.json
 
 没有任何传入时间的参数：生成时刻只来自系统时钟。
@@ -20,7 +20,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from quantmind.v2.decision_ledger.timing import Calendar, utcnow
+from quantmind.v2.decision_ledger.timing import Calendar, iso, utcnow
 from quantmind.v2.mobile_export import build, core
 from quantmind.v2.mobile_export import sources as src
 
@@ -57,43 +57,53 @@ def main(argv=None) -> int:
     v.add_argument("--date", help="缺省 = latest.json 指向的数据日")
     sub.add_parser("status")
     a = ap.parse_args(argv)
+    paths = src.paths_from_env()
+    on = src.enabled(paths)
+    if a.cmd == "run" and not on:           # 开关没开：连路径都不查，什么都不碰
+        print(json.dumps({"enabled": False, "published": False, "note": "开关没开：没有读任何数据，没有写任何文件"}, ensure_ascii=False))
+        return 0
     try:
-        paths = src.paths_from_env()
         paths.check()
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
-    on = src.enabled(paths)
     if a.cmd == "status":
         latest = src.read_json(paths.out_root / "latest.json")
         print(json.dumps({"enabled": on, "out_root": str(paths.out_root), "marker": str(paths.marker), "latest": latest}, ensure_ascii=False))
         return 0
     if a.cmd == "verify":
-        d = a.date or (src.read_json(paths.out_root / "latest.json") or {}).get("data_date")
-        if not d or not src.DATE_RE.match(d):
-            print("没有可复核的快照（给 --date，或先导出一次）", file=sys.stderr)
+        if a.date and not src.DATE_RE.match(a.date):
+            print("--date 要写成 YYYY-MM-DD", file=sys.stderr)
             return 2
-        res = core.verify_snapshot(Path(paths.out_root) / d)
+        # 不带 --date：从 latest.json 起查（它记的哈希和哪一代要对得上）；带 --date：只查那一天链接指向的一代
+        res = core.verify_snapshot(Path(paths.out_root) / a.date) if a.date else core.verify_latest(paths.out_root)
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res["ok"] else 4
-    if not on:
-        print(json.dumps({"enabled": False, "published": False, "note": "开关没开：没有读任何数据，没有写任何文件"}, ensure_ascii=False))
-        return 0
     if a.date and not src.DATE_RE.match(a.date):
         print("--date 要写成 YYYY-MM-DD", file=sys.stderr)
         return 2
+    started = iso(utcnow())
+
+    def finish(rc: int, res: dict | None = None, error: str | None = None) -> int:
+        """每次运行留一行痕迹（dry-run 除外）：导出跑了没变化，和导出根本没跑，从 last_run.json 分得出来。"""
+        if not a.dry_run:
+            r = res or {}
+            core.write_last_run(paths.out_root, {
+                "schema": core.SCHEMA, "started_at": started, "finished_at": iso(utcnow()), "rc": rc, "error": error,
+                "published": bool(r.get("published")), "unchanged": bool(r.get("unchanged")), "data_date": r.get("data_date"),
+                "expected_data_date": r.get("expected_data_date"), "generation": r.get("generation"), "n_blocked": len(r.get("blocked") or [])})
+        return rc
+
     try:
         res = run_export(paths, data_date=a.date, dry_run=a.dry_run, code_version=git_head())
     except (ValueError, LookupError, FileNotFoundError) as e:
         print(f"没有导出：{e}", file=sys.stderr)
-        return 2
+        return finish(2, error=type(e).__name__)
     except Exception as e:  # noqa: BLE001  只报类型：异常消息可能带内容
         print(f"导出出错，没有发布：{type(e).__name__}", file=sys.stderr)
-        return 1
+        return finish(1, error=type(e).__name__)
     print(json.dumps(res, ensure_ascii=False))
-    if res["blocked"]:
-        return 5
-    return 3 if res["not_ok"] else 0
+    return finish(5 if res["blocked"] else 3 if res["not_ok"] else 0, res)
 
 
 if __name__ == "__main__":

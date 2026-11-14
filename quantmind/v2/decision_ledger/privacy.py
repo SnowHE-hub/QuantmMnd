@@ -56,6 +56,9 @@ class PrivacyError(ValueError):
     """记录里有不该进账本的内容。消息只给路径，不回显内容。"""
 
 
+LINE_SEPARATOR_CHARS = tuple(chr(c) for c in (0x2028, 0x2029, 0x0085))
+
+
 def assert_user_text(text: str | None) -> None:
     """用户写的文字：金额样式、万亿等量级词（“万一”“万科”也会被拒）、资金词后面跟数字、四位以上的裸数都拒绝。
 
@@ -63,6 +66,8 @@ def assert_user_text(text: str | None) -> None:
     """
     if not text:
         return
+    if any(c in text for c in LINE_SEPARATOR_CHARS):
+        raise PrivacyError("用户文字里有行分隔符这类看不见的字符")       # D1 事后改动 18：它们会把账本的一行切成两截
     t = _DATE_RE.sub(" ", text)
     if AMOUNT_RE.search(t) or _USER_WORD_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t) or _NEAR_CN_RE.search(t):
         raise PrivacyError("用户文字里有金额、股数或资金规模样式的内容")

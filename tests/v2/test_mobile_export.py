@@ -18,11 +18,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from quantmind.v2 import research_root
 from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, iso
 from quantmind.v2.mobile_export import build, core
 from quantmind.v2.mobile_export import sources as src
+from quantmind.v2.mobile_export import whitelist as wl
 from quantmind.v2.mobile_export.__main__ import main as cli
 from quantmind.v2.mobile_export.__main__ import run_export
 
@@ -36,11 +38,19 @@ MTIME = datetime(2026, 11, 6, 17, 30, tzinfo=UTC).timestamp()
 CANARY = ["987654.32", "31415926", "金丝雀账户甲", "688999.SH", "CANARYNOTE"]
 AUDIT_EVENTS = ("open", "os.mkdir", "os.listdir", "os.scandir", "os.rename", "os.symlink", "os.remove", "sqlite3.connect", "glob.glob")
 _touched: list = []
+_writes: list = []            # 以写方式打开过的路径（test_source_tree_is_never_written 用）
+_W_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
 
 def _audit(ev, args):
     if ev in AUDIT_EVENTS and args and ".local/share/quantmind" in str(args[0]):
         _touched.append((ev, str(args[0])))
+    if ev == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+        mode, flags = (args[1] if len(args) > 1 else None), (args[2] if len(args) > 2 else 0)
+        if (isinstance(mode, str) and any(c in mode for c in "wax+")) or (isinstance(flags, int) and flags & _W_FLAGS):
+            _writes.append(os.fsdecode(args[0]))
+    elif ev in ("os.mkdir", "os.rename", "os.remove", "os.symlink", "os.chmod", "os.utime", "os.truncate") and args:
+        _writes.append(os.fsdecode(args[0]) if isinstance(args[0], (str, bytes, os.PathLike)) else str(args[0]))
 
 
 sys.addaudithook(_audit)
@@ -91,11 +101,11 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     pd.DataFrame({"state": states, "raw_state": states, "warmup": [False] * len(idx)}, index=idx).to_parquet(rd / f"regime_{D}.parquet")
     _w(rd / f"regime_{D}.manifest.json", {"rule_version": "regime-v3-test", "end": D})
     _w(data / "v2/regime/regime-v4-test" / f"regime_v4_{D}.manifest.json", {"end": D})
-    rs = claude / "research/daily" / D
+    rs = data / "research/daily" / D                       # 11-06 早于 Claude 根的生效日：只看主根（D1 事后改动 17）
     _w(rs / "status.json", {"as_of": D, "state": "partial", "n_selected": 5, "n_ok": 4, "by_status": {"ok": 4, "budget": 1}, "cost_rmb": 987654.32,
                             "ledger": "/x/金丝雀账户甲.jsonl", "day_spent_usd": 0.33, "daily_cap_usd": 0.5, "temporary_until": "2026-11-30",
                             "cap_stop": "日上限：已用 987654.32"})
-    _w(rs / "brain_memo.json", {"flags": [{"ticker": "688999.SH", "note": "CANARYNOTE 金丝雀账户甲 987654.32"}]})
+    _w(rs / "brain_memo.json", {"as_of": D, "flags": [{"ticker": "688999.SH", "note": "CANARYNOTE 金丝雀账户甲 987654.32"}]})
     _w(rs / "brain_status.json", {"state": "ok", "n_flags": 4, "usage_a0": {"cost_usd": 31415926}})
     _w(logs / "cron.log", "\n".join([
         "2026-11-06 00:30:05 END=2026-11-05 LAST=2026-11-04 open=1", "2026-11-06 03:10:00 done 2026-11-05",
@@ -120,8 +130,14 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
         ch.append({"kind": "freeze", "decision_date": D, "section": "brain", "status": "missing", "next_session": NEXT,
                    "result_visible_at": iso(cal.result_visible_at(D)), "reason": "没有 research/daily/2026-11-06/brain_memo.json", "shown_to_user": True,
                    "computed_at_freeze": False})
+        # 链上也埋金丝雀（Judge I-1）：清单外的键、清单内但类型或范围不对的值，都不许出去
         ch.append(freeze_event(cal, "premarket", [
-            make_item(D, "premarket", "600109.SH", "candidate", "buy", "none", name="国金证券", rationale="四维合成靠前", evidence_ids=["a", "b"], rank=1)]))
+            make_item(D, "premarket", "600109.SH", "candidate", "buy", "none", name="国金证券", rationale="四维合成靠前", evidence_ids=["a", "b"], rank=1,
+                      composite=71.5, entry_low=9.8, entry_high=987654.32, stop=31415926, weight=31415926, industry="证券",
+                      lot_value=987654.32, qty=31415926, memo="CANARYNOTE", owner="金丝雀账户甲", ens_pct="金丝雀账户甲",
+                      risk_flags=[{"kind": "event", "text": "公告", "holder": "金丝雀账户甲"}])],
+            context={"view": "public_no_account", "veto_count": 3, "acct_total": 987654.32, "owner": "金丝雀账户甲", "excluded": {"否决命中": 2},
+                     "style": {"style": "均衡", "exposure_cap": 31415926, "who": "688999.SH"}}))
         ch.append({"kind": "drift", "key": f"drift:{D}:premarket:x", "decision_date": D, "section": "premarket", "note": "重算版不同",
                    "old_sha256": "a" * 64, "new_sha256": "b" * 64})
         ok = {"status": "ok", "at": iso(FROZEN), "backfilled": False, "reconstructed": False, "n_items": 1}
@@ -135,8 +151,8 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     for p in logs.rglob("*"):
         if p.is_file():
             os.utime(p, (MTIME, MTIME))
-    return src.Paths(data_root=data, research_roots=(claude, data), log_dir=logs, lake=lake, out_root=tmp / "qm_app/snapshots",
-                     marker=tmp / "qm_app/export.enabled")
+    return src.Paths(data_root=data, claude_root=claude, log_dir=logs, lake=lake, out_root=tmp / "qm_app/snapshots",
+                     marker=tmp / "qm_app/export.enabled", allow_roots=(tmp,), gw_state=tmp / "state/qm-mobile")
 
 
 @pytest.fixture
@@ -172,9 +188,10 @@ def test_disabled_by_default_reads_and_writes_nothing(tmp_path, monkeypatch, cap
 def _cli_env(monkeypatch, paths):
     monkeypatch.setenv("QM_MOBILE_EXPORT_ROOT", str(paths.out_root))
     monkeypatch.setenv("QM_MOBILE_EXPORT_DATA_ROOT", str(paths.data_root))
-    monkeypatch.setenv("QM_MOBILE_EXPORT_RESEARCH_ROOTS", ":".join(str(x) for x in paths.research_roots))
+    monkeypatch.setenv("QM_MOBILE_EXPORT_CLAUDE_ROOT", str(paths.claude_root))
     monkeypatch.setenv("QM_MOBILE_EXPORT_LOG_DIR", str(paths.log_dir))
     monkeypatch.setenv("QM_MOBILE_EXPORT_LAKE", str(paths.lake))
+    monkeypatch.setenv("QM_MOBILE_EXPORT_ALLOW_ROOT", str(paths.out_root.parent.parent))
 
 
 def test_marker_file_or_env_enables(world, monkeypatch, capsys):
@@ -195,12 +212,41 @@ def test_marker_file_or_env_enables(world, monkeypatch, capsys):
 
 
 def test_out_root_must_be_a_new_path(world, tmp_path):
-    for bad in (world.data_root / "v2/mobile", world.log_dir / "x", Path.home() / "projects/x", tmp_path / ".local/share/quantmind/personal/x"):
+    def paths(**kw):
+        return src.Paths(**{**world.__dict__, "marker": tmp_path / "m", **kw})
+    (tmp_path / "repo/.git").mkdir(parents=True)
+    for bad in (world.data_root / "v2/mobile", world.log_dir / "x", world.lake / "x", tmp_path / "repo/sub/snapshots",
+                tmp_path / ".local/share/quantmind/personal/x"):
         with pytest.raises(ValueError):
-            src.Paths(data_root=world.data_root, research_roots=world.research_roots, log_dir=world.log_dir, lake=world.lake, out_root=bad,
-                      marker=tmp_path / "m").check()
+            paths(out_root=bad).check()
     with pytest.raises(ValueError):
-        src.Paths(data_root=tmp_path / ".local/share/quantmind/personal", out_root=tmp_path / "o", marker=tmp_path / "m").check()
+        paths(data_root=tmp_path / ".local/share/quantmind/personal").check()
+    with pytest.raises(ValueError):                         # 白名单前缀之外
+        paths(out_root=tmp_path / "ok/snapshots", allow_roots=(tmp_path / "elsewhere",)).check()
+    with pytest.raises(ValueError):                         # 缺省只允许 ~/qm_app
+        src.Paths(out_root=tmp_path / "ok/snapshots", marker=tmp_path / "m").check()
+    paths(out_root=tmp_path / "ok/snapshots").check()
+
+
+def test_symlink_cannot_smuggle_output_or_sources_into_a_personal_dir(world, tmp_path, monkeypatch):
+    """Judge I-2：字面检查在 resolve 之前，名字无害的符号链接以前能绕过去。
+
+    假目录在临时目录里。它的名字不带真的个人目录前缀，而是把被检查的前缀换成一个记号：
+    别的测试模块也挂着查那个前缀的审计钩子，这里真建一个带前缀的目录会让它们全部报错。
+    """
+    monkeypatch.setattr(src, "PERSONAL", "PERSONAL_MARK_FOR_TEST")
+    fake = tmp_path / "fakehome/PERSONAL_MARK_FOR_TEST/personal_FAKE"
+    fake.mkdir(parents=True)
+    (tmp_path / "innocent").symlink_to(fake)
+    (tmp_path / "repo/.git").mkdir(parents=True)
+    (tmp_path / "plain").symlink_to(tmp_path / "repo")
+    for kw in ({"out_root": tmp_path / "innocent/snapshots"}, {"data_root": tmp_path / "innocent"}, {"log_dir": tmp_path / "innocent/logs"},
+               {"claude_root": tmp_path / "innocent"}, {"out_root": tmp_path / "plain/snapshots"}):
+        with pytest.raises(ValueError):
+            src.Paths(**{**world.__dict__, **kw}).check()
+        with pytest.raises(ValueError):
+            export(src.Paths(**{**world.__dict__, **kw}))
+    assert list(fake.iterdir()) == [] and not (tmp_path / "repo/snapshots").exists()
 
 
 # ---------------------------------------------------------------------------- 清单与哈希
@@ -208,13 +254,14 @@ def test_three_trees_and_hashes_recompute_independently(world):
     res = export(world)
     assert res["published"] and res["data_date"] == D and res["blocked"] == []
     root = world.out_root / D
-    assert root.is_symlink() and sorted(x.name for x in root.iterdir()) == ["index.json", "judge", "ops", "research"]
+    assert root.is_symlink() and sorted(x.name for x in root.iterdir()) == ["index.json", "judge", "ops", "research", "users"]
     latest = json.loads((world.out_root / "latest.json").read_bytes())
     ib = (root / "index.json").read_bytes()
     assert latest["data_date"] == D and latest["index_sha256"] == hashlib.sha256(ib).hexdigest()
     index = json.loads(ib)
     n = 0
-    for t in ("judge", "research", "ops"):
+    assert core.TREES == ("judge", "research", "ops", "users/u01")
+    for t in core.TREES:
         mb = (root / t / "manifest.json").read_bytes()
         assert hashlib.sha256(mb).hexdigest() == index["trees"][t]["manifest_sha256"]
         man = json.loads(mb)
@@ -228,8 +275,8 @@ def test_three_trees_and_hashes_recompute_independently(world):
             n += 1
         assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == man["tree_sha256"] == index["trees"][t]["tree_sha256"]
         assert {f["path"] for f in man["files"]} == {p.name for p in (root / t).iterdir()} - {"manifest.json"}
-    assert n == res["n_files"] == 10
-    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 10, "data_date": D, "content_key": index["content_key"]}
+    assert n == res["n_files"] == 12
+    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 12, "data_date": D, "content_key": index["content_key"]}
 
 
 def test_verify_catches_tamper_missing_and_extra_files(world, tmp_path):
@@ -255,7 +302,7 @@ def test_same_clock_same_bytes(world, tmp_path):
     other = src.Paths(**{**world.__dict__, "out_root": tmp_path / "second/snapshots"})
     export(other)
     a, b = all_bytes((world.out_root / D).resolve()), all_bytes((other.out_root / D).resolve())
-    assert a == b and len(a) == 14
+    assert a == b and len(a) == 17
 
 
 # ---------------------------------------------------------------------------- 通用状态字段
@@ -278,7 +325,7 @@ def test_every_file_has_the_contract_envelope(world):
 
 def test_fresh_day_contents(world):
     res = export(world)
-    assert res["statuses"] == {"ok": 9, "missing": 1} and res["not_ok"] == ["research/brain.json:missing"]
+    assert res["statuses"] == {"ok": 11, "missing": 1} and res["not_ok"] == ["research/brain.json:missing"]
     st = doc(world, "judge/status.json")["data"]
     assert st["data_through"] == D and st["updated"] is True and st["next_session"] == NEXT
     assert st["result_visible_at"] == "2026-11-09T09:25:00.000000+08:00" and st["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
@@ -353,7 +400,7 @@ def test_each_missing_source_marks_its_step_missing(world, victim, sid, judge_fi
 
 
 def test_missing_research_and_brain(world):
-    shutil.rmtree(world.research_roots[0] / "research/daily" / D)
+    shutil.rmtree(world.data_root / "research/daily" / D)
     export(world)
     s = steps(world)
     assert s["research"]["status"] == "missing" and s["brain"]["status"] == "missing"
@@ -390,9 +437,11 @@ def test_nothing_frozen_yet(tmp_path):
         d = doc(w, f"research/{name}.json")
         assert d["status"] == "missing" and d["data"] is None and d["reason"]
     assert doc(w, "ops/ledger.json")["status"] == "missing"
+    td = doc(w, "users/u01/today.json")
+    assert td["status"] == "ok" and td["data"]["items"] == {} and td["data"]["empty_reasons"]
     s = steps(w)
     assert s["ledger_freeze"]["status"] == "missing" and s["ledger_chain"]["status"] == "missing"
-    assert res["statuses"]["missing"] == 5 and doc(w, "judge/status.json")["status"] == "ok"
+    assert res["statuses"]["missing"] == 6 and doc(w, "judge/status.json")["status"] == "ok"
 
 
 def test_ledger_frozen_for_an_older_day_only(world):
@@ -423,7 +472,8 @@ def test_tampered_chain_fails_closed(world):
         d = doc(world, f"research/{name}.json")
         assert d["status"] == "failed" and d["data"] is None
     assert doc(world, "ops/ledger.json")["status"] == "failed"
-    assert steps(world)["ledger_chain"]["status"] == "failed" and res["statuses"]["failed"] == 5
+    assert steps(world)["ledger_chain"]["status"] == "failed" and res["statuses"]["failed"] == 6
+    assert doc(world, "users/u01/today.json")["data"]["items"] == {}
     assert "浦发银航".encode() not in b"".join(all_bytes((world.out_root / D).resolve()).values())
 
 
@@ -514,9 +564,11 @@ def test_data_date_defaults_to_last_done_not_last_line(world):
 def test_stale_when_data_date_is_behind(world):
     res = export(world, now=LATER)
     assert res["data_date"] == D and res["expected_data_date"] == "2026-11-10"
-    assert res["statuses"] == {"stale": 9, "missing": 1}
-    for rel in ("judge/status.json", "judge/regime.json", "judge/paper_summary.json", "judge/calendar.json", "research/candidates.json",
-                "research/paper_orders.json", "ops/health.json", "ops/ledger.json"):
+    assert res["statuses"] == {"stale": 10, "ok": 1, "missing": 1}
+    cal = doc(world, "judge/calendar.json")                 # 日历没有陈旧这回事（Judge A20）
+    assert cal["status"] == "ok" and cal["as_of"] == "2026-11-10" and cal["labels"] == []
+    for rel in ("judge/status.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
+                "research/paper_orders.json", "ops/health.json", "ops/ledger.json", "users/u01/today.json"):
         d = doc(world, rel)
         assert d["status"] == "stale" and d["as_of"] == D and d["expected_as_of"] == "2026-11-10", rel
         assert D in d["reason"] and "2026-11-10" in d["reason"] and d["labels"][-1] == f"陈旧（截至 {D}）"
@@ -557,7 +609,7 @@ def test_health_step_shape(world):
     assert s["research"]["detail"]["by_status"] == [{"state": "budget", "n": 1}, {"state": "ok", "n": 4}]
     assert s["research"]["detail"]["llm_quota"] == {"day_spent_usd": 0.33, "daily_cap_usd": 0.5, "temporary_until": "2026-11-30", "cap_stopped": True,
                                                     "breach": False}
-    assert s["regime_v4"]["labels"] == ["待验证"] and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    assert s["regime_v4"]["labels"] == ["待验证"] and s["brain"]["detail"]["root"] == "line_a_v2"
 
 
 # ---------------------------------------------------------------------------- 原子性
@@ -641,7 +693,13 @@ def test_source_tree_is_never_written(world, tmp_path):
     before = snap()
     export(world)
     export(world, now=LATER)
-    assert snap() == before                                   # 连 .lock 都没有碰：没有新文件，没有改时间
+    assert snap() == before                                   # 没有新文件，没有改时间
+    # 上面的比对抓不住“以追加模式打开已有的 .lock”（Judge J3）：再用审计钩子查一遍，源目录下没有任何路径被以写方式碰过
+    _writes.clear()
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    export(world, now=LATER)
+    hit = [w for w in _writes if w.startswith((str(tmp_path / "prod"), str(tmp_path / "logs")))]
+    assert hit == [] and any(w.startswith(str(world.out_root)) for w in _writes)
 
 
 # ---------------------------------------------------------------------------- 隐私
@@ -654,7 +712,7 @@ def test_canary_appears_zero_times_in_any_exported_file(world, tmp_path):
     shutil.rmtree(world.data_root / "v2/paper_control" / D)
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     files = all_bytes(world.out_root)
-    assert len(files) == 3 * 14 + 1
+    assert len(files) == 3 * 17 + 1
     for name, b in files.items():
         for c in CANARY:
             assert c.encode() not in b, f"{name} 里出现了金丝雀 {c}"
@@ -691,7 +749,7 @@ def test_no_internal_details_outside_ops(world):
     export(world)
     export(world, now=LATER)
     for name, b in all_bytes(world.out_root).items():
-        if "/ops/" in name or name == "latest.json" or name.endswith("index.json"):
+        if "/ops/" in name or "/users/" in name or name == "latest.json" or name.endswith("index.json"):
             continue
         for word in (b"/home/", b"/tmp/", b"cron", b"t030", b"line_a_v2", b"day_spent", b"usd", b"qm-", b".parquet", b"brain_memo", b"FAILED",
                      str(world.data_root).encode()):
@@ -726,8 +784,8 @@ print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
     home.mkdir()
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(REPO), "QM_MOBILE_EXPORT": "1",
            "QM_MOBILE_EXPORT_ROOT": str(world.out_root), "QM_MOBILE_EXPORT_DATA_ROOT": str(world.data_root),
-           "QM_MOBILE_EXPORT_RESEARCH_ROOTS": ":".join(str(x) for x in world.research_roots), "QM_MOBILE_EXPORT_LOG_DIR": str(world.log_dir),
-           "QM_MOBILE_EXPORT_LAKE": str(world.lake)}
+           "QM_MOBILE_EXPORT_CLAUDE_ROOT": str(world.claude_root), "QM_MOBILE_EXPORT_LOG_DIR": str(world.log_dir),
+           "QM_MOBILE_EXPORT_LAKE": str(world.lake), "QM_MOBILE_EXPORT_ALLOW_ROOT": str(tmp_path)}
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
     line = next(x for x in r.stdout.splitlines() if x.startswith("RESULT "))
     res = json.loads(line[7:])
@@ -736,6 +794,7 @@ print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
     assert out["published"] and out["data_date"] == D
     assert core.verify_snapshot(world.out_root / D)["ok"]
     assert list(home.iterdir()) == []                                          # 没有往 HOME 下写任何东西
+    assert json.loads((world.out_root / "last_run.json").read_bytes())["rc"] == 3
 
 
 # ---------------------------------------------------------------------------- 包装脚本（不起真的 systemd 单元）
@@ -773,3 +832,342 @@ def test_wrapper_script_runs_one_capped_unit_and_returns_its_rc(tmp_path):
     text = "\n".join(x for x in SCRIPT.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#"))      # 只看命令，不看注释
     for bad in ("crontab", "curl", "wget", "systemctl", "kill ", "qm-t035", "rm -"):
         assert bad not in text, bad
+
+
+# ============================================================================ APP-B2：Judge B1 的条件
+def act(world, item_id, did="照做", when=None):
+    ch = Chain(world.ledger_dir, clock=lambda: when or datetime(2026, 11, 6, 17, 30, tzinfo=UTC))
+    return ch.append({"kind": "user_action", "item_id": item_id, "decision_date": D, "did": did, "falsify": None, "fraction": None, "note": None,
+                      "act_deadline": "2026-11-09T15:00:00.000000+08:00"})
+
+
+def test_research_cards_are_whitelisted_with_types_and_ranges(world):
+    """Judge I-1：detail 和 context 不再透传。清单外的键丢掉；清单内但类型或范围不对的值也丢掉。"""
+    res = export(world)
+    assert res["blocked"] == []
+    cd = doc(world, "research/candidates.json")
+    assert cd["status"] == "ok"
+    c = cd["data"]["cards"][0]
+    assert set(c["detail"]) == set(wl.DETAIL["premarket"])
+    assert c["detail"] | {"risk_flags": None} == dict.fromkeys(wl.DETAIL["premarket"]) | {"rank": 1, "composite": 71.5, "entry_low": 9.8, "industry": "证券"}
+    assert c["detail"]["risk_flags"] == [{"kind": "event", "text": "公告"}]
+    cx = cd["data"]["context"]
+    assert set(cx) == set(wl.CONTEXT["premarket"]) and cx["veto_count"] == 3 and cx["excluded"] == {"否决命中": 2}
+    assert cx["style"] == {"style": "均衡", "exposure_cap": None, "why": None, "reason": None}
+    po = doc(world, "research/paper_orders.json")["data"]
+    assert po["cards"][0]["detail"]["tiers"] == {"paper_a": 0.05} and po["context"]["today_is_rebalance"] is True
+    dropped = doc(world, "ops/ledger.json")["data"]["whitelist_dropped"]
+    for f in ("premarket.detail.lot_value", "premarket.detail.qty", "premarket.detail.owner", "premarket.detail.memo", "premarket.detail.entry_high",
+              "premarket.detail.stop", "premarket.detail.weight", "premarket.detail.ens_pct", "premarket.context.acct_total", "premarket.context.owner"):
+        assert f in dropped["fields"], f
+    assert dropped["n"] >= 10 and doc(world, "ops/ledger.json")["notes"]
+    blob = b"".join(all_bytes(world.out_root).values())
+    for c_ in CANARY:
+        assert c_.encode() not in blob
+
+
+@pytest.mark.parametrize(("f", "good", "bad"), [
+    (wl.PRICE, [9.8, 0, 1999.5], [987654.32, -1, True, "9.8", float("nan")]),
+    (wl.RATIO, [0, 0.5, 1], [1.01, 31415926, "0.5", True]),
+    (wl.integer(1, 10000), [1, 3.0, 10000], [0, 10001, 2.5, True, "3"]),
+    (wl.text(12, wl.TICKER_RE), ["600000.SH", "000001.SZ"], ["金丝雀账户甲", "600000", 600000, "x" * 20 + ".SH"]),
+    (wl.text(40), ["证券", "〔已隐去〕"], ["账户里还有 30万元", "x" * 41, 12, ["a"]]),
+    (wl.CONF, [0.7, "高"], [987654.32, {"a": 1}]),
+    (wl.DETAIL["premarket"]["composite_label"], ["equal_weight_placeholder：四维等权平均，占位，未经验证（A5 预登记后替换）"], ["x" * 201]),
+    (wl.mapping(wl.text(10, wl.ALIAS_RE), wl.num(0, 5), 10), [{"paper_a": 0.05, "paper_b": None}], [{"aum_1e5": 0.05}, {"paper_a": 987654.32}, [1]]),
+    (wl.listof(wl.text(10, wl.ALIAS_RE), 10), [["paper_a"]], [["金丝雀账户甲"], "paper_a", ["paper_a"] * 11]),
+    (wl.boolean, [True, False], [1, "true"]),
+])
+def test_whitelist_validators(f, good, bad):
+    for v in good:
+        assert f(v) is not wl.DROP, v
+    for v in bad:
+        assert f(v) is wl.DROP, v
+
+
+def test_new_freeze_fields_do_not_flow_out_by_default(tmp_path):
+    w = make_world(tmp_path, freeze=False)
+    cal = Calendar(DAYS)
+    ch = Chain(w.ledger_dir, clock=lambda: FROZEN)
+    ch.append(freeze_event(cal, "brain", [make_item(D, "brain", "600000.SH", "caution", "risk", "none", rationale="x", confidence=0.6, new_field=1)],
+                           context={"summary": "摘要", "brand_new": {"deep": 987654.32}}))
+    ch.append(freeze_event(cal, "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", tiers={"bad key": 0.1}, future=[1, 2])]))
+    export(w)
+    b = doc(w, "research/brain.json")["data"]
+    assert b["cards"][0]["detail"] == {"confidence": 0.6} and b["context"]["summary"] == "摘要" and "brand_new" not in b["context"]
+    assert doc(w, "research/paper_orders.json")["data"]["cards"][0]["detail"]["tiers"] is None
+    f = doc(w, "ops/ledger.json")["data"]["whitelist_dropped"]["fields"]
+    assert {"brain.detail.new_field", "brain.context.brand_new", "paper_orders.detail.future", "paper_orders.detail.tiers"} <= set(f)
+
+
+def test_ledger_verify_failure_means_no_ok_cards(world):
+    """Judge I-3：账本自己的 verify 不通过而哈希没坏时，研究层不能照常是 ok。"""
+    st = json.loads((world.ledger_dir / "status.json").read_text())
+    _w(world.ledger_dir / "status.json", st | {"chain": {"n": 5, "verify_ok": False}})
+    res = export(world)
+    for name in ("candidates", "paper_orders", "brain", "veto_summary"):
+        d = doc(world, f"research/{name}.json")
+        assert d["status"] == "failed" and d["data"] is None and "校验" in d["reason"], name
+    lg = doc(world, "ops/ledger.json")
+    assert lg["status"] == "failed" and "verify" in lg["reason"]
+    assert steps(world)["ledger_freeze"]["status"] == "failed" and steps(world)["ledger_chain"]["status"] == "ok"      # 哈希本身是对的
+    assert doc(world, "users/u01/today.json")["data"]["items"] == {} and res["statuses"]["failed"] == 6
+    _w(world.ledger_dir / "status.json", st | {"chain": {"n": 5, "verify_ok": None}})                                   # 没跑过校验不算不通过
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    assert doc(world, "research/candidates.json")["status"] == "ok"
+
+
+def test_truncated_chain_tail_is_detected(world):
+    """Judge J10：整行被截掉（文件仍以换行结尾），只有 head.json 能发现。"""
+    p = world.ledger_dir / "chain.jsonl"
+    os.chmod(p, 0o644)
+    lines = p.read_bytes().split(b"\n")
+    p.write_bytes(b"\n".join(lines[:-2]) + b"\n")
+    ch = src.read_chain(world.ledger_dir, retry_sleep=0)
+    assert not ch["hash_ok"] and not ch["partial_tail"] and any("尾部被截断" in e for e in ch["errors"])
+    export(world)
+    assert doc(world, "research/candidates.json")["status"] == "failed" and doc(world, "ops/ledger.json")["status"] == "failed"
+    assert "尾部被截断" in steps(world)["ledger_chain"]["reason"]
+    p.write_bytes(b"")
+    assert any("尾部被截断" in e for e in src.read_chain(world.ledger_dir, retry_sleep=0)["errors"])
+
+
+def test_concurrent_append_is_reread_once_before_judging(world, monkeypatch):
+    good = src._read_chain_once(world.ledger_dir)
+    calls = []
+
+    def flaky(root):
+        calls.append(1)
+        return {**good, "rows": good["rows"][:-1], "partial_tail": True} if len(calls) == 1 else good
+    monkeypatch.setattr(src, "_read_chain_once", flaky)
+    slept = []
+    monkeypatch.setattr(src.time, "sleep", slept.append)
+    ch = src.read_chain(world.ledger_dir)
+    assert len(calls) == 2 and slept == [0.2] and ch["partial_tail"] is False and len(ch["rows"]) == 5
+
+
+def test_permissions_are_700_and_600(world):
+    """Judge J11、I-10：文件 600；目录 700，包括输出根目录和 _gen。"""
+    old = os.umask(0o022)
+    try:
+        export(world)
+    finally:
+        os.umask(old)
+    root = world.out_root
+    dirs = [root, root / "_gen", root / "_gen" / D, root / ".tmp", *[p for p in (root / "_gen").rglob("*") if p.is_dir()]]
+    assert len(dirs) >= 10
+    for d_ in dirs:
+        assert d_.stat().st_mode & 0o777 == 0o700, d_
+    files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+    assert len(files) == 18
+    for f in files:
+        assert f.stat().st_mode & 0o777 == 0o600, f
+
+
+def test_non_ok_envelopes_never_carry_data():
+    """Judge J13：外层结构里的这道保险以前没有被测到。"""
+    for st in ("missing", "failed", "unknown"):
+        e = core.envelope(st, as_of=None, expected_as_of=D, generated_at="x", source="s", reason="r", data={"leak": 1})
+        assert e["data"] is None
+    for st in ("ok", "stale", "insufficient"):
+        assert core.envelope(st, as_of=D, expected_as_of=D, generated_at="x", source="s", reason="r", data={"a": 1})["data"] == {"a": 1}
+    with pytest.raises(core.ExportError):
+        core.envelope("missing", as_of=None, expected_as_of=D, generated_at="x", source="s")
+    with pytest.raises(core.ExportError):
+        core.envelope("fine", as_of=None, expected_as_of=D, generated_at="x", source="s")
+
+
+def test_verify_starts_from_latest_json(world, monkeypatch, capsys):
+    """Judge I-6：latest.json 是手机同步的入口，它被改或与链接不一致时 verify 要报错。"""
+    _cli_env(monkeypatch, world)
+    export(world)
+    assert core.verify_latest(world.out_root)["ok"] and cli(["verify"]) == 0
+    lp = world.out_root / "latest.json"
+    good = json.loads(lp.read_bytes())
+    for change in ({"index_sha256": "0" * 64}, {"generation": "20000101T000000Z"}, {"data_date": "2026-11-05"}):
+        lp.write_text(json.dumps(good | change))
+        v = core.verify_latest(world.out_root)
+        assert not v["ok"] and v["errors"], change
+        assert cli(["verify"]) == 4
+        assert cli(["verify", "--date", D]) == 0                       # 带 --date 只查那一代本身
+    lp.write_text("{")
+    assert cli(["verify"]) == 4
+    capsys.readouterr()
+
+
+def test_last_run_json_tells_ran_but_unchanged_from_never_ran(world, monkeypatch, capsys):
+    """Judge I-8。"""
+    _cli_env(monkeypatch, world)
+    monkeypatch.setattr(src, "load_calendar", lambda p: Calendar(DAYS))
+    assert cli(["run", "--date", D]) == 0 and not world.out_root.exists()          # 开关没开：不留痕迹
+    monkeypatch.setenv("QM_MOBILE_EXPORT", "1")
+    assert cli(["run", "--date", D, "--dry-run"]) == 3 and not world.out_root.exists()
+    assert cli(["run", "--date", D]) == 3
+    lr = json.loads((world.out_root / "last_run.json").read_bytes())
+    assert lr["published"] is True and lr["unchanged"] is False and lr["rc"] == 3 and lr["data_date"] == D and lr["generation"] and lr["error"] is None
+    first = lr["finished_at"]
+    assert cli(["run", "--date", D]) == 3
+    lr = json.loads((world.out_root / "last_run.json").read_bytes())
+    assert lr["published"] is False and lr["unchanged"] is True and lr["finished_at"] >= first
+    assert core.verify_latest(world.out_root)["ok"]                                 # 它不在哈希链里，也不算多出来的文件
+    monkeypatch.setattr(build, "build_trees", lambda ctx: (_ for _ in ()).throw(RuntimeError("内容不该出现 987654.32")))
+    assert cli(["run", "--date", D]) == 1
+    lr = json.loads((world.out_root / "last_run.json").read_bytes())
+    assert lr["rc"] == 1 and lr["error"] == "RuntimeError" and lr["published"] is False and "987654" not in json.dumps(lr)
+    assert (world.out_root / "last_run.json").stat().st_mode & 0o777 == 0o600
+    capsys.readouterr()
+
+
+def test_calendar_carries_the_due_rule_and_health_the_last_success(world):
+    export(world, now=LATER)
+    cal = doc(world, "judge/calendar.json")
+    assert cal["data"]["due_rule"]["tz"] == "Australia/Sydney" and cal["data"]["due_rule"]["time"] == "07:30" and cal["data"]["due_rule"]["day_offset"] == 1
+    assert "2026-11-10" in cal["data"]["days"] and cal["data"]["through"] == DAYS[-1]
+    h = doc(world, "ops/health.json")["data"]
+    assert h["last_success"] == {"date": D, "at": "2026-11-06T23:53:01.000000+08:00"}
+
+
+# ---------------------------------------------------------------------------- users/u01/today.json
+def today(world):
+    return doc(world, "users/u01/today.json")["data"]
+
+
+PO = [f"{D}:paper_orders:000001.SZ:sell", f"{D}:paper_orders:600000.SH:buy"]
+CARD = f"card:{D}:paper_orders"
+
+
+def test_users_today_fresh(world):
+    export(world)
+    t = today(world)
+    assert set(t) == {"decision_date", "items", "personal_cards", "personal_note", "system", "no_action", "empty_reasons", "failure", "review"}
+    assert t["decision_date"] == D and t["personal_cards"] == [] and t["review"] is None and t["failure"] is None
+    assert sorted(t["items"]) == sorted([*PO, CARD])
+    for k, v in t["items"].items():
+        extra = {"recorded_items": 0, "total_items": 2} if k == CARD else {}
+        assert v == {"my_status": "未记录", "recordable": {"can": True, "reason": None}} | extra
+    assert t["system"] == {"artifacts_ready_at": "2026-11-06T23:53:01.000000+08:00", "late": False, "frozen_sections": 3, "total_sections": 4}
+    assert {"text": "盘前候选 1 只，不需要逐条决定", "hint": "在研究页查看"} in t["no_action"]
+    assert {"text": "否决命中 1 条，已排除在候选之外", "hint": None} in t["no_action"]
+    assert t["empty_reasons"] == []
+    assert sorted(doc(world, "research/paper_orders.json")["data"]["cards"], key=lambda c: c["item_id"])[0]["item_id"] in t["items"]
+    b = (world.out_root / D / "users/u01/today.json").read_bytes()
+    for word in (b"amounts", b"shares", b"market_value", b"cost"):
+        assert word not in b
+
+
+def test_users_today_my_status_follows_the_chain(world):
+    act(world, PO[0], "照做")
+    export(world)
+    t = today(world)["items"]
+    assert t[PO[0]]["my_status"] == "照做" and t[PO[1]]["my_status"] == "未记录"
+    assert t[CARD]["my_status"] == "部分写入" and (t[CARD]["recorded_items"], t[CARD]["total_items"]) == (1, 2)      # 不能显示成照做（W16.4）
+    act(world, PO[1], "不照做")
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    t = today(world)["items"]
+    assert t[PO[1]]["my_status"] == "不照做" and t[CARD]["my_status"] == "冲突"
+    act(world, PO[1], "照做")                                             # 截止前改主意：取最后一条
+    export(world, now=datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
+    assert today(world)["items"][CARD]["my_status"] == "照做"
+
+
+def test_users_today_late_action_and_past_deadline(world):
+    act(world, PO[0], "照做", when=datetime(2026, 11, 9, 8, 0, tzinfo=UTC))        # 北京 11-09 16:00，过了截止
+    export(world, now=datetime(2026, 11, 9, 8, 30, tzinfo=UTC), data_date=D)       # 这时 11-09 已收盘，D 落后
+    t = today(world)["items"]
+    assert t[PO[0]]["my_status"] == "late" and t[CARD]["my_status"] == "部分写入"
+    act(world, PO[1], "照做", when=datetime(2026, 11, 9, 8, 10, tzinfo=UTC))
+    export(world, now=datetime(2026, 11, 9, 8, 40, tzinfo=UTC), data_date=D)
+    t = today(world)["items"]
+    assert t[CARD]["my_status"] == "late"                                               # 两条都记了，都过了截止
+    assert t[CARD]["recordable"]["can"] is False and D in t[CARD]["recordable"]["reason"] and "late" in t[CARD]["recordable"]["reason"]
+
+
+def test_w18_4_card_with_valid_and_late_only_items_is_partial(world):
+    """合并卡的四种状态里最容易错的一种：两条都有记录，一条有效、一条只有 late。不能显示成照做（增补 W18.4 第 2 条）。"""
+    act(world, PO[0], "照做")
+    act(world, PO[1], "照做", when=datetime(2026, 11, 9, 8, 0, tzinfo=UTC))        # 过了截止才记
+    export(world, now=datetime(2026, 11, 9, 8, 30, tzinfo=UTC), data_date=D)
+    t = today(world)["items"]
+    assert sorted(t[i]["my_status"] for i in PO) == ["late", "照做"]
+    assert t[CARD]["my_status"] == "部分写入" and (t[CARD]["recorded_items"], t[CARD]["total_items"]) == (2, 2)
+    act(world, PO[1], "不照做", when=datetime(2026, 11, 9, 8, 35, tzinfo=UTC))      # 还是 late：状态不变，也不算冲突
+    export(world, now=datetime(2026, 11, 9, 8, 40, tzinfo=UTC), data_date=D)
+    assert today(world)["items"][CARD]["my_status"] == "部分写入"
+
+
+def test_recordable_rule_after_deadline(world):
+    # 截止是下一交易日收盘，那一刻应到日也往前走了，所以正常情况下先命中“数据日落后”那一条；这一条是兜底，直接测
+    ctx = build.make_ctx(world, Calendar(DAYS), NOW)
+    assert build._recordable(ctx, "2026-11-09T15:00:00.000000+08:00") == {"can": True, "reason": None}
+    assert build._recordable(ctx, "2026-11-06T15:00:00.000000+08:00") == {
+        "can": False, "reason": "已过记录截止（11-06 北京 15:00）。现在记录会标为 late，不进主指标。"}
+
+
+def test_users_today_empty_merged_card_is_not_recordable(tmp_path):
+    """增补 W14.5：条目数为 0 的合并卡不出现在 items 里，只在“不需要你做的”里有一行；空状态要给原因。"""
+    w = make_world(tmp_path, freeze=False)
+    cal = Calendar(DAYS)
+    ch = Chain(w.ledger_dir, clock=lambda: FROZEN)
+    ch.append(freeze_event(cal, "paper_orders", [], context={"today_is_rebalance": False, "next_rebalance": "2026-11-25"}))
+    _w(w.ledger_dir / "status.json", {"decision_date": D, "n_ok": 1, "n_sections": 5, "all_ok": False, "sections": {}, "chain": {"verify_ok": True}})
+    export(w)
+    t = today(w)
+    assert t["items"] == {} and doc(w, "research/paper_orders.json")["data"]["n_items"] == 0
+    assert {"text": "今天不是调仓日，纸面账户没有委托，下一个调仓日 2026-11-25", "hint": None} in t["no_action"]
+    assert "大脑标记：这一段还没有冻结" in t["empty_reasons"] and "盘前候选：这一段还没有冻结" in t["empty_reasons"]
+    assert "产物 11-06 23:53 到齐（北京时间）" in t["empty_reasons"] and "账本冻结 1/5 段" in t["empty_reasons"]
+    assert t["system"]["frozen_sections"] == 1 and t["system"]["total_sections"] == 5
+
+
+def test_users_today_failure_block(world):
+    _cron(world, ["2026-11-07 00:30:07 END=2026-11-06 LAST=2026-11-05 open=1", "2026-11-07 02:53:01 done 2026-11-06",
+                  "2026-11-11 00:30:09 END=2026-11-10 LAST=2026-11-06 open=1", "2026-11-11 00:40:00 FAILED 2026-11-10 (see x)"])
+    export(world, now=LATER)
+    t = today(world)
+    assert t["failure"] == {"raw": "夜间生产失败（原话：FAILED），之后没有见到完成标记", "runbook": None, "last_success": D}
+    assert doc(world, "users/u01/today.json")["status"] == "stale"
+
+
+# ============================================================================ 研究产物的根：共用 research_root.pick（D1 事后改动 17）
+ON = "2026-11-11"                    # Claude 根的生效日
+
+
+def _research(root: Path, d: str, state: str, memo_ok: bool = True) -> None:
+    rs = root / "research/daily" / d
+    _w(rs / "status.json", {"as_of": d, "state": state, "n_selected": 1, "n_ok": 1, "by_status": {"ok": 1}})
+    _w(rs / "brain_memo.json", {"as_of": d, "flags": []} if memo_ok else {})
+    _w(rs / "brain_status.json", {"state": state, "n_flags": 0})
+
+
+def _steps_on(world, d=ON):
+    _cron(world, [f"2026-11-12 02:53:01 done {d}"])
+    export(world, now=datetime(2026, 11, 11, 20, 0, tzinfo=UTC), data_date=d)
+    return {s["id"]: s for s in doc(world, "ops/health.json", d)["data"]["steps"]}
+
+
+def test_research_root_is_picked_by_the_shared_rule_main_root_first(world):
+    assert research_root.CLAUDE_FROM == ON
+    _research(world.data_root, ON, "ok")
+    _research(world.claude_root, ON, "partial")
+    s = _steps_on(world)                                                                 # 两个根都有：取主根
+    assert s["research"]["detail"]["root"] == "line_a_v2" and s["research"]["detail"]["state_raw"] == "ok"
+    assert s["brain"]["detail"]["root"] == "line_a_v2" and s["brain"]["status"] == "ok"
+    pk = world.research_pick(ON, "brain_memo.json")
+    assert pk == research_root.pick(ON, "brain_memo.json", world.data_root, claude=world.claude_root, usable=research_root.memo_usable)      # 与冻结同一个函数、同样的参数
+
+
+def test_research_root_falls_back_to_claude_only_from_the_effective_day(tmp_path):
+    w = make_world(tmp_path)
+    _research(w.claude_root, ON, "partial")
+    s = _steps_on(w)                                                                     # 主根没有、Claude 根有、日期在生效日当天：取 Claude 根
+    assert s["research"]["detail"]["root"] == "line_a_v2_claude" and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    _research(w.data_root, ON, "ok", memo_ok=False)                                      # 主根的备忘是空对象（没得出备忘）：不可用，用 Claude 根的
+    s = _steps_on(w)
+    assert s["research"]["detail"]["root"] == "line_a_v2" and s["brain"]["detail"]["root"] == "line_a_v2_claude"
+    early = "2026-11-10"
+    _research(w.claude_root, early, "partial")                                           # 生效日之前：Claude 根不算数
+    s = _steps_on(w, early)
+    assert s["research"]["status"] == "missing" and s["brain"]["status"] == "missing"
+    text = (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8") + (REPO / "quantmind/v2/mobile_export/sources.py").read_text(encoding="utf-8")
+    assert "research_roots" not in text and "line_a_v2_claude" not in text                # 导出里不再有自己的一套顺序
+    assert src.Paths().research_claude == Path("/home/lenovo/projects/quantmind/data/line_a_v2_claude")

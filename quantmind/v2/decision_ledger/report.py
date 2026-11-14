@@ -129,8 +129,10 @@ def _p2(rows: list[dict], acts: dict) -> dict:
     return out
 
 
-def metrics(events: list[dict], cal: Calendar, *, include_backfilled: bool = False, dedupe: bool = True) -> dict:
-    items, scored, acts = load(events)
+def metrics(events: list[dict], cal: Calendar, *, include_backfilled: bool = False, dedupe: bool = True, acts: dict | None = None) -> dict:
+    """acts 不给：用户动作取自 events 自己（与原来逐字相同）。给了：用它（某一个用户按增补 W17.2 合并好的动作）。"""
+    items, scored, own = load(events)
+    acts = own if acts is None else acts
     use = {k: v for k, v in items.items() if include_backfilled or not v["backfilled"]}
     new = new_events(use, cal) if dedupe else set(use)
     n_bf = sum(v["backfilled"] for v in items.values())
@@ -172,4 +174,51 @@ def metrics(events: list[dict], cal: Calendar, *, include_backfilled: bool = Fal
             "S2_mae": {"buy": cell(buy, "mae"), "sell": cell(pooled, "mae")},
             "risk_flags": _bench_cells([r for r in hr if r["side_class"] == "risk"]),
             "hold": _bench_cells([r for r in hr if r["side_class"] == "hold"])}
+    return res
+
+
+P2_NOT_COMPUTED = "这个用户的链校验没有通过，不出照做差"
+NO_CROSS_USER = "照做差按用户各算各的，门槛各算各的；不给跨用户的任何合计、平均或排名"
+
+
+def metrics_with_users(main_rows: list[dict], view_rows: list[dict], cal: Calendar, root, *, include_backfilled: bool = False) -> dict:
+    """账本指标，P2 按用户分别算（增补 W10、W17）。
+
+    没有 users/ 目录时就是 metrics(main_rows)，一个键都不多（W17.3）。有的时候：顶层的 P2 和 user_action 计数是站长的，
+    另加 by_user（每人只有自己的 P2）和 user_chains。P1、S1、S2 与用户无关，只有一份。
+    """
+    from quantmind.v2.decision_ledger import users as us
+    uids = us.list_uids(root)
+    if not uids:
+        return metrics(main_rows, cal, include_backfilled=include_backfilled)
+    ver = us.verify_all(root, cal, main_rows=main_rows, view_rows=view_rows)
+
+    def one(uid: str) -> tuple[dict, list[dict]]:
+        rows = us.user_chain(root, uid).read() if uid in ver else []
+        # 主链里的用户动作一律算站长的；成员只有自己的链。pv: 动作没有代码，打不了分，不进来（W17.2）
+        acts = us.merged_actions(main_rows if uid == us.OWNER else [], [], rows)
+        return metrics(main_rows, cal, include_backfilled=include_backfilled, acts=acts), rows
+
+    owner_ok = ver.get(us.OWNER, {"ok": True})["ok"]
+    if owner_ok:
+        res, _ = one(us.OWNER)
+    else:                                             # 站长的链不过：顶层的 P2 不出，其余照出（W17.4）
+        res = metrics(main_rows, cal, include_backfilled=include_backfilled, acts={})
+        res["counts"]["user_action"] = {"status": "not_computed", "reason": P2_NOT_COMPUTED}
+        for h in res["primary"]:
+            res["primary"][h]["P2_followed_diff"] = {"status": "not_computed", "reason": P2_NOT_COMPUTED}
+    by_user: dict = {}
+    for uid in uids:
+        v = ver[uid]
+        if not v["ok"]:
+            by_user[uid] = {"verify_ok": False, "reason": P2_NOT_COMPUTED, "n_events": v["n"]}
+            continue
+        m, rows = one(uid)
+        by_user[uid] = {"verify_ok": True, "n_events": v["n"], "n_void": v.get("n_void", 0),
+                        "n_pv_actions": sum(r.get("kind") == "user_action" and str(r.get("item_id", "")).startswith("pv:") for r in rows),
+                        "user_action": m["counts"]["user_action"],
+                        "P2_followed_diff": {h: m["primary"][h]["P2_followed_diff"] for h in m["primary"]}}
+    res["by_user"] = by_user
+    res["user_chains"] = {uid: {"n": ver[uid]["n"], "verify_ok": ver[uid]["ok"]} for uid in uids}
+    res["notes"] = [*res["notes"], "有按用户的链：顶层的照做差和用户动作计数是站长的（主链里的动作加他自己的链，按时间合并）", NO_CROSS_USER]
     return res
