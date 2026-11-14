@@ -237,11 +237,17 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{hf.sh,hf.log}`、`~/c3_scratch/app_b5/gate/{run_hf.sh,measure_hf.out}`、`~/c3_scratch/app_b5/chk_hf.py`、变异 `~/c3_scratch/app_b5/mut_hf.py`（输出 `mut_hf.out`）。
 
-### 2.11 放回 holding、加 mv 和 bal、窗口上限：生产零影响的核对（事后改动 26）
+### 2.11 事后改动 26、27：生产零影响的核对
 
-规则见预登记事后改动 26 和《隐私闸对照表》第 3 节。13 天逐日重放，热修复 `25d0226` 对本步 HEAD `18e3c52`，代码版本用真实值 `3127911` 和 `82bd046` 各一遍：退出码逐日相同（12 天 3，11-13 是 0），标准输出、标准错误逐日相同，两份账本目录 46 个文件 `diff -r` **逐字节相同**（65 条记录，1861619 字节，42 处“〔已隐去〕”）。`measure_all` 对照 `25d0226`：多拦、少拦、脱敏不同、整棵树拒绝都是 0。
+规则见预登记事后改动 26（放回 holding、加 mv 和 bal、窗口 20 字上限、指数点位和复合计数词只看分句）、27（交易所后缀要和开头对得上；生成的文字里股票代码一律带交易所后缀）和《隐私闸对照表》。
 
-脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{s2.sh,s2.log}`、`~/c3_scratch/app_b5/gate/{run_s2.sh,measure_s2.out}`、变异 `~/c3_scratch/app_b5/mut_s2.py`（输出 `mut_s2.out`）。
+- **对照热修复 `25d0226`（只含 26）**：13 天逐日重放，本步 HEAD `18e3c52`，代码版本 `3127911`、`82bd046` 各一遍，两份账本目录逐字节相同；`measure_all` 0 差异。
+- **对照 integration `f1b92ac`（含 26、27，合并 f1b92ac 之后）**：13 天逐日重放，本步 HEAD `f22ce77`，代码版本用真实值 `3127911` 和 `f1b92ac` 各一遍：退出码逐日相同（12 天 3，11-13 是 0），标准输出、标准错误逐日相同，两份账本目录 46 个文件 `diff -r` **逐字节相同**（65 条记录，1861619 字节，42 处“〔已隐去〕”）。`measure_all` 对照 `f1b92ac`：多拦、少拦、脱敏不同、整棵树拒绝都是 0。
+- **lake 全部代码**（现在 5930 个）：带后缀拒绝 0；选股池 1470 只三种写法拒绝 0。
+
+**写法约定**：系统生成的文字里股票代码一律带交易所后缀。不带后缀的代码前面紧挨资金词（`持仓 600519 贵州茅台`）会被当成金额。大脑提示词是否加这条要求属于生产（qm-t035）的改动，这次没有动。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{s2.sh,s2.log,p27.sh,p27.log}`、`~/c3_scratch/app_b5/gate/{run_s2.sh,measure_s2.out,run_p27.sh,measure_p27.out}`、`~/c3_scratch/app_b5/{chk_p27.py,chk_p27.out}`、变异 `~/c3_scratch/app_b5/{mut_s2.py,mut_p27.py}`（输出 `mut_s2b.out`、`mut_p27.out`）。
 
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
