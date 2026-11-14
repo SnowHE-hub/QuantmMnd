@@ -36,6 +36,8 @@ export interface Platform {
   transport: Transport
   /** 把密钥和全部存储清掉。设备被吊销时调用 */
   wipe(): Promise<void>
+  /** 签名密钥在不在安全硬件里。没有密钥、或者查不到时是 null。只用于在设置页里给人核对 */
+  keyHardware?: () => Promise<boolean | null>
 }
 
 /** 传输层报的错：连不上，或者证书不被信任 */

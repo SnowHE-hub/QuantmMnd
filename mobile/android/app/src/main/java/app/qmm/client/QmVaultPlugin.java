@@ -119,7 +119,11 @@ public class QmVaultPlugin extends Plugin {
     public void hasSigningKey(PluginCall call) {
         try {
             JSObject ret = new JSObject();
-            ret.put("present", keyStore().containsAlias(SIGN_ALIAS));
+            KeyStore ks = keyStore();
+            boolean present = ks.containsAlias(SIGN_ALIAS);
+            ret.put("present", present);
+            // 装机当天要核对一眼：签名密钥是不是在安全硬件（TEE 或 StrongBox）里（装机前清单 D4）
+            if (present) ret.put("hardwareBacked", insideSecureHardware((PrivateKey) ks.getKey(SIGN_ALIAS, null)));
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("keystore");

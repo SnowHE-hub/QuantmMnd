@@ -4,7 +4,7 @@ import { CACHE_TTL_MS, Session, type SessionState } from '../src/app/session'
 import { TodayCard } from '../src/components/TodayCard'
 import type { ActionRequest } from '../src/contract/types'
 import { GatewayError, MockGateway, knownFromBundle, type Gateway } from '../src/data/gateway'
-import { STUCK_AFTER, isQueueItem, isRetryable, useRecorder, type ListStore, type Parked, type QueueItem, type SentRecord } from '../src/data/recorder'
+import { STUCK_AFTER, isCodeless4xx, isQueueItem, isRefusal, isRetryable, useRecorder, type ListStore, type Parked, type QueueItem, type SentRecord } from '../src/data/recorder'
 import type { UiCard } from '../src/data/today'
 import { EXAMPLE } from '../src/fixtures'
 import { GwClient, memoryDeviceStore, type HttpResponse, type Transport } from '../src/net/client'
@@ -144,13 +144,25 @@ describe('BL-2：被拒的记录要留痕', () => {
 describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
   const relay = (s: number) => new GatewayError(s, `连接异常（${s}）`, null, false)
 
-  it('分类：中继回的 302、403、404、408、401 可重试；网关自己回的 403、404、409、422 才算被拒', () => {
+  it('分类（主控 C4）：只有网关外层里带代号的 4xx 才算被拒；没有代号的、中继回的、非 JSON 的都可重试', () => {
     for (const s of [301, 302, 400, 401, 403, 404, 408, 409, 422]) expect([s, isRetryable(relay(s))]).toEqual([s, true])
-    for (const s of [400, 403, 404, 409, 413, 422]) expect([s, isRetryable(new GatewayError(s, 'x', null, true))]).toEqual([s, false])
-    // 不写第四个参数时按网关自己的答复算（模拟网关就是这样造错的）
-    expect(isRetryable(new GatewayError(422, 'x'))).toBe(false)
+    // 网关的外层、但 code 为空：不算被拒
+    for (const s of [302, 400, 403, 404, 408, 409, 413, 422]) expect([s, isRetryable(new GatewayError(s, 'x', null, true))]).toEqual([s, true])
+    for (const s of [400, 403, 404, 409, 422]) expect([s, isRetryable(new GatewayError(s, 'x', '', true))]).toEqual([s, true])
+    expect(isRetryable(new GatewayError(422, 'x'))).toBe(true)
+    // 带代号的 4xx 才算被拒
+    for (const s of [400, 403, 404, 409, 413, 422]) expect([s, isRetryable(new GatewayError(s, 'x', 'version', true))]).toEqual([s, false])
+    expect(isRefusal(new GatewayError(422, 'x', 'version'))).toBe(true)
+    // 3xx 带代号也不算
+    expect(isRetryable(new GatewayError(302, 'x', 'version', true))).toBe(true)
     // 中继回的 401 里带 revoked 这个词也不算数；带 clock 也不当成时钟问题
     expect(isRetryable(new GatewayError(401, 'x', 'revoked', false))).toBe(true)
+    expect(isRetryable(new GatewayError(422, 'x', 'version', false))).toBe(true)
+    // 没有代号的网关 4xx 要计次（防止永远挡在队头）；中继的不计
+    expect(isCodeless4xx(new GatewayError(422, 'x'))).toBe(true)
+    expect(isCodeless4xx(new GatewayError(404, 'x', null, false))).toBe(false)
+    expect(isCodeless4xx(new GatewayError(422, 'x', 'version'))).toBe(false)
+    expect(isCodeless4xx(new GatewayError(429, 'x'))).toBe(false)
   })
 
   it('中继回 404：记录留在队列里重发，提示连接异常，不进"没记成"区（Judge 的 O4）', async () => {
@@ -172,6 +184,52 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
     expect(parkedStore.cur()).toEqual([])
+  })
+
+  it('网关外层的 422 但没有代号：不算被拒，提示连接异常、用同一编号重发；连续几次之后移到"需处理"，不永远挡着后面的', async () => {
+    const inner = mock()
+    const f = flaky(inner)
+    const parkedStore = memList<Parked>()
+    f.failAct(STUCK_AFTER, () => new GatewayError(422, '卡片编号或所见版本的格式不对', null, true))
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10] }))
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    const e1 = result.current.records[single().item_id][0]
+    expect(e1.state).toBe('queued')
+    expect(e1.state === 'queued' ? e1.retry : '').toContain('连接异常')
+    expect(result.current.parked).toEqual([])
+    await tick(120)
+    const e2 = result.current.records[single().item_id][0]
+    expect(e2.state).toBe('stuck')
+    expect(result.current.parked.map((p) => p.kind)).toEqual(['stuck'])
+    expect(parkedStore.cur().map((p) => p.kind)).toEqual(['stuck'])
+    // 发了 STUCK_AFTER 次，编号始终是同一个
+    expect(f.sent).toHaveLength(STUCK_AFTER)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+    // 放回去重发：这次成功
+    await act(async () => {
+      result.current.retryParked(e2.req.idem)
+    })
+    await tick(20)
+    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    expect(result.current.parked).toEqual([])
+  })
+
+  it('网关外层的 422 带代号：当场算被拒，进"没记成"区（rejected）', async () => {
+    const f = flaky(mock())
+    const parkedStore = memList<Parked>()
+    f.failAct(1, () => new GatewayError(422, '账本里没有这张卡的这个版本。先同步，再记录。', 'version', true))
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10] }))
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    await tick(30)
+    expect(result.current.records[single().item_id][0].state).toBe('rejected')
+    expect(parkedStore.cur().map((p) => p.kind)).toEqual(['rejected'])
+    expect(f.sent).toHaveLength(1)
   })
 
   it('中继回的 401 带 revoked：不清空', async () => {
@@ -838,16 +896,24 @@ describe('部分写入：回执（Judge 的 T1、T2、S6b、S6e）', () => {
     expect(r.textContent).not.toContain('已记录')
   })
 
-  it('预留：重放的响应里带着第一次的 did 且与这次不同，写明账本里记的是哪一个', () => {
+  it('重放的响应里带着第一次的 did（后端 B4）：相同时显示账本里记的是什么；不同时写明，并且不显示成已记录', () => {
     const r = show(receipt({ replay: true, did: '不照做' }), single())
     expect(screen.getByTestId('replay-differs').textContent).toContain('账本里第一次记的是"不照做"，和这次选的不一样')
     expect(r.dataset.state).toBe('sent')
-    show(receipt({ replay: true, did: '照做' }), single())
+    expect(r.textContent).not.toContain('已记录')
+    expect(r.textContent).toContain('这次选的没有写入')
+    expect(screen.queryByTestId('replay-did')).toBeNull()
+    const r2 = show(receipt({ replay: true, did: '照做' }), single())
     expect(screen.queryByTestId('replay-differs')).toBeNull()
+    // 主控 C4：重放时读取并显示响应里第一次写入的 did
+    expect(screen.getByTestId('replay-did').textContent).toContain('账本里记的是"照做"，与这次相同')
+    expect(r2.textContent).toContain('已记录')
     show(receipt({ replay: true }), single())
     expect(screen.queryByTestId('replay-differs')).toBeNull()
+    expect(screen.queryByTestId('replay-did')).toBeNull()
     show(receipt({ replay: false, did: '不照做' }), single())
     expect(screen.queryByTestId('replay-differs')).toBeNull()
+    expect(screen.queryByTestId('replay-did')).toBeNull()
   })
 })
 

@@ -83,7 +83,8 @@ type UsageLogView = ReturnType<typeof useUsage>
 const BUILD = typeof __QM_BUILD__ === 'undefined' ? { commit: '未知', builtAt: '未知' } : __QM_BUILD__
 
 export function Shell({
-  bundle,
+  bundle: bundleIn,
+  cacheGuard,
   sync,
   now,
   gateway,
@@ -99,6 +100,11 @@ export function Shell({
   localZone,
 }: {
   bundle: Bundle
+  /**
+   * 缓存期限（BL-1）：每次显示之前问一次手上这份是不是已经过了 24 小时。过了就这一次不画内容，并叫 onOverAge 清掉。
+   * 示例模式不给。
+   */
+  cacheGuard?: { overAge: () => boolean; onOverAge: () => void }
   sync: SyncState
   now: Date
   gateway: Gateway
@@ -119,6 +125,13 @@ export function Shell({
   localZone?: string
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
+  // 每次显示（任何一次重新渲染：换标签、点按钮、定时刷新）之前查缓存期限
+  const overAge = cacheGuard ? cacheGuard.overAge() : false
+  const bundle = overAge ? EMPTY_BUNDLE : bundleIn
+  const onOverAge = cacheGuard?.onOverAge
+  useEffect(() => {
+    if (overAge) onOverAge?.()
+  })
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
@@ -519,6 +532,9 @@ export function LiveApp({
     setWiped(why)
   }
 
+  // 每次显示之前也查一次期限（BL-1）：过了 24 小时的内容这一次就不画，并马上清掉、删文件、给出提示
+  const cacheGuard = useMemo(() => ({ overAge: () => session.cacheOverAge(), onOverAge: () => void session.checkCache() }), [session])
+
   if (state === null || state.phase === 'boot') {
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="boot">
@@ -557,6 +573,7 @@ export function LiveApp({
     <Shell
       key={state.deviceId}
       bundle={state.bundle}
+      cacheGuard={cacheGuard}
       sync={state.sync}
       now={now}
       gateway={session.gateway}
@@ -566,7 +583,7 @@ export function LiveApp({
       usageStore={session.usage}
       usageClock={clock}
       settings={({ queued, usage, dates }) => (
-        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} />
+        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} keyHardware={platform.keyHardware} />
       )}
       banner={<NoticeBar notice={state.notice} />}
       mePanel={({ queued }) => (

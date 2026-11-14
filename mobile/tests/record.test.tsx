@@ -686,7 +686,9 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
   it('网络错误、5xx、429 留在队列里重发；其余 4xx 才算被拒', () => {
     expect(isRetryable(new Error('network'))).toBe(true)
     for (const s of [500, 502, 503, 504, 429]) expect(isRetryable(E(s))).toBe(true)
-    for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s))).toBe(false)
+    // 主控 C4：只有带网关代号的 4xx 才算被拒
+    for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s, 'version'))).toBe(false)
+    for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s))).toBe(true)
     expect(isRetryable(E(401, 'unauthenticated'))).toBe(false)
     expect(isRetryable(E(401, 'clock'))).toBe(true)
   })

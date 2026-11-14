@@ -217,6 +217,7 @@ export function Settings({
   onForget,
   build,
   gatewayBase,
+  keyHardware,
 }: {
   reminders: Reminders
   /** 给原生薄层的"应有数据的日子"，保存设置时一并带上 */
@@ -230,7 +231,22 @@ export function Settings({
   onForget?: (why: 'repair' | 'wipe') => Promise<void>
   build: BuildInfo
   gatewayBase: string | null
+  /** 签名密钥在不在安全硬件里（装机前清单 D4）。示例模式不给 */
+  keyHardware?: () => Promise<boolean | null>
 }) {
+  const [hw, setHw] = useState<boolean | null | 'checking'>('checking')
+  useEffect(() => {
+    if (!keyHardware) return
+    let on = true
+    void keyHardware()
+      .catch(() => null)
+      .then((x) => {
+        if (on) setHw(x)
+      })
+    return () => {
+      on = false
+    }
+  }, [keyHardware])
   return (
     <div data-testid="settings">
       <PageHead title="设置" sub="提醒、使用镜、这台手机、版本、声明" />
@@ -256,6 +272,12 @@ export function Settings({
         <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
         <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
         <Row left="网关地址" right={<span className="num">{gatewayBase ?? '这个安装包里没有'}</span>} />
+        {live && keyHardware ? (
+          <Row
+            left="签名密钥"
+            right={<span data-testid="key-hardware">{hw === 'checking' ? '正在查' : hw === true ? '在安全硬件里' : hw === false ? '不在安全硬件里（只在系统软件里）' : '查不到'}</span>}
+          />
+        ) : null}
       </div>
 
       <SecTitle>关于和声明</SecTitle>

@@ -214,3 +214,20 @@ describe('本地提醒的原生薄层', () => {
     expect(h.calls.map((c) => c.method)).toEqual(['noteFresh', 'requestPermission', 'clear'])
   })
 })
+
+describe('签名密钥在不在安全硬件里（装机前清单 D4）', () => {
+  it('有密钥时照原生一侧说的给；没有密钥、没有这一项或调用失败时给 null', async () => {
+    h.impl.QmVault.hasSigningKey = () => ({ present: true, hardwareBacked: true })
+    expect(await nativePlatform.keyHardware!()).toBe(true)
+    h.impl.QmVault.hasSigningKey = () => ({ present: true, hardwareBacked: false })
+    expect(await nativePlatform.keyHardware!()).toBe(false)
+    h.impl.QmVault.hasSigningKey = () => ({ present: false })
+    expect(await nativePlatform.keyHardware!()).toBeNull()
+    h.impl.QmVault.hasSigningKey = () => ({ present: true })
+    expect(await nativePlatform.keyHardware!()).toBeNull()
+    h.impl.QmVault.hasSigningKey = () => {
+      throw new Error('keystore')
+    }
+    expect(await nativePlatform.keyHardware!()).toBeNull()
+  })
+})

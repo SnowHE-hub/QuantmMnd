@@ -198,11 +198,16 @@ export class Session {
    * （Judge C3 的 BL-1：进程可以活好几天）。过期了就把内存里的快照清掉、删掉落地的文件，并提示。
    * 返回这一次有没有清掉。
    */
-  async checkCache(): Promise<boolean> {
+  /** 手上这份快照此刻是不是已经过了 24 小时（或手机时间被往回拨了）。纯判断，不改状态；界面每次显示之前也用它 */
+  cacheOverAge(): boolean {
     if (this.state.phase !== 'ready' || this.state.bundle.latestRaw === null) return false
     const at = parseTs(this.state.sync.last_sync_at)
     const age = at === null ? Number.POSITIVE_INFINITY : this.now().getTime() - at.getTime()
-    if (age < CACHE_TTL_MS && age > -CLOCK_BACK_MS) return false
+    return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
+  }
+
+  async checkCache(): Promise<boolean> {
+    if (!this.cacheOverAge()) return false
     this.set({ bundle: EMPTY_BUNDLE, notice: { kind: 'cache_expired' } })
     try {
       await this.p.store.remove('snapshot')

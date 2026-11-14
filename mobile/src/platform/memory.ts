@@ -70,5 +70,9 @@ export function memoryPlatform(transport: Transport, clock: () => number = Date.
       store.wipeAll()
       key.destroy()
     },
+    // 内存实现的密钥在网页的加密接口里，不在任何安全硬件里
+    async keyHardware() {
+      return (await key.has()) ? false : null
+    },
   }
 }

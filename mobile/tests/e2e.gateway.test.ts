@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { ActionRequest, SyncLatest, UsersDecisions, UsersToday } from '../src/contract/types'
 import { vSyncLatest, vUsersDecisions, vUsersToday } from '../src/contract/validate'
 import { GatewayError, newIdem } from '../src/data/gateway'
+import { isCodeless4xx, isRefusal } from '../src/data/recorder'
 import { makeClock, readDoc, type Bundle } from '../src/data/snapshot'
 import { buildToday } from '../src/data/today'
 import { GwClient, HttpGateway, fetchTransport, memoryDeviceStore, pair, type DeviceStore, type Transport } from '../src/net/client'
@@ -178,6 +179,9 @@ d('对着本机的后端网关端到端联调', () => {
     expect(replay.replay).toBe(true)
     expect(replay.seq).toBe(r.seq)
     expect(replay.items).toEqual(r.items)
+    // 后端 B4（771e1e6）：动作响应带着链上第一次写入的 did，两种模式都给
+    expect(r.did).toBe('照做')
+    expect(replay.did).toBe('照做')
 
     await expect(gw.act({ ...req, did: '不照做' })).rejects.toMatchObject({ httpStatus: 409, code: 'idem' })
   })
@@ -230,6 +234,9 @@ d('对着本机的后端网关端到端联调', () => {
     expect(other.replay).toBe(true)
     expect(other.seq).toBe(first.seq)
     expect(other.items).toEqual(first.items)
+    // 后端 B4：重放响应里是第一次写入的 did，客户端据此分出"同一个编号、内容不同"
+    expect(first.did).toBe('不照做')
+    expect(other.did).toBe('不照做')
   })
 
   it('网关的拒绝：时间字段、个人持仓行、不存在的版本、写法不对的幂等编号', async () => {
@@ -238,8 +245,15 @@ d('对着本机的后端网关端到端联调', () => {
     const base: ActionRequest = { idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did: '照做', client: '0.1.0' }
     await expect(gw.act({ ...base, recorded_at: info.now } as ActionRequest)).rejects.toMatchObject({ httpStatus: 422, code: 'fields' })
     await expect(gw.act({ ...base, item_id: 'pv:3fa9c1d2e4b5a6f7:r01' })).rejects.toMatchObject({ httpStatus: 422, code: 'not_yet' })
-    await expect(gw.act({ ...base, view_ref: { ref_kind: 'freeze', ref: '0000000000000000' } })).rejects.toMatchObject({ httpStatus: 422, code: 'version' })
-    await expect(gw.act({ ...base, idem: 'ABC' })).rejects.toMatchObject({ httpStatus: 422 })
+    const ver = await gw.act({ ...base, view_ref: { ref_kind: 'freeze', ref: '0000000000000000' } }).catch((x: unknown) => x)
+    expect(ver).toMatchObject({ httpStatus: 422, code: 'version', fromGateway: true })
+    // 主控 C4：带网关代号的 4xx 才算被拒
+    expect(isRefusal(ver)).toBe(true)
+    // 真网关的这一条 422 没有代号：客户端不当作被拒，按可重试计次（连续几次后移到"需处理"）
+    const bad = await gw.act({ ...base, idem: 'ABC' }).catch((x: unknown) => x)
+    expect(bad).toMatchObject({ httpStatus: 422, code: null, fromGateway: true })
+    expect(isRefusal(bad)).toBe(false)
+    expect(isCodeless4xx(bad)).toBe(true)
   })
 
   it('过期口径：几天之后，网关的 sync/latest 说 overdue，手机自己按日历和应到时刻也判陈旧', async () => {

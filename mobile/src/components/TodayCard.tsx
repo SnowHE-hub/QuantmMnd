@@ -109,8 +109,10 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   const written = Math.min(r.batch_n ?? r.n, r.n, new Set(r.items.map((x) => x.item_id)).size)
   const need = expectedN !== undefined && expectedN > 1 ? expectedN : 1
   const partial = written < need
-  // 预留：重放的响应里带着第一次的 did，而且和这次选的不一样
-  const differs = r.replay && typeof r.did === 'string' && r.did !== entry.req.did
+  // 后端 B4 起动作响应里带着链上第一次写入的 did（mobile_gateway.md 第 12 行）。重放时拿它和这次选的比：
+  // 相同是正常重放；不同就是"同一个编号、内容不同"（用户链模式下服务器返回第一次的结果），账本里记的是响应里那个
+  const ledgerDid = r.replay && typeof r.did === 'string' ? r.did : null
+  const differs = ledgerDid !== null && ledgerDid !== entry.req.did
   if (partial) {
     return (
       <div data-testid="receipt" data-state="partial" className="num mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
@@ -124,21 +126,27 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   const seqText = r.n > 1 ? (last - r.seq === r.n - 1 ? `第 ${r.seq} 到 ${last} 条（共 ${r.n} 条）` : `第 ${r.seq} 条起，共 ${r.n} 条`) : `第 ${r.seq} 条`
   return (
     <div data-testid="receipt" data-state="sent" className="num mt-2 rounded-[10px] bg-accent-soft px-3 py-[9px] text-[12.5px] text-ink">
-      <span aria-hidden>✓ </span>
-      已记录 · {seqText} · {r.hash}
+      <span aria-hidden>{differs ? '▲ ' : '✓ '}</span>
+      {differs ? '账本里已有一条（这次选的没有写入）' : '已记录'} · {seqText} · {r.hash}
       <br />
       {at ? `北京 ${beijingHm(at)}` : r.recorded_at} · {timing} · {r.seen ? '已有显示回执' : '没有看到显示回执'}
       <br />
-      你的记录：{mine}
+      {differs ? `你这次选的：${mine}` : `你的记录：${mine}`}
       <br />
       回执记在：{r.receipt_where}
       {r.replay ? '（这是重放，没有新增；账本里以第一次收到的内容为准）' : ''}
+      {ledgerDid !== null && !differs ? (
+        <>
+          <br />
+          <span data-testid="replay-did">账本里记的是"{ledgerDid}"，与这次相同。</span>
+        </>
+      ) : null}
       {differs ? (
         <>
           <br />
           <span data-testid="replay-differs">
             <span aria-hidden>▲ </span>
-            账本里第一次记的是"{r.did}"，和这次选的不一样。账本以第一次为准，这次选的没有写入。
+            账本里第一次记的是"{ledgerDid}"，和这次选的不一样。账本以第一次为准，这次选的没有写入。要改成这次选的，请重新记一次（会用新的编号）。
           </span>
         </>
       ) : null}

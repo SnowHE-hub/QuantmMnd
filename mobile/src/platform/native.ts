@@ -6,7 +6,7 @@ import { TransportError, type DeviceKey, type Platform, type SecureStore, type S
 // 原生实现：全部走仓库里自己写的两个插件（QmVault、QmNet），不依赖任何第三方插件。
 
 interface QmVaultPlugin {
-  hasSigningKey(): Promise<{ present: boolean }>
+  hasSigningKey(): Promise<{ present: boolean; hardwareBacked?: boolean }>
   generateSigningKey(): Promise<{ publicKey: string; hardwareBacked: boolean }>
   sign(o: { message: string }): Promise<{ signature: string }>
   put(o: { name: string; data: string }): Promise<{ savedAt: number }>
@@ -86,6 +86,14 @@ export const nativePlatform: Platform = {
   transport,
   async wipe() {
     await QmVault.wipe()
+  },
+  async keyHardware() {
+    try {
+      const r = await QmVault.hasSigningKey()
+      return r.present && typeof r.hardwareBacked === 'boolean' ? r.hardwareBacked : null
+    } catch {
+      return null
+    }
   },
 }
 

@@ -11,8 +11,9 @@ import { GatewayError, newIdem, type Gateway } from './gateway'
 // 1. 一条记录一旦由用户确认，就带着它的幂等编号进发件箱，并且落地。之后不管发了几次，都用同一个编号。
 // 2. 发送失败不丢记录、不换编号：留在发件箱里，稍后原样重发，直到拿到确认，或者收到明确的拒绝。
 //    可重试的失败：连不上、超时、5xx、429、401 clock（手机时间不对）、2xx 但读不懂，
-//    以及**不是网关自己答复的** 3xx、4xx（中继或 nginx 回的 302、403、404、408 之类：响应体不是网关的 JSON 外层）。
-//    明确的拒绝：网关自己答复的其余 4xx（格式不对、版本对不上、退路模式下同一编号内容不同的 409 等）。
+//    以及**没有网关错误代号**的 3xx、4xx（中继或 nginx 回的 302、403、404、408 之类，非 JSON 的错误页，
+//    或网关外层里 code 为空的 4xx），提示"连接异常"（主控 C4 裁决）。
+//    明确的拒绝：网关自己答复、并且带着错误代号的 4xx（版本对不上 version、退路模式下同一编号内容不同的 409 idem 等）。
 // 3. 明确被拒的记录不能无声消失：转进"没记成的记录"区并落地（加密），写明原因，
 //    在决策日志页列出来，直到用户自己点掉。重开应用之后还在。
 // 4. 重放语义以网关为准：同一个编号、同样的内容，网关返回第一次的结果并标 replay；客户端照常当作已确认。
@@ -22,7 +23,8 @@ import { GatewayError, newIdem, type Gateway } from './gateway'
 //    回执没有得到确认，动作就留在发件箱里等：先补发回执，确认之后再发动作。
 //    回执被网关明确拒绝（例如版本对不上）时，它后面那张卡的动作不发，按第 3 条转进"没记成的记录"区。
 // 6. 503 且代号是 calendar（服务器定不了截止时刻）：不按间隔反复重发，等下一次同步成功之后再用原编号发一次。
-// 7. 队头不能永远堵着：同一条记录连续 STUCK_AFTER 次遇到 calendar、或连续 STUCK_AFTER 次拿到读不懂的 2xx，
+// 7. 队头不能永远堵着：同一条记录连续 STUCK_AFTER 次遇到 calendar、或连续 STUCK_AFTER 次拿到读不懂的 2xx
+//    （或网关外层里没有代号的 4xx），
 //    就把它移到"需处理"区（同样落地、同样在决策日志页列出），后面的照常发。需处理的记录可以由用户放回发件箱重发（编号不变），或点掉。
 // 8. 发成功的回执也落地：导出一天只有一两次，在快照里出现之前，重开应用后卡片上仍然看得出已经记过。
 // 9. 落地失败不吞掉：发件箱或上面两个区写盘失败时，界面提示"未能保存，请勿关闭应用"，并隔几秒重试写盘，直到写成。
@@ -101,6 +103,7 @@ export interface RecorderOptions {
 export const CLOCK_REASON = '手机时间与电脑相差过大，电脑拒绝了这次请求，没有记录。把手机时间调准后会自动重发'
 export const CALENDAR_REASON = '服务器暂时无法确定截止时间，没有写入。这条记录留在待发队列里，下次同步之后用同一个编号再发'
 export const RELAY_REASON = '连接异常：收到的不是家里电脑的答复（可能是中继或网络设备回的）。稍后用同一个编号自动重发'
+export const CODELESS_REASON = '连接异常：电脑的答复没有错误代号，不当作拒绝。稍后用同一个编号自动重发'
 export const DEFAULT_RETRY_MS = [5000, 15000, 60000]
 /** 同一条记录连续这么多次没有结果，就移到"需处理"区，不再挡着后面的 */
 export const STUCK_AFTER = 3
@@ -122,16 +125,30 @@ export function isUnreadable(e: unknown): boolean {
   return e instanceof GatewayError && e.httpStatus >= 200 && e.httpStatus < 300
 }
 
-/** 这个失败值不值得原样重发 */
+/**
+ * 明确的拒绝（主控 C4 的裁决）：只有网关自己答复的 4xx（响应体是网关的 JSON 外层），并且带着网关的错误代号（`code`），才算被拒。
+ * 429（太频繁）、401 clock（手机时间不对）不算；401 revoked 另行处理（清空）。
+ * 没有代号的 302、403、404、408，以及响应体不是 JSON 的，一律不算：留在队列里重发，提示"连接异常"。
+ */
+export function isRefusal(e: unknown): boolean {
+  if (!(e instanceof GatewayError) || !e.fromGateway) return false
+  if (e.httpStatus < 400 || e.httpStatus >= 500 || e.httpStatus === 429) return false
+  if (typeof e.code !== 'string' || e.code === '') return false
+  return !(e.httpStatus === 401 && e.code === 'clock')
+}
+
+/**
+ * 网关的 JSON 外层、4xx、但没有代号：按主控的裁决不算被拒，按可重试处理。
+ * 它可能是网关自己的判断（后端有几处 422、404 不带代号），重发多少次都一样，所以和读不懂的 2xx 一样计次，
+ * 连续 STUCK_AFTER 次就移到"需处理"区，不让它永远挡在队头。中继回的错误网页（不是 JSON 外层）不计次：那是线路的事，一直重发。
+ */
+export function isCodeless4xx(e: unknown): boolean {
+  return e instanceof GatewayError && e.fromGateway && e.httpStatus >= 400 && e.httpStatus < 500 && e.httpStatus !== 429 && (typeof e.code !== 'string' || e.code === '')
+}
+
+/** 这个失败值不值得原样重发。不是明确的拒绝，就值得 */
 export function isRetryable(e: unknown): boolean {
-  if (!(e instanceof GatewayError)) return true // 连不上、超时、证书问题：没有拿到网关的任何答复
-  if (e.httpStatus === 401 && e.fromGateway) return e.code === 'clock'
-  if (e.httpStatus === 429 || e.httpStatus >= 500 || e.httpStatus === 0) return true
-  // 2xx 但响应读不懂：不知道写没写进去，用同一个编号重发，由网关按重放处理
-  if (isUnreadable(e)) return true
-  // 3xx，以及不是网关自己答复的 4xx：中继或网络设备回的，不算被拒
-  if (e.httpStatus < 400 || !e.fromGateway) return true
-  return false
+  return !isRefusal(e)
 }
 
 function retryText(e: unknown): string {
@@ -139,6 +156,7 @@ function retryText(e: unknown): string {
   if (e instanceof GatewayError && e.httpStatus === 429) return '请求太频繁，电脑没有收。稍后自动重发'
   if (e instanceof GatewayError && e.httpStatus >= 500) return '家里的电脑出了错，不确定写没写进去。稍后用同一个编号自动重发'
   if (isUnreadable(e)) return '电脑的答复读不懂，不确定写没写进去。稍后用同一个编号自动重发'
+  if (isCodeless4xx(e)) return `${CODELESS_REASON}（${(e as GatewayError).httpStatus}：${(e as GatewayError).message}）`
   if (e instanceof GatewayError && e.httpStatus !== 0) return RELAY_REASON
   return '没有发出去。稍后用同一个编号自动重发'
 }
@@ -335,7 +353,8 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
         } else {
           put(item.req.item_id, item.req.idem, { state: 'sending', req: item.req })
           const res = await gatewayRef.current.act(item.req)
-          if (res.status !== 'ok' || res.data === null) throw new GatewayError(422, res.reason ?? '没有记录成功')
+          // 2xx 但外层不是 ok 或没有内容：读不懂，不知道写没写进去（按 2xx 计，不当作拒绝）
+          if (res.status !== 'ok' || res.data === null) throw new GatewayError(200, res.reason ?? '电脑的答复里没有记录结果')
           put(item.req.item_id, item.req.idem, { state: 'sent', req: item.req, receipt: res.data })
           sentRef.current = [...sentRef.current.filter((s) => s.req.idem !== item.req.idem), { req: item.req, receipt: res.data }]
           touch('sent')
@@ -356,8 +375,10 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
             for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: CALENDAR_REASON })
             break
           }
-        } else if (isUnreadable(e) && strike(key)) {
-          const why = `电脑连续 ${STUCK_AFTER} 次的答复都读不懂，不确定写没写进去。已移出待发队列`
+        } else if ((isUnreadable(e) || isCodeless4xx(e)) && strike(key)) {
+          const why = isUnreadable(e)
+            ? `电脑连续 ${STUCK_AFTER} 次的答复都读不懂，不确定写没写进去。已移出待发队列`
+            : `电脑连续 ${STUCK_AFTER} 次回了没有错误代号的答复（${(e as GatewayError).httpStatus}：${(e as GatewayError).message}），不确定是不是电脑的判断，没有写入。已移出待发队列`
           if (item.kind === 'seen') parkActsOf(item.card, 'stuck', `显示回执没有得到确认（${why}），这条记录没有发出`)
           else park('stuck', item.req, why)
           tries.current.delete(key)

@@ -370,6 +370,8 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(screen.getByTestId('device-block').textContent).toContain('d000000000001')
     expect(screen.getByTestId('build-info').textContent).toContain('https://gw.test:8443')
     expect(screen.getByTestId('fixed-statement').textContent).toContain('没有任何前瞻证据')
+    // 装机前清单 D4：签名密钥在不在安全硬件里，在这里给人核对（内存实现不在任何硬件里）
+    await waitFor(() => expect(screen.getByTestId('key-hardware').textContent).toBe('不在安全硬件里（只在系统软件里）'), { timeout: 5000 })
     fireEvent.click(screen.getByTestId('reminders-enabled'))
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
@@ -475,6 +477,21 @@ describe('Judge C3 的修复：在应用里', () => {
     expect(plat.store.names()).not.toContain('snapshot')
     expect(plat.store.names()).toContain('device')
     expect(screen.queryByTestId('pairing')).toBeNull()
+  })
+
+  it('BL-1：每次显示之前也查：定时器没到点、也没回到前台，点一下标签（重新显示）时过了 24 小时的内容就不画', async () => {
+    await ready({ tickMs: 3_600_000 })
+    gw.flags.down = true
+    tab('我')
+    now = new Date(now.getTime() + 25 * 3600 * 1000)
+    const n = syncs()
+    tab('今日')
+    // 这一次显示就已经没有内容（不等定时器、不靠同步）
+    expect(document.body.textContent).not.toContain('合并 30 条')
+    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(plat.store.names()).not.toContain('snapshot'), { timeout: 5000 })
+    expect(plat.store.names()).toContain('device')
+    expect(syncs()).toBe(n)
   })
 
   it('BL-1：不回到前台也不点任何东西，定时器到点也会查：内容消失', async () => {
