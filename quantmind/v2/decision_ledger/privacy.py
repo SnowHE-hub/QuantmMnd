@@ -71,8 +71,8 @@ _MONEY_BEFORE = re.compile("市值|本金|资金|余额|净值|名义|账户|户
                            "|年薪|月薪|工资|存款|贷款|负债|融资|投入|本钱")
 _SENT_END = "。;!?\n"                                             # 句末（NFKC 之后；全角的；！？也是这些）。逗号不截断（事后改动 24.2）
 _MARKET = re.compile("资金面|资金流|北向资金|南向资金|主力资金|融资融券|两融余额")          # 市场用语，不算资金词（事后改动 24.3）
-# 英文资金词（事后改动 24.1、24.8）：不收 total、price、count；也不收 holding(s)（真实数据里是条目编号前缀 holding:<代码>）
-ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "mktval", "marketvalue", "exposure"])
+# 英文资金词（事后改动 24.1、26.1）：不收 total、price、count；holding(s) 在号段热修复之后放回，另加缩写 mv、bal
+ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "holding", "holdings", "mv", "bal", "mktval", "marketvalue", "exposure"])
 _ASCII_WORD = re.compile(r"[A-Za-z0-9_]+")
 _WORD_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _TIME_UNITS = frozenset({"天", "日", "个交易日", "交易日", "周", "个月", "月", "年", "小时", "分钟", "秒", "期"})
@@ -84,10 +84,22 @@ def eng_money(word: str) -> bool:
     return word.lower() in ENG_MONEY or any(x.lower() in ENG_MONEY for x in _WORD_PARTS.findall(word))
 
 
-def _money_in_sentence(t: str, start: int) -> bool:
-    """数字前面同一句里有资金词（事后改动 23.2 第 3 条、24.2、24.3）：整句，不限字数，逗号不截断；市场用语先去掉。"""
+MONEY_SPAN = 20                                                  # 资金词要完整落在数字前面 20 个字以内（事后改动 26.2）
+_CLAUSE_CUT = ",、:"                                             # 分句（NFKC 之后的逗号、顿号、冒号）
+_INDEX_NAME = re.compile("指数|成指|综指|沪指|深指|创业板指|恒指|纳指|道指|标普|日经|沪深300|中证|上证50|上证180|深证100|科创50|北证50")
+
+
+def _money_in_sentence(t: str, start: int, clause_only: bool = False) -> bool:
+    """数字前面有资金词（事后改动 23.2 第 3 条、24.2、24.3、26.2）：同一句里、数字前面 MONEY_SPAN 个字以内，逗号不截断；
+    clause_only 时只看同一分句（逗号、顿号、冒号截断）。市场用语先在整句上去掉（换成等长的空白），再截窗口；窗口起点落在 ASCII 词中间时跳过这半个词。"""
     cut = max(t.rfind(c, 0, start) for c in _SENT_END) + 1
-    window = _MARKET.sub(" ", t[cut:start])
+    if clause_only:
+        cut = max(cut, max(t.rfind(c, 0, start) for c in _CLAUSE_CUT) + 1)
+    sent = _MARKET.sub(lambda x: " " * len(x.group(0)), t[cut:start])
+    w0 = max(0, len(sent) - MONEY_SPAN)
+    while 0 < w0 < len(sent) and _ASCII_WORD.match(sent[w0 - 1]) and _ASCII_WORD.match(sent[w0]):
+        w0 += 1
+    window = sent[w0:]
     return bool(_MONEY_BEFORE.search(window)) or any(eng_money(w) for w in _ASCII_WORD.findall(window))
 
 
@@ -105,7 +117,10 @@ def _unit_exempt(t: str, start: int, end: int) -> bool:
         boundary = nxt == "" or nxt.isspace() or unicodedata.category(nxt).startswith("P") or after > m.end()
         if not boundary or _MONEY_NEXT.match(t, after):
             return False
-    return not _money_in_sentence(t, start)
+    compound = t.startswith(_UNIT_COMPOUND, m.end() - len(unit))
+    clause = t[max(t.rfind(c, 0, start) for c in _SENT_END + _CLAUSE_CUT) + 1:start]
+    index_points = unit == "点" and bool(_INDEX_NAME.search(clause))
+    return not _money_in_sentence(t, start, clause_only=compound or index_points)     # “只股票”这类复合词、“指数名……点”只看同一分句（26.2）
 
 
 # 圈号、括号、带点的数字是列表编号：检查前各换成一个空格，不让 NFKC 把它们连成一个数（事后改动 22.1 第 4 条）

@@ -2586,7 +2586,7 @@ B10_CN_MONEY = ["市值", "本金", "资金", "余额", "净值", "名义", "账
                 "市价", "估值", "盈亏", "浮盈", "浮亏", "盈利", "亏损", "年薪", "月薪", "工资", "存款", "贷款", "负债", "融资", "投入", "本钱"]
 B10_EN_MONEY = ["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund",
                 "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget",
-                "position", "mktval", "marketvalue", "exposure"]
+                "position", "holding", "holdings", "mv", "bal", "mktval", "marketvalue", "exposure"]            # 事后改动 26.1：放回 holding(s)，加 mv、bal
 B10_MARKET = ["资金面", "资金流", "北向资金", "南向资金", "主力资金", "融资融券", "两融余额"]
 
 
@@ -2628,16 +2628,16 @@ def test_b10_k1_money_label_before_a_colon_is_not_an_id(text):
 @pytest.mark.parametrize("text", ["localhost:12345", "run:12345", "seq:12345", "pid:54321", "10:30:12345", "navigation:12345", "freeze:1234567890",
                                   "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "item 2026-11-06:paper_orders:600000.SH",
                                   "pillars-v4-12345", "run-12345", "2026-11-06", "navigation-12345", "v2-2026-10-25",
-                                  "holding:302132.SZ:2026-11-06", "holdings:302132"])                    # 事后改动 24.8：代码表缺口里的代码
+                                  "holding:302132.SZ:2026-11-06", "holding:300131.SZ:2026-11-13"])        # 带交易所后缀的代码（事后改动 25.2、26.1）
 def test_b10_ids_after_a_colon_still_pass(text):
     _passes(text)
 
 
-@pytest.mark.parametrize("gap", range(0, 31))
+@pytest.mark.parametrize("gap", range(0, 18))
 def test_b10_money_word_anywhere_in_the_sentence(gap):
-    """窗口是整句，不限字数（Judge B9 的 N01：资金词在 5–12 个字之外也要拦）。"""
+    """同一句里、数字前面 20 个字以内（事后改动 24.2、26.2；Judge B9 的 N01：资金词在 5–12 个字之外也要拦）。"""
     _blocks("资金" + "很" * gap + " 853492 点")
-    _blocks("持仓" + "很" * gap + "，" + "又" * gap + " 853492 个")
+    _blocks("持仓，" + "又" * min(gap, 16) + " 853492 个")
 
 
 @pytest.mark.parametrize("text", ["资金，853492 点", "资金, 853492 点", "资金、853492 点", "资金：853492 点", "账户里面大概还剩下差不多 853492 个",
@@ -2722,4 +2722,68 @@ def test_hotfix_veto_section_with_302132_is_frozen_ok(chain, cal, src, clock, tm
     r = sec(chain, "veto")
     assert f"{D}:veto:302132.SZ:veto_unlock" in [i["item_id"] for i in r["items"]]
     assert not [x for x in chain.read() if x.get("section") == "veto" and x.get("status") == "missing"]
+
+
+# ============================================================================ 事后改动 26：放回 holding、加 mv 和 bal；窗口上限 20 字；指数点位和复合计数词只看分句
+JUDGE_B10_LONG = [
+    "市场估值整体回落，成长风格继续承压，深证成指收于 11523.45 点。",
+    "受上游原材料成本上升影响，制造业利润率收窄，全市场 12345 只股票中多数下跌。",
+    "盈利改善预期升温，全市场 12345 只股票上涨，涨停家数明显增加。",
+    "净值表现稳定，全市场 12345 只股票上涨",
+    "从估值和盈利两个维度看，当前板块处于历史低位，回测覆盖 12345 个交易日。",
+    "融资余额连续三日回升，市场风险偏好修复，深证成指站上 11500 点，成交 12345 笔。",
+    "Value 风格占优，Growth 回撤，深证成指 11523 点。",
+    "margin trading 余额回升，深证成指 11523 点。",
+]
+
+
+@pytest.mark.parametrize("text", JUDGE_B10_LONG)
+def test_p26_judge_long_sentences_pass(text):
+    """Judge B10 条件 C1 的 8 个长句：B10 全拦，这里必须放过、一个字都不遮。"""
+    _passes(text)
+
+
+@pytest.mark.parametrize("gap", [18, 19, 20, 25, 40])
+def test_p26_money_word_more_than_20_characters_away_is_not_seen(gap):
+    """上限的另一边（对照表已知放过）：资金词没有完整落在数字前 20 个字里。"""
+    _passes("资金" + "很" * gap + " 853492 点")
+
+
+def test_p26_window_boundary_is_exactly_20_characters():
+    _blocks("资金" + "很" * 17 + " 853492 点")                                                # 资金词正好是第 19、20 个字
+    _passes("资金" + "很" * 18 + " 853492 点")                                                # “资”是第 21 个字
+
+
+@pytest.mark.parametrize("text", ["北向资金" + "很" * 15 + "，持仓 12345 点", "position_x" + "很" * 6 + " 12345 点", "cash" + "很" * 15 + " 12345 点"])
+def test_p26_market_terms_and_ascii_words_inside_the_window(text):
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["北向资金" + "很" * 15 + " 12345 点", "recash" + "很" * 15 + " 12345 点", "xxxcash" + "很" * 14 + " 12345 点"])
+def test_p26_window_cut_does_not_create_money_words(text):
+    """市场用语先在整句上去掉再截窗口；窗口起点落在 ASCII 词中间时跳过这半个词。"""
+    _passes(text)
+
+
+@pytest.mark.parametrize("text", ["市值，深证成指 853492 点", "账户余额充足，全市场 12345 只股票", "成本，12345 家公司", "净值、沪深300 12345 点"])
+def test_p26_index_points_and_compound_counts_look_only_at_the_clause(text):
+    """事后改动 26.2 第 2、3 条（和它的代价）：只在分句里找资金词。"""
+    _passes(text)
+
+
+@pytest.mark.parametrize("text", ["市值深证成指 853492 点", "深证成指市值 853492 点", "账户市值 12345 只股票", "全市场成本 12345 家公司", "市值，账户 853492 点",
+                                  "余额，深证 853492 点"])
+def test_p26_clause_rules_still_block_inside_the_clause(text):
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["mv:853492", "MV:853492", "bal:853492", "CashBal:853492", "cash_bal:853492", "holding:853492", "holdings:853492",
+                                  "holdings:302132", "mv 853492 点", "bal 853492 个"])
+def test_p26_mv_bal_and_holding_are_money_words(text):
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["global:12345", "mvp:12345", "balloon-12345", "upholding:12345"])
+def test_p26_mv_bal_do_not_match_inside_other_words(text):
+    _passes(text)
 
