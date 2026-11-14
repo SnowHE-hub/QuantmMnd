@@ -90,7 +90,7 @@ async function scrollTo(re) {
   const h = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
   for (let i = 0; i < 14; i++) {
     const hit = screenText().filter((n) => re.test(n.text)).pop()
-    if (hit && hit.y < h * 0.6) return true
+    if (hit && hit.y > 0 && hit.y < h * 0.6) return true // 不在屏幕里的元素 bounds 是全 0
     sh(`input swipe 540 ${Math.round(h * 0.7)} 540 ${Math.round(h * 0.35)} 300`)
     await sleep(700)
   }
@@ -110,6 +110,36 @@ async function restart() {
   sh(`am start -n ${ACT}`)
   await sleep(3500)
 }
+/** 在"我"页点"现在同步"，等它同步完（按钮从"正在同步"变回"现在同步"） */
+async function syncNowAndWait() {
+  const audit = winPath(`${info().state_dir}/audit.jsonl`)
+  const n0 = syncCount(audit)
+  await tap('我')
+  await tap('系统健康')
+  await scrollTo(/^现在同步$/)
+  await tap('现在同步')
+  const end = Date.now() + 90000
+  await sleep(1500)
+  while (Date.now() < end) {
+    const t = allText()
+    // 网关那一侧要真的收到了这一次同步，按钮也要回到"现在同步"
+    if (syncCount(audit) > n0 && /现在同步/.test(t) && !/正在同步/.test(t)) {
+      await sleep(2000)
+      return true
+    }
+    await sleep(1000)
+  }
+  return false
+}
+/** 网关审计日志里 sync/latest 的次数 */
+function syncCount(file) {
+  try {
+    return readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.includes('"sync/latest"')).length
+  } catch {
+    return 0
+  }
+}
+const winPath = (wsl) => infoPath.replace(/\/tmp\/[^/]+$/, '') + wsl
 function setClockOffset(ms) {
   adb(['root'])
   execFileSync(ADB, ['-s', serial, 'wait-for-device'])
@@ -224,18 +254,14 @@ try {
   // ---- H2 电脑上的比例版没了，再同步 ----
   writeFileSync(ctlPath, 'holdings_gone')
   await sleep(2000)
-  await tap('我')
-  await tap('现在同步')
-  await sleep(4000)
+  check('H2a 同步做完', await syncNowAndWait())
   await tap('账本')
   await tap('我的持仓')
   t = await waitText(/还没有生成/, 15000)
   check('H2 电脑上没有比例版（相当于重启后还没生成）：按缺失写原因', /持仓比例版还没有生成/.test(t) && !/600000\.SH/.test(t))
   writeFileSync(ctlPath, 'holdings')
   await sleep(3000)
-  await tap('我')
-  await tap('现在同步')
-  await sleep(4000)
+  check('H2c 再同步做完', await syncNowAndWait())
   await tap('账本')
   await tap('我的持仓')
   t = await waitText(/600000\.SH/, 15000)
