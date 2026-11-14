@@ -1622,3 +1622,26 @@ def test_w18_4_adoption_compares_fraction_falsify_and_note(env, monkeypatch, dif
         assert (acts[-1]["fraction"], acts[-1]["falsify"], acts[-1]["note"]) == (0.5, None, None)
     else:                                                                                # 全部相同：认领它，不再写
         assert len(e.actions_on_chain()) == 1 and done[0]["adopted"] is True and r.json["data"]["seq"] == other["seq"]
+
+
+# ---------------------------------------------------------------------------- 客户端 C3 的 Judge：重放响应里带第一次写入的 did
+@pytest.mark.parametrize("target", [PO[0], CARD])
+def test_replay_response_carries_the_did_first_written(tmp_path, target):
+    e = Env(tmp_path, user_chain=True)
+    idem = secrets.token_hex(16)
+    first = e.action(target, idem=idem, did="部分照做", fraction=0.5).json["data"]
+    assert first["did"] == "部分照做" and first["replay"] is False
+    same = e.action(target, idem=idem, did="部分照做", fraction=0.5).json["data"]            # 正常重放：did 与请求的相同
+    assert same == first | {"replay": True}
+    other = e.action(target, idem=idem, did="不照做")                                        # 同一个编号、内容不同：返回第一次的，did 是链上那个
+    assert other.status == 200 and other.json["data"] == first | {"replay": True} and other.json["data"]["did"] != "不照做"
+    assert other.json["data"]["seq"] == first["seq"] == uchain(e).read()[0]["seq"] and {r["did"] for r in uchain(e).read()} == {"部分照做"}
+
+
+def test_fallback_response_also_carries_did(env):
+    e = env
+    idem = secrets.token_hex(16)
+    a = e.action(PO[0], idem=idem, did="不照做").json["data"]
+    b = e.action(PO[0], idem=idem, did="不照做").json["data"]
+    assert a["did"] == b["did"] == "不照做" and b["replay"] is True and b["seq"] == a["seq"]
+    assert e.action(PO[0], idem=idem, did="照做").status == 409                              # 退路：内容不同是 409，不会拿到别的 did

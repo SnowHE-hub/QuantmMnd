@@ -580,7 +580,7 @@ class Gateway:
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
         data = {"seq": first["seq"], "hash": first["hash"][:8], "recorded_at": first["recorded_at"], "timing": timing, "seen": first["seen_rid"] is not None,
                 "n": len(out), "batch_n": len(out), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in out],
-                "replay": replay,
+                "replay": replay, "did": did,                   # 退路：同编号不同内容早就 409 了，这里的 did 就是第一次写入的
                 "receipt_where": "网关日志"}
         return self._ok(data, now)
 
@@ -630,7 +630,8 @@ class Gateway:
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
         data = {"seq": first["seq"], "hash": first["hash"][:8], "recorded_at": first["recorded_at"], "timing": timing, "seen": first.get("seen_seq") is not None,
                 "n": len(recs), "batch_n": len(recs), "items": [{"item_id": r["item_id"], "seq": r["seq"], "hash": r["hash"][:8]} for r in recs],
-                "replay": replay, "receipt_where": "用户链"}
+                "replay": replay, "did": first["did"],          # 链上第一次写入的 did：重放时可能与这次请求里的不同（W4 返回第一次的结果）
+                "receipt_where": "用户链"}
         return self._ok(data, now)
 
     def h_head(self, req, now, dev, m) -> Response:

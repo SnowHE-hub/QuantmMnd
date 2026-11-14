@@ -314,7 +314,7 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 | # | 服务器的行为 | 客户端可以做的 |
 |---|---|---|
 | 11 | 动作响应里有 `batch_n`（这批写了几条，已按客户端的字段名给）、`n`（同一个数）、`items`（逐条的 `item_id, seq, hash`）、`replay`（是不是重放）、`receipt_where`（回执记在“网关日志”还是“用户链”） | `ActionReceipt` 可以加后四个。`receipt_where` 是“网关日志”时，页面按产品方案如实写“回执记在网关日志里” |
-| 12 | 用户链模式下同一个编号、不同内容的重放返回第一次的结果（`replay = true`）；退路模式下是 409（`code = idem`） | 409 时提示“这次点击和上次的内容不一样”，换新编号需要用户确认 |
+| 12 | 用户链模式下同一个编号、不同内容的重放返回第一次的结果（`replay = true`）；退路模式下是 409（`code = idem`）。动作响应里有 **`did`**：链上第一次写入的那个取值（两种模式都给），和 `seq`（第一次写入的序号）一起用 | `replay = true` 时拿响应的 `did` 与本地这条待发送的 `did` 比：相同是正常重放，标成已发送；不同就是“同一个编号、内容不同”，服务器记下的是响应里的那个，不是这次点的，要告诉用户并让他决定要不要用新编号再记一次。409 时提示“这次点击和上次的内容不一样”，换新编号需要用户确认 |
 | 13 | `users/u01/today.json` 比客户端提议的多了 `system`、`no_action`、`empty_reasons`、`failure`、`review`、`personal_note`；`personal_cards` 永远是空数组（6.1） | 空状态的原因、不需要你做的事，直接用这几个字段，不用自己拼 |
 | 14 | `users/u01/decisions.json` 比 `UsersDecisions` 多了 `chain`（每条记录在主链还是用户链）、`incomplete_batches`、`voided_batches`、`mode`、`window`、`summary_note`；`summary` 恒为空 | `summary` 为空时显示 `summary_note` 的原文（“还没有实现，不给 0”），不要显示四个 0 |
 | 15 | `sync/latest` 的 `last_export` 只给站长，成员拿到的是空 | 健康页用它显示“上一次导出是什么时候” |
