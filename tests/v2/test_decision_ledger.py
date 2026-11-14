@@ -2461,3 +2461,15 @@ def test_b8_small_amounts_are_blocked_without_the_big_number_rule(text, monkeypa
 def test_b8_c8_counterexamples_pass_the_gate(text):
     assert pv.find_violation({"x": text}) is None, text
     assert pv.scrub(text) == text
+
+
+@pytest.mark.parametrize("ver", ["3127911", "4017872", "1234567", "0000000", "9876543210abc"])
+def test_b8_all_digit_git_short_hash_in_code_version_does_not_block_the_freeze_event(ver):
+    """事后改动 22.8：integration 的 HEAD 3127911 全是数字。标识符键的十六进制值不做金额检查；同样的值放在别的键下照旧拦。"""
+    ev = {"kind": "freeze", "code_version": ver, "hash": "1" * 64, "prev_hash": "2" * 64, "rationale_sha256": "3" * 64}
+    assert pv.find_violation(ev) is None
+    assert pv.scrub_tree(ev) == ev
+    if ver.isdigit() and int(ver) >= 10000 and not ver.startswith("0"):
+        assert pv.find_violation({"note": ver}) is not None and pv.find_violation({"rationale": ver}) is not None
+    assert pv.find_violation({"code_version": "3127911万"}) is not None                    # 不是十六进制串：照常检查
+    assert pv.find_violation({"code_version": "€5000"}) is not None

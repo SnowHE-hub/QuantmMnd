@@ -160,8 +160,8 @@ def scrub(text):
 
 def scrub_tree(x):
     """递归脱敏全部字符串值（键名不动：键名由 assert_clean 把关）。"""
-    if isinstance(x, dict):
-        return {k: scrub_tree(v) for k, v in x.items()}
+    if isinstance(x, dict):                                     # 标识符键的十六进制值原样保留（事后改动 22.8）
+        return {k: v if k in ID_KEYS and isinstance(v, str) and _HEX_ID.match(v) else scrub_tree(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         return [scrub_tree(v) for v in x]
     return scrub(x)
@@ -171,14 +171,25 @@ def text_sha256(text: str | None) -> str | None:
     return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+ID_KEYS = frozenset({"code_version", "git_head", "hash", "prev_hash", "head", "digest", "sha256", "rationale_sha256", "old_sha256", "new_sha256",
+                     "freeze_hash", "content_key", "tree_sha256", "manifest_sha256", "index_sha256"})
+_HEX_ID = re.compile(r"^[0-9a-f]{7,64}$")
+
+
 def find_violation(x, path: str = "$") -> str | None:
-    """第一处违规的路径；没有违规返回 None。"""
+    """第一处违规的路径；没有违规返回 None。
+
+    事后改动 22.8：标识符键（git 短哈希、哈希、摘要）的值是 7 到 64 位十六进制串时不做金额检查。
+    全是数字的短哈希（例如 3127911）否则会被当成裸大数字，整条冻结事件被拒。
+    """
     if isinstance(x, dict):
         for k, v in x.items():
             if str(k).lower() in FORBIDDEN_KEYS:
                 return f"{path}.{k}（禁用键名）"
             if amount_hit(str(k)):
                 return f"{path}.<键名>（金额样式）"
+            if k in ID_KEYS and isinstance(v, str) and _HEX_ID.match(v):
+                continue
             hit = find_violation(v, f"{path}.{k}")
             if hit:
                 return hit
