@@ -58,11 +58,18 @@ fi
 step verify --mem 1G --need-mb 400 --mem-wait-sec 300 --timeout-sec 300 --no-lock -- verify
 RC_VERIFY=$?
 say "verify rc=$RC_VERIFY"
+# >>> 手机快照导出（APP-B6 起是正常提交，不再是补丁）：默认关。没有 QM_MOBILE_EXPORT=1、也没有开关文件时，下面只做一次不写任何东西的检查，
+# 不起进程跑导出、不写日志；开关的判断只有 mobile_export.sh 一处。导出失败不影响本脚本的退出码
+if bash "$REPO/scripts/v2/mobile_export.sh" --enabled-check; then
+  bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true
+fi
+# <<< 手机快照导出
 
 [ "$RC_VERIFY" = 0 ] || { say "finished rc=4 (chain verify failed)"; exit 4; }
 case "$RC_FREEZE" in
   0) ;;
   3) say "finished rc=3 (sections missing, retry next run)"; exit 3;;
+  5) say "finished rc=5 (main chain tail is broken; nothing frozen; owner must look and run repair-tail --main --confirm, see post-hoc change 19)"; exit 5;;
   *) say "finished rc=1 (freeze step)"; exit 1;;
 esac
 [ "$RC_SCORE" = 0 ] || { say "finished rc=1 (score step)"; exit 1; }

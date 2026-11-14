@@ -1,6 +1,7 @@
 #!/bin/bash
 # 手机快照导出（APP-B1）：一次性任务，跑完即退，不常驻。说明见 docs/v2/mobile_export.md。
 # 用法：bash scripts/v2/mobile_export.sh [--date YYYY-MM-DD] [--dry-run]
+#       bash scripts/v2/mobile_export.sh --enabled-check     开着退出码 0，关着 1；什么都不打印、不写（夜间脚本用它决定要不要触发）
 # 规则：
 # - 默认关闭：没有 QM_MOBILE_EXPORT=1，也没有 marker 文件（缺省 ~/qm_app/export.enabled）时，什么都不做，退出码 0；
 # - 只读生产产物，只写 QM_MOBILE_EXPORT_ROOT（缺省 ~/qm_app/snapshots）；不读个人持仓库，不调用外部模型，不联网；
@@ -20,6 +21,10 @@ MARKER=${QM_MOBILE_EXPORT_MARKER:-$(dirname "$ROOT")/export.enabled}
 
 say() { echo "$(date '+%F %T %Z') mobile_export $*"; }
 
+if [ "${1:-}" = --enabled-check ]; then
+  [ "${QM_MOBILE_EXPORT:-}" = 1 ] || [ -f "$MARKER" ]
+  exit $?
+fi
 if [ "${QM_MOBILE_EXPORT:-}" != 1 ] && [ ! -f "$MARKER" ]; then
   say "disabled (QM_MOBILE_EXPORT is not 1 and there is no marker file); nothing done"
   exit 0
@@ -44,5 +49,7 @@ bash "$RUN_UNIT" --mem 1G --need-mb 400 --mem-wait-sec 600 --timeout-sec 600 --n
   env PYTHONPATH=. CUDA_VISIBLE_DEVICES= PYTHONUNBUFFERED=1 "${PASS[@]}" \
   "$PY" -u -m quantmind.v2.mobile_export run "$@"
 RC=$?
+# 导出心跳：跑成了才发（0、3、5 都算发布过或内容没变）。只发不带正文的 GET；地址在仓库外权限 600 的文件里；没有这个文件就不发
+case "$RC" in 0|3|5) [ -r "$HOME/.config/qmm/heartbeat_export.url" ] && curl -fsS -m 10 --retry 2 -o /dev/null "$(cat "$HOME/.config/qmm/heartbeat_export.url")" 2>/dev/null || true;; esac
 say "finished rc=$RC"
 exit $RC

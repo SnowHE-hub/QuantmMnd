@@ -278,5 +278,11 @@ if [ "$DRY" = 0 ] && [ -z "${QM_V2_OUT:-}" ]; then
   PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/paper_control.py" || say "paper_control failed (soft)"
   PYTHONPATH="$REPO" PYTHONDONTWRITEBYTECODE=1 timeout 120 "$PY" "$REPO/scripts/v2/f3_manifest.py" || say "f3_manifest failed (soft)"
 fi
+# >>> 手机快照导出（APP-B6 起是正常提交，不再是补丁）：默认关。没有 QM_MOBILE_EXPORT=1、也没有开关文件时，下面只做一次不写任何东西的检查，
+# 不起进程跑导出、不写日志；开关的判断只有 mobile_export.sh 一处。导出失败不影响本脚本的退出码
+if [ "$DRY" = 0 ] && [ -z "${QM_V2_OUT:-}" ] && bash "$REPO/scripts/v2/mobile_export.sh" --enabled-check; then
+  bash "$REPO/scripts/v2/mobile_export.sh" >> "${QM_MOBILE_EXPORT_LOG:-/home/lenovo/t030_scratch/logs/daily/mobile_export.log}" 2>&1 || true
+fi
+# <<< 手机快照导出
 say "finished rc=$FINAL"
 exit "$FINAL"
