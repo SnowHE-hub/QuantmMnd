@@ -22,6 +22,9 @@ from pydantic import BaseModel
 from quantmind.line_a.harness import llm as hl
 from quantmind.line_a.harness.loop import DATA_NOTICE, STOP_REASONS, RoleSpec, StopReason, Tool, example_args, run_role
 
+# 账本行的 utc 由 llm.py 读时钟写；这里所有测试都用固定时钟（conftest 的 llm_clock），结果不随运行日期变
+pytestmark = pytest.mark.usefixtures("llm_clock")
+
 ROOT = Path(__file__).resolve().parents[2]
 PUBLIC = [{"role": "system", "content": "你是 A 股投研助手。"}, {"role": "user", "content": "贵州茅台 2025 年报营收是多少？"}]
 
@@ -98,6 +101,22 @@ def test_g0_buckets_are_separate_ledgers(tmp_path, monkeypatch):
     call = json.loads((tmp_path / "agent_ledger" / "e.jsonl").read_text().splitlines()[0])
     assert call["pre_check"]["bucket"] == "claude_agent_eval" and call["pre_check"]["global_cap_usd"] == 100.0
     assert call["reservation"] == res[0]["reservation"]
+
+
+def test_g0_agent_bucket_spend_counts_by_row_utc_date(tmp_path, monkeypatch, llm_clock):
+    """新桶的窗口到 2026-11-30：账本行的 utc（llm.py 的时钟）在 11-30 当天算已用，12-01 起不算。
+    真实 UTC 2026-12-01 起 test_g0_buckets_are_separate_ledgers 等读新桶已用的测试失败，就是这个原因。"""
+    net = ClaudeNet()
+    monkeypatch.setattr(httpx, "post", net)
+    one = (1000 * 2 + 200 * 10) / 1e6
+    agent = hl.ProviderBudget(_cfg(tmp_path), bucket="claude_agent_eval", today=lambda: "2026-11-02")
+    for n, (iso, want) in enumerate((("2026-11-02T04:00:00+00:00", one), ("2026-11-30T23:30:00+00:00", 2 * one),
+                                     ("2026-12-01T00:30:00+00:00", 2 * one)), 1):
+        if n > 1:
+            llm_clock(iso)
+        _agent_llm(tmp_path, agent).chat(PUBLIC + [{"role": "user", "content": f"第{n}次"}], max_tokens=256)
+        row = json.loads((tmp_path / "agent_ledger" / "e.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        assert len(net.calls) == n and row["utc"] == iso and agent.claude_spent() == pytest.approx(want)
 
 
 def test_g0_agent_cap_20_and_window_30(tmp_path, monkeypatch):
