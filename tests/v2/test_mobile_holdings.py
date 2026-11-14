@@ -482,3 +482,11 @@ def test_b7_rule_ids_must_be_registered_and_carry_no_digits_beyond_the_rule_numb
         d["holdings"][1]["triggered_rules"] = ["R7_made_up"]
         return d
     assert go(diagnose=unknown)[0] == 3 and not world["file"].exists()
+
+
+def test_b7_rule_id_shape_alone_refuses_extra_digits():
+    """W22 的第二层：即使不给登记表（只查形状），编号里也不许再有数字。"""
+    for bad in (["R1_cost_123457"], ["R1_atr_stop_11_8765"], ["R12_x"]):
+        with pytest.raises(ratio.RatioError):
+            ratio.check_page(_page(rules=bad), ("坚定持有",))
+    ratio.check_page(_page(rules=["R3b_tp_ladder", "R8_regime_derisk"]), ("坚定持有",))
