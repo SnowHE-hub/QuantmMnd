@@ -293,7 +293,7 @@ Judge 的 `probe_mem.py` 我没有原样重跑：它的夹具用的是导出里�
 | `status`、`reason` | `ok`；或 `missing`（持仓库还没有建，或里面没有账户），这时 `data` 为空 |
 | `as_of` | 诊断所用行情的日期。手机拿它和日历比，判断是不是陈旧，规则与快照相同 |
 | `generated_at`、`source` | 任务运行的时刻；固定的来源说明，里面有白名单版本号 |
-| `data.page` | 比例版页面：`as_of`、`whitelist`（现在是 `hr-1`）、`holdings[]`，每行 `ticker, name, weight_pct, holding_days, action`。**没有别的字段** |
+| `data.page` | 比例版页面：`as_of`、`whitelist`（现在是 `hr-2`）、`holdings[]`，每行 `ticker, name, weight_pct, holding_days, action, rules`（`rules` 是触发的规则编号，只有编号）。**没有别的字段**。契约 4.4 列了而这里没有的：**价位、浮动比例**——两者都能反推成本（价位里的硬止损就是成本的固定倍数；浮动比例加公开收盘价就是每股成本），裁决 D3 不许成本出现；**规则的说明文字**——里面写着成本一类的数。详见《站长持仓的比例版》第 2 节和预登记 W21 |
 | `data.page_raw` | `page` 的规范化 JSON 原文，一个字符串。旁路事件的摘要算在它上面。**手机原样保存这个字符串**，复算摘要时用它 |
 | `data.view` | `{page: "diagnosis_ratio", decision_date, digest}`；旁路事件的开关没开或没有持仓时为空 |
 | `data.items[]` | `{ticker, decision_item_id}`，行编号 `pv:<摘要前 16 位>:<16 位>`，与 `page.holdings` 一一对应、次序相同；`view` 为空时是空数组 |
@@ -346,6 +346,7 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 
 - **三个目录都必须显式给，没有缺省值。** 少一个就起不来（退出码 2）。以前账本目录的缺省值是生产主链，照着说明敲一行就会写进去（Judge B2 的 BL-3）。
 - **账本目录解析符号链接之后落在生产数据目录下**（`/home/lenovo/projects/quantmind/data`）时，还要加 `--production-ledger` 才肯起来。联调、调试、测试一律指向临时目录里的合成账本，不加这个开关。
+- **快照目录和状态目录**不许在生产数据目录下，也不许在个人目录下（解析符号链接前后各查一次），没有任何开关能放行。`serve` 和命令行的 `pair`、`devices`、`revoke` 走同一道检查，而且在建任何目录之前就拒绝，退出码 2（APP-B6，Judge B5 的 C4：原来只有 `serve` 查）。
 - **账本目录只许整份复制，不许链接**（Judge B3 的 BL-3 残留）。账本目录、`views/`、`users/`、`users/<uid>/` 下：子目录是符号链接、`chain.jsonl`、`head.json`、`.lock`、`status.json` 是符号链接、`chain.jsonl` 还有别的硬链接，都起不来；`chain.jsonl` 与生产主链是同一个文件（设备号和 inode 相同）而没有 `--production-ledger`，也起不来。每次写之前再查一遍，启动之后才放进去的链接同样会被拦下（503，`code = ledger`）。`--production-ledger` 不放行链接。账本自己的 `Chain.append` 打开文件时不跟符号链接走。硬链接这一条只在网关里查，账本的冻结任务不查：给生产主链做硬链接备份不会让冻结任务停下，但会让网关拒绝写，要用就改成复制。
 - 从 `qmv2-integration` 检出运行（主控已定），与定时冻结任务用同一份账本代码。写进服务单元的 `WorkingDirectory` 和 `PYTHONPATH`，不从开发工作树跑。
 - 单元名用 `qmm-*`，`MemoryHigh=120M`、`MemoryMax=160M`、`MemorySwapMax=0`，只监听 `127.0.0.1`。

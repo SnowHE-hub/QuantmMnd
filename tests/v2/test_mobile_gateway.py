@@ -1820,7 +1820,7 @@ def test_b5_task_output_goes_through_the_gateway_unchanged(tmp_path, shm, monkey
     r = e.call("GET", "/m/v1/me/holdings_ratio.json")
     assert r.status == 200 and r.body == (shm / "users/u01/holdings_ratio.json").read_bytes() and r.headers["X-QM-Sha256"] == st["sha256"]
     d = json.loads(r.body)["data"]
-    assert d["page"]["holdings"] == [{"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 100.0, "holding_days": 9, "action": "坚定持有"}]
+    assert d["page"]["holdings"] == [{"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 100.0, "holding_days": 9, "action": "坚定持有", "rules": []}]
     for c in (b"31415926", b"27182800", "金丝雀".encode()):
         assert c not in r.body
     rows = vw.view_chain(e.world.ledger_dir).read()
@@ -1998,3 +1998,18 @@ def test_c3_gateway_refuses_with_503_when_the_main_chain_tail_is_broken(env, dam
     assert (r.status, r.json["code"]) == (503, "ledger")
     assert p.read_bytes() == before and not (e.world.ledger_dir / "torn").exists()
     assert [x for x in e.state.rows("actions.jsonl") if x.get("t") == "intent"] == []          # 连“准备写”都没有记
+
+
+@pytest.mark.parametrize("cmd", [["pair"], ["devices"], ["revoke", "--device", "d000000000000"]])
+def test_b6_c4_pair_devices_revoke_refuse_a_state_dir_under_production_or_personal(tmp_path, monkeypatch, capsys, cmd):
+    """Judge B5 的 C4：命令行的 pair、devices、revoke 与 serve 同一道检查，而且在建任何目录之前就拒绝。"""
+    prod = tmp_path / "fakeprod/data"
+    (prod / "line_a_v2").mkdir(parents=True)
+    monkeypatch.setattr(gwapp, "PRODUCTION_ROOTS", (prod,))
+    for bad in (prod / "line_a_v2/gwstate", prod, Path(gwapp.PERSONAL_PREFIX) / "personal/gw"):
+        monkeypatch.setenv("QM_MOBILE_GW_STATE", str(bad))
+        assert gwmain.main(cmd) == 2
+        assert "状态目录" in capsys.readouterr().err
+    assert sorted(x.name for x in prod.iterdir()) == ["line_a_v2"] and list((prod / "line_a_v2").iterdir()) == []      # 什么都没有建
+    monkeypatch.setenv("QM_MOBILE_GW_STATE", str(tmp_path / "ok_state"))
+    assert gwmain.main(["devices"]) == 0                                                  # 正常的目录照常

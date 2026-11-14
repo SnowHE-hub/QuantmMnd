@@ -113,23 +113,26 @@ def check_config(cfg: Config) -> None:
         raise ConfigError(bad)
     # 快照目录只读、状态目录是网关自己写的：两个都不该在生产数据根下，也不该在个人目录下。没有开关能放行（Judge B2 3.6 节、B4 未解决问题 5）
     for name, d in (("快照目录", cfg.snapshots), ("状态目录", cfg.state.root)):
-        if _under_personal(d):
-            raise ConfigError(f"{name}不能放在个人目录下")
-        rd = Path(d).resolve()
-        if _under_personal(rd):
-            raise ConfigError(f"{name}不能放在个人目录下")
-        for root in PRODUCTION_ROOTS:
-            r = root.resolve()
-            if rd == r or r in rd.parents:
-                raise ConfigError(f"{name}指向生产数据目录。网关只读快照、只写自己的状态目录，两个都要在生产数据目录之外")
-
-
+        check_dir(name, d)
     if cfg.holdings_dir is not None:
         hd = cfg.holdings_dir
         if _under_personal(hd) or _under_personal(Path(hd).resolve()):
             raise ConfigError("持仓比例版的目录不能放在个人目录下")
         if not on_memory_fs(hd):
             raise ConfigError("持仓比例版的目录不在内存文件系统上。比例版只放内存文件系统，网关不从磁盘上的目录读它")
+
+
+def check_dir(name: str, d) -> None:
+    """快照目录、状态目录不许在个人目录或生产数据根下。serve 和 pair、devices、revoke 都走这里，而且在建任何目录之前（Judge B5 的 C4）。"""
+    if _under_personal(d):
+        raise ConfigError(f"{name}不能放在个人目录下")
+    rd = Path(d).resolve()
+    if _under_personal(rd):
+        raise ConfigError(f"{name}不能放在个人目录下")
+    for root in PRODUCTION_ROOTS:
+        r = root.resolve()
+        if rd == r or r in rd.parents:
+            raise ConfigError(f"{name}指向生产数据目录。网关只读快照、只写自己的状态目录，两个都要在生产数据目录之外")
 
 
 PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")

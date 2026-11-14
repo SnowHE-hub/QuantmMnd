@@ -33,6 +33,7 @@ from quantmind.v2.mobile_gw.app import (
     Gateway,
     Request,
     check_config,
+    check_dir,
 )
 from quantmind.v2.mobile_gw.state import State, StateError
 
@@ -44,6 +45,7 @@ def state_from_env() -> State:
     p = os.environ.get("QM_MOBILE_GW_STATE")
     if not p:
         raise ConfigError("没有设 QM_MOBILE_GW_STATE。网关的目录一律显式配置，没有缺省值")
+    check_dir("状态目录", Path(p))                      # 与 serve 同一道检查，在 State 建任何目录之前（Judge B5 的 C4）
     return State(Path(p))
 
 
