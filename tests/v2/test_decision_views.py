@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -34,7 +35,16 @@ from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
 REPO = Path(__file__).resolve().parents[2]
 DAYS = [str(d.date()) for d in pd.bdate_range("2026-10-01", "2027-04-30")]
 D = "2026-11-06"
-SECRET = ["600519.SH", "贵州茅台", "987654.32", "1234", "200000", "我的账户"]
+# 文本秘密：每个都含十六进制以外的字符，不会和链里的 digest、hash 撞上
+SECRET = ["600519.SH", "贵州茅台", "987654.32", "我的账户"]
+# 股数、本金只能是数字，按独立的数查：前后不能紧挨字母、数字或小数点。引号不排除，所以 "1234"、"本金200000" 这类字符串也算泄露。
+# 原来按子串查，链里随机十六进制碰巧含 1234 时会误报（Judge 复核 r3，约每次全量 1–2%）；
+# 64 位十六进制串里的 1234 至少有一侧紧挨十六进制字符，排除字母数字就够了（Judge 用约 200 万个随机串实测误报 0）。
+SECRET_NUMBERS = ("1234", "200000")
+
+
+def _leaked_number(raw: str, n: str) -> bool:
+    return re.search(rf'(?<![0-9A-Za-z.]){n}(?:\.0+)?(?![0-9A-Za-z.])', raw) is not None
 _touched: list = []
 
 
@@ -214,7 +224,25 @@ def test_no_content_reaches_disk(api, tmp_path):
     raw = "".join(p.read_text(encoding="utf-8") for p in d.iterdir() if p.is_file() and p.name != ".salt")
     for s in SECRET:
         assert s not in raw
+    for n in SECRET_NUMBERS:
+        assert not _leaked_number(raw, n)
     assert find_violation([json.loads(x) for x in (d / "chain.jsonl").read_text(encoding="utf-8").splitlines()]) is None
+
+
+def test_secret_check_cannot_collide_with_hex():
+    """文本秘密都含非十六进制字符；数值检查不把十六进制里的数字当泄露，但抓得到真的数值。"""
+    assert all(set(s.lower()) - set("0123456789abcdef") for s in SECRET)
+    hexy = '{"digest":"ab1234cd200000ef","hash":"1234' + "0" * 60 + '","seq":3}'
+    assert not any(_leaked_number(hexy, n) for n in SECRET_NUMBERS)
+    for leak in ('{"shares":1234}', '{"capital":200000.0}', "[1234, 5]", '{"a": 200000}'):
+        assert any(_leaked_number(leak, n) for n in SECRET_NUMBERS), leak
+    # 字符串形式的泄露也要报：紧挨引号不能当成没泄露
+    for leak in ('{"s":"1234"}', '{"s":"1234 股"}', '{"s":"股数 1234"}', '{"s":"本金200000"}', '{"s":"本金 200000"}', '{"s":"x=1234"}'):
+        assert any(_leaked_number(leak, n) for n in SECRET_NUMBERS), leak
+    # 十六进制串以 1234 结尾、以 1234 开头、1234 在中间，都不报（前向、后向排除都要守住）
+    for hx in ('{"digest":"' + "a" * 60 + '1234"}', '{"digest":"1234' + "f" * 60 + '"}', '{"h":"ab1234cd"}', '{"h":"cd200000"}', '{"h":"200000ab"}'):
+        assert not any(_leaked_number(hx, n) for n in SECRET_NUMBERS), hx
+    assert not _leaked_number('{"n":12345}', "1234") and not _leaked_number('{"p":1234.5}', "1234")
 
 
 def test_same_page_twice_one_event(api, vc):
