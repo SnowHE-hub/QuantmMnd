@@ -2361,3 +2361,68 @@ def test_b7_user_text_is_stricter_for_currency_words():
         with pytest.raises(PrivacyError):
             assert_user_text(t)
         assert pv.find_violation({"x": t}) is None                                       # 总检查只在挨着数字时才拦
+
+
+# ============================================================================ APP-B8：隐私闸的豁免、吃整个数、补写法（D1 事后改动 22）
+B8_MUST_PASS = [
+    "深成指 12345.67 点", "共 12345 条", "共 12345 条记录", "步骤①②③④⑤", "①②③④⑤⑥⑦⑧⑨⑩", "⑴⑵⑶⑷⑸", "⒈⒉⒊⒋⒌", "❶❷❸❹❺",
+    "上证指数 3350.12 点", "深成指 12345 点", "上涨 12345 点", "降息 25 bp", "累计 12345 bps", "研究池 12345 只", "全市场 54321 家",
+    "成交 12345 笔", "12345 个交易日", "持有 12345 天", "12345 人", "股东户数 23456 户", "放大 12345 倍", "共 98765 次", "第 12345 期",
+    "5mm", "MA20", "MMM", "x²", "m³",
+]
+B8_MUST_BLOCK = [
+    "85349", "₹85349", "市值85349", "仓位 85349", "3e4", "1.5e4", "2E4",                        # K18、K19
+    "€12345 点", "12345元", "12345万", "12345股", "12345 份", "12345 bpsx", "12345张",           # 豁免只给计数和单位词
+    "765円", "765 yen", "765 dollars", "5000 dollar", "300 bucks", "765 euros", "3 lakh", "2 crores", "7.65 millions", "2 billions",
+    "7.6MM", "1'234'567", "1_234_567", "5'000",
+    "853\u3164492", "853\u115f492", "853\u2800492", "853\uffa0492",
+    "8\ufe0f\u20e35\ufe0f\u20e33\ufe0f\u20e3492", "85\u20dd3492",
+]
+
+
+@pytest.mark.parametrize("text", B8_MUST_PASS)
+def test_b8_counts_units_and_circled_numbers_are_not_money(text):
+    assert pv.find_violation({"x": text}) is None, text
+    assert pv.scrub(text) == text, text
+
+
+@pytest.mark.parametrize("text", B8_MUST_BLOCK + B7_MUST_BLOCK)
+def test_b8_scrub_leaves_no_digit_behind(text):
+    """Judge B7 的 G1：遮完之后，归一化的文字里一个数字都不剩，而且过得了总检查。"""
+    import re as _re
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert pv.MASK in out and not _re.search(r"\d", pv.normalize(out)), (text, out)
+    assert pv.find_violation({"x": out}) is None, (text, out)
+
+
+@pytest.mark.parametrize("text", ["€5000", "5000€", "₹85349", "成本 €4321", "港币 4321", "5000 ₽", "¢99"])
+def test_b8_g1_judge_examples(text):
+    import re as _re
+    out = pv.scrub(text)
+    assert not _re.search(r"\d", out), (text, out)
+
+
+def test_b8_user_text_refuses_the_new_words_anywhere():
+    for t in ("按円算", "用 yen", "dollars 计价", "几个 lakh", "crore 级", "MM 级别", "765 yen", "3 lakh", "765\u3164" + "4321"):
+        with pytest.raises(PrivacyError):
+            assert_user_text(t)
+    for t in ("均线 MA20", "5mm 的螺丝", "深成指 12345 点"):                                    # MM 区分大小写；最后一个仍被用户层“四位以上的数”拦
+        if t.endswith("点"):
+            with pytest.raises(PrivacyError):
+                assert_user_text(t)
+        else:
+            assert_user_text(t)
+
+
+def test_b8_scrub_returns_untouched_text_when_nothing_hits():
+    t = "深成指 12345.67 点，共 12345 条；步骤①②③；理由：ＥＮＳ 靠前（研究期）\u200b"
+    assert pv.scrub(t) == t
+
+
+def test_b8_normalize_drops_me_and_fillers_but_keeps_names():
+    import unicodedata
+    assert pv.normalize("8\u20e35\u20dd3\u31644\u28009\u115f2") == "853492"
+    assert pv.normalize("①②③").strip() == "" and pv.normalize("x²") == "x2"
+    for n in ("中芯国际", "宁德时代", "Ａ股", "長江電力", "한국전력"):
+        assert pv.normalize(n) == unicodedata.normalize("NFKC", n)

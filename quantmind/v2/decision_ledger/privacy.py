@@ -23,7 +23,7 @@ AMOUNT_RE = re.compile(
     r"|(?<![A-Za-z0-9_.])\d{1,3}(?:[,， \u00a0\u3000]\d{3})+(?!\d)"
     r"|(?<![A-Za-z0-9_.])\d[\d,，]*(?:\.\d+)?\s*(?:kw|mil|shares?|[wkm])(?![A-Za-z0-9_])"
     rf"|[{_CN}]+\s*(?:kw|[wk])(?![A-Za-z0-9_])"
-    rf"|{_NUM}(?:万股|亿股|千股|万手|万元|亿元|千元|百万|千万|个亿|万|亿|美元|港元|人民币|{_CUR}|元|块|圆)"
+    rf"|{_NUM}(?:万股|亿股|千股|万手|万元|亿元|千元|百万|千万|个亿|万|亿|萬股|億股|萬元|億元|萬|億|美元|港元|人民币|{_CUR}|元|块|圆)"
     rf"|{_NUM}股(?![东票份价本权息])"
     rf"|{_NUM}手(?![续册])"
     rf"|[{_CN}半]+[来多余几]?\s*个?\s*(?:万股|亿股|千股|百股|万手|万元|亿元|千元|百元|美元|港元|元|块|圆|万|亿)"
@@ -39,26 +39,40 @@ _CODES = "EUR|JPY|GBP|AUD|CAD|CHF|SGD|NZD|KRW|INR|TWD|MOP|THB|RUB|SEK|NOK|DKK|MY
 _CNCUR = ("港币|港幣|港元|日元|日圓|欧元|歐元|英镑|英鎊|美金|美圆|澳元|澳币|澳幣|新元|新加坡元|韩元|韓元|卢比|盧比|台币|台幣|新台币|新台幣"
           "|卢布|盧布")
 _ANUM = r"\d[\d,]*(?:\.\d+)?"
+_WORDCUR = r"円|yen|dollars?|bucks|euros?|lakhs?|crores?|millions|billions"          # 事后改动 22.4；MM 区分大小写，另写
 EXTRA_RE = re.compile(
-    rf"[{_SYM}]\s*\d|\d\s*[{_SYM}]"
+    # 货币符号前后、中文货币词在前：把整个数都吃掉，遮完不留尾巴（事后改动 22.2，Judge B7 的 G1）
+    rf"[{_SYM}]\s*\d[\d,.]*|\d[\d,.]*\s*[{_SYM}]"
     rf"|(?<![A-Za-z0-9])(?:{_CODES})\s*\d[\d,.]*(?![A-Za-z0-9])|(?<![A-Za-z0-9.])\d[\d,.]*\s*(?:{_CODES})(?![A-Za-z0-9])"
-    rf"|(?:{_ANUM}|[{_CN}]+)\s*(?:{_CNCUR})|(?:{_CNCUR})\s*\d"
+    rf"|(?:{_ANUM}|[{_CN}]+)\s*(?:{_CNCUR})|(?:{_CNCUR})\s*\d[\d,.]*"
     rf"|{_ANUM}\s*[萬億]|[{_CN}]+\s*[萬億]"
-    rf"|{_ANUM}\s*(?:thousand|million|billion|trillion|mn|bn)(?![A-Za-z])"
+    rf"|{_ANUM}\s*(?:thousand|million|billion|trillion|mn|bn|{_WORDCUR})(?![A-Za-z])"
+    rf"|{_ANUM}\s*(?-i:MM)(?![A-Za-z])"
     r"|(?<![A-Za-z0-9_.])\d+(?:\.\d+)?[eE]\+?(?:[4-9]|1\d)(?![A-Za-z0-9_.])"
-    r"|(?<![\d.])\d{1,3}(?:\.\d{3}){2,}(?![\d.])",
+    r"|(?<![\d.])\d{1,3}(?:\.\d{3}){2,}(?![\d.])"
+    r"|(?<![A-Za-z0-9_.'])\d{1,3}(?:['_]\d{3})+(?![\d_'])",
     re.IGNORECASE,
 )
 _BIG5 = re.compile(r"(?<![A-Za-z0-9_.:/])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
 _CODE6 = re.compile(r"^(?:00[0-3]|30[01]|60[0135]|68[89]|43\d|8[378]\d|92\d)\d{3}$")     # 沪深北 A 股代码的号段；85x、86x、89x 不是
 _DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
-_STRIP = frozenset({"Cf", "Mn"})
+# 裸大数字后面跟计数或单位词：不是金额（事后改动 22.1）。元、块、万、亿、股、手、份、张不在这里
+_UNIT_AFTER = re.compile(r"\s*(?:个交易日|交易日|基点|个月|小时|分钟|点|条|只|家|个|次|笔|项|篇|名|位|行|页|字|人|户|天|日|期|周|月|年|秒|倍"
+                         r"|(?:bps|bp|pts|pt)(?![A-Za-z]))", re.IGNORECASE)
+# 圈号、括号、带点的数字是列表编号：检查前各换成一个空格，不让 NFKC 把它们连成一个数（事后改动 22.1 第 4 条）
+_ENCLOSED = re.compile(r"[\u2460-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf\U0001F100-\U0001F10C]")
+_STRIP = frozenset({"Cf", "Mn", "Me"})                                  # 格式字符、组合记号、包围记号（事后改动 21、22.3）
+_FILLERS = frozenset(map(chr, (0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)))                    # 韩文、盲文的填充字符（事后改动 22.3）
+
+
+def _invisible(c: str) -> bool:
+    return c in _FILLERS or unicodedata.category(c) in _STRIP
 
 
 def normalize(text: str) -> str:
-    """检查用的文字：NFKC，再去掉格式字符（Cf）和组合记号（Mn）。只用来检查，不改存下来的文字（事后改动 21 第 1 条）。"""
-    t = unicodedata.normalize("NFKC", text)
-    return "".join(c for c in t if unicodedata.category(c) not in _STRIP)
+    """检查用的文字：圈号数字换成空格，NFKC，再去掉 Cf、Mn、Me 和填充字符。只用来检查，不改存下来的文字（事后改动 21、22）。"""
+    t = unicodedata.normalize("NFKC", _ENCLOSED.sub(" ", text))
+    return "".join(c for c in t if not _invisible(c))
 
 
 def big_numbers(t: str) -> list[tuple[int, int]]:
@@ -69,8 +83,8 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
         s = m.start()
         if d[0] == "0" or _DATE8.match(d) or (len(d) == 14 and _DATE8.match(d[:8])) or (len(d) == 6 and _CODE6.match(d)):
             continue
-        if re.match(r"\s*[%％]", t[m.end():m.end() + 3]):
-            continue
+        if re.match(r"\s*[%％]", t[m.end():m.end() + 3]) or _UNIT_AFTER.match(t, m.end()):
+            continue                                             # 百分比；点位、条数、天数这类计数和单位（事后改动 22.1）
         if s >= 2 and t[s - 1] == "-" and t[s - 2].isascii() and t[s - 2].isalnum():
             continue                                             # 编号里的一段：2026-11-06、pillars-v4-12345
         out.append((s, m.end()))
@@ -87,7 +101,8 @@ def amount_hit(text: str) -> bool:
 _MONEY_WORD = "(?:持有|持仓|本金|资金|市值|成本|账户|规模|买了|卖了|买入|卖出|加仓|减仓|亏|赚|盈利|浮盈|浮亏)"
 _NOT_MONEY = r"(?!\s*(?:个?交易日|日|天|周|个月|月|年|季度|季|次|成|半|段|点|%|％))"     # 时长、比例、分批，不是金额
 _USER_WORD_RE = re.compile(rf"[万亿萬億]|thousand|million|billion|trillion|hundred|(?<![A-Za-z])(?:mn|bn)(?![A-Za-z])|\d\s*e\s*\d"
-                           rf"|[{_CN}]+[来多余几]?\s*[千百股手元块]|[{_SYM}]|(?<![A-Za-z])(?:{_CODES})(?![A-Za-z])|{_CNCUR}", re.IGNORECASE)
+                           rf"|[{_CN}]+[来多余几]?\s*[千百股手元块]|[{_SYM}]|(?<![A-Za-z])(?:{_CODES})(?![A-Za-z])|{_CNCUR}"
+                           rf"|円|(?<![A-Za-z])(?:{_WORDCUR})(?![A-Za-z])|(?<![A-Za-z])(?-i:MM)(?![A-Za-z])", re.IGNORECASE)
 _DATE_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{4}年")
 _BIG_RE = re.compile(r"(?<![\d.])\d{4,}(?:\.\d+)?(?![\d.]*\s*[%％])")
 # 数字两头都要锚住：不然“十二天”退一步只匹配“十”，绕过后面的豁免。周几、星期几、礼拜几是日子，不是金额
@@ -129,11 +144,13 @@ def assert_user_text(text: str | None) -> None:
 def scrub(text):
     """把文字里的金额、资金档、股数片段换成 MASK。非字符串原样返回。
 
-    事后改动 21 第 4 条：先在原文上遮；遮完之后归一化的文字仍然命中（靠不可见字符、全角字符绕过的），整段换成 MASK。
+    事后改动 22.2：归一化之后没有命中就原样返回，一个字节都不动；有命中时先去掉这一段里的不可见字符（Cf、Mn、Me、填充字符）再遮，
+    遮的时候把整个数吃掉；遮完之后归一化的文字仍然命中，整段换成 MASK。
     """
-    if not isinstance(text, str):
+    if not isinstance(text, str) or not amount_hit(text):
         return text
-    t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, text))
+    t = "".join(c for c in text if not _invisible(c))
+    t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, t))
     for s, e in reversed(big_numbers(t)):
         t = t[:s] + MASK + t[e:]
     return MASK if amount_hit(t) else t

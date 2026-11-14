@@ -1914,3 +1914,16 @@ def test_j28_torn_that_is_not_a_plain_directory_is_refused(led, tmp_path, what):
         us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
     assert ex.value.code == "chain" and led.chain().path.read_bytes() == keep + tail
     assert list(elsewhere.iterdir()) == [] and not (tmp_path / "nowhere").exists()
+
+
+
+@pytest.mark.parametrize("cmd", [["freeze", "--auto"], ["score"], ["act", "--item", PO[0], "--did", "照做"]])
+def test_b8_k06_a_broken_tail_stops_before_the_calendar_is_read(cli_env, monkeypatch, capsys, cmd):
+    """Judge B7 的 K06：尾巴坏了时，冻结、打分、动作连交易日历都不读（事后改动 20.1 第 4 条）。"""
+    led = cli_env
+    _break_tail(led.main.path, "half")
+
+    def boom(c, lake=None):
+        raise AssertionError("尾巴坏了还去读交易日历")
+    monkeypatch.setattr(Calendar, "load", classmethod(boom))
+    assert cli(cmd) == 5
