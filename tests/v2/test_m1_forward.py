@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -375,9 +376,27 @@ def test_materials_judge_a1_to_a4():
 
 
 # ------------------------------------------------------------------ E1-6：F3 分数留档
+CST = timezone(timedelta(hours=8))
+# 留档时刻一律显式传入。record() 不传 now 时读系统时钟，而合成数据的日期是写死的：
+# 第一个 as_of（2026-10-14）的 20 日标签 2026-11-11 到期，系统日期一过这天，"刚留档就全部一致"的断言就会失败。
+F3_NOW = datetime(2026, 11, 7, 18, 0, tzinfo=CST)                      # 早于所有 as_of 的标签到期日
+
+
 def _f3_root(tmp_path, end="2026-11-20"):
     from quantmind.v2.forward import f3_manifest as F
     return F, _root(tmp_path, end)
+
+
+@pytest.fixture
+def no_wall_clock(monkeypatch):
+    """F3 测试里谁不传 now 去读系统时钟，直接失败。"""
+    from quantmind.v2.forward import f3_manifest as F
+
+    class _NoClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            pytest.fail("F3 测试必须显式传 now，不读系统时钟")
+    monkeypatch.setattr(F, "datetime", _NoClock)
 
 
 def _rewrite_score(root, day):
@@ -388,22 +407,22 @@ def _rewrite_score(root, day):
     x.to_parquet(o["ens_20d"])
 
 
-def test_f3_record_never_overwrites_and_check_is_clean(tmp_path):
+def test_f3_record_never_overwrites_and_check_is_clean(tmp_path, no_wall_clock):
     F, root = _f3_root(tmp_path)
-    w = F.record(root)
+    w = F.record(root, now=F3_NOW)
     g, _ = F.grid_so_far(root)
     assert len(w) == len(g) >= 2 and g[0] == pd.Timestamp("2026-10-14")
     rec = json.loads(w[0].read_text(encoding="utf-8"))
     assert set(rec["files"]) == set(F.KEYS) and rec["label_due_20d"] == str(E.due(g[0], 20, CAL).date())
     before = w[0].read_bytes()
     _rewrite_score(root, "2026-10-14")
-    assert F.record(root) == [] and w[0].read_bytes() == before        # 第一次记录就是基准
+    assert F.record(root, now=F3_NOW) == [] and w[0].read_bytes() == before        # 第一次记录就是基准
     _rewrite_score(root, "2026-10-14")
 
 
-def test_f3_alerts_on_change_and_missing(tmp_path):
+def test_f3_alerts_on_change_and_missing(tmp_path, no_wall_clock):
     F, root = _f3_root(tmp_path)
-    F.record(root)
+    F.record(root, now=F3_NOW)
     c = F.check(root)
     assert c["n_ok"] == c["n_grid"] and not any(c[k] for k in ("changed", "not_recorded", "no_run", "late", "incomplete"))
     assert "告警" not in "\n".join(F.status_lines(c))
@@ -415,9 +434,8 @@ def test_f3_alerts_on_change_and_missing(tmp_path):
     assert "告警：分数在留档之后变了" in t and "2026-10-14" in t and "告警：有分数但没有留档" in t
 
 
-def test_f3_alerts_when_recorded_after_due_or_no_run(tmp_path):
+def test_f3_alerts_when_recorded_after_due_or_no_run(tmp_path, no_wall_clock):
     import shutil
-    from datetime import datetime, timezone
     F, root = _f3_root(tmp_path)
     shutil.rmtree(root / "data/line_a_v2/runs/2026-10-21")
     F.record(root, now=datetime(2026, 12, 31, tzinfo=timezone.utc))
@@ -426,7 +444,45 @@ def test_f3_alerts_when_recorded_after_due_or_no_run(tmp_path):
     assert not (root / F.OUT_REL / "2026-10-21.json").exists()
 
 
-def test_f3_never_touches_prices_or_labels(tmp_path, monkeypatch):
+@pytest.mark.parametrize("day,late", [
+    ("2026-11-08", []),                                                # 周日，都没到期
+    ("2026-11-11", []),                                                # 10-14 的到期日当天还算到期之前
+    ("2026-11-12", ["2026-10-14"]),                                    # 到期日的下一天起算晚
+    ("2026-11-14", ["2026-10-14"]),                                    # 原来的失败：这天不传 now 跑测试，n_ok 是 5 不是 6
+    ("2026-11-16", ["2026-10-14"]),
+    ("2026-11-22", ["2026-10-14", "2026-10-21"]),                      # 周日
+    ("2026-12-31", ["2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04", "2026-11-11", "2026-11-18"]),
+])
+def test_f3_late_depends_only_on_record_time(tmp_path, no_wall_clock, day, late):
+    """同一份合成数据，留档时刻不同，"留档晚于标签到期"的 as_of 就不同：这是留档的本意，不是故障。"""
+    F, root = _f3_root(tmp_path)
+    w = F.record(root, now=datetime.fromisoformat(day).replace(hour=18, tzinfo=CST))
+    g, _ = F.grid_so_far(root)
+    assert [str(d.date()) for d in g] == ["2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04", "2026-11-11", "2026-11-18"]
+    assert str(E.due(g[0], 20, CAL).date()) == "2026-11-11" and len(w) == 6
+    c = F.check(root)
+    assert c["late"] == late and c["n_ok"] == c["n_grid"] - len(late) == 6 - len(late)
+    assert not any(c[k] for k in ("changed", "not_recorded", "no_run", "incomplete"))
+    assert ("告警：留档晚于标签到期" in "\n".join(F.status_lines(c))) == bool(late)
+
+
+def test_f3_record_reads_wall_clock_when_now_not_given(tmp_path, monkeypatch):
+    """生产入口不传 now：这时用系统时钟（这里换成固定的 2026-11-14），原失败在固定日期下复现。"""
+    F, root = _f3_root(tmp_path)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 14, 1, 30, tzinfo=tz)
+    monkeypatch.setattr(F, "datetime", _Clock)
+    w = F.record(root)
+    rec = json.loads(w[0].read_text(encoding="utf-8"))
+    assert rec["recorded_at"].startswith("2026-11-14T01:30:00") and rec["before_label_due"] is False
+    c = F.check(root)
+    assert c["late"] == ["2026-10-14"] and (c["n_ok"], c["n_grid"]) == (5, 6)
+
+
+def test_f3_never_touches_prices_or_labels(tmp_path, monkeypatch, no_wall_clock):
     F, root = _f3_root(tmp_path)
     monkeypatch.setattr(E, "forward_labels", lambda *a, **k: pytest.fail("留档不应算标签"))
     real = pd.read_parquet
@@ -435,7 +491,7 @@ def test_f3_never_touches_prices_or_labels(tmp_path, monkeypatch):
         assert "trade_cal" in str(path), f"留档只读交易日历，不读 {path}"
         return real(path, *a, **k)
     monkeypatch.setattr(pd, "read_parquet", only_calendar)
-    F.record(root)
+    F.record(root, now=F3_NOW)
     monkeypatch.undo()
     before = {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
     monkeypatch.setattr(E, "forward_labels", lambda *a, **k: pytest.fail("检查不应算标签"))
