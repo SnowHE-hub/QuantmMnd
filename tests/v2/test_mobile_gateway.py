@@ -1104,7 +1104,7 @@ def test_bl5_chain_index_reads_only_the_new_tail(env):
     assert ChainIndex(tmp := e.world.ledger_dir / "nope").refresh() == {"exists": False, "hash_ok": False, "errors": ["没有 chain.jsonl"], "rows": []} and not tmp.exists()
 
 
-def _big_chain(root: Path, mb: float, one_line: bool = False) -> dict:
+def _big_chain(root: Path, mb: float, one_line: bool = False, big_last: bool = False) -> dict:
     """直接写出一条几 MB 到十几 MB 的合成主链（不经过 Chain.append：那样每追加一条都要把整条链扫一遍）。"""
     from quantmind.v2.decision_ledger.chain import GENESIS, canonical, record_hash
     cal = Calendar(DAYS)
@@ -1121,6 +1121,10 @@ def _big_chain(root: Path, mb: float, one_line: bool = False) -> dict:
             f.write(b)
             size += len(b)
             rows.append({"hash": r["hash"], "section": r["section"]})
+        po = freeze_event(cal, "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy"),
+                                                make_item(D, "paper_orders", "000001.SZ", "sell", "sell", "sell")])
+        if big_last:                 # 冻结任务刚跑完的样子：可记录的那条在前面，最后一行是那条很长的冻结事件
+            put(po)
         if one_line:                 # Judge 的探针就是这样造的：一条冻结事件带一万多个条目，整条链几乎只有一行
             items = [make_item(D, "veto", f"{k:06d}.SH", "veto", "sell", "none", rationale=pad, evidence_ids=[f"e{k}"]) for k in range(int(mb * 1e6 / 700))]
             put(freeze_event(cal, "veto", items) | {"shown_to_user": False})
@@ -1128,20 +1132,30 @@ def _big_chain(root: Path, mb: float, one_line: bool = False) -> dict:
             i += 1
             items = [make_item(D, "veto", f"{600000 + k:06d}.SH", f"r{i}", "sell", "none", rationale=pad, evidence_ids=[f"e{k}"]) for k in range(200)]
             put(freeze_event(cal, "veto", items) | {"key": f"freeze:{D}:veto:{i}", "shown_to_user": False})
-        put(freeze_event(cal, "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy"),
-                                               make_item(D, "paper_orders", "000001.SZ", "sell", "sell", "sell")]))
+        if not big_last:
+            put(po)
     (root / "head.json").write_text(json.dumps({"seq": len(rows), "hash": prev, "recorded_at": "2026-11-07T01:00:00.000000+08:00"}))
-    return {"ref": rows[-1]["hash"][:16], "bytes": size, "n": len(rows)}
+    return {"ref": next(r["hash"] for r in rows if r["section"] == "paper_orders")[:16], "bytes": size, "n": len(rows)}
 
 
-@pytest.mark.parametrize("one_line", [False, True])
-def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path, one_line):
+@pytest.mark.parametrize(("one_line", "big_last", "indexed"), [(False, False, False), (True, False, False), (True, True, False), (True, True, True),
+                                                               (False, False, True)])
+def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path, one_line, big_last, indexed):
     """Judge 量过：主链 15 MB 时写一次的峰值是 139 MB，8 路并发写是 641 MB。改成增量读之后，两样都要低于 120 MB。
 
     量的是真进程的 /proc/<pid>/status 里的 VmHWM（不用 ru_maxrss：它会带上 exec 之前父进程的峰值）。
+    与 D1-V 合并之后多量两种（Judge B3 3.5 节）：big_last = 最后一行就是那条 15 MB 的冻结行（取链尾要读它）；
+    indexed = 假：键索引不存在，第一次写入要在网关进程里重建（逐行读，每行只留顶层字段）；真：索引已经建好。
     """
     led = tmp_path / "led"
-    info = _big_chain(led, 15, one_line)
+    info = _big_chain(led, 15, one_line, big_last)
+    if indexed:
+        Chain(led)._rebuild_index()                                                      # 在测试进程里建好，网关进程里就不用重建
+        assert (led / "index.json").exists()
+    else:
+        assert not (led / "index.json").exists() and not (led / "index").exists()
+    if big_last:
+        assert len((led / "chain.jsonl").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)[-1]) > 10e6
     assert info["bytes"] > 15e6 and (not one_line or max(len(x) for x in (led / "chain.jsonl").read_bytes().split(b"\n")) > 10e6)
     state = State(tmp_path / "state")
     key = ec.generate_private_key(ec.SECP256R1())
@@ -1184,7 +1198,7 @@ def test_bl5_memory_stays_flat_on_a_15mb_chain(tmp_path, one_line):
         p.terminate()
         p.wait(timeout=30)
     assert results == [200] * 16
-    print(f"15 MB 主链（{'一行 15 MB' if one_line else '一百多行'}）：空闲 {idle:.1f} MB，写 1 次后峰值 {one:.1f} MB，8 路并发写 2 轮后峰值 {many:.1f} MB")
+    print(f"15 MB 主链（{'一行 15 MB' if one_line else '一百多行'}{'，在最后' if big_last else ''}；{'索引已建好' if indexed else '没有索引，第一次写入时重建'}）：空闲 {idle:.1f} MB，写 1 次后峰值 {one:.1f} MB，8 路并发写 2 轮后峰值 {many:.1f} MB")
     assert one < 120 and many < 120, (idle, one, many)
     lines = (led / "chain.jsonl").read_bytes().count(b"\n")
     assert lines == info["n"] + 17
