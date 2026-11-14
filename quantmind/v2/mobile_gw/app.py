@@ -94,7 +94,7 @@ class ConfigError(RuntimeError):
 
 
 PRODUCTION_LEDGER_REL = "line_a_v2/v2/decision_ledger"                  # 生产主链在数据根下的位置
-LEDGER_FILES = ("chain.jsonl", "head.json", ".lock", "status.json")
+LEDGER_FILES = ("chain.jsonl", "head.json", ".lock", "status.json", "index.json")      # index.json、index/：D1-V 的键索引，写入时也会动
 
 
 def check_config(cfg: Config) -> None:
@@ -124,7 +124,8 @@ def _production_inodes() -> set:
 def ledger_links(cfg: Config, uid: str | None = None) -> str | None:
     """目录是临时的，里面的文件却是链接出来的：写下去会落到别处（Judge B3 的 BL-3 残留）。有问题返回说明，没有返回 None。
 
-    账本目录、views/、users/、users/<uid>/ 下：子目录不许是符号链接；chain.jsonl、head.json、.lock、status.json 不许是符号链接；
+    账本目录、views/、users/、users/<uid>/ 下：子目录不许是符号链接；chain.jsonl、head.json、.lock、status.json、index.json 不许是符号链接；
+    键索引的目录 index/ 不许是符号链接（键文件会写进去）；
     chain.jsonl 不许有别的硬链接；chain.jsonl 与生产主链是同一个文件（设备号和 inode 相同）而又没有 --production-ledger：拒绝。
     启动时查一次，每次写之前再查一次。只做 lstat 和 stat，不打开任何文件。
     """
@@ -132,7 +133,7 @@ def ledger_links(cfg: Config, uid: str | None = None) -> str | None:
     prod = set() if cfg.production_ledger else _production_inodes()
     dirs = [base, base / "views", base / "users"] + ([base / "users" / uid] if uid else [])
     for d in dirs:
-        if d != base and d.is_symlink():
+        if (d != base and d.is_symlink()) or (d / "index").is_symlink():
             return "账本目录里有一个子目录是符号链接。账本目录只许整份复制，不许链接"
         for name in LEDGER_FILES:
             p = d / name

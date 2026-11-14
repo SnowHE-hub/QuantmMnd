@@ -1216,8 +1216,9 @@ def test_bl5_very_long_lines_are_not_parsed_whole(tmp_path):
     real = json.loads
 
     def spy(s, *a, **kw):
-        calls.append(len(s))
+        (top if "object_hook" in kw else calls).append(len(s))                                                          # 带 object_hook 的是 parse_top：嵌套对象解析完就丢
         return real(s, *a, **kw)
+    top = []
     ix = ChainIndex(led)
     import quantmind.v2.mobile_gw.chainindex as cim
     cim.json.loads, ch.json.loads = spy, spy
@@ -1231,7 +1232,10 @@ def test_bl5_very_long_lines_are_not_parsed_whole(tmp_path):
         cim.json.loads = ch.json.loads = real
     assert r["hash_ok"] and len(r["rows"]) == info["n"] and len(r["rows"][0]["items"]) == len(full["items"])
     assert r["rows"][0]["items"][0] == {"item_id": full["items"][0]["item_id"], "decision_date": D, "section": "veto"}
-    assert max(calls) < ch.BIG_LINE, max(calls)                                                                          # 没有任何一次解析碰过那一整行
+    assert max(calls) < ch.BIG_LINE, max(calls)                                                                          # 没有任何一次把那一整行解析成完整的对象
+    # 合并 D1-V 之后：重建索引和回链核对要读那一行的顶层键，走 parse_top（完整解析但不留嵌套对象），不走 skeleton（Judge B3 3.3 节第 3 条）
+    assert max(top) > ch.BIG_LINE * 8 and set(ch.parse_top(big)) == set(full) and ch.parse_top(big)["items"] == [None] * len(full["items"])
+    assert {k: v for k, v in ch.parse_top(big).items() if not isinstance(full[k], (dict, list))} == {k: v for k, v in full.items() if not isinstance(v, (dict, list))}
     assert rec["seq"] == info["n"] + 1 and rec["prev_hash"] == json.loads(raw[info["n"] - 1])["hash"]
     assert Chain(led).verify(Calendar(DAYS))["ok"]                                                                       # 账本自己的完整校验（整行解析）也通过
     p = led / "chain.jsonl"
@@ -1393,7 +1397,7 @@ def _bytes(d: Path) -> tuple:
 
 
 LINKS = ["chain 符号链接", "chain 硬链接", "head 符号链接", "lock 符号链接", "status 符号链接", "views 目录是符号链接", "users 目录是符号链接",
-         "views 里的 chain 是符号链接"]
+         "views 里的 chain 是符号链接", "index 目录是符号链接", "index.json 符号链接", "views 里的 index 是符号链接"]
 
 
 @pytest.mark.parametrize("how", LINKS)
@@ -1429,6 +1433,13 @@ def test_bl3_file_level_links_are_refused_at_start(tmp_path, monkeypatch, how):
     elif how == "views 里的 chain 是符号链接":
         (led / "views").mkdir()
         (led / "views/chain.jsonl").symlink_to(prod / "chain.jsonl")
+    elif how == "index 目录是符号链接":
+        (led / "index").symlink_to(prod / "index")                                       # 键文件会写进生产的索引目录
+    elif how == "index.json 符号链接":
+        (led / "index.json").symlink_to(prod / "index.json")
+    elif how == "views 里的 index 是符号链接":
+        (led / "views").mkdir()
+        (led / "views/index").symlink_to(prod / "index")
     for uc in (False, True):
         with pytest.raises(gwapp.ConfigError, match="链接"):
             Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state, user_chain=uc))

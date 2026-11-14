@@ -3,6 +3,10 @@
 每行一条事件，hash = sha256(prev_hash + 规范化 JSON(除 hash 外的全部字段))。
 recorded_at、frozen_at、backfilled、reconstructed、late 都在这里、在锁内用系统时钟定下，调用方传不进来。
 唯一键 key：同一个 key 只能写一次（freeze:D:段、score:D:段:h、drift:...）。
+
+独占锁里只读链尾一行、查一个键（index/ 下一个键一个小文件），持锁时间不随链长增长（预登记 V12）。
+索引只是缓存：链尾的 seq、hash 和 index.json 对不上就整个重建；键文件说“已存在”要回链上核对那一行。
+verify 不看索引，自己读整条链查重复键。
 """
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -113,6 +118,21 @@ def parse_line(line: bytes) -> dict:
     return json.loads(line)
 
 
+def _top_only(d: dict):
+    return d if "seq" in d and "prev_hash" in d else None
+
+
+def parse_top(line: bytes) -> dict:
+    """一行 → 只有顶层字段的事件：嵌套的对象（条目、上下文、来源）解析完就丢掉，不留在内存里。
+
+    给重建索引和回链核对用：它们只要顶层的 key、seq、hash。不用 skeleton：skeleton 靠规范化写法里键的排序，
+    顶层多出一个排在 key 和 kind 之间的数组字段时会把 key 一起挖掉（Judge B3 3.3 节第 3 条）。这里是完整的 JSON 解析，没有那个假设。
+    顶层认不出来（没有 seq 或 prev_hash）时退回整行解析，结果不会错。
+    """
+    r = json.loads(line, object_hook=_top_only)
+    return r if isinstance(r, dict) else json.loads(line)
+
+
 class Chain:
     def __init__(self, root: Path, clock: Callable[[], datetime] = utcnow, kinds: tuple[str, ...] = KINDS):
         """kinds：这条链接受的事件类型。主链和 views/ 链用缺省值；用户链（增补 W1）只收 seen 和 user_action。"""
@@ -138,22 +158,142 @@ class Chain:
         # 只按换行符切（D1 事后改动 18）。splitlines() 还会在 U+2028、U+2029、U+0085 等字符处断行，把一行切坏
         return [json.loads(x) for x in self.path.read_text(encoding="utf-8").split("\n") if x.strip()]
 
-    def _scan(self) -> tuple[dict | None, set]:
-        """调用方已经持锁。追加只需要最后一行和全部唯一键：逐行读，不把整条链留在内存里。
+    # ------------------------------------------------------------------ 索引（调用方已持独占锁）
+    @property
+    def index_dir(self) -> Path:
+        return self.root / "index"
 
-        以前这里是 _read()，把整条链解析成对象，内存是文件大小的七八倍；常驻的网关每写一条就来一次。
+    @property
+    def index_meta(self) -> Path:
+        return self.root / "index.json"
+
+    def _tail(self) -> dict | None:
+        """链尾一行（最后一个不是空白的行）。从文件末尾往回读到上一个换行，代价只和最后一行的长度有关。
+
+        只按换行符找行的边界（D1 事后改动 18）。很长的最后一行（上万个条目的冻结事件）不整行解析：这里只要 seq、hash、recorded_at，
+        走 parse_line，条目只留编号。每块只读一次、最后拼一次，不随行长反复复制。
         """
         if not self.path.exists():
-            return None, set()
-        last, keys = None, set()
+            return None
+        chunks: list[bytes] = []                                 # 从后往前收的各块
+        seen = False                                             # 已经越过结尾的换行和空白，碰到了内容
         with open(self.path, "rb") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                last = parse_line(line)                  # 只要最后一行的 seq、hash、时刻和每行的唯一键，不要条目内容
-                if last.get("key") is not None:
-                    keys.add(last["key"])
-        return last, keys
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            while pos > 0:
+                step = min(65536, pos)
+                pos -= step
+                f.seek(pos)
+                c = f.read(step)
+                if not seen:
+                    c = c.rstrip()
+                    if not c:
+                        continue
+                    seen = True
+                i = c.rfind(b"\n")
+                if i >= 0:
+                    chunks.append(c[i + 1:])
+                    break
+                chunks.append(c)
+        if not seen:
+            return None
+        return parse_line(b"".join(reversed(chunks)))
+
+    def _key_path(self, key: str) -> Path:
+        h = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return self.index_dir / h[:2] / h
+
+    def _load_meta(self) -> dict | None:
+        try:
+            m = json.loads(self.index_meta.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return None
+        return m if isinstance(m, dict) else None
+
+    def _index_ok(self, tail: dict | None, m: dict | None) -> bool:
+        """索引可信：index.json 和链尾对得上、有键数、index/ 是目录、有键时目录不空（预登记 V14）。
+
+        不精确数键文件：那要列整个目录，持锁时间会随键数增长。删掉部分键文件查不出，由 verify 报重复键。
+        """
+        if m is None or not isinstance(m.get("n_keys"), int) or isinstance(m.get("n_keys"), bool) or m["n_keys"] < 0:
+            return False
+        if not self.index_dir.is_dir():
+            return False
+        if m["n_keys"] > 0:
+            with os.scandir(self.index_dir) as it:
+                if next(it, None) is None:
+                    return False
+        if tail is None:
+            return m.get("seq") == 0
+        return m.get("seq") == tail["seq"] and m.get("hash") == tail["hash"]
+
+    def _write_meta(self, seq: int, h: str | None, n_keys: int) -> None:
+        tmp = self.index_meta.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"seq": seq, "hash": h, "n_keys": n_keys}), encoding="utf-8")
+        os.replace(tmp, self.index_meta)
+
+    def _ensure_gitignore(self) -> None:
+        """索引是缓存，随时能从链上重建，不进 git：主检出没有忽略 data/line_a_v2/，git add -A 会带上两万个键文件。
+        只忽略索引相关的文件；已有 .gitignore（比如 views/ 里忽略全部的那个）不动。chain.jsonl 进不进 git 由用户定。"""
+        p = self.root / ".gitignore"
+        if not p.exists():
+            p.write_text("# 决策账本的键索引是缓存，可以从 chain.jsonl 重建，不进 git\nindex/\nindex.json\nindex.json.tmp\nindex.rebuild.*\nindex.old.*\n",
+                         encoding="utf-8")
+
+    def _write_key(self, key: str, seq: int, offset: int) -> None:
+        p = self._key_path(key)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{seq} {offset}", encoding="utf-8")
+
+    def _rebuild_index(self) -> None:
+        """从链上整个重建。只在索引对不上时走这里（崩溃、丢失、被改），代价随链长增长。"""
+        self._ensure_gitignore()
+        tmp = self.root / f"index.rebuild.{os.getpid()}"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        last = None
+        keys: set[str] = set()
+        if self.path.exists():
+            off = 0
+            with open(self.path, "rb") as f:
+                for line in f:                                   # 一次只有一行在内存里；二进制读，只在换行符处断行（D1 事后改动 18）
+                    if line.strip():
+                        r = parse_top(line)                      # 只要顶层的 key、seq、hash；不用 skeleton
+                        last = r
+                        k = r.get("key")
+                        if k is not None:
+                            keys.add(k)
+                            h = hashlib.sha256(k.encode("utf-8")).hexdigest()
+                            p = tmp / h[:2] / h
+                            p.parent.mkdir(exist_ok=True)          # 链上有重复键（只能是篡改）时留最后一条，查重结果一样，verify 会报
+                            p.write_text(f"{r['seq']} {off}", encoding="utf-8")
+                    off += len(line)
+        old = self.root / f"index.old.{os.getpid()}"
+        if self.index_dir.exists() or self.index_dir.is_symlink():
+            os.replace(self.index_dir, old)
+        os.replace(tmp, self.index_dir)
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            old.unlink(missing_ok=True)
+        self._write_meta(last["seq"] if last else 0, last["hash"] if last else None, len(keys))
+
+    def _key_status(self, key: str) -> bool | None:
+        """True 链上有；False 没有；None 键文件和链对不上（索引坏了）。"""
+        p = self._key_path(key)
+        try:
+            seq, off = p.read_text(encoding="utf-8").split()
+        except FileNotFoundError:
+            return False
+        except ValueError:
+            return None
+        try:                                                     # 链文件打不开、偏移越界、那一行坏了，都算索引坏了
+            with open(self.path, "rb") as f:
+                f.seek(int(off))
+                r = parse_top(f.readline())                      # readline 只在换行符处断行；那一行可能很长，只要顶层的 key 和 seq
+        except (OSError, ValueError):
+            return None
+        return True if r.get("key") == key and r.get("seq") == int(seq) else None
 
     def append(self, event: dict, *, block: bool = True) -> dict:
         """写一条事件，返回完整记录。调用方不能指定受保护字段。
@@ -185,14 +325,25 @@ class Chain:
                 fcntl.flock(lk, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
-            last, have = self._scan()
-            for key in new_keys:
-                if key in have:
+            tail = self._tail()
+            meta = self._load_meta()
+            if not self._index_ok(tail, meta):
+                self._rebuild_index()
+                meta = self._load_meta()
+            for key in new_keys:                                 # 这一批的每个键各查一次；批内自己的重复在进锁之前已经查过
+                st = self._key_status(key)
+                if st is None:                                   # 键文件指向的那一行对不上：重建后再查
+                    self._rebuild_index()
+                    meta = self._load_meta()
+                    st = self._key_status(key)
+                    if st is None:
+                        raise ChainError(f"重建索引后键仍对不上：{key}")
+                if st:
                     raise DuplicateKeyError(key)
             now = self.clock()
-            if last is not None and now < parse_ts(last["recorded_at"]):
-                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {last['recorded_at']}")
-            seq, prev, recs = (last["seq"] if last else 0), (last["hash"] if last else GENESIS), []
+            if tail and now < parse_ts(tail["recorded_at"]):
+                raise ChainError(f"系统时钟倒退：现在 {iso(now)}，上一条 {tail['recorded_at']}")
+            seq, prev, recs = (tail["seq"] if tail else 0), (tail["hash"] if tail else GENESIS), []
             for event in events:
                 seq += 1
                 rec = {"schema": SCHEMA, **event, "seq": seq, "recorded_at": iso(now), "prev_hash": prev}
@@ -204,6 +355,7 @@ class Chain:
                     rec["late"] = now >= parse_ts(rec["act_deadline"])
                 rec["hash"] = prev = record_hash(rec["prev_hash"], rec)
                 recs.append(rec)
+            lines = [(canonical(r) + "\n").encode("utf-8") for r in recs]
             if self.path.is_symlink():
                 raise ChainError("chain.jsonl 是符号链接，不往里写")       # 跟着链接写，会写到别处去（Judge B3 的 BL-3 残留）
             if self.path.exists():
@@ -215,12 +367,19 @@ class Chain:
                     raise ChainError("chain.jsonl 是符号链接，不往里写") from e
                 raise
             try:
-                os.write(fd, "".join(canonical(r) + "\n" for r in recs).encode("utf-8"))      # 一次 write：整批一起落盘
+                offset = os.fstat(fd).st_size                     # 持独占锁，没人同时追加
+                os.write(fd, b"".join(lines))                     # 一次 write：整批一起落盘
                 os.fsync(fd)
             finally:
                 os.close(fd)
             os.chmod(self.path, 0o444)
             last = recs[-1]
+            # 顺序：链 → 键文件 → index.json → head.json。任何一步之前崩溃，下次 index.json 和链尾对不上，整个重建
+            for r, line in zip(recs, lines, strict=True):
+                if r.get("key") is not None:
+                    self._write_key(r["key"], r["seq"], offset)   # 每条记录自己那一行的起始字节：起始偏移加前面各行的长度
+                offset += len(line)
+            self._write_meta(last["seq"], last["hash"], meta["n_keys"] + len(new_keys))
             tmp = self.head_path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"seq": last["seq"], "hash": last["hash"], "recorded_at": last["recorded_at"]}), encoding="utf-8")
             os.replace(tmp, self.head_path)

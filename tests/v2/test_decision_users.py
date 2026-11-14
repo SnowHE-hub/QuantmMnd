@@ -162,7 +162,9 @@ def test_layout_gitignore_and_no_uid_inside_events(led):
     d = us.users_dir(led.root)
     assert (d / ".gitignore").read_text() == "*\n"
     assert sorted(x.name for x in d.iterdir()) == [".gitignore", "u01", "u02"] and us.list_uids(led.root) == ["u01", "u02"]
-    assert sorted(x.name for x in (d / "u01").iterdir()) == [".lock", "chain.jsonl", "head.json"]
+    # 合并 D1-V 之后每条链都带键索引（index/、index.json）和一份只忽略索引的 .gitignore；它们是缓存，删掉会重建
+    assert sorted(x.name for x in (d / "u01").iterdir()) == [".gitignore", ".lock", "chain.jsonl", "head.json", "index", "index.json"]
+    assert "index/" in (d / "u01/.gitignore").read_text() and json.loads((d / "u01/index.json").read_text())["n_keys"] == 2
     for uid in ("u01", "u02"):
         text = (d / uid / "chain.jsonl").read_text()
         assert "u01" not in text and "u02" not in text and '"uid"' not in text        # 单条事件离开目录后看不出是谁的

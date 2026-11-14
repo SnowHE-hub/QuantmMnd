@@ -8,6 +8,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta, timezone
@@ -298,6 +299,289 @@ def test_verify_waits_for_writer_lock(chain, cal):
         fcntl.flock(lk, fcntl.LOCK_UN)
     out = p.communicate(timeout=30)[0]
     assert out.startswith("True") and float(out.split()[1]) >= 1.0
+
+
+# ---------------------------------------------------------------------------- 键索引（预登记 V12）
+def _count(monkeypatch, name):
+    n = []
+    real = getattr(Chain, name)
+
+    def wrap(self, *a, **k):
+        n.append(1)
+        return real(self, *a, **k)
+    monkeypatch.setattr(Chain, name, wrap)
+    return n
+
+
+def test_append_does_not_read_whole_chain(chain, monkeypatch):
+    """索引对得上时，独占锁里不读整条链：持锁时间不随链长增长。"""
+    _three(chain)
+
+    def boom(self):
+        raise AssertionError("不该读整条链")
+    monkeypatch.setattr(Chain, "_read", boom)
+    chain.append(ev("d"))
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    chain.append({"kind": "user_action", "item_id": "x", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+
+
+def test_rebuild_only_when_needed(chain, monkeypatch):
+    n = _count(monkeypatch, "_rebuild_index")
+    _three(chain)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("e"))
+    assert len(n) == 1                                               # 只有第一次（索引还不存在）
+
+
+def test_existing_chain_without_index_keeps_uniqueness(chain, cal):
+    """升级前写的链没有索引：第一次追加时从链上重建，旧键照样挡住。"""
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("z"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 4
+
+
+@pytest.mark.parametrize("step", ["_write_key", "_write_meta"])
+def test_crash_after_append_before_index_is_detected(chain, cal, monkeypatch, step):
+    """追加之后、索引写完之前崩溃：下次 index.json 和链尾对不上，重建后同一个键不能再写。"""
+    _three(chain)
+    real = getattr(Chain, step)
+    hits = []
+
+    def crash(self, *a, **k):
+        if not hits:
+            hits.append(1)
+            raise OSError("崩溃")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Chain, step, crash)
+    with pytest.raises(OSError):
+        chain.append(ev("d"))
+    assert len(chain.read()) == 4                                     # 那一行已经落盘
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("d"))
+    assert len(n) == 1
+    chain.append(ev("e"))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 5
+
+
+def test_only_index_dir_deleted_triggers_rebuild(chain, cal):
+    """R1：只删 index/、index.json 还在，旧键不能再写一次。"""
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    assert chain.index_meta.exists()
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("z"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 4
+
+
+def test_empty_index_dir_triggers_rebuild(chain, cal):
+    """R1：index/ 还在但被清空。"""
+    _three(chain)
+    for x in chain.index_dir.iterdir():
+        shutil.rmtree(x)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("c"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 3
+
+
+def test_index_dir_replaced_by_file_triggers_rebuild(chain, cal):
+    _three(chain)
+    shutil.rmtree(chain.index_dir)
+    chain.index_dir.write_text("x")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert chain.index_dir.is_dir() and chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("bad", [{}, {"n_keys": None}, {"n_keys": "3"}, {"n_keys": True}, {"n_keys": -1}])
+def test_meta_without_valid_key_count_triggers_rebuild(chain, monkeypatch, bad):
+    """旧版本写的 index.json 没有 n_keys，或者 n_keys 不对劲：重建一次。"""
+    _three(chain)
+    m = {k: v for k, v in json.loads(chain.index_meta.read_text()).items() if k != "n_keys"} | bad
+    chain.index_meta.write_text(json.dumps(m))
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert len(n) == 1 and json.loads(chain.index_meta.read_text())["n_keys"] == 3
+
+
+def test_key_count_tracks_keyed_events_only(chain):
+    _three(chain)
+    chain.append({"kind": "user_action", "item_id": "x", "decision_date": "2026-11-06", "did": "照做", "act_deadline": iso(close_of("2026-11-09"))})
+    chain.append(ev("d"))
+    m = json.loads(chain.index_meta.read_text())
+    assert m["n_keys"] == 4 and m["seq"] == 5
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    chain.append(ev("e"))
+    assert json.loads(chain.index_meta.read_text())["n_keys"] == 5
+
+
+def test_key_file_with_right_key_wrong_seq_is_repaired(chain, monkeypatch):
+    """X09：回链要同时核对 key 和 seq。seq 被改的键文件算坏，重建后修好，仍报重复。"""
+    _three(chain)
+    p = chain._key_path("b")
+    seq, off = p.read_text().split()
+    p.write_text(f"{int(seq) + 7} {off}")
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert len(n) == 1 and p.read_text().split()[0] == seq
+
+
+def test_rebuild_writes_meta_matching_tail(chain, monkeypatch):
+    """X13：重建后的 index.json 要和链尾对得上，否则之后每次写入都重建。"""
+    _three(chain)
+    chain.index_meta.unlink()
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    chain.append(ev("d"))
+    tail = chain.read()[-1]
+    m = json.loads(chain.index_meta.read_text())
+    assert len(n) == 1 and m["seq"] == tail["seq"] and m["hash"] == tail["hash"]
+
+
+def test_index_files_are_git_ignored(tmp_path, cal):
+    """主检出没有忽略 data/line_a_v2/：账本目录自己写 .gitignore，git add -A 不带上索引，链本身照旧可见。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    c = Chain(repo / "data" / "led", Clock(cst("2026-11-06T20:00:00")))
+    for k in "ab":
+        c.append(ev(k))
+    out = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=True).stdout
+    assert "chain.jsonl" in out and "head.json" in out
+    assert "index" not in out.replace(".gitignore", "")
+
+
+def test_views_dir_stays_fully_ignored_whichever_comes_first(tmp_path):
+    """views/ 里盐和链谁先建都行：最后都是忽略全部。"""
+    from quantmind.v2.decision_ledger import views as vw
+    root = tmp_path / "led"
+    Chain(root / "views", Clock(cst("2026-11-06T20:00:00"))).append(ev("a"))
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") != "*\n"
+    vw.load_salt(root, create=True)
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    Chain(root / "views", Clock(cst("2026-11-06T21:00:00"))).append(ev("b"))
+    assert (root / "views" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+def test_meta_with_wrong_hash_triggers_rebuild(chain, monkeypatch):
+    _three(chain)
+    m = json.loads(chain.index_meta.read_text())
+    chain.index_meta.write_text(json.dumps(m | {"hash": "f" * 64}))
+    n = _count(monkeypatch, "_rebuild_index")
+    chain.append(ev("d"))
+    assert len(n) == 1
+
+
+def test_meta_with_wrong_seq_triggers_rebuild(chain, monkeypatch):
+    _three(chain)
+    m = json.loads(chain.index_meta.read_text())
+    chain.index_meta.write_text(json.dumps(m | {"seq": 2}))
+    n = _count(monkeypatch, "_rebuild_index")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("c"))
+    assert len(n) == 1
+
+
+def test_stale_index_after_truncation_does_not_block_new_event(chain, cal, monkeypatch):
+    """链尾被截掉之后，索引里还留着被截掉那条的键：不能把它当重复吞掉。"""
+    _three(chain)
+    writable(chain)
+    chain.path.write_text("\n".join(chain.path.read_text(encoding="utf-8").splitlines()[:2]) + "\n", encoding="utf-8")
+    chain.head_path.unlink()
+    chain.append(ev("c"))
+    assert [r["key"] for r in chain.read()] == ["a", "b", "c"]
+
+
+def test_phantom_key_file_does_not_drop_event(chain, cal):
+    """伪造或残留的键文件（指向别的行）不能让新事件被当成重复。"""
+    _three(chain)
+    p = chain._key_path("新的")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("1 0", encoding="utf-8")                           # 指向第一行，那一行的键是 a
+    chain.append(ev("新的"))
+    assert chain.read()[-1]["key"] == "新的" and chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("junk", ["", "乱码", "9 99999999", "1 1"])
+def test_garbage_key_file_does_not_drop_event(chain, cal, junk):
+    _three(chain)
+    p = chain._key_path("新的")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(junk, encoding="utf-8")
+    chain.append(ev("新的"))
+    assert chain.read()[-1]["key"] == "新的" and chain.verify(cal)["ok"]
+
+
+@pytest.mark.parametrize("junk", ["", "乱码", "2 99999999", "1 0", "2 1"])
+def test_corrupt_key_file_of_existing_key_still_blocks_duplicate(chain, cal, junk):
+    """已存在的键，它的键文件坏了：重建后照样挡住，不能写第二次。"""
+    _three(chain)
+    chain._key_path("b").write_text(junk, encoding="utf-8")
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 3
+
+
+def test_known_limit_deleted_key_file_allows_duplicate_but_verify_catches(chain, cal):
+    """局限：index.json 对得上、但有人删了某个键文件，同一个键会被再写一次。只能是有意篡改，verify 会报。"""
+    _three(chain)
+    chain._key_path("b").unlink()
+    chain.append(ev("b"))
+    assert any("重复的唯一键" in e for e in chain.verify(cal)["errors"])
+
+
+def test_tail_handles_long_last_line(chain, cal):
+    chain.append(ev("a") | {"note": "长" * 50000})
+    chain.append(ev("b") | {"note": "长" * 70000})
+    assert chain._tail()["key"] == "b"
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("a"))
+    assert chain.verify(cal)["ok"]
+
+
+def test_partial_last_line_refuses_append(chain):
+    _three(chain)
+    writable(chain)
+    with open(chain.path, "a", encoding="utf-8") as f:
+        f.write('{"seq": 4, "ha')
+    with pytest.raises(json.JSONDecodeError):
+        chain.append(ev("d"))
+
+
+def test_chain_deleted_but_index_left_rebuilds(chain, cal):
+    _three(chain)
+    writable(chain)
+    chain.path.unlink()
+    chain.head_path.unlink()
+    chain.append(ev("a"))
+    assert [r["seq"] for r in chain.read()] == [1] and chain.verify(cal)["ok"]
+
+
+def test_concurrent_writers_unique_keys_under_index(chain, cal):
+    """4 个进程抢同一组键：每个键只写一次。"""
+    chain.root.mkdir(parents=True)
+    w = ("import sys\nfrom pathlib import Path\nfrom quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError\nc=Chain(Path(sys.argv[1]))\n"
+         "for i in range(25):\n    try: c.append({'kind':'drift','key':f'k{i}','decision_date':'2026-11-06','section':'veto','old_sha256':'0','new_sha256':'1'})\n"
+         "    except DuplicateKeyError: pass")
+    env = {**os.environ, "PYTHONPATH": "."}
+    ps = [subprocess.Popen([sys.executable, "-c", w, str(chain.root)], cwd=REPO, env=env) for _ in range(4)]
+    assert all(p.wait(timeout=60) == 0 for p in ps)
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 25
 
 
 def _rewrite(c: Chain, rows: list[dict]):
@@ -1567,6 +1851,14 @@ def test_health_zero_sections_does_not_say_live(tmp_path):
     assert "冻结 0/5 段，还没有冻结成功的段" in o and "全部实时" not in o
 
 
+@pytest.mark.parametrize(("salt", "want"), [({"exists": False}, "盐：没有"), ({"exists": True, "mode": "0600", "mode_ok": True, "length_ok": True}, "盐：存在，权限 0600，长度正确"),
+                                           ({"exists": True, "mode": "0644", "mode_ok": False, "length_ok": True}, "权限过宽：这时不会写事件")])
+def test_health_shows_salt_status(tmp_path, salt, want):
+    st = status()
+    st["views"] = {"n": 1, "salt": salt}
+    assert want in run_health(tmp_path, st).stdout
+
+
 def test_health_shows_drift(tmp_path):
     assert "drift" in run_health(tmp_path, status(drift=["premarket"])).stdout
     assert "drift" not in run_health(tmp_path / "x", status(drift=[])).stdout
@@ -1873,3 +2165,117 @@ def test_research_root_rule_is_deterministic_and_ignores_env_and_mtime(tmp_path,
         rr.pick(D17, "../x", a)
     src_txt = (REPO / "quantmind/v2/research_root.py").read_text(encoding="utf-8")
     assert "environ" not in src_txt and "getenv" not in src_txt and "st_mtime" not in src_txt and "research_claude.json" not in src_txt
+
+
+# ============================================================================ APP-B4 与 D1-V 合并之后：批量写入接到键索引上；D1 事后改动 18 在索引那几条路上
+B4_SEPS = [" ", " ", "\u0085"]
+
+
+def test_batch_append_writes_one_offset_per_record_and_counts_keys(chain, cal, monkeypatch):
+    from quantmind.v2.decision_ledger.chain import canonical
+    _three(chain)
+    n = _count(monkeypatch, "_rebuild_index")
+    nokey = {k: v for k, v in ev().items() if k != "key"}
+    recs = chain.append_many([ev("p"), nokey, ev("q"), ev("r" * 300)])
+    assert [r["seq"] for r in recs] == [4, 5, 6, 7] and len({r["recorded_at"] for r in recs}) == 1
+    raw = chain.path.read_bytes()
+    offs = []
+    for r in recs:
+        if r.get("key") is None:
+            continue
+        seq, off = chain._key_path(r["key"]).read_text().split()
+        offs.append(int(off))
+        assert int(seq) == r["seq"] and raw[int(off):].split(b"\n", 1)[0] == canonical(r).encode("utf-8")      # 偏移指向它自己那一行的开头
+        assert chain._key_status(r["key"]) is True
+    assert len(set(offs)) == 3 and offs == sorted(offs)
+    assert json.loads(chain.index_meta.read_text()) == {"seq": 7, "hash": recs[-1]["hash"], "n_keys": 6}       # 原有 3 个键，加这一批带键的 3 条；没有键的那条不加
+    for k in ("p", "q", "r" * 300, "a"):
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    with pytest.raises(DuplicateKeyError):
+        chain.append_many([ev("new1"), ev("q")])                     # 批里有一个旧键：整批不写
+    with pytest.raises(DuplicateKeyError):
+        chain.append_many([ev("new1"), ev("new1")])
+    assert chain._key_status("new1") is False and len(chain.read()) == 7
+    chain.append(ev("s"))
+    assert len(n) == 0                                               # 偏移算对了：没有一次因为“键文件和链对不上”去重建
+    assert chain.verify(cal)["ok"] and chain.verify(cal)["n"] == 8 and json.loads(chain.index_meta.read_text())["n_keys"] == 7
+    assert json.loads(chain.head_path.read_text())["seq"] == 8
+
+
+def test_tail_skips_trailing_blank_lines_and_handles_long_and_torn_last_lines(chain):
+    _three(chain)
+    writable(chain)
+    raw = chain.path.read_bytes()
+    for extra in (b"\n\n", b"  \n", b"\n \t\n\n", b""):
+        chain.path.write_bytes(raw + extra)
+        assert chain._tail()["seq"] == 3 and chain._tail()["key"] == "c"
+    chain.path.write_bytes(raw[:-1])                                 # 最后一行没有换行符
+    assert chain._tail()["key"] == "c"
+    for empty in (b"", b"\n\n", b"  \n"):
+        chain.path.write_bytes(empty)
+        assert chain._tail() is None
+    chain.path.write_bytes(raw + b'{"kind":"dr')                     # 最后是半行：照旧抛错，不猜
+    with pytest.raises(json.JSONDecodeError):
+        chain._tail()
+    chain.path.write_bytes(raw)
+    rec = chain.append(ev("big") | {"note": "x" * 300000})          # 跨好几个 64 KB 的块
+    assert chain._tail() == rec and chain.append(ev("after"))["prev_hash"] == rec["hash"]
+
+
+def test_bl6_index_paths_only_split_on_newline(chain, cal, monkeypatch):
+    """D1 事后改动 18 在 D1-V 引入的三条路上：取链尾、重建索引、回链核对，都只在换行符处断行。"""
+    chain.append(ev("a") | {"note": f"变了{B4_SEPS[0]}再变{B4_SEPS[1]}又变{B4_SEPS[2]}完"})
+    chain.append(ev("b"))
+    last = chain.append(ev("c") | {"note": f"末行也带{B4_SEPS[0]}"})
+    raw = chain.path.read_bytes()
+    assert not any(c.encode("utf-8") in raw for c in B4_SEPS) and raw.count(b"\n") == 3
+    assert chain._tail() == last
+    shutil.rmtree(chain.index_dir)
+    chain.index_meta.unlink()
+    n = _count(monkeypatch, "_rebuild_index")
+    for k in "abc":
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    assert len(n) == 1 and all(chain._key_status(k) is True for k in "abc") and chain._key_status("zz") is False
+    chain.append(ev("d"))
+    v = chain.verify(cal)
+    assert v["ok"] and v["n"] == 4 and len(n) == 1
+    # 假如链上有旧写法写下的行（原样带这三个字符；现在的链上没有）：行的边界照样认得准，偏移按字节算，不被带偏
+    rows = chain.read()
+    writable(chain)
+    chain.path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n" for r in rows), encoding="utf-8")
+    assert all(c in chain.path.read_text(encoding="utf-8") for c in B4_SEPS)
+    shutil.rmtree(chain.index_dir)
+    assert chain._tail()["key"] == "d"
+    with pytest.raises(DuplicateKeyError):
+        chain.append(ev("b"))
+    assert len(n) == 2 and all(chain._key_status(k) is True for k in "abcd")
+    assert chain.append(ev("e"))["seq"] == 5 and len(chain.read()) == 5
+
+
+def test_parse_top_does_not_depend_on_key_order(chain, cal):
+    """Judge B3 3.3 节第 3 条：很长的冻结行，顶层多一个排在 key 和 kind 之间的数组字段。skeleton 靠键的排序，会把 key 一起挖掉；
+    重建索引和回链核对用 parse_top，不受影响：重复的冻结键照样被拒。"""
+    from quantmind.v2.decision_ledger.chain import BIG_LINE, canonical, parse_top, skeleton
+    d = "2026-11-06"
+    fz = {"kind": "freeze", "key": f"freeze:{d}:veto", "decision_date": d, "section": "veto", "status": "ok", "next_session": "2026-11-09",
+          "result_visible_at": iso(cal.result_visible_at(d)), "context": {}, "source": {"kind": "file"}, "shown_to_user": True, "computed_at_freeze": False,
+          "keys": ["a", "b"], "items": [{"item_id": f"{d}:veto:{i:06d}.SH:r1", "pad": "x" * 200, "seq": i} for i in range(2000)]}
+    rec = chain.append(fz)
+    line = chain.path.read_bytes().rstrip(b"\n")
+    assert len(line) > BIG_LINE and line == canonical(rec).encode("utf-8")
+    t = parse_top(line)
+    assert (t["key"], t["seq"], t["hash"], t["keys"]) == (rec["key"], 1, rec["hash"], ["a", "b"]) and t["items"] == [None] * 2000 and t["context"] is None
+    assert set(t) == set(rec)
+    sk = skeleton(line)
+    assert sk is None or sk.get("key") != rec["key"]                 # skeleton 在这种形状上认不出 key：所以取键不能用它
+    with pytest.raises(DuplicateKeyError):
+        chain.append(fz)                                             # 索引在：回链核对
+    shutil.rmtree(chain.index_dir)
+    with pytest.raises(DuplicateKeyError):
+        chain.append(fz)                                             # 索引不在：重建之后照样拒
+    assert chain.append(ev("after"))["seq"] == 2 and chain.verify(cal)["ok"]
+    assert parse_top(b'{"a":{"b":1}}') == {"a": {"b": 1}}             # 顶层认不出来：退回整行解析
+    assert parse_top(b'{"seq":1,"prev_hash":"0","x":{"seq":2,"prev_hash":"1","y":{"z":1}},"l":[{"k":1},2]}') == {
+        "seq": 1, "prev_hash": "0", "x": {"seq": 2, "prev_hash": "1", "y": None}, "l": [None, 2]}
