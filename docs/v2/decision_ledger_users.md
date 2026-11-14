@@ -220,6 +220,23 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{b10.sh,b10.log}`、`~/c3_scratch/app_b5/gate/{run_b10.sh,measure_b10.out,coverage_b10.py,coverage_b10b.py,coverage_b10_2.out,coverage_b10b_2.out}`、变异 `~/c3_scratch/app_b5/mut_b10.py`（输出 `mut_b10.out`）。
 
+### 2.10 号段热修复：302132.SZ 不再让整段冻结失败（事后改动 25）
+
+**缺陷**：隐私闸的 A 股代码号段表没有 302，`"ticker": "302132.SZ"`（中航成飞，10-28 起每天在选股池里）被当成裸大数字，冻结追加时 `PrivacyError`，整段记 missing，两次重试同样失败。B7 起就有，13 天真实冻结里还没出现过这只票。修法见预登记事后改动 25 和《隐私闸对照表》第 3 节。
+
+**构造的一天**（只读沙盒；overlay 盖在生产评分目录上，写只落在临时目录，生产的否决表没有改动）：2026-11-13 的否决表（283 行）加一行 `302132.SZ`，空账本各冻结一次 11-13，代码版本 `82bd046`：
+
+| 代码 | 退出码 | 否决段 | 原因 |
+|---|---|---|---|
+| integration `82bd046` | 3 | **missing**，0 条 | 记录含不允许进账本的内容：`$.items[112].ticker`（金额样式） |
+| 热修复 | 0 | **ok**，208 条，其中 `302132.SZ` 1 条 | |
+
+其余四段两边都是 ok。
+
+**生产零影响**：13 天逐日重放，`82bd046` 对热修复 HEAD，代码版本用真实值 `3127911` 和 `82bd046` 各一遍：退出码逐日相同（12 天 3，11-13 是 0），标准输出、标准错误逐日相同，两份账本目录 46 个文件 `diff -r` **逐字节相同**（65 条记录，1861619 字节）。`measure_all` 对照 `82bd046`：多拦、少拦、脱敏不同、整棵树拒绝都是 0。选股池 1470 只代码带后缀、不带后缀都 0 拦截。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{hf.sh,hf.log}`、`~/c3_scratch/app_b5/gate/{run_hf.sh,measure_hf.out}`、`~/c3_scratch/app_b5/chk_hf.py`、变异 `~/c3_scratch/app_b5/mut_hf.py`（输出 `mut_hf.out`）。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
