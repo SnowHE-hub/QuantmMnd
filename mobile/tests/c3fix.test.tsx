@@ -4,7 +4,7 @@ import { CACHE_TTL_MS, Session, type SessionState } from '../src/app/session'
 import { TodayCard } from '../src/components/TodayCard'
 import type { ActionRequest } from '../src/contract/types'
 import { GatewayError, MockGateway, knownFromBundle, type Gateway } from '../src/data/gateway'
-import { STUCK_AFTER, isCodeless4xx, isQueueItem, isRefusal, isRetryable, useRecorder, type ListStore, type Parked, type QueueItem, type SentRecord } from '../src/data/recorder'
+import { STUCK_AFTER, isAuth401, isCodeless4xx, isQueueItem, isRefusal, isRetryable, useRecorder, type ListStore, type Parked, type QueueItem, type SentRecord } from '../src/data/recorder'
 import type { UiCard } from '../src/data/today'
 import { EXAMPLE } from '../src/fixtures'
 import { GwClient, memoryDeviceStore, type HttpResponse, type Transport } from '../src/net/client'
@@ -737,6 +737,40 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
     expect(plat.store.names()).toEqual([])
   })
 
+  it('Judge C4 G-2（变异 E3）：写盘的那一下被本机清空，刚写下去的再删掉；清空之后快照也不再写回', async () => {
+    const s = await paired()
+    const put = plat.store.put.bind(plat.store)
+    plat.store.put = async (name, data) => {
+      if (name === 'queue') await s.forget()
+      await put(name, data)
+    }
+    const c = single()
+    const req: ActionRequest = { idem: 'd'.repeat(32), item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: '0.1.0' }
+    await s.queue.save([{ kind: 'act', req }])
+    expect(s.state.phase).toBe('unpaired')
+    expect(plat.store.names()).toEqual([])
+  })
+
+  it('Judge C4 G-2（变异 E3）：同步途中被本机清空，回来的快照不落地、不换上', async () => {
+    const s = await paired()
+    const orig = hook
+    let fired = false
+    hook = async (req) => {
+      const r = await orig(req)
+      if (!fired && req.url.endsWith('/me/decisions.json')) {
+        fired = true
+        await s.forget()
+      }
+      return r
+    }
+    advance(60 * 1000)
+    await s.syncNow()
+    expect(fired).toBe(true)
+    expect(s.state.phase).toBe('unpaired')
+    expect(s.state.bundle.latestRaw).toBeNull()
+    expect(plat.store.names()).toEqual([])
+  })
+
   it('吊销之后会话不再发任何带签名的请求：设备身份已经清掉（变异 S4）', async () => {
     const s = await paired()
     let calls = 0
@@ -1114,5 +1148,69 @@ describe('C4 变异检查：发件箱', () => {
     await tick(80)
     expect(f.sent.map((r) => r.idem)[0]).toBe(old.req.idem)
     expect(f.sent).toHaveLength(2)
+  })
+})
+
+// ============================================================================ Judge C4 的条件（主控 11-15）
+describe('Judge C4 I-1：带代号的 401（unauthenticated、replay）不算被拒，计次进需处理，可用原编号重发', () => {
+  it.each(['unauthenticated', 'replay'])('401 %s：留在队列里重发；连续 3 次移到"需处理"；放回去用同一个编号重发成功', async (code) => {
+    const f = flaky(mock())
+    const parkedStore = memList<Parked>()
+    let revoked = 0
+    f.failAct(STUCK_AFTER, () => new GatewayError(401, code === 'replay' ? '这个请求已经用过了' : '签名不对', code, true))
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10], onRevoked: () => void (revoked += 1) }))
+    await tick(5)
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    const e1 = result.current.records[single().item_id][0]
+    expect(e1.state).toBe('queued')
+    expect(e1.state === 'queued' ? e1.retry : '').toContain('不当作对记录的拒绝')
+    await tick(120)
+    const e2 = result.current.records[single().item_id][0]
+    expect(e2.state).toBe('stuck')
+    expect(parkedStore.cur().map((p) => p.kind)).toEqual(['stuck'])
+    expect(parkedStore.cur()[0].reason).toContain(code)
+    expect(revoked).toBe(0)
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+    await act(async () => {
+      result.current.retryParked(e2.req.idem)
+    })
+    await tick(20)
+    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
+  })
+
+  it('分类：401 只有 revoked 清空、clock 可重试；别的带代号的 401 计次；不是网关外层的 401 不计次', () => {
+    expect(isRefusal(new GatewayError(401, 'x', 'unauthenticated'))).toBe(false)
+    expect(isRefusal(new GatewayError(401, 'x', 'replay'))).toBe(false)
+    expect(isAuth401(new GatewayError(401, 'x', 'unauthenticated'))).toBe(true)
+    expect(isAuth401(new GatewayError(401, 'x', 'clock'))).toBe(false)
+    expect(isAuth401(new GatewayError(401, 'x', 'revoked'))).toBe(false)
+    expect(isAuth401(new GatewayError(401, 'x', 'unauthenticated', false))).toBe(false)
+    expect(isAuth401(new GatewayError(403, 'x', 'forbidden'))).toBe(false)
+    // 别的带代号的 4xx 仍是被拒
+    expect(isRefusal(new GatewayError(403, 'x', 'forbidden'))).toBe(true)
+  })
+})
+
+describe('Judge C4 I-4：手机自己发现没有配对，不是网关的答复', () => {
+  it('没有设备身份时抛的错 fromGateway 为假，不算被拒、不算吊销', async () => {
+    const c = new GwClient({ base: '', transport: async () => ({ status: 200, headers: {}, body: new Uint8Array(0) }), store: memoryDeviceStore(), clock: () => new Date(T) })
+    const e = (await c.request('GET', '/m/v1/sync/latest').catch((x) => x)) as GatewayError
+    expect(e).toMatchObject({ httpStatus: 401, code: 'unpaired', fromGateway: false })
+    expect(isRefusal(e)).toBe(false)
+  })
+})
+
+describe('Judge C4 G-4（变异 G1）：网关外层要有 status 和 reason', () => {
+  it('只有 status、没有 reason 的 JSON：不算网关的答复，代号不采信', async () => {
+    const store = memoryDeviceStore()
+    store.set({ deviceId: 'd000000000001', sign: async () => new Uint8Array(64) })
+    const c = new GwClient({ base: '', transport: async () => ({ status: 422, headers: {}, body: ENC.encode(JSON.stringify({ status: 'failed', code: 'version', data: null })) }), store, clock: () => new Date(T) })
+    const e = (await c.request('GET', '/m/v1/sync/latest').catch((x) => x)) as GatewayError
+    expect(e.fromGateway).toBe(false)
+    expect(e.code).toBeNull()
+    expect(isRefusal(e)).toBe(false)
   })
 })

@@ -906,3 +906,34 @@ describe('C5：联网模式下的新页面', () => {
     expect(screen.getByTestId('review').dataset.view).toBe('missing')
   })
 })
+
+describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
+  it('一条被电脑拒绝（版本对不上）、一条待发：确认里分别写出条数', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    // 网关换了一份快照：手上这张卡的版本它不认了，记录会被以 version 拒绝
+    await gw.setBundle(EXAMPLE.STALE)
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(150)
+    await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
+    // 再断网记一条：留在待发队列里
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(60)
+    tab('今日')
+    fireEvent.click(within(screen.getAllByTestId('today-card')[1]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(60)
+    tab('我')
+    fireEvent.click(screen.getByTestId('me-settings'))
+    fireEvent.click(screen.getByTestId('wipe'))
+    const t = screen.getByTestId('forget-queued').textContent!
+    expect(t).toContain('待发 1 条')
+    expect(t).toContain('被电脑拒绝 1 条')
+    expect(t).toContain('需处理 0 条')
+  })
+})

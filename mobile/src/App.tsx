@@ -30,7 +30,7 @@ import { Reconcile } from './pages/Reconcile'
 import { Review } from './pages/Review'
 import { Scoreboard } from './pages/Scoreboard'
 import { StockDetail } from './pages/StockDetail'
-import { Settings } from './pages/Settings'
+import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
 import { alwaysUnlocked } from './platform/memory'
@@ -144,7 +144,7 @@ export function Shell({
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
   /** "我"标签下的设置页 */
-  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[] }) => ReactNode
+  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[]; unfinished: Unfinished }) => ReactNode
   /** 使用计数落在哪里；不给就不记 */
   usageStore?: UsageStore | null
   /** 使用计数用的钟；不给就是手机的钟 */
@@ -180,7 +180,9 @@ export function Shell({
     return new Set((d?.days ?? []).flatMap((day) => day.items.map((it) => receiptKey(it.seq, it.hash))))
   }, [bundle])
   const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [recorder, sync, knownSeqs, usageClock])
-  const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed } = useRecorder(gateway, sync.online, recorderOpts)
+  const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed, pendingQueue } = useRecorder(gateway, sync.online, recorderOpts)
+  // 待发队列里的动作条数（显示回执不算一条记录）
+  const pendingActs = pendingQueue.current.filter((q) => q.kind === 'act').length
   // 合并卡应有的条数：决策日志页判断回执是不是只写进了一部分时要用
   const expected = useMemo(() => Object.fromEntries(model.cards.filter((c) => c.merged).map((c) => [c.item_id, c.n_items])), [model])
   // 每一页顶上：写盘失败、有没记成的记录。这两件事不能只藏在某一页里。
@@ -356,7 +358,12 @@ export function Shell({
                 <div data-testid="me">{mePanel({ queued })}</div>
               </>
             ) : (
-              settings({ queued, usage, dates: () => dueLocalDates(bundle, now) })
+              settings({
+                queued,
+                usage,
+                dates: () => dueLocalDates(bundle, now),
+                unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length },
+              })
             )}
           </ErrorBoundary>
         ) : null}
@@ -684,8 +691,8 @@ export function LiveApp({
       localZone={localZone}
       usageStore={session.usage}
       usageClock={clock}
-      settings={({ queued, usage, dates }) => (
-        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} keyHardware={platform.keyHardware} />
+      settings={({ queued, usage, dates, unfinished }) => (
+        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} unfinished={unfinished} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} keyHardware={platform.keyHardware} />
       )}
       banner={<NoticeBar notice={state.notice} />}
       mePanel={({ queued }) => (

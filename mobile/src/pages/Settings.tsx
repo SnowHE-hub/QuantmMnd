@@ -159,7 +159,17 @@ function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
 
 type Pending = 'repair' | 'wipe' | null
 
-function DeviceBlock({ deviceId, queued, onForget }: { deviceId: string | null; queued: number; onForget: (why: 'repair' | 'wipe') => Promise<void> }) {
+/** 发件箱和"没记成的记录"区里各有几条：清空之前要告诉用户（Judge C4 I-3） */
+export interface Unfinished {
+  /** 待发队列里的动作（不含显示回执） */
+  queued: number
+  /** 需处理 */
+  stuck: number
+  /** 被电脑拒绝 */
+  rejected: number
+}
+
+function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | null; unfinished: Unfinished; onForget: (why: 'repair' | 'wipe') => Promise<void> }) {
   const [pending, setPending] = useState<Pending>(null)
   const [busy, setBusy] = useState(false)
   const go = async (why: 'repair' | 'wipe') => {
@@ -183,12 +193,14 @@ function DeviceBlock({ deviceId, queued, onForget }: { deviceId: string | null; 
             {pending === 'repair' ? '重新配对' : '本机清空'}会把这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置全部清掉，不能撤销。
             {pending === 'repair' ? '清掉之后回到配对页，要用电脑上新生成的一次性配对码重新配对。' : '清掉之后这台手机上什么都不剩。'}
           </p>
-          {queued > 0 ? (
+          {unfinished.queued + unfinished.stuck + unfinished.rejected > 0 ? (
             <p className="m-0 mt-1 text-amber" data-testid="forget-queued">
               <span aria-hidden>▲ </span>
-              还有 {queued} 条待发的记录没有发出去，清掉之后这些记录就没了，账本里不会有它们。
+              还有 {unfinished.queued + unfinished.stuck + unfinished.rejected} 条没有记进账本的记录：待发 {unfinished.queued} 条、需处理 {unfinished.stuck} 条、被电脑拒绝 {unfinished.rejected} 条。清掉之后这些都会丢失，账本里不会有它们，手机上也看不到了。
             </p>
-          ) : null}
+          ) : (
+            <p className="m-0 mt-1 text-sub" data-testid="forget-none">没有待发、需处理或被拒的记录。</p>
+          )}
           <p className="m-0 mt-1 text-sub">
             这只清这台手机，电脑那边仍然认这台设备的旧密钥。手机丢了或不再用，要在电脑上吊销这台设备。
           </p>
@@ -214,6 +226,7 @@ export function Settings({
   live,
   deviceId,
   queued,
+  unfinished,
   onForget,
   build,
   gatewayBase,
@@ -228,6 +241,8 @@ export function Settings({
   live: boolean
   deviceId: string | null
   queued: number
+  /** 待发、需处理、被拒各几条；不给就只按 queued 算待发 */
+  unfinished?: Unfinished
   onForget?: (why: 'repair' | 'wipe') => Promise<void>
   build: BuildInfo
   gatewayBase: string | null
@@ -259,7 +274,7 @@ export function Settings({
 
       <SecTitle>这台手机</SecTitle>
       {live && onForget ? (
-        <DeviceBlock deviceId={deviceId} queued={queued} onForget={onForget} />
+        <DeviceBlock deviceId={deviceId} unfinished={unfinished ?? { queued, stuck: 0, rejected: 0 }} onForget={onForget} />
       ) : (
         <p className="px-[14px] py-2 text-[12.5px] text-sub" data-testid="device-none">
           现在是示例模式，没有配对任何设备，也没有可以清空的东西。

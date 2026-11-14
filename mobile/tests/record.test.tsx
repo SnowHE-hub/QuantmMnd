@@ -584,7 +584,6 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     ['422 版本对不上', () => new GatewayError(422, '账本里没有这张卡的这个版本。先同步，再记录。', 'version')],
     ['409 同一编号内容不同', () => new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem')],
     ['403', () => new GatewayError(403, '没有权限', 'forbidden')],
-    ['401 签名不对', () => new GatewayError(401, '签名不对', 'unauthenticated')],
   ] as const)('明确的拒绝（%s）：标为没有记录并写明原因，不再重发', async (_name, make) => {
     const inner = gw(T)
     const f = flakyGateway(inner)
@@ -662,7 +661,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
       await result.current.commit(single(), { did: '照做' })
     })
     expect(told).toBe(0)
-    expect(result.current.records[single().item_id][0].state).toBe('rejected')
+    // 主控对 Judge C4 I-1 的裁决：401 unauthenticated 不算被拒，留在队列里重试
+    expect(result.current.records[single().item_id][0].state).toBe('queued')
   })
 
   it('吊销之后界面上的待发和已记录字样一起清掉', async () => {
@@ -689,7 +689,9 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
     // 主控 C4：只有带网关代号的 4xx 才算被拒
     for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s, 'version'))).toBe(false)
     for (const s of [400, 403, 404, 409, 413, 422]) expect(isRetryable(E(s))).toBe(true)
-    expect(isRetryable(E(401, 'unauthenticated'))).toBe(false)
+    // 401：revoked 另行处理（清空），其余都不算被拒（Judge C4 I-1）
+    expect(isRetryable(E(401, 'unauthenticated'))).toBe(true)
+    expect(isRetryable(E(401, 'replay'))).toBe(true)
     expect(isRetryable(E(401, 'clock'))).toBe(true)
   })
 

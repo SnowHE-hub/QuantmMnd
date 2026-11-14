@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -213,7 +213,23 @@ describe('设置页：重新配对和本机清空', () => {
   it('还有待发的记录：确认里写明这些记录会丢、账本里不会有', () => {
     show({ live: true, deviceId: 'd1', queued: 3, onForget: async () => undefined })
     fireEvent.click(screen.getByTestId('repair'))
-    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 3 条待发的记录没有发出去，清掉之后这些记录就没了')
+    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 3 条没有记进账本的记录：待发 3 条、需处理 0 条、被电脑拒绝 0 条')
+    expect(screen.getByTestId('forget-queued').textContent).toContain('清掉之后这些都会丢失')
+  })
+
+  it('Judge C4 I-3：确认里分别写出待发、需处理、被拒的条数；三类都没有时写明没有', () => {
+    show({ live: true, deviceId: 'd1', queued: 1, unfinished: { queued: 1, stuck: 2, rejected: 4 }, onForget: async () => undefined })
+    fireEvent.click(screen.getByTestId('wipe'))
+    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 7 条没有记进账本的记录：待发 1 条、需处理 2 条、被电脑拒绝 4 条')
+    cleanup()
+    show({ live: true, deviceId: 'd1', queued: 0, unfinished: { queued: 0, stuck: 0, rejected: 1 }, onForget: async () => undefined })
+    fireEvent.click(screen.getByTestId('repair'))
+    expect(screen.getByTestId('forget-queued').textContent).toContain('被电脑拒绝 1 条')
+    cleanup()
+    show({ live: true, deviceId: 'd1', queued: 0, unfinished: { queued: 0, stuck: 0, rejected: 0 }, onForget: async () => undefined })
+    fireEvent.click(screen.getByTestId('repair'))
+    expect(screen.queryByTestId('forget-queued')).toBeNull()
+    expect(screen.getByTestId('forget-none').textContent).toContain('没有待发、需处理或被拒的记录')
   })
 
   it('点了确认之后按钮不能再点第二次', async () => {

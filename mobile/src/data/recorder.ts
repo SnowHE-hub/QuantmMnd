@@ -104,6 +104,7 @@ export const CLOCK_REASON = '手机时间与电脑相差过大，电脑拒绝了
 export const CALENDAR_REASON = '服务器暂时无法确定截止时间，没有写入。这条记录留在待发队列里，下次同步之后用同一个编号再发'
 export const RELAY_REASON = '连接异常：收到的不是家里电脑的答复（可能是中继或网络设备回的）。稍后用同一个编号自动重发'
 export const CODELESS_REASON = '连接异常：电脑的答复没有错误代号，不当作拒绝。稍后用同一个编号自动重发'
+export const AUTH_REASON = '电脑没有认出这台设备的这次请求，不当作对记录的拒绝。稍后用同一个编号自动重发'
 export const DEFAULT_RETRY_MS = [5000, 15000, 60000]
 /** 同一条记录连续这么多次没有结果，就移到"需处理"区，不再挡着后面的 */
 export const STUCK_AFTER = 3
@@ -134,7 +135,17 @@ export function isRefusal(e: unknown): boolean {
   if (!(e instanceof GatewayError) || !e.fromGateway) return false
   if (e.httpStatus < 400 || e.httpStatus >= 500 || e.httpStatus === 429) return false
   if (typeof e.code !== 'string' || e.code === '') return false
-  return !(e.httpStatus === 401 && e.code === 'clock')
+  // 401 是设备认证层的失败（签名不对、不认识这台设备、请求重放），不是网关对这条记录的判断（主控对 Judge C4 I-1 的裁决）。
+  // 只有 revoked 清空（另行处理），clock 按可重试；其余带代号的 401 计次，见 isAuth401
+  return e.httpStatus !== 401
+}
+
+/**
+ * 网关外层、401、带代号、但不是 revoked 也不是 clock（例如 unauthenticated、replay）：不算被拒。
+ * 和没有代号的 4xx 一样计次，连续 STUCK_AFTER 次移到"需处理"区，可以用原编号重发。
+ */
+export function isAuth401(e: unknown): boolean {
+  return e instanceof GatewayError && e.fromGateway && e.httpStatus === 401 && typeof e.code === 'string' && e.code !== '' && e.code !== 'clock' && e.code !== 'revoked'
 }
 
 /**
@@ -156,6 +167,7 @@ function retryText(e: unknown): string {
   if (e instanceof GatewayError && e.httpStatus === 429) return '请求太频繁，电脑没有收。稍后自动重发'
   if (e instanceof GatewayError && e.httpStatus >= 500) return '家里的电脑出了错，不确定写没写进去。稍后用同一个编号自动重发'
   if (isUnreadable(e)) return '电脑的答复读不懂，不确定写没写进去。稍后用同一个编号自动重发'
+  if (isAuth401(e)) return `${AUTH_REASON}（${(e as GatewayError).code}：${(e as GatewayError).message}）`
   if (isCodeless4xx(e)) return `${CODELESS_REASON}（${(e as GatewayError).httpStatus}：${(e as GatewayError).message}）`
   if (e instanceof GatewayError && e.httpStatus !== 0) return RELAY_REASON
   return '没有发出去。稍后用同一个编号自动重发'
@@ -375,10 +387,12 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
             for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: CALENDAR_REASON })
             break
           }
-        } else if ((isUnreadable(e) || isCodeless4xx(e)) && strike(key)) {
+        } else if ((isUnreadable(e) || isCodeless4xx(e) || isAuth401(e)) && strike(key)) {
           const why = isUnreadable(e)
             ? `电脑连续 ${STUCK_AFTER} 次的答复都读不懂，不确定写没写进去。已移出待发队列`
-            : `电脑连续 ${STUCK_AFTER} 次回了没有错误代号的答复（${(e as GatewayError).httpStatus}：${(e as GatewayError).message}），不确定是不是电脑的判断，没有写入。已移出待发队列`
+            : isAuth401(e)
+              ? `电脑连续 ${STUCK_AFTER} 次没有认出这台设备的请求（${(e as GatewayError).code}：${(e as GatewayError).message}），没有写入。先在电脑上看一下这台设备的状态；已移出待发队列，可以用同一个编号重发`
+              : `电脑连续 ${STUCK_AFTER} 次回了没有错误代号的答复（${(e as GatewayError).httpStatus}：${(e as GatewayError).message}），不确定是不是电脑的判断，没有写入。已移出待发队列`
           if (item.kind === 'seen') parkActsOf(item.card, 'stuck', `显示回执没有得到确认（${why}），这条记录没有发出`)
           else park('stuck', item.req, why)
           tries.current.delete(key)

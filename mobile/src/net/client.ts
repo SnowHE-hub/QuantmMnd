@@ -74,7 +74,8 @@ export class GwClient {
   async request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<GwReply> {
     if (path.includes('?') || path.includes('#')) throw new GatewayError(0, '路径里不能带查询参数')
     const id = this.o.store.get()
-    if (id === null) throw new GatewayError(401, '这台手机还没有配对', 'unpaired')
+    // 手机自己发现没有设备身份：不是网关的答复（fromGateway 为假），不能算作网关的拒绝（Judge C4 I-4）
+    if (id === null) throw new GatewayError(401, '这台手机还没有配对', 'unpaired', false)
     const bytes = body === undefined ? new Uint8Array(0) : ENC.encode(JSON.stringify(body))
     const headers = await signedHeaders(id, method, path, bytes, this.now())
     if (body !== undefined) headers['Content-Type'] = 'application/json'

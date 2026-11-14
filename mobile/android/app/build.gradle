@@ -200,6 +200,18 @@ tasks.register('qmGenerateGwRes') {
         new File(outDir, 'raw').mkdirs()
         new File(outDir, 'xml').mkdirs()
         new File(outDir, 'raw/qm_gw_ca.pem').setText(pem, 'US-ASCII')
+        // 打进包里的那张 CA 的 SHA-256 指纹（对证书的 DER 字节算，与 openssl x509 -fingerprint -sha256 相同）。
+        // 发布包会把资源路径缩短（例如 res/raw/qm_gw_ca.pem 变成 res/vk.pem），装机前核对时先看这里，再按 README 的命令到包里核对（Judge C4 I-2）
+        def b64 = (pem =~ /(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----/)
+        if (!b64.find()) {
+            throw new GradleException('给的文件不是 PEM 证书。')
+        }
+        def der = java.util.Base64.mimeDecoder.decode(b64.group(1).replaceAll(/\s/, ''))
+        def fp = java.security.MessageDigest.getInstance('SHA-256').digest(der).collect { String.format('%02X', it) }.join(':')
+        def fpFile = layout.buildDirectory.file('outputs/qm/gw_ca_sha256.txt').get().asFile
+        fpFile.parentFile.mkdirs()
+        fpFile.setText("sha256 Fingerprint=${fp}\nhost=${gwHost}:${gwPort}\n", 'US-ASCII')
+        logger.lifecycle("网关 CA 的 SHA-256 指纹：${fp}（已写到 ${fpFile}）")
         new File(outDir, 'xml/network_security_config.xml').setText("""<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
