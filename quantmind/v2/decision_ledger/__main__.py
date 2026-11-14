@@ -7,12 +7,14 @@
   python -m quantmind.v2.decision_ledger score | verify | report | replay | status | views
   python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>   作废用户链上一个不完整的批（增补 W16.1）
   python -m quantmind.v2.decision_ledger repair-tail --uid u01               用户链最后一行没写完时，把半行隔离出去（增补 W18.1）
+  python -m quantmind.v2.decision_ledger repair-tail --main [--confirm]      主链最后一行没写完时，同样隔离（事后改动 19）；不带 --confirm 只打印
   python -m quantmind.v2.decision_ledger view-check --file 原始响应.json     要原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON；要本机的盐
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
 act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
 设了 QM_DECISION_USER_CHAIN=1（增补 W15.1）时，act 改写到站长自己的链 users/u01/，verify 同时校验每条用户链。没有设时与以前完全相同。
-退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误。
+退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误；
+        5 主链最后一行没有以换行符结束（半行或少换行符）：freeze、score、act 停下，没有写入任何事件，要站长本人处理（事后改动 19）。
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from pathlib import Path
 
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger import views as vw
-from quantmind.v2.decision_ledger.chain import Chain
+from quantmind.v2.decision_ledger.chain import TAIL_BROKEN, Chain, tail_problem
 from quantmind.v2.decision_ledger.freeze import (
     SECTIONS,
     BackfillRefusedError,
@@ -186,8 +188,11 @@ def main(argv=None) -> int:
     vb = sub.add_parser("void-batch", help="作废用户链上一个不完整的批（增补 W16.1）；只能在电脑上由站长运行")
     vb.add_argument("--uid", required=True)
     vb.add_argument("--batch", required=True)
-    rt = sub.add_parser("repair-tail", help="用户链最后一行没写完时的恢复（增补 W18.1）：半行搬到 torn/，只隔离不删除；只能在电脑上由站长运行")
-    rt.add_argument("--uid", required=True)
+    rt = sub.add_parser("repair-tail", help="链的最后一行没写完时的恢复（增补 W18.1、事后改动 19）：半行搬到 torn/，只隔离不删除；只能在电脑上由站长运行")
+    who = rt.add_mutually_exclusive_group(required=True)
+    who.add_argument("--uid")
+    who.add_argument("--main", action="store_true", help="主链（事后改动 19）。要同时给 --confirm 才动文件")
+    rt.add_argument("--confirm", action="store_true")
     vc = sub.add_parser("view-check")
     vc.add_argument("--file", required=True, help="原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON")
     a = ap.parse_args(argv)
@@ -200,6 +205,10 @@ def main(argv=None) -> int:
     chain = Chain(root)
     vchain = vw.view_chain(root)
     cal = Calendar.load()
+    if a.cmd in ("freeze", "score", "act") and not a.replay_chain and tail_problem(chain.path):
+        # 主链尾部坏了：停下并报告，不自动修，什么都不写（事后改动 19 第 2 条）
+        print(f"主链：{TAIL_BROKEN}。要站长本人处理：先看一眼，再运行 repair-tail --main --confirm（见预登记事后改动 19）。", file=sys.stderr)
+        return 5
     if a.cmd == "freeze":
         return cmd_freeze(a, root, chain, cal)
     if a.cmd == "list":
@@ -214,6 +223,21 @@ def main(argv=None) -> int:
             return 2
         print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "batch_id": r["batch_id"], "chain": f"users/{a.uid}"}, ensure_ascii=False))
         print("这次作废要在预登记的事后改动里记一条（增补 W16.1 第 8 条）。", file=sys.stderr)
+        return 0
+    if a.cmd == "repair-tail" and a.main:
+        bad = tail_problem(chain.path)
+        if not a.confirm:
+            print(json.dumps({"chain": "main", "tail_ok": bad is None, "would": None if bad is None else
+                              "持主链的锁，先登记，再把最后一个换行符之后的字节原样搬到 torn/（只少换行符时只补一个换行符）；加 --confirm 才做"},
+                             ensure_ascii=False))
+            return 0 if bad is None else 5
+        try:
+            e = us.repair_main_tail(root, clock=chain.clock)
+        except (us.RefusedError, ValueError) as err:
+            print(f"没有修：{err}", file=sys.stderr)
+            return 2
+        print(json.dumps(e | {"chain": "main"}, ensure_ascii=False))
+        print("这次恢复要在预登记的事后改动里记一条（事后改动 19 第 7 条）。", file=sys.stderr)
         return 0
     if a.cmd == "repair-tail":
         try:
@@ -235,6 +259,9 @@ def main(argv=None) -> int:
         v, vv = chain.verify(cal), vchain.verify(cal)
         out = v | {"views": vv}
         ok = v["ok"] and vv["ok"]
+        tlog = us.read_torn_log(us.main_torn_dir(root))
+        if tlog:                                   # 主链恢复过才多出这一块（事后改动 19 第 6 条）；只给次数，不拿它判对错
+            out["tail_repairs"] = {"done": sum(x.get("phase") == "done" for x in tlog), "unfinished": len(us.open_repairs(tlog))}
         if us.list_uids(root):                     # 有用户链才多出这一块；没有时输出与以前逐字相同
             uu = us.verify_all(root, cal, main_rows=chain.read(), view_rows=vchain.read())
             out["users"] = uu

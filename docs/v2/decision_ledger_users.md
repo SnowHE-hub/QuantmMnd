@@ -143,7 +143,29 @@ python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>  # 
 python -m quantmind.v2.decision_ledger verify                              # 退出码 0
 ```
 
-两步各在预登记的事后改动里记一条。手机上那次记录用**新的编号**重新记；用原编号重发会得到 409。主链和 `views/` 链不在这条恢复路径里（W18.1 第 8 条）。
+两步各在预登记的事后改动里记一条。手机上那次记录用**新的编号**重新记；用原编号重发会得到 409。`views/` 链不在这条恢复路径里；主链见 2.5 节（事后改动 19 取代了 W18.1 第 8 条里关于主链的那半句）。
+
+### 2.5 Judge B4 的 C1、C2、C3、J10、J11（APP-B6）
+
+文档提交是 `ab0e842`（纯文档：事后改动 19、V15、W20），它之后才改的代码。
+
+| 条目 | 规定 | 代码 | 测试（都在 `test_decision_users.py`；除注明的以外，在 B6 之前的代码上都失败） |
+|---|---|---|---|
+| C1 / V15 | 键文件和它的目录先 `fsync`，再写 `index.json`（自己也先 `fsync` 再改名）；整个重建后先 `os.sync()` 再写 `index.json` | `chain._write_key`、`_write_meta`、`_rebuild_index`、`append_many` | `test_c1_key_files_and_their_dirs_reach_disk_before_index_json`、`test_c1_a_rebuilt_index_is_synced_before_index_json`、`test_c1_power_loss_model_…`（断电模型：没 `fsync` 过的键文件删掉，重复键仍被拒） |
+| C2 | “链已截、登记未写”：W19.1 两阶段已覆盖（只会是 intent 在、done 不在，重跑补上 done）；另按 W20 第 3 条在截链之前 `fsync` 两次 `torn/` | `users.repair_chain_tail` | `test_c2_judge_scenario_…`（Judge E3b 的注入方法；W19 之后的代码上本来就通过）、`test_c2_torn_dir_is_synced_…` |
+| C3 / 事后改动 19 | 链文件最后一个字节不是换行符：`Chain.append` 拒绝（`TailError`），不接在后面；`freeze`、`score`、`act` 退出码 5，什么都不写；网关 503 `ledger`；恢复只有 `repair-tail --main --confirm` | `chain.tail_problem`、`TailError`；`__main__`；`users.repair_main_tail`；网关 `_chain` | `test_c3_…` 六条（含三处断电点）；网关 `test_c3_gateway_…` |
+| J10 / W20 第 1 条 | 隔离出去的文件读回核对；写入返回的字节数不对就拒绝 | `users._write_once` | `test_j10_…` 两条 |
+| J11 / W20 第 2 条 | 用硬链接改名，同名文件在就失败，绝不覆盖 | `users._write_once` | `test_j11_the_isolated_file_is_never_overwritten`（守护变异：把硬链接换成覆盖式改名就失败；B6 之前的代码上通过） |
+
+主链尾部坏了时的处理顺序（都在电脑上，由站长运行；冻结、打分、网关都只会停下报告，不会自己修）：
+
+```
+python -m quantmind.v2.decision_ledger repair-tail --main            # 只打印：尾巴是否坏了、将要做什么；退出码 5 = 坏了
+python -m quantmind.v2.decision_ledger repair-tail --main --confirm  # 持主链的锁，登记先行，半行原样搬到账本目录下的 torn/
+python -m quantmind.v2.decision_ledger verify                        # 输出多一块 tail_repairs
+```
+
+用一次就在预登记里记一条事后改动（事后改动 19 第 7 条）。
 
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
