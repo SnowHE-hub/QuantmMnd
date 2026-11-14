@@ -277,7 +277,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
   | 后端（v2/app-backend-b5） | 客户端 | 规矩 |
   |---|---|---|
-  | `mobile_holdings/ratio.py` 的 `check_page` | `src/data/holdings.ts` 的 `checkHoldingsPage` | 不超过 500 行；代码 `^\d{6}\.(SH|SZ|BJ)$` 且不重复；名称不超过 40 字；占比为空或 0 到 100 的一位小数；持有天数为空或 0 到 36500 的整数；动作只能是诊断动作之一 |
+  | `mobile_holdings/ratio.py` 的 `check_page` | `src/data/holdings.ts` 的 `checkHoldingsPage` | 不超过 500 行；代码是 6 位数字加 .SH、.SZ 或 .BJ，且不重复；名称不超过 40 字；占比为空或 0 到 100 的一位小数；持有天数为空或 0 到 36500 的整数；动作只能是诊断动作之一 |
   | `exits/schema.py` 的 `ACTIONS` | `src/contract/types.ts` 的 `HOLD_ACTIONS` | 坚定持有、分批止盈、止损卖出、逻辑证伪清仓、弱转强加仓、换股调仓 |
   | `decision_ledger/privacy.py` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍：键名在禁用表里、键名或文字有金额样式（带货币符号、千分位、万元、股数、手数等），整份拒收 |
 
