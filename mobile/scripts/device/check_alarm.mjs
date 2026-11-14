@@ -88,7 +88,7 @@ async function tap(text, pick = 'last') {
 /** 往下滑，直到屏幕上出现这段文字 */
 /** 往下滑，直到这段文字出现在屏幕的上面六成里（太靠下会被底部的标签栏挡住，点不到） */
 async function scrollTo(text) {
-  const h = Number((/(d+)x(d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
+  const h = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
   for (let i = 0; i < 14; i++) {
     const hit = screenText().filter((n) => n.text === text).pop()
     if (hit && hit.y < h * 0.6) return
@@ -232,8 +232,7 @@ try {
   // 通知还挂着，所以看两样：那条通知的发出时刻没有变；设置里"今天已经发过"的日期还是今天
   const whenOf = () => {
     const mineNow = sh('dumpsys notification --noredact').split('NotificationRecord(').filter((x) => x.includes(`pkg=${PKG}`) && !x.includes('tag=ranker_group'))
-    const all = mineNow.flatMap((x) => [...x.matchAll(/when=(d+)/g)].map((m) => m[1])).sort()
-    if (all.length === 0) console.log(`（调试）本应用的通知记录 ${mineNow.length} 条：${(mineNow[0] ?? '').slice(0, 400).replace(/s+/g, ' ')}`)
+    const all = mineNow.flatMap((x) => [...x.matchAll(/\bwhen=(\d+)/g)].map((m) => m[1])).sort()
     return all.length > 0 ? all.join(',') : null
   }
   const when1 = whenOf()

@@ -236,7 +236,7 @@ try {
   // 不重启应用：断网，把时间拨快 25 小时，按 HOME 再回到应用。进程号不变，内容必须消失，快照文件必须删掉。
   setClockOffset(0)
   await restart()
-  t = await waitText(/合并 d+ 条/, 30000)
+  t = await waitText(/合并 \d+ 条/, 30000)
   const pid0 = sh(`pidof ${PKG}; true`).trim()
   sh('svc wifi disable')
   sh('svc data disable')
@@ -248,7 +248,7 @@ try {
   t = await waitText(/超过 24 小时/, 30000)
   const pid1 = sh(`pidof ${PKG}; true`).trim()
   check('G0a 进程没有重启（进程号不变）', pid0 !== '' && pid0 === pid1, `${pid0} → ${pid1}`)
-  check('G0b 进程活着过了 25 小时：内容消失，提示缓存已清掉', /超过 24 小时/.test(t) && !/合并 d+ 条/.test(t))
+  check('G0b 进程活着过了 25 小时：内容消失，提示缓存已清掉', /超过 24 小时/.test(t) && !/合并 \d+ 条/.test(t))
   check('G0c 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'), vault().join(' '))
   restoreClock()
   sh('svc wifi enable')
@@ -256,8 +256,8 @@ try {
   await sleep(12000)
   await restart()
   // 网络刚恢复时第一次同步可能还连不上：应用自己会隔一阵再试，这里多等一会儿
-  t = await waitText(/合并 d+ 条/, 75000)
-  check('G0d 时间调回来、联上网之后重新同步到内容', /合并 d+ 条/.test(t))
+  t = await waitText(/合并 \d+ 条/, 75000)
+  check('G0d 时间调回来、联上网之后重新同步到内容', /合并 \d+ 条/.test(t), /合并 \d+ 条/.test(t) ? '' : t.replace(/\s+/g, ' ').slice(0, 300))
 
   // ---- G 缓存 24 小时 ----
   // 断着网做：真实情形是手机离线超过一天。（联着网拨时间的话，网关会先以时钟不对拒绝，那是 F 核对的事）
