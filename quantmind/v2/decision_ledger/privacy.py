@@ -55,12 +55,36 @@ EXTRA_RE = re.compile(
     r"|(?<![A-Za-z0-9_.'])\d{1,3}(?:['_]\d{3})+(?![\d_'])",
     re.IGNORECASE,
 )
-_BIG5 = re.compile(r"(?<![A-Za-z0-9_.:/])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
+_BIG5 = re.compile(r"(?<![A-Za-z0-9_./])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
 _CODE6 = re.compile(r"^(?:00[0-3]|30[01]|60[0135]|68[89]|43\d|8[378]\d|92\d)\d{3}$")     # 沪深北 A 股代码的号段；85x、86x、89x 不是
 _DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 # 裸大数字后面跟计数或单位词：不是金额（事后改动 22.1）。元、块、万、亿、股、手、份、张不在这里
 _UNIT_AFTER = re.compile(r"\s*(?:个交易日|交易日|基点|个月|小时|分钟|点|条|只|家|个|次|笔|项|篇|名|位|行|页|字|人|户|天|日|期|周|月|年|秒|倍"
                          r"|(?:bps|bp|pts|pt)(?![A-Za-z]))", re.IGNORECASE)
+# 23.2：单位词后面要是边界；这几个“单位词接名词”也算边界（显然不是金额）
+_UNIT_COMPOUND = ("条记录", "条公告", "条新闻", "只股票", "家公司", "笔成交", "笔交易", "次交易")
+_MONEY_NEXT = re.compile(rf"\s*(?:[元块圆円万亿萬億股手份张$¥￥＄{_SYM}]|{_CNCUR}|(?:{_CODES})(?![A-Za-z]))", re.IGNORECASE)
+_MONEY_BEFORE = re.compile("市值|本金|资金|余额|净值|名义|账户|户头|持仓|仓位|成本|规模|总资产|净资产|金额|现金|保证金|市价|估值|盈亏|浮盈|浮亏|盈利|亏损"
+                           "|年薪|月薪|工资|存款|贷款|负债|融资|投入|本钱")
+_CLAUSE_END = re.compile(r"[，。；;,!！?？\n]")
+
+
+def _unit_exempt(t: str, start: int, end: int) -> bool:
+    """事后改动 22.1、23.2：数字后面的计数或单位词，三条都满足才不算金额。"""
+    m = _UNIT_AFTER.match(t, end)
+    if not m:
+        return False
+    after = m.end()
+    nxt = t[after] if after < len(t) else ""
+    if not t.startswith(_UNIT_COMPOUND, after - len(m.group(0).lstrip())):          # 复合词本身就是后面那个词，不看第 2 条（23.7 第 1 条）
+        boundary = nxt == "" or nxt.isspace() or unicodedata.category(nxt).startswith("P")
+        if not boundary or _MONEY_NEXT.match(t, after):
+            return False
+    window = t[max(0, start - 12):start]
+    cut = [x.end() for x in _CLAUSE_END.finditer(window)]
+    return not _MONEY_BEFORE.search(window[cut[-1]:] if cut else window)
+
+
 # 圈号、括号、带点的数字是列表编号：检查前各换成一个空格，不让 NFKC 把它们连成一个数（事后改动 22.1 第 4 条）
 _ENCLOSED = re.compile(r"[\u2460-\u24ff\u2776-\u2793\u3251-\u325f\u32b1-\u32bf\U0001F100-\U0001F10C]")
 _STRIP = frozenset({"Cf", "Mn", "Me"})                                  # 格式字符、组合记号、包围记号（事后改动 21、22.3）
@@ -71,9 +95,25 @@ def _invisible(c: str) -> bool:
     return c in _FILLERS or unicodedata.category(c) in _STRIP
 
 
-def normalize(text: str) -> str:
-    """检查用的文字：圈号数字换成空格，NFKC，再去掉 Cf、Mn、Me 和填充字符。只用来检查，不改存下来的文字（事后改动 21、22）。"""
-    t = unicodedata.normalize("NFKC", _ENCLOSED.sub(" ", text))
+_KEYCAP = re.compile(r"[0-9#*]\ufe0f?\u20e3|[0-9]\u20dd")       # 键帽数字、数字加 U+20DD（事后改动 23.4）
+
+
+def _enclosed_value(c: str) -> str:
+    v = unicodedata.numeric(c, None)
+    return str(int(v)) if v is not None and v == int(v) else unicodedata.normalize("NFKC", c)
+
+
+def normalize(text: str, *, user: bool = False) -> str:
+    """检查用的文字。只用来检查，不改存下来的文字（事后改动 21、22、23）。
+
+    页面一层（user=False）：圈号数字、键帽先换成空格（它们是列表编号），NFKC，再去掉 Cf、Mn、Me 和填充字符。
+    用户文字一层（user=True）：圈号数字、键帽不换，NFKC 把它们变成数字（事后改动 23.3、23.4）。
+    """
+    if user:                                                    # 有数值的圈号按数值换成数字（23.7 第 2 条）；键帽 NFKC 后自己就是数字
+        text = _ENCLOSED.sub(lambda m: _enclosed_value(m.group(0)), text)
+    else:
+        text = _KEYCAP.sub(" ", _ENCLOSED.sub(" ", text))
+    t = unicodedata.normalize("NFKC", text)
     return "".join(c for c in t if not _invisible(c))
 
 
@@ -85,10 +125,10 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
         s = m.start()
         if d[0] == "0" or _DATE8.match(d) or (len(d) == 14 and _DATE8.match(d[:8])) or (len(d) == 6 and _CODE6.match(d)):
             continue
-        if re.match(r"\s*[%％]", t[m.end():m.end() + 3]) or _UNIT_AFTER.match(t, m.end()):
-            continue                                             # 百分比；点位、条数、天数这类计数和单位（事后改动 22.1）
-        if s >= 2 and t[s - 1] == "-" and t[s - 2].isascii() and t[s - 2].isalnum():
-            continue                                             # 编号里的一段：2026-11-06、pillars-v4-12345
+        if re.match(r"\s*[%％]", t[m.end():m.end() + 3]) or _unit_exempt(t, s, m.end()):
+            continue                                             # 百分比；点位、条数、天数这类计数和单位（事后改动 22.1、23.2）
+        if s >= 2 and t[s - 1] in "-:" and t[s - 2].isascii() and t[s - 2].isalnum():
+            continue                                             # 编号里的一段：2026-11-06、pillars-v4-12345、localhost:12345（冒号见 23.7 第 3 条）
         out.append((s, m.end()))
     return out
 
@@ -137,10 +177,28 @@ def assert_user_text(text: str | None) -> None:
         return
     if any(c in text for c in LINE_SEPARATOR_CHARS):
         raise PrivacyError("用户文字里有行分隔符这类看不见的字符")       # D1 事后改动 18：它们会把账本的一行切成两截
-    t = _DATE_RE.sub(" ", normalize(text))                       # 归一化之后再查：全角、不可见字符、组合记号绕不过去（事后改动 21）
+    t = _DATE_RE.sub(" ", normalize(text, user=True))                       # 归一化之后再查：全角、不可见字符、组合记号绕不过去（事后改动 21）
     if (AMOUNT_RE.search(t) or EXTRA_RE.search(t) or _USER_WORD_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t)
             or _NEAR_CN_RE.search(t)):
         raise PrivacyError("用户文字里有金额、股数或资金规模样式的内容")
+
+
+def _drop_invisible_next_to_digits(text: str) -> str:
+    """事后改动 23.5：只删挨着数字的不可见字符（越过别的不可见字符之后，左边或右边第一个可见字符是数字）。别处的组合记号原样留着。"""
+    vis = [i for i, c in enumerate(text) if not _invisible(c)]
+    keep = []
+    j = 0
+    for i, c in enumerate(text):
+        if not _invisible(c):
+            keep.append(c)
+            continue
+        while j < len(vis) and vis[j] < i:
+            j += 1
+        left = text[vis[j - 1]] if j > 0 else ""
+        right = text[vis[j]] if j < len(vis) else ""
+        if not (unicodedata.category(left).startswith("N") if left else False) and not (unicodedata.category(right).startswith("N") if right else False):
+            keep.append(c)
+    return "".join(keep)
 
 
 def scrub(text):
@@ -151,19 +209,19 @@ def scrub(text):
     """
     if not isinstance(text, str) or not amount_hit(text):
         return text
-    t = "".join(c for c in text if not _invisible(c))
+    t = _drop_invisible_next_to_digits(text)
     t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, t))
     for s, e in reversed(big_numbers(t)):
         t = t[:s] + MASK + t[e:]
     return MASK if amount_hit(t) else t
 
 
-def scrub_tree(x):
-    """递归脱敏全部字符串值（键名不动：键名由 assert_clean 把关）。"""
-    if isinstance(x, dict):                                     # 标识符键的十六进制值原样保留（事后改动 22.8）
-        return {k: v if k in ID_KEYS and isinstance(v, str) and _HEX_ID.match(v) else scrub_tree(v) for k, v in x.items()}
+def scrub_tree(x, path: str = "$"):
+    """递归脱敏全部字符串值（键名不动：键名由 assert_clean 把关）。标识符位置上形状对的值原样保留（事后改动 23.1）。"""
+    if isinstance(x, dict):
+        return {k: v if is_identifier(f"{path}.{k}", v) else scrub_tree(v, f"{path}.{k}") for k, v in x.items()}
     if isinstance(x, (list, tuple)):
-        return [scrub_tree(v) for v in x]
+        return [scrub_tree(v, f"{path}[{i}]") for i, v in enumerate(x)]
     return scrub(x)
 
 
@@ -171,15 +229,30 @@ def text_sha256(text: str | None) -> str | None:
     return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-ID_KEYS = frozenset({"code_version", "git_head", "hash", "prev_hash", "head", "digest", "sha256", "rationale_sha256", "old_sha256", "new_sha256",
-                     "freeze_hash", "content_key", "tree_sha256", "manifest_sha256", "index_sha256"})
-_HEX_ID = re.compile(r"^[0-9a-f]{7,64}$")
+_SHAPES = {"h64": re.compile(r"^(?=.*[a-f])[0-9a-f]{64}$"), "ver": re.compile(r"^[0-9a-f]{7,12}$"), "ref": re.compile(r"^[0-9a-f]{16}$"),
+           "h32": re.compile(r"^[0-9a-f]{32}$"), "h10": re.compile(r"^[0-9a-f]{10}$")}
+# 事后改动 23.1：只有这些位置（从根算起，下标当作 [*]，根是列表时 $[*] 当作 $）上形状对的值才是标识符
+ID_POSITIONS = {
+    "hash": "h64", "prev_hash": "h64", "digest": "h64", "old_sha256": "h64", "new_sha256": "h64", "source.sha256": "h64",
+    "items[*].rationale_sha256": "h64", "code_version": "ver", "ref": "ref", "view_ref.ref": "ref", "batch.id": "h32", "batch_id": "h32",
+    "data.view_ref.ref": "ref", "data.cards[*].view_ref.ref": "ref", "data.on_lists[*].view_ref.ref": "ref", "data.freeze_hash": "h64",
+    "data.head": "h64", "data.days[*].items[*].hash": "h10",
+}
+
+
+def _position(path: str) -> str:
+    return re.sub(r"^\$(?:\[\*\])?\.?", "", re.sub(r"\[\d+\]", "[*]", path))
+
+
+def is_identifier(path: str, value) -> bool:
+    shape = ID_POSITIONS.get(_position(path))
+    return bool(shape) and isinstance(value, str) and bool(_SHAPES[shape].match(value))
 
 
 def find_violation(x, path: str = "$") -> str | None:
     """第一处违规的路径；没有违规返回 None。
 
-    事后改动 22.8：标识符键（git 短哈希、哈希、摘要）的值是 7 到 64 位十六进制串时不做金额检查。
+    事后改动 22.8、23.1：已知位置上形状对的标识符（git 短哈希、哈希、哈希前缀、幂等编号）不做金额检查。
     全是数字的短哈希（例如 3127911）否则会被当成裸大数字，整条冻结事件被拒。
     """
     if isinstance(x, dict):
@@ -188,7 +261,7 @@ def find_violation(x, path: str = "$") -> str | None:
                 return f"{path}.{k}（禁用键名）"
             if amount_hit(str(k)):
                 return f"{path}.<键名>（金额样式）"
-            if k in ID_KEYS and isinstance(v, str) and _HEX_ID.match(v):
+            if is_identifier(f"{path}.{k}", v):
                 continue
             hit = find_violation(v, f"{path}.{k}")
             if hit:

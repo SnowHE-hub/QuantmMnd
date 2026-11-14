@@ -1927,3 +1927,19 @@ def test_b8_k06_a_broken_tail_stops_before_the_calendar_is_read(cli_env, monkeyp
         raise AssertionError("尾巴坏了还去读交易日历")
     monkeypatch.setattr(Calendar, "load", classmethod(boom))
     assert cli(cmd) == 5
+
+
+# ============================================================================ APP-B9：H1，冻结哈希前 16 位全是数字时用户链照样能写（D1 事后改动 23.1）
+def test_b9_all_digit_ref_can_be_written_to_the_user_chain_and_verified(tmp_path):
+    ref = "1234567890123456"
+    ch = us.user_chain(tmp_path, "u01")
+    seen = ch.append({"kind": "seen", "key": f"seen:freeze:{ref}:{D}:paper_orders:600000.SH:buy", "ref_kind": "freeze", "ref": ref,
+                      "item_id": f"{D}:paper_orders:600000.SH:buy", "decision_date": D, "client": "a1.0.0"})
+    act = ch.append({"kind": "user_action", "key": "act:1", "item_id": f"{D}:paper_orders:600000.SH:buy", "view_ref": {"ref_kind": "freeze", "ref": ref},
+                     "batch": {"id": "9" * 32, "n": 1, "i": 0}, "did": "照做",
+                     "act_deadline": iso(datetime(2030, 1, 1, tzinfo=UTC))})
+    assert seen["ref"] == ref and act["view_ref"]["ref"] == ref
+    assert not [e for e in ch.verify().get("errors", []) if "金额" in e]
+    with pytest.raises(PrivacyError):                                                     # 同样的值放在别的键下照常拦
+        ch.append({"kind": "user_action", "key": "act:2", "note": ref})
+
