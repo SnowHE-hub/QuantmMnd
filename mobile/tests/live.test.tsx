@@ -5,8 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SecureState } from '../src/native/privacyScreen'
 
 // 禁止截图的原生调用换成替身（这里一律当作已确认打开；它自己的测试在 secure.test.tsx 和 app.test.tsx）。
-const secure = vi.hoisted(() => ({ state: 'ok' as SecureState }))
-vi.mock('../src/native/privacyScreen', () => ({ useSecureScreen: (s: boolean): SecureState => (s ? secure.state : 'ok') }))
+const secure = vi.hoisted(() => ({ state: 'ok' as SecureState, asked: [] as boolean[] }))
+vi.mock('../src/native/privacyScreen', () => ({
+  useSecureScreen: (s: boolean): SecureState => {
+    secure.asked.push(s)
+    return s ? secure.state : 'ok'
+  },
+}))
 
 import { LiveApp } from '../src/App'
 import { UNLOCK_VALID_MS, useUnlock } from '../src/app/unlock'
@@ -46,6 +51,7 @@ async function pairThroughUi() {
 beforeEach(async () => {
   now = new Date(NOW_OK)
   secure.state = 'ok'
+  secure.asked.length = 0
   unlockResult = { ok: true }
   unlockCalls = 0
   gw = await fakeGateway(EXAMPLE.OK, clock)
@@ -433,6 +439,243 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(ops()).toContain('clear')
     expect((await rem.status()).enabled).toBe(false)
     expect(plat.store.names()).toEqual([])
+  })
+})
+
+describe('Judge C3 的修复：在应用里', () => {
+  const ENC8 = new TextEncoder()
+  const visible = () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+  }
+  const syncs = () => gw.requests.filter((r) => r.path === '/m/v1/sync/latest').length
+  const mountWith = (extra: Record<string, unknown> = {}) => render(<LiveApp platform={plat} clock={clock} localZone={ZONE} syncRetryMs={[]} {...extra} />)
+  async function ready(extra: Record<string, unknown> = {}) {
+    const m = mountWith(extra)
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    return m
+  }
+  const record = async () => {
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(150)
+  }
+  const firstReceipt = () => within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
+
+  it('BL-1：进程一直活着，过了 24 小时回到前台：内容消失，提示缓存已清掉，落地的快照删掉', async () => {
+    await ready()
+    now = new Date(now.getTime() + 25 * 3600 * 1000)
+    gw.flags.down = true
+    visible()
+    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    expect(document.body.textContent).not.toContain('合并 30 条')
+    expect(screen.getByTestId('notice-expired').textContent).toContain('超过 24 小时')
+    expect(plat.store.names()).not.toContain('snapshot')
+    expect(plat.store.names()).toContain('device')
+    expect(screen.queryByTestId('pairing')).toBeNull()
+  })
+
+  it('BL-1：不回到前台也不点任何东西，定时器到点也会查：内容消失', async () => {
+    gw.flags.down = false
+    await ready({ tickMs: 40 })
+    gw.flags.down = true
+    now = new Date(now.getTime() + 24 * 3600 * 1000 + 60 * 1000)
+    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    expect(document.body.textContent).not.toContain('合并 30 条')
+    expect(plat.store.names()).not.toContain('snapshot')
+  })
+
+  it('BL-1：差一点不到 24 小时，定时器查了也不清', async () => {
+    await ready({ tickMs: 40 })
+    gw.flags.down = true
+    now = new Date(now.getTime() + 24 * 3600 * 1000 - 60 * 1000)
+    await settle(200)
+    expect(document.body.textContent).toContain('合并 30 条')
+    expect(screen.queryByTestId('notice-expired')).toBeNull()
+  })
+
+  it('回到前台时同步一次（Judge 的变异 A2）', async () => {
+    await ready()
+    const n = syncs()
+    visible()
+    await waitFor(() => expect(syncs()).toBe(n + 1), { timeout: 5000 })
+  })
+
+  it('问题 7：应用开着时同步失败，网络恢复后不用人点，自己同步上', async () => {
+    await ready({ syncRetryMs: [60] })
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(30)
+    tab('今日')
+    await waitFor(() => expect(screen.getByTestId('offline-bar')).toBeTruthy(), { timeout: 5000 })
+    gw.flags.down = false
+    await waitFor(() => expect(screen.queryByTestId('offline-bar')).toBeNull(), { timeout: 5000 })
+  })
+
+  it('问题 9：配对页也要求禁止截图（冷启动进来的、被吊销回来的都一样）', async () => {
+    mountWith()
+    await settle()
+    expect(screen.getByTestId('pairing')).toBeTruthy()
+    expect(secure.asked).toContain(true)
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    // 进了内容页（今日页没有个人持仓卡）：不再要求
+    secure.asked.length = 0
+    tab('我')
+    expect(secure.asked.every((x) => x === false)).toBe(true)
+    gw.revoke('d000000000001')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(screen.getByTestId('revoked-bar')).toBeTruthy(), { timeout: 5000 })
+    expect(secure.asked[secure.asked.length - 1]).toBe(true)
+  })
+
+  it('BL-2：动作被网关明确拒绝：每一页顶上提示有没记成的记录；决策页列出原因；重开应用后还在；点掉才没', async () => {
+    const orig = plat.transport
+    let reject = true
+    plat.transport = async (req) => {
+      if (reject && req.method === 'POST' && req.url === '/m/v1/me/actions') {
+        reject = false
+        return { status: 422, headers: {}, body: ENC8.encode(JSON.stringify({ status: 'failed', reason: '账本里没有这张卡的这个版本。先同步，再记录。', code: 'version', data: null })) }
+      }
+      return orig(req)
+    }
+    const first = await ready()
+    await record()
+    expect(firstReceipt().dataset.state).toBe('rejected')
+    expect(screen.getByTestId('parked-bar').textContent).toContain('有 1 条记录没有记成')
+    expect(plat.store.names()).toContain('parked')
+    first.unmount()
+
+    mountWith()
+    await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
+    expect(firstReceipt().dataset.state).toBe('rejected')
+    tab('决策')
+    await settle()
+    const item = screen.getByTestId('parked-item')
+    expect(item.textContent).toContain('被电脑拒绝，没有记录')
+    expect(item.textContent).toContain('你选的是：照做')
+    expect(item.textContent).toContain('原因：账本里没有这张卡的这个版本')
+    expect(screen.queryByTestId('parked-retry')).toBeNull()
+    fireEvent.click(screen.getByTestId('parked-dismiss'))
+    await settle(50)
+    expect(screen.queryByTestId('parked')).toBeNull()
+    expect(screen.queryByTestId('parked-bar')).toBeNull()
+    expect(plat.store.names()).not.toContain('parked')
+    // 被拒的没有写进账本
+    expect(gw.mock.log.filter((l) => l.kind === 'act')).toHaveLength(0)
+  })
+
+  it('BL-2：中继回的 404 网页不算被拒：记录留在加密队列里，卡片上提示连接异常；之后发成', async () => {
+    const orig = plat.transport
+    let relay = true
+    plat.transport = async (req) => {
+      if (relay && req.method === 'POST' && req.url === '/m/v1/me/actions') return { status: 404, headers: {}, body: ENC8.encode('<html><h1>404 Not Found</h1></html>') }
+      return orig(req)
+    }
+    await ready()
+    await record()
+    expect(firstReceipt().dataset.state).toBe('queued')
+    expect(firstReceipt().textContent).toContain('连接异常')
+    expect(screen.queryByTestId('parked-bar')).toBeNull()
+    expect(plat.store.names()).toContain('queue')
+    expect(plat.store.names()).not.toContain('parked')
+    relay = false
+    await waitFor(() => expect(firstReceipt().dataset.state).toBe('sent'), { timeout: 8000 })
+    expect(gw.mock.log.filter((l) => l.kind === 'act')).toHaveLength(1)
+  }, 12000)
+
+  it('问题 10：合并卡的回执只写进 12/30：今日页和决策页两处都显示"已记 12/30 条"，都不显示成已记录', async () => {
+    const orig = plat.transport
+    plat.transport = async (req) => {
+      const r = await orig(req)
+      if (req.method !== 'POST' || req.url !== '/m/v1/me/actions' || r.status !== 200) return r
+      const j = JSON.parse(new TextDecoder().decode(r.body)) as { data: { n: number; batch_n: number; items: unknown[] } }
+      j.data.n = 12
+      j.data.batch_n = 12
+      j.data.items = j.data.items.slice(0, 12)
+      return { ...r, body: ENC8.encode(JSON.stringify(j)) }
+    }
+    await ready()
+    await record()
+    expect(firstReceipt().dataset.state).toBe('partial')
+    expect(firstReceipt().textContent).toContain('已记 12/30 条')
+    tab('决策')
+    await settle()
+    const r = within(screen.getByTestId('decisions')).getAllByTestId('receipt')[0]
+    expect(r.dataset.state).toBe('partial')
+    expect(r.textContent).toContain('已记 12/30 条')
+    expect(r.textContent).not.toContain('已记录')
+  })
+
+  it('问题 5：待发队列写盘失败：每一页顶上提示未能保存、请勿关闭应用；写成之后提示消失', async () => {
+    await ready()
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(60)
+    tab('今日')
+    const put = plat.store.put.bind(plat.store)
+    let failing = true
+    plat.store.put = async (name, data) => {
+      if (failing && name === 'queue') throw new Error('disk full')
+      return put(name, data)
+    }
+    await record()
+    expect(firstReceipt().dataset.state).toBe('queued')
+    const bar = screen.getByTestId('save-failed')
+    expect(bar.textContent).toContain('未能保存到手机上，请勿关闭应用')
+    expect(bar.dataset.tone).toBe('strong')
+    expect(plat.store.names()).not.toContain('queue')
+    tab('账本')
+    expect(screen.getByTestId('save-failed')).toBeTruthy()
+    failing = false
+    await waitFor(() => expect(screen.queryByTestId('save-failed')).toBeNull(), { timeout: 8000 })
+    expect(plat.store.names()).toContain('queue')
+  }, 12000)
+
+  it('问题 6：发成功之后关掉再开：卡片上仍显示已记录，回执加密落地在 receipts 里', async () => {
+    const first = await ready()
+    await record()
+    expect(firstReceipt().dataset.state).toBe('sent')
+    expect(plat.store.names()).toContain('receipts')
+    first.unmount()
+    gw.flags.down = true
+    mountWith()
+    await settle(100)
+    const r = firstReceipt()
+    expect(r.dataset.state).toBe('sent')
+    expect(r.textContent).toContain('共 30 条')
+    // 已经记过的卡不直接给三个按钮
+    expect(within(screen.getAllByTestId('today-card')[0]).queryByText('不照做')).toBeNull()
+  })
+
+  it('问题 11：证书错误和连不上的提示不同', async () => {
+    mountWith()
+    await settle()
+    gw.flags.tls = true
+    fireEvent.change(screen.getByTestId('pair-code'), { target: { value: gw.code } })
+    fireEvent.click(screen.getByTestId('pair-submit'))
+    await settle(80)
+    expect(screen.getByTestId('pair-error').textContent).toContain('证书没有通过校验')
+    gw.flags.tls = false
+    gw.flags.down = true
+    fireEvent.change(screen.getByTestId('pair-code'), { target: { value: gw.code } })
+    fireEvent.click(screen.getByTestId('pair-submit'))
+    await settle(80)
+    expect(screen.getByTestId('pair-error').textContent).toContain('联系不上家里的电脑')
+    expect(screen.getByTestId('pair-error').textContent).not.toContain('证书')
+    gw.flags.down = false
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    gw.flags.tls = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(screen.getByTestId('notice-tls')).toBeTruthy(), { timeout: 5000 })
+    expect(screen.getByTestId('notice-tls').textContent).toContain('证书没有通过校验')
+    expect(screen.getByTestId('notice-tls').dataset.tone).toBe('strong')
   })
 })
 

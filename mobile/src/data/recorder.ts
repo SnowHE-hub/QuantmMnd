@@ -1,26 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActionReceipt, ActionRequest, ViewRef } from '../contract/types'
+import { IDEM_RE } from '../contract/types'
 import type { Draft } from '../components/RecordSheet'
 import { APP_VERSION } from '../copy/words'
 import { GatewayError, newIdem, type Gateway } from './gateway'
 
 // 记录和"显示"回执的发件箱。
 //
-// 规矩（后端 Judge B2 的 BL-2、增补 W13.3 第 4 条）：
+// 规矩（后端 Judge B2 的 BL-2、增补 W13.3 第 4 条、客户端 Judge C3 的 BL-2 和第 5 节）：
 // 1. 一条记录一旦由用户确认，就带着它的幂等编号进发件箱，并且落地。之后不管发了几次，都用同一个编号。
 // 2. 发送失败不丢记录、不换编号：留在发件箱里，稍后原样重发，直到拿到确认，或者收到明确的拒绝。
-//    可重试的失败：连不上、超时、5xx、429、401 clock（手机时间不对）。
-//    明确的拒绝：其余 4xx（格式不对、版本对不上、退路模式下同一编号内容不同的 409 等）。这时这条记录标为"没有记录"并写明原因。
-// 3. 重放语义以网关为准：同一个编号、同样的内容，网关返回第一次的结果并标 replay；客户端照常当作已确认。
+//    可重试的失败：连不上、超时、5xx、429、401 clock（手机时间不对）、2xx 但读不懂，
+//    以及**不是网关自己答复的** 3xx、4xx（中继或 nginx 回的 302、403、404、408 之类：响应体不是网关的 JSON 外层）。
+//    明确的拒绝：网关自己答复的其余 4xx（格式不对、版本对不上、退路模式下同一编号内容不同的 409 等）。
+// 3. 明确被拒的记录不能无声消失：转进"没记成的记录"区并落地（加密），写明原因，
+//    在决策日志页列出来，直到用户自己点掉。重开应用之后还在。
+// 4. 重放语义以网关为准：同一个编号、同样的内容，网关返回第一次的结果并标 replay；客户端照常当作已确认。
 //    同一个编号、内容不同：退路模式回 409（按明确的拒绝处理）；用户链模式返回第一次的结果并标 replay
 //    （按已确认处理，回执上写明"账本里以第一次收到的内容为准"）。客户端自己从不拿旧编号发新内容。
-// 4. 对同一张卡，"显示"回执排在动作前面，收到确认之后才发动作（主控裁决）。
+// 5. 对同一张卡，"显示"回执排在动作前面，收到确认之后才发动作（主控裁决）。
 //    回执没有得到确认，动作就留在发件箱里等：先补发回执，确认之后再发动作。
-//    回执被网关明确拒绝（例如版本对不上）时，它后面那张卡的动作不发，标为"没有记录"并写明原因。
-//    所以从这里发出去的动作，不会是"没有看到显示回执"的。
-//    例外：503 且代号是 calendar（服务器定不了截止时刻，mobile_gateway.md 4.2）。这不是等几秒就会好的事，
-//    不按上面的间隔反复重发：记录留在发件箱里，写明"服务器暂时无法确定截止时间"，等下一次同步成功之后再用原编号发。
-// 5. 网关回 401 revoked：发件箱清空，不再发任何东西，并通知上层清空本地缓存和密钥。
+//    回执被网关明确拒绝（例如版本对不上）时，它后面那张卡的动作不发，按第 3 条转进"没记成的记录"区。
+// 6. 503 且代号是 calendar（服务器定不了截止时刻）：不按间隔反复重发，等下一次同步成功之后再用原编号发一次。
+// 7. 队头不能永远堵着：同一条记录连续 STUCK_AFTER 次遇到 calendar、或连续 STUCK_AFTER 次拿到读不懂的 2xx，
+//    就把它移到"需处理"区（同样落地、同样在决策日志页列出），后面的照常发。需处理的记录可以由用户放回发件箱重发（编号不变），或点掉。
+// 8. 发成功的回执也落地：导出一天只有一两次，在快照里出现之前，重开应用后卡片上仍然看得出已经记过。
+// 9. 落地失败不吞掉：发件箱或上面两个区写盘失败时，界面提示"未能保存，请勿关闭应用"，并隔几秒重试写盘，直到写成。
+// 10. 网关回 401 revoked：发件箱和各区清空，不再发任何东西，并通知上层清空本地缓存和密钥。
 //
 // 发件箱按顺序发：队头没有结果，后面的不发。
 
@@ -30,7 +36,10 @@ export type RecordEntry =
   | { state: 'sent'; req: ActionRequest; receipt: ActionReceipt }
   /** 在发件箱里等着发。尚未写入账本。retry 不为空表示已经试过、没发成，写的是原因 */
   | { state: 'queued'; req: ActionRequest; retry?: string }
+  /** 被网关明确拒绝。没有记录 */
   | { state: 'rejected'; req: ActionRequest; reason: string }
+  /** 试了几次都没有结果，已经移出发件箱，等用户处理。不确定写没写进去 */
+  | { state: 'stuck'; req: ActionRequest; reason: string }
 
 export type Records = Record<string, RecordEntry[]>
 
@@ -42,11 +51,28 @@ export interface CardRef {
 
 export type QueueItem = { kind: 'seen'; card: CardRef } | { kind: 'act'; req: ActionRequest }
 
-/** 发件箱的落地。真机上是加密存储；不给就只在内存里 */
-export interface QueuePersist {
-  load(): Promise<QueueItem[]>
-  save(items: QueueItem[]): Promise<void>
+/** 没记成的记录：被拒的（rejected），和试了几次没有结果、需要处理的（stuck） */
+export interface Parked {
+  kind: 'rejected' | 'stuck'
+  req: ActionRequest
+  reason: string
+  /** 移进来的时刻（手机的钟），只用于显示 */
+  at: string
 }
+
+/** 发成功、还没有在快照里出现的记录 */
+export interface SentRecord {
+  req: ActionRequest
+  receipt: ActionReceipt
+}
+
+export interface ListStore<T> {
+  load(): Promise<T[]>
+  save(items: T[]): Promise<void>
+}
+
+/** 发件箱的落地。真机上是加密存储；不给就只在内存里 */
+export type QueuePersist = ListStore<QueueItem>
 
 export interface RecorderOptions {
   /** 网关回 401 且代号是 revoked 时调用：上层要清空本地缓存和密钥 */
@@ -54,52 +80,118 @@ export interface RecorderOptions {
   /** 网关拒绝了一次请求（吊销除外）。上层用它显示"手机时间与电脑相差过大"之类的提示 */
   onRejected?: (e: GatewayError) => void
   persist?: QueuePersist
+  /** "没记成的记录"区的落地 */
+  parkedStore?: ListStore<Parked>
+  /** 发成功的回执的落地 */
+  sentStore?: ListStore<SentRecord>
+  /**
+   * 快照的决策日志里已经有的记录，写成"序号:哈希前 8 位"（见 receiptKey）。发成功的回执在这里出现之后就不用再留。
+   * 只比序号不够：主链和用户链各有各的序号。
+   */
+  knownSeqs?: ReadonlySet<string>
   /** 发送失败后隔多久再试，毫秒。依次取用，最后一个一直用下去 */
   retryDelaysMs?: number[]
+  /** 写盘失败后隔多久再写，毫秒 */
+  saveRetryMs?: number
   /** 每次同步成功后变一次的值（上次同步成功的时刻）。因为 calendar 停下来的发件箱，等它变了才再发 */
   syncKey?: string | null
+  now?: () => Date
 }
 
 export const CLOCK_REASON = '手机时间与电脑相差过大，电脑拒绝了这次请求，没有记录。把手机时间调准后会自动重发'
 export const CALENDAR_REASON = '服务器暂时无法确定截止时间，没有写入。这条记录留在待发队列里，下次同步之后用同一个编号再发'
+export const RELAY_REASON = '连接异常：收到的不是家里电脑的答复（可能是中继或网络设备回的）。稍后用同一个编号自动重发'
 export const DEFAULT_RETRY_MS = [5000, 15000, 60000]
+/** 同一条记录连续这么多次没有结果，就移到"需处理"区，不再挡着后面的 */
+export const STUCK_AFTER = 3
+/** 发成功的回执最多留这么久 */
+export const SENT_KEEP_MS = 7 * 24 * 3600 * 1000
+
+/** 一条记录在账本里的标识：序号加哈希前 8 位 */
+export function receiptKey(seq: number, hash: string): string {
+  return `${seq}:${hash.slice(0, 8)}`
+}
 
 /** 503 且代号是 calendar：服务器定不了截止时刻。留在队列里，但不按间隔反复重发，等下一次同步 */
 export function isCalendarHold(e: unknown): boolean {
   return e instanceof GatewayError && e.httpStatus === 503 && e.code === 'calendar'
 }
 
+/** 2xx 但响应读不懂：不知道写没写进去 */
+export function isUnreadable(e: unknown): boolean {
+  return e instanceof GatewayError && e.httpStatus >= 200 && e.httpStatus < 300
+}
+
 /** 这个失败值不值得原样重发 */
 export function isRetryable(e: unknown): boolean {
   if (!(e instanceof GatewayError)) return true // 连不上、超时、证书问题：没有拿到网关的任何答复
-  if (e.httpStatus === 401) return e.code === 'clock'
+  if (e.httpStatus === 401 && e.fromGateway) return e.code === 'clock'
   if (e.httpStatus === 429 || e.httpStatus >= 500 || e.httpStatus === 0) return true
   // 2xx 但响应读不懂：不知道写没写进去，用同一个编号重发，由网关按重放处理
-  if (e.httpStatus >= 200 && e.httpStatus < 300) return true
+  if (isUnreadable(e)) return true
+  // 3xx，以及不是网关自己答复的 4xx：中继或网络设备回的，不算被拒
+  if (e.httpStatus < 400 || !e.fromGateway) return true
   return false
 }
 
 function retryText(e: unknown): string {
-  if (e instanceof GatewayError && e.code === 'clock') return CLOCK_REASON
+  if (e instanceof GatewayError && e.code === 'clock' && e.fromGateway) return CLOCK_REASON
   if (e instanceof GatewayError && e.httpStatus === 429) return '请求太频繁，电脑没有收。稍后自动重发'
   if (e instanceof GatewayError && e.httpStatus >= 500) return '家里的电脑出了错，不确定写没写进去。稍后用同一个编号自动重发'
+  if (isUnreadable(e)) return '电脑的答复读不懂，不确定写没写进去。稍后用同一个编号自动重发'
+  if (e instanceof GatewayError && e.httpStatus !== 0) return RELAY_REASON
   return '没有发出去。稍后用同一个编号自动重发'
 }
 
 function seenKey(card: CardRef): string {
   return `${card.view_ref.ref_kind}|${card.view_ref.ref}|${card.item_id}`
 }
+const cardOf = (req: ActionRequest): CardRef => ({ item_id: req.item_id, view_ref: req.view_ref })
+
+const isViewRef = (v: unknown): v is ViewRef =>
+  typeof v === 'object' && v !== null && typeof (v as ViewRef).ref_kind === 'string' && typeof (v as ViewRef).ref === 'string'
+const isReq = (r: unknown): r is ActionRequest => {
+  const x = r as ActionRequest
+  return typeof r === 'object' && r !== null && typeof x.idem === 'string' && IDEM_RE.test(x.idem) && typeof x.item_id === 'string' && isViewRef(x.view_ref) && typeof x.did === 'string'
+}
+
+/** 落地的发件箱里读回来的一项是不是合规。不合规的不发（结构只会在应用升级改了写法之后才对不上） */
+export function isQueueItem(x: unknown): x is QueueItem {
+  if (typeof x !== 'object' || x === null) return false
+  const q = x as { kind?: unknown; card?: unknown; req?: unknown }
+  if (q.kind === 'seen') {
+    const c = q.card as CardRef | undefined
+    return typeof c === 'object' && c !== null && typeof c.item_id === 'string' && isViewRef(c.view_ref)
+  }
+  return q.kind === 'act' && isReq(q.req)
+}
+const isParked = (x: unknown): x is Parked => {
+  const p = x as Parked
+  return typeof x === 'object' && x !== null && (p.kind === 'rejected' || p.kind === 'stuck') && isReq(p.req) && typeof p.reason === 'string' && typeof p.at === 'string'
+}
+const isSent = (x: unknown): x is SentRecord => {
+  const s = x as SentRecord
+  return typeof x === 'object' && x !== null && isReq(s.req) && typeof s.receipt === 'object' && s.receipt !== null && typeof s.receipt.seq === 'number' && typeof s.receipt.recorded_at === 'string'
+}
+
+type Area = 'queue' | 'parked' | 'sent'
 
 export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOptions = {}) {
   const [records, setRecords] = useState<Records>({})
   const [queued, setQueued] = useState(0)
-  const [loaded, setLoaded] = useState(opts.persist === undefined)
+  const [parked, setParked] = useState<Parked[]>([])
+  const [saveFailed, setSaveFailed] = useState(false)
+  const hasStores = opts.persist !== undefined || opts.parkedStore !== undefined || opts.sentStore !== undefined
+  const [loaded, setLoaded] = useState(!hasStores)
   const queue = useRef<QueueItem[]>([])
+  const parkedRef = useRef<Parked[]>([])
+  const sentRef = useRef<SentRecord[]>([])
   /** 这一版的这张卡，回执已经确认过，或者已经在发件箱里 */
   const seenKnown = useRef(new Set<string>())
-  const flushing = useRef(false)
   const revoked = useRef(false)
   const attempts = useRef(0)
+  /** 每条记录（按幂等编号；回执按它的键）连续没有结果的次数 */
+  const tries = useRef(new Map<string, number>())
   /** 队头发送失败，正在等定时重试 */
   const waiting = useRef(false)
   /** 队头遇到 503 calendar：停下来，等下一次同步成功 */
@@ -123,89 +215,170 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
     })
   }, [])
 
+  // ---- 落地：写不成不吞掉，隔几秒再写，直到写成 ----
+  const dirty = useRef(new Set<Area>())
+  const saveTimer = useRef<number | undefined>(undefined)
+  const alive = useRef(true)
+  const writing = useRef(false)
+  const writeOut = useCallback(async () => {
+    if (writing.current) return
+    writing.current = true
+    try {
+      const o = optsRef.current
+      const jobs: [Area, (() => Promise<void>) | undefined][] = [
+        ['queue', o.persist ? () => o.persist!.save([...queue.current]) : undefined],
+        ['parked', o.parkedStore ? () => o.parkedStore!.save([...parkedRef.current]) : undefined],
+        ['sent', o.sentStore ? () => o.sentStore!.save([...sentRef.current]) : undefined],
+      ]
+      const failed = new Set<Area>()
+      // 写的过程中又有变动会重新标上，所以转到没有新标记为止
+      for (let round = 0; round < 20; round++) {
+        const todo = jobs.filter(([name]) => dirty.current.has(name) && !failed.has(name))
+        if (todo.length === 0) break
+        for (const [name, job] of todo) {
+          dirty.current.delete(name)
+          if (!job || revoked.current) continue
+          try {
+            await job()
+          } catch {
+            failed.add(name)
+          }
+        }
+      }
+      for (const name of failed) dirty.current.add(name)
+    } finally {
+      writing.current = false
+    }
+    if (!alive.current) return
+    const bad = dirty.current.size > 0
+    setSaveFailed(bad)
+    window.clearTimeout(saveTimer.current)
+    if (bad) saveTimer.current = window.setTimeout(() => void writeOut(), optsRef.current.saveRetryMs ?? 3000)
+  }, [])
+  const touch = useCallback(
+    (name: Area) => {
+      dirty.current.add(name)
+      void writeOut()
+    },
+    [writeOut],
+  )
+
   /** 发件箱每次变动之后调用：更新计数并落地 */
   const changed = useCallback(() => {
     setQueued(queue.current.length)
-    void optsRef.current.persist?.save([...queue.current]).catch(() => undefined)
-  }, [])
+    touch('queue')
+  }, [touch])
 
-  const handleRevoked = useCallback(
-    (e: unknown): boolean => {
-      if (!(e instanceof GatewayError) || e.httpStatus !== 401 || e.code !== 'revoked') return false
-      if (!revoked.current) {
-        revoked.current = true
-        queue.current = []
-        seenKnown.current.clear()
-        // 界面上的待发、已记录字样也一起清掉：设备已经不是这台了
-        setRecords({})
-        changed()
-        optsRef.current.onRevoked?.()
-      }
-      return true
+  /** 把一条记录转进"没记成的记录"区并落地 */
+  const park = useCallback(
+    (kind: Parked['kind'], req: ActionRequest, reason: string) => {
+      const at = (optsRef.current.now ? optsRef.current.now() : new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z')
+      parkedRef.current = [...parkedRef.current.filter((x) => x.req.idem !== req.idem), { kind, req, reason, at }]
+      setParked(parkedRef.current)
+      put(req.item_id, req.idem, kind === 'rejected' ? { state: 'rejected', req, reason } : { state: 'stuck', req, reason })
+      touch('parked')
     },
-    [changed],
+    [put, touch],
   )
+
+  const handleRevoked = useCallback((e: unknown): boolean => {
+    // 只有网关自己回的 401 加代号 revoked 才算吊销；别的状态码带这个词、或者不是网关的答复，都不清空
+    if (!(e instanceof GatewayError) || e.httpStatus !== 401 || e.code !== 'revoked' || !e.fromGateway) return false
+    if (!revoked.current) {
+      revoked.current = true
+      queue.current = []
+      parkedRef.current = []
+      sentRef.current = []
+      dirty.current.clear()
+      window.clearTimeout(saveTimer.current)
+      seenKnown.current.clear()
+      // 界面上的待发、已记录字样也一起清掉：设备已经不是这台了
+      setRecords({})
+      setParked([])
+      setSaveFailed(false)
+      setQueued(0)
+      optsRef.current.onRevoked?.()
+    }
+    return true
+  }, [])
 
   const flushRef = useRef<() => Promise<void>>(async () => undefined)
 
   /** 按顺序发。队头成功或被明确拒绝才轮到下一条；可重试的失败就停下，稍后从同一条接着发。 */
   const run = useCallback(async () => {
-    flushing.current = true
     waiting.current = false
     window.clearTimeout(timer.current)
     let again = false
-    try {
-      while (onlineRef.current && !revoked.current && !held.current && queue.current.length > 0) {
-        const item = queue.current[0]
-        try {
-          if (item.kind === 'seen') {
-            const c = item.card
-            await gatewayRef.current.seen({ ref_kind: c.view_ref.ref_kind, ref: c.view_ref.ref, item_id: c.item_id, client: APP_VERSION })
+    /** 连续没有结果的次数加一；到了上限返回 true */
+    const strike = (key: string): boolean => {
+      const n = (tries.current.get(key) ?? 0) + 1
+      tries.current.set(key, n)
+      return n >= STUCK_AFTER
+    }
+    while (onlineRef.current && !revoked.current && !held.current && queue.current.length > 0) {
+      const item = queue.current[0]
+      const key = item.kind === 'seen' ? seenKey(item.card) : item.req.idem
+      /** 队头是回执而它没有结果：这张卡这一版的动作不能在没有回执的情况下发出去，全部转进"没记成"区 */
+      const parkActsOf = (card: CardRef, kind: Parked['kind'], reason: string) => {
+        const k = seenKey(card)
+        seenKnown.current.delete(k)
+        queue.current = queue.current.filter((q, i) => {
+          if (i === 0 || q.kind !== 'act' || seenKey(cardOf(q.req)) !== k) return true
+          park(kind, q.req, reason)
+          return false
+        })
+      }
+      try {
+        if (item.kind === 'seen') {
+          const c = item.card
+          await gatewayRef.current.seen({ ref_kind: c.view_ref.ref_kind, ref: c.view_ref.ref, item_id: c.item_id, client: APP_VERSION })
+        } else {
+          put(item.req.item_id, item.req.idem, { state: 'sending', req: item.req })
+          const res = await gatewayRef.current.act(item.req)
+          if (res.status !== 'ok' || res.data === null) throw new GatewayError(422, res.reason ?? '没有记录成功')
+          put(item.req.item_id, item.req.idem, { state: 'sent', req: item.req, receipt: res.data })
+          sentRef.current = [...sentRef.current.filter((s) => s.req.idem !== item.req.idem), { req: item.req, receipt: res.data }]
+          touch('sent')
+        }
+        attempts.current = 0
+        tries.current.delete(key)
+      } catch (e) {
+        if (handleRevoked(e)) break
+        if (e instanceof GatewayError) optsRef.current.onRejected?.(e)
+        if (isCalendarHold(e) && item.kind === 'act') {
+          if (strike(key)) {
+            // 这张卡服务器一直定不了截止时刻：移到"需处理"区，后面的照常发
+            park('stuck', item.req, `服务器连续 ${STUCK_AFTER} 次无法确定这张卡的截止时间，没有写入。已移出待发队列`)
+            tries.current.delete(key)
           } else {
-            put(item.req.item_id, item.req.idem, { state: 'sending', req: item.req })
-            const res = await gatewayRef.current.act(item.req)
-            if (res.status !== 'ok' || res.data === null) throw new GatewayError(422, res.reason ?? '没有记录成功')
-            put(item.req.item_id, item.req.idem, { state: 'sent', req: item.req, receipt: res.data })
-          }
-          attempts.current = 0
-        } catch (e) {
-          if (handleRevoked(e)) break
-          if (e instanceof GatewayError) optsRef.current.onRejected?.(e)
-          if (isCalendarHold(e)) {
             // 留在队头，编号不变；不排定时重发，等下一次同步成功再发。
             held.current = true
             for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: CALENDAR_REASON })
             break
           }
-          if (isRetryable(e)) {
-            // 不丢、不换编号：这一条留在队头，稍后原样重发。
-            // 队头卡住了，后面的也都在等：给每条待发的动作写上原因。
-            const why = retryText(e)
-            for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: why })
-            again = true
-            break
-          }
-          // 明确的拒绝。动作被拒就如实标出来。
-          // 回执被拒：这张卡这一版的动作不能在没有回执的情况下发出去，一并标为没有记录，从发件箱里拿掉。
+        } else if (isUnreadable(e) && strike(key)) {
+          const why = `电脑连续 ${STUCK_AFTER} 次的答复都读不懂，不确定写没写进去。已移出待发队列`
+          if (item.kind === 'seen') parkActsOf(item.card, 'stuck', `显示回执没有得到确认（${why}），这条记录没有发出`)
+          else park('stuck', item.req, why)
+          tries.current.delete(key)
+        } else if (isRetryable(e)) {
+          // 不丢、不换编号：这一条留在队头，稍后原样重发。
+          // 队头卡住了，后面的也都在等：给每条待发的动作写上原因。
+          const why = retryText(e)
+          for (const q of queue.current) if (q.kind === 'act') put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: why })
+          again = true
+          break
+        } else {
+          // 明确的拒绝：如实标出来，并转进"没记成的记录"区留痕。
           const why = e instanceof GatewayError ? e.message : '没有记录'
-          if (item.kind === 'seen') {
-            const key = seenKey(item.card)
-            seenKnown.current.delete(key)
-            queue.current = queue.current.filter((q, i) => {
-              if (i === 0 || q.kind !== 'act' || seenKey({ item_id: q.req.item_id, view_ref: q.req.view_ref }) !== key) return true
-              put(q.req.item_id, q.req.idem, { state: 'rejected', req: q.req, reason: `显示回执被电脑拒绝（${why}），这条记录没有发出` })
-              return false
-            })
-          } else {
-            put(item.req.item_id, item.req.idem, { state: 'rejected', req: item.req, reason: why })
-          }
+          if (item.kind === 'seen') parkActsOf(item.card, 'rejected', `显示回执被电脑拒绝（${why}），这条记录没有发出`)
+          else park('rejected', item.req, why)
+          tries.current.delete(key)
         }
-        if (revoked.current) break
-        queue.current.shift()
-        changed()
       }
-    } finally {
-      flushing.current = false
+      if (revoked.current) break
+      queue.current.shift()
+      changed()
     }
     if (again && !revoked.current) {
       waiting.current = true
@@ -213,7 +386,7 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
       attempts.current += 1
       timer.current = window.setTimeout(() => void flushRef.current(), d)
     }
-  }, [changed, delays, handleRevoked, put])
+  }, [changed, delays, handleRevoked, park, put, touch])
 
   /**
    * 同一时刻只有一轮在发。正在发的时候再叫：记下"还要再看一遍"，等的是同一轮，
@@ -265,6 +438,17 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
     [enqueueSeen, flush],
   )
 
+  const enqueueAct = useCallback(
+    (req: ActionRequest) => {
+      // 先有回执，再有动作：回执没发过就排在这条动作前面。两样一起进发件箱并落地，然后才开始发。
+      enqueueSeen(cardOf(req))
+      queue.current.push({ kind: 'act', req })
+      put(req.item_id, req.idem, held.current ? { state: 'queued', req, retry: CALENDAR_REASON } : { state: 'queued', req })
+      changed()
+    },
+    [changed, enqueueSeen, put],
+  )
+
   const commit = useCallback(
     async (card: CardRef, draft: Draft) => {
       const req: ActionRequest = {
@@ -281,40 +465,85 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
         put(card.item_id, req.idem, { state: 'rejected', req, reason: '这台设备已被吊销，没有记录' })
         return
       }
-      // 先有回执，再有动作：回执没发过就排在这条动作前面。两样一起进发件箱并落地，然后才开始发。
-      enqueueSeen(card)
-      queue.current.push({ kind: 'act', req })
-      put(card.item_id, req.idem, held.current ? { state: 'queued', req, retry: CALENDAR_REASON } : { state: 'queued', req })
-      changed()
+      enqueueAct(req)
       await flush()
     },
-    [changed, enqueueSeen, flush, put],
+    [enqueueAct, flush, put],
   )
 
-  // 应用重开后把落地的发件箱读回来：待发的动作重新显示成"待发"，编号不变。
+  /** 用户看过了，把"没记成的记录"里的一条点掉 */
+  const dismissParked = useCallback(
+    (idem: string) => {
+      parkedRef.current = parkedRef.current.filter((p) => p.req.idem !== idem)
+      setParked(parkedRef.current)
+      touch('parked')
+    },
+    [touch],
+  )
+
+  /** 把"需处理"的一条放回发件箱重发。编号不变：如果其实已经写进去了，网关按重放处理，不会多记 */
+  const retryParked = useCallback(
+    (idem: string) => {
+      const p = parkedRef.current.find((x) => x.req.idem === idem)
+      if (!p || p.kind !== 'stuck' || revoked.current) return
+      parkedRef.current = parkedRef.current.filter((x) => x.req.idem !== idem)
+      setParked(parkedRef.current)
+      touch('parked')
+      tries.current.delete(idem)
+      enqueueAct(p.req)
+      void flush()
+    },
+    [enqueueAct, flush, touch],
+  )
+
+  // 应用重开后把落地的东西读回来：待发的重新显示成"待发"（编号不变）；没记成的、已经发成的也照原样显示。
   useEffect(() => {
-    const p = optsRef.current.persist
-    if (!p) return
-    let alive = true
-    p.load().then(
-      (items) => {
-        if (!alive) return
-        queue.current = [...items, ...queue.current]
-        for (const it of items) {
-          if (it.kind === 'seen') seenKnown.current.add(seenKey(it.card))
-          else put(it.req.item_id, it.req.idem, { state: 'queued', req: it.req })
-        }
-        setQueued(queue.current.length)
-        setLoaded(true)
-      },
-      () => {
-        if (alive) setLoaded(true)
-      },
-    )
-    return () => {
-      alive = false
+    const o = optsRef.current
+    if (!o.persist && !o.parkedStore && !o.sentStore) return
+    let on = true
+    const safe = async <T,>(s: ListStore<T> | undefined, ok: (x: unknown) => x is T): Promise<T[]> => {
+      if (!s) return []
+      try {
+        const x: unknown = await s.load()
+        return Array.isArray(x) ? x.filter(ok) : []
+      } catch {
+        return []
+      }
     }
-  }, [put])
+    void Promise.all([safe(o.persist, isQueueItem), safe(o.parkedStore, isParked), safe(o.sentStore, isSent)]).then(([items, parkedItems, sentItems]) => {
+      if (!on) return
+      queue.current = [...items, ...queue.current]
+      for (const it of items) {
+        if (it.kind === 'seen') seenKnown.current.add(seenKey(it.card))
+        else put(it.req.item_id, it.req.idem, { state: 'queued', req: it.req })
+      }
+      parkedRef.current = [...parkedItems, ...parkedRef.current]
+      for (const p of parkedItems) put(p.req.item_id, p.req.idem, p.kind === 'rejected' ? { state: 'rejected', req: p.req, reason: p.reason } : { state: 'stuck', req: p.req, reason: p.reason })
+      setParked(parkedRef.current)
+      // 发成的回执：已经在快照的决策日志里出现的、太旧的，不再留
+      const nowMs = (optsRef.current.now ? optsRef.current.now() : new Date()).getTime()
+      const known = optsRef.current.knownSeqs
+      const keep = sentItems.filter((s) => !(known && known.has(receiptKey(s.receipt.seq, s.receipt.hash))) && nowMs - new Date(s.receipt.recorded_at).getTime() < SENT_KEEP_MS)
+      sentRef.current = [...keep, ...sentRef.current]
+      for (const s of keep) put(s.req.item_id, s.req.idem, { state: 'sent', req: s.req, receipt: s.receipt })
+      if (keep.length !== sentItems.length) touch('sent')
+      setQueued(queue.current.length)
+      setLoaded(true)
+    })
+    return () => {
+      on = false
+    }
+  }, [put, touch])
+
+  // 快照的决策日志里出现了：落地的那份回执可以不留了（这次运行里卡片上的显示不动）
+  const known = opts.knownSeqs
+  useEffect(() => {
+    if (!known || !loaded) return
+    const keep = sentRef.current.filter((s) => !known.has(receiptKey(s.receipt.seq, s.receipt.hash)))
+    if (keep.length === sentRef.current.length) return
+    sentRef.current = keep
+    touch('sent')
+  }, [known, loaded, touch])
 
   useEffect(() => {
     if (online && loaded) void flush()
@@ -331,7 +560,14 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
     void flush()
   }, [syncKey, flush])
 
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      window.clearTimeout(timer.current)
+      window.clearTimeout(saveTimer.current)
+    }
+  }, [])
 
-  return { records, markSeen, commit, flush, queued, pendingQueue: queue }
+  return { records, markSeen, commit, flush, queued, pendingQueue: queue, parked, dismissParked, retryParked, saveFailed }
 }

@@ -205,6 +205,7 @@ export const vActionReceipt = obj({
   seen: bool,
   n: num,
   batch_n: optional(num),
+  did: optional(str),
   items: arr(obj({ item_id: str, seq: num, hash: str })),
   replay: bool,
   receipt_where: str,

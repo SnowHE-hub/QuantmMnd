@@ -329,6 +329,11 @@ export interface ActionReceipt {
   n: number
   /** 同 n。后端 B3 起带这个字段 */
   batch_n?: number
+  /**
+   * 预留：重放时服务器第一次收到的 did。后端答应在重放的响应里带上，字段名以后端定的为准（现在按 did 读）。
+   * 有了它，用户链模式下"同一个编号内容不同"就能和正常重放分开。没有这个字段时照旧。
+   */
+  did?: string
   items: { item_id: string; seq: number; hash: string }[]
   /** 是不是同一个幂等编号的重放（没有新增） */
   replay: boolean

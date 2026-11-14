@@ -87,19 +87,35 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
       </div>
     )
   }
+  if (entry.state === 'stuck') {
+    return (
+      <div data-testid="receipt" data-state="stuck" className="mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
+        <span aria-hidden>▲ </span>
+        需处理：{mine}
+        <br />
+        {entry.reason}
+        <br />
+        这条记录不在待发队列里了，不会自动重发。到决策日志页的"没记成的记录"里，可以用同一个编号重发，或者清除。
+      </div>
+    )
+  }
   const r = entry.receipt
   const at = parseTs(r.recorded_at)
   const timing = r.timing === 'late' ? '已记为 late，不进主指标' : r.timing
   // 合并卡由服务器展开成 n 条。序号连续时写成一个范围，不连续就只写第一条和条数。
   const last = r.items.length > 0 ? r.items[r.items.length - 1].seq : r.seq
   // 合并卡只写进了一部分：不能显示成已记录。用同一个编号重发，电脑会从断点补完。
-  const written = Math.min(r.batch_n ?? r.n, r.n, r.items.length)
-  const partial = expectedN !== undefined && expectedN > 1 && written < expectedN
+  // 写进去几条：响应里的 batch_n、n、items 里不重复的条目数，三样取最小（不重复的条目数不会多于 items 的条数）。
+  const written = Math.min(r.batch_n ?? r.n, r.n, new Set(r.items.map((x) => x.item_id)).size)
+  const need = expectedN !== undefined && expectedN > 1 ? expectedN : 1
+  const partial = written < need
+  // 预留：重放的响应里带着第一次的 did，而且和这次选的不一样
+  const differs = r.replay && typeof r.did === 'string' && r.did !== entry.req.did
   if (partial) {
     return (
       <div data-testid="receipt" data-state="partial" className="num mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
         <span aria-hidden>▲ </span>
-        部分写入：已记 {written}/{expectedN} 条
+        部分写入：已记 {written}/{need} 条
         <br />
         你选的是：{mine}。这张卡还不算记完。
       </div>
@@ -117,6 +133,15 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
       <br />
       回执记在：{r.receipt_where}
       {r.replay ? '（这是重放，没有新增；账本里以第一次收到的内容为准）' : ''}
+      {differs ? (
+        <>
+          <br />
+          <span data-testid="replay-differs">
+            <span aria-hidden>▲ </span>
+            账本里第一次记的是"{r.did}"，和这次选的不一样。账本以第一次为准，这次选的没有写入。
+          </span>
+        </>
+      ) : null}
     </div>
   )
 }
@@ -162,9 +187,12 @@ export function TodayCard({
   const disabled = blockedReason !== null && !(canOverride && lateOverride)
   const hasEntries = entries.length > 0
   // 合并卡只记了一部分：服务器的状态写"部分写入"，或者条数自己就对不上。两种都不显示成照做。
-  const partialBefore =
-    card.my_status === '部分写入' ||
-    (card.recorded_items !== null && card.total_items !== null && card.recorded_items > 0 && card.recorded_items < card.total_items)
+  // 条数对不上的几种：两个数只有一个；已记的比总数少；总数和卡片自己的条数不一样。
+  const counts = card.recorded_items !== null || card.total_items !== null
+  const countsOff =
+    counts &&
+    (card.recorded_items === null || card.total_items === null || card.recorded_items < card.total_items || (card.merged && card.total_items !== card.n_items))
+  const partialBefore = card.my_status === '部分写入' || countsOff
   const showButtons = !hasEntries || again
 
   const right =

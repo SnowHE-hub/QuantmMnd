@@ -108,6 +108,10 @@ tasks.register('qmGenerateProbeRes') {
     def outDir = probeGenRes.get().asFile
     inputs.property('host', probeHost)
     inputs.property('ca', caPath ?: '')
+    // 输入按文件内容算，不只按路径：证书换了内容（轮换）而路径没变，也必须重新生成
+    if (caPath && new File(caPath.toString()).isFile()) {
+        inputs.file(new File(caPath.toString()))
+    }
     outputs.dir(outDir)
     doLast {
         if (!caPath) {
@@ -156,6 +160,10 @@ tasks.register('qmGenerateGwRes') {
     def outDir = gwGenRes.get().asFile
     inputs.property('host', gwHost)
     inputs.property('ca', gwCa ?: '')
+    // 输入按文件内容算，不只按路径：CA 轮换之后路径没变，也必须重新生成，不然包里还是旧 CA（Judge C3）
+    if (gwCa && new File(gwCa.toString()).isFile()) {
+        inputs.file(new File(gwCa.toString()))
+    }
     outputs.dir(outDir)
     onlyIf { gwHost }
     doLast {
@@ -201,21 +209,32 @@ tasks.register('qmGenerateGwRes') {
 }
 
 // 发布构建前检查签名的环境变量。口令不落在任何文件里。
+def qmCheckReleaseSigningNow = {
+    if (!relKs) {
+        throw new GradleException('发布构建要先设环境变量 QM_KEYSTORE（仓库之外的 keystore 路径）和 QM_KEYSTORE_PASS。见 mobile/README.md。')
+    }
+    def ks = new File(relKs).canonicalFile
+    if (!ks.isFile()) {
+        throw new GradleException("找不到 keystore：${ks}")
+    }
+    if (ks.toPath().startsWith(repoRootDir.toPath())) {
+        throw new GradleException('keystore 必须放在仓库之外。')
+    }
+    if (!System.getenv('QM_KEYSTORE_PASS')) {
+        throw new GradleException('没有设 QM_KEYSTORE_PASS。口令只从环境变量读，不写进任何文件。')
+    }
+}
 tasks.register('qmCheckReleaseSigning') {
-    doLast {
-        if (!relKs) {
-            throw new GradleException('发布构建要先设环境变量 QM_KEYSTORE（仓库之外的 keystore 路径）和 QM_KEYSTORE_PASS。见 mobile/README.md。')
-        }
-        def ks = new File(relKs).canonicalFile
-        if (!ks.isFile()) {
-            throw new GradleException("找不到 keystore：${ks}")
-        }
-        if (ks.toPath().startsWith(repoRootDir.toPath())) {
-            throw new GradleException('keystore 必须放在仓库之外。')
-        }
-        if (!System.getenv('QM_KEYSTORE_PASS')) {
-            throw new GradleException('没有设 QM_KEYSTORE_PASS。口令只从环境变量读，不写进任何文件。')
-        }
+    doLast { qmCheckReleaseSigningNow() }
+}
+// 上面那个任务可以被 -x qmCheckReleaseSigning 排除掉（Judge C3 实测：keystore 在仓库里也签了名）。
+// 所以检查不只挂在任务上：任务图定下来之后，只要这次要跑的任务里有本模块的任何发布打包任务，就当场检查，排除不掉。
+gradle.taskGraph.whenReady { graph ->
+    def releaseWork = graph.allTasks.any { t ->
+        t.project == project && t.name ==~ /(?i)(assemble|bundle|package|sign|install).*release.*/
+    }
+    if (releaseWork) {
+        qmCheckReleaseSigningNow()
     }
 }
 

@@ -11,7 +11,8 @@
 //   D 记录：过期快照上"仍要记为 late"，网关的临时账本里多出记录
 //   E 解锁门：模拟器没有锁屏密码，我的持仓不显示并写明原因
 //   F 时钟偏差：把模拟器时间拨快 20 分钟，页面提示手机时间与电脑相差过大
-//   G 缓存期限：断网并把时间拨快 25 小时，缓存不再显示并提示
+//   G0 缓存期限（进程一直活着）：不重启应用，断网并把时间拨快 25 小时，回到前台后内容消失、快照文件删掉
+//   G 缓存期限（冷启动）：断网并把时间拨快 25 小时，缓存不再显示并提示
 //   I 决策日志：读同步下来的真数据（不是示例）；设了锁屏密码并输对之后才显示
 //   H 吊销：网关吊销设备后，应用回到配对页，vault 目录清空
 // 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。
@@ -231,6 +232,33 @@ try {
   check('F1 手机时间拨快 20 分钟：提示手机时间与电脑相差过大', /手机时间与电脑相差过大/.test(t))
   check('F2 这时没有清掉任何东西', vault().includes('snapshot.bin') && !/配对这台手机/.test(t))
 
+  // ---- G0 缓存 24 小时：进程一直活着（Judge C3 的 BL-1） ----
+  // 不重启应用：断网，把时间拨快 25 小时，按 HOME 再回到应用。进程号不变，内容必须消失，快照文件必须删掉。
+  setClockOffset(0)
+  await restart()
+  t = await waitText(/合并 d+ 条/, 30000)
+  const pid0 = sh(`pidof ${PKG}; true`).trim()
+  sh('svc wifi disable')
+  sh('svc data disable')
+  await sleep(1500)
+  setClockOffset(25 * 3600 * 1000)
+  sh('input keyevent 3')
+  await sleep(1500)
+  sh(`am start -n ${ACT}`)
+  t = await waitText(/超过 24 小时/, 30000)
+  const pid1 = sh(`pidof ${PKG}; true`).trim()
+  check('G0a 进程没有重启（进程号不变）', pid0 !== '' && pid0 === pid1, `${pid0} → ${pid1}`)
+  check('G0b 进程活着过了 25 小时：内容消失，提示缓存已清掉', /超过 24 小时/.test(t) && !/合并 d+ 条/.test(t))
+  check('G0c 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'), vault().join(' '))
+  restoreClock()
+  sh('svc wifi enable')
+  sh('svc data enable')
+  await sleep(12000)
+  await restart()
+  // 网络刚恢复时第一次同步可能还连不上：应用自己会隔一阵再试，这里多等一会儿
+  t = await waitText(/合并 d+ 条/, 75000)
+  check('G0d 时间调回来、联上网之后重新同步到内容', /合并 d+ 条/.test(t))
+
   // ---- G 缓存 24 小时 ----
   // 断着网做：真实情形是手机离线超过一天。（联着网拨时间的话，网关会先以时钟不对拒绝，那是 F 核对的事）
   sh('svc wifi disable')
@@ -275,6 +303,7 @@ try {
   await sleep(2500)
   await restart()
   t = await waitText(/这台设备已被吊销|配对这台手机/, 20000)
+  check('H0 被吊销后回到的配对页，窗口也带 SECURE（Judge C3）', secureFlag() === true)
   check('H1 吊销后回到配对页，并写明已清空', /配对这台手机/.test(t) && /已被吊销/.test(t) && !/合并 \d+ 条/.test(t))
   check('H2 vault 目录清空', vault().length === 0, vault().join(' ') || '空')
   await restart()

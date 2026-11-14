@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Session, type Notice, type SessionState } from './app/session'
+import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
 import { dueLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
@@ -10,8 +10,10 @@ import { Bar, EmptyState } from './components/status'
 import type { SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
 import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
-import { useRecorder, type RecorderOptions } from './data/recorder'
-import { EMPTY_BUNDLE, makeClock, type Bundle } from './data/snapshot'
+import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
+import { EMPTY_BUNDLE, makeClock, readDoc, type Bundle } from './data/snapshot'
+import type { UsersDecisions } from './contract/types'
+import { vUsersDecisions } from './contract/validate'
 import { buildToday } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
@@ -121,8 +123,30 @@ export function Shell({
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
   const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
-  const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync) }), [recorder, sync])
-  const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, recorderOpts)
+  // 快照的决策日志里已经有的记录（序号加哈希）：发成功的回执在那里出现之后，手机上那份就不用再留
+  const knownSeqs = useMemo(() => {
+    const d = readDoc<UsersDecisions>(bundle, 'me', 'decisions.json', vUsersDecisions)?.env.data
+    return new Set((d?.days ?? []).flatMap((day) => day.items.map((it) => receiptKey(it.seq, it.hash))))
+  }, [bundle])
+  const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [recorder, sync, knownSeqs, usageClock])
+  const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed } = useRecorder(gateway, sync.online, recorderOpts)
+  // 合并卡应有的条数：决策日志页判断回执是不是只写进了一部分时要用
+  const expected = useMemo(() => Object.fromEntries(model.cards.filter((c) => c.merged).map((c) => [c.item_id, c.n_items])), [model])
+  // 每一页顶上：写盘失败、有没记成的记录。这两件事不能只藏在某一页里。
+  const recordBars = (
+    <>
+      {saveFailed ? (
+        <Bar tone="strong" testId="save-failed">
+          待发的记录未能保存到手机上，请勿关闭应用。正在重试保存；这时关掉应用，还没发出去的记录会丢。
+        </Bar>
+      ) : null}
+      {parked.length > 0 ? (
+        <Bar tone="amber" testId="parked-bar">
+          有 {parked.length} 条记录没有记成，账本里没有它们。到"决策"页最上面查看原因。
+        </Bar>
+      ) : null}
+    </>
+  )
   // 使用计数：只记打开次数和停留时间，只在本机
   const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
@@ -157,6 +181,7 @@ export function Shell({
         {tab === 'today' ? (
           <ErrorBoundary name="今日">
             {banner}
+            {recordBars}
             {gateBar}
             <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
           </ErrorBoundary>
@@ -164,6 +189,7 @@ export function Shell({
         {tab === 'ledger' ? (
           <ErrorBoundary name="账本">
             {banner}
+            {recordBars}
             <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
               {(
                 [
@@ -189,8 +215,20 @@ export function Shell({
         {tab === 'decisions' ? (
           <ErrorBoundary name="决策日志">
             {banner}
+            {recordBars}
             {gateBar}
-            <Decisions bundle={bundle} clock={clock} sync={sync} localZone={localZone} secure={gate} records={records} />
+            <Decisions
+              bundle={bundle}
+              clock={clock}
+              sync={sync}
+              localZone={localZone}
+              secure={gate}
+              records={records}
+              parked={parked}
+              expected={expected}
+              onDismissParked={dismissParked}
+              onRetryParked={retryParked}
+            />
           </ErrorBoundary>
         ) : null}
         {tab === 'judge' ? <NotBuilt title="裁判" /> : null}
@@ -198,6 +236,7 @@ export function Shell({
         {tab === 'me' ? (
           <ErrorBoundary name="我">
             {banner}
+            {recordBars}
             <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
               {(
                 [
@@ -385,11 +424,19 @@ function NoticeBar({ notice }: { notice: Notice | null }) {
 }
 
 /** 联网模式。platform 和 base 可以注入，测试里用内存实现和假的网关。 */
+/** 配对页也禁止截图：上面要输入配对码。不管是冷启动进来的，还是被吊销、本机清空之后回来的 */
+function SecurePairing({ children }: { children: ReactNode }) {
+  useSecureScreen(true)
+  return <>{children}</>
+}
+
 export function LiveApp({
   platform,
   base = '',
   clock,
   localZone,
+  syncRetryMs = DEFAULT_SYNC_RETRY_MS,
+  tickMs = 15000,
   reminders = noReminders,
   gatewayLabel = null,
 }: {
@@ -397,13 +444,18 @@ export function LiveApp({
   base?: string
   clock?: () => Date
   localZone?: string
+  /** 应用开着时同步失败后的自动重试间隔 */
+  syncRetryMs?: number[]
+  /** 定时器的间隔：刷新"现在"，查缓存期限 */
+  tickMs?: number
   /** 本地提醒的原生薄层；测试里给内存实现 */
   reminders?: Reminders
   /** 设置页里显示的网关地址 */
   gatewayLabel?: string | null
 }) {
   const [state, setState] = useState<SessionState | null>(null)
-  const session = useMemo(() => new Session(platform, { base, clock, onChange: setState }), [platform, base, clock])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const session = useMemo(() => new Session(platform, { base, clock, onChange: setState, syncRetryMs }), [platform, base, clock, syncRetryMs.join(',')])
   const [now, setNow] = useState(() => (clock ? clock() : new Date()))
 
   useEffect(() => {
@@ -411,21 +463,28 @@ export function LiveApp({
     void session.boot().then(() => {
       if (alive) void session.syncNow()
     })
-    const t = window.setInterval(() => setNow(clock ? clock() : new Date()), 15000)
-    // 回到前台时同步一次
+    // 定时：刷新"现在"，并查一次缓存有没有过 24 小时（进程可以活好几天，不能只在冷启动时查）
+    const t = window.setInterval(() => {
+      setNow(clock ? clock() : new Date())
+      void session.checkCache()
+    }, tickMs)
+    // 回到前台：先查缓存期限，再同步一次
     const onVis = () => {
-      if (document.visibilityState === 'visible') void session.syncNow()
+      if (document.visibilityState !== 'visible') return
+      setNow(clock ? clock() : new Date())
+      void session.checkCache().then(() => session.syncNow())
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
       alive = false
       window.clearInterval(t)
       document.removeEventListener('visibilitychange', onVis)
+      session.dispose()
     }
-  }, [session, clock])
+  }, [session, clock, tickMs])
 
   const recorder = useMemo<RecorderOptions>(
-    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.queue }),
+    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.queue, parkedStore: session.parked, sentStore: session.receipts }),
     [session],
   )
 
@@ -476,6 +535,7 @@ export function LiveApp({
             {wiped === 'repair' ? '要继续用，在电脑上生成新的配对码，在下面重新配对。' : ''}
           </Bar>
         ) : null}
+        <SecurePairing>
         <Pairing
           revoked={state.phase === 'revoked'}
           onPair={async (code, name) => {
@@ -487,6 +547,7 @@ export function LiveApp({
             return r
           }}
         />
+        </SecurePairing>
       </div>
     )
   }

@@ -924,7 +924,7 @@ describe('卡片上的回执', () => {
   })
 
   it('服务器给出不认识的记录状态：原样显示，不猜', () => {
-    const c = { ...merged(), my_status: '以后才有的状态' }
+    const c = { ...merged(), my_status: '以后才有的状态', recorded_items: 30, total_items: 30 }
     render(<TodayCard {...base} card={c} entries={[]} />)
     expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：以后才有的状态')
   })

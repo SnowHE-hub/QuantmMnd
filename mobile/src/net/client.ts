@@ -82,18 +82,25 @@ export class GwClient {
     if (res.status >= 200 && res.status < 300) return { status: res.status, headers: res.headers, bytes: res.body }
     let reason = `网关拒绝了这个请求（${res.status}）`
     let code: string | null = null
+    // 只有响应体是网关自己的 JSON 外层（带 status 和 reason）才算网关的答复。
+    // 中继或 nginx 自己回的错误页不是：原因和代号都不采信。
+    let fromGateway = false
     try {
-      const j = JSON.parse(DEC.decode(res.body)) as { reason?: unknown; code?: unknown }
-      if (typeof j.reason === 'string') reason = j.reason
-      if (typeof j.code === 'string') code = j.code
+      const j = JSON.parse(DEC.decode(res.body)) as { status?: unknown; reason?: unknown; code?: unknown } | null
+      if (typeof j === 'object' && j !== null && typeof j.status === 'string' && typeof j.reason === 'string') {
+        fromGateway = true
+        reason = j.reason
+        if (typeof j.code === 'string') code = j.code
+      }
     } catch {
       // 响应体不是 JSON：只留状态码
     }
-    if (res.status === 401 && code === 'revoked') {
+    if (!fromGateway) reason = `连接异常：收到的不是家里电脑的答复（${res.status}）`
+    if (res.status === 401 && code === 'revoked' && fromGateway) {
       this.o.store.clear()
       this.o.onRevoked?.()
     }
-    throw new GatewayError(res.status, reason, code)
+    throw new GatewayError(res.status, reason, code, fromGateway)
   }
 
   /** 发请求并把响应当作网关的 JSON 外层来读；data 过一遍结构校验 */

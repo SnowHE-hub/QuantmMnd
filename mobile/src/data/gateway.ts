@@ -18,6 +18,11 @@ export class GatewayError extends Error {
     message: string,
     /** 网关给的代号，例如 revoked、version、not_yet */
     public readonly code: string | null = null,
+    /**
+     * 这个答复是不是网关自己给的（响应体是网关的 JSON 外层，带 status 和 reason）。
+     * 中继或 nginx 自己回的 302、403、404、408 之类不是：那些不算网关的判断，记录不能因此算作被拒。
+     */
+    public readonly fromGateway: boolean = true,
   ) {
     super(message)
   }

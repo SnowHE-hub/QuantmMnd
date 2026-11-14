@@ -316,7 +316,7 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('error-state')).toBeTruthy()
   })
 
-  it('这次打开之后记下的排在最上面', () => {
+  it('在手机上记下、还没有进快照的排在最上面', () => {
     const c = { item_id: 'pv:3fa9c1d2e4b5a6f7:r01', view_ref: { ref_kind: 'view', ref: '3fa9c1d2e4b5a6f7' } }
     render(
       <Decisions
@@ -332,7 +332,7 @@ describe('决策日志（读 me/decisions.json）', () => {
         }}
       />,
     )
-    expect(screen.getByTestId('decisions').textContent).toContain('这次打开之后记下的')
+    expect(screen.getByTestId('decisions').textContent).toContain('在手机上记下、还没有进快照的')
     expect(screen.getByTestId('receipt').textContent).toContain('已记录 · 第 143 条')
   })
 })

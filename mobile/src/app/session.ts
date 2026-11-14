@@ -1,11 +1,12 @@
 import type { SyncState } from '../contract/types'
 import { GatewayError, type Gateway } from '../data/gateway'
-import type { QueueItem, QueuePersist } from '../data/recorder'
+import type { ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
 import { EMPTY_BUNDLE, readLatest, type Bundle } from '../data/snapshot'
 import { GwClient, HttpGateway, memoryDeviceStore, pair, type DeviceStore } from '../net/client'
 import { IDEM_RE } from '../contract/types'
 import { SyncError, syncSnapshot } from '../net/sync'
 import { TransportError, type Platform } from '../platform/types'
+import { parseTs } from '../util/time'
 import { parseUsage, type UsageStore } from './usage'
 
 // 联网模式下的一次会话：配对、读回加密缓存、同步、吊销。不依赖界面框架，便于单独测试。
@@ -14,10 +15,16 @@ import { parseUsage, type UsageStore } from './usage'
 //   device    设备编号。私钥不在这里，在 Keystore 里，应用拿不到。
 //   snapshot  上一次同步下来的整份快照。只留 24 小时：超过就删掉，不再显示。
 //   queue     离线时待发的回执和动作。
+//   parked    没记成的记录：被电脑明确拒绝的，和试了几次没有结果、等用户处理的。用户点掉才删。
+//   receipts  发成功、还没有在快照里出现的回执：重开应用后卡片上仍看得出已经记过。
 //   usage     使用计数（打开次数和停留时间，按北京日期分天）。只在本机，不上传。
 // 设备被吊销或本机清空时四样连同两把密钥一起清掉。
 
 export const CACHE_TTL_MS = 24 * 3600 * 1000
+/** 手机时间比缓存的保存时刻还早这么多：时间被往回拨了，缓存同样按过期处理（与原生存储的口径相同） */
+export const CLOCK_BACK_MS = 60 * 1000
+/** 应用开着时同步失败，隔多久自动再试。依次取用，最后一个一直用下去 */
+export const DEFAULT_SYNC_RETRY_MS = [15000, 30000, 60000, 120000, 300000]
 
 export type Notice =
   /** 被网关以 clock 拒绝：手机时间与电脑相差过大 */
@@ -52,32 +59,54 @@ export class Session {
   private readonly client: GwClient
   readonly gateway: Gateway
   readonly queue: QueuePersist
+  readonly parked: ListStore<Parked>
+  readonly receipts: ListStore<SentRecord>
   readonly usage: UsageStore
+  /** 每次吊销或本机清空加一。跨过 await 的操作回来时发现它变了，就不能再往存储里写东西 */
+  private epoch = 0
+  private failures = 0
+  private retryTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly p: Platform,
-    private readonly o: { base: string; clock?: () => Date; onChange?: (s: SessionState) => void },
+    private readonly o: {
+      base: string
+      clock?: () => Date
+      onChange?: (s: SessionState) => void
+      /** 应用开着时同步失败后的自动重试间隔；不给就不自动重试 */
+      syncRetryMs?: number[]
+    },
   ) {
     this.client = new GwClient({ base: o.base, transport: p.transport, store: this.devices, clock: o.clock, onRevoked: () => void this.revoke() })
     this.gateway = new HttpGateway(this.client)
-    this.queue = {
+    this.queue = this.listStore<QueueItem>('queue')
+    this.parked = this.listStore<Parked>('parked')
+    this.receipts = this.listStore<SentRecord>('receipts')
+    this.usage = this.initUsage()
+  }
+
+  /** 一份加密落地的列表。空了就删文件。吊销或清空之后不再写回去 */
+  private listStore<T>(name: string): ListStore<T> {
+    return {
       load: async () => {
-        const r = await p.store.get('queue')
+        const r = await this.p.store.get(name)
         if (r.kind !== 'found') return []
         try {
           const x: unknown = JSON.parse(r.data)
-          return Array.isArray(x) ? (x as QueueItem[]) : []
+          return Array.isArray(x) ? (x as T[]) : []
         } catch {
           return []
         }
       },
       save: async (items) => {
         if (this.state.phase !== 'ready') return
-        if (items.length === 0) await p.store.remove('queue')
-        else await p.store.put('queue', JSON.stringify(items))
+        const ep = this.epoch
+        if (items.length === 0) await this.p.store.remove(name)
+        else await this.p.store.put(name, JSON.stringify(items))
+        // 写的过程中被吊销或清空了：刚写下去的要再删掉
+        if (ep !== this.epoch) await this.p.store.remove(name).catch(() => undefined)
       },
     }
-    this.usage = this.initUsage()
   }
 
   private initUsage(): UsageStore {
@@ -164,28 +193,87 @@ export class Session {
 
   private nSynced = 0
 
+  /**
+   * 缓存只留 24 小时。不只在冷启动时查：应用开着的时候，每次回到前台、每次同步失败、定时器每到点都要查一次
+   * （Judge C3 的 BL-1：进程可以活好几天）。过期了就把内存里的快照清掉、删掉落地的文件，并提示。
+   * 返回这一次有没有清掉。
+   */
+  async checkCache(): Promise<boolean> {
+    if (this.state.phase !== 'ready' || this.state.bundle.latestRaw === null) return false
+    const at = parseTs(this.state.sync.last_sync_at)
+    const age = at === null ? Number.POSITIVE_INFINITY : this.now().getTime() - at.getTime()
+    if (age < CACHE_TTL_MS && age > -CLOCK_BACK_MS) return false
+    this.set({ bundle: EMPTY_BUNDLE, notice: { kind: 'cache_expired' } })
+    try {
+      await this.p.store.remove('snapshot')
+    } catch {
+      // 删不掉：内存里已经清了，下次冷启动时原生存储会按期限再删一次
+    }
+    return true
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
+  }
+
+  /** 应用开着时同步失败：隔一阵自动再试，间隔逐次拉长。成功、吊销、清空、关掉应用时取消 */
+  private scheduleRetry(): void {
+    const delays = this.o.syncRetryMs
+    if (!delays || delays.length === 0) return
+    this.clearRetry()
+    const d = delays[Math.min(this.failures, delays.length - 1)]
+    this.failures += 1
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined
+      void this.syncNow()
+    }, d)
+  }
+
+  /** 应用关掉（界面卸载）时调用 */
+  dispose(): void {
+    this.clearRetry()
+  }
+
   /** 同步一次。成功才换上新的一份并落地；失败时手机上原来那份不动。 */
   async syncNow(): Promise<void> {
     if (this.state.phase !== 'ready' || this.state.syncing) return
+    this.clearRetry()
+    const ep = this.epoch
     this.set({ syncing: true })
     try {
       const cur = readLatest(this.state.bundle)
       const r = await syncSnapshot(this.client, cur ? { data_date: cur.data_date, generation: cur.generation } : null)
+      // 同步途中被吊销或清空了：不换上，不落地
+      if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
+        this.set({ syncing: false })
+        return
+      }
       const at = this.now().toISOString().replace(/\.\d{3}Z$/, 'Z')
       const cache: CacheFile = { v: 1, synced_at: at, bundle: r.bundle }
       await this.p.store.put('snapshot', JSON.stringify(cache))
+      // 写盘的那一下被吊销或清空了：刚写下去的快照要再删掉，也不换上
+      if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
+        await this.p.store.remove('snapshot').catch(() => undefined)
+        this.set({ syncing: false })
+        return
+      }
       this.nSynced += 1
+      this.failures = 0
       this.set({ bundle: r.bundle, sync: { online: true, last_sync_at: at, n_synced: this.nSynced }, notice: null, syncing: false })
     } catch (e) {
-      if ((this.state.phase as string) !== 'ready') {
+      if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
         // 同步途中被吊销：已经清空，不再改状态
         this.set({ syncing: false })
         return
       }
+      // 没同步成：手上那份如果已经过了 24 小时，现在就清掉，不等下次冷启动
+      const expired = await this.checkCache()
+      this.scheduleRetry()
       const last = this.state.sync.last_sync_at
       if (e instanceof TransportError) {
         this.set({ sync: { online: false, last_sync_at: last, n_synced: this.nSynced }, notice: e.kind === 'tls' ? { kind: 'tls' } : this.state.notice, syncing: false })
-      } else if (e instanceof GatewayError && e.code === 'clock') {
+      } else if (e instanceof GatewayError && e.code === 'clock' && e.fromGateway) {
         this.set({ sync: { online: true, last_sync_at: last, n_synced: this.nSynced }, notice: { kind: 'clock' }, syncing: false })
       } else if (e instanceof SyncError) {
         this.set({ sync: { online: true, last_sync_at: last, n_synced: this.nSynced }, notice: { kind: 'rejected', message: e.message }, syncing: false })
@@ -194,12 +282,14 @@ export class Session {
       } else {
         this.set({ sync: { online: false, last_sync_at: last, n_synced: this.nSynced }, syncing: false })
       }
+      // 内容刚因为过期被清掉：这件事要说，不让别的失败提示把它盖掉（证书不对除外，那一条更要紧）
+      if (expired && this.state.notice?.kind !== 'tls') this.set({ notice: { kind: 'cache_expired' } })
     }
   }
 
   /** 写接口被网关拒绝时由记录器转告 */
   noteRejected(e: GatewayError): void {
-    if (e.code === 'clock') this.set({ notice: { kind: 'clock' } })
+    if (e.code === 'clock' && e.fromGateway) this.set({ notice: { kind: 'clock' } })
   }
 
   /**
@@ -207,6 +297,8 @@ export class Session {
    * 这只动本机；电脑那边仍然认旧密钥，要在电脑上吊销才算数。
    */
   async forget(): Promise<void> {
+    this.epoch += 1
+    this.clearRetry()
     this.devices.clear()
     this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false })
     try {
@@ -218,6 +310,8 @@ export class Session {
 
   /** 设备被吊销：密钥、设备编号、缓存、待发队列全部清掉。 */
   async revoke(): Promise<void> {
+    this.epoch += 1
+    this.clearRetry()
     this.devices.clear()
     this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false })
     try {

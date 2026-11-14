@@ -5,10 +5,10 @@ import { DocView, PageHead, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
 import { ReceiptBlock } from '../components/TodayCard'
 import { Bar, EmptyState, StatusPill } from '../components/status'
-import type { Records } from '../data/recorder'
+import type { Parked, Records } from '../data/recorder'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import type { SecureState } from '../native/privacyScreen'
-import { md, weekday } from '../util/time'
+import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 
 // 决策日志（产品方案 5.7）。先看过程，再看结果：结果栏默认折叠。
 // 读用户树的 decisions.json（后端导出，字段见 docs/v2/decision_ledger_users.md 第 5 节）。
@@ -99,6 +99,51 @@ function DayRow({ day }: { day: DecisionDay }) {
   )
 }
 
+const didText = (p: Parked) => (p.req.did === '部分照做' && p.req.fraction !== undefined ? `部分照做（${p.req.fraction * 100}%）` : p.req.did)
+
+/**
+ * 没记成的记录（Judge C3 的 BL-2）：被电脑明确拒绝的，和试了几次没有结果、已经移出待发队列的。
+ * 它们加密落地在手机上，重开应用之后还在，直到用户自己点掉。用户确认过的决定不能无声消失。
+ */
+function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismiss?: (idem: string) => void; onRetry?: (idem: string) => void }) {
+  if (parked.length === 0) return null
+  return (
+    <div data-testid="parked">
+      <SecTitle>没记成的记录（{parked.length} 条，账本里没有它们）</SecTitle>
+      {parked.map((p) => {
+        const at = parseTs(p.at)
+        return (
+          <div key={p.req.idem} data-testid="parked-item" data-kind={p.kind} className="mx-3 my-1.5 rounded-xl border border-line bg-soft px-3 py-2.5 text-[12.5px]">
+            <div className="font-semibold">
+              <span aria-hidden>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
+              {p.kind === 'rejected' ? '被电脑拒绝，没有记录' : '需处理：试了几次没有结果，不确定写没写进去'}
+            </div>
+            <div className="num mt-1 text-sub">卡片 {p.req.item_id}</div>
+            <div className="mt-0.5">你选的是：{didText(p)}</div>
+            <div className="mt-0.5">原因：{p.reason}</div>
+            <div className="num mt-0.5 text-sub">{at ? `北京 ${beijingMdhm(at)}` : p.at}</div>
+            <div className="mt-2 flex gap-1.5">
+              {p.kind === 'stuck' && onRetry ? (
+                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="rounded-md border border-accent bg-accent px-[9px] py-1 text-xs text-white">
+                  用同一个编号重发
+                </button>
+              ) : null}
+              {onDismiss ? (
+                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="rounded-md border border-line bg-paper px-[9px] py-1 text-xs">
+                  我知道了，清除
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
+      <p className="px-[14px] pb-1 text-xs text-sub">
+        这些记录没有写进账本。要补记，回到今日页重新记一条（会是一条新的记录，时刻以电脑收到为准）。{parked.some((p) => p.kind === 'stuck') ? '"需处理"的可以先用同一个编号重发：如果其实已经写进去了，电脑会按重放处理，不会多记。' : ''}
+      </p>
+    </div>
+  )
+}
+
 export function Decisions({
   bundle,
   clock,
@@ -106,6 +151,10 @@ export function Decisions({
   localZone,
   secure,
   records,
+  parked = [],
+  expected = {},
+  onDismissParked,
+  onRetryParked,
 }: {
   bundle: Bundle
   clock: Clock
@@ -114,9 +163,18 @@ export function Decisions({
   secure: SecureState
   /** 这次打开应用之后记下的，还没有出现在快照里 */
   records: Records
+  /** 没记成的记录：被拒的和需处理的。落地在手机上，用户点掉才没 */
+  parked?: Parked[]
+  /** 合并卡应有的条数，按卡片编号。用来判断回执是不是只写进了一部分 */
+  expected?: Record<string, number>
+  onDismissParked?: (idem: string) => void
+  onRetryParked?: (idem: string) => void
 }) {
   const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
-  const session = Object.values(records).flat()
+  // 被拒的和需处理的在上面那一块单列，这里不重复
+  const session = Object.values(records)
+    .flat()
+    .filter((e) => e.state !== 'rejected' && e.state !== 'stuck')
 
   if (secure !== 'ok') {
     return (
@@ -132,12 +190,13 @@ export function Decisions({
   return (
     <div data-testid="decisions" data-view={doc.view.kind}>
       <PageHead title="决策日志" sub="先看过程，再看结果 · 这一页禁止截图" />
+      <ParkedList parked={parked} onDismiss={onDismissParked} onRetry={onRetryParked} />
       {session.length > 0 ? (
         <>
-          <SecTitle>这次打开之后记下的（还没有进快照）</SecTitle>
+          <SecTitle>在手机上记下、还没有进快照的</SecTitle>
           <div className="mx-3">
             {session.map((e) => (
-              <ReceiptBlock key={e.req.idem} entry={e} />
+              <ReceiptBlock key={e.req.idem} entry={e} expectedN={expected[e.req.item_id]} />
             ))}
           </div>
         </>
