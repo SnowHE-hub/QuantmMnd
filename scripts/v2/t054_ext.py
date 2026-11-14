@@ -94,7 +94,7 @@ class Arm:
 # 超出预登记的范围；主控 11-01 决定写死 1,020（约 73.4 美元），不改预登记。
 RC_MAX_CASES = 1020
 ARMS = {
-    "RC": Arm("RC", "claude", "claude-sonnet-5-5", "CLAUDE_API_KEY", "usd", 75.0, "2026-11-13T00:00:00+08:00", 0.114, "high",
+    "RC": Arm("RC", "claude", "claude-sonnet-5-5", "CLAUDE_API_KEY", "usd", 75.0, "2026-11-15T06:00:00+08:00", 0.114, "high",
               max_cases=RC_MAX_CASES),
     "RG": Arm("RG", "glm", "glm-5.3-flash", "GLM_API_KEY", "tokens", 15_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
     "RGX": Arm("RGX", "glm", "glm-5.3-flashx", "GLM_API_KEY", "tokens", 3_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
