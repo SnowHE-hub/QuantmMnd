@@ -195,6 +195,21 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 另外顺手修了 Judge B4 第 3.2、3.3 节列的三处原有小事（不是条件，B4 之前就如此）：追加时写入返回的字节数不对（短写）就不再写键文件、`index.json`、`head.json`，抛错，链尾留下的半行按事后改动 19 处理；写失败之后链文件也回到 444；整个重建索引时旧索引搬到每次不同名的 `index.old.<pid>.<随机>`，被杀之后留下的旧目录不再挡住同一个 pid 的下一次重建（留下的不删）。测试 `test_b6_a_short_append_write_…`、`test_b6_a_leftover_old_index_…`，在之前的代码上都失败。
 
+### 2.8 标识符按位置豁免、单位词堵口子、圈号键帽分层：生产零影响的核对（APP-B9）
+
+规则见预登记事后改动 23（含 23.7）和《隐私闸对照表》`docs/v2/privacy_gate.md` 第 2、3 节。
+
+**冻结逐日重放**（同 2.7 节的沙盒和 13 个决策日）：integration `12ceb7c`（B8）对本次 HEAD，各写一份空账本；时钟钉在 2026-11-15T00:00Z；**代码版本用真实形状，不钉成任意字符串**：全是数字的 `3127911` 跑一遍、带字母的 `12ceb7c` 再跑一遍。两遍的结果一样：
+
+- 退出码逐日相同（12 天 3，11-13 是 0），标准输出和标准错误逐日相同；
+- 两份账本目录（`chain.jsonl`、`index/`、`index.json`、`head.json`、`status.json`，共 46 个文件）`diff -r` **逐字节相同**：65 条记录，1861619 字节（比 2.7 节少 65 字节，因为代码版本是 7 位，2.7 节钉的是 8 位的字符串），2996 个条目，40 个 ok 段、25 个 missing 段，42 处“〔已隐去〕”。
+
+**字符串和整棵树的核对**：`measure_all`（13 天、101446 个字符串）对照 `12ceb7c` 的 `privacy.py`：多拦 0、少拦 0、脱敏结果不同 0；主链 39 条事件、导出 249 份、比例版样例逐棵过 `find_violation`：拒绝 0 棵，`scrub_tree` 结果不同 0 棵。
+
+**H1（冻结哈希前 16 位全是数字）**：`ref` 在 B8 不在标识符键里，冻结哈希的前 16 位碰巧全是数字（概率约 (10/16)^16 ≈ 5×10⁻⁴）时，这一版的回执、动作写不进用户链，导出里带它的文件整份变 `failed`。B9 把 `$.ref`、`$.view_ref.ref` 和导出里的三个 `view_ref.ref` 位置列进表（正好 16 位）。测试 `test_b9_all_digit_ref_can_be_written_to_the_user_chain_and_verified`、`test_b9_all_digit_identifiers_at_known_positions_pass` 在 `12ceb7c` 上失败。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{b9.sh,b9.log}`、`~/c3_scratch/app_b5/gate/{mk_measure_b9.py,measure_b9.py,measure_b9.out}`、`~/c3_scratch/app_b5/idscan/{scan_b9.py,tests_b9.out,real_b9.out}`、变异 `~/c3_scratch/app_b5/mut_b9.py`。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |

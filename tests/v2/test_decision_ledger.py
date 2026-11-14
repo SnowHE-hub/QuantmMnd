@@ -2376,8 +2376,7 @@ B8_MUST_BLOCK = [
     "765円", "765 yen", "765 dollars", "5000 dollar", "300 bucks", "765 euros", "3 lakh", "2 crores", "7.65 millions", "2 billions",
     "7.6MM", "1'234'567", "1_234_567", "5'000",
     "853\u3164492", "853\u115f492", "853\u2800492", "853\uffa0492",
-    "8\ufe0f\u20e35\ufe0f\u20e33\ufe0f\u20e3492", "85\u20dd3492",
-]
+]                                                                                    # 键帽、U+20DD 两条挪到用户文字一层（事后改动 23.4，见 B9）
 
 
 @pytest.mark.parametrize("text", B8_MUST_PASS)
@@ -2422,7 +2421,8 @@ def test_b8_scrub_returns_untouched_text_when_nothing_hits():
 
 def test_b8_normalize_drops_me_and_fillers_but_keeps_names():
     import unicodedata
-    assert pv.normalize("8\u20e35\u20dd3\u31644\u28009\u115f2") == "853492"
+    assert pv.normalize("8\u20e35\u20dd3\u31644\u28009\u115f2", user=True) == "853492"      # 用户文字一层：键帽当数字
+    assert pv.normalize("8\u20e35\u20dd3\u31644\u28009\u115f2") == "  3492"                 # 页面一层：键帽是列表编号（事后改动 23.4）
     assert pv.normalize("①②③").strip() == "" and pv.normalize("x²") == "x2"
     for n in ("中芯国际", "宁德时代", "Ａ股", "長江電力", "한국전력"):
         assert pv.normalize(n) == unicodedata.normalize("NFKC", n)
@@ -2463,13 +2463,118 @@ def test_b8_c8_counterexamples_pass_the_gate(text):
     assert pv.scrub(text) == text
 
 
-@pytest.mark.parametrize("ver", ["3127911", "4017872", "1234567", "0000000", "9876543210abc"])
+@pytest.mark.parametrize("ver", ["3127911", "4017872", "1234567", "0000000", "9876543210ab"])
 def test_b8_all_digit_git_short_hash_in_code_version_does_not_block_the_freeze_event(ver):
-    """事后改动 22.8：integration 的 HEAD 3127911 全是数字。标识符键的十六进制值不做金额检查；同样的值放在别的键下照旧拦。"""
-    ev = {"kind": "freeze", "code_version": ver, "hash": "1" * 64, "prev_hash": "2" * 64, "rationale_sha256": "3" * 64}
+    """事后改动 22.8：integration 的 HEAD 3127911 全是数字。标识符键的十六进制值不做金额检查；同样的值放在别的键下照旧拦。
+    事后改动 23.1：64 位哈希至少要有一个字母，所以这里的哈希换成带字母的；code_version 只认 7 到 12 位。"""
+    ev = {"kind": "freeze", "code_version": ver, "hash": "1" * 63 + "a", "prev_hash": "2" * 63 + "b",
+          "items": [{"rationale_sha256": "3" * 63 + "c"}]}
     assert pv.find_violation(ev) is None
     assert pv.scrub_tree(ev) == ev
     if ver.isdigit() and int(ver) >= 10000 and not ver.startswith("0"):
         assert pv.find_violation({"note": ver}) is not None and pv.find_violation({"rationale": ver}) is not None
     assert pv.find_violation({"code_version": "3127911万"}) is not None                    # 不是十六进制串：照常检查
     assert pv.find_violation({"code_version": "€5000"}) is not None
+
+
+# ============================================================================ APP-B9：标识符豁免按位置和形状、单位词豁免收紧、圈号键帽分层（D1 事后改动 23）
+_REF16 = "1234567890123456"
+
+
+@pytest.mark.parametrize("tree", [
+    {"kind": "seen", "ref": _REF16}, {"kind": "action", "view_ref": {"ref": _REF16}}, {"data": {"view_ref": {"ref": _REF16}}},
+    {"data": {"cards": [{"view_ref": {"ref": _REF16}}, {"view_ref": {"ref": "0" * 16}}]}}, {"data": {"on_lists": [{"view_ref": {"ref": _REF16}}]}},
+    [{"ref": _REF16}, {"data": {"view_ref": {"ref": _REF16}}}],
+    {"batch": {"id": "1" * 32}, "batch_id": "2" * 32}, {"data": {"days": [{"items": [{"hash": "1234567890"}]}]}},
+    {"data": {"freeze_hash": "1" * 63 + "f", "head": "2" * 63 + "e"}, "source": {"sha256": "3" * 63 + "d"}, "digest": "4" * 63 + "a",
+     "old_sha256": "5" * 63 + "b", "new_sha256": "6" * 63 + "c"},
+])
+def test_b9_all_digit_identifiers_at_known_positions_pass(tree):
+    """H1：冻结哈希的前 16 位（ref）全是数字时，用户链和导出照样能写；其他扫出来的位置也一样。"""
+    assert pv.find_violation(tree) is None
+    assert pv.scrub_tree(tree) == (list(tree) if isinstance(tree, list) else tree)
+
+
+@pytest.mark.parametrize("tree", [
+    {"data": {"x": {"hash": "7654321"}}}, {"hash": "7654321"}, {"content_key": "1234567"}, {"git_head": "1234567"}, {"head": "1234567"},
+    {"hash": "1" * 64}, {"data": {"freeze_hash": "1" * 64}}, {"ref": "1" * 17}, {"ref": "1" * 15}, {"code_version": "1" * 13},
+    {"items": [{"hash": "1234567890"}]}, {"data": {"days": [{"items": [{"hash": "12345678901"}]}]}}, {"batch_id": "1" * 31},
+    {"data": {"note": {"ref": _REF16}}}, {"data": {"items": [{"code_version": "1234567"}]}}, {"x": [{"view_ref": {"ref": _REF16}}]},
+    {"items": [{"rationale_sha256": "1" * 64}]}, {"items": [{"sha256": "1" * 63 + "a"}], "x": {"rationale_sha256": "1234567"}},
+])
+def test_b9_same_name_keys_elsewhere_or_wrong_shape_are_checked(tree):
+    """收紧：只在已知位置、形状对时豁免；同名键放在别处、长度不对、64 位全是数字，都照常检查。"""
+    import json as _json
+    assert pv.find_violation(tree) is not None, tree
+    out = pv.scrub_tree(tree)
+    assert pv.find_violation(out) is None and pv.MASK in _json.dumps(out, ensure_ascii=False), out
+
+
+def test_b9_random_short_hashes_at_known_positions_never_refuse():
+    """随机十六进制串（含全是数字的）放在已知位置：一个都不拒。草稿里跑过 40 万条，这里跑 2 万条。"""
+    import random
+    rnd = random.Random(20261115)
+    h = lambda n: "".join(rnd.choice("0123456789abcdef") for _ in range(n))  # noqa: E731
+    for _ in range(20000):
+        tree = {"code_version": h(rnd.randint(7, 12)), "ref": h(16), "data": {"view_ref": {"ref": h(16)}, "days": [{"items": [{"hash": h(10)}]}]},
+                "batch_id": h(32)}
+        assert pv.find_violation(tree) is None, tree
+    for v in ("1234567", "0000000000000000", "3127911"):                                    # 全是数字的边界值
+        assert pv.find_violation({"code_version": v[:12], "ref": (v * 3)[:16]}) is None
+
+
+B9_UNIT_BLOCK = ["市值 853492 点", "本金 853492 个", "853492 名义本金", "账户 853492 年薪", "12345 bps 元", "853492 pt5",
+                 "853492 点\u200b元", "853492 个\u2060元", "853492 点\u00ad元", "持仓市值 853492 点", "资金 853492 条", "853492 点元",
+                 "853492 个万", "853492 bp$", "余额：853492 天", "853492 个USD", "853492 名额", "资金 853492 位数",
+                 "市值:853492", "余额：853492", "备注:853492", ":853492", "仓位 :85349"]           # 冒号见事后改动 23.7 第 3 条
+B9_UNIT_PASS = ["深成指 12345.67 点", "共 12345 条", "共 12345 条记录", "全市场 12345 只股票", "12345 家公司", "累计 12345 笔成交",
+                "上证 3456 点，深成指 12345 点。", "12345 bps", "回测 12345 个交易日", "市值靠前；共 12345 条", "持有 12345 天）",
+                "价值股 12345 只", "收益排名 12345 名", "localhost:12345", "run:12345", "10:30:12345", "端口 localhost:54321"]
+
+
+@pytest.mark.parametrize("text", B9_UNIT_BLOCK)
+def test_b9_unit_word_exemption_cannot_be_borrowed(text):
+    """单位词后面要是边界、后面不是金额单位、同一分句前 12 个字里没有资金词（事后改动 23.2）。"""
+    import re as _re
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert pv.MASK in out and not _re.search(r"\d{5,}", pv.normalize(out)), (text, out)
+
+
+@pytest.mark.parametrize("text", B9_UNIT_PASS)
+def test_b9_unit_word_counterexamples_still_pass(text):
+    assert pv.find_violation({"x": text}) is None, text
+    assert pv.scrub(text) == text
+
+
+@pytest.mark.parametrize("text", ["持仓 ⑧⑤③④⑨②", "持仓 ❽❺❸❹❾❷", "持仓 ⑳⑳⑳", "持仓 ➑➎➌➍➒➋", "8\ufe0f\u20e35\ufe0f\u20e33\ufe0f\u20e3492", "85\u20dd3492",
+                                  "持仓 8\ufe0f\u20e35\ufe0f\u20e33\ufe0f\u20e34\ufe0f\u20e39\ufe0f\u20e32\ufe0f\u20e3"])
+def test_b9_user_text_reads_circled_and_keycap_digits_as_digits(text):
+    """圈号回退修好（事后改动 23.3）：用户自己打的字里，圈号和键帽就是数字。"""
+    with pytest.raises(PrivacyError):
+        assert_user_text(text)
+
+
+@pytest.mark.parametrize("text", ["1\ufe0f\u20e32\ufe0f\u20e33\ufe0f\u20e34\ufe0f\u20e35\ufe0f\u20e3", "1\u20e32\u20e33\u20e34\u20e35\u20e3 五个要点",
+                                  "步骤①②③④⑤", "#\ufe0f\u20e3 1\ufe0f\u20e3 2\ufe0f\u20e3"])
+def test_b9_keycap_list_is_not_masked_on_the_page(text):
+    """键帽列表误报（事后改动 23.4）：页面一层键帽和圈号一样是列表编号。"""
+    assert pv.find_violation({"x": text}) is None
+    assert pv.scrub(text) == text
+
+
+def test_b9_scrub_keeps_invisible_marks_away_from_digits():
+    """事后改动 23.5：命中后只删挨着数字的不可见字符；名字里的组合记号、别处的零宽字符原样留着。"""
+    import re as _re
+    out = pv.scrub("Jose\u0301 和 e\u0300 持有 85\u200b3492 元，备注\u200d完")
+    assert out.startswith("Jose\u0301 和 e\u0300 持有 ") and "\u200d完" in out and pv.MASK in out, out
+    assert not _re.search(r"\d", pv.normalize(out)), out
+    for t in ("8\u200b5\u200b3\u200b4\u200b9\u200b2", "85\u0301\u0302" + "3492", "\u200b853492\u200b"):
+        assert pv.MASK in pv.scrub(t) and not _re.search(r"\d", pv.normalize(pv.scrub(t))), t
+    out = pv.scrub("备注 Jose\u0301：$\u200b5000")                                   # 左边不是数字、右边是数字的也删，才遮得准
+    assert out.startswith("备注 Jose\u0301：") and pv.MASK in out and not _re.search(r"\d", out), out
+
+
+def test_b9_user_layer_maps_enclosed_digits_by_value():
+    assert pv.normalize("⑧⑤③ ❽❺ ⑳ ➑ ⑴", user=True) == "853 85 20 8 1"
+    assert pv.normalize("⑧⑤③ ❽❺ ⑳ ➑ ⑴").strip() == ""
