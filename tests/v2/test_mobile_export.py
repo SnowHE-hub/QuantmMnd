@@ -83,6 +83,32 @@ def freeze_event(cal: Calendar, section: str, items: list, **kw) -> dict:
             "shown_to_user": True, "computed_at_freeze": False}
 
 
+def _drivers(*feats) -> str:
+    """评分文件里驱动子项的 JSON。value 是原值（导出不许带出去），holder 是清单外的键。"""
+    return json.dumps([{"feature": f, "value": 987654.32, "subscore": 0.9, "direction": 1, "contribution": 12.5, "holder": "金丝雀账户甲"} for f in feats],
+                      ensure_ascii=False)
+
+
+def write_scores(data: Path, d: str) -> Path:
+    """当日的四维评分文件（合成）：600109.SH 在研究池、四维齐全、否决有一条无法核查；600000.SH 资金一维覆盖率不足；000001.SZ 不在文件里。
+    另有一列 market_value 和一只不在名单上的金丝雀代码：导出只读点名的几列、名单上的几行。"""
+    rows = {}
+    for t, flow_ok in (("600109.SH", True), ("600000.SH", False), ("688999.SH", True)):
+        r = {"in_pool": True, "industry_sw_l1": "非银金融", "composite_eqw": 61.25, "veto": False, "veto_rules": "",
+             "veto_unknown": "veto_holder_reduction" if t == "600109.SH" else "", "market_value": 31415926.0, "owner": "金丝雀账户甲"}
+        for p in build.PILLAR_CN:
+            thin = p == "flow" and not flow_ok
+            r |= {f"score_{p}": float("nan") if thin else 64.5, f"coverage_{p}": 0.3 if thin else 0.875, f"n_{p}": "2/8" if thin else "7/8",
+                  f"drivers_{p}": None if thin else _drivers(f"{p[0]}_a", f"{p[0]}_b", f"{p[0]}_c", f"{p[0]}_d")}
+        rows[t] = r
+    df = pd.DataFrame.from_dict(rows, orient="index")
+    df.index.name = "ticker"
+    p = data / "v2/pillars/scores" / build.pillars_rule_version() / f"{d}.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(p)
+    return p
+
+
 def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     """一套完整的合成生产产物。金丝雀埋在导出会读到的每一类来源里。"""
     cal = Calendar(DAYS)
@@ -101,6 +127,7 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
     pd.DataFrame({"state": states, "raw_state": states, "warmup": [False] * len(idx)}, index=idx).to_parquet(rd / f"regime_{D}.parquet")
     _w(rd / f"regime_{D}.manifest.json", {"rule_version": "regime-v3-test", "end": D})
     _w(data / "v2/regime/regime-v4-test" / f"regime_v4_{D}.manifest.json", {"end": D})
+    write_scores(data, D)
     rs = data / "research/daily" / D                       # 11-06 早于 Claude 根的生效日：只看主根（D1 事后改动 17）
     _w(rs / "status.json", {"as_of": D, "state": "partial", "n_selected": 5, "n_ok": 4, "by_status": {"ok": 4, "budget": 1}, "cost_rmb": 987654.32,
                             "ledger": "/x/金丝雀账户甲.jsonl", "day_spent_usd": 0.33, "daily_cap_usd": 0.5, "temporary_until": "2026-11-30",
@@ -275,8 +302,8 @@ def test_three_trees_and_hashes_recompute_independently(world):
             n += 1
         assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == man["tree_sha256"] == index["trees"][t]["tree_sha256"]
         assert {f["path"] for f in man["files"]} == {p.name for p in (root / t).iterdir()} - {"manifest.json"}
-    assert n == res["n_files"] == 12
-    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 12, "data_date": D, "content_key": index["content_key"]}
+    assert n == res["n_files"] == 19
+    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 19, "data_date": D, "content_key": index["content_key"]}
 
 
 def test_verify_catches_tamper_missing_and_extra_files(world, tmp_path):
@@ -302,7 +329,7 @@ def test_same_clock_same_bytes(world, tmp_path):
     other = src.Paths(**{**world.__dict__, "out_root": tmp_path / "second/snapshots"})
     export(other)
     a, b = all_bytes((world.out_root / D).resolve()), all_bytes((other.out_root / D).resolve())
-    assert a == b and len(a) == 17
+    assert a == b and len(a) == 24
 
 
 # ---------------------------------------------------------------------------- 通用状态字段
@@ -325,7 +352,7 @@ def test_every_file_has_the_contract_envelope(world):
 
 def test_fresh_day_contents(world):
     res = export(world)
-    assert res["statuses"] == {"ok": 11, "missing": 1} and res["not_ok"] == ["research/brain.json:missing"]
+    assert res["statuses"] == {"ok": 17, "missing": 2} and res["not_ok"] == ["research/brain.json:missing", "research/review.json:missing"]
     st = doc(world, "judge/status.json")["data"]
     assert st["data_through"] == D and st["updated"] is True and st["next_session"] == NEXT
     assert st["result_visible_at"] == "2026-11-09T09:25:00.000000+08:00" and st["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
@@ -441,7 +468,7 @@ def test_nothing_frozen_yet(tmp_path):
     assert td["status"] == "ok" and td["data"]["items"] == {} and td["data"]["empty_reasons"]
     s = steps(w)
     assert s["ledger_freeze"]["status"] == "missing" and s["ledger_chain"]["status"] == "missing"
-    assert res["statuses"]["missing"] == 6 and doc(w, "judge/status.json")["status"] == "ok"
+    assert res["statuses"]["missing"] == 7 and doc(w, "judge/status.json")["status"] == "ok"
 
 
 def test_ledger_frozen_for_an_older_day_only(world):
@@ -564,7 +591,7 @@ def test_data_date_defaults_to_last_done_not_last_line(world):
 def test_stale_when_data_date_is_behind(world):
     res = export(world, now=LATER)
     assert res["data_date"] == D and res["expected_data_date"] == "2026-11-10"
-    assert res["statuses"] == {"stale": 10, "ok": 1, "missing": 1}
+    assert res["statuses"] == {"stale": 14, "ok": 3, "missing": 2}
     cal = doc(world, "judge/calendar.json")                 # 日历没有陈旧这回事（Judge A20）
     assert cal["status"] == "ok" and cal["as_of"] == "2026-11-10" and cal["labels"] == []
     for rel in ("judge/status.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
@@ -712,7 +739,7 @@ def test_canary_appears_zero_times_in_any_exported_file(world, tmp_path):
     shutil.rmtree(world.data_root / "v2/paper_control" / D)
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     files = all_bytes(world.out_root)
-    assert len(files) == 3 * 17 + 1
+    assert len(files) == 3 * 24 + 1
     for name, b in files.items():
         for c in CANARY:
             assert c.encode() not in b, f"{name} 里出现了金丝雀 {c}"
@@ -959,7 +986,7 @@ def test_permissions_are_700_and_600(world):
     for d_ in dirs:
         assert d_.stat().st_mode & 0o777 == 0o700, d_
     files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
-    assert len(files) == 18
+    assert len(files) == 25
     for f in files:
         assert f.stat().st_mode & 0o777 == 0o600, f
 
@@ -1171,3 +1198,133 @@ def test_research_root_falls_back_to_claude_only_from_the_effective_day(tmp_path
     text = (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8") + (REPO / "quantmind/v2/mobile_export/sources.py").read_text(encoding="utf-8")
     assert "research_roots" not in text and "line_a_v2_claude" not in text                # 导出里不再有自己的一套顺序
     assert src.Paths().research_claude == Path("/home/lenovo/projects/quantmind/data/line_a_v2_claude")
+
+
+# ============================================================================ APP-B5：个股详情、记分牌、系统承诺对账、复盘
+def test_b5_files_are_in_the_trees_with_names_the_gateway_accepts(world):
+    import re
+    res = export(world)
+    root = world.out_root / D
+    stems = {p.stem for p in (root / "research").glob("*.json")}
+    assert {"stocks", "stock_600109_sh", "stock_600000_sh", "stock_000001_sz", "review"} <= stems
+    assert {"scoreboard", "reconcile_system"} <= {p.stem for p in (root / "judge").glob("*.json")}
+    for t in ("judge", "research"):
+        for p in (root / t).glob("*.json"):
+            assert re.fullmatch(r"manifest|[a-z0-9_]{1,40}", p.stem), p.name        # 网关的文件名规则（mobile_gw/app.py 的 sync/g/file）
+    assert res["statuses"] == {"ok": 17, "missing": 2}
+    assert sorted(res["not_ok"]) == ["research/brain.json:missing", "research/review.json:missing"]
+    rv = doc(world, "research/review.json")
+    assert rv["data"] is None and "现算" in rv["reason"]
+
+
+def test_stock_detail_pillars_are_whitelisted_and_from_the_day_score_file(world):
+    export(world)
+    s = doc(world, "research/stock_600109_sh.json")
+    assert s["status"] == "ok" and s["labels"] == ["待验证"]
+    d = s["data"]
+    assert [x["section"] for x in d["on_lists"]] == ["premarket"] and d["on_lists"][0]["view_ref"]["ref_kind"] == "freeze"
+    pl = d["pillars"]
+    assert pl["in_pool"] is True and pl["industry_sw_l1"] == "非银金融" and pl["composite_eqw"] == 61.25 and "未经验证" in pl["composite_note"]
+    assert set(pl["dims"]) == set(build.PILLAR_CN)
+    f = pl["dims"]["fundamental"]
+    assert f["score"] == 64.5 and f["coverage"] == 0.875 and f["n_available"] == "7/8" and f["reason"] is None
+    assert len(f["drivers"]) == 3                                                         # 只给前三个
+    assert f["drivers"][0] == {"feature": "f_a", "subscore": 0.9, "direction": 1, "contribution": 12.5}       # 没有原值，没有清单外的键
+    w = d["wrong_if"]["stock"]
+    assert w["veto"]["hits"] == [] and w["veto"]["unknown"] == [{"rule": "veto_holder_reduction", "name": "大股东减持"}]
+    assert w["thin_pillars"] == [] and w["risk_flags"] == [{"kind": "event", "text": "公告"}]
+    thin = doc(world, "research/stock_600000_sh.json")["data"]
+    assert thin["pillars"]["dims"]["flow"] == {"name": "资金情绪", "score": None, "coverage": 0.3, "n_available": "2/8", "drivers": [],
+                                               "reason": "可用子项不足一半（覆盖率低于 50%），这一维不给分"}
+    assert thin["wrong_if"]["stock"]["thin_pillars"] == ["资金情绪"]
+    out = doc(world, "research/stock_000001_sz.json")["data"]
+    assert out["pillars"] is None and out["pillars_reason"] == "这只票不在今天的研究池，四维评分不计算"
+    assert doc(world, "research/stock_000001_sz.json")["labels"] == []
+    idx = doc(world, "research/stocks.json")["data"]
+    assert [x["ticker"] for x in idx["stocks"]] == ["000001.SZ", "600000.SH", "600109.SH"] and idx["pillars_status"] == "ok"
+    blob = b"".join(all_bytes((world.out_root / D).resolve()).values())
+    for bad in (b"987654", b"31415926", "金丝雀".encode(), b"688999", b"market_value", b'"holder"', b'"value"'):
+        assert bad not in blob, bad
+
+
+def test_no_score_file_that_day_is_missing_and_an_older_one_is_not_substituted(world):
+    p = next((world.data_root / "v2/pillars/scores").rglob(f"{D}.parquet"))
+    write_scores(world.data_root, PREV)
+    p.unlink()
+    export(world)
+    s = doc(world, "research/stock_600109_sh.json")
+    assert s["status"] == "ok" and s["data"]["pillars"] is None
+    assert s["data"]["pillars_reason"] == f"{D} 没有四维评分文件。最近一份是 {PREV}，不拿它顶替"
+    assert s["data"]["wrong_if"]["stock"]["veto"] is None and s["data"]["wrong_if"]["stock"]["veto_note"]
+    assert doc(world, "research/stocks.json")["data"]["pillars_status"] == "missing"
+    p.write_bytes(b"not a parquet")
+    export(world, now=datetime(2026, 11, 6, 18, 30, tzinfo=UTC))
+    s = doc(world, "research/stock_600109_sh.json")["data"]
+    assert s["pillars"] is None and s["pillars_reason"].startswith("四维评分文件读不了（")
+
+
+def test_cards_without_a_ticker_get_no_stock_file(tmp_path):
+    w = make_world(tmp_path, freeze=False)
+    cal = Calendar(DAYS)
+    ch = Chain(w.ledger_dir, clock=lambda: FROZEN)
+    ch.append(freeze_event(cal, "brain", [make_item(D, "brain", "BAD-TICKER", "caution", "risk", "none", rationale="代码不合格式")]))
+    export(w)
+    assert [x["ticker"] for x in doc(w, "research/stocks.json")["data"]["stocks"]] == []
+
+
+def test_scoreboard_only_carries_preregistered_constants(world):
+    export(world)
+    sb = doc(world, "judge/scoreboard.json")
+    assert sb["status"] == "ok"
+    d = sb["data"]
+    rows = {r["object"]: r for r in d["rows"]}
+    assert sorted(rows) == ["ENS20", "ENS63"] and d["order_note"]
+    e = rows["ENS20"]
+    assert e["forward_since"] == "2026-10-14" and e["breakeven_ic"] == 0.114 and e["looks_at_segments"] == [4, 8, 12, 16]
+    assert e["tier"] is None and e["forward"] is None and e["trials"] is None and e["trials_note"] == "未计算"
+    assert {x["object"] for x in d["not_available"]} >= {"退出规则 X1 对 X0", "四维合成", "态势 v4"}
+    b = json.dumps(sb, ensure_ascii=False)
+    for bad in ("docs/", ".md", "data/", "fold", "bundle", "ens_native"):
+        assert bad not in b, bad
+
+
+def test_reconcile_system_one_cell_per_trading_day(world):
+    _cron(world, ["2026-10-29 00:30:00 END=2026-10-28 LAST=2026-10-27 open=1", "2026-10-29 02:00:00 done 2026-10-28",
+                  "2026-10-30 00:30:00 END=2026-10-29 LAST=2026-10-28 open=1", "2026-10-30 13:00:00 done 2026-10-29",
+                  "2026-11-02 13:00:00 END=2026-10-30 LAST=2026-10-29 open=1", "2026-11-02 14:00:00 done 2026-10-30",
+                  "2026-11-03 00:30:00 END=2026-11-02 LAST=2026-10-30 open=1", "2026-11-03 01:00:00 FAILED 2026-11-02 (x)",
+                  "2026-11-05 00:30:00 END=2026-11-04 LAST=2026-11-03 open=1",
+                  "2026-11-06 03:10:00 done 2026-11-05", "2026-11-07 02:53:01 done 2026-11-06"])
+    export(world)
+    r = doc(world, "judge/reconcile_system.json")
+    assert r["status"] == "ok" and r["as_of"] == D
+    d = r["data"]
+    cells = {c["date"]: c["cell"] for c in d["days"]}
+    assert d["n_days"] == 20 and min(cells) == "2026-10-12" and max(cells) == D
+    assert [cells[x] for x in ("2026-10-28", "2026-10-29", "2026-10-30", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", D)] == \
+        ["按时", "晚到", "补跑", "失败", "未运行", "未知", "按时", "按时"]
+    assert cells["2026-10-27"] == "未知"                                            # 运行日志够不着
+    assert d["by_cell"] == {"按时": 3, "晚到": 1, "补跑": 1, "失败": 1, "未运行": 1, "未知": 13} and d["on_time"] == 3
+    day = {c["date"]: c for c in d["days"]}
+    assert day[D]["frozen_ok"] == 3 and day[D]["frozen_sections"] == 4 and day["2026-11-05"]["frozen_ok"] == 0
+    assert "关机" not in json.dumps([c["cell"] for c in d["days"]], ensure_ascii=False)
+    assert day["2026-11-02"]["reason"] == "这一天的数据更新没有完成" and day["2026-10-29"]["reason"] == "产物在结果可见之后才到齐"
+    blob = json.dumps(r, ensure_ascii=False)
+    for word in ("FAILED", "原话", "cron", "END=", "(x)"):                         # 裁判层不转述运行日志的原话
+        assert word not in blob, word
+
+
+def test_reconcile_system_hides_freeze_counts_when_the_ledger_is_not_trusted(world):
+    st = json.loads((world.ledger_dir / "status.json").read_text(encoding="utf-8"))
+    st["chain"]["verify_ok"] = False
+    _w(world.ledger_dir / "status.json", st)
+    export(world)
+    d = doc(world, "judge/reconcile_system.json")["data"]
+    assert all(c["frozen_ok"] is None for c in d["days"]) and d["frozen_note"]
+
+
+def test_reconcile_system_without_a_run_log_is_all_unknown(world):
+    (world.log_dir / "cron.log").unlink()
+    export(world, data_date=D)
+    d = doc(world, "judge/reconcile_system.json")["data"]
+    assert d["by_cell"]["未知"] == 20 and d["on_time"] == 0

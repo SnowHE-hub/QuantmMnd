@@ -58,7 +58,8 @@ def config_from_env(*, production_ledger: bool = False) -> Config:
         gate = Path(env("QM_MOBILE_GW_GATE_FILE")).read_text(encoding="utf-8").strip() or None
     cfg = Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT")), ledger_dir=Path(env("QM_DECISION_LEDGER_DIR")), state=state_from_env(), gate=gate,
                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
-                 user_chain=us.enabled(), production_ledger=production_ledger)
+                 user_chain=us.enabled(), production_ledger=production_ledger,
+                 holdings_dir=Path(env("QM_MOBILE_HOLDINGS_DIR")) if env("QM_MOBILE_HOLDINGS_DIR") else None)
     check_config(cfg)
     return cfg
 

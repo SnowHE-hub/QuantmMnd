@@ -509,7 +509,7 @@ def test_cross_chain_references_must_exist_in_the_other_chains(led):
 
 
 def test_verify_on_missing_or_broken_user_chain(led):
-    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None, "n_void": 0, "n_tail_repairs": 0}
+    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None, "n_void": 0, "n_tail_repairs": 0, "n_tail_repairs_unfinished": 0}
     led.act()
     led.chain().path.chmod(0o644)
     led.chain().path.write_text("{不是 JSON\n")
@@ -1104,10 +1104,13 @@ def test_w18_1_repair_tail_isolates_the_torn_half_line(led):
     led.now[0] = T1 + timedelta(minutes=5)
     e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
     td = us.torn_dir(led.root, "u01")
-    assert e == {"at": iso(led.now[0]), "mode": "moved", "offset": len(keep), "bytes": len(tail), "sha256": hashlib.sha256(tail).hexdigest(),
-                 "lines_before": 3, "file": f"20261106T180500Z-{len(keep)}.bin"}
+    assert e == {"phase": "done", "at": iso(led.now[0]), "intent_at": iso(led.now[0]), "mode": "moved", "offset": len(keep), "bytes": len(tail),
+                 "sha256": hashlib.sha256(tail).hexdigest(), "lines_before": 3, "file": f"20261106T180500Z-{len(keep)}.bin"}
     assert (td / e["file"]).read_bytes() == tail and led.chain().path.read_bytes() == keep                 # 搬出去的字节一个不差；链截到最后一个换行符
-    assert us.torn_log(led.root, "u01") == [e] and sorted(x.name for x in td.iterdir()) == [e["file"], "log.jsonl"]
+    log = us.torn_log(led.root, "u01")                                                 # 登记先行：一行 intent，一行 done（W19.1）
+    assert [x["phase"] for x in log] == ["intent", "done"] and log[1] == e and us.open_repairs(log) == []
+    assert {k: log[0][k] for k in ("mode", "offset", "bytes", "sha256", "lines_before", "file")} == {k: e[k] for k in ("mode", "offset", "bytes", "sha256", "lines_before", "file")}
+    assert sorted(x.name for x in td.iterdir()) == [e["file"], "log.jsonl"]
     assert led.chain().path.stat().st_mode & 0o777 == 0o444
     v = led.verify()
     assert not v["ok"] and v["n"] == 3 and any("应有 3 条" in x for x in v["errors"]) and v["n_tail_repairs"] == 1     # 读得出来了；留着一个不完整的批
@@ -1118,7 +1121,7 @@ def test_w18_1_repair_tail_isolates_the_torn_half_line(led):
     assert len(recs) == 3 and led.verify()["ok"] and led.verify()["n_tail_repairs"] == 1
     with pytest.raises(us.RefusedError) as ex:
         us.repair_tail(led.root, "u01")                                                  # 没有半行了：拒绝
-    assert ex.value.code == "tail" and (td / e["file"]).read_bytes() == tail and len(us.torn_log(led.root, "u01")) == 1
+    assert ex.value.code == "tail" and (td / e["file"]).read_bytes() == tail and len(us.torn_log(led.root, "u01")) == 2
 
 
 @pytest.mark.parametrize("case", ["完整的最后一行", "中间一行读不出来", "中间一行哈希对不上", "链头超前", "链头对不上", "没有链头", "没有这条链", "链文件是符号链接"])
@@ -1269,3 +1272,146 @@ def test_k24_pv_item_must_carry_the_digest_it_points_to(led):
     with pytest.raises(us.RefusedError):
         led.act(PV, view_ref={"ref_kind": "view", "ref": other[:16]})
     assert not led.chain().path.exists()
+
+
+
+# ---------------------------------------------------------------------------- W19.1：repair-tail 两阶段，重跑幂等
+class _PowerCut(BaseException):
+    pass
+
+
+def _cut_at(monkeypatch, point):
+    def crash(p):
+        if p == point:
+            raise _PowerCut(p)
+    monkeypatch.setattr(us, "_crash", crash)
+
+
+@pytest.mark.parametrize("point", ["after_intent", "after_bin", "after_chain"])
+def test_w19_1_repair_tail_is_idempotent_after_a_power_cut(led, monkeypatch, point):
+    """在三个位置各断一次电，重跑一次：结果与一次做完相同。恰好一个 .bin、一对 intent 和 done、链的字节相同。"""
+    idem, keep, tail = torn_tail(led)
+    led.now[0] = T1 + timedelta(minutes=5)
+    _cut_at(monkeypatch, point)
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = us.torn_dir(led.root, "u01")
+    log = us.torn_log(led.root, "u01")
+    assert [x["phase"] for x in log] == ["intent"] and len(us.open_repairs(log)) == 1
+    assert led.chain().path.read_bytes() == (keep if point == "after_chain" else keep + tail)
+    assert sorted(x.name for x in td.iterdir() if x.suffix == ".bin") == ([] if point == "after_intent" else [log[0]["file"]])
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    led.now[0] = T1 + timedelta(minutes=9)                                               # 重跑在几分钟之后
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    log = us.torn_log(led.root, "u01")
+    assert [x["phase"] for x in log] == ["intent", "done"] and us.open_repairs(log) == [] and log[1] == e
+    assert e["file"] == log[0]["file"] == f"20261106T180500Z-{len(keep)}.bin" and e["intent_at"] == log[0]["at"] and e["at"] == iso(led.now[0])
+    assert sorted(x.name for x in td.iterdir()) == [e["file"], "log.jsonl"] and (td / e["file"]).read_bytes() == tail      # 没有第二份，也没有临时文件
+    assert led.chain().path.read_bytes() == keep and led.chain().path.stat().st_mode & 0o777 == 0o444
+    v = led.verify()
+    assert (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0) and us.incomplete(led.chain().read()) == [idem]
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])                        # 第三次：没有要修的
+    assert ex.value.code == "tail" and len(us.torn_log(led.root, "u01")) == 2
+
+
+def test_w19_1_newline_only_repair_is_idempotent_too(led, monkeypatch):
+    led.seen(CARD)
+    led.act(CARD)
+    p = led.chain().path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw[:-1])
+    _cut_at(monkeypatch, "after_chain")
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert p.read_bytes() == raw and [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent"]
+    assert led.verify()["n_tail_repairs_unfinished"] == 1 and led.verify()["ok"]         # 没做完的那一次看得见，不拿它判对错
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and e["mode"] == "newline" and p.read_bytes() == raw
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"] and [x.name for x in us.torn_dir(led.root, "u01").iterdir()] == ["log.jsonl"]
+    v = led.verify()
+    assert v["ok"] and (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0)
+
+
+def test_w19_1_newline_only_repair_survives_a_cut_right_after_the_intent(led, monkeypatch):
+    """补换行符的情形，断在登记之后、补换行符之前（W19.1 测试计划的第一个位置）：重跑与一次做完相同。"""
+    led.seen(CARD)
+    led.act(CARD)
+    p = led.chain().path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw[:-1])
+    _cut_at(monkeypatch, "after_intent")
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert p.read_bytes() == raw[:-1] and [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent"]
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and e["mode"] == "newline" and p.read_bytes() == raw
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"]
+    assert [x.name for x in us.torn_dir(led.root, "u01").iterdir()] == ["log.jsonl"]
+
+
+def test_w19_1_a_torn_line_in_the_registration_log_does_not_swallow_the_next_entry(led, monkeypatch):
+    """写登记时断电，登记文件最后是半行：重跑时新的 intent 单独成行、读得出来；半行原样留着；仍然恰好一个 .bin。"""
+    _idem, keep, tail = torn_tail(led)
+    td = us.torn_dir(led.root, "u01")
+    td.mkdir()
+    half = b'{"at": "2026-11-06T18:05:00'
+    (td / "log.jsonl").write_bytes(half)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    log_bytes = (td / "log.jsonl").read_bytes()
+    assert log_bytes.startswith(half + b"\n")                                            # 半行留着，单独一行
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"] and e["phase"] == "done"
+    assert sorted(x.name for x in td.iterdir() if x.suffix == ".bin") == [e["file"]] and led.chain().path.read_bytes() == keep
+    v = led.verify()
+    assert (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0)
+
+
+def test_w19_1_a_read_only_half_temp_file_from_a_cut_does_not_block_the_rerun(led, monkeypatch):
+    """断在临时文件写好、还没改名的时候：留下一个只读的临时文件。重跑换一个临时文件名接着做；旧的留着，不删。"""
+    _idem, keep, tail = torn_tail(led)
+    real_link = os.link
+
+    def cut_link(src, dst):
+        raise _PowerCut("link")
+    monkeypatch.setattr(us.os, "link", cut_link)
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = us.torn_dir(led.root, "u01")
+    left = [x for x in td.iterdir() if x.name.endswith(".tmp")]
+    assert len(left) == 1 and left[0].stat().st_mode & 0o777 == 0o444
+    monkeypatch.setattr(us.os, "link", real_link)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and (td / e["file"]).read_bytes() == tail and led.chain().path.read_bytes() == keep
+    assert sorted(x.name for x in td.iterdir() if x.suffix == ".bin") == [e["file"]] and left[0].exists()
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"]
+
+
+@pytest.mark.parametrize("case", ["链又变了", "文件名被占", "链截好了但 bin 不见了", "两次没做完"])
+def test_w19_1_an_open_intent_that_does_not_match_is_refused(led, monkeypatch, case):
+    _idem, keep, tail = torn_tail(led)
+    _cut_at(monkeypatch, "after_bin" if case in ("链截好了但 bin 不见了",) else "after_intent")
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    td, p = us.torn_dir(led.root, "u01"), led.chain().path
+    it = us.torn_log(led.root, "u01")[0]
+    os.chmod(p, 0o644)
+    if case == "链又变了":
+        p.write_bytes(keep + tail + b"x")                                                # 尾部不是登记里的那一截了
+    elif case == "文件名被占":
+        (td / it["file"]).write_bytes(b"other")
+    elif case == "链截好了但 bin 不见了":
+        (td / it["file"]).chmod(0o644)
+        (td / it["file"]).rename(td / "moved-away.bin")
+        p.write_bytes(keep)
+    elif case == "两次没做完":
+        us._log_append(td, it | {"offset": it["offset"] + 1})
+    before = (p.read_bytes(), sorted(x.name for x in td.iterdir()), (td / "log.jsonl").read_bytes())
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert ex.value.code == "chain", str(ex.value)
+    assert (p.read_bytes(), sorted(x.name for x in td.iterdir()), (td / "log.jsonl").read_bytes()) == before

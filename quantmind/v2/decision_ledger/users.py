@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -329,12 +330,39 @@ def torn_log(root: Path, uid: str) -> list[dict]:
     return out
 
 
+def _log_append(td: Path, entry: dict) -> None:
+    """登记追加一行。上一次写登记时断电留下的半行单独成行留着（不删），新的一行不接在它后面，否则新的一行也读不出来。"""
+    fd = os.open(td / "log.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    try:
+        size = os.fstat(fd).st_size
+        lead = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
+        os.write(fd, lead + (json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def open_repairs(log: list[dict]) -> list[dict]:
+    """登记里有 intent、没有 done 的恢复（W19.1）。一次恢复用（起始字节, sha256, 文件名）认。"""
+    def ident(e: dict) -> tuple:
+        return (e.get("offset"), e.get("sha256"), e.get("file"), e.get("at") if e.get("phase") == "intent" else e.get("intent_at"))
+    done = {ident(e) for e in log if e.get("phase") == "done"}
+    return [e for e in log if e.get("phase") == "intent" and ident(e) not in done]
+
+
+def _crash(point: str) -> None:
+    """测试用的断电点：平时什么都不做。"""
+
+
 def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) -> dict:
     """用户链的最后一行没有以换行符结束时的恢复。只有命令行调用它；网关没有这个入口。
 
     只处理这一种情况。最后一行是没写完的一截：把这一截字节原样搬到 torn/ 下，链文件截到最后一个换行符（只隔离，不删除）。
-    最后一行其实是完整的、哈希对得上的一条事件，只是少了换行符：只补一个换行符。两种都在 torn/log.jsonl 里登记一行。
+    最后一行其实是完整的、哈希对得上的一条事件，只是少了换行符：只补一个换行符。
     别的情况（前面的行读不出来或哈希对不上、链头超前或对不上）一律拒绝，不动文件。
+
+    登记先行、两阶段（W19.1）：动手之前在 torn/log.jsonl 里写一行 intent，全部做完再写一行 done。中途断电后重跑是幂等的：
+    沿用 intent 里的文件名接着做，不会多出第二份 .bin，也不会留下没有登记的文件。返回 done 那一行。
     """
     chain = user_chain(root, uid, clock)
     if not chain.path.exists():
@@ -343,8 +371,20 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
         raise RefusedError("链文件是符号链接，不动它", "chain")
     with open(chain.lock_path, "a+", encoding="utf-8") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
+        td = torn_dir(root, uid)
+        pending = open_repairs(torn_log(root, uid))
+        if len(pending) > 1:
+            raise RefusedError("登记里有不止一次没做完的恢复，没有动文件。", "chain")
         data = chain.path.read_bytes()
         if not data or data.endswith(b"\n"):
+            if pending:                                           # 上一次已经把链截好（或补好换行符），只差 done 这一行
+                it = pending[0]
+                want = it["offset"] if it["mode"] == "moved" else it["offset"] + it["bytes"] + 1
+                tail_ok = it["mode"] != "newline" or hashlib.sha256(data[it["offset"]:-1]).hexdigest() == it["sha256"]
+                file_ok = it["mode"] != "moved" or _same_bytes(td / it["file"], it["sha256"], it["bytes"])
+                if len(data) == want and tail_ok and file_ok:
+                    return _finish(td, it, clock)
+                raise RefusedError("登记里有一次没做完的恢复，与现在的链对不上，没有动文件。", "chain")
             raise RefusedError("最后一行是完整的，没有要修的。别的问题这个命令不处理。", "tail")
         cut = data.rfind(b"\n") + 1
         prev, hashes = GENESIS, []
@@ -380,11 +420,35 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
                 raise RefusedError("链有内容但读不到 head.json，没有动文件。", "chain")
         elif not isinstance(hs, int) or isinstance(hs, bool) or hs > len(hashes) or (hs >= 1 and hashes[hs - 1] != head.get("hash")):
             raise RefusedError("链头超前或与链对不上。这不是尾部半行的问题，没有动文件。", "chain")
-        now = clock()
-        entry = {"at": iso(now), "mode": "newline" if whole else "moved", "offset": cut, "bytes": len(tail),
-                 "sha256": hashlib.sha256(tail).hexdigest(), "lines_before": n_before, "file": None}
-        td = torn_dir(root, uid)
-        td.mkdir(exist_ok=True)
+        mode, sha = ("newline" if whole else "moved"), hashlib.sha256(tail).hexdigest()
+        if pending:
+            it = pending[0]
+            if (it.get("mode"), it.get("offset"), it.get("bytes"), it.get("sha256")) != (mode, cut, len(tail), sha):
+                raise RefusedError("登记里有一次没做完的恢复，与现在的链对不上，没有动文件。", "chain")
+        else:
+            now = clock()
+            it = {"phase": "intent", "at": iso(now), "mode": mode, "offset": cut, "bytes": len(tail), "sha256": sha, "lines_before": n_before,
+                  "file": None if whole else f"{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{cut}.bin"}
+            td.mkdir(exist_ok=True)
+            _log_append(td, it)                                   # 先登记，再动文件
+        _crash("after_intent")
+        if not whole:
+            dst = td / it["file"]
+            if dst.exists() or dst.is_symlink():
+                if dst.is_symlink() or not _same_bytes(dst, sha, len(tail)):
+                    raise RefusedError("要用的文件名已经被占，内容不同。不覆盖，没有截链文件。", "chain")
+            else:
+                # 先写临时文件再改名：那个文件要么不存在，要么完整。临时文件名每次不同：上一次断电留下的只读半截不挡路（留着，不删）
+                tmp = td / f".{it['file']}.{os.getpid()}.{secrets.token_hex(3)}.tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o444)
+                try:
+                    os.write(fd, tail)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                os.link(tmp, dst)                                 # 已经有同名文件就失败：绝不覆盖搬出去的东西
+                os.unlink(tmp)
+            _crash("after_bin")
         os.chmod(chain.path, 0o644)
         try:
             if whole:
@@ -395,31 +459,30 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
                 finally:
                     os.close(fd)
             else:
-                name = f"{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{cut}.bin"
-                fd = os.open(td / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)      # 已经有同名文件就停：绝不覆盖搬出去的东西
-                try:
-                    os.write(fd, tail)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                if (td / name).read_bytes() != tail:
-                    raise RefusedError("搬出去的那一截与原文不一致，没有截链文件。", "chain")
                 fd = os.open(chain.path, os.O_WRONLY | os.O_NOFOLLOW)
                 try:
                     os.ftruncate(fd, cut)
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-                entry["file"] = name
         finally:
             os.chmod(chain.path, 0o444)
-        fd = os.open(td / "log.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-        try:
-            os.write(fd, (json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n").encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        return entry
+        _crash("after_chain")
+        return _finish(td, it, clock)
+
+
+def _same_bytes(p: Path, sha: str, n: int) -> bool:
+    try:
+        b = p.read_bytes()
+    except OSError:
+        return False
+    return len(b) == n and hashlib.sha256(b).hexdigest() == sha
+
+
+def _finish(td: Path, it: dict, clock: Callable[[], datetime]) -> dict:
+    done = {k: it[k] for k in ("mode", "offset", "bytes", "sha256", "lines_before", "file")} | {"phase": "done", "intent_at": it["at"], "at": iso(clock())}
+    _log_append(td, done)
+    return done
 
 
 def _batch_rows(rows: list[dict], idem: str) -> list[dict]:
@@ -499,6 +562,7 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
                 batches.setdefault(b["id"], []).append(r)
         elif not (r.get("key") is None or IDEM_RE.match(str(r["key"])[4:]) and str(r["key"]).startswith("act:")):
             errors.append(f"{where}：动作的唯一键写法不对")
+    tlog = torn_log(root, uid)
     state = batch_state(rows)
     for bid, rs in batches.items():                           # W14.3；被作废的批按 W16.1 第 5 条放宽
         errors += [f"批 {str(bid)[:8]}…：{e}" for e in _check_batch(bid, rs, main_rows, voided=state[bid]["void"] is not None)]
@@ -515,7 +579,8 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
         elif any(r.get("seq", 0) > v.get("seq", 0) for r in x["rows"]):
             errors.append(f"第 {v.get('seq')} 行：作废之后这一批又写了动作")
     return res | {"ok": not errors, "errors": errors, "n_void": sum(x["void"] is not None for x in state.values()),
-                  "n_tail_repairs": len(torn_log(root, uid))}          # W18.1 第 4 条：只给次数，不拿它判对错
+                  "n_tail_repairs": sum(e.get("phase") == "done" for e in tlog),      # W18.1 第 4 条、W19.1 第 5 条：只给次数，不拿它判对错
+                  "n_tail_repairs_unfinished": len(open_repairs(tlog))}
 
 
 def _check_seen(r: dict, main_rows: list[dict], view_rows: list[dict]) -> list[str]:

@@ -16,6 +16,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time as _time
 from datetime import UTC, datetime, timedelta
@@ -1687,3 +1688,145 @@ def test_fallback_response_also_carries_did(env):
     b = e.action(PO[0], idem=idem, did="不照做").json["data"]
     assert a["did"] == b["did"] == "不照做" and b["replay"] is True and b["seq"] == a["seq"]
     assert e.action(PO[0], idem=idem, did="照做").status == 409                              # 退路：内容不同是 409，不会拿到别的 did
+
+
+# ============================================================================ APP-B5
+def test_b5_snapshot_and_state_dirs_must_be_outside_production_and_personal_roots(tmp_path, monkeypatch):
+    prod = tmp_path / "fakeprod/data"                                                    # 拿临时目录当“生产数据根”
+    (prod / "line_a_v2").mkdir(parents=True)
+    (tmp_path / "lnk").symlink_to(prod / "line_a_v2")
+    monkeypatch.setattr(gwapp, "PRODUCTION_ROOTS", (prod,))
+    led, snap = tmp_path / "led", tmp_path / "snap"
+    ok_state = State(tmp_path / "state")
+    Gateway(Config(snapshots=snap, ledger_dir=led, state=ok_state))
+    for bad in (prod, prod / "line_a_v2", prod / "line_a_v2/x/y", tmp_path / "lnk", tmp_path / "lnk/sub", prod / "a/../line_a_v2"):
+        for pl in (False, True):                                                         # --production-ledger 也不放行这两个目录
+            with pytest.raises(gwapp.ConfigError, match="快照目录"):
+                Gateway(Config(snapshots=bad, ledger_dir=led, state=ok_state, production_ledger=pl))
+    st = State.__new__(State)                                                            # 不真的去建那个目录：只看配置检查
+    for bad in (prod / "state", tmp_path / "lnk/state"):
+        st.root = bad
+        with pytest.raises(gwapp.ConfigError, match="状态目录"):
+            gwapp.check_config(Config(snapshots=snap, ledger_dir=led, state=st))
+    personal = Path(gwapp.PERSONAL_PREFIX)
+    for bad in (personal, personal / "personal", personal / "personal/x"):               # 只比写法，不碰那个目录（文件审计钩子守着）
+        with pytest.raises(gwapp.ConfigError, match="个人目录"):
+            gwapp.check_config(Config(snapshots=bad, ledger_dir=led, state=ok_state))
+        st.root = bad
+        with pytest.raises(gwapp.ConfigError, match="个人目录"):
+            gwapp.check_config(Config(snapshots=snap, ledger_dir=led, state=st))
+    assert sorted(x.name for x in prod.iterdir()) == ["line_a_v2"] and list((prod / "line_a_v2").iterdir()) == []      # 被拒的配置什么都没有写
+
+
+# ---------------------------------------------------------------------------- 站长持仓的比例版：网关只原样读内存文件系统上的文件
+@pytest.fixture
+def shm():
+    d = Path(tempfile.mkdtemp(prefix="qm-b5-gw-", dir="/dev/shm"))
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def _put_ratio(root: Path, uid="u01", body=b'{"status":"ok","data":{"page_raw":"{}"}}', mode=0o600) -> Path:
+    d = root / "users" / uid
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "holdings_ratio.json"
+    f.write_bytes(body)
+    os.chmod(f, mode)
+    return f
+
+
+def test_b5_holdings_ratio_route_serves_the_tmpfs_file_as_raw_bytes_to_the_owner_only(tmp_path, shm):
+    e = Env(tmp_path, holdings_dir=shm)
+    url = "/m/v1/me/holdings_ratio.json"
+    r = e.call("GET", url)
+    assert r.status == 200 and r.json["status"] == "missing" and r.json["data"] is None and "还没有生成" in r.json["reason"]      # 重启后还没重新生成：不是 404、500
+    body = '{"status":"ok","data":{"page_raw":"{\\"a\\":1.0}"},"x":"原样，不重新序列化  "}'.encode()
+    f = _put_ratio(shm, body=body)
+    r = e.call("GET", url)
+    assert r.status == 200 and r.body == body and r.headers["X-QM-Sha256"] == hashlib.sha256(body).hexdigest() and r.headers["Cache-Control"] == "no-store"
+    member, reader = e.add_user("u02", False), e.add_user("u03", True)
+    _put_ratio(shm, "u02", b'{"leak":1}')                                # 就算有人在成员的目录里放了文件，也不发
+    for dev in (member, reader):
+        r = e.call("GET", url, None, dev)
+        assert r.status == 403 and b"leak" not in r.body and body not in r.body
+    assert e.call("GET", url + "?uid=u01").status == 404 and e.call("GET", "/m/v1/me/holdings_ratio").status == 404
+    assert e.call("POST", url, {}).status == 404 and e.call("GET", url, dev=None).status == 401
+    for g in ("me", "research", "ops", "judge"):                          # 它不在任何一代快照里
+        assert e.call("GET", f"{e.g}/{g}/holdings_ratio.json").status in (403, 404)
+    assert not list(e.world.out_root.rglob("holdings_ratio*"))
+    for mode in (0o644, 0o660, 0o604):                                    # 文件属性不对：不发
+        os.chmod(f, mode)
+        r = e.call("GET", url)
+        assert r.status == 200 and r.json["status"] == "missing" and "属性" in r.json["reason"] and body not in r.body
+    os.chmod(f, 0o600)
+    os.link(f, shm / "other")                                            # 多了一个硬链接
+    assert e.call("GET", url).json["status"] == "missing"
+    (shm / "other").unlink()
+    assert e.call("GET", url).body == body
+    f.unlink()
+    disk = tmp_path / "disk.json"
+    disk.write_bytes(b'{"from":"disk"}')
+    os.chmod(disk, 0o600)
+    f.symlink_to(disk)                                                   # 符号链接指到磁盘上：不跟着走
+    r = e.call("GET", url)
+    assert r.json["status"] == "missing" and b"disk" not in r.body
+    f.unlink()
+    _put_ratio(shm, body=b"x" * (gwapp.MAX_HOLDINGS_BYTES + 1))
+    assert e.call("GET", url).json["status"] == "missing"
+    audit = (e.state.root / "audit.jsonl").read_text()
+    assert "me/holdings_ratio" in audit and "page_raw" not in audit
+
+
+def test_b5_holdings_dir_must_be_tmpfs_and_is_optional(tmp_path, shm, monkeypatch):
+    e = Env(tmp_path)                                                    # 没有配置：有这条路由，回答 missing
+    r = e.call("GET", "/m/v1/me/holdings_ratio.json")
+    assert r.status == 200 and r.json["status"] == "missing" and "没有配置" in r.json["reason"]
+    st = State(tmp_path / "state2")
+    for bad, why in ((tmp_path / "on_disk", "内存文件系统"), (e.world.out_root, "内存文件系统"), (Path(gwapp.PERSONAL_PREFIX) / "personal", "个人目录")):
+        with pytest.raises(gwapp.ConfigError, match=why):
+            Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=tmp_path / "led2", state=st, holdings_dir=bad))
+    (shm / "lnk").symlink_to(tmp_path)                                    # 内存文件系统上的符号链接，指向磁盘
+    with pytest.raises(gwapp.ConfigError, match="内存文件系统"):
+        Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=tmp_path / "led2", state=st, holdings_dir=shm / "lnk"))
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=tmp_path / "led2", state=st, holdings_dir=shm))
+    monkeypatch.setenv("QM_MOBILE_EXPORT_ROOT", str(tmp_path / "snap"))
+    monkeypatch.setenv("QM_MOBILE_GW_STATE", str(tmp_path / "state2"))
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(tmp_path / "led2"))
+    assert gwmain.config_from_env().holdings_dir is None
+    monkeypatch.setenv("QM_MOBILE_HOLDINGS_DIR", str(shm))
+    assert gwmain.config_from_env().holdings_dir == shm
+    monkeypatch.setenv("QM_MOBILE_HOLDINGS_DIR", str(tmp_path / "on_disk"))
+    with pytest.raises(gwapp.ConfigError):
+        gwmain.config_from_env()
+
+
+def test_b5_task_output_goes_through_the_gateway_unchanged(tmp_path, shm, monkeypatch):
+    """一次性任务写、网关读，中间不经过磁盘：手机拿到的字节就是任务写下的字节，用里面的原文能复算旁路事件的摘要。"""
+    from quantmind.v2.decision_ledger import views as vw
+    from quantmind.v2.mobile_holdings import task
+    e = Env(tmp_path, holdings_dir=shm)
+    monkeypatch.setenv("QM_MOBILE_HOLDINGS", "1")
+    monkeypatch.setenv("QM_MOBILE_HOLDINGS_DIR", str(shm))
+    monkeypatch.setenv("QM_DECISION_VIEW_LOG", "1")
+    monkeypatch.setenv("QM_DECISION_LEDGER_DIR", str(e.world.ledger_dir))
+    diag = {"as_of": D, "holdings": [{"ticker": "600000.SH", "name": "浦发银行", "action": "坚定持有", "position": {"market_value": 31415926.5, "shares": 27182800,
+                                                                                                                  "holding_days": 9}}]}
+
+    class FakeStore:
+        def list_accounts(self):
+            return [{"name": "金丝雀账户甲"}]
+    rc, st = task.run(clock=lambda: e.now[0], open_store=FakeStore, diagnose=lambda s, a: diag)
+    assert rc == 0 and st["published"]
+    r = e.call("GET", "/m/v1/me/holdings_ratio.json")
+    assert r.status == 200 and r.body == (shm / "users/u01/holdings_ratio.json").read_bytes() and r.headers["X-QM-Sha256"] == st["sha256"]
+    d = json.loads(r.body)["data"]
+    assert d["page"]["holdings"] == [{"ticker": "600000.SH", "name": "浦发银行", "weight_pct": 100.0, "holding_days": 9, "action": "坚定持有"}]
+    for c in (b"31415926", b"27182800", "金丝雀".encode()):
+        assert c not in r.body
+    rows = vw.view_chain(e.world.ledger_dir).read()
+    assert vw.check_page(rows, json.loads(d["page_raw"]))["matches"][0]["page"] == "diagnosis_ratio"
+    pv = d["items"][0]["decision_item_id"]
+    r = e.action(pv, view_ref={"ref_kind": "view", "ref": d["view"]["digest"][:16]})        # 个人持仓的行本阶段还不能在手机上记录（退路模式）
+    assert r.status == 422 and r.json["code"] == "not_yet"
+    assert not list(e.world.out_root.rglob("holdings_ratio*")) and b"600000.SH\",\"weight_pct" not in b"".join(
+        x.read_bytes() for x in e.world.out_root.rglob("*") if x.is_file() and "users" in x.parts)
