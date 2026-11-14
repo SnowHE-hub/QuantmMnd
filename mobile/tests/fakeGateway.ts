@@ -26,7 +26,7 @@ export interface FakeGateway {
    * 持仓比例版（GET /m/v1/me/holdings_ratio.json）。raw 是文件原文；null 时照真网关回 200 加 missing。
    * status 不是 200 时回网关的错误外层（例如 403 forbidden）。badHash 为真时响应头的哈希故意写错
    */
-  holdings: { raw: string | null; status: number; badHash: boolean }
+  holdings: { raw: string | null; status: number; badHash: boolean; noHash: boolean }
 }
 
 function reply(status: number, obj: unknown, headers: Record<string, string> = {}): HttpResponse {
@@ -78,7 +78,7 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
   const requests: { method: string; path: string }[] = []
   const flags = { down: false, tls: false, tamper: null as string | null, noHashHeader: false }
   const code = '0123456789abcdef0123456789abcdef'
-  const holdings = { raw: bundle.latestRaw ? exampleHoldings((JSON.parse(bundle.latestRaw) as { data_date: string }).data_date, '2026-11-26T03:31:40+08:00') : null, status: 200, badHash: false }
+  const holdings = { raw: bundle.latestRaw ? exampleHoldings((JSON.parse(bundle.latestRaw) as { data_date: string }).data_date, '2026-11-26T03:31:40+08:00') : null, status: 200, badHash: false, noHash: false }
   let codeUsed = false
 
   const transport: Transport = async (req: HttpRequest) => {
@@ -126,7 +126,7 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
       if (holdings.raw === null) return reply(200, { generated_at: 'x', status: 'missing', reason: '持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成', data: null })
       const bytes = ENC.encode(holdings.raw)
       const h = await sha256Hex(bytes)
-      return { status: 200, headers: { 'x-qm-sha256': holdings.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store' }, body: bytes }
+      return { status: 200, headers: holdings.noHash ? { 'cache-control': 'no-store' } : { 'x-qm-sha256': holdings.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store' }, body: bytes }
     }
     if (req.method === 'POST' && (path === '/m/v1/me/seen' || path === '/m/v1/me/actions')) {
       try {

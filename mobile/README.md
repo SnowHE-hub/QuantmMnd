@@ -240,10 +240,11 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 - 发布包不可调试（`debuggable=false`），不往系统日志写内容。
 - keystore 丢了就只能卸载重装；手机上的缓存会丢，账本不受影响。
 
-- 签名检查不只是一个任务，挂了三处：`pre*ReleaseBuild` 依赖它；任务图定下来之后，只要这次要跑的任务里有发布打包任务就当场检查；**发布的打包任务（`packageClientRelease`、`packageProbeRelease`）自己在开始时也检查**（`doFirst`）。`-x qmCheckReleaseSigning` 排除不掉；要绕过只能把打包任务本身排除，那样也就没有安装包。
+- 签名检查不只是一个任务，挂了三处：`pre*ReleaseBuild` 依赖它；任务图定下来之后，只要这次要跑的任务里有发布打包任务就当场检查；**发布的打包任务（`packageClientRelease`、`packageProbeRelease`）自己在开始时也检查**（`doFirst`）。`-x qmCheckReleaseSigning` 排除不掉；要绕过只能把打包任务本身排除，那样也就没有安装包。检查不只看环境变量在不在：用给的口令真的打开 keystore，里面要有那个别名的密钥，打不开就失败。
+- 签名配置本身就来自环境变量（keystore 路径和口令都不许写进文件），所以"设好了环境变量、keystore 合格"的终端里，带 `-x qmCheckReleaseSigning` 构建会**成功**：打包任务开始时还会再查一遍，查的结果是合格。这是对的行为。要验证 `-x` 绕不过检查，得在**没有设**这两个环境变量的终端里做，那时必定失败。
 - 网关 CA 和测试 CA 按**文件内容**登记为生成任务的输入（`inputs.file`，另加一项内容的 SHA-256 `caSha256`）：路径不变、内容换了（CA 轮换）也会重新生成，包里不会留着旧 CA；内容换成私钥同样构建失败。轮换 CA 之后仍然要核对一次包里那张证书的指纹，见下一条。
 - **核对包里的 CA（Judge C4 I-2）**：发布构建会缩短资源路径，`res/raw/qm_gw_ca.pem` 在发布包里变成 `res/vk.pem` 之类，每次构建的名字可能不同，所以不能直接按原名 `unzip`。
-  1. 构建时生成任务把打进包里的那张 CA 的 SHA-256 指纹写到 `android/app/build/outputs/qm/gw_ca_sha256.txt`（同时打印在构建输出里），先和你记下的值比。
+  1. 构建时生成任务把打进包里的那张 CA 的 SHA-256 指纹写到 `android/app/build/outputs/qm/gw_ca_sha256.txt`（同时打印在构建输出里），先和你记下的值比。这个文件登记为生成任务的输出：被删掉或 CA 换了都会重写；这次构建没有给网关地址时它会被删掉，不会留着上一次的。
   2. 再到包里核对，先找实际路径：
      ```
      AAPT2=<Android SDK>/build-tools/36.0.0/aapt2
@@ -263,7 +264,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 | 候选 | 今日 › 候选 | `research/candidates.json`、`research/stocks.json` | 顶部固定声明；按冻结卡片的次序；合成分旁标"等权占位，未经验证"；目录里有详情文件的才能点进去 |
 | 个股详情 | 从候选点进去（叠在标签上，点任何标签回到标签） | `research/stock_<代码>.json` | 顶部固定声明。先"为什么在名单上"（冻结版），再四维拆解（当日评分，不是冻结版；合成分标"等权占位，未经验证"；覆盖率不足的维度不给分并写原因），再"什么能证明这是错的"三层：系统层、个股层（否决命中、无法核查、覆盖率不足的维度、风险标记、大脑标记，每项没有就写"无"或"给不出"）、价位层（为空时写服务器的原因）。没有走势、价位、金额 |
 | 记分牌 | 裁判 | `judge/scoreboard.json` | 顶部固定声明；只显示预登记的常数；档位、前瞻数、试验次数空着并写服务器给的原因，不写 0；`not_available` 逐个列出原因 |
-| 对账 | 决策 › 对账 | `judge/reconcile_system.json` | 20 格，一天一格。按时 ●（蓝）、晚到 ◐、补跑 ↻（琥珀）、失败 ✕（黑粗）、未运行 –、未知 ?（灰），图形各不相同，不靠颜色区分，不用红绿。冻结情况为空时写"没有给出"，不写 0。不是个人层，不问指纹 |
+| 对账 | 决策 › 对账 | `judge/reconcile_system.json` | 20 格，一天一格。某种格子的计数缺了写"没有给出"，不补 0。按时 ●（蓝）、晚到 ◐、补跑 ↻（琥珀）、失败 ✕（黑粗）、未运行 –、未知 ?（灰），图形各不相同，不靠颜色区分，不用红绿。冻结情况为空时写"没有给出"，不写 0。不是个人层，不问指纹 |
 | 复盘 | 今日 › 复盘 | `research/review.json` | 后端恒为 `missing`，照原因显示 |
 | 我的持仓 | 账本 › 我的持仓 | `GET /m/v1/me/holdings_ratio.json` | 见下 |
 
@@ -271,7 +272,17 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
 **我的持仓（比例版）**：
 
-- 不在快照里，单独一条路由。每次快照同步成功之后取一次；响应头的 `X-QM-Sha256` 要和字节对上；内容要过白名单 hr-1（`src/data/holdings.ts`）：外层只许 `schema_version, status, reason, as_of, generated_at, source, data`，`data` 只许 `page, page_raw, view, items, recordable, notes`，`page` 只许 `as_of, whitelist, holdings`，每行只许 `ticker, name, weight_pct, holding_days, action`。**多一个键（例如任何金额字段）整份拒收、不落地**，页面写明原因，手上原来那份不动。`page_raw` 要和 `page` 是同一份内容，原文原样保存。
+- 不在快照里，单独一条路由。每次快照同步成功之后取一次；响应头的 `X-QM-Sha256` 要和字节对上，**缺了也拒收**（和快照同一个口径；只有网关的 `missing`、`failed` 答复没有内容，可以不带，Judge C5 I-5）；原文里有**重复的键**整份拒收；内容要过白名单 hr-1（`src/data/holdings.ts`）：外层只许 `schema_version, status, reason, as_of, generated_at, source, data`，`data` 只许 `page, page_raw, view, items, recordable, notes`，`page` 只许 `as_of, whitelist, holdings`，每行只许 `ticker, name, weight_pct, holding_days, action`。**多一个键（例如任何金额字段）整份拒收、不落地**，页面写明原因，手上原来那份不动。`page_raw` 要和 `page` 是同一份内容，原文原样保存。
+- **值也要守规矩**（Judge C5 I-7），照后端写，对应关系：
+
+  | 后端（v2/app-backend-b5） | 客户端 | 规矩 |
+  |---|---|---|
+  | `mobile_holdings/ratio.py` 的 `check_page` | `src/data/holdings.ts` 的 `checkHoldingsPage` | 不超过 500 行；代码 `^\d{6}\.(SH|SZ|BJ)$` 且不重复；名称不超过 40 字；占比为空或 0 到 100 的一位小数；持有天数为空或 0 到 36500 的整数；动作只能是诊断动作之一 |
+  | `exits/schema.py` 的 `ACTIONS` | `src/contract/types.ts` 的 `HOLD_ACTIONS` | 坚定持有、分批止盈、止损卖出、逻辑证伪清仓、弱转强加仓、换股调仓 |
+  | `decision_ledger/privacy.py` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍：键名在禁用表里、键名或文字有金额样式（带货币符号、千分位、万元、股数、手数等），整份拒收 |
+
+  后端改了这几处，客户端要跟着改（测试里有一组"该中的中、不该中的不中"的样例）。
+- **重复的键**（Judge C5 G-1）：`JSON.parse` 遇到重复键取后一个，前一个悄悄留在原文里。持仓比例版的原文、`page_raw`，以及快照的每个文件，解析之前先扫一遍（`src/contract/strictJson.ts`），有重复键就整份拒收或按失败显示。
 - 过了才加密落地（`holdings.bin`），和快照分开、同样 24 小时。
 - 页面只有五列：代码、名称、占比、持有天数、诊断动作。没有任何金额，也没有给金额留的位置或"金额需要联网"之类的提示（裁决 D3）。
 - 个人层：禁止截图、指纹或锁屏密码，和别的个人页一样。

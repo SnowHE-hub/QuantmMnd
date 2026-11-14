@@ -1,6 +1,8 @@
 import { lagOf, type PhoneExpected } from '../contract/calendar'
 import type { HoldingsRatioData, HoldingsRatioDoc, Status } from '../contract/types'
-import { STATUSES } from '../contract/types'
+import { HOLD_ACTIONS, STATUSES } from '../contract/types'
+import { findViolation } from '../contract/privacy'
+import { findDuplicateKey } from '../contract/strictJson'
 import { vHoldingsData } from '../contract/validate'
 import type { ViewState } from '../contract/viewState'
 
@@ -33,8 +35,33 @@ function same(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => k in (b as object) && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
 }
 
+const MAX_ROWS = 500
+
+/**
+ * 页面的值（Judge C5 的 I-7），照后端 ratio.check_page：行数不超过 500；代码不重复；名称不超过 40 字；
+ * 占比是一位小数；动作只能是诊断动作之一（不超过 20 字）；整页过金额样式的检查（findViolation）。
+ * 键、类型、范围已经由 vHoldingsData 查过。返回 null 表示通过，否则是原因
+ */
+export function checkHoldingsPage(page: HoldingsRatioData['page']): string | null {
+  const rows = page.holdings
+  if (rows.length > MAX_ROWS) return '行数超过 500'
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (seen.has(r.ticker)) return `代码重复（${r.ticker}）`
+    seen.add(r.ticker)
+    if ([...r.name].length > 40) return `${r.ticker} 的名称超过 40 字`
+    if (r.weight_pct !== null && Math.round(r.weight_pct * 10) / 10 !== r.weight_pct) return `${r.ticker} 的占比不是一位小数`
+    if (!(HOLD_ACTIONS as readonly string[]).includes(r.action)) return `${r.ticker} 的动作不在诊断动作里`
+  }
+  const v = findViolation(page, '$.data.page')
+  return v ? `有金额样式的内容：${v}` : null
+}
+
 /** 解析并核对。返回文件，或者拒收的原因（拒收的不落地、不显示） */
 export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } | { ok: false; reason: string } {
+  // 重复的键：JSON.parse 会悄悄取后一个，前一个原样留在原文里落地。出现了就整份不要
+  const dup = findDuplicateKey(raw)
+  if (dup) return { ok: false, reason: `持仓比例版里有重复的键（${dup}），整份没有保存` }
   let x: unknown
   try {
     x = JSON.parse(raw)
@@ -46,6 +73,9 @@ export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } 
   for (const k of Object.keys(o)) if (!TOP_KEYS.has(k)) return { ok: false, reason: `持仓比例版的外层有白名单之外的字段（${k}），整份没有保存` }
   if (typeof o.status !== 'string' || !(STATUSES as readonly string[]).includes(o.status)) return { ok: false, reason: '持仓比例版没有合规的状态字段，没有保存' }
   if (!(o.reason === null || o.reason === undefined || typeof o.reason === 'string')) return { ok: false, reason: '持仓比例版的原因字段不对，没有保存' }
+  // 外层的文字（原因、来源）同样不许有金额样式
+  const outer = findViolation({ reason: o.reason ?? null, source: o.source ?? null })
+  if (outer) return { ok: false, reason: `持仓比例版的外层有金额样式的内容（${outer}），整份没有保存` }
   const status = o.status as Status
   const doc: HoldingsRatioDoc = {
     status,
@@ -63,6 +93,12 @@ export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } 
   const err = vHoldingsData(o.data, 'data')
   if (err) return { ok: false, reason: `持仓比例版的字段不是白名单里的那几个，整份没有保存（${err}）` }
   const data = o.data as HoldingsRatioData
+  const pageErr = checkHoldingsPage(data.page)
+  if (pageErr) return { ok: false, reason: `持仓比例版的内容不合规矩（${pageErr}），整份没有保存` }
+  const notesErr = findViolation(data.notes, '$.data.notes')
+  if (notesErr) return { ok: false, reason: `持仓比例版的说明里有金额样式的内容（${notesErr}），整份没有保存` }
+  const dupRaw = findDuplicateKey(data.page_raw)
+  if (dupRaw) return { ok: false, reason: `持仓比例版的 page_raw 里有重复的键（${dupRaw}），整份没有保存` }
   let fromRaw: unknown
   try {
     fromRaw = JSON.parse(data.page_raw)

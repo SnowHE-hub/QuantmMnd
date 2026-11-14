@@ -45,7 +45,7 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
                   <span aria-hidden className={CELL_STYLE[c].cls}>
                     {CELL_STYLE[c].glyph}
                   </span>{' '}
-                  {c} {d.by_cell[c] ?? 0}
+                  {c} {typeof d.by_cell[c] === 'number' ? d.by_cell[c] : '没有给出'}
                 </span>
               ))}
             </div>

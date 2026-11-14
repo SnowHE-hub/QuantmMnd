@@ -345,9 +345,10 @@ export class Session {
   async syncHoldings(ep = this.epoch): Promise<void> {
     if (this.state.phase !== 'ready') return
     let raw: string
+    let want: string | undefined
     try {
       const r = await this.client.request('GET', HOLDINGS_PATH)
-      const want = r.headers['x-qm-sha256']
+      want = r.headers['x-qm-sha256']
       if (want !== undefined && want !== (await sha256Hex(r.bytes))) throw new Error('hash')
       raw = DEC.decode(r.bytes)
     } catch (e) {
@@ -361,6 +362,11 @@ export class Session {
     const parsed = parseHoldings(raw)
     if (!parsed.ok) {
       if (ep === this.epoch && this.state.phase === 'ready') this.set({ holdingsNote: parsed.reason })
+      return
+    }
+    // 哈希头：和快照同一个口径，缺了就拒收。只有网关的 missing、failed 答复（没有内容）可以不带（Judge C5 I-5）
+    if (want === undefined && !(parsed.doc.data === null && (parsed.doc.status === 'missing' || parsed.doc.status === 'failed'))) {
+      if (ep === this.epoch && this.state.phase === 'ready') this.set({ holdingsNote: '持仓比例版的响应没有带哈希头，没有保存' })
       return
     }
     if (ep !== this.epoch || this.state.phase !== 'ready') return

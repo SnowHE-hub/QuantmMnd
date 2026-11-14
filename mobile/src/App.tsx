@@ -236,6 +236,7 @@ export function Shell({
         {stock !== null ? (
           <ErrorBoundary name="个股详情">
             {banner}
+            {recordBars}
             <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} onBack={() => setStock(null)} />
           </ErrorBoundary>
         ) : null}
@@ -325,6 +326,7 @@ export function Shell({
         {shown === 'judge' ? (
           <ErrorBoundary name="裁判">
             {banner}
+            {recordBars}
             <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
           </ErrorBoundary>
         ) : null}

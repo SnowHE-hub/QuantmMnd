@@ -23,6 +23,11 @@ def gwPort = (project.findProperty('qmGwPort') ?: '443').toString()
 def gwCa = project.findProperty('qmGwCa')
 def gwBase = gwHost ? "https://${gwHost}${gwPort == '443' ? '' : ':' + gwPort}" : ''
 def gwGenRes = layout.buildDirectory.dir('generated/qmGw/res')
+def gwCaFpFile = layout.buildDirectory.file('outputs/qm/gw_ca_sha256.txt')
+// 这次构建没有给网关地址：包里没有 CA，旧的指纹文件删掉，免得把上一次的指纹当成这一次的
+if (!gwHost) {
+    gwCaFpFile.get().asFile.delete()
+}
 
 // 发布构建的签名：keystore 在仓库之外，路径和口令只从环境变量读，不写进任何文件。
 //   QM_KEYSTORE、QM_KEYSTORE_PASS、QM_KEY_ALIAS（默认 qmm）、QM_KEY_PASS（默认同 QM_KEYSTORE_PASS）
@@ -175,6 +180,8 @@ tasks.register('qmGenerateGwRes') {
         inputs.file(new File(gwCa.toString()))
     }
     outputs.dir(outDir)
+    // 指纹文件也登记成这个任务的输出：被删掉或者 CA 换了，任务都会重跑，文件总是这一次打进包里的那张 CA（Judge C5 G-4）
+    outputs.file(gwCaFpFile)
     onlyIf { gwHost }
     doLast {
         if (!gwCa) {
@@ -208,7 +215,7 @@ tasks.register('qmGenerateGwRes') {
         }
         def der = java.util.Base64.mimeDecoder.decode(b64.group(1).replaceAll(/\s/, ''))
         def fp = java.security.MessageDigest.getInstance('SHA-256').digest(der).collect { String.format('%02X', it) }.join(':')
-        def fpFile = layout.buildDirectory.file('outputs/qm/gw_ca_sha256.txt').get().asFile
+        def fpFile = gwCaFpFile.get().asFile
         fpFile.parentFile.mkdirs()
         fpFile.setText("sha256 Fingerprint=${fp}\nhost=${gwHost}:${gwPort}\n", 'US-ASCII')
         logger.lifecycle("网关 CA 的 SHA-256 指纹：${fp}（已写到 ${fpFile}）")
@@ -244,6 +251,19 @@ def qmCheckReleaseSigningNow = {
     }
     if (!System.getenv('QM_KEYSTORE_PASS')) {
         throw new GradleException('没有设 QM_KEYSTORE_PASS。口令只从环境变量读，不写进任何文件。')
+    }
+    // 不只看环境变量在不在：用给的口令真的打开 keystore，并且里面要有那个别名。打不开、别名不在，当场失败
+    def alias = System.getenv('QM_KEY_ALIAS') ?: 'qmm'
+    try {
+        def store = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType())
+        ks.withInputStream { store.load(it, System.getenv('QM_KEYSTORE_PASS').toCharArray()) }
+        if (!store.containsAlias(alias) || !store.isKeyEntry(alias)) {
+            throw new GradleException("keystore 里没有别名 ${alias} 的密钥。")
+        }
+    } catch (GradleException e) {
+        throw e
+    } catch (Exception e) {
+        throw new GradleException("用给的口令打不开 keystore（${e.class.simpleName}）。")
     }
 }
 tasks.register('qmCheckReleaseSigning') {

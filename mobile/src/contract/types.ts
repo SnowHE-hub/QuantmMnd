@@ -515,6 +515,9 @@ export interface ReconcileSystem {
   cell_note: string | null
 }
 
+/** 诊断动作的全部取值，照后端 quantmind/v2/exits/schema.py 的 ACTIONS（持仓比例版的 action 只能是其中之一） */
+export const HOLD_ACTIONS = ['坚定持有', '分批止盈', '止损卖出', '逻辑证伪清仓', '弱转强加仓', '换股调仓'] as const
+
 /** 站长持仓的比例版里的一行（白名单 hr-1）：只有这五个字段，没有任何金额（裁决 D3） */
 export interface HoldingRow {
   ticker: string

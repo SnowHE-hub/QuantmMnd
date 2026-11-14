@@ -1,0 +1,62 @@
+// 金额样式的检查，照后端账本隐私闸写（v2/app-backend-b5 的 quantmind/v2/decision_ledger/privacy.py）。
+//
+// 对应关系（后端 → 这里）：
+//   AMOUNT_RE        → AMOUNT_RE（同一个正则，逐段照抄；Python 的 re.IGNORECASE → JS 的 i 标志；rf 字符串里的变量原样展开）
+//   FORBIDDEN_KEYS   → FORBIDDEN_KEYS（同一组键名）
+//   find_violation   → findViolation（同样递归：键名在禁用表里、键名有金额样式、字符串值有金额样式，返回第一处的路径）
+//   ratio.check_page → src/data/holdings.ts 的 checkHoldingsPage（键恰好是白名单、值的类型和范围、动作在诊断动作集合里、名称不超过 40 字、
+//                      代码不重复，最后整页过 findViolation）
+// 后端是"写之前挡"，这里是"收之前挡"：任何一处命中，整份拒收，不落地、不显示。
+
+const NUM = String.raw`[-+−]?\d[\d,，]*(?:\.\d+)?\s*`
+const CN = '零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟萬億'
+const CUR = String.raw`(?<![A-Za-z])(?:RMB|CNY|USD|HKD)(?![A-Za-z])`
+
+export const AMOUNT_RE = new RegExp(
+  [
+    String.raw`(?<![a-zA-Z])aum(?![a-zA-Z])[_\s:=：-]*[0-9a-zA-Z.]*`,
+    String.raw`(?<![0-9a-zA-Z.])1e[5-9](?![0-9a-zA-Z])(?:\s*档)?`,
+    String.raw`(?:[$¥￥＄]|${CUR})\s*\d[\d,，]*(?:\.\d+)?`,
+    String.raw`(?<![A-Za-z0-9_.])\d{1,3}(?:[,，  　]\d{3})+(?!\d)`,
+    String.raw`(?<![A-Za-z0-9_.])\d[\d,，]*(?:\.\d+)?\s*(?:kw|mil|shares?|[wkm])(?![A-Za-z0-9_])`,
+    String.raw`[${CN}]+\s*(?:kw|[wk])(?![A-Za-z0-9_])`,
+    String.raw`${NUM}(?:万股|亿股|千股|万手|万元|亿元|千元|百万|千万|个亿|万|亿|美元|港元|人民币|${CUR}|元|块|圆)`,
+    String.raw`${NUM}股(?![东票份价本权息])`,
+    String.raw`${NUM}手(?![续册])`,
+    String.raw`[${CN}半]+[来多余几]?\s*个?\s*(?:万股|亿股|千股|百股|万手|万元|亿元|千元|百元|美元|港元|元|块|圆|万|亿)`,
+    String.raw`${NUM}[千百](?:万|元|块|股|手)?(?!分)`,
+    String.raw`[${CN}]+[来多余几]?\s*股(?![东票份价本权息])`,
+    String.raw`[${CN}]+[来多余几]?\s*手(?![续册])`,
+  ].join('|'),
+  'i',
+)
+
+export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  'shares', 'est_shares', 'suggested_shares', 'suggested_shares_note', 'sellable_today', 'sellable_next_session',
+  'est_value', 'market_value', 'equity', 'cash', 'aum', 'capital', 'budget', 'budget_left_before', 'budget_left',
+  'gross', 'fees', 'cost', 'cost_basis', 'avg_cost', 'diluted_cost', 'unrealized_pnl', 'realized_pnl', 'net_cash',
+  'cash_needed', 'estimated_sell', 'position', 'holdings_mv', 'cap_amount', 'cash_after', 'fee_total', 'commission',
+  'slippage', 'stamp', 'transfer', 'amount',
+])
+
+/** 第一处违规的路径；没有违规返回 null。只给路径，不回显内容 */
+export function findViolation(x: unknown, path = '$'): string | null {
+  if (Array.isArray(x)) {
+    for (let i = 0; i < x.length; i++) {
+      const hit = findViolation(x[i], `${path}[${i}]`)
+      if (hit) return hit
+    }
+    return null
+  }
+  if (typeof x === 'object' && x !== null) {
+    for (const [k, v] of Object.entries(x)) {
+      if (FORBIDDEN_KEYS.has(k.toLowerCase())) return `${path}.${k}（禁用键名）`
+      if (AMOUNT_RE.test(k)) return `${path}.<键名>（金额样式）`
+      const hit = findViolation(v, `${path}.${k}`)
+      if (hit) return hit
+    }
+    return null
+  }
+  if (typeof x === 'string' && AMOUNT_RE.test(x)) return `${path}（金额样式）`
+  return null
+}
