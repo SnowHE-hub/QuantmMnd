@@ -1668,8 +1668,9 @@ def test_j10_a_short_write_is_refused(led, monkeypatch):
             return real_write(fd, b[:3])
         return real_write(fd, b)
     monkeypatch.setattr(us.os, "write", short)
-    with pytest.raises(us.RefusedError):
+    with pytest.raises(us.RefusedError) as ex:
         us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert "没有写全" in str(ex.value)                                      # 先由返回的字节数拦下，不等读回
     assert led.chain().path.read_bytes() == keep + tail
 
 
