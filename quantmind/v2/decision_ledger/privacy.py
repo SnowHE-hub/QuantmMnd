@@ -39,15 +39,17 @@ _CODES = "EUR|JPY|GBP|AUD|CAD|CHF|SGD|NZD|KRW|INR|TWD|MOP|THB|RUB|SEK|NOK|DKK|MY
 _CNCUR = ("港币|港幣|港元|日元|日圓|欧元|歐元|英镑|英鎊|美金|美圆|澳元|澳币|澳幣|新元|新加坡元|韩元|韓元|卢比|盧比|台币|台幣|新台币|新台幣"
           "|卢布|盧布")
 _ANUM = r"\d[\d,]*(?:\.\d+)?"
-_WORDCUR = r"円|yen|dollars?|bucks|euros?|lakhs?|crores?|millions|billions"          # 事后改动 22.4；MM 区分大小写，另写
+_WORDCUR = r"円|yen|dollars?|bucks|euros?|lakhs?|crores?|millions|billions|rupees?|grand"   # 事后改动 22.4、22.7；MM、Rs 区分大小写，另写
 EXTRA_RE = re.compile(
-    # 货币符号前后、中文货币词在前：把整个数都吃掉，遮完不留尾巴（事后改动 22.2，Judge B7 的 G1）
-    rf"[{_SYM}]\s*\d[\d,.]*|\d[\d,.]*\s*[{_SYM}]"
+    # 货币符号前后、中文货币词在前：把整个数都吃掉，遮完不留尾巴（事后改动 22.2，Judge B7 的 G1）；数字在前时 $ ¥ 也算（22.7）
+    rf"[{_SYM}]\s*\d[\d,.]*|\d[\d,.]*\s*[{_SYM}$¥￥＄]"
     rf"|(?<![A-Za-z0-9])(?:{_CODES})\s*\d[\d,.]*(?![A-Za-z0-9])|(?<![A-Za-z0-9.])\d[\d,.]*\s*(?:{_CODES})(?![A-Za-z0-9])"
     rf"|(?:{_ANUM}|[{_CN}]+)\s*(?:{_CNCUR})|(?:{_CNCUR})\s*\d[\d,.]*"
-    rf"|{_ANUM}\s*[萬億]|[{_CN}]+\s*[萬億]"
+    rf"|{_ANUM}\s*[萬億]|[{_CN}半]+\s*[萬億]"
     rf"|{_ANUM}\s*(?:thousand|million|billion|trillion|mn|bn|{_WORDCUR})(?![A-Za-z])"
     rf"|{_ANUM}\s*(?-i:MM)(?![A-Za-z])"
+    r"|(?<![A-Za-z])(?-i:Rs)\.?\s*\d[\d,.]*"
+    r"|\d+(?:\.\d+)?\s*[x×*]\s*10\s*(?:\^|\*\*)\s*(?:[4-9]|1\d)(?!\d)"
     r"|(?<![A-Za-z0-9_.])\d+(?:\.\d+)?[eE]\+?(?:[4-9]|1\d)(?![A-Za-z0-9_.])"
     r"|(?<![\d.])\d{1,3}(?:\.\d{3}){2,}(?![\d.])"
     r"|(?<![A-Za-z0-9_.'])\d{1,3}(?:['_]\d{3})+(?![\d_'])",
@@ -102,7 +104,7 @@ _MONEY_WORD = "(?:持有|持仓|本金|资金|市值|成本|账户|规模|买了
 _NOT_MONEY = r"(?!\s*(?:个?交易日|日|天|周|个月|月|年|季度|季|次|成|半|段|点|%|％))"     # 时长、比例、分批，不是金额
 _USER_WORD_RE = re.compile(rf"[万亿萬億]|thousand|million|billion|trillion|hundred|(?<![A-Za-z])(?:mn|bn)(?![A-Za-z])|\d\s*e\s*\d"
                            rf"|[{_CN}]+[来多余几]?\s*[千百股手元块]|[{_SYM}]|(?<![A-Za-z])(?:{_CODES})(?![A-Za-z])|{_CNCUR}"
-                           rf"|円|(?<![A-Za-z])(?:{_WORDCUR})(?![A-Za-z])|(?<![A-Za-z])(?-i:MM)(?![A-Za-z])", re.IGNORECASE)
+                           rf"|円|(?<![A-Za-z])(?:{_WORDCUR})(?![A-Za-z])|(?<![A-Za-z])(?-i:MM|Rs)(?![A-Za-z])|半\s*[萬億]", re.IGNORECASE)
 _DATE_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{4}年")
 _BIG_RE = re.compile(r"(?<![\d.])\d{4,}(?:\.\d+)?(?![\d.]*\s*[%％])")
 # 数字两头都要锚住：不然“十二天”退一步只匹配“十”，绕过后面的豁免。周几、星期几、礼拜几是日子，不是金额

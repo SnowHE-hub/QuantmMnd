@@ -2426,3 +2426,38 @@ def test_b8_normalize_drops_me_and_fillers_but_keeps_names():
     assert pv.normalize("①②③").strip() == "" and pv.normalize("x²") == "x2"
     for n in ("中芯国际", "宁德时代", "Ａ股", "長江電力", "한국전력"):
         assert pv.normalize(n) == unicodedata.normalize("NFKC", n)
+
+
+
+# ---------------------------------------------------------------------------- B8：每个货币符号、货币代码的小额样例（客户端 C8 的 Judge；事后改动 22.7）
+_SYMS = list(pv._SYM) + ["$", "¥", "￥", "＄"]
+_CODES_ALL = pv._CODES.split("|") + ["RMB", "CNY", "USD", "HKD"]
+_CNCUR_ALL = pv._CNCUR.split("|")
+B8_SMALL = ([f"{s}20" for s in _SYMS] + [f"20{s}" for s in _SYMS] + [f"{s} 3.5" for s in _SYMS]
+            + [f"{c} 30" for c in _CODES_ALL] + [f"30 {c}" for c in _CODES_ALL] + [f"{c.lower()}30" for c in _CODES_ALL]
+            + [f"30{w}" for w in _CNCUR_ALL] + [f"{w} 30" for w in _CNCUR_ALL])
+B8_C8_BLOCK = ["Rs. 5000", "Rs 500", "Rs.20", "5000 rupees", "500 rupee", "5 grand", "半億", "半萬", "5x10^5", "5×10^5", "5*10**5", "3 x 10^4",
+               "500 dollars", "20 dollar"]
+B8_C8_PASS = ["RSI 70", "Grand Canyon", "grand total", "5x10^3", "10^5 次", "MA5×10", "Rsquared", "大半年", "x10"]
+
+
+def test_b8_every_symbol_and_code_has_a_small_sample():
+    assert len(_SYMS) == 25 and len(_CODES_ALL) == 31 and len(_CNCUR_ALL) == 26
+
+
+@pytest.mark.parametrize("text", B8_SMALL + B8_C8_BLOCK)
+def test_b8_small_amounts_are_blocked_without_the_big_number_rule(text, monkeypatch):
+    """小额样例：关掉“裸大数字”这一条之后仍然要拦，所以漏掉哪个符号或代码，这里看得出来。"""
+    import re as _re
+    monkeypatch.setattr(pv, "big_numbers", lambda t: [])
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert pv.MASK in out and not _re.search(r"\d", pv.normalize(out)), (text, out)
+    with pytest.raises(PrivacyError):
+        assert_user_text(text)
+
+
+@pytest.mark.parametrize("text", B8_C8_PASS)
+def test_b8_c8_counterexamples_pass_the_gate(text):
+    assert pv.find_violation({"x": text}) is None, text
+    assert pv.scrub(text) == text
