@@ -312,7 +312,7 @@ class Chain:
                             p.parent.mkdir(exist_ok=True)          # 链上有重复键（只能是篡改）时留最后一条，查重结果一样，verify 会报
                             p.write_text(f"{r['seq']} {off}", encoding="utf-8")
                     off += len(line)
-        old = self.root / f"index.old.{os.getpid()}"
+        old = self.root / f"index.old.{os.getpid()}.{os.urandom(3).hex()}"     # 每次不同名：被杀之后留下的旧目录不挡下一次重建（Judge B4 3.3）
         if self.index_dir.exists() or self.index_dir.is_symlink():
             os.replace(self.index_dir, old)
         os.replace(tmp, self.index_dir)
@@ -414,13 +414,17 @@ class Chain:
                 if e.errno == errno.ELOOP:
                     raise ChainError("chain.jsonl 是符号链接，不往里写") from e
                 raise
+            data = b"".join(lines)
             try:
                 offset = os.fstat(fd).st_size                     # 持独占锁，没人同时追加
-                os.write(fd, b"".join(lines))                     # 一次 write：整批一起落盘
+                n = os.write(fd, data)                            # 一次 write：整批一起落盘
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            os.chmod(self.path, 0o444)
+                os.chmod(self.path, 0o444)                        # 写失败也回到只读（Judge B4 3.2）
+            if n != len(data):
+                # 短写（磁盘满时可能）：链尾现在是半行。不写键文件、index.json、head.json，下一次写入会按事后改动 19 停下
+                raise ChainError(f"写链只写进了 {n}/{len(data)} 字节，链尾是半行，要站长按事后改动 19 处理")
             last = recs[-1]
             # 顺序：链 → 键文件 → index.json → head.json。任何一步之前崩溃，下次 index.json 和链尾对不上，整个重建
             dirs: set[Path] = set()

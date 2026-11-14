@@ -1688,3 +1688,53 @@ def test_j11_the_isolated_file_is_never_overwritten(led, monkeypatch):
     td = us.torn_dir(led.root, "u01")
     assert [x.read_bytes() for x in td.glob("*.bin")] == [b"someone else's bytes"]
     assert led.chain().path.read_bytes() == keep + tail
+
+
+def test_b6_a_short_append_write_does_not_move_the_head_and_the_chain_goes_back_to_read_only(tmp_path, monkeypatch):
+    """Judge B4 3.2 的两处小事：短写之后不再写键文件、index.json、head.json；写失败之后链文件也回到 444。"""
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("a"))
+    head, meta = ch.head_path.read_bytes(), ch.index_meta.read_bytes()
+    real_write = os.write
+
+    def short(fd, b):
+        if _fd_path(fd).endswith("chain.jsonl"):
+            return real_write(fd, b[:10])
+        return real_write(fd, b)
+    monkeypatch.setattr(chain_mod.os, "write", short)
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(ChainError, match="只写进了"):
+        ch.append(_drift("b"))
+    assert ch.head_path.read_bytes() == head and ch.index_meta.read_bytes() == meta and not ch._key_path("b").exists()
+    assert oct(ch.path.stat().st_mode & 0o777) == "0o444"
+    monkeypatch.setattr(chain_mod.os, "write", real_write)
+    with pytest.raises(json.JSONDecodeError):
+        ch.append(_drift("c"))                                           # 链尾是半行：停下（事后改动 19）
+
+    def enospc(fd, b):
+        raise OSError(28, "No space left on device")
+    ch2 = Chain(tmp_path / "led2", clock=lambda: clk[0])
+    ch2.append(_drift("a"))
+    monkeypatch.setattr(chain_mod.os, "write", enospc)
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(OSError):
+        ch2.append(_drift("b"))
+    assert oct(ch2.path.stat().st_mode & 0o777) == "0o444"
+
+
+def test_b6_a_leftover_old_index_from_a_killed_rebuild_does_not_block_the_next_one(tmp_path):
+    """Judge B4 3.3：重建在“搬走旧索引”和“删掉它”之间被杀，留下非空的 index.old.<pid>；同一个 pid 的下一次重建不能因此失败。"""
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("a"))
+    left = ch.root / f"index.old.{os.getpid()}"
+    (left / "zz").mkdir(parents=True)
+    (left / "zz" / "f").write_text("1 0")
+    ch._write_meta(0, None, 0)                                           # 下一次追加必然重建
+    clk[0] += timedelta(seconds=1)
+    ch.append(_drift("b"))
+    assert (left / "zz" / "f").read_text() == "1 0"                     # 留下的东西不动
+    with pytest.raises(DuplicateKeyError):
+        ch.append(_drift("a"))
+    assert ch.verify()["ok"]
