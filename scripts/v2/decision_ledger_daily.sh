@@ -8,7 +8,7 @@
 # - 冻结有时限（下一交易日 09:25 北京时间），所以不排全局重任务锁，受限单元上限 2G（实测峰值约 0.8 GB）；
 #   打分要读全部行情，排全局锁，错过也只是推迟到下次，不影响冻结时点；
 # - 可重复运行：每段每个决策日只写一次，缺源文件的段下次再试。
-# 退出码：0 全部段 ok 且链校验通过；3 最新决策日有段缺源文件（看 status.json）；4 链校验失败；
+# 退出码：0 全部段 ok 且链校验通过；3 最新决策日有段缺源文件（看 status.json）；4 链校验失败；5 主链尾巴坏了（事后改动 19、20）；
 #   1 冻结或打分步骤出错；75 已有实例在跑；其余见 run_unit.sh。
 # 环境变量：QM_PY、QM_LOCK_DIR、QM_RUN_UNIT、QM_UNIT_LOG_DIR（同其他 V2 脚本），QM_DECISION_LEDGER_DIR（账本目录）。
 set -u
@@ -65,11 +65,15 @@ if bash "$REPO/scripts/v2/mobile_export.sh" --enabled-check; then
 fi
 # <<< 手机快照导出
 
+# 主链尾巴坏了（冻结、打分、校验任何一步返回 5）：先于“链校验失败”判断，最终就是 5（事后改动 20.1 第 3 条）
+if [ "$RC_FREEZE" = 5 ] || [ "$RC_SCORE" = 5 ] || [ "$RC_VERIFY" = 5 ]; then
+  say "finished rc=5 (main chain tail is broken; nothing frozen; owner must look and run repair-tail --main --confirm, see post-hoc changes 19 and 20)"
+  exit 5
+fi
 [ "$RC_VERIFY" = 0 ] || { say "finished rc=4 (chain verify failed)"; exit 4; }
 case "$RC_FREEZE" in
   0) ;;
   3) say "finished rc=3 (sections missing, retry next run)"; exit 3;;
-  5) say "finished rc=5 (main chain tail is broken; nothing frozen; owner must look and run repair-tail --main --confirm, see post-hoc change 19)"; exit 5;;
   *) say "finished rc=1 (freeze step)"; exit 1;;
 esac
 [ "$RC_SCORE" = 0 ] || { say "finished rc=1 (score step)"; exit 1; }

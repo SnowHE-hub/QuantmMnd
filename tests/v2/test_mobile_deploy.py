@@ -216,7 +216,7 @@ def test_nightly_patch_shape_and_applies_if_the_production_script_is_readable(tm
     removed = [x[1:] for x in lines if x.startswith("-") and not x.startswith("---")]
     assert removed == ['[ "$OPEN" = "1" ] || exit 0']                                   # 只改这一行，其余只加
     assert any('[ "$OPEN" = "0" ] && hb; exit 0' in x for x in added)                    # 只有确认是非交易日才发；OPEN=-1 不发（Judge B2 5.4）
-    assert added[-1].startswith("( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh") and added[-1].rstrip().endswith("9>&- & )")
+    assert "( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh" in added[-1] and added[-1].rstrip().endswith("9>&- & ); fi")
     assert sum("9>&-" in x for x in added) == 2                                          # 心跳和导出都不带走夜间脚本的锁
     assert not [x for x in added if "cron.log" in x and "mobile_export" in x]            # 导出的输出不进 cron.log
     assert all("-d " not in x and "--data" not in x and "-X POST" not in x for x in added if "curl" in x)      # 心跳只发不带正文的 GET
@@ -244,3 +244,40 @@ def test_unit_files():
     env = (DEPLOY / "gateway.env.example").read_text(encoding="utf-8")
     assert [x.split("=")[0] for x in env.splitlines() if x and not x.startswith("#")] == ["QM_MOBILE_EXPORT_ROOT", "QM_DECISION_LEDGER_DIR", "QM_MOBILE_GW_STATE"]
     assert "# QM_DECISION_USER_CHAIN=1" in env                                          # 按用户分链默认不开
+
+
+def test_b7_install_checks_every_patch_before_installing_any_unit(tmp_path):
+    """Judge B6 知情项 4：补丁打不上时，单元文件一个都不装、不 daemon-reload。"""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(mode=0o700)
+    (cfg / "JUDGE_PASSED").write_text("")
+    (cfg / "gateway.env").write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
+    (cfg / "gateway.env").chmod(0o600)
+    r = run(tmp_path, "--apply", "--with-patches", QMM_EXPECT_REPO=str(REPO))           # 夜间脚本不在：补丁打不上
+    assert r.returncode == 4 and "单元文件也没有装" in r.stdout
+    assert not (tmp_path / "units").exists() and not (tmp_path / "systemctl.log").exists()
+    assert r.stdout.index("== 补丁") < r.stdout.index("有补丁打不上")
+    t035 = tmp_path / "t035/scripts/line_a"
+    t035.mkdir(parents=True)
+    (t035 / "cron_daily_shadow.sh").write_text(t035_original())
+    r = run(tmp_path, "--apply", "--with-patches", QMM_EXPECT_REPO=str(REPO))
+    assert r.returncode == 0 and (tmp_path / "units/qmm-gateway.service").exists()
+    assert r.stdout.index("== 补丁") < r.stdout.index("== 单元文件") < r.stdout.index("== 打补丁")
+
+
+def test_b7_t035_patch_asks_the_switch_before_starting_the_export(tmp_path):
+    """Judge B6 知情项 5：qm-t035 的夜间脚本也先 --enabled-check，关着时不起进程、不写日志；脚本的退出码不受影响。"""
+    added = [x[1:] for x in T035_PATCH.read_text(encoding="utf-8").splitlines() if x.startswith("+") and not x.startswith("+++")]
+    last = added[-1]
+    assert last.startswith("if bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh --enabled-check 9>&-; then ( bash ")
+    assert last.rstrip().endswith("9>&- & ); fi")
+    # 把这一行换成指向本仓库的脚本，在开关关着时跑一遍：退出码 0，不写日志、不建锁目录
+    line = last.replace("/home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh", str(REPO / "scripts/v2/mobile_export.sh"))
+    home = tmp_path / "home"
+    home.mkdir()
+    d = tmp_path / "d"
+    d.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "D": str(d), "QM_LOCK_DIR": str(tmp_path / "locks")}
+    r = subprocess.run(["bash", "-c", "set -u\n" + line], capture_output=True, text=True, env=env, check=False)
+    assert r.returncode == 0 and r.stdout == r.stderr == ""
+    assert list(d.iterdir()) == [] and not (tmp_path / "locks").exists()

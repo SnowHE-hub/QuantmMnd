@@ -460,3 +460,33 @@ def test_b6_view_chain_that_cannot_be_written_means_nothing_is_published(world, 
     assert rc == 3 and st == {"status": "failed", "published": False, "error": exc}
     assert not world["file"].exists()
     assert json.loads((world["file"].parent / "last_run.json").read_text())["published"] is False
+
+
+# ---------------------------------------------------------------------------- APP-B7：规则编号只认已登记的（W22）
+def test_b7_rule_ids_must_be_registered_and_carry_no_digits_beyond_the_rule_number(world):
+    from quantmind.v2.exits.rules import RULES
+    ids = frozenset(RULES)
+    assert task._rule_ids() == ids and "R3b_tp_ladder" in ids
+    ratio.check_page(_page(rules=sorted(ids)[:5]), ("坚定持有",), ids)
+    for bad in (["R1_atr_stop_11_8765"], ["R1_cost_123457"], ["R7_made_up"], ["R2_ma_break", "R9_not_there"], ["R12_x"]):
+        with pytest.raises(ratio.RatioError):
+            ratio.check_page(_page(rules=bad), ("坚定持有",), ids)
+    def smuggle(store, account):
+        d = fake_diagnose(store, account)
+        d["holdings"][0]["triggered_rules"] = ["R1_atr_stop_31400"]
+        return d
+    rc, st = go(diagnose=smuggle)
+    assert rc == 3 and st["published"] is False and not world["file"].exists()
+    def unknown(store, account):
+        d = fake_diagnose(store, account)
+        d["holdings"][1]["triggered_rules"] = ["R7_made_up"]
+        return d
+    assert go(diagnose=unknown)[0] == 3 and not world["file"].exists()
+
+
+def test_b7_rule_id_shape_alone_refuses_extra_digits():
+    """W22 的第二层：即使不给登记表（只查形状），编号里也不许再有数字。"""
+    for bad in (["R1_cost_123457"], ["R1_atr_stop_11_8765"], ["R12_x"]):
+        with pytest.raises(ratio.RatioError):
+            ratio.check_page(_page(rules=bad), ("坚定持有",))
+    ratio.check_page(_page(rules=["R3b_tp_ladder", "R8_regime_derisk"]), ("坚定持有",))

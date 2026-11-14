@@ -12,7 +12,7 @@ WHITELIST = "hr-2"                                    # 改字段要升版本号
 PAGE_KEYS = ("as_of", "whitelist", "holdings")
 ROW_KEYS = ("ticker", "name", "weight_pct", "holding_days", "action", "rules")
 TICKER_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
-RULE_RE = re.compile(r"^R\d{1,2}b?_[a-z0-9_]{1,40}$")    # 只放触发的规则编号；说明文字和里面的数会反推成本，不放（W21 第 1、2 条）
+RULE_RE = re.compile(r"^R\db?_[a-z_]{1,40}$")      # 只放触发的规则编号；R 后面只有一位数字，编号里不许再有数字（W22）；说明文字和里面的数不放（W21）
 MAX_RULES = 20
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_ROWS = 500
@@ -57,7 +57,7 @@ def build_page(diag: dict) -> dict:
     return page
 
 
-def check_page(page: dict, actions: tuple[str, ...] | None = None) -> None:
+def check_page(page: dict, actions: tuple[str, ...] | None = None, rule_ids: frozenset | None = None) -> None:
     """发布前的总检查：键恰好是白名单、每个值的类型和范围都对、过账本的隐私闸。有一处不对就整版不发。"""
     if not isinstance(page, dict) or tuple(page) != PAGE_KEYS:
         raise RatioError("比例版页面的字段不是白名单里的那几个")
@@ -83,7 +83,7 @@ def check_page(page: dict, actions: tuple[str, ...] | None = None) -> None:
         if not isinstance(act, str) or not 0 < len(act) <= 20 or (actions is not None and act not in actions):
             raise RatioError("比例版里有一行的动作不在诊断的动作集合里")
         if (not isinstance(rules, list) or len(rules) > MAX_RULES or len(set(rules)) != len(rules)
-                or not all(isinstance(x, str) and RULE_RE.match(x) for x in rules)):
+                or not all(isinstance(x, str) and RULE_RE.match(x) and (rule_ids is None or x in rule_ids) for x in rules)):
             raise RatioError("比例版里有一行的规则编号不对")
     try:
         assert_clean(page)

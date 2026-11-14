@@ -62,12 +62,6 @@ if [ "$FAIL" = 1 ]; then
   [ "$APPLY" = 1 ] && exit 3
 fi
 
-say "== 单元文件"
-run mkdir -p "$UNIT_DIR"
-run install -m 644 "$HERE/qmm-gateway.service" "$UNIT_DIR/qmm-gateway.service"
-run install -m 644 "$HERE/qmm-export.service" "$UNIT_DIR/qmm-export.service"
-run "$SYSTEMCTL" --user daemon-reload
-
 say "== 补丁（$([ "$PATCHES" = 1 ] && echo '--with-patches：会打' || echo '没有 --with-patches：只检查，不打')）"
 check_patch() {   # check_patch <目标检出> <补丁文件>。-F0：上下文一行都不许对不上（不许模糊匹配，Judge B4 的 C5）
   if patch -p1 -F0 --dry-run --silent -d "$1" < "$2" >/dev/null 2>&1; then say "  [能干净打上] $(basename "$2") → $1"; return 0; fi
@@ -82,9 +76,20 @@ for pair in "${PAIRS[@]}"; do
   dir=${pair%%:*}; pf=$HERE/patches/${pair#*:}
   check_patch "$dir" "$pf" && TODO+=("$pair")
 done
+# 先全部检查完，有一个打不上就什么都不做：连单元文件都不装、不 daemon-reload（Judge B6 知情项 4）
+if [ "$PATCHES" = 1 ] && [ "$FAIL" = 1 ] && [ "$APPLY" = 1 ]; then
+  say "== 有补丁打不上，一个都没有打，单元文件也没有装。"
+  exit 4
+fi
+
+say "== 单元文件"
+run mkdir -p "$UNIT_DIR"
+run install -m 644 "$HERE/qmm-gateway.service" "$UNIT_DIR/qmm-gateway.service"
+run install -m 644 "$HERE/qmm-export.service" "$UNIT_DIR/qmm-export.service"
+run "$SYSTEMCTL" --user daemon-reload
+
 if [ "$PATCHES" = 1 ]; then
-  # 先全部检查完，有一个打不上就一个都不打：不留下打了一半的状态
-  [ "$FAIL" = 1 ] && [ "$APPLY" = 1 ] && { say "== 有补丁打不上，一个都没有打。"; exit 4; }
+  say "== 打补丁"
   for pair in "${TODO[@]}"; do
     dir=${pair%%:*}; pf=$HERE/patches/${pair#*:}
     run patch -p1 -F0 -d "$dir" -i "$pf"

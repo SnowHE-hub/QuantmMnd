@@ -14,7 +14,8 @@
 act 的 --item 可以是账本里的决策，也可以是个人页面上的 pv: 编号（写到 views/ 链，能记不能打分）。
 设了 QM_DECISION_USER_CHAIN=1（增补 W15.1）时，act 改写到站长自己的链 users/u01/，verify 同时校验每条用户链。没有设时与以前完全相同。
 退出码：0 成功；3 最新决策日有段缺源文件；4 链校验失败；2 用法或输入错误；
-        5 主链最后一行没有以换行符结束（半行或少换行符）：freeze、score、act 停下，没有写入任何事件，要站长本人处理（事后改动 19）。
+        5 主链最后一行没有以换行符结束（半行或少换行符）：freeze、score、act 停下，没有写入任何事件；verify 如实写 status.json 后也返回 5；
+          要站长本人处理（事后改动 19、20）。
 """
 from __future__ import annotations
 
@@ -48,9 +49,13 @@ from quantmind.v2.decision_ledger.report import (
 from quantmind.v2.decision_ledger.timing import CST, Calendar, close_of, iso
 
 
-def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict | None) -> dict:
-    """status.json 是给健康检查读的派生文件，不是证据。"""
-    rows = chain.read()
+def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict | None, *, rows: list | None = None, tail: str | None = None) -> dict:
+    """status.json 是给健康检查读的派生文件，不是证据。
+
+    tail 不为空（链的最后一个字节不是换行符）时：rows 是只读完整行的结果，chain 里如实写 verify_ok 假、tail_ok 假和原因（事后改动 20.1）。
+    尾巴是好的时候，内容和以前完全相同。
+    """
+    rows = chain.read() if rows is None else rows
     sec: dict = {}
     for r in rows:
         if r["kind"] == "freeze" and r["decision_date"] == d:
@@ -64,7 +69,8 @@ def write_status(root: Path, chain: Chain, cal: Calendar, d: str, verify: dict |
           "all_ok": ok, "n_ok": sum(sec.get(x, {}).get("status") == "ok" for x in SECTIONS), "n_sections": len(SECTIONS),
           "any_backfilled": any(v.get("backfilled") for v in sec.values() if v.get("status") == "ok"), "sections": sec,
           "drift": sorted({r["section"] for r in rows if r["kind"] == "drift" and r["decision_date"] == d}),
-          "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]},
+          "chain": {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "verify_ok": None if verify is None else verify["ok"]}
+          | ({"verify_ok": False, "tail_ok": False, "tail": tail} if tail else {}),
           "views": {"n": sum(r["kind"] == "view" for r in vw.view_chain(root).read()), "salt": vw.salt_status(root)}}
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / f"status.{os.getpid()}.tmp"      # 冻结和校验不再共用一把锁，可能同时写
@@ -204,11 +210,11 @@ def main(argv=None) -> int:
         root = root / "replay_t052"
     chain = Chain(root)
     vchain = vw.view_chain(root)
-    cal = Calendar.load()
     if a.cmd in ("freeze", "score", "act") and not a.replay_chain and tail_problem(chain.path):
-        # 主链尾部坏了：停下并报告，不自动修，什么都不写（事后改动 19 第 2 条）
+        # 主链尾部坏了：停下并报告，不自动修，什么都不写，连交易日历都不读（事后改动 19 第 2 条、20.1 第 4 条）
         print(f"主链：{TAIL_BROKEN}。要站长本人处理：先看一眼，再运行 repair-tail --main --confirm（见预登记事后改动 19）。", file=sys.stderr)
         return 5
+    cal = Calendar.load()
     if a.cmd == "freeze":
         return cmd_freeze(a, root, chain, cal)
     if a.cmd == "list":
@@ -256,21 +262,26 @@ def main(argv=None) -> int:
         print(json.dumps(score_all(chain, cal), ensure_ascii=False))
         return 0
     if a.cmd == "verify":
+        bad = None if a.replay_chain else tail_problem(chain.path)
+        rows = chain.read_complete() if bad else None             # 坏尾巴时只读完整行，不崩（事后改动 20.1）
         v, vv = chain.verify(cal), vchain.verify(cal)
-        out = v | {"views": vv}
+        out = v | {"views": vv} | ({"tail_ok": False, "tail": bad} if bad else {})
         ok = v["ok"] and vv["ok"]
         tlog = us.read_torn_log(us.main_torn_dir(root))
         if tlog:                                   # 主链恢复过才多出这一块（事后改动 19 第 6 条）；只给次数，不拿它判对错
             out["tail_repairs"] = {"done": sum(x.get("phase") == "done" for x in tlog), "unfinished": len(us.open_repairs(tlog))}
         if us.list_uids(root):                     # 有用户链才多出这一块；没有时输出与以前逐字相同
-            uu = us.verify_all(root, cal, main_rows=chain.read(), view_rows=vchain.read())
+            uu = us.verify_all(root, cal, main_rows=chain.read() if rows is None else rows, view_rows=vchain.read())
             out["users"] = uu
             ok = ok and all(x["ok"] for x in uu.values())        # 任何一条链失败都是 4（增补 W5）
         print(json.dumps(out, ensure_ascii=False))
         p = root / "status.json"
         if p.exists():
             st = json.loads(p.read_text(encoding="utf-8"))
-            write_status(root, chain, cal, st["decision_date"], v | {"ok": ok})
+            write_status(root, chain, cal, st["decision_date"], v | {"ok": ok}, rows=rows, tail=bad)
+        if bad:
+            print(f"主链：{TAIL_BROKEN}。status.json 已如实写成尾部损坏；要站长本人处理（见预登记事后改动 19、20）。", file=sys.stderr)
+            return 5
         return 0 if ok else 4
     if a.cmd == "report":
         # 不看开关，只看 users/ 在不在：开关管往哪里写，报告管都读出来（增补 W17.6）
