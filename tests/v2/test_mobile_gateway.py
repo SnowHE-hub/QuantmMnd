@@ -1261,6 +1261,34 @@ def test_bl5_very_long_lines_are_not_parsed_whole(tmp_path):
     assert not r["hash_ok"] and "第 1 行与哈希链对不上" in r["errors"][0]
 
 
+def test_bl5_a_very_long_last_line_is_not_parsed_whole_when_reading_the_tail(tmp_path):
+    """冻结任务刚跑完的样子：最后一行就是那条很长的冻结事件。下一次追加取链尾时不把它整行解析成对象（Judge B3 3.5 节第 4 条）。"""
+    from quantmind.v2.decision_ledger import chain as ch
+    led = tmp_path / "led"
+    info = _big_chain(led, 3, one_line=True, big_last=True)
+    last = (led / "chain.jsonl").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)[-1]
+    assert len(last) > ch.BIG_LINE * 8 and info["n"] == 2
+    c = Chain(led, clock=lambda: datetime(2026, 11, 8, tzinfo=UTC))
+    c._rebuild_index()                                                                                                   # 索引先建好：下面只看取链尾这一步
+    calls, top = [], []
+    real = json.loads
+
+    def spy(s, *a, **kw):
+        (top if "object_hook" in kw else calls).append(len(s))
+        return real(s, *a, **kw)
+    ch.json.loads = spy
+    try:
+        tail = c._tail()
+        rec = c.append({"kind": "drift", "decision_date": D, "section": "veto", "note": "n"})
+    finally:
+        ch.json.loads = real
+    full = json.loads(last)
+    assert (tail["seq"], tail["hash"], tail["recorded_at"]) == (2, full["hash"], full["recorded_at"]) and len(tail["items"]) == len(full["items"])
+    assert rec["seq"] == 3 and rec["prev_hash"] == full["hash"]
+    assert max(calls) < ch.BIG_LINE and top == []                                                                        # 没有整行解析，也没有重建
+    assert Chain(led).verify(Calendar(DAYS))["ok"]
+
+
 # ---------------------------------------------------------------------------- Judge 留下的 5 个存活变异
 def test_g06_g22_symlinks_inside_the_snapshot_tree_are_not_followed_out(env, tmp_path):
     e = env

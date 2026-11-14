@@ -2279,3 +2279,18 @@ def test_parse_top_does_not_depend_on_key_order(chain, cal):
     assert parse_top(b'{"a":{"b":1}}') == {"a": {"b": 1}}             # 顶层认不出来：退回整行解析
     assert parse_top(b'{"seq":1,"prev_hash":"0","x":{"seq":2,"prev_hash":"1","y":{"z":1}},"l":[{"k":1},2]}') == {
         "seq": 1, "prev_hash": "0", "x": {"seq": 2, "prev_hash": "1", "y": None}, "l": [None, 2]}
+
+
+def test_rebuild_counts_blank_lines_into_offsets(chain, cal, monkeypatch):
+    """链文件中间夹了空行（手工动过的文件；读链时空行本来就跳过）：重建索引时偏移照样按字节算，空行后面的键指得准。"""
+    _three(chain)
+    writable(chain)
+    a, b, c = chain.path.read_bytes().splitlines(keepends=True)
+    chain.path.write_bytes(a + b"\n  \n" + b + b"\n" + c)
+    shutil.rmtree(chain.index_dir)
+    n = _count(monkeypatch, "_rebuild_index")
+    for k in "abc":
+        with pytest.raises(DuplicateKeyError):
+            chain.append(ev(k))
+    assert len(n) == 1 and all(chain._key_status(k) is True for k in "abc")     # 偏移错了的话，回链核对对不上，每个键都会再重建一次
+    assert chain.append(ev("d"))["seq"] == 4 and chain.verify(cal)["ok"]
