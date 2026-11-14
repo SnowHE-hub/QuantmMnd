@@ -189,7 +189,9 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 **字符串级的核对**：Judge B7 的 `measure_all`（13 天、101446 个字符串），同时拿 `3127911` 的 `privacy.py` 对照：B8 比 B7 多拦 0、少拦 0、脱敏结果不同 0，导出被拦 0。
 
-脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{setup.sh,hist.sh,hist.log}`、`~/c3_scratch/app_b5/gate/{measure_b8.py,measure_b8.out}`。
+**全是数字的代码版本（事后改动 22.8）**：上面的重放和 Judge 的重放都把代码版本钉成了一个带字母的字符串，所以没有暴露下面这个问题。把代码版本钉成 integration 现在真实的 HEAD `3127911` 再冻结 11-13：`3127911`（B7）上冻结**退出码 2，一条都没写**，原因是“记录含不允许进账本的内容：$.code_version（金额样式）”；本次（B8）退出码 0，写了 5 条。也就是说，按 integration 现在的代码，下一次生产冻结会失败，直到 integration 的 HEAD 换成一个带字母的哈希，或者合入本次的修复。脚本 `~/c3_scratch/app_b5/replay/cv.sh`。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{setup.sh,hist.sh,hist.log,cv.sh}`、`~/c3_scratch/app_b5/gate/{measure_b8.py,measure_b8.out}`。
 
 另外顺手修了 Judge B4 第 3.2、3.3 节列的三处原有小事（不是条件，B4 之前就如此）：追加时写入返回的字节数不对（短写）就不再写键文件、`index.json`、`head.json`，抛错，链尾留下的半行按事后改动 19 处理；写失败之后链文件也回到 444；整个重建索引时旧索引搬到每次不同名的 `index.old.<pid>.<随机>`，被杀之后留下的旧目录不再挡住同一个 pid 的下一次重建（留下的不删）。测试 `test_b6_a_short_append_write_…`、`test_b6_a_leftover_old_index_…`，在之前的代码上都失败。
 
