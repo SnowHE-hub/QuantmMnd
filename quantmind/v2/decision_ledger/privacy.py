@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 MASK = "〔已隐去〕"
 
@@ -32,10 +33,61 @@ AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ---------------------------------------------------------------------------- 事后改动 21：加固（检查用归一化之后的文字）
+_SYM = "€£₹₩₽₺₫₦₱₴₪₡₲₵₸₭₮₼₾฿¢"
+_CODES = "EUR|JPY|GBP|AUD|CAD|CHF|SGD|NZD|KRW|INR|TWD|MOP|THB|RUB|SEK|NOK|DKK|MYR|IDR|PHP|VND|BRL|MXN|ZAR|TRY|AED|SAR"
+_CNCUR = ("港币|港幣|港元|日元|日圓|欧元|歐元|英镑|英鎊|美金|美圆|澳元|澳币|澳幣|新元|新加坡元|韩元|韓元|卢比|盧比|台币|台幣|新台币|新台幣"
+          "|卢布|盧布")
+_ANUM = r"\d[\d,]*(?:\.\d+)?"
+EXTRA_RE = re.compile(
+    rf"[{_SYM}]\s*\d|\d\s*[{_SYM}]"
+    rf"|(?<![A-Za-z0-9])(?:{_CODES})\s*\d[\d,.]*(?![A-Za-z0-9])|(?<![A-Za-z0-9.])\d[\d,.]*\s*(?:{_CODES})(?![A-Za-z0-9])"
+    rf"|(?:{_ANUM}|[{_CN}]+)\s*(?:{_CNCUR})|(?:{_CNCUR})\s*\d"
+    rf"|{_ANUM}\s*[萬億]|[{_CN}]+\s*[萬億]"
+    rf"|{_ANUM}\s*(?:thousand|million|billion|trillion|mn|bn)(?![A-Za-z])"
+    r"|(?<![A-Za-z0-9_.])\d+(?:\.\d+)?[eE]\+?(?:[4-9]|1\d)(?![A-Za-z0-9_.])"
+    r"|(?<![\d.])\d{1,3}(?:\.\d{3}){2,}(?![\d.])",
+    re.IGNORECASE,
+)
+_BIG5 = re.compile(r"(?<![A-Za-z0-9_.:/])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
+_CODE6 = re.compile(r"^(?:00[0-3]|30[01]|60[0135]|68[89]|43\d|8[378]\d|92\d)\d{3}$")     # 沪深北 A 股代码的号段；85x、86x、89x 不是
+_DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
+_STRIP = frozenset({"Cf", "Mn"})
+
+
+def normalize(text: str) -> str:
+    """检查用的文字：NFKC，再去掉格式字符（Cf）和组合记号（Mn）。只用来检查，不改存下来的文字（事后改动 21 第 1 条）。"""
+    t = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in t if unicodedata.category(c) not in _STRIP)
+
+
+def big_numbers(t: str) -> list[tuple[int, int]]:
+    """裸大数字的位置（事后改动 21 第 2 条最后一项）。代码、日期、时刻、编号、百分比、小数部分不算。"""
+    out = []
+    for m in _BIG5.finditer(t):
+        d = m.group(0).split(".")[0]
+        s = m.start()
+        if d[0] == "0" or _DATE8.match(d) or (len(d) == 14 and _DATE8.match(d[:8])) or (len(d) == 6 and _CODE6.match(d)):
+            continue
+        if re.match(r"\s*[%％]", t[m.end():m.end() + 3]):
+            continue
+        if s >= 2 and t[s - 1] == "-" and t[s - 2].isascii() and t[s - 2].isalnum():
+            continue                                             # 编号里的一段：2026-11-06、pillars-v4-12345
+        out.append((s, m.end()))
+    return out
+
+
+def amount_hit(text: str) -> bool:
+    """总检查：原有规则，加上加固的规则，都在归一化之后的文字上查。"""
+    n = normalize(text)
+    return bool(AMOUNT_RE.search(n) or EXTRA_RE.search(n) or big_numbers(n))
+
+
 # 用户自由文本（--note、--falsify）更严：是账本里唯一由人手写的入口，宁可拒绝
 _MONEY_WORD = "(?:持有|持仓|本金|资金|市值|成本|账户|规模|买了|卖了|买入|卖出|加仓|减仓|亏|赚|盈利|浮盈|浮亏)"
 _NOT_MONEY = r"(?!\s*(?:个?交易日|日|天|周|个月|月|年|季度|季|次|成|半|段|点|%|％))"     # 时长、比例、分批，不是金额
-_USER_WORD_RE = re.compile(rf"[万亿萬億]|thousand|million|billion|hundred|\d\s*e\s*\d|[{_CN}]+[来多余几]?\s*[千百股手元块]", re.IGNORECASE)
+_USER_WORD_RE = re.compile(rf"[万亿萬億]|thousand|million|billion|trillion|hundred|(?<![A-Za-z])(?:mn|bn)(?![A-Za-z])|\d\s*e\s*\d"
+                           rf"|[{_CN}]+[来多余几]?\s*[千百股手元块]|[{_SYM}]|(?<![A-Za-z])(?:{_CODES})(?![A-Za-z])|{_CNCUR}", re.IGNORECASE)
 _DATE_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{4}年")
 _BIG_RE = re.compile(r"(?<![\d.])\d{4,}(?:\.\d+)?(?![\d.]*\s*[%％])")
 # 数字两头都要锚住：不然“十二天”退一步只匹配“十”，绕过后面的豁免。周几、星期几、礼拜几是日子，不是金额
@@ -68,14 +120,23 @@ def assert_user_text(text: str | None) -> None:
         return
     if any(c in text for c in LINE_SEPARATOR_CHARS):
         raise PrivacyError("用户文字里有行分隔符这类看不见的字符")       # D1 事后改动 18：它们会把账本的一行切成两截
-    t = _DATE_RE.sub(" ", text)
-    if AMOUNT_RE.search(t) or _USER_WORD_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t) or _NEAR_CN_RE.search(t):
+    t = _DATE_RE.sub(" ", normalize(text))                       # 归一化之后再查：全角、不可见字符、组合记号绕不过去（事后改动 21）
+    if (AMOUNT_RE.search(t) or EXTRA_RE.search(t) or _USER_WORD_RE.search(t) or _BIG_RE.search(t) or _NEAR_RE.search(t)
+            or _NEAR_CN_RE.search(t)):
         raise PrivacyError("用户文字里有金额、股数或资金规模样式的内容")
 
 
 def scrub(text):
-    """把文字里的金额、资金档、股数片段换成 MASK。非字符串原样返回。"""
-    return AMOUNT_RE.sub(MASK, text) if isinstance(text, str) else text
+    """把文字里的金额、资金档、股数片段换成 MASK。非字符串原样返回。
+
+    事后改动 21 第 4 条：先在原文上遮；遮完之后归一化的文字仍然命中（靠不可见字符、全角字符绕过的），整段换成 MASK。
+    """
+    if not isinstance(text, str):
+        return text
+    t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, text))
+    for s, e in reversed(big_numbers(t)):
+        t = t[:s] + MASK + t[e:]
+    return MASK if amount_hit(t) else t
 
 
 def scrub_tree(x):
@@ -97,7 +158,7 @@ def find_violation(x, path: str = "$") -> str | None:
         for k, v in x.items():
             if str(k).lower() in FORBIDDEN_KEYS:
                 return f"{path}.{k}（禁用键名）"
-            if AMOUNT_RE.search(str(k)):
+            if amount_hit(str(k)):
                 return f"{path}.<键名>（金额样式）"
             hit = find_violation(v, f"{path}.{k}")
             if hit:
@@ -107,7 +168,7 @@ def find_violation(x, path: str = "$") -> str | None:
             hit = find_violation(v, f"{path}[{i}]")
             if hit:
                 return hit
-    elif isinstance(x, str) and AMOUNT_RE.search(x):
+    elif isinstance(x, str) and amount_hit(x):
         return f"{path}（金额样式）"
     return None
 

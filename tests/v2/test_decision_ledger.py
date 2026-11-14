@@ -2294,3 +2294,70 @@ def test_rebuild_counts_blank_lines_into_offsets(chain, cal, monkeypatch):
             chain.append(ev(k))
     assert len(n) == 1 and all(chain._key_status(k) is True for k in "abc")     # 偏移错了的话，回链核对对不上，每个键都会再重建一次
     assert chain.append(ev("d"))["seq"] == 4 and chain.verify(cal)["ok"]
+
+
+# ============================================================================ APP-B7：隐私闸加固（D1 事后改动 21）
+from quantmind.v2.decision_ledger import privacy as pv  # noqa: E402
+
+# 加固之后必须拦下的写法：总检查（find_violation）、脱敏（scrub）、用户文字（assert_user_text）三处都拦
+B7_MUST_BLOCK = [
+    "市值853492", "仓位 853492 了", "账户里 1234567", "-853492 的浮亏",                   # 裸大数字
+    "€5000", "5000€", "£ 12,000", "₹50000", "₩300", "¢99",                              # 货币符号
+    "EUR 5000", "5000EUR", "JPY1,000,000", "gbp 300", "AUD3.5",                        # 货币代码
+    "3000港币", "三千港幣", "港元 500", "5000 日元", "两千欧元", "10英镑", "美金300",      # 中文货币词
+    "30萬", "三十萬", "2億", "5 億元",                                                  # 繁体量级
+    "5 thousand", "1.2 million", "3billion", "2 trillion", "4.5mn", "7 bn",           # 英文量级
+    "1.2e5", "3e6", "8E+7", "5e10", "0.5e5",                                                 # 科学计数法
+    "853.492.000", "1.234.567",                                                       # 点号千分位
+    "８５３４９２", "市值８５３４９２", "５万",                                            # 全角
+    "85\u200b3492万", "8\u200d5万", "85\u00ad3492万", "8\u20625万", "8\u03015万", "85\u180e3492万", "8\ufeff5万",   # 不可见、组合记号
+]
+# 不能误伤：代码、日期、时刻、哈希、编号、百分比、小数、正常的中文名称和外文名称
+B7_MUST_PASS = [
+    "600000.SH", "000001.SZ", "688981.SH 中芯国际", "430047.BJ", "600519", "300750 宁德时代", "00700", "00700.HK",
+    "2026-11-06", "20261106", "20261107T043104", "20261107043104", "2026年11月6日", "11-06 09:25",
+    "8e27022", "52c768914647148c0f8e637b096cd3c931c3fc42561f27e42aa50e7cf51b8cad", "56edc5aa63a18134390520ea438f65f630d80ca6aed49d61cb7d2252a5d8701b",
+    "2026-11-06:paper_orders:600000.SH:buy", "formal:2026-11-06", "pillars-v4-2026-10-25", "pv:0123456789abcdef:0123456789abcdef",
+    "/home/x/12345678/y", "12345%", "涨幅 12345%", "0.1454340362612", "IC 0.145434036", "研究池 5879 只", "第 3 名", "持有 12 天",
+    "中芯国际", "宁德时代", "*ST 某某", "贵州茅台", "Ｃａｆé", "Cafe\u0301", "Ａ股", "R3b_tp_ladder", "R1_atr_stop", "v2.1.3",
+    "跌破 20 日线就认错", "1e3", "EURO STOXX", "CADENCE", "aed", "USD 计价",
+]
+
+
+@pytest.mark.parametrize("text", B7_MUST_BLOCK)
+def test_b7_gate_blocks_the_new_forms_everywhere(text):
+    assert pv.find_violation({"note": text}) is not None, text
+    assert pv.MASK in pv.scrub(text) or pv.scrub(text) == pv.MASK, text
+    assert pv.find_violation({"note": pv.scrub(text)}) is None, text                     # 脱敏之后过得了总检查
+    with pytest.raises(PrivacyError):
+        assert_user_text(text)
+
+
+@pytest.mark.parametrize("text", B7_MUST_PASS)
+def test_b7_gate_does_not_touch_codes_dates_hashes_ids_or_names(text):
+    assert pv.find_violation({"x": text}) is None, text
+    assert pv.scrub(text) == text, text
+
+
+def test_b7_normalize_drops_cf_and_mn_but_keeps_chinese_and_composed_letters():
+    assert pv.normalize("8\u0301\u00ad\u2062\u180e5万") == "85万"
+    assert pv.normalize("中芯国际") == "中芯国际" and pv.normalize("贵州茅台") == "贵州茅台"
+    assert pv.normalize("Cafe\u0301") == "Café"                                         # 先合成，再去组合记号：é 不会被拆掉
+    assert pv.normalize("ＡＢＣ１２３") == "ABC123"
+    import unicodedata
+    names = ["中芯国际", "宁德时代", "浦发银行", "*ST 某某", "国金证券", "Ａ股", "華潤", "長江電力"]
+    for n in names:
+        assert not [c for c in n if unicodedata.category(c) == "Mn"] and pv.normalize(n) == unicodedata.normalize("NFKC", n)
+
+
+def test_b7_stored_text_is_not_rewritten_by_the_normalisation():
+    """归一化只用来检查：没有命中的文字原样存下来，中文全角标点不被 NFKC 改掉。"""
+    t = "目标第 3 名，下一开盘买入；理由：ＥＮＳ 靠前（研究期）"
+    assert pv.scrub(t) == t and pv.find_violation({"r": t}) is None
+
+
+def test_b7_user_text_is_stricter_for_currency_words():
+    for t in ("用港币算", "EUR 计价", "按 € 算", "几个 bn"):
+        with pytest.raises(PrivacyError):
+            assert_user_text(t)
+        assert pv.find_violation({"x": t}) is None                                       # 总检查只在挨着数字时才拦
