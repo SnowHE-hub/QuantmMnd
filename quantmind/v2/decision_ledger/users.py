@@ -404,8 +404,50 @@ def _write_once(td: Path, name: str, data: bytes, sha: str) -> Path:
     return dst
 
 
+def _hash_chain(lines: list[bytes]) -> list[dict] | None:
+    """一串完整的行（不含空白行）：都是对象、seq 从 1 连续、prev_hash 一环扣一环、哈希对得上，返回解析结果；否则 None。"""
+    prev, out = GENESIS, []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(r, dict) or r.get("seq") != len(out) + 1 or r.get("prev_hash") != prev or record_hash(prev, r) != r.get("hash"):
+            return None
+        prev = r["hash"]
+        out.append(r)
+    return out
+
+
+def _finished_then_appended(complete: bytes, it: dict, td: Path) -> bool:
+    """事后改动 20.2：登记里没做完的那一次，其实已经截好（或补好换行符），只是没写 done，之后链又往后写了。
+
+    complete 是链里以换行符结束的那一段。条件全部满足才算：起始字节之前恰好是 intent 记的那么多行完整事件；
+    半行的情形 .bin 完好、起始字节处是一条新的规范化事件；补换行符的情形起始字节处还是那一截、后面紧跟换行符；整段哈希一环扣一环。
+    """
+    off, n, mode = it.get("offset"), it.get("lines_before"), it.get("mode")
+    if not isinstance(off, int) or isinstance(off, bool) or not isinstance(n, int) or isinstance(n, bool) or off < 0 or off >= len(complete):
+        return False
+    if off and complete[off - 1:off] != b"\n":
+        return False
+    rows = _hash_chain([x for x in complete.split(b"\n") if x.strip()])
+    if rows is None:
+        return False
+    if len([x for x in complete[:off].split(b"\n") if x.strip()]) != n or len(rows) <= n:
+        return False
+    first_after = complete[off:].split(b"\n", 1)[0]
+    if mode == "moved":
+        return (isinstance(it.get("file"), str) and _same_bytes(td / it["file"], it.get("sha256"), it.get("bytes"))
+                and canonical(rows[n]).encode("utf-8") == first_after)
+    if mode == "newline":
+        b = it.get("bytes")
+        return (isinstance(b, int) and hashlib.sha256(complete[off:off + b]).hexdigest() == it.get("sha256")
+                and complete[off + b:off + b + 1] == b"\n" and first_after == complete[off:off + b])
+    return False
+
+
 def repair_chain_tail(chain: Chain, td: Path, clock: Callable[[], datetime] = utcnow) -> dict:
-    """repair_tail 和 repair_main_tail 共用的做法（W18.1、W19.1、W20、事后改动 19）。"""
+    """repair_tail 和 repair_main_tail 共用的做法（W18.1、W19.1、W20、事后改动 19、20）。"""
     if not chain.path.exists():
         raise RefusedError("这条链不存在", "version")
     if chain.path.is_symlink():
@@ -425,6 +467,8 @@ def repair_chain_tail(chain: Chain, td: Path, clock: Callable[[], datetime] = ut
                 tail_ok = it["mode"] != "newline" or hashlib.sha256(data[it["offset"]:-1]).hexdigest() == it["sha256"]
                 file_ok = it["mode"] != "moved" or _same_bytes(td / it["file"], it["sha256"], it["bytes"])
                 if len(data) == want and tail_ok and file_ok:
+                    return _finish(td, it, clock)
+                if _finished_then_appended(data, it, td):         # 已经做完、只是没登记，之后链又往后写了：补登记（事后改动 20.2）
                     return _finish(td, it, clock)
                 raise RefusedError("登记里有一次没做完的恢复，与现在的链对不上，没有动文件。", "chain")
             raise RefusedError("最后一行是完整的，没有要修的。别的问题这个命令不处理。", "tail")
@@ -466,8 +510,11 @@ def repair_chain_tail(chain: Chain, td: Path, clock: Callable[[], datetime] = ut
         if pending:
             it = pending[0]
             if (it.get("mode"), it.get("offset"), it.get("bytes"), it.get("sha256")) != (mode, cut, len(tail), sha):
-                raise RefusedError("登记里有一次没做完的恢复，与现在的链对不上，没有动文件。", "chain")
-        else:
+                if not _finished_then_appended(data[:cut], it, td):
+                    raise RefusedError("登记里有一次没做完的恢复，与现在的链对不上，没有动文件。", "chain")
+                _finish(td, it, clock)                            # 上一次其实做完了：先补登记，再按新的一次处理现在的半行（事后改动 20.2 第 2 条）
+                pending = []
+        if not pending:
             now = clock()
             it = {"phase": "intent", "at": iso(now), "mode": mode, "offset": cut, "bytes": len(tail), "sha256": sha, "lines_before": n_before,
                   "file": None if whole else f"{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{cut}.bin"}

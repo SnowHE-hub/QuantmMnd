@@ -14,6 +14,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1738,3 +1739,178 @@ def test_b6_a_leftover_old_index_from_a_killed_rebuild_does_not_block_the_next_o
     with pytest.raises(DuplicateKeyError):
         ch.append(_drift("a"))
     assert ch.verify()["ok"]
+
+
+# ============================================================================ APP-B7：Judge B6 的 C1、C2、J28
+SHIM = '''import json, os, runpy, sys
+from quantmind.v2.decision_ledger.timing import Calendar
+DAYS = json.loads(os.environ["SHIM_DAYS"])
+Calendar.load = classmethod(lambda c, lake=None: Calendar(DAYS))          # 测试用：交易日历不读生产的数据湖
+args = [a for a in sys.argv[1:] if a != "-u"]
+assert args[0] == "-m"
+sys.argv = [args[1], *args[2:]]
+runpy.run_module(args[1], run_name="__main__", alter_sys=True)
+'''
+
+
+def _break_tail(p: Path, kind: str) -> bytes:
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw + b'{"seq": 99, "kind": "freeze", "se' if kind == "half" else raw[:-1])
+    os.chmod(p, 0o444)
+    return p.read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["half", "no_newline"])
+def test_c1_b7_the_nightly_script_ends_with_rc5_and_status_json_says_the_tail_is_broken(led, tmp_path, kind):
+    """Judge B6 的 C1（变异 J16）：拿真的坏尾巴把 decision_ledger_daily.sh 整个跑一遍。冻结、打分返回 5、什么都不写；
+    verify 不崩，status.json 如实写成尾部损坏；脚本最后的退出码是 5，不是 4。"""
+    _w = lambda p, t: (p.write_text(t), p.chmod(0o755))  # noqa: E731
+    shim = tmp_path / "shim.py"
+    shim.write_text(SHIM)
+    py = tmp_path / "py.sh"
+    _w(py, f'#!/bin/bash\nexec {sys.executable} {shim} "$@"\n')
+    ru = tmp_path / "run_unit.sh"
+    _w(ru, '#!/bin/bash\nCWD=$PWD\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do case "$1" in --cwd) CWD=$2; shift 2;; *) shift;; esac; done\nshift\n'
+           'echo "UNIT $*" >> "$UNIT_LOG"\ncd "$CWD" && "$@"\n')
+    old_status = {"run_at": "2026-11-07T01:00:00+08:00", "decision_date": D, "chain": {"n": 4, "verify_ok": True}, "all_ok": True}
+    (led.root / "status.json").write_text(json.dumps(old_status))
+    broken = _break_tail(led.main.path, kind)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "QM_PY": str(py), "QM_RUN_UNIT": str(ru), "QM_LOCK_DIR": str(tmp_path / "locks"),
+           "QM_DECISION_LEDGER_DIR": str(led.root), "SHIM_DAYS": json.dumps(DAYS), "UNIT_LOG": str(tmp_path / "units.log")}
+    r = subprocess.run(["bash", str(REPO / "scripts/v2/decision_ledger_daily.sh")], capture_output=True, text=True, env=env, check=False, timeout=300)
+    assert r.returncode == 5, (r.stdout[-1500:], r.stderr[-1500:])
+    assert "freeze rc=5" in r.stdout and "verify rc=5" in r.stdout and "finished rc=5" in r.stdout and "finished rc=4" not in r.stdout
+    assert "Traceback" not in r.stderr + r.stdout
+    assert [x.split()[1] for x in (tmp_path / "units.log").read_text().splitlines()].count("env") >= 2     # 冻结、校验真的起了
+    st = json.loads((led.root / "status.json").read_text())
+    assert st["chain"]["verify_ok"] is False and st["chain"]["tail_ok"] is False and "换行符" in st["chain"]["tail"]
+    assert st["chain"]["n"] == len(led.main.read_complete()) == (3 if kind == "half" else 2) and st["decision_date"] == D                                       # 只数完整的行
+    assert led.main.path.read_bytes() == broken and not us.main_torn_dir(led.root).exists()           # 不自动修
+
+
+def test_c1_b7_verify_on_a_good_tail_writes_exactly_the_same_status_as_before(cli_env, capsys):
+    """尾巴是好的时候，status.json 的字段与以前完全相同（不多 tail_ok 之类的键）。"""
+    led = cli_env
+    (led.root / "status.json").write_text(json.dumps({"decision_date": D}))
+    assert cli(["verify"]) == 0
+    st = json.loads((led.root / "status.json").read_text())
+    assert set(st["chain"]) == {"n", "head", "verify_ok"} and st["chain"]["verify_ok"] is True
+    assert "tail_ok" not in json.loads(capsys.readouterr().out.splitlines()[-1])
+
+
+def _cut_then_append(led, monkeypatch, kind: str, user: bool):
+    """事后改动 20.2 的场景：截链（或补换行符）之后、写 done 之前断电，然后链上又追加了一条。返回 (链, torn 目录, 修一次的函数)。"""
+    if user:
+        _idem, keep, tail = torn_tail(led) if kind == "half" else (None, None, None)
+        ch, td = led.chain(), us.torn_dir(led.root, "u01")
+        fix = lambda: us.repair_tail(led.root, "u01", clock=lambda: led.now[0])  # noqa: E731
+        if kind != "half":
+            led.seen(CARD)
+            led.act(CARD)
+            _break_tail(ch.path, "no_newline")
+    else:
+        ch, td = led.main, us.main_torn_dir(led.root)
+        _break_tail(ch.path, kind)
+        fix = lambda: us.repair_main_tail(led.root, clock=lambda: led.now[0])  # noqa: E731
+    _cut_at(monkeypatch, "after_chain")
+    with pytest.raises(_PowerCut):
+        fix()
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    assert [x["phase"] for x in us.read_torn_log(td)] == ["intent"]
+    led.now[0] += timedelta(minutes=3)
+    if user:
+        led.seen(PO[0], ref=led.ref())                                                     # 之后用户链又写了一条（回执）
+    else:
+        Chain(led.root, clock=lambda: led.now[0]).append(_drift("later"))                  # 之后冻结之类又往主链写了一条
+    return ch, td, fix
+
+
+@pytest.mark.parametrize("user", [False, True])
+@pytest.mark.parametrize("kind", ["half", "no_newline"])
+def test_c2_b7_a_finished_but_unlogged_repair_is_logged_even_after_later_appends(led, monkeypatch, user, kind):
+    """Judge B6 的 C2（t3.py 的 D 段）：重跑能认出“上一次已经截好但没登记”，补写 done；链和后来追加的内容一个字节都不动。"""
+    ch, td, fix = _cut_then_append(led, monkeypatch, kind, user)
+    before, files = ch.path.read_bytes(), sorted(x.name for x in td.iterdir())
+    led.now[0] += timedelta(minutes=1)
+    e = fix()
+    assert e["phase"] == "done" and ch.path.read_bytes() == before
+    log = us.read_torn_log(td)
+    assert [x["phase"] for x in log] == ["intent", "done"] and log[1]["intent_at"] == log[0]["at"] and us.open_repairs(log) == []
+    assert sorted(x.name for x in td.iterdir()) == files                                     # torn/ 里只多了登记里的一行
+    with pytest.raises(us.RefusedError) as ex:
+        fix()                                                                               # 第三次：没有要修的
+    assert ex.value.code == "tail"
+
+
+@pytest.mark.parametrize("user", [False, True])
+def test_c2_b7_then_a_new_torn_tail_is_repaired_in_the_same_run(led, monkeypatch, user):
+    """Judge B6 的 t3b.py：卡住的那一次之后又来一次真正的半行。一次重跑先补登记旧的，再按新的一次处理现在的半行。"""
+    ch, td, fix = _cut_then_append(led, monkeypatch, "half", user)
+    good = ch.path.read_bytes()
+    _break_tail(ch.path, "half")
+    half = ch.path.read_bytes()[len(good):]
+    if not user:
+        assert cli_rc(led, ["freeze", "--auto"]) == 5                                     # 冻结仍是 5，但现在不再卡死
+    led.now[0] += timedelta(minutes=1)
+    e = fix()
+    assert e["phase"] == "done" and ch.path.read_bytes() == good
+    log = us.read_torn_log(td)
+    assert [x["phase"] for x in log] == ["intent", "done", "intent", "done"] and us.open_repairs(log) == []
+    bins = sorted(x for x in td.iterdir() if x.suffix == ".bin")
+    assert len(bins) == 2 and half in [b.read_bytes() for b in bins]
+
+
+def cli_rc(led, args):
+    old = os.environ.get("QM_DECISION_LEDGER_DIR")
+    os.environ["QM_DECISION_LEDGER_DIR"] = str(led.root)
+    try:
+        return cli(args)
+    finally:
+        if old is None:
+            del os.environ["QM_DECISION_LEDGER_DIR"]
+        else:
+            os.environ["QM_DECISION_LEDGER_DIR"] = old
+
+
+@pytest.mark.parametrize("damage", ["no_bin", "bad_line", "broken_hash"])
+def test_c2_b7_one_condition_off_means_refused_and_nothing_moves(led, monkeypatch, damage):
+    ch, td, fix = _cut_then_append(led, monkeypatch, "half", False)
+    it = us.read_torn_log(td)[0]
+    if damage == "no_bin":
+        (td / it["file"]).chmod(0o644)
+        (td / it["file"]).rename(td / "elsewhere.bin")
+    else:
+        raw = ch.path.read_bytes()
+        os.chmod(ch.path, 0o644)
+        off = it["offset"]
+        line = raw[off:].split(b"\n", 1)[0]
+        new = line.replace(b'"seq":', b'"seq" :') if damage == "bad_line" else line.replace(b'"later"', b'"LATER"')
+        ch.path.write_bytes(raw[:off] + new + raw[off + len(line):])
+        os.chmod(ch.path, 0o444)
+    before = (ch.path.read_bytes(), sorted(x.name for x in td.iterdir()), (td / "log.jsonl").read_bytes())
+    with pytest.raises(us.RefusedError) as ex:
+        fix()
+    assert ex.value.code == "chain"
+    assert (ch.path.read_bytes(), sorted(x.name for x in td.iterdir()), (td / "log.jsonl").read_bytes()) == before
+
+
+@pytest.mark.parametrize("what", ["file", "symlink_to_dir", "dangling_symlink"])
+def test_j28_torn_that_is_not_a_plain_directory_is_refused(led, tmp_path, what):
+    """Judge B6 的 J28：torn 是普通文件、指向别处的符号链接、悬空的符号链接，一律拒绝，链和别处都不动。"""
+    _idem, keep, tail = torn_tail(led)
+    td = us.torn_dir(led.root, "u01")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if what == "file":
+        td.write_text("i am a file")
+    elif what == "symlink_to_dir":
+        td.symlink_to(elsewhere)
+    else:
+        td.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert ex.value.code == "chain" and led.chain().path.read_bytes() == keep + tail
+    assert list(elsewhere.iterdir()) == [] and not (tmp_path / "nowhere").exists()

@@ -179,6 +179,16 @@ class Chain:
             fcntl.flock(lk, fcntl.LOCK_SH)
             return self._read()
 
+    def read_complete(self) -> list[dict]:
+        """只读以换行符结束的完整行（事后改动 20.1）：最后那一截（半行，或少换行符的最后一行）不算。给坏尾巴时的 verify 和 status.json 用。"""
+        if not self.root.exists() or not self.path.exists():
+            return []
+        with open(self.lock_path, "a+", encoding="utf-8") as lk:
+            fcntl.flock(lk, fcntl.LOCK_SH)
+            data = self.path.read_bytes()
+        cut = data.rfind(b"\n") + 1
+        return [json.loads(x) for x in data[:cut].decode("utf-8").split("\n") if x.strip()]
+
     def _read(self) -> list[dict]:
         """调用方已经持锁。"""
         if not self.path.exists():

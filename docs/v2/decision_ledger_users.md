@@ -167,6 +167,16 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 用一次就在预登记里记一条事后改动（事后改动 19 第 7 条）。
 
+### 2.6 Judge B6 的 C1、C2、J28（APP-B7）
+
+文档提交是 `9068dfd`（纯文档：事后改动 20、W22），它之后才改的代码。
+
+| 条目 | 规定 | 代码 | 测试（`test_decision_users.py`） |
+|---|---|---|---|
+| C1 / 事后改动 20.1 | `verify` 遇到坏尾巴不崩：只读完整行，`status.json` 如实写 `verify_ok: false`、`tail_ok: false` 和原因，退出码 5；尾巴好的时候 `status.json` 一个字段都不多。`freeze`、`score`、`act` 在读交易日历之前就查尾巴。每日脚本：任何一步返回 5，最终就是 5，先于“链校验失败（4）” | `Chain.read_complete`；`__main__.write_status`、`verify`；`decision_ledger_daily.sh` | `test_c1_b7_the_nightly_script_ends_with_rc5_…`（拿真的坏尾巴把整个脚本跑一遍，半行和少换行各一次）、`test_c1_b7_verify_on_a_good_tail_…` |
+| C2 / 事后改动 20.2 | 重跑时认出“上一次已经截好（或补好换行符）但没登记，之后链又写了”：补写 `done`，链和后来的事件一个字节不动；接着若又有半行，同一次运行里另起一对 `intent`、`done`。主链和用户链同一段代码 | `users._finished_then_appended`、`_hash_chain`、`repair_chain_tail` | `test_c2_b7_a_finished_but_unlogged_repair_…`（主链、用户链 × 半行、少换行）、`test_c2_b7_then_a_new_torn_tail_…`（Judge 的 t3b）、`test_c2_b7_one_condition_off_…`（`.bin` 不在、那一行不是规范化写法、哈希断了：拒绝且文件不变） |
+| J28 | `torn` 是普通文件、指向别处的符号链接、悬空的符号链接：拒绝，链和别处都不动 | `repair_chain_tail` 开头（B6 就有） | `test_j28_torn_that_is_not_a_plain_directory_is_refused` |
+
 另外顺手修了 Judge B4 第 3.2、3.3 节列的三处原有小事（不是条件，B4 之前就如此）：追加时写入返回的字节数不对（短写）就不再写键文件、`index.json`、`head.json`，抛错，链尾留下的半行按事后改动 19 处理；写失败之后链文件也回到 444；整个重建索引时旧索引搬到每次不同名的 `index.old.<pid>.<随机>`，被杀之后留下的旧目录不再挡住同一个 pid 的下一次重建（留下的不删）。测试 `test_b6_a_short_append_write_…`、`test_b6_a_leftover_old_index_…`，在之前的代码上都失败。
 
 ## 3. 没有实现的（口径不变，见增补 W15.7）
