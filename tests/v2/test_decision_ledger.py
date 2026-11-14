@@ -2578,3 +2578,99 @@ def test_b9_scrub_keeps_invisible_marks_away_from_digits():
 def test_b9_user_layer_maps_enclosed_digits_by_value():
     assert pv.normalize("⑧⑤③ ❽❺ ⑳ ➑ ⑴", user=True) == "853 85 20 8 1"
     assert pv.normalize("⑧⑤③ ❽❺ ⑳ ➑ ⑴").strip() == ""
+
+
+# ============================================================================ APP-B10：冒号前的英文资金词、整句窗口、市场用语、时长后缀（D1 事后改动 24）
+# 词表在测试里抄一份（不从代码里读），从代码里删掉任何一个词都有测试失败（Judge B9 的 N19）
+B10_CN_MONEY = ["市值", "本金", "资金", "余额", "净值", "名义", "账户", "户头", "持仓", "仓位", "成本", "规模", "总资产", "净资产", "金额", "现金", "保证金",
+                "市价", "估值", "盈亏", "浮盈", "浮亏", "盈利", "亏损", "年薪", "月薪", "工资", "存款", "贷款", "负债", "融资", "投入", "本钱"]
+B10_EN_MONEY = ["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund",
+                "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget",
+                "position", "mktval", "marketvalue", "exposure"]
+B10_MARKET = ["资金面", "资金流", "北向资金", "南向资金", "主力资金", "融资融券", "两融余额"]
+
+
+def _blocks(text):
+    import re as _re
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert pv.MASK in out and not _re.search(r"\d{5,}", pv.normalize(out)), (text, out)
+
+
+def _passes(text):
+    assert pv.find_violation({"x": text}) is None, text
+    assert pv.scrub(text) == text, text
+
+
+@pytest.mark.parametrize("word", B10_CN_MONEY)
+def test_b10_every_chinese_money_word_disables_the_unit_exemption(word):
+    _blocks(f"{word} 853492 个")
+    _blocks(f"{word}方面的情况，853492 点")                                                # 隔着逗号（事后改动 24.2）
+
+
+@pytest.mark.parametrize("word", B10_EN_MONEY)
+def test_b10_every_english_money_word_blocks_before_a_colon_and_in_the_window(word):
+    _blocks(f"{word}:853492")
+    _blocks(f"{word.upper()}:853492")
+    _blocks(f"{word} 853492 点")
+    _blocks(f"total_{word}:853492")
+    _blocks(f"total{word.capitalize()}:853492")                                          # 驼峰：AMOUNT_RE 的 aum 规则看不到 totalAum
+    _blocks(f"{word}-853492")                                                            # 连字符同冒号（事后改动 24.7）
+
+
+@pytest.mark.parametrize("text", ["NAV:853492", "cash:853492", "PnL:853492", "cost:853492", "balance:853492", "持仓市值NAV:853492", "totalCash:853492",
+                                  "cash_balance:853492", "NAV2:853492", "余额：NAV:853492"])
+def test_b10_k1_money_label_before_a_colon_is_not_an_id(text):
+    """K1：冒号前面是英文资金词，不给“编号里的一段”豁免。"""
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["localhost:12345", "run:12345", "seq:12345", "pid:54321", "10:30:12345", "navigation:12345", "freeze:1234567890",
+                                  "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "item 2026-11-06:paper_orders:600000.SH",
+                                  "pillars-v4-12345", "run-12345", "2026-11-06", "navigation-12345", "v2-2026-10-25",
+                                  "holding:302132.SZ:2026-11-06", "holdings:302132"])                    # 事后改动 24.8：代码表缺口里的代码
+def test_b10_ids_after_a_colon_still_pass(text):
+    _passes(text)
+
+
+@pytest.mark.parametrize("gap", range(0, 31))
+def test_b10_money_word_anywhere_in_the_sentence(gap):
+    """窗口是整句，不限字数（Judge B9 的 N01：资金词在 5–12 个字之外也要拦）。"""
+    _blocks("资金" + "很" * gap + " 853492 点")
+    _blocks("持仓" + "很" * gap + "，" + "又" * gap + " 853492 个")
+
+
+@pytest.mark.parametrize("text", ["资金，853492 点", "资金, 853492 点", "资金、853492 点", "资金：853492 点", "账户里面大概还剩下差不多 853492 个",
+                                  "资金" + "这里随便写了十一个字啊" + "853492 点"])
+def test_b10_judge_b9_window_bypasses_are_blocked(text):
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["市值靠前。共 12345 条", "资金充裕！深成指 11523 点", "成本？12345 条", "仓位\n共 12345 条", "账户;共 12345 条"])
+def test_b10_the_window_stops_at_the_end_of_the_sentence(text):
+    _passes(text)
+
+
+@pytest.mark.parametrize("term", B10_MARKET)
+def test_b10_market_terms_are_not_money_words(term):
+    """事后改动 24.3：市场用语先去掉再找资金词（Judge B9 4.2 的误伤）。"""
+    _passes(f"{term}宽松深成指报 11523.45 点")
+    _passes(f"{term}偏弱，恒指 25123 点")
+
+
+def test_b10_market_terms_do_not_hide_a_real_money_word():
+    _blocks("资金面宽松，账户 853492 点")
+    _blocks("北向资金流入，持仓 853492 个")
+
+
+@pytest.mark.parametrize("suffix", ["后", "前", "内", "以后", "以前", "以内", "之后", "之前", "之内", "里"])
+@pytest.mark.parametrize("unit", ["天", "日", "个交易日", "交易日", "周", "个月", "月", "年", "小时", "分钟", "秒", "期"])
+def test_b10_time_units_followed_by_hou_qian_nei_are_a_boundary(unit, suffix):
+    """事后改动 24.4：853492 天后到期 不拦。"""
+    _passes(f"{853492} {unit}{suffix}到期")
+
+
+@pytest.mark.parametrize("text", ["市值 853492 天后", "853492 天后元", "853492 天内万", "853492 个后", "853492 条后", "cash 853492 天后到期"])
+def test_b10_time_suffix_does_not_open_new_holes(text):
+    _blocks(text)
+
