@@ -1687,3 +1687,31 @@ def test_fallback_response_also_carries_did(env):
     b = e.action(PO[0], idem=idem, did="不照做").json["data"]
     assert a["did"] == b["did"] == "不照做" and b["replay"] is True and b["seq"] == a["seq"]
     assert e.action(PO[0], idem=idem, did="照做").status == 409                              # 退路：内容不同是 409，不会拿到别的 did
+
+
+# ============================================================================ APP-B5
+def test_b5_snapshot_and_state_dirs_must_be_outside_production_and_personal_roots(tmp_path, monkeypatch):
+    prod = tmp_path / "fakeprod/data"                                                    # 拿临时目录当“生产数据根”
+    (prod / "line_a_v2").mkdir(parents=True)
+    (tmp_path / "lnk").symlink_to(prod / "line_a_v2")
+    monkeypatch.setattr(gwapp, "PRODUCTION_ROOTS", (prod,))
+    led, snap = tmp_path / "led", tmp_path / "snap"
+    ok_state = State(tmp_path / "state")
+    Gateway(Config(snapshots=snap, ledger_dir=led, state=ok_state))
+    for bad in (prod, prod / "line_a_v2", prod / "line_a_v2/x/y", tmp_path / "lnk", tmp_path / "lnk/sub", prod / "a/../line_a_v2"):
+        for pl in (False, True):                                                         # --production-ledger 也不放行这两个目录
+            with pytest.raises(gwapp.ConfigError, match="快照目录"):
+                Gateway(Config(snapshots=bad, ledger_dir=led, state=ok_state, production_ledger=pl))
+    st = State.__new__(State)                                                            # 不真的去建那个目录：只看配置检查
+    for bad in (prod / "state", tmp_path / "lnk/state"):
+        st.root = bad
+        with pytest.raises(gwapp.ConfigError, match="状态目录"):
+            gwapp.check_config(Config(snapshots=snap, ledger_dir=led, state=st))
+    personal = Path(gwapp.PERSONAL_PREFIX)
+    for bad in (personal, personal / "personal", personal / "personal/x"):               # 只比写法，不碰那个目录（文件审计钩子守着）
+        with pytest.raises(gwapp.ConfigError, match="个人目录"):
+            gwapp.check_config(Config(snapshots=bad, ledger_dir=led, state=ok_state))
+        st.root = bad
+        with pytest.raises(gwapp.ConfigError, match="个人目录"):
+            gwapp.check_config(Config(snapshots=snap, ledger_dir=led, state=st))
+    assert sorted(x.name for x in prod.iterdir()) == ["line_a_v2"] and list((prod / "line_a_v2").iterdir()) == []      # 被拒的配置什么都没有写

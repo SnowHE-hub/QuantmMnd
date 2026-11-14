@@ -107,6 +107,26 @@ def check_config(cfg: Config) -> None:
     bad = ledger_links(cfg)
     if bad:
         raise ConfigError(bad)
+    # 快照目录只读、状态目录是网关自己写的：两个都不该在生产数据根下，也不该在个人目录下。没有开关能放行（Judge B2 3.6 节、B4 未解决问题 5）
+    for name, d in (("快照目录", cfg.snapshots), ("状态目录", cfg.state.root)):
+        if _under_personal(d):
+            raise ConfigError(f"{name}不能放在个人目录下")
+        rd = Path(d).resolve()
+        if _under_personal(rd):
+            raise ConfigError(f"{name}不能放在个人目录下")
+        for root in PRODUCTION_ROOTS:
+            r = root.resolve()
+            if rd == r or r in rd.parents:
+                raise ConfigError(f"{name}指向生产数据目录。网关只读快照、只写自己的状态目录，两个都要在生产数据目录之外")
+
+
+PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")
+
+
+def _under_personal(p) -> bool:
+    """只比路径的写法，不去碰那个目录。"""
+    s = os.path.normpath(os.path.abspath(str(p)))
+    return s == PERSONAL_PREFIX or s.startswith(PERSONAL_PREFIX + os.sep)
 
 
 def _production_inodes() -> set:
