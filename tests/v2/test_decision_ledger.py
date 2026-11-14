@@ -2772,7 +2772,7 @@ def test_p26_index_points_and_compound_counts_look_only_at_the_clause(text):
 
 
 @pytest.mark.parametrize("text", ["市值深证成指 853492 点", "深证成指市值 853492 点", "账户市值 12345 只股票", "全市场成本 12345 家公司", "市值，账户 853492 点",
-                                  "余额，深证 853492 点"])
+                                  "余额，深证 853492 点", "账户余额充足，深证成指 12345 个", "深证成指回落，市值下滑，又 12345 点"])
 def test_p26_clause_rules_still_block_inside_the_clause(text):
     _blocks(text)
 
@@ -2786,4 +2786,14 @@ def test_p26_mv_bal_and_holding_are_money_words(text):
 @pytest.mark.parametrize("text", ["global:12345", "mvp:12345", "balloon-12345", "upholding:12345"])
 def test_p26_mv_bal_do_not_match_inside_other_words(text):
     _passes(text)
+
+
+P26_INDEX_NAMES = ["指数", "成指", "综指", "沪指", "深指", "创业板指", "恒指", "纳指", "道指", "标普", "日经", "沪深300", "中证", "上证50", "上证180", "深证100",
+                   "科创50", "北证50"]                                                       # 抄一份，删掉任何一个都有测试失败
+
+
+@pytest.mark.parametrize("name", P26_INDEX_NAMES)
+def test_p26_every_index_name_makes_points_look_only_at_the_clause(name):
+    _passes(f"账户余额充足，{name} 12345 点")
+    _blocks(f"账户余额充足，{name} 12345 个")                                                 # 只有单位是“点”才算指数点位
 
