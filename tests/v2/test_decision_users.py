@@ -1335,6 +1335,61 @@ def test_w19_1_newline_only_repair_is_idempotent_too(led, monkeypatch):
     assert v["ok"] and (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0)
 
 
+def test_w19_1_newline_only_repair_survives_a_cut_right_after_the_intent(led, monkeypatch):
+    """补换行符的情形，断在登记之后、补换行符之前（W19.1 测试计划的第一个位置）：重跑与一次做完相同。"""
+    led.seen(CARD)
+    led.act(CARD)
+    p = led.chain().path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw[:-1])
+    _cut_at(monkeypatch, "after_intent")
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert p.read_bytes() == raw[:-1] and [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent"]
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and e["mode"] == "newline" and p.read_bytes() == raw
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"]
+    assert [x.name for x in us.torn_dir(led.root, "u01").iterdir()] == ["log.jsonl"]
+
+
+def test_w19_1_a_torn_line_in_the_registration_log_does_not_swallow_the_next_entry(led, monkeypatch):
+    """写登记时断电，登记文件最后是半行：重跑时新的 intent 单独成行、读得出来；半行原样留着；仍然恰好一个 .bin。"""
+    _idem, keep, tail = torn_tail(led)
+    td = us.torn_dir(led.root, "u01")
+    td.mkdir()
+    half = b'{"at": "2026-11-06T18:05:00'
+    (td / "log.jsonl").write_bytes(half)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    log_bytes = (td / "log.jsonl").read_bytes()
+    assert log_bytes.startswith(half + b"\n")                                            # 半行留着，单独一行
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"] and e["phase"] == "done"
+    assert sorted(x.name for x in td.iterdir() if x.suffix == ".bin") == [e["file"]] and led.chain().path.read_bytes() == keep
+    v = led.verify()
+    assert (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0)
+
+
+def test_w19_1_a_read_only_half_temp_file_from_a_cut_does_not_block_the_rerun(led, monkeypatch):
+    """断在临时文件写好、还没改名的时候：留下一个只读的临时文件。重跑换一个临时文件名接着做；旧的留着，不删。"""
+    _idem, keep, tail = torn_tail(led)
+    real_link = os.link
+
+    def cut_link(src, dst):
+        raise _PowerCut("link")
+    monkeypatch.setattr(us.os, "link", cut_link)
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = us.torn_dir(led.root, "u01")
+    left = [x for x in td.iterdir() if x.name.endswith(".tmp")]
+    assert len(left) == 1 and left[0].stat().st_mode & 0o777 == 0o444
+    monkeypatch.setattr(us.os, "link", real_link)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and (td / e["file"]).read_bytes() == tail and led.chain().path.read_bytes() == keep
+    assert sorted(x.name for x in td.iterdir() if x.suffix == ".bin") == [e["file"]] and left[0].exists()
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent", "done"]
+
+
 @pytest.mark.parametrize("case", ["链又变了", "文件名被占", "链截好了但 bin 不见了", "两次没做完"])
 def test_w19_1_an_open_intent_that_does_not_match_is_refused(led, monkeypatch, case):
     _idem, keep, tail = torn_tail(led)

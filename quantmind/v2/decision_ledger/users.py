@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -330,9 +331,12 @@ def torn_log(root: Path, uid: str) -> list[dict]:
 
 
 def _log_append(td: Path, entry: dict) -> None:
-    fd = os.open(td / "log.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    """登记追加一行。上一次写登记时断电留下的半行单独成行留着（不删），新的一行不接在它后面，否则新的一行也读不出来。"""
+    fd = os.open(td / "log.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     try:
-        os.write(fd, (json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n").encode("utf-8"))
+        size = os.fstat(fd).st_size
+        lead = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
+        os.write(fd, lead + (json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n").encode("utf-8"))
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -434,7 +438,8 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
                 if dst.is_symlink() or not _same_bytes(dst, sha, len(tail)):
                     raise RefusedError("要用的文件名已经被占，内容不同。不覆盖，没有截链文件。", "chain")
             else:
-                tmp = td / f".{it['file']}.tmp"                   # 先写临时文件再改名：那个文件要么不存在，要么完整
+                # 先写临时文件再改名：那个文件要么不存在，要么完整。临时文件名每次不同：上一次断电留下的只读半截不挡路（留着，不删）
+                tmp = td / f".{it['file']}.{os.getpid()}.{secrets.token_hex(3)}.tmp"
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o444)
                 try:
                     os.write(fd, tail)

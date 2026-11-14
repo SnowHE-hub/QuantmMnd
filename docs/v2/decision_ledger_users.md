@@ -120,6 +120,20 @@ BL-3 的残留（账本目录是临时的，里面的文件是链接出来的）
 
 Judge 5.3 节列的 8 个存活变异各补了一条只触发那一个条件的测试：`test_each_cross_chain_condition_is_caught_on_its_own`（K05、K15、K17、K18、K19）、`test_k22_…`、`test_k24_…`、网关 `test_k26_…`。
 
+### 2.4 增补 W19.1：`repair-tail` 登记先行、两阶段（APP-B5）
+
+文档提交是 `43b78dd`（纯文档），它之后才改的代码（`106ca08`，APP-B5 接手后又补了两处）。
+
+| 规定 | 代码 | 测试 |
+|---|---|---|
+| 动手之前在 `torn/log.jsonl` 写 `phase = intent`，做完写 `phase = done`；顺序 intent → 半行写到 `torn/`（临时文件改名）→ 截链 → done；只缺换行符时 intent → 补换行符 → done | `users.repair_tail`、`open_repairs`、`_finish` | `test_w19_1_repair_tail_is_idempotent_after_a_power_cut`（断在 intent 之后、半行写出之后、截链之后）；`test_w19_1_newline_only_repair_is_idempotent_too`（补换行符之后）；`test_w19_1_newline_only_repair_survives_a_cut_right_after_the_intent`（补换行符之前） |
+| 重跑幂等：链尾还是那一截就沿用 intent 的文件名接着做；链已截好只补 done；对不上就拒绝、不动文件 | 同上 | `test_w19_1_an_open_intent_that_does_not_match_is_refused`（四种情形） |
+| `verify` 给出做完和没做完的次数 | `verify` 的 `n_tail_repairs`、`n_tail_repairs_unfinished` | 上面几条都核对 |
+| （接手后补）写登记时断电，登记文件最后是半行：下一行不接在半行后面（否则新的 intent 读不出来，重跑会再搬一份），半行单独成行留着 | `users._log_append` | `test_w19_1_a_torn_line_in_the_registration_log_does_not_swallow_the_next_entry` |
+| （接手后补）断在临时文件写好、还没改名时，留下的临时文件是只读的，原来的固定文件名会让重跑打不开它而报错：临时文件名改成每次不同，旧的留着不删 | `users.repair_tail` | `test_w19_1_a_read_only_half_temp_file_from_a_cut_does_not_block_the_rerun` |
+
+后两处没有改 W19.1 的任何规定，只是让“重跑是幂等的”在这两个断电位置上也成立。这两条测试在接手前的代码上会失败（在 `git archive HEAD` 导出的副本里核对过）。
+
 用户链尾部半行的处理顺序（都在电脑上，由站长运行）：
 
 ```
