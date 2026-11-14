@@ -1453,3 +1453,20 @@ def test_b6_scoreboard_is_ordered_by_the_preregistered_date(world, tmp_path, mon
     export(world)
     d = doc(world, "judge/scoreboard.json")["data"]
     assert [r["object"] for r in d["rows"]] == ["MMM_same_day", "ZZZ_early", "AAA_late"] and "前瞻起点日期" in d["order_note"]
+
+
+@pytest.mark.parametrize("exc", [RuntimeError, TypeError, ValueError, OSError])
+def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, monkeypatch, exc):
+    """Judge B6 的 J23：兜底收的是任何错误，不只是 KeyError。"""
+    real = build._pillar_block
+
+    def flaky(rec, fail):
+        if rec is not None and rec.get("industry_sw_l1") == "炸":
+            raise exc("x")
+        return real(rec, fail)
+    monkeypatch.setattr(build, "_pillar_block", flaky)
+    _scores_with(world, "600109.SH", industry_sw_l1="炸")
+    assert export(world)["published"]
+    s = doc(world, "research/stock_600109_sh.json")
+    assert s["status"] == "missing" and s["reason"] == f"这只票的个股详情没有生成出来（{exc.__name__}），别的票不受影响"
+    assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"

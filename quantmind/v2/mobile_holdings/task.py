@@ -115,6 +115,12 @@ def _actions() -> tuple[str, ...]:
     return tuple(ACTIONS)
 
 
+def _rule_ids() -> frozenset:
+    """退出规则模块里登记过的规则编号：比例版的 rules 只许是这些（W22）。"""
+    from quantmind.v2.exits.rules import RULES
+    return frozenset(RULES)
+
+
 def pick_account(store, wanted: str | None) -> str | None:
     names = [a["name"] for a in store.list_accounts()]
     if wanted:
@@ -163,7 +169,7 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
             doc = envelope("missing", now, reason=NO_DB)
         else:
             page = ratio.build_page((diagnose or _diagnose)(store, acct))
-            ratio.check_page(page, _actions())
+            ratio.check_page(page, _actions(), _rule_ids())
             doc = build(page, now, with_event=vw.enabled())
         data = _dump(doc)
         _write(d, FILE, data)

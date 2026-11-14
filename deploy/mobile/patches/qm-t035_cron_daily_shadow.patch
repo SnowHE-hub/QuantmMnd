@@ -30,5 +30,5 @@
      partial|core_only) echo "$(date '+%F %T') STALE $END $KIND ${DETAIL:-}" >> $D/cron.log;;
    esac
  fi
-+# 手机快照导出：默认关（没有开关文件就什么都不做）；后台跑；另写日志；关掉 9 号描述符
-+( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh >> $D/mobile_export.log 2>&1 9>&- & )
++# 手机快照导出：默认关。先 --enabled-check（关着时不起进程、不写日志）；开着才后台跑；另写日志；关掉 9 号描述符
++if bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh --enabled-check 9>&-; then ( bash /home/lenovo/projects/qmv2-integration/scripts/v2/mobile_export.sh >> $D/mobile_export.log 2>&1 9>&- & ); fi
