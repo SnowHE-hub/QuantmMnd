@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
+from llm_budget_testcfg import llm_test_cfg
 
 from quantmind.line_a.harness.llm import (
     BudgetExceededError,
@@ -20,7 +20,7 @@ from quantmind.line_a.harness.llm import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-CFG = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
+CFG = llm_test_cfg()                     # 仓库 yaml 的价格、上限、目录 + 测试自己的 Claude 窗口（yaml 续期不影响这里）
 SRC = (ROOT / "scripts" / "v2" / "u22_e1.py").read_text(encoding="utf-8")
 PRED = "2026-11-10"
 FAKE_KEY = "sk-fake-u22-not-a-key"

@@ -20,7 +20,13 @@ import sys  # noqa: E402
 
 sys.modules["t054_ext"] = tx                     # dataclass 要在 sys.modules 里找到模块
 spec.loader.exec_module(tx)
+from llm_budget_testcfg import pin_test_windows  # noqa: E402
+
 from quantmind.line_a.harness import llm as hl  # noqa: E402
+
+# 账本行的 utc 由 llm.py 读时钟写；用固定时钟（conftest 的 llm_clock），否则窗口过期后 claude_spent() 恒为 0，
+# "窗口外回放不写花费"那句断言两边都是 0，什么也检验不了
+pytestmark = pytest.mark.usefixtures("llm_clock")
 
 
 @pytest.fixture(autouse=True)
@@ -265,6 +271,7 @@ def test_arm_config_matches_budget_plan():
     assert (rg.model, rg.soft_cap, rg.deadline) == ("glm-5.3-flash", 14_850_000, "2026-11-28T00:00:00+08:00")
     assert (rgx.model, rgx.soft_cap, rgx.deadline) == ("glm-5.3-flashx", 2_970_000, "2026-11-28T00:00:00+08:00")
     import yaml
+    # 续期钉子：llm_budget.yaml 的窗口续期时，这里要一起改（RC 的 deadline 不晚于仓库 yaml 的窗口末日）
     cfg = yaml.safe_load((ROOT / "configs/v2/llm_budget.yaml").read_text(encoding="utf-8"))
     assert rc.soft_cap <= cfg["claude"]["cap_usd"] - 5.0 and rc.deadline[:10] <= cfg["claude"]["window"]["end"]
     for a in (rg, rgx):
@@ -500,8 +507,15 @@ def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_s
     真实的 real_parts + Runner + ProviderBudget，只替身 httpx.post 和 run_slice。窗口内发 2 次；窗口外重跑：
     这 2 案命中缓存（0 次发送、0 花费），第 3 案未命中被硬预算拒绝，臂停止，总发送数仍是 2。"""
     import httpx
+    import yaml
 
     from quantmind.line_a.harness import evalset, slices
+    real_load = yaml.safe_load
+
+    def load_with_test_windows(text):                # real_parts 自己读仓库 yaml：把读到的 Claude 窗口换成测试窗口
+        cfg = real_load(text)
+        return pin_test_windows(cfg) if isinstance(cfg, dict) and "claude_agent_eval" in cfg else cfg
+    monkeypatch.setattr(yaml, "safe_load", load_with_test_windows)
     day = {"v": "2026-11-05"}
     sends = []
     arm = tx.ARMS[arm_name]
@@ -539,6 +553,7 @@ def test_b2_runner_outside_window_replays_hits_and_stops_on_first_miss_without_s
     r.step(st)
     assert len(sends) == 2 and not st.stopped
     used_before = used(arm)
+    assert used_before > 0                                           # 窗口内的 2 次调用确实记了账，下面的比较才有意义
     (tmp_path / "out" / f"t054_{arm.name}_{tx.SET_NAME}" / "results.jsonl").unlink()     # 模拟结果没写下来：这 2 案要重跑
     day["v"] = outside
     r = runner()
