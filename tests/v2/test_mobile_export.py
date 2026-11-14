@@ -857,8 +857,34 @@ def test_wrapper_script_runs_one_capped_unit_and_returns_its_rc(tmp_path):
     assert tail[-6:] == ["-u", "-m", "quantmind.v2.mobile_export", "run", "--date", D]
     assert not root.exists()                                 # 脚本自己不建输出目录
     text = "\n".join(x for x in SCRIPT.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#"))      # 只看命令，不看注释
-    for bad in ("crontab", "curl", "wget", "systemctl", "kill ", "qm-t035", "rm -"):
+    for bad in ("crontab", "wget", "systemctl", "kill ", "qm-t035", "rm -"):
         assert bad not in text, bad
+    curls = [x for x in text.splitlines() if "curl" in x]                   # APP-B6：导出心跳是正常提交，只有这一行
+    assert len(curls) == 1 and "heartbeat_export.url" in curls[0] and "-d " not in curls[0] and "-X" not in curls[0]
+
+
+@pytest.mark.parametrize(("rc", "sent"), [("0", True), ("3", True), ("5", True), ("1", False), ("2", False)])
+def test_export_heartbeat_only_after_a_run_that_published_and_only_with_the_url_file(tmp_path, rc, sent):
+    """APP-B6（Judge B4 的 C4）：心跳从补丁变成正常提交。只在导出跑成（0、3、5）之后发，只发不带正文的 GET；没有地址文件不发。"""
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/export.enabled").write_text("")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "curl").write_text('#!/bin/bash\nfor a in "$@"; do echo "$a"; done > "$CURL_OUT"\n')
+    (bin_ / "curl").chmod(0o755)
+    env = {"QM_MOBILE_EXPORT_ROOT": str(tmp_path / "app/snapshots"), "FAKE_RC": rc, "PATH": f"{bin_}:{os.environ['PATH']}", "CURL_OUT": str(tmp_path / "curl.txt")}
+    r = _sh(tmp_path, env)
+    assert r.returncode == int(rc) and not (tmp_path / "curl.txt").exists()                  # 没有地址文件：不发
+    cfg = tmp_path / "home/.config/qmm"
+    cfg.mkdir(parents=True)
+    (cfg / "heartbeat_export.url").write_text("https://example.invalid/PING-ID")
+    r = _sh(tmp_path, env)
+    assert r.returncode == int(rc) and (tmp_path / "curl.txt").exists() is sent
+    if sent:
+        args = (tmp_path / "curl.txt").read_text().splitlines()
+        assert args[-1] == "https://example.invalid/PING-ID" and "-o" in args and "/dev/null" in args
+        assert not {"-d", "--data", "-X", "POST"} & set(args)
+    assert "PING-ID" not in r.stdout + r.stderr                                              # 地址不进日志
 
 
 # ============================================================================ APP-B2：Judge B1 的条件
