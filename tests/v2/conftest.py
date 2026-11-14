@@ -33,6 +33,36 @@ def make_ref():
     return _make_ref
 
 
+# ---------------------------------------------------------------------------- 外部模型预算：固定 harness.llm 的时钟
+LLM_CLOCK_DEFAULT = "2026-11-02T04:00:00+00:00"     # 落在测试用到的两个 Claude 窗口里（UTC 与北京时间同一天）
+
+
+@pytest.fixture
+def llm_clock(monkeypatch):
+    """把 quantmind.line_a.harness.llm 里的 datetime.now 固定在 LLM_CLOCK_DEFAULT；返回 set_now(iso) 可以改时刻。
+
+    为什么：ProviderBudget 的 today 可以注入，但账本行的 utc 是 llm.py 直接读系统时钟写的，claude_spent() 又按行的
+    utc 日期进窗口。测试注入 today="2026-11-01" 而不管时钟的话，系统日期（UTC）一出窗口，刚写下的花费就读成 0。
+    只换 llm.py 模块里的名字 datetime，别的模块和 fork 出来的子进程以外的进程不受影响。"""
+    from datetime import datetime
+
+    from quantmind.line_a.harness import llm as hl
+    state = {"now": datetime.fromisoformat(LLM_CLOCK_DEFAULT)}
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            t = state["now"]
+            return t.astimezone(tz) if tz is not None else t.astimezone().replace(tzinfo=None)
+    monkeypatch.setattr(hl, "datetime", _Clock)
+
+    def set_now(iso: str) -> None:
+        t = datetime.fromisoformat(iso)
+        assert t.tzinfo is not None, "要带时区"
+        state["now"] = t
+    return set_now
+
+
 # ---------------------------------------------------------------------------- 助手（S1）：替身 LLM 与合成数据源
 class ScriptedTransport:
     """harness.llm.LLM 的 transport 替身：按顺序返回预先写好的回复，记下每次请求体（隐私测试检查它）。不访问网络。"""
