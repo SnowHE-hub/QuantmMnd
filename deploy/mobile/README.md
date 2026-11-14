@@ -23,6 +23,7 @@
 |---|---|
 | `qmm-gateway.service` | 网关的 systemd 用户单元。只监听 `127.0.0.1:8791`；`MemoryHigh=120M`、`MemoryMax=160M`；带 `--production-ledger`（它写的是生产主链，这个开关必须显式给） |
 | `qmm-export.service` | 导出的一次性单元，只给手工补跑用。平时导出由下面三个补丁触发 |
+| `qmm-holdings.service`、`qmm-holdings.timer` | 站长持仓比例版的一次性任务和它的定时器（开机后补一次、每天清晨一次）。**`install.sh` 不装这两个文件**：它们要打开个人持仓库，由站长本人按《站长持仓的比例版》第 7 节的前置条件手工装 |
 | `gateway.env.example` | 网关的环境文件样例。三个目录，没有秘密 |
 | `patches/qm-t035_cron_daily_shadow.patch` | 夜间脚本：非交易日（`OPEN = 0`）和完成之后各发一次心跳；文件末尾触发导出 |
 | `patches/daily_v2.patch` | V2 增量结束后触发导出 |

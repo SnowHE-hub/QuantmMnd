@@ -35,6 +35,7 @@ from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
 
 log = logging.getLogger(__name__)
 PAGES = ("premarket", "diagnosis", "diagnosis_ticker", "postmarket")
+BATCH_PAGES = ("diagnosis_ratio",)          # 增补 W13.1：批处理按字段白名单算出的比例版，不是任何接口的响应
 STRIP = frozenset({"view", "decision_item_id"})
 ITEM_RE = re.compile(r"^pv:([0-9a-f]{16}):[0-9a-f]{16}$")
 PERSONAL = str(Path.home() / ".local/share/quantmind")
@@ -194,8 +195,9 @@ def check_page(rows: list[dict], payload) -> dict:
 def summary(rows: list[dict], cal: Calendar) -> dict:
     views = [r for r in rows if r["kind"] == "view"]
     acts = [r for r in rows if r["kind"] == "user_action"]
-    before = sum(parse_ts(r["recorded_at"]) < cal.result_visible_at(r["decision_date"]) for r in views)
+    api = [r for r in views if r["page"] not in BATCH_PAGES]       # 批处理事件没有请求，“结果可见前、后”说明不了用户什么时候看到：只给条数
+    before = sum(parse_ts(r["recorded_at"]) < cal.result_visible_at(r["decision_date"]) for r in api)
     return {"n_views": len(views), "by_page": dict(Counter(r["page"] for r in views)), "before_result_visible": before,
-            "after_result_visible": len(views) - before, "personal_actions": dict(Counter(r["did"] for r in acts)),
+            "after_result_visible": len(api) - before, "batch_views": len(views) - len(api), "personal_actions": dict(Counter(r["did"] for r in acts)),
             "personal_actions_late": sum(bool(r["late"]) for r in acts), "note": NOT_SCORED if acts else None,
             "deployed_note": None if views else "没有事件：没部署，或没打开过带账户的页面。这时账本答不了用户看到什么"}

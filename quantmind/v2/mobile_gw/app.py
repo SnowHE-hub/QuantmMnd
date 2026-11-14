@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 from collections import deque
 from collections.abc import Callable
@@ -27,12 +28,14 @@ from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.chain import Chain, ChainError
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
+from quantmind.v2.memfs import on_memory_fs
 from quantmind.v2.mobile_export.sources import read_chain, read_json
 from quantmind.v2.mobile_gw.chainindex import ChainIndex
 from quantmind.v2.mobile_gw.state import State, _b64d
 
 SCHEMA = 1
 MAX_BODY = 8192
+MAX_HOLDINGS_BYTES = 512 * 1024
 TS_WINDOW_S = 300
 READ_PER_MIN, WRITE_PER_MIN, PAIR_PER_HOUR = 120, 10, 5
 DID = ("照做", "不照做", "部分照做")
@@ -83,6 +86,7 @@ class Config:
     write_per_min: int = WRITE_PER_MIN
     pair_per_hour: int = PAIR_PER_HOUR
     user_chain: bool = False         # 增补 W15.1：真 = 回执和动作写进按用户的链；假（缺省）= 退路，主链加网关日志
+    holdings_dir: Path | None = None  # 站长持仓比例版所在的内存文件系统目录（一次性任务写的）；None = 没有配置
     production_ledger: bool = False  # 账本目录解析到生产数据目录下时，必须显式给这个开关才肯起来（Judge B2 的 BL-3）
 
 
@@ -120,7 +124,16 @@ def check_config(cfg: Config) -> None:
                 raise ConfigError(f"{name}指向生产数据目录。网关只读快照、只写自己的状态目录，两个都要在生产数据目录之外")
 
 
+    if cfg.holdings_dir is not None:
+        hd = cfg.holdings_dir
+        if _under_personal(hd) or _under_personal(Path(hd).resolve()):
+            raise ConfigError("持仓比例版的目录不能放在个人目录下")
+        if not on_memory_fs(hd):
+            raise ConfigError("持仓比例版的目录不在内存文件系统上。比例版只放内存文件系统，网关不从磁盘上的目录读它")
+
+
 PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")
+HOLDINGS_FILE = "holdings_ratio.json"
 
 
 def _under_personal(p) -> bool:
@@ -223,6 +236,7 @@ class Gateway:
             ("POST", re.compile(r"^/m/v1/me/seen$"), "me/seen", self.h_seen, "me"),
             ("POST", re.compile(r"^/m/v1/me/actions$"), "me/actions", self.h_action, "me"),
             ("GET", re.compile(r"^/m/v1/me/chain/head$"), "me/chain/head", self.h_head, "me"),
+            ("GET", re.compile(r"^/m/v1/me/holdings_ratio\.json$"), "me/holdings_ratio", self.h_holdings, "me"),
             ("POST", re.compile(r"^/m/v1/owner/devices/(?P<device>d[0-9a-f]{12})/revoke$"), "owner/devices/revoke", self.h_revoke, "owner"),
         ]
 
@@ -386,6 +400,30 @@ class Gateway:
         tree = m["tree"]
         sub = Path("users") / dev["uid"] if tree == "me" else Path(TREES[tree])       # “我的”那棵树永远是已验证设备的用户
         return self._raw(g / sub / f"{m['file']}.json", root=g)
+
+    def h_holdings(self, req, now, dev, m) -> Response:
+        """站长持仓的比例版。文件是一次性任务写在内存文件系统上的，网关只原样读出来，不算、不改、不缓存到磁盘。
+
+        只给站长自己：是谁取自已验证的设备。没有配置、电脑重启后还没重新生成、文件属性不对，都是 200 加 missing，不是 404 或 500。
+        """
+        if dev["role"] != "owner":
+            raise RejectError(403, "没有权限", "forbidden")
+        if self.cfg.holdings_dir is None:
+            return self._ok(None, now, "missing", "这台电脑没有配置持仓比例版")
+        p = Path(self.cfg.holdings_dir) / "users" / dev["uid"] / HOLDINGS_FILE
+        try:
+            st = os.lstat(p)
+            ok = stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077 and st.st_nlink == 1 and st.st_size <= MAX_HOLDINGS_BYTES
+            if not ok or not on_memory_fs(p):
+                return self._ok(None, now, "missing", "持仓比例版的文件属性不对，没有发出")
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                body = os.read(fd, MAX_HOLDINGS_BYTES + 1)
+            finally:
+                os.close(fd)
+        except OSError:
+            return self._ok(None, now, "missing", "持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成")
+        return Response(200, body, headers={"Cache-Control": "no-store", "X-QM-Sha256": hashlib.sha256(body).hexdigest()})
 
     def _raw(self, p: Path, root: Path | None = None) -> Response:
         """原始字节原样发出，不解析、不重新序列化：手机要拿它复算哈希。"""

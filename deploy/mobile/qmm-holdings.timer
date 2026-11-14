@@ -1,0 +1,15 @@
+# 什么时候算站长持仓的比例版。systemd 用户定时器。没有安装。
+# 两个时刻：开机（或 WSL 起来）之后几分钟补一次，因为内存文件系统在重启后是空的；每天清晨一次，在夜间生产之后。
+# 持仓在桌面改动之后要马上重算：systemctl --user start qmm-holdings.service
+[Unit]
+Description=QuantMind owner holdings ratio view: after boot and once a day (qmm)
+
+[Timer]
+OnBootSec=3min
+# 悉尼时间。夜间生产 00:30 开始，通常 04:30 之前结束；脚本要等全局重任务锁，生产没跑完时它排在后面
+OnCalendar=*-*-* 05:10:00
+Persistent=false
+Unit=qmm-holdings.service
+
+[Install]
+WantedBy=timers.target
