@@ -706,6 +706,13 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
       }
       return r
     }
+    // 吊销之后连"先写下去再删掉"都不应该有：一次也不往存储里写快照（变异 S5）
+    const put = plat.store.put.bind(plat.store)
+    let putsAfter = 0
+    plat.store.put = async (name, data) => {
+      if (fired && name === 'snapshot') putsAfter += 1
+      await put(name, data)
+    }
     advance(60 * 1000)
     await s.syncNow()
     expect(fired).toBe(true)
@@ -713,6 +720,35 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
     expect(s.state.bundle.latestRaw).toBeNull()
     expect(plat.store.names()).toEqual([])
     expect(s.state.syncing).toBe(false)
+    expect(putsAfter).toBe(0)
+  })
+
+  it('待发队列、没记成区写盘的那一下被吊销：刚写下去的再删掉（变异 B3a）', async () => {
+    const s = await paired()
+    const put = plat.store.put.bind(plat.store)
+    plat.store.put = async (name, data) => {
+      if (name === 'queue' || name === 'parked') await s.revoke()
+      await put(name, data)
+    }
+    const c = single()
+    const req: ActionRequest = { idem: 'c'.repeat(32), item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: '0.1.0' }
+    await s.queue.save([{ kind: 'act', req }])
+    expect(s.state.phase).toBe('revoked')
+    expect(plat.store.names()).toEqual([])
+  })
+
+  it('吊销之后会话不再发任何带签名的请求：设备身份已经清掉（变异 S4）', async () => {
+    const s = await paired()
+    let calls = 0
+    const orig = hook
+    hook = async (req) => {
+      calls += 1
+      return orig(req)
+    }
+    await s.revoke()
+    const c = single()
+    await expect(s.gateway.seen({ ref_kind: c.view_ref.ref_kind, ref: c.view_ref.ref, item_id: c.item_id, client: '0.1.0' })).rejects.toMatchObject({ httpStatus: 401, code: 'unpaired' })
+    expect(calls).toBe(0)
   })
 
   it('问题 3：写盘那一下被吊销：刚写下去的快照再删掉', async () => {
@@ -817,6 +853,29 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
     s.dispose()
     await new Promise((r) => setTimeout(r, 250))
     expect(tries).toBe(2)
+  })
+
+  it('问题 7：同步成功一次之后退避从头算：下一次失败仍按最短的间隔再试（变异 B7c）', async () => {
+    const s = await paired([30, 5000])
+    let tries = 0
+    const orig = hook
+    hook = async (req) => {
+      if (req.url.endsWith('/sync/latest')) tries += 1
+      return orig(req)
+    }
+    // 先失败一次，30 毫秒后自动再试并成功
+    gw.flags.down = true
+    await s.syncNow()
+    gw.flags.down = false
+    await new Promise((r) => setTimeout(r, 120))
+    expect(tries).toBe(2)
+    expect(s.state.sync.online).toBe(true)
+    // 再失败：成功之后失败次数清零，所以还是 30 毫秒后再试，不是 5 秒
+    gw.flags.down = true
+    await s.syncNow()
+    await new Promise((r) => setTimeout(r, 150))
+    expect(tries).toBe(4)
+    s.dispose()
   })
 
   it('问题 7：没有给重试间隔就不自动重试；吊销之后不再重试', async () => {
@@ -1011,5 +1070,49 @@ describe('决策日志页：没记成的记录、部分写入（问题 10）', (
   it('禁止截图没确认时，没记成的记录也不显示', () => {
     render(<Decisions {...p} secure="pending" records={{}} parked={[{ kind: 'rejected', req, reason: 'x', at: 't' }]} />)
     expect(screen.queryByTestId('parked')).toBeNull()
+  })
+})
+
+// ============================================================================ C4 变异检查补的用例
+describe('C4 变异检查：发件箱', () => {
+  it('吊销之后内存里的发件箱也清空，不只是界面上的计数（变异 R1）', async () => {
+    const f = flaky(mock())
+    let revoked = 0
+    f.failAct(1, () => new GatewayError(401, '这台设备已被吊销', 'revoked'))
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [500], onRevoked: () => void (revoked += 1) }))
+    await act(async () => {
+      await result.current.commit(single(), { did: '照做' })
+    })
+    expect(revoked).toBe(1)
+    expect(result.current.queued).toBe(0)
+    expect(result.current.pendingQueue.current).toEqual([])
+  })
+
+  it('重开时落地的旧队列排在这次新记的前面，按原来的顺序发（变异 R5）', async () => {
+    const f = flaky(mock())
+    const c = single()
+    const old: QueueItem = { kind: 'act', req: { idem: 'b'.repeat(32), item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: '0.1.0' } }
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const persist: ListStore<QueueItem> = {
+      load: async () => {
+        await gate
+        return [old]
+      },
+      save: async () => undefined,
+    }
+    const { result, rerender } = renderHook(({ on }: { on: boolean }) => useRecorder(f.g, on, { persist, retryDelaysMs: [10] }), { initialProps: { on: false } })
+    // 读回还没完成、又离线的时候记了一条新的
+    await act(async () => {
+      await result.current.commit(merged(), { did: '不照做' })
+    })
+    release()
+    await tick(10)
+    rerender({ on: true })
+    await tick(80)
+    expect(f.sent.map((r) => r.idem)[0]).toBe(old.req.idem)
+    expect(f.sent).toHaveLength(2)
   })
 })
