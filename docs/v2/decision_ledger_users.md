@@ -210,6 +210,16 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{b9.sh,b9.log}`、`~/c3_scratch/app_b5/gate/{mk_measure_b9.py,measure_b9.py,measure_b9.out}`、`~/c3_scratch/app_b5/idscan/{scan_b9.py,tests_b9.out,real_b9.out}`、变异 `~/c3_scratch/app_b5/mut_b9.py`。
 
+### 2.9 英文资金词、整句窗口、市场用语、时长后缀：生产零影响的核对（APP-B10）
+
+规则见预登记事后改动 24（含 24.6–24.8）和《隐私闸对照表》`docs/v2/privacy_gate.md` 第 3 节。
+
+**冻结逐日重放**（同 2.7、2.8 节的沙盒和 13 个决策日）：integration `3016bbb`（B9）对本次 HEAD `07bc2f0`；时钟钉在 2026-11-15T00:00Z；代码版本用真实值：全是数字的 `3127911` 跑一遍、integration 现在的 HEAD `3016bbb` 再跑一遍。两遍都是：退出码逐日相同（12 天 3，11-13 是 0），标准输出、标准错误逐日相同；两份账本目录 46 个文件 `diff -r` **逐字节相同**，65 条记录、1861619 字节、2996 个条目、42 处“〔已隐去〕”。
+
+**字符串和整棵树**：`measure_all` 对照 `3016bbb`：多拦 0、少拦 0、脱敏不同 0；整棵树拒绝 0、`scrub_tree` 不同 0。真实数据里 B10 改到的分支走到几次见对照表第 5 节：五位以上数字后面跟单位词的写法一处都没有，冒号前是英文资金词的写法在去掉 `holding` 之后也没有。
+
+脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{b10.sh,b10.log}`、`~/c3_scratch/app_b5/gate/{run_b10.sh,measure_b10.out,coverage_b10.py,coverage_b10b.py,coverage_b10_2.out,coverage_b10b_2.out}`、变异 `~/c3_scratch/app_b5/mut_b10.py`（输出 `mut_b10.out`）。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
