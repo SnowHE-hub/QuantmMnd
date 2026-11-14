@@ -266,15 +266,37 @@ def qmCheckApkSigner = { File dir ->
     if (apks.isEmpty()) {
         throw new GradleException("打包之后在 ${dir} 里没有找到安装包，没法核对签名。")
     }
-    def want = qmExpectedSignerSha256()
+    // 核对不过：输出目录里的安装包一律改名成 .apk.rejected，并删掉 output-metadata.json，不留下任何可以拿去安装的产物（Judge C5 复核的 F-5）
+    def reject = { String why ->
+        (dir.listFiles() ?: []).findAll { it.name.endsWith('.apk') }.each { a ->
+            def bad = new File(dir, a.name + '.rejected')
+            bad.delete()
+            if (!a.renameTo(bad)) {
+                a.delete()
+            }
+        }
+        new File(dir, 'output-metadata.json').delete()
+        throw new GradleException("${why} 输出目录里的安装包已改名为 .apk.rejected，不能安装。")
+    }
+    def want
+    try {
+        want = qmExpectedSignerSha256()
+    } catch (Exception e) {
+        reject("没法读出 QM_KEYSTORE 里那把证书（${e.class.simpleName}）。")
+    }
     apks.each { apk ->
-        def res = new com.android.apksig.ApkVerifier.Builder(apk).build().verify()
+        def res
+        try {
+            res = new com.android.apksig.ApkVerifier.Builder(apk).build().verify()
+        } catch (Exception e) {
+            reject("${apk.name} 读不了签名（${e.class.simpleName}）。")
+        }
         if (!res.verified) {
-            throw new GradleException("${apk.name} 的签名校验没有通过。")
+            reject("${apk.name} 的签名校验没有通过。")
         }
         def got = res.signerCertificates.collect { java.security.MessageDigest.getInstance('SHA-256').digest(it.encoded).encodeHex().toString() }
         if (got != [want]) {
-            throw new GradleException("${apk.name} 的签名证书不是 QM_KEYSTORE 里那一把（包里是 ${got.join(',')}，应为 ${want}）。")
+            reject("${apk.name} 的签名证书不是 QM_KEYSTORE 里那一把（包里是 ${got.join(',')}，应为 ${want}）。")
         }
         logger.lifecycle("签名证书核对通过：${apk.name} SHA-256 ${want}")
     }

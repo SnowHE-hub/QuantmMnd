@@ -242,7 +242,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
 - 签名检查不只是一个任务，挂了三处：`pre*ReleaseBuild` 依赖它；任务图定下来之后，只要这次要跑的任务里有发布打包任务就当场检查；**发布的打包任务（`packageClientRelease`、`packageProbeRelease`）自己在开始时也检查**（`doFirst`）。`-x qmCheckReleaseSigning` 排除不掉；要绕过只能把打包任务本身排除，那样也就没有安装包。检查不只看环境变量在不在：用给的口令真的打开 keystore，里面要有那个别名的密钥，打不开就失败。
 - 命令行里出现 Android Gradle 插件的注入签名属性（`-Pandroid.injected.signing.*`，Android Studio 的"生成签名包"向导用的就是它们）就直接失败：它们会盖掉签名配置，让包用别的 keystore 签名（Judge C5 复核的 F-2）。
-- 打包之后再核对一次：用 Android Gradle 插件自带的 apksig 读出包里的签名证书，必须恰好是 `QM_KEYSTORE` 里那个别名的证书，不是就失败（这一步挂在打包任务本身的 `doLast` 上，`-x` 排除不掉）。
+- 打包之后再核对一次：用 Android Gradle 插件自带的 apksig 读出包里的签名证书，必须恰好是 `QM_KEYSTORE` 里那个别名的证书，不是就失败（这一步挂在打包任务本身的 `doLast` 上，`-x` 排除不掉）。核对不过时，输出目录里的安装包改名为 `.apk.rejected`、`output-metadata.json` 删掉，不留下能安装的产物（Judge C5 复核的 F-5）。
 - 签名配置本身就来自环境变量（keystore 路径和口令都不许写进文件），所以"设好了环境变量、keystore 合格"的终端里，带 `-x qmCheckReleaseSigning` 构建会**成功**：打包任务开始时还会再查一遍，查的结果是合格。这是对的行为。要验证 `-x` 绕不过检查，得在**没有设**这两个环境变量的终端里做，那时必定失败。
 - 网关 CA 和测试 CA 按**文件内容**登记为生成任务的输入（`inputs.file`，另加一项内容的 SHA-256 `caSha256`）：路径不变、内容换了（CA 轮换）也会重新生成，包里不会留着旧 CA；内容换成私钥同样构建失败。轮换 CA 之后仍然要核对一次包里那张证书的指纹，见下一条。
 - **核对包里的 CA（Judge C4 I-2）**：发布构建会缩短资源路径，`res/raw/qm_gw_ca.pem` 在发布包里变成 `res/vk.pem` 之类，每次构建的名字可能不同，所以不能直接按原名 `unzip`。
