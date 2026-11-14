@@ -2699,9 +2699,9 @@ def test_hotfix_money_next_to_a_code_shaped_number_is_still_money(text):
     assert pv.MASK in out and not _re.search(r"\d{5,}", pv.normalize(out)), (text, out)
 
 
-@pytest.mark.parametrize("text", ["853492.SZ", "市值 853492.SH", "123456.BJ"])
+@pytest.mark.parametrize("text", ["853492.BJ", "600000.SH", "市值 600000.SH", "312345.SZ"])
 def test_hotfix_exchange_suffix_makes_any_six_digits_a_code(text):
-    """事后改动 25.2 的代价（对照表 3.1 已列）：冒充代码的写法在页面层放过，用户文字层照常拦。"""
+    """事后改动 25.2、27.1 的代价（对照表 3.1 已列）：开头和交易所对得上的冒充写法在页面层放过，用户文字层照常拦。"""
     assert pv.find_violation({"x": text}) is None
     with pytest.raises(PrivacyError):
         assert_user_text(text)
@@ -2796,4 +2796,29 @@ P26_INDEX_NAMES = ["指数", "成指", "综指", "沪指", "深指", "创业板�
 def test_p26_every_index_name_makes_points_look_only_at_the_clause(name):
     _passes(f"账户余额充足，{name} 12345 点")
     _blocks(f"账户余额充足，{name} 12345 个")                                                 # 只有单位是“点”才算指数点位
+
+
+# ============================================================================ 事后改动 27：交易所后缀要和开头对得上；生成的文字里代码一律带后缀
+@pytest.mark.parametrize("text", ["853492.SZ", "123456.SH", "999999.SH", "市值 853492.SH", "123456.BJ", "912345.BJ", "912345.SH", "412345.SZ",
+                                  "572345.CSI", "712345.SH", "572345.SZ", "312345.BJ", "992345.BJ"])
+def test_p27_suffix_must_match_the_leading_digits(text):
+    """Judge HF302：853492.SZ、123456.SH、999999.SH 在 25d0226 上都放过。"""
+    _blocks(text)
+
+
+@pytest.mark.parametrize("code", ["000001.SH", "000300.SH", "600519.SH", "688981.SH", "510300.SH", "900901.SH", "000001.SZ", "159915.SZ", "200002.SZ",
+                                  "300750.SZ", "302132.SZ", "399006.SZ", "430047.BJ", "832000.BJ", "920001.BJ", "932000.CSI", "000300.CSI"])
+def test_p27_every_exchange_family_still_passes(code):
+    """lake 里出现过的每一种开头（仓库外核对了 lake 全部 5930 个代码）。"""
+    _passes(code)
+    if not (code.startswith("000") and code.endswith((".SH", ".CSI"))):                 # 上证、中证指数 000xxx 靠“以 0 开头”放过，资金词紧挨着时照常拦（25.4）
+        _passes(f"持仓 {code} 贵州茅台")
+    else:
+        _blocks(f"持仓 {code}")
+
+
+@pytest.mark.parametrize("text", ["持仓 600519 贵州茅台", "仓位 300750", "position 600519", "持仓：600519"])
+def test_p27_bare_codes_after_a_money_word_are_still_refused(text):
+    """事后改动 27.2：25.4 的误伤保留；生成的文字里股票代码一律带交易所后缀（带后缀的见上一条测试）。"""
+    _blocks(text)
 

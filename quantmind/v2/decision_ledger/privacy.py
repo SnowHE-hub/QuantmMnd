@@ -58,7 +58,8 @@ EXTRA_RE = re.compile(
 _BIG5 = re.compile(r"(?<![A-Za-z0-9_./])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
 _CODE6 = re.compile(r"^(?:00[0-3]|30[012]|60[0135]|68[89]|43\d|8[378]\d|92\d"            # 沪深北 A 股代码的号段；85x、86x、89x 不是；302 见事后改动 25.1
                     r"|399|159|51[0-8]|56[0-3]|58[89]|200|900)\d{3}$")                         # 指数、ETF、B 股（事后改动 25.3）
-_EXCHANGE = re.compile(r"\.(?:SH|SZ|BJ)(?![A-Za-z0-9])")                                       # 6 位数紧跟交易所后缀：一律是代码（事后改动 25.2）
+_EXCHANGE = re.compile(r"\.(SH|SZ|BJ|CSI)(?![A-Za-z0-9])")                                     # 6 位数紧跟交易所后缀是代码（事后改动 25.2）
+_EXCHANGE_FIRST = {"SH": ("5", "6", "90"), "SZ": ("0", "1", "2", "3"), "BJ": ("4", "8", "92"), "CSI": ("93",)}   # 开头要和交易所对得上（27.1、27.4）
 _LABEL_GAP = re.compile(r"[\s:=]*$")
 _DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 # 裸大数字后面跟计数或单位词：不是金额（事后改动 22.1）。元、块、万、亿、股、手、份、张不在这里
@@ -171,7 +172,8 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
     for m in _BIG5.finditer(t):
         d = m.group(0).split(".")[0]
         s = m.start()
-        if len(d) == 6 and m.group(0) == d and _EXCHANGE.match(t, m.end()):
+        x = _EXCHANGE.match(t, m.end()) if len(d) == 6 and m.group(0) == d else None
+        if x and d.startswith(_EXCHANGE_FIRST[x.group(1)]):
             continue                                             # 302132.SZ、399006.SZ：带交易所后缀的 6 位数是代码（事后改动 25.2）
         if len(d) == 6 and _CODE6.match(d) and _money_label_before(t, s):
             out.append((s, m.end()))                             # 市值 302132、余额：600000：资金词紧挨着的号段数照常算（事后改动 25.4）
