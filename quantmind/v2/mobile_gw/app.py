@@ -8,6 +8,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import os
 import re
 import threading
 from collections import deque
@@ -23,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from quantmind.v2.decision_ledger import users as us
-from quantmind.v2.decision_ledger.chain import Chain
+from quantmind.v2.decision_ledger.chain import Chain, ChainError
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
 from quantmind.v2.mobile_export.sources import read_chain, read_json
@@ -49,6 +50,7 @@ CARD_RE = re.compile(r"^card:(\d{4}-\d{2}-\d{2}):([a-z_]+)$")
 G = r"/m/v1/sync/g/(?P<date>\d{4}-\d{2}-\d{2})/(?P<gen>\d{8}T\d{6}Z(?:-\d{1,3})?)"
 ACTION_KEYS = frozenset({"idem", "item_id", "view_ref", "did", "fraction", "falsify_code", "falsify", "confidence", "note", "client"})
 SEEN_KEYS = frozenset({"ref_kind", "ref", "item_id", "client"})
+USER_CHAIN_BROKEN = "你的记录链现在读不了，没有写入。要在电脑上处理之后再记。"
 TEXT_REFUSED = "备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
 
 
@@ -91,6 +93,10 @@ class ConfigError(RuntimeError):
     pass
 
 
+PRODUCTION_LEDGER_REL = "line_a_v2/v2/decision_ledger"                  # 生产主链在数据根下的位置
+LEDGER_FILES = ("chain.jsonl", "head.json", ".lock", "status.json")
+
+
 def check_config(cfg: Config) -> None:
     """联调和测试一律用临时目录。账本目录（解析符号链接之后）落在生产数据根下，而又没有显式开关：拒绝。"""
     led = Path(cfg.ledger_dir).resolve()
@@ -98,6 +104,50 @@ def check_config(cfg: Config) -> None:
         r = root.resolve()
         if (led == r or r in led.parents) and not cfg.production_ledger:
             raise ConfigError("账本目录指向生产数据目录。联调和测试要用临时目录；确实要写生产主链，启动时加 --production-ledger")
+    bad = ledger_links(cfg)
+    if bad:
+        raise ConfigError(bad)
+
+
+def _production_inodes() -> set:
+    out = set()
+    for root in PRODUCTION_ROOTS:
+        for sub in ("", "views"):
+            try:
+                st = os.stat(root / PRODUCTION_LEDGER_REL / sub / "chain.jsonl")
+            except OSError:
+                continue
+            out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def ledger_links(cfg: Config, uid: str | None = None) -> str | None:
+    """目录是临时的，里面的文件却是链接出来的：写下去会落到别处（Judge B3 的 BL-3 残留）。有问题返回说明，没有返回 None。
+
+    账本目录、views/、users/、users/<uid>/ 下：子目录不许是符号链接；chain.jsonl、head.json、.lock、status.json 不许是符号链接；
+    chain.jsonl 不许有别的硬链接；chain.jsonl 与生产主链是同一个文件（设备号和 inode 相同）而又没有 --production-ledger：拒绝。
+    启动时查一次，每次写之前再查一次。只做 lstat 和 stat，不打开任何文件。
+    """
+    base = Path(cfg.ledger_dir)
+    prod = set() if cfg.production_ledger else _production_inodes()
+    dirs = [base, base / "views", base / "users"] + ([base / "users" / uid] if uid else [])
+    for d in dirs:
+        if d != base and d.is_symlink():
+            return "账本目录里有一个子目录是符号链接。账本目录只许整份复制，不许链接"
+        for name in LEDGER_FILES:
+            p = d / name
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if os.path.islink(p):
+                return "账本目录里有文件是符号链接。账本目录只许整份复制，不许链接"
+            if name == "chain.jsonl":
+                if st.st_nlink > 1:
+                    return "账本目录里的 chain.jsonl 还有别的硬链接。账本目录只许整份复制，不许链接"
+                if (st.st_dev, st.st_ino) in prod:
+                    return "账本目录里的 chain.jsonl 就是生产主链那个文件。确实要写生产主链，启动时加 --production-ledger"
+    return None
 
 
 class RejectError(Exception):
@@ -363,6 +413,12 @@ class Gateway:
         return self._ok({"device": m["device"], "revoked": True}, now)
 
     # ------------------------------------------------------------------ 写：回执与动作（增补 W0 第一步）
+    def _guard(self, uid: str | None) -> None:
+        """每次写之前复查：账本目录里有没有后来才放进去的链接。"""
+        bad = ledger_links(self.cfg, uid if self.cfg.user_chain else None)
+        if bad:
+            raise RejectError(503, bad, "ledger")
+
     def _chain(self) -> list[dict]:
         """主链的精简索引，增量读（BL-5）。不是整条链：每条事件只有网关用得着的几个字段。"""
         ch = self.index.refresh()
@@ -418,6 +474,7 @@ class Gateway:
     def h_seen(self, req, now, dev, m) -> Response:
         """“显示”回执。W 的实现通过 Judge 之前，它记在网关的审计日志里，不是哈希链，证据等级低于 W。"""
         b = self._body(req, SEEN_KEYS)
+        self._guard(dev["uid"])
         if self.cfg.user_chain:
             return self._seen_w(b, now, dev)
         if dev["role"] != "owner":
@@ -440,6 +497,7 @@ class Gateway:
 
     def h_action(self, req, now, dev, m) -> Response:
         b = self._body(req, ACTION_KEYS)
+        self._guard(dev["uid"])
         if self.cfg.user_chain:
             return self._action_w(b, now, dev)
         if dev["role"] != "owner":
@@ -502,7 +560,9 @@ class Gateway:
                 if i in intent:
                     # 上次“准备写”之后没有结果：也许链已经写进去了，只是没来得及记。到链上找，找到就认它，不再写（增补 W16.5）
                     rows = self._chain()
+                    # 内容全部相同才认领（W18.4 第 3 条）：比例、证伪条件、备注有一项不同，就不是这次点击要写的那一条
                     hit = next((r for r in rows if r.get("kind") == "user_action" and r.get("item_id") == it["item_id"] and r.get("did") == did
+                                and r.get("fraction") == frac and r.get("falsify") == b.get("falsify") and r.get("note") == b.get("note")
                                 and r.get("seq") not in claimed and str(r.get("recorded_at", "")) >= intent[i]["at"]), None)
                     if hit is not None:
                         done[i] = result(i, it, hit, True)
@@ -541,6 +601,8 @@ class Gateway:
                                            client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock)
         except us.RefusedError as e:
             raise RejectError(422, str(e), e.code) from e
+        except (ChainError, ValueError) as e:                       # 用户链读不出来（比如最后一行只写了一截）：不是 500
+            raise RejectError(503, USER_CHAIN_BROKEN, "user_chain") from e
         return self._ok({"rid": rec["seq"], "recorded_at": rec["recorded_at"], "first": first, "where": "用户链"}, now)
 
     def _action_w(self, b: dict, now: datetime, dev: dict) -> Response:
@@ -557,7 +619,11 @@ class Gateway:
         except PrivacyError as e:
             raise RejectError(422, TEXT_REFUSED, "text") from e
         except us.RefusedError as e:
-            raise RejectError(503 if e.code == "calendar" else 422, str(e), e.code) from e
+            # 不完整的批、已作废的批用原编号重放（W18.2）：409，手机不能把它标成已发送
+            status = 503 if e.code == "calendar" else 409 if e.code in ("incomplete_batch", "voided") else 422
+            raise RejectError(status, str(e), e.code) from e
+        except (ChainError, ValueError) as e:
+            raise RejectError(503, USER_CHAIN_BROKEN, "user_chain") from e
         first = recs[0]
         visible = parse_ts(first["act_deadline"]).replace(hour=9, minute=25)      # 结果可见 = 截止那一天的北京 09:25
         timing = "late" if first["late"] else "结果可见前" if parse_ts(first["recorded_at"]) < visible else "结果可见后"
@@ -572,8 +638,12 @@ class Gateway:
             return self._ok({"main": None}, now, "missing", "还没有账本链")
         if self.cfg.user_chain:
             mine = read_json(self.cfg.ledger_dir / "users" / dev["uid"] / "head.json")
-            return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")},
-                             "user": None if mine is None else {"seq": mine.get("seq"), "hash": mine.get("hash")}}, now)
+            user = None
+            if mine is not None:
+                uch = read_chain(self.cfg.ledger_dir / "users" / dev["uid"])
+                user = {"seq": mine.get("seq"), "hash": mine.get("hash"), "readable": bool(uch["hash_ok"] and not uch["partial_tail"]),
+                        "incomplete_batches": len(us.incomplete(uch["rows"]))}        # 切换和退回之前必须是 0
+            return self._ok({"main": {"seq": head.get("seq"), "hash": head.get("hash")}, "user": user}, now)
         st = self.cfg.state
         log = [r for r in st.rows("actions.jsonl") if r.get("uid") == dev["uid"]]
         mine_r = sum(r.get("uid") == dev["uid"] for r in st.rows("receipts.jsonl"))
@@ -603,4 +673,5 @@ def sign(priv: ec.EllipticCurvePrivateKey, method: str, target: str, ts: str, no
     return base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode()
 
 
-__all__ = ["Config", "ConfigError", "Gateway", "Request", "Response", "canonical", "check_config", "incomplete_batches", "load_pub", "sign"]
+__all__ = ["Config", "ConfigError", "Gateway", "Request", "Response", "canonical", "check_config", "incomplete_batches", "ledger_links", "load_pub",
+           "sign"]

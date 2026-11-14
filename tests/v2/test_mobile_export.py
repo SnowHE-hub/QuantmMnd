@@ -1082,6 +1082,19 @@ def test_users_today_late_action_and_past_deadline(world):
     assert t[CARD]["recordable"]["can"] is False and D in t[CARD]["recordable"]["reason"] and "late" in t[CARD]["recordable"]["reason"]
 
 
+def test_w18_4_card_with_valid_and_late_only_items_is_partial(world):
+    """合并卡的四种状态里最容易错的一种：两条都有记录，一条有效、一条只有 late。不能显示成照做（增补 W18.4 第 2 条）。"""
+    act(world, PO[0], "照做")
+    act(world, PO[1], "照做", when=datetime(2026, 11, 9, 8, 0, tzinfo=UTC))        # 过了截止才记
+    export(world, now=datetime(2026, 11, 9, 8, 30, tzinfo=UTC), data_date=D)
+    t = today(world)["items"]
+    assert sorted(t[i]["my_status"] for i in PO) == ["late", "照做"]
+    assert t[CARD]["my_status"] == "部分写入" and (t[CARD]["recorded_items"], t[CARD]["total_items"]) == (2, 2)
+    act(world, PO[1], "不照做", when=datetime(2026, 11, 9, 8, 35, tzinfo=UTC))      # 还是 late：状态不变，也不算冲突
+    export(world, now=datetime(2026, 11, 9, 8, 40, tzinfo=UTC), data_date=D)
+    assert today(world)["items"][CARD]["my_status"] == "部分写入"
+
+
 def test_recordable_rule_after_deadline(world):
     # 截止是下一交易日收盘，那一刻应到日也往前走了，所以正常情况下先命中“数据日落后”那一条；这一条是兜底，直接测
     ctx = build.make_ctx(world, Calendar(DAYS), NOW)

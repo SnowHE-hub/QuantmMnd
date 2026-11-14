@@ -9,13 +9,22 @@
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import json
 import os
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
-from quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError
+from quantmind.v2.decision_ledger.chain import (
+    GENESIS,
+    Chain,
+    DuplicateKeyError,
+    canonical,
+    record_hash,
+)
 from quantmind.v2.decision_ledger.privacy import assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, utcnow
 
@@ -104,7 +113,7 @@ def resolve(main_rows: list[dict], view_rows: list[dict], item_id, ref_kind, ref
             raise RefusedError("账本里没有这张卡的这个版本。先同步，再记录。", "version")
         return {"decision_date": ev["decision_date"], "items": [{"item_id": item_id}], "card": None, "section": None}
     ev = _freeze_by_ref(main_rows, ref)
-    if ev is None:
+    if ev is None or ev.get("shown_to_user") is False:        # W18.3：没有给用户看过的冻结事件，不能回执也不能记录
         raise RefusedError("账本里没有这张卡的这个版本。先同步，再记录。", "version")
     cm = CARD_RE.match(item_id)
     if cm:
@@ -217,7 +226,7 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
     rows = chain.read()
     old = _batch_rows(rows, idem)
     if old:
-        return old, True
+        return _replayed(rows, idem, old), True
     items = t["items"]
     batch = t["card"] is not None
     if ref is None:
@@ -237,7 +246,24 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
     try:
         return chain.append_many(events), False               # 同一把锁内：要么全写，要么一条不写
     except DuplicateKeyError:
-        return _batch_rows(chain.read(), idem), True          # 并发的同一个编号：另一个请求先写完了
+        rows = chain.read()
+        return _replayed(rows, idem, _batch_rows(rows, idem)), True      # 并发的同一个编号：另一个请求先写完了
+
+
+def _replayed(rows: list[dict], idem: str, old: list[dict]) -> list[dict]:
+    """W18.2：重放只对一次完整的记录算数。链上这个编号对应的是不完整的批、或已经作废的批，就拒绝，不当作成功。"""
+    st = batch_state(rows).get(idem)
+    if st is not None and st["rows"]:
+        if st["void"] is not None:
+            raise RefusedError("这次记录没有写完，已经在电脑上作废了。请重新记一次。", "voided")
+        if not st["complete"]:
+            raise RefusedError("这次记录没有写完。要先在电脑上处理，之后重新记一次。", "incomplete_batch")
+    return old
+
+
+def incomplete(rows: list[dict]) -> list[str]:
+    """这条用户链上不完整、又还没有作废的批号。切换和退回之前必须是空的（Judge B3 6.1 节第 1、2 条）。"""
+    return sorted(str(bid) for bid, x in batch_state(rows).items() if x["rows"] and not x["complete"] and x["void"] is None)
 
 
 def batch_state(rows: list[dict]) -> dict:
@@ -280,6 +306,120 @@ def write_void(root: Path, uid: str, batch_id, clock: Callable[[], datetime] = u
     if st["complete"]:
         raise RefusedError("这一批是完整的，不能作废", "void")
     return chain.append({"kind": "void", "key": f"void:{batch_id}", "batch_id": batch_id, "reason": VOID_REASON})
+
+
+# ---------------------------------------------------------------------------- 尾部半行的恢复（W18.1）
+def torn_dir(root: Path, uid: str) -> Path:
+    return users_dir(root) / uid / "torn"
+
+
+def torn_log(root: Path, uid: str) -> list[dict]:
+    try:
+        text = (torn_dir(root, uid) / "log.jsonl").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out = []
+    for ln in text.split("\n"):
+        try:
+            x = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(x, dict):
+            out.append(x)
+    return out
+
+
+def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) -> dict:
+    """用户链的最后一行没有以换行符结束时的恢复。只有命令行调用它；网关没有这个入口。
+
+    只处理这一种情况。最后一行是没写完的一截：把这一截字节原样搬到 torn/ 下，链文件截到最后一个换行符（只隔离，不删除）。
+    最后一行其实是完整的、哈希对得上的一条事件，只是少了换行符：只补一个换行符。两种都在 torn/log.jsonl 里登记一行。
+    别的情况（前面的行读不出来或哈希对不上、链头超前或对不上）一律拒绝，不动文件。
+    """
+    chain = user_chain(root, uid, clock)
+    if not chain.path.exists():
+        raise RefusedError("这条用户链不存在", "version")
+    if chain.path.is_symlink():
+        raise RefusedError("链文件是符号链接，不动它", "chain")
+    with open(chain.lock_path, "a+", encoding="utf-8") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        data = chain.path.read_bytes()
+        if not data or data.endswith(b"\n"):
+            raise RefusedError("最后一行是完整的，没有要修的。别的问题这个命令不处理。", "tail")
+        cut = data.rfind(b"\n") + 1
+        prev, hashes = GENESIS, []
+        for line in data[:cut].split(b"\n"):
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError as e:
+                raise RefusedError("前面有一行读不出来。这不是尾部半行的问题，没有动文件。", "chain") from e
+            if not isinstance(r, dict) or r.get("seq") != len(hashes) + 1 or r.get("prev_hash") != prev or record_hash(prev, r) != r.get("hash"):
+                raise RefusedError("前面的行与哈希链对不上。这不是尾部半行的问题，没有动文件。", "chain")
+            prev = r["hash"]
+            hashes.append(prev)
+        tail = data[cut:]
+        whole = False
+        try:
+            r = json.loads(tail)
+            whole = (isinstance(r, dict) and r.get("seq") == len(hashes) + 1 and r.get("prev_hash") == prev and record_hash(prev, r) == r.get("hash")
+                     and canonical(r).encode("utf-8") == tail)
+        except ValueError:
+            whole = False
+        n_before = len(hashes)
+        if whole:
+            hashes.append(r["hash"])
+        try:
+            head = json.loads(chain.head_path.read_text(encoding="utf-8"))
+            hs = head.get("seq")
+        except (OSError, ValueError, AttributeError):
+            head, hs = None, None
+        if head is None:
+            if hashes:
+                raise RefusedError("链有内容但读不到 head.json，没有动文件。", "chain")
+        elif not isinstance(hs, int) or isinstance(hs, bool) or hs > len(hashes) or (hs >= 1 and hashes[hs - 1] != head.get("hash")):
+            raise RefusedError("链头超前或与链对不上。这不是尾部半行的问题，没有动文件。", "chain")
+        now = clock()
+        entry = {"at": iso(now), "mode": "newline" if whole else "moved", "offset": cut, "bytes": len(tail),
+                 "sha256": hashlib.sha256(tail).hexdigest(), "lines_before": n_before, "file": None}
+        td = torn_dir(root, uid)
+        td.mkdir(exist_ok=True)
+        os.chmod(chain.path, 0o644)
+        try:
+            if whole:
+                fd = os.open(chain.path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+                try:
+                    os.write(fd, b"\n")
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            else:
+                name = f"{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{cut}.bin"
+                fd = os.open(td / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)      # 已经有同名文件就停：绝不覆盖搬出去的东西
+                try:
+                    os.write(fd, tail)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                if (td / name).read_bytes() != tail:
+                    raise RefusedError("搬出去的那一截与原文不一致，没有截链文件。", "chain")
+                fd = os.open(chain.path, os.O_WRONLY | os.O_NOFOLLOW)
+                try:
+                    os.ftruncate(fd, cut)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                entry["file"] = name
+        finally:
+            os.chmod(chain.path, 0o444)
+        fd = os.open(td / "log.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n").encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return entry
 
 
 def _batch_rows(rows: list[dict], idem: str) -> list[dict]:
@@ -374,7 +514,8 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
             errors.append(f"第 {v.get('seq')} 行：作废事件指向的是一个完整的批")
         elif any(r.get("seq", 0) > v.get("seq", 0) for r in x["rows"]):
             errors.append(f"第 {v.get('seq')} 行：作废之后这一批又写了动作")
-    return res | {"ok": not errors, "errors": errors, "n_void": sum(x["void"] is not None for x in state.values())}
+    return res | {"ok": not errors, "errors": errors, "n_void": sum(x["void"] is not None for x in state.values()),
+                  "n_tail_repairs": len(torn_log(root, uid))}          # W18.1 第 4 条：只给次数，不拿它判对错
 
 
 def _check_seen(r: dict, main_rows: list[dict], view_rows: list[dict]) -> list[str]:

@@ -85,6 +85,34 @@ W17 的文档提交是 `43089ec`，它之后才改的 `report.py`。
 
 P1、S1、S2、`dl-score-v1`、P2 的算法和门槛都没有动。`metrics` 只多了一个可选参数 `acts`，不给时走原来的路。
 
+### 2.3 D1 事后改动 18 和增补 W18：Judge 验收 B3 之后（APP-B4）
+
+文档提交是 `8ca349c`（纯文档），它之后才改的代码。来由是《QuantMind 手机 App Judge B3 20261114》。
+
+| 条目 | 规定 | 代码 | 测试 |
+|---|---|---|---|
+| 事后改动 18 | 规范化写法把 U+2028、U+2029、U+0085 写成转义；读链只按换行符切；用户手写的文字里有这三个字符就拒绝 | `chain.canonical`、`Chain._read`、`privacy.assert_user_text`；导出的 `read_jsonl` 也改成只按换行符切 | 用户链 `test_bl6_…` 五条；网关 `test_bl6_…` 两条 |
+| W18.1 | 用户链尾部半行：搬到 `users/<uid>/torn/`，链截到最后一个换行符，登记一行；只缺换行符时只补；别的情况都拒绝；只有命令行 | `users.repair_tail`、`torn_log`；命令行 `repair-tail --uid`；`verify` 的 `n_tail_repairs` | `test_w18_1_…` 四条（拒绝的八种情形各一例）；网关 `test_w18_1_gateway_says_503_…` |
+| W18.2 | 不完整的批、已作废的批用原编号重放：拒绝，不算成功 | `users._replayed`；网关回 409，`code` 是 `incomplete_batch` 或 `voided` | `test_w18_2_replay_…`；网关 `test_w18_2_gateway_answers_409_…` |
+| W18.3 | 没有给用户看过的冻结事件不能回执、不能记录；`verify` 同规则；命令行不受影响 | `users.resolve` | `test_w18_3_…` 两条；网关 `test_w18_3_not_shown_freeze_is_refused_in_both_modes` |
+| W18.4 第 2 条 | 合并卡的四种记录状态：未记录、一致或冲突、late、部分写入 | 导出 `users_today` | 导出 `test_w18_4_card_with_valid_and_late_only_items_is_partial`，加原有的三条 |
+| W18.4 第 3 条 | 认领时 `fraction`、`falsify`、`note` 也要相同 | 网关 `h_action`；索引 `ACTION_KEEP` 多留这三项 | 网关 `test_w18_4_adoption_compares_…`、`test_k26_…` |
+
+BL-3 的残留（账本目录是临时的，里面的文件是链接出来的）不涉及预登记，写在《手机网关》说明的 9.1 节。
+
+Judge 5.3 节列的 8 个存活变异各补了一条只触发那一个条件的测试：`test_each_cross_chain_condition_is_caught_on_its_own`（K05、K15、K17、K18、K19）、`test_k22_…`、`test_k24_…`、网关 `test_k26_…`。
+
+用户链尾部半行的处理顺序（都在电脑上，由站长运行）：
+
+```
+python -m quantmind.v2.decision_ledger verify                              # 退出码 4，用户链那一项说有一行不是合法 JSON
+python -m quantmind.v2.decision_ledger repair-tail --uid u01               # 半行搬到 users/u01/torn/，输出里列出还留着的不完整的批
+python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>  # 留着不完整的批时，逐个作废
+python -m quantmind.v2.decision_ledger verify                              # 退出码 0
+```
+
+两步各在预登记的事后改动里记一条。手机上那次记录用**新的编号**重新记；用原编号重发会得到 409。主链和 `views/` 链不在这条恢复路径里（W18.1 第 8 条）。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
@@ -107,26 +135,41 @@ P1、S1、S2、`dl-score-v1`、P2 的算法和门槛都没有动。`metrics` 只
 | 信心、证伪代码、所见版本、幂等编号 | 网关的 `actions.jsonl` | 链上 |
 | 合并卡 | 逐条写，不原子，重放时从断点补完 | 一批原子 |
 | 同一个幂等编号、不同内容 | 409 | 返回第一次的结果（W4 的原话） |
+| 原编号重放时那一批不完整或已作废 | 从断点补完（W14.8） | 409，`code` 是 `incomplete_batch` 或 `voided`（W18.2） |
+| 没有给用户看过的冻结事件 | 422 | 422（W18.3） |
 | 谁能写 | 只有站长 | 站长；研究层已对他打开的成员（写自己的链） |
-| `me/chain/head` | 主链链头，加网关日志的条数 | 主链链头，加自己那条链的链头 |
+| `me/chain/head` | 主链链头，加网关日志的条数和 `incomplete_batches` | 主链链头，加自己那条链的链头、`readable`、`incomplete_batches` |
 | 今日和决策日志 | 读主链，旁注去网关日志里按 `seq` 和哈希对 | 读主链里 W 之前的动作，加自己的链 |
 
 ### 4.1 切到用户链（由主控在 11-17 判定点之后做）
 
-前提：W 的实现（含 `report` 按用户读链）过了 Judge；站长同意。
+前提（缺一条不切）：
 
-1. 在冻结任务和网关共用的那个检出（`qmv2-integration`）里合入本分支。
+- W 的实现过了 Judge，包括 `report` 按用户读链（W17）和 Judge B3 的条件（事后改动 18、W18）；站长同意。
+- 合进 `qmv2-integration` 的是**已经与 D1-V（`v2/d1-hmac`）合并、并且合并之后的 `chain.py` 重新验过的版本**，不是本分支单独的版本（Judge B3 3.5 节）。
+- **没有不完整的批，手机的发件箱是空的。** 具体查三处：`GET /m/v1/me/chain/head` 的 `gateway_log.incomplete_batches` 是 0；最新的 `users/u01/decisions.json` 里 `incomplete_batches` 是 0；手机“待发送”里没有东西（每一台配过对的设备都看）。原因：退路期间留着的半批，切换之后用原编号重放，用户链模式的网关不认识网关日志里的登记，会把整批写进用户链；主链上已有的那几条加上用户链上的一整批，同一次点击算了两遍。有半批时先在退路模式下用原编号重发到补完，再切。
+- **先在主链的副本上演练一遍。** 把账本目录整份复制到临时目录（只许复制，不许链接），网关指向副本、打开开关，走完下面第 5 步的验证。真链上不留试验动作：真链上第 5 步的那次记录就是第一条真实的 W 事件，要是站长真想记的一条。
+
+步骤：
+
+1. 在冻结任务和网关共用的那个检出（`qmv2-integration`）里合入上面说的那个版本。
 2. 给**网关**的服务环境加 `QM_DECISION_USER_CHAIN=1`，重启网关。站长要用命令行 `act` 的话，那个终端也要设同一个变量，否则命令行仍写主链。
 3. 定时的冻结、打分任务**不需要**设这个变量：它们不写用户动作。`verify` 不看开关，只要 `users/` 下有链就一起校验。
-4. 在 `D1_decision_ledger.md` 的“事后改动”里记一条：切换的时刻、切换前主链上的用户动作条数、网关日志里的回执条数（W0：两步的分界点要记）。
+4. 在 `D1_decision_ledger.md` 的“事后改动”里记一条：切换的时刻、**当时主链的 `seq` 和链头哈希**（`head.json` 里的两项，以后要能复核分界点）、切换前主链上的用户动作条数、网关日志里的回执条数（W0：两步的分界点要记）。
 5. 验证：在手机上对一张卡回执、记录一次；`python -m quantmind.v2.decision_ledger verify` 退出码 0，输出里有 `users.u01.ok = true`；主链的 `user_action` 条数没有变；`users/` 目录里有内容为 `*` 的 `.gitignore`。
 6. 网关日志里已有的回执**不补写进链**（W0）。`receipts.jsonl`、`actions.jsonl` 原样留着，以后的报告里单列。
 
+7. 有了成员之后要知道：任何一条成员的链坏了，每天的 `verify` 退出码都是 4，导出把 `research/` 标 `failed`，写接口 503（W5 的规定）。处理办法按情形分：
+   - 最后一行没写完：`repair-tail --uid <uid>`，再按需要 `void-batch`（2.3 节）。
+   - 别的损坏（中间的行读不出来、哈希对不上、链头对不上）：成员的链可以整条删掉，即删 `users/<uid>/` 这个目录（W2），别人的链和主链不受影响；删之前把目录另存一份，并在事后改动里记一条。**站长的链（`u01`）不能删**，只能按上一条恢复；恢复不了就停在这里，不要手改链文件。
+
 ### 4.2 退回退路
+
+退回之前同样要求：**用户链上没有不完整的批**（`me/chain/head` 的 `user.incomplete_batches` 是 0；不是 0 就先 `void-batch`），**手机的发件箱是空的**。反方向的原因相同：写在用户链里的编号，退路模式的网关日志里没有，重放会在主链上再写一遍。退回之后也要再看一眼发件箱是空的。
 
 1. 去掉网关服务环境里的 `QM_DECISION_USER_CHAIN`，重启网关。新动作回到主链，新回执回到网关日志。
 2. **不要删 `users/`。** 已经写进用户链的事件原样保留，`verify` 照常校验它们，今日和决策日志照常把它们合并进来。
-3. 在“事后改动”里记一条（W15.1）。
+3. 在“事后改动”里记一条（W15.1），同样带上当时主链的 `seq` 和链头哈希、用户链的 `seq` 和链头哈希。
 4. 退回之后同一个用户的动作分在两处：主链（切换前和退回后）和用户链（中间那一段）。合并读取按时间排，取截止前最后一条有效记录，规则不变（W15.6）。
 
 ### 4.3 两种模式都要知道的

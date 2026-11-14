@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -21,20 +22,23 @@ import pandas as pd
 import pytest
 from test_mobile_export import _touched
 
+from quantmind.v2.decision_ledger import chain as chain_mod
 from quantmind.v2.decision_ledger import report as rp
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.__main__ import main as cli
 from quantmind.v2.decision_ledger.chain import (
     GENESIS,
     KINDS,
+    LINE_SEPARATORS,
     Chain,
     ChainError,
     DuplicateKeyError,
     canonical,
+    line_hash_ok,
     record_hash,
 )
 from quantmind.v2.decision_ledger.freeze import make_item
-from quantmind.v2.decision_ledger.privacy import PrivacyError
+from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, iso
 
 REPO = Path(__file__).resolve().parents[2]
@@ -503,7 +507,7 @@ def test_cross_chain_references_must_exist_in_the_other_chains(led):
 
 
 def test_verify_on_missing_or_broken_user_chain(led):
-    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None, "n_void": 0}
+    assert led.verify("u09") == {"ok": True, "n": 0, "errors": [], "warnings": [], "head": None, "n_void": 0, "n_tail_repairs": 0}
     led.act()
     led.chain().path.chmod(0o644)
     led.chain().path.write_text("{不是 JSON\n")
@@ -947,3 +951,319 @@ def test_early_script_starts_nothing_when_production_is_not_done(tmp_path):
     text = "\n".join(x for x in script.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#"))
     for bad in ("crontab", "systemctl", "run_unit", "flock", "rm ", "kill"):
         assert bad not in text, bad                                                     # 它自己不起单元、不拿锁；这些都在每日脚本里
+
+
+# ============================================================================ Judge B3 的条件（D1 事后改动 18、增补 W18）
+SEPS = [" ", " ", "\u0085"]
+ODD = "量价背离 等回踩 再看\u0085完"
+
+
+# ---------------------------------------------------------------------------- BL-6：行分隔符
+def test_bl6_canonical_escapes_line_separators_and_nothing_else(tmp_path, cal):
+    old = _old_chain_module()
+    for r in _main_chain_with_everything(tmp_path / "led", cal).read():                  # 不带这三个字符：与旧写法逐字节相同
+        assert canonical(r) == old.canonical(r) == json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    rec = {"a": ODD, "中文": "不转义", "nested": [{"k ": "v"}], "tab": "a\tb\nc\r"}
+    s = canonical(rec)
+    assert not any(c in s for c in SEPS) and s.count("\\u2028") == 2 and s.count("\\u2029") == 1 and s.count("\\u0085") == 1 and "中文" in s
+    assert json.loads(s) == rec and len(s.splitlines()) == 1 and len(old.canonical(rec).splitlines()) == 5
+    assert [chr(c) for c in LINE_SEPARATORS] == SEPS
+    assert record_hash(GENESIS, rec) != old.record_hash(GENESIS, rec)                     # 带这三个字符的事件，新旧哈希不同（事后改动 18.2 第 1 条）
+    plain = {"a": "没有这些字符", "n": 1.5}
+    assert record_hash(GENESIS, plain) == old.record_hash(GENESIS, plain)
+
+
+def _freeze_with_odd_text(mod, root: Path, cal, more: bool = True):
+    now = [T0]
+    ch = mod.Chain(root, clock=lambda: now[0])
+    ch.append(freeze(cal, D, "brain", [make_item(D, "brain", "600000.SH", "caution", "risk", "none", name="浦发银行", rationale=ODD)]))
+    if more:
+        ch.append(freeze(cal, D, "premarket", [make_item(D, "premarket", "600109.SH", "candidate", "buy", "none")]))
+    return ch
+
+
+def test_bl6_freeze_content_with_line_separators_is_written_read_and_verified(tmp_path, cal):
+    """冻结路径：模型写的理由里带这三个字符。旧写法写得进，之后 verify 一直失败；新写法写得进、读得回、校验通过。"""
+    old = _old_chain_module()
+    bad = _freeze_with_odd_text(old, tmp_path / "old", cal, more=False)
+    v = bad.verify(cal)
+    assert not v["ok"] and "不是合法 JSON" in v["errors"][0]                              # 这就是 BL-6
+    with pytest.raises(json.JSONDecodeError):
+        bad.append(freeze(cal, D, "premarket", []))                                      # 旧写法下这条链从此也写不进去
+    ch = _freeze_with_odd_text(chain_mod, tmp_path / "new", cal)
+    raw = ch.path.read_bytes()
+    assert raw.count(b"\n") == 2 and len(raw.decode("utf-8").splitlines()) == 2 and not any(c.encode("utf-8") in raw for c in SEPS)
+    rows = ch.read()
+    assert len(rows) == 2 and rows[0]["items"][0]["rationale"] == ODD                    # 读回来是同一段文字
+    v = ch.verify(cal)
+    assert v["ok"] and v["n"] == 2 and v["errors"] == [] and v["head"] == rows[-1]["hash"]
+    prev = GENESIS
+    for line in raw.split(b"\n")[:-1]:                                                   # 在原始字节上复核哈希的那条路也对得上
+        prev = line_hash_ok(prev, line)
+        assert prev is not None
+    assert prev == rows[-1]["hash"]
+    ch.append({"kind": "drift", "key": f"drift:{D}:brain:1", "decision_date": D, "section": "brain", "note": f"又变了{SEPS[0]}一次",
+               "old_sha256": "a" * 64, "new_sha256": "b" * 64})                         # 之后还能接着写
+    assert ch.verify(cal)["ok"] and ch.read()[-1]["note"] == f"又变了{SEPS[0]}一次"
+
+
+def test_bl6_reading_splits_on_newline_only(tmp_path, cal):
+    """假如链上有旧写法写下的这种行（现在没有）：读得回来，不再报“不是合法 JSON”；它的哈希是按旧原文算的，校验如实报对不上。"""
+    old = _old_chain_module()
+    _freeze_with_odd_text(old, tmp_path / "led", cal, more=False)
+    new = Chain(tmp_path / "led")
+    rows = new.read()
+    assert len(rows) == 1 and rows[0]["items"][0]["rationale"] == ODD
+    v = new.verify(cal)
+    assert not v["ok"] and v["n"] == 1 and any("内容与 hash 不符" in e for e in v["errors"]) and not any("JSON" in e for e in v["errors"])
+
+
+@pytest.mark.parametrize("sep", SEPS)
+def test_bl6_user_text_with_line_separators_is_refused(led, sep):
+    with pytest.raises(PrivacyError):
+        assert_user_text(f"看好{sep}再等等")
+    assert_user_text("看好\n再等等\t不急")                                               # 普通换行、制表符由 JSON 自己转义，不受影响
+    for kw in ({"note": f"看好{sep}再等等"}, {"falsify": f"跌破{sep}20 日线"}):
+        with pytest.raises(PrivacyError):
+            led.act(PO[0], **kw)
+    assert not led.chain().path.exists()
+
+
+def test_bl6_cli_refuses_line_separators_in_both_modes(cli_env, monkeypatch):
+    led = cli_env
+    n = len(led.main.read())
+    assert cli(["act", "--item", PO[0], "--did", "照做", "--note", f"看好{SEPS[0]}再等等"]) == 2
+    monkeypatch.setenv("QM_DECISION_USER_CHAIN", "1")
+    assert cli(["act", "--item", PO[0], "--did", "照做", "--falsify", f"跌破{SEPS[2]}20 日线"]) == 2
+    assert len(led.main.read()) == n and not led.chain().path.exists() and cli(["verify"]) == 0
+
+
+# ---------------------------------------------------------------------------- W18.3：没有给用户看过的冻结事件
+def _hide(led: Led, section: str) -> str:
+    """把主链里这一段的冻结事件改成没有给用户看过（整条链重算哈希）。返回它新的 ref。"""
+    rewrite(led.main, [{**r, "shown_to_user": False} if r.get("section") == section and r.get("decision_date") == D else r for r in led.main.read()])
+    assert led.main.verify(led.cal)["ok"]
+    return led.ref(section)
+
+
+def test_w18_3_not_shown_freeze_events_cannot_be_acknowledged_or_recorded(led):
+    led.seen(PM, ref=led.ref("premarket"))
+    led.act(PM, section="premarket")
+    assert led.verify()["ok"]
+    ref = _hide(led, "premarket")
+    rows = led.chain().read()
+    rows[0].update(ref=ref, key=f"seen:freeze:{ref}:{PM}")                               # 用户链上的两条改成指向这条没给人看过的事件
+    rows[1]["view_ref"] = {"ref_kind": "freeze", "ref": ref}
+    rewrite(led.chain(), rows)
+    v = led.verify()
+    assert not v["ok"] and len(v["errors"]) == 2 and "回执指向的版本在账本里找不到" in v["errors"][0] and "动作的所见版本在账本里找不到" in v["errors"][1]
+    for f in (lambda: led.seen(PM, ref=ref, client="a2"), lambda: led.act(PM, section="premarket")):
+        with pytest.raises(us.RefusedError) as ex:
+            f()
+        assert ex.value.code == "version"
+    assert len(led.chain().read()) == 2                                                  # 被拒的两次什么都没写
+    rewrite(led.main, [{k: x for k, x in r.items() if k != "shown_to_user"} for r in led.main.read()])
+    rec, first = led.seen(PM, ref=led.ref("premarket"), client="a3")                     # 老事件没有这个字段：不算“没给人看过”
+    assert first and rec["item_id"] == PM
+
+
+def test_w18_3_cli_without_view_ref_is_not_affected(cli_env, monkeypatch):
+    led = cli_env
+    _hide(led, "premarket")
+    monkeypatch.setenv("QM_DECISION_USER_CHAIN", "1")
+    assert cli(["act", "--item", PM, "--did", "照做"]) == 0                               # 命令行没有所见版本（W10），与原来相同
+    assert led.chain().read()[-1]["item_id"] == PM and led.verify()["ok"]
+
+
+# ---------------------------------------------------------------------------- W18.1：尾部半行
+def torn_tail(led: Led) -> tuple[str, bytes, bytes]:
+    """整批写到一半断电：回执和前两条完整，第三条只有一截，链头还停在这一批之前。返回 (批号, 完整的部分, 那一截)。"""
+    led.seen(CARD)
+    head = led.chain().head_path.read_bytes()
+    idem = secrets.token_hex(16)
+    led.act(CARD, idem=idem)
+    p = led.chain().path
+    raw = p.read_bytes()
+    cut = raw.rstrip(b"\n").rfind(b"\n") + 1
+    keep, tail = raw[:cut], raw[cut:cut + 80]
+    os.chmod(p, 0o644)
+    p.write_bytes(keep + tail)
+    led.chain().head_path.write_bytes(head)
+    return idem, keep, tail
+
+
+def test_w18_1_repair_tail_isolates_the_torn_half_line(led):
+    idem, keep, tail = torn_tail(led)
+    assert not led.verify()["ok"]
+    with pytest.raises(json.JSONDecodeError):
+        us.write_void(led.root, "u01", idem)                                             # 链读不出来：作废也写不进去（Judge W-R1 的 a）
+    with pytest.raises(json.JSONDecodeError):
+        led.act(PO[0])
+    led.now[0] = T1 + timedelta(minutes=5)
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = us.torn_dir(led.root, "u01")
+    assert e == {"at": iso(led.now[0]), "mode": "moved", "offset": len(keep), "bytes": len(tail), "sha256": hashlib.sha256(tail).hexdigest(),
+                 "lines_before": 3, "file": f"20261106T180500Z-{len(keep)}.bin"}
+    assert (td / e["file"]).read_bytes() == tail and led.chain().path.read_bytes() == keep                 # 搬出去的字节一个不差；链截到最后一个换行符
+    assert us.torn_log(led.root, "u01") == [e] and sorted(x.name for x in td.iterdir()) == [e["file"], "log.jsonl"]
+    assert led.chain().path.stat().st_mode & 0o777 == 0o444
+    v = led.verify()
+    assert not v["ok"] and v["n"] == 3 and any("应有 3 条" in x for x in v["errors"]) and v["n_tail_repairs"] == 1     # 读得出来了；留着一个不完整的批
+    assert us.incomplete(led.chain().read()) == [idem]
+    us.write_void(led.root, "u01", idem, clock=lambda: led.now[0])                       # 第二步：作废（W16.1）
+    assert led.verify()["ok"] and us.incomplete(led.chain().read()) == []
+    recs, _ = led.act(CARD)
+    assert len(recs) == 3 and led.verify()["ok"] and led.verify()["n_tail_repairs"] == 1
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01")                                                  # 没有半行了：拒绝
+    assert ex.value.code == "tail" and (td / e["file"]).read_bytes() == tail and len(us.torn_log(led.root, "u01")) == 1
+
+
+@pytest.mark.parametrize("case", ["完整的最后一行", "中间一行读不出来", "中间一行哈希对不上", "链头超前", "链头对不上", "没有链头", "没有这条链", "链文件是符号链接"])
+def test_w18_1_repair_tail_refuses_everything_else_and_touches_nothing(led, tmp_path, case):
+    _idem, keep, tail = torn_tail(led)
+    p, hp = led.chain().path, led.chain().head_path
+    uid, code = "u01", "chain"
+    if case == "完整的最后一行":
+        p.write_bytes(keep)
+        code = "tail"
+    elif case == "中间一行读不出来":
+        p.write_bytes(keep.replace(b'"kind":"user_action"', b'"kind":"user_action', 1) + tail)
+    elif case == "中间一行哈希对不上":
+        p.write_bytes(keep.replace("照做".encode(), "不照做".encode(), 1) + tail)
+    elif case == "链头超前":
+        hp.write_text(json.dumps({"seq": 4, "hash": "0" * 64, "recorded_at": iso(T1)}))
+    elif case == "链头对不上":
+        hp.write_text(json.dumps({"seq": 1, "hash": "0" * 64, "recorded_at": iso(T1)}))
+    elif case == "没有链头":
+        hp.unlink()
+    elif case == "没有这条链":
+        uid, code = "u09", "version"
+    elif case == "链文件是符号链接":
+        real = tmp_path / "real.jsonl"
+        real.write_bytes(p.read_bytes())
+        p.unlink()
+        p.symlink_to(real)
+    before = (p.read_bytes(), hp.read_bytes() if hp.exists() else None)
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, uid)
+    assert ex.value.code == code, str(ex.value)
+    assert (p.read_bytes(), hp.read_bytes() if hp.exists() else None) == before
+    assert not us.torn_dir(led.root, "u01").exists() and not us.torn_dir(led.root, uid).exists()
+
+
+def test_w18_1_complete_last_line_without_newline_only_gets_the_newline(led):
+    led.seen(CARD)
+    led.act(CARD)
+    p = led.chain().path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw[:-1])
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    last = raw[:-1].rsplit(b"\n", 1)[1]
+    assert (e["mode"], e["file"], e["bytes"], e["lines_before"], e["sha256"]) == ("newline", None, len(last), 3, hashlib.sha256(last).hexdigest())
+    assert p.read_bytes() == raw and [x.name for x in us.torn_dir(led.root, "u01").iterdir()] == ["log.jsonl"]      # 只补不搬
+    v = led.verify()
+    assert v["ok"] and v["n"] == 4 and v["n_tail_repairs"] == 1
+
+
+def test_w18_1_repair_tail_via_cli_and_not_via_gateway(cli_env, capsys):
+    led = cli_env
+    idem, _keep, _tail = torn_tail(led)
+    assert cli(["verify"]) == 4 and cli(["void-batch", "--uid", "u01", "--batch", idem]) == 2
+    assert cli(["repair-tail", "--uid", "nope"]) == 2 and cli(["repair-tail", "--uid", "u09"]) == 2
+    capsys.readouterr()
+    assert cli(["repair-tail", "--uid", "u01"]) == 0
+    io = capsys.readouterr()
+    out = json.loads(io.out.splitlines()[-1])
+    assert out["mode"] == "moved" and out["incomplete_batches"] == [idem] and out["chain"] == "users/u01" and "void-batch" in io.err and "事后改动" in io.err
+    assert cli(["repair-tail", "--uid", "u01"]) == 2
+    assert cli(["void-batch", "--uid", "u01", "--batch", idem]) == 0 and cli(["verify"]) == 0
+    text = (REPO / "quantmind/v2/mobile_gw/app.py").read_text(encoding="utf-8")
+    assert "repair_tail" not in text and "torn_" not in text                             # 网关没有这个入口（W18.1 第 1 条）
+
+
+# ---------------------------------------------------------------------------- W18.2：重放不完整的批、已作废的批
+def test_w18_2_replay_of_an_incomplete_or_voided_batch_is_refused(led):
+    idem, rows = half_batch(led)
+    with pytest.raises(us.RefusedError) as ex:
+        led.act(CARD, idem=idem)
+    assert ex.value.code == "incomplete_batch" and len(led.chain().read()) == len(rows)
+    us.write_void(led.root, "u01", idem, clock=lambda: led.now[0])
+    with pytest.raises(us.RefusedError) as ex:
+        led.act(CARD, idem=idem)
+    assert ex.value.code == "voided" and len(led.chain().read()) == len(rows) + 1
+    i2, i3 = secrets.token_hex(16), secrets.token_hex(16)
+    a, r1 = led.act(CARD, idem=i2)
+    b, r2 = led.act(CARD, idem=i2, did="不照做")                                         # 完整的批：照旧返回第一次的结果
+    c, r3 = led.act(PO[0], idem=i3)
+    d, r4 = led.act(PO[0], idem=i3)
+    assert (r1, r2, r3, r4) == (False, True, False, True) and a == b and c == d and len(a) == 3 and led.verify()["ok"]
+    assert us.incomplete(led.chain().read()) == []
+
+
+# ---------------------------------------------------------------------------- Judge B3 5.3 节：每个条件单独守住
+def _k15(rows, led):
+    rows[8].update(decision_date=D0, act_deadline="2026-11-06T15:00:00.000000+08:00", late=True)        # 截止和 late 跟着改对，只剩决策日这一处
+
+
+def _k17(rows, led):
+    rows[0], rows[1] = rows[1], rows[0]
+    rows[0]["seen_seq"] = 2                                                              # 指向的是同一张卡同一版本的回执，只是它排在动作后面
+
+
+def _k18(rows, led):
+    rows[0].update(item_id=PO[1], key=f"seen:freeze:{rows[0]['ref']}:{PO[1]}")           # 回执本身合法、更早、同一版本，只是别的条目的
+
+
+def _k19(rows, led):
+    ref = led.ref("premarket")
+    rows[0].update(ref=ref, key=f"seen:freeze:{ref}:{PO[0]}")                            # 回执更早、同一个条目，版本是别的
+
+
+SINGLE = {
+    "K05 批内 seen_seq 不一致": (_set(5, seen_seq=None), ["同一批里的 seen_seq 不一致"]),
+    "K15 动作的决策日与所见版本的不一致": (_k15, ["动作的决策日与所见版本的不一致"]),
+    "K17 seen_seq 指向更晚的回执": (_k17, ["seen_seq 没有指向"]),
+    "K18 seen_seq 指向同一版本里别的条目的回执": (_k18, ["seen_seq 没有指向"]),
+    "K19 seen_seq 指向别的版本的回执": (_k19, ["回执指向的版本在账本里找不到", "seen_seq 没有指向"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SINGLE))
+def test_each_cross_chain_condition_is_caught_on_its_own(led, name):
+    """每一种篡改只触发一个条件（K19 多一条回执自己的错，躲不开）。错误的条数也要对：多出来的说明篡改不干净，少了说明条件没守住。"""
+    rows = healthy(led)
+    mutate, expect = SINGLE[name]
+    mutate(rows, led)
+    rewrite(led.chain(), rows)
+    v = led.verify()
+    assert not v["ok"] and len(v["errors"]) == len(expect), (name, v["errors"])
+    for x in expect:
+        assert any(x in e for e in v["errors"]), (name, x, v["errors"])
+
+
+def test_k22_view_ref_must_point_to_an_ok_freeze_event(led):
+    m, v = led.rows()
+    ref = led.ref()
+    bad = [{**r, "status": "missing"} if str(r.get("hash", "")).startswith(ref) else r for r in m]
+    for item in (PO[0], CARD):
+        assert us.resolve(m, v, item, "freeze", ref)["decision_date"] == D
+        with pytest.raises(us.RefusedError) as ex:
+            us.resolve(bad, v, item, "freeze", ref)
+        assert ex.value.code == "version"
+
+
+def test_k24_pv_item_must_carry_the_digest_it_points_to(led):
+    other = "ef" * 32
+    led.views.append({"kind": "view", "key": f"view:diagnosis:{D0}:{other}", "page": "diagnosis", "decision_date": D0, "digest": other})
+    m, v = led.rows()
+    assert us.resolve(m, v, PV, "view", DIGEST[:16])["decision_date"] == D
+    with pytest.raises(us.RefusedError) as ex:
+        us.resolve(m, v, PV, "view", other[:16])                                         # 另一个确实存在的版本，但不是这一行自己的摘要
+    assert ex.value.code == "version"
+    with pytest.raises(us.RefusedError):
+        led.seen(PV, ref=other[:16], kind="view")
+    with pytest.raises(us.RefusedError):
+        led.act(PV, view_ref={"ref_kind": "view", "ref": other[:16]})
+    assert not led.chain().path.exists()

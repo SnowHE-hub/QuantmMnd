@@ -6,6 +6,7 @@
   python -m quantmind.v2.decision_ledger act --item <item_id> --did 照做|不照做|部分照做 [--falsify 条件] [--fraction 0.5] [--note 说明]
   python -m quantmind.v2.decision_ledger score | verify | report | replay | status | views
   python -m quantmind.v2.decision_ledger void-batch --uid u01 --batch <批号>   作废用户链上一个不完整的批（增补 W16.1）
+  python -m quantmind.v2.decision_ledger repair-tail --uid u01               用户链最后一行没写完时，把半行隔离出去（增补 W18.1）
   python -m quantmind.v2.decision_ledger view-check --file 原始响应.json     要原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON；要本机的盐
 
 没有任何传入时间的参数：frozen_at、recorded_at 只来自系统时钟。
@@ -185,6 +186,8 @@ def main(argv=None) -> int:
     vb = sub.add_parser("void-batch", help="作废用户链上一个不完整的批（增补 W16.1）；只能在电脑上由站长运行")
     vb.add_argument("--uid", required=True)
     vb.add_argument("--batch", required=True)
+    rt = sub.add_parser("repair-tail", help="用户链最后一行没写完时的恢复（增补 W18.1）：半行搬到 torn/，只隔离不删除；只能在电脑上由站长运行")
+    rt.add_argument("--uid", required=True)
     vc = sub.add_parser("view-check")
     vc.add_argument("--file", required=True, help="原始响应文本（curl -o 或网络面板的响应），不是 JS 转存的 JSON")
     a = ap.parse_args(argv)
@@ -211,6 +214,18 @@ def main(argv=None) -> int:
             return 2
         print(json.dumps({"seq": r["seq"], "recorded_at": r["recorded_at"], "batch_id": r["batch_id"], "chain": f"users/{a.uid}"}, ensure_ascii=False))
         print("这次作废要在预登记的事后改动里记一条（增补 W16.1 第 8 条）。", file=sys.stderr)
+        return 0
+    if a.cmd == "repair-tail":
+        try:
+            e = us.repair_tail(root, a.uid, clock=chain.clock)
+            left = us.incomplete(us.user_chain(root, a.uid).read())
+        except (us.RefusedError, ValueError) as err:
+            print(f"没有修：{err}", file=sys.stderr)
+            return 2
+        print(json.dumps(e | {"chain": f"users/{a.uid}", "incomplete_batches": left}, ensure_ascii=False))
+        if left:
+            print("链上留着不完整的批，用 void-batch 逐个作废（增补 W16.1）。", file=sys.stderr)
+        print("这次恢复要在预登记的事后改动里记一条（增补 W18.1 第 7 条）。", file=sys.stderr)
         return 0
     if a.cmd == "score":
         from quantmind.v2.decision_ledger.score import score_all

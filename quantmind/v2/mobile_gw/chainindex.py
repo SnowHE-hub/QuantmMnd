@@ -26,7 +26,7 @@ from quantmind.v2.decision_ledger.chain import (
 )
 
 FREEZE_KEEP = ("kind", "status", "hash", "seq", "decision_date", "section", "next_session", "result_visible_at", "shown_to_user")
-ACTION_KEEP = ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late")
+ACTION_KEEP = ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late", "fraction", "falsify", "note")   # 后三项：认领时要比（W18.4）
 ITEM_KEEP = ("item_id", "decision_date", "section")     # 精简后的条目有这三项；后两项取自所在的事件
 
 

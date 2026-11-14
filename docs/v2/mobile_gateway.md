@@ -101,11 +101,13 @@ W 的实现还没有写，更没有过 Judge。所以：
 1. 写每一条之前，先在 `actions.jsonl` 里记一行“准备写”（`t = intent`）；写完链再记一行“写成了”（`t = done`，带链上的 `seq` 和哈希）。
 2. 重放时，已经有“写成了”的条目跳过。只有“准备写”而没有结果的条目，到主链上找：条目相同、`did` 相同、时刻不早于“准备写”、还没有被任何一行“写成了”认领过。找到就认它（`adopted = true`），不再写；找不到才写。
 3. 所以三种崩溃都不会写重：链没写、日志记了准备（重放时写）；链写了、日志没记结果（重放时认领）；都写了（重放时跳过）。
-4. 认不准的一种情形：崩溃之后、重放之前，站长恰好在电脑上用命令行对同一个条目记了同样的 `did`。重放会把那一条认作自己的。两条内容相同，不影响任何指标。
+4. 认领要内容全部相同（增补 W18.4 第 3 条）：除了条目和 `did`，`fraction`、`falsify`、`note` 也要与这次点击的相同。有一项不同就不认领，照常写一条新的。剩下认不准的一种情形：崩溃之后、重放之前，站长恰好在电脑上用命令行对同一个条目记了内容完全相同的一条。重放会把那一条认作自己的；两条内容确实相同。
 5. 重放没有时限。过了截止才重放，补写的那几条是 `late`。
 6. `me/chain/head` 的 `gateway_log.incomplete_batches` 是“登记了 n 条、写成的不足 n 条”的幂等编号个数，站长看得见。
 
-**用户链模式**：整批一次写入，键是唯一的，重放直接返回第一次的结果，不需要上面这套。
+**用户链模式**：整批一次写入，键是唯一的，重放直接返回第一次的结果，不需要上面这套。两种例外不算重放成功（增补 W18.2）：链上这个编号对应的是一个不完整的批，或一个已经作废的批，返回 409（`code` 是 `incomplete_batch` 或 `voided`）。用户链读不出来（比如最后一行只写了一截）时，写接口返回 503（`code = user_chain`），不是 500；要在电脑上用 `repair-tail` 处理（《按用户的动作链》2.3 节），网关没有这个入口。
+
+**没有给用户看过的冻结事件**（`shown_to_user = false`，比如大脑、纸面诊断和大部分否决）：两种模式都不能回执、不能记录，返回 422（`code = version`）。
 
 **网关日志坏了怎么办**：断电可能在日志末尾留下半行。读的时候跳过读不出来的行，接口不会因此 500；下一次追加之前先补一个换行，新的一行不会接在半行后面；补过换行的事记在 `repairs.jsonl` 里。站长在 `me/chain/head` 里能看到有几行读不出来、补过几次。半行里那一条如果是“写成了”，重放时会按第 2 条到链上认领。
 
@@ -256,6 +258,7 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 
 - **三个目录都必须显式给，没有缺省值。** 少一个就起不来（退出码 2）。以前账本目录的缺省值是生产主链，照着说明敲一行就会写进去（Judge B2 的 BL-3）。
 - **账本目录解析符号链接之后落在生产数据目录下**（`/home/lenovo/projects/quantmind/data`）时，还要加 `--production-ledger` 才肯起来。联调、调试、测试一律指向临时目录里的合成账本，不加这个开关。
+- **账本目录只许整份复制，不许链接**（Judge B3 的 BL-3 残留）。账本目录、`views/`、`users/`、`users/<uid>/` 下：子目录是符号链接、`chain.jsonl`、`head.json`、`.lock`、`status.json` 是符号链接、`chain.jsonl` 还有别的硬链接，都起不来；`chain.jsonl` 与生产主链是同一个文件（设备号和 inode 相同）而没有 `--production-ledger`，也起不来。每次写之前再查一遍，启动之后才放进去的链接同样会被拦下（503，`code = ledger`）。`--production-ledger` 不放行链接。账本自己的 `Chain.append` 打开文件时不跟符号链接走。硬链接这一条只在网关里查，账本的冻结任务不查：给生产主链做硬链接备份不会让冻结任务停下，但会让网关拒绝写，要用就改成复制。
 - 从 `qmv2-integration` 检出运行（主控已定），与定时冻结任务用同一份账本代码。写进服务单元的 `WorkingDirectory` 和 `PYTHONPATH`，不从开发工作树跑。
 - 单元名用 `qmm-*`，`MemoryHigh=120M`、`MemoryMax=160M`、`MemorySwapMax=0`，只监听 `127.0.0.1`。
 - 监听局域网地址必须同时给 `--tls-cert` 和 `--tls-key`，否则起不来。只收 TLS 1.3。
@@ -302,6 +305,9 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 | 8 | 任何路径带 `?` 或 `#` 都是 404（`code = query`） | 不往地址里加任何参数，包括缓存用的时间戳 |
 | 9 | “过期”的口径：落后，并且过了悉尼次日 07:30 或落后不止一个交易日（第 5 节） | `calendar.ts` 现在只按收盘算，每天傍晚到深夜会显示陈旧。改成读 `judge/calendar.json` 的 `due_rule`，或直接用 `sync/latest` 的 `now.overdue` |
 | 10 | 快照文件的字节要原样保存，用响应头 `X-QM-Sha256` 和清单里的哈希核对 | 不解析后重新序列化再存 |
+| 10a | 409 且 `code = incomplete_batch` 或 `voided`（只在用户链模式）：这个编号对应的那一批没有写完，或已经在电脑上作废 | **不能标成已发送，也不要用原编号再重试。** 显示 `reason` 原文（“这次记录没有写完…”），把这条留给用户；电脑上处理之后，用户重新记一次，用**新的**编号 |
+| 10b | 503 且 `code = user_chain`：这个用户自己的记录链读不了 | 同第 3 行，不自动重试，显示原文 |
+| 10c | 备注和证伪条件里有行分隔符（U+2028、U+2029、U+0085）：422，`code = text` | v1 不发这两个字段，不受影响；以后要发时先把这三个字符换成普通换行或去掉 |
 
 ### 10.2 不改只是不整齐
 
@@ -312,7 +318,8 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 | 13 | `users/u01/today.json` 比客户端提议的多了 `system`、`no_action`、`empty_reasons`、`failure`、`review`、`personal_note`；`personal_cards` 永远是空数组（6.1） | 空状态的原因、不需要你做的事，直接用这几个字段，不用自己拼 |
 | 14 | `users/u01/decisions.json` 比 `UsersDecisions` 多了 `chain`（每条记录在主链还是用户链）、`incomplete_batches`、`voided_batches`、`mode`、`window`、`summary_note`；`summary` 恒为空 | `summary` 为空时显示 `summary_note` 的原文（“还没有实现，不给 0”），不要显示四个 0 |
 | 15 | `sync/latest` 的 `last_export` 只给站长，成员拿到的是空 | 健康页用它显示“上一次导出是什么时候” |
-| 16 | `me/chain/head` 的 `gateway_log` 里有 `incomplete_batches`；站长还有 `unreadable_lines`、`repairs` | 不为 0 时在健康页提示 |
+| 16 | `me/chain/head` 的 `gateway_log` 里有 `incomplete_batches`；站长还有 `unreadable_lines`、`repairs`。用户链模式下 `user` 里多了 `readable`（这条链现在读不读得出来）和 `incomplete_batches` | 不为 0、或 `readable` 为假时在健康页提示。切换和退回之前这两个数都必须是 0，手机的待发送也必须是空的 |
+| 16a | 合并卡的四种记录状态（增补 W18.4）：全都没记是 `未记录`；全都有有效记录，一致取它、矛盾是 `冲突`；全都只有过了截止的记录是 `late`；其余是 `部分写入`。两条都记了、一条有效一条 late，现在是 `部分写入`，以前会显示成有效的那一条 | 不用改类型；`部分写入` 的文案不要写死成“还有 k 条没记”，`recorded_items` 可能等于 `total_items` |
 | 17 | 回执要先于动作：先收到 `seen` 成功再发动作，离线队列里回执排在前面 | 不这样做不会被拒，只是 `seen` 为假 |
 | 18 | 空的合并卡、盘前候选的条目不在 `today.json` 的 `items` 里 | 这两类不显示记录按钮 |
 | 19 | `recordable.can` 为假不等于服务器会拒绝：晚记的照收、标 `late` | 要不要让用户在过了截止之后仍然能点，由页面定；点了要先说明“只计数” |

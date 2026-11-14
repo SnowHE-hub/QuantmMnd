@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import secrets
+import shutil
 import ssl
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from test_decision_users import rewrite
 from test_mobile_export import (
     CANARY,
     DAYS,
@@ -41,9 +43,10 @@ from test_mobile_export import (
 )
 
 from quantmind.v2.decision_ledger import users as us
-from quantmind.v2.decision_ledger.chain import Chain, DuplicateKeyError
+from quantmind.v2.decision_ledger.chain import Chain, ChainError, DuplicateKeyError
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
+from quantmind.v2.mobile_export.sources import read_chain
 from quantmind.v2.mobile_gw import __main__ as gwmain
 from quantmind.v2.mobile_gw import app as gwapp
 from quantmind.v2.mobile_gw.__main__ import check_host
@@ -754,7 +757,7 @@ def test_w_mode_writes_seen_and_actions_to_the_user_chain(tmp_path):
     assert e.action(PO[0], did="不照做").json["data"]["seen"] is True                    # 条目级没有时认卡片级的
     head = e.call("GET", "/m/v1/me/chain/head").json["data"]
     last = uchain(e).read()[-1]
-    assert head["user"] == {"seq": last["seq"], "hash": last["hash"]} and head["main"]["seq"] == len(Chain(e.world.ledger_dir).read())
+    assert head["user"] == {"seq": last["seq"], "hash": last["hash"], "readable": True, "incomplete_batches": 0} and head["main"]["seq"] == len(Chain(e.world.ledger_dir).read())
     assert uverify(e)["ok"] and Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
     for bad in ({"idem": "x"}, {"did": "no"}, {"confidence": "很高"}, {"falsify_code": "x"}, {"view_ref": None}, {"note": "成本 30万元"},
                 {"view_ref": {"ref_kind": "freeze", "ref": "0" * 16}}, {"uid": "u02"}, {"recorded_at": "x"}):
@@ -1079,7 +1082,7 @@ def test_bl5_chain_index_reads_only_the_new_tail(env):
     e.action(PO[0])
     r = ix.refresh()
     assert len(r["rows"]) == 6 and ix.reads - before == p.stat().st_size - size0         # 只读了新增的那一行
-    assert r["rows"][-1] == {k: Chain(e.world.ledger_dir).read()[-1][k] for k in ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late")}
+    assert r["rows"][-1] == {k: Chain(e.world.ledger_dir).read()[-1][k] for k in ("kind", "seq", "hash", "item_id", "decision_date", "did", "recorded_at", "late", "fraction", "falsify", "note")}
     os.chmod(p, 0o644)
     with open(p, "ab") as f:
         f.write(b'{"kind":"freeze","seq":7,"dec')                                        # 正在写的半行：这次不读，也不算错
@@ -1334,3 +1337,277 @@ def test_replay_and_idempotency_still_hold_with_the_incremental_log(env):
                            write_per_min=1000, read_per_min=100000))                    # 网关重启：从文件重建，不靠内存
     e.gw = fresh
     assert e.action(CARD, idem=idem).json["data"] == first | {"replay": True} and len(e.actions_on_chain()) == 2
+
+
+# ============================================================================ Judge B3 的条件（D1 事后改动 18、增补 W18）
+SEPS = [" ", " ", "\u0085"]
+ODD = "量价背离 等回踩 再看\u0085完"
+
+
+# ---------------------------------------------------------------------------- BL-6：行分隔符
+@pytest.mark.parametrize("w_mode", [False, True])
+def test_bl6_line_separators_in_user_text_are_refused_in_both_modes(tmp_path, w_mode):
+    e = Env(tmp_path, user_chain=w_mode)
+    n = len(Chain(e.world.ledger_dir).read())
+    for sep in SEPS:
+        for k in ("note", "falsify"):
+            r = e.action(PO[0], **{k: f"看好{sep}再等等"})
+            assert r.status == 422 and r.json["code"] == "text" and sep not in r.body.decode("utf-8"), (sep, k)
+    assert len(Chain(e.world.ledger_dir).read()) == n and not (e.world.ledger_dir / "users").exists()
+    assert Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+    assert e.action(PO[0], note="看好\n再等等").status == 200                             # 普通换行不受影响
+    assert Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+
+
+def test_bl6_gateway_and_export_read_a_chain_whose_freeze_text_has_line_separators(tmp_path):
+    """冻结的内容不拒绝：照常冻结，写出来是转义的。网关的索引、导出的读链、完整校验都读得回来，之后照常能记。"""
+    e = Env(tmp_path)
+    it = make_item(D, "brain", "600519.SH", "caution", "risk", "none", rationale=ODD)
+    _odd_freeze(e, D, "brain", [it], next_session=NEXT)
+    raw = (e.world.ledger_dir / "chain.jsonl").read_bytes()
+    full = Chain(e.world.ledger_dir).read()
+    assert len(raw.decode("utf-8").splitlines()) == raw.count(b"\n") == len(full) and full[-1]["items"][0]["rationale"] == ODD
+    idx = ChainIndex(e.world.ledger_dir).refresh()
+    assert idx["hash_ok"] and len(idx["rows"]) == len(full)
+    rc = read_chain(e.world.ledger_dir)
+    assert rc["hash_ok"] and rc["rows"][-1]["items"][0]["rationale"] == ODD
+    assert Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+    r = e.action(it["item_id"], section="brain")
+    assert r.status == 200 and Chain(e.world.ledger_dir).verify(Calendar(DAYS))["ok"]
+    today, dec = reexport(e)
+    assert dec["status"] == "ok" and it["item_id"] in [x["item_id"] for x in dec["data"]["days"][0]["items"]]
+
+
+# ---------------------------------------------------------------------------- BL-3 残留：目录是临时的，里面的文件是链接出来的
+def _fake_prod(tmp_path, monkeypatch) -> Path:
+    """拿临时目录当“生产数据根”，里面放一条合成的主链。不碰真的。"""
+    prod = tmp_path / "fakeprod/data"
+    led = prod / gwapp.PRODUCTION_LEDGER_REL
+    Chain(led, clock=lambda: NOW).append(freeze_event(Calendar(DAYS), "paper_orders", [make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy")]))
+    monkeypatch.setattr(gwapp, "PRODUCTION_ROOTS", (prod,))
+    return led
+
+
+def _bytes(d: Path) -> tuple:
+    return tuple((d / n).read_bytes() if (d / n).exists() else None for n in ("chain.jsonl", "head.json"))
+
+
+LINKS = ["chain 符号链接", "chain 硬链接", "head 符号链接", "lock 符号链接", "status 符号链接", "views 目录是符号链接", "users 目录是符号链接",
+         "views 里的 chain 是符号链接"]
+
+
+@pytest.mark.parametrize("how", LINKS)
+def test_bl3_file_level_links_are_refused_at_start(tmp_path, monkeypatch, how):
+    prod = _fake_prod(tmp_path, monkeypatch)
+    st = os.stat(prod / "chain.jsonl")
+    assert gwapp._production_inodes() == {(st.st_dev, st.st_ino)}
+    before = _bytes(prod)
+    led = tmp_path / "bypass"
+    led.mkdir()
+    for n in ("chain.jsonl", "head.json"):
+        shutil.copy(prod / n, led / n)
+    state = State(tmp_path / "state")
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state))            # 整份复制出来的：可以
+    if how == "chain 符号链接":
+        (led / "chain.jsonl").unlink()
+        (led / "chain.jsonl").symlink_to(prod / "chain.jsonl")
+    elif how == "chain 硬链接":
+        (led / "chain.jsonl").unlink()
+        os.link(prod / "chain.jsonl", led / "chain.jsonl")
+    elif how == "head 符号链接":
+        (led / "head.json").unlink()
+        (led / "head.json").symlink_to(prod / "head.json")
+    elif how == "lock 符号链接":
+        (led / ".lock").symlink_to(prod / ".lock")
+    elif how == "status 符号链接":
+        (led / "status.json").symlink_to(prod / "status.json")                           # 悬空的链接也算
+    elif how == "views 目录是符号链接":
+        (led / "views").symlink_to(prod)
+    elif how == "users 目录是符号链接":
+        (tmp_path / "elsewhere").mkdir()
+        (led / "users").symlink_to(tmp_path / "elsewhere")
+    elif how == "views 里的 chain 是符号链接":
+        (led / "views").mkdir()
+        (led / "views/chain.jsonl").symlink_to(prod / "chain.jsonl")
+    for uc in (False, True):
+        with pytest.raises(gwapp.ConfigError, match="链接"):
+            Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state, user_chain=uc))
+        with pytest.raises(gwapp.ConfigError, match="链接"):
+            gwapp.check_config(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state, user_chain=uc, production_ledger=True))   # 开关不放行链接
+    assert _bytes(prod) == before and os.stat(prod / "chain.jsonl").st_mode & 0o777 == 0o444
+
+
+def test_bl3_same_file_as_the_production_chain_needs_the_switch(tmp_path, monkeypatch):
+    led = tmp_path / "led"
+    Chain(led, clock=lambda: NOW).append(freeze_event(Calendar(DAYS), "paper_orders", []))
+    st = os.stat(led / "chain.jsonl")
+    state = State(tmp_path / "state")
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state))
+    monkeypatch.setattr(gwapp, "_production_inodes", lambda: {(st.st_dev, st.st_ino)})   # 设备号和 inode 与生产主链相同：就是同一个文件
+    with pytest.raises(gwapp.ConfigError, match="--production-ledger"):
+        Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state))
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state, production_ledger=True))
+    monkeypatch.setattr(gwapp, "_production_inodes", lambda: {(st.st_dev, st.st_ino + 1)})
+    Gateway(Config(snapshots=tmp_path / "snap", ledger_dir=led, state=state))
+
+
+@pytest.mark.parametrize("w_mode", [False, True])
+def test_bl3_links_planted_after_start_are_caught_before_each_write(tmp_path, w_mode):
+    e = Env(tmp_path, user_chain=w_mode)
+    led = e.world.ledger_dir
+    victim = tmp_path / "victim"
+    shutil.copytree(led, victim)
+    before = _bytes(victim)
+    seen = {"ref_kind": "freeze", "ref": e.refs()["paper_orders"], "item_id": PO[0], "client": "a1"}
+    p, saved = led / "chain.jsonl", tmp_path / "saved.jsonl"
+    os.rename(p, saved)
+    for plant in (lambda: p.symlink_to(victim / "chain.jsonl"), lambda: os.link(victim / "chain.jsonl", p)):
+        plant()
+        for r in (e.action(PO[0]), e.call("POST", "/m/v1/me/seen", seen)):
+            assert r.status == 503 and r.json["code"] == "ledger" and "链接" in r.json["reason"]
+        p.unlink()
+    os.rename(saved, p)
+    assert _bytes(victim) == before and os.stat(victim / "chain.jsonl").st_nlink == 1
+    assert e.action(PO[0]).status == 200
+    if w_mode:
+        up, usaved = uchain(e).path, tmp_path / "u.jsonl"
+        os.rename(up, usaved)
+        os.link(usaved, up)                                                              # 用户链自己的文件多了一个硬链接
+        r = e.action(PO[1])
+        assert r.status == 503 and r.json["code"] == "ledger" and usaved.read_bytes().count(b"\n") == 1
+        up.unlink()
+        os.rename(usaved, up)
+        assert e.action(PO[1]).status == 200 and uverify(e)["ok"]
+
+
+def test_bl3_chain_append_does_not_follow_a_symlink(tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    Chain(real, clock=lambda: NOW).append(freeze_event(Calendar(DAYS), "paper_orders", []))
+    before = _bytes(real)
+    d = tmp_path / "link"
+    d.mkdir()
+    (d / "chain.jsonl").symlink_to(real / "chain.jsonl")
+    shutil.copy(real / "head.json", d / "head.json")
+    drift = {"kind": "drift", "key": f"drift:{D}:veto:1", "decision_date": D, "section": "veto", "note": "变了", "old_sha256": "a" * 64, "new_sha256": "b" * 64}
+    with pytest.raises(ChainError, match="符号链接"):
+        Chain(d, clock=lambda: NOW).append(drift)
+    assert _bytes(real) == before and os.stat(real / "chain.jsonl").st_mode & 0o777 == 0o444 and _bytes(d)[1] == before[1]
+    monkeypatch.setattr(Path, "is_symlink", lambda self: False)                          # 就算先前那一眼没看出来，打开时也不跟着链接走
+    with pytest.raises(ChainError, match="符号链接"):
+        Chain(d, clock=lambda: NOW).append(drift)
+    assert _bytes(real) == before
+
+
+# ---------------------------------------------------------------------------- W18.1、W18.2：用户链上的半批和半行
+def _w_half(e) -> str:
+    """用户链上留一个 2 条里只写进 1 条的批（哈希链自洽）。"""
+    idem = secrets.token_hex(16)
+    assert e.action(CARD, idem=idem).status == 200
+    ch = uchain(e)
+    rewrite(ch, ch.read()[:-1])
+    return idem
+
+
+def test_w18_2_gateway_answers_409_for_incomplete_or_voided_batches(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    idem = _w_half(e)
+    head = e.call("GET", "/m/v1/me/chain/head").json["data"]["user"]
+    assert head["incomplete_batches"] == 1 and head["readable"] is True
+    r = e.action(CARD, idem=idem)                                                        # 手机按原编号重发：不能当成成功
+    assert r.status == 409 and r.json["code"] == "incomplete_batch" and r.json["data"] is None and len(uchain(e).read()) == 1
+    us.write_void(e.world.ledger_dir, "u01", idem, clock=lambda: e.now[0])
+    r = e.action(CARD, idem=idem)
+    assert r.status == 409 and r.json["code"] == "voided" and len(uchain(e).read()) == 2
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"]["user"]["incomplete_batches"] == 0
+    i2 = secrets.token_hex(16)
+    a = e.action(CARD, idem=i2)                                                          # 新的编号：重新记
+    b = e.action(CARD, idem=i2)
+    assert a.status == b.status == 200 and a.json["data"]["n"] == 2 and b.json["data"] == a.json["data"] | {"replay": True} and uverify(e)["ok"]
+
+
+def test_w18_1_gateway_says_503_on_a_torn_user_chain_and_has_no_repair_route(tmp_path):
+    e = Env(tmp_path, user_chain=True)
+    assert e.action(PO[0]).status == 200
+    p = uchain(e).path
+    torn = p.read_bytes() + b'{"kind":"user_act'
+    os.chmod(p, 0o644)
+    p.write_bytes(torn)
+    seen = {"ref_kind": "freeze", "ref": e.refs()["paper_orders"], "item_id": PO[1], "client": "a1"}
+    for r in (e.action(PO[1]), e.call("POST", "/m/v1/me/seen", seen)):
+        assert r.status == 503 and r.json["code"] == "user_chain" and "user_act" not in r.body.decode("utf-8")
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"]["user"]["readable"] is False
+    assert p.read_bytes() == torn                                                        # 网关不动它
+    for path in ("/m/v1/me/repair-tail", "/m/v1/me/void", "/m/v1/owner/repair-tail", "/m/v1/owner/void-batch"):
+        assert e.call("POST", path, {}).status == 404
+    assert not any("repair" in name or "void" in name for _m, _re, name, _h, _need in e.gw.routes)
+    assert us.repair_tail(e.world.ledger_dir, "u01", clock=lambda: e.now[0])["mode"] == "moved"      # 只有电脑上的命令能修
+    assert e.action(PO[1]).status == 200 and uverify(e)["ok"]
+    assert e.call("GET", "/m/v1/me/chain/head").json["data"]["user"] == {"seq": 2, "hash": uchain(e).read()[-1]["hash"], "readable": True,
+                                                                         "incomplete_batches": 0}
+
+
+# ---------------------------------------------------------------------------- W18.3：没有给用户看过的冻结事件
+@pytest.mark.parametrize("w_mode", [False, True])
+def test_w18_3_not_shown_freeze_is_refused_in_both_modes(tmp_path, w_mode):
+    e = Env(tmp_path, user_chain=w_mode)
+    it = make_item(D, "brain", "600519.SH", "caution", "risk", "none")
+    ref = _odd_freeze(e, D, "brain", [it], next_session=NEXT, shown_to_user=False)["hash"][:16]
+    r = e.call("POST", "/m/v1/me/actions", {"idem": secrets.token_hex(16), "item_id": it["item_id"], "view_ref": {"ref_kind": "freeze", "ref": ref},
+                                            "did": "照做", "client": "a1"})
+    assert r.status == 422 and r.json["code"] == "version"
+    r = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": it["item_id"], "client": "a1"})
+    assert r.status == 422 and r.json["code"] == "version"
+    assert e.actions_on_chain() == [] and not (e.world.ledger_dir / "users").exists() and not (e.state.root / "receipts.jsonl").exists()
+
+
+# ---------------------------------------------------------------------------- 认领（W16.5，按 W18.4 第 3 条）
+def _lose_power_after_intent(monkeypatch, idem: str) -> None:
+    real = State.append
+    fails = []
+
+    def flaky(self, name, rec):
+        if name == "actions.jsonl" and rec.get("t") == "intent" and rec.get("idem") == idem and not fails:
+            fails.append(1)
+            real(self, name, rec)
+            raise OSError("写完“准备写”就断电")                                           # 链还没有写
+        return real(self, name, rec)
+    monkeypatch.setattr(State, "append", flaky)
+
+
+def _cli_row(e, **kw) -> dict:
+    """命令行（或别的写入者）直接写在主链上的一条动作：网关日志里没有它，没有被任何编号认领。"""
+    return Chain(e.world.ledger_dir, clock=lambda: e.now[0]).append(
+        {"kind": "user_action", "item_id": PO[0], "decision_date": D, "did": "照做", "falsify": None, "fraction": None, "note": None,
+         "act_deadline": "2026-11-09T15:00:00.000000+08:00"} | kw)
+
+
+def test_k26_adoption_needs_the_row_to_be_newer_than_the_intent(env, monkeypatch):
+    e = env
+    old = _cli_row(e)                                                                    # 早先记的，内容相同，没有被认领过
+    e.now[0] = NOW + timedelta(minutes=10)
+    idem = secrets.token_hex(16)
+    _lose_power_after_intent(monkeypatch, idem)
+    assert e.action(PO[0], idem=idem).status == 500 and len(e.actions_on_chain()) == 1
+    r = e.action(PO[0], idem=idem)                                                       # 那条旧的早于“准备写”：不是这次点击写的，不能认领
+    assert r.status == 200 and len(e.actions_on_chain()) == 2 and r.json["data"]["seq"] == e.actions_on_chain()[-1]["seq"] != old["seq"]
+    assert [x["adopted"] for x in e.state.rows("actions.jsonl") if x["t"] == "done"] == [False]
+
+
+@pytest.mark.parametrize("diff", [{"fraction": 0.3}, {"falsify": "跌破 20 日线"}, {"note": "再看看"}, {}])
+def test_w18_4_adoption_compares_fraction_falsify_and_note(env, monkeypatch, diff):
+    e = env
+    idem = secrets.token_hex(16)
+    _lose_power_after_intent(monkeypatch, idem)
+    want = {"did": "部分照做", "fraction": 0.5}
+    assert e.action(PO[0], idem=idem, **want).status == 500 and e.actions_on_chain() == []
+    e.now[0] = NOW + timedelta(minutes=1)
+    other = _cli_row(e, **(want | diff))                                                 # 断电之后链上出现一条：同一个条目、同样是部分照做
+    r = e.action(PO[0], idem=idem, **want)
+    done = [x for x in e.state.rows("actions.jsonl") if x["t"] == "done"]
+    assert r.status == 200 and len(done) == 1
+    if diff:                                                                             # 有一项不同：不是这次点击要写的那一条，照常写一条新的
+        acts = e.actions_on_chain()
+        assert len(acts) == 2 and done[0]["adopted"] is False and r.json["data"]["seq"] == acts[-1]["seq"] != other["seq"]
+        assert (acts[-1]["fraction"], acts[-1]["falsify"], acts[-1]["note"]) == (0.5, None, None)
+    else:                                                                                # 全部相同：认领它，不再写
+        assert len(e.actions_on_chain()) == 1 and done[0]["adopted"] is True and r.json["data"]["seq"] == other["seq"]

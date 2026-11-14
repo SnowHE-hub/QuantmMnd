@@ -6,6 +6,7 @@ recorded_at、frozen_at、backfilled、reconstructed、late 都在这里、在�
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -41,8 +42,20 @@ class ChainBusyError(ChainError):
     """block=False 时拿不到锁。"""
 
 
+LINE_SEPARATORS = (0x2028, 0x2029, 0x0085)        # 行分隔符、段分隔符、下一行：str.splitlines() 会在它们那里断行
+
+
 def canonical(rec: dict) -> str:
-    return json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    """规范化写法：键排序、紧凑分隔、不转义中文。
+
+    只有三个字符例外，写成 JSON 的 \\uXXXX 转义（D1 事后改动 18）：它们原样写进一行，读的一方按行切的时候会把这一行切成两截。
+    转义之后读回来是同一个字符，内容不变。不含这三个字符的事件，写出来与以前逐字节相同。
+    """
+    s = json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    for c in LINE_SEPARATORS:
+        if chr(c) in s:
+            s = s.replace(chr(c), f"\\u{c:04x}")
+    return s
 
 
 def record_hash(prev: str, rec: dict) -> str:
@@ -122,7 +135,8 @@ class Chain:
         """调用方已经持锁。"""
         if not self.path.exists():
             return []
-        return [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        # 只按换行符切（D1 事后改动 18）。splitlines() 还会在 U+2028、U+2029、U+0085 等字符处断行，把一行切坏
+        return [json.loads(x) for x in self.path.read_text(encoding="utf-8").split("\n") if x.strip()]
 
     def _scan(self) -> tuple[dict | None, set]:
         """调用方已经持锁。追加只需要最后一行和全部唯一键：逐行读，不把整条链留在内存里。
@@ -190,9 +204,16 @@ class Chain:
                     rec["late"] = now >= parse_ts(rec["act_deadline"])
                 rec["hash"] = prev = record_hash(rec["prev_hash"], rec)
                 recs.append(rec)
+            if self.path.is_symlink():
+                raise ChainError("chain.jsonl 是符号链接，不往里写")       # 跟着链接写，会写到别处去（Judge B3 的 BL-3 残留）
             if self.path.exists():
                 os.chmod(self.path, 0o644)
-            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            try:
+                fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+            except OSError as e:
+                if e.errno == errno.ELOOP:
+                    raise ChainError("chain.jsonl 是符号链接，不往里写") from e
+                raise
             try:
                 os.write(fd, "".join(canonical(r) + "\n" for r in recs).encode("utf-8"))      # 一次 write：整批一起落盘
                 os.fsync(fd)

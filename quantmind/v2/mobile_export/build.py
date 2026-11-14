@@ -438,8 +438,10 @@ def users_today(ctx: Ctx, research: dict) -> dict:
         if sec in MERGED_CARD:
             each = [items[i]["my_status"] for i in ids]
             n_rec = sum(x != "未记录" for x in each)
-            # 有的条目有记录、有的没有：整张卡是“部分写入”，不显示成照做或不照做（增补 W16.4）
-            status = PARTIAL if 0 < n_rec < len(ids) else merged_did(ids, acts)
+            n_late = sum(x == "late" for x in each)
+            # 四种状态（增补 W16.4，按 W18.4 第 2 条）：全都没有记录是未记录；全都有有效记录，一致取它、矛盾是冲突；
+            # 全都只有 late 记录是 late；其余（有的有有效记录，有的只有 late 或没有）是“部分写入”，不显示成照做或不照做
+            status = merged_did(ids, acts) if n_rec == 0 or n_late == 0 and n_rec == len(ids) or n_late == len(ids) else PARTIAL
             items[data["card_id"]] = {"my_status": status, "recordable": rec, "recorded_items": n_rec, "total_items": len(ids)}
     veto = research["veto_summary.json"]
     if veto["status"] in ("ok", "stale"):
