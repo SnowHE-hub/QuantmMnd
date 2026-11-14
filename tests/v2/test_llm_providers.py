@@ -15,6 +15,9 @@ import yaml
 from quantmind.line_a.harness import llm as hl
 from quantmind.v2 import llm_keys
 
+# 账本行的 utc 由 llm.py 读时钟写；这里所有测试都用固定时钟（conftest 的 llm_clock），结果不随运行日期变
+pytestmark = pytest.mark.usefixtures("llm_clock")
+
 ROOT = Path(__file__).resolve().parents[2]
 FAKE = {"GLM_API_KEY": "glm-FAKE-KEY-7c1d9e2a-not-real", "CLAUDE_API_KEY": "sk-ant-FAKE-KEY-3b8f0a44-not-real"}
 ENV = {"glm": "GLM_API_KEY", "claude": "CLAUDE_API_KEY"}
@@ -454,6 +457,27 @@ def test_n1_settled_call_counts_actual_not_worst(tmp_path, offline):
     _llm("claude", tmp_path, guard=g).chat(_edge_msgs(0), max_tokens=MT_EDGE)
     _llm("claude", tmp_path, guard=g).chat(_edge_msgs(1), max_tokens=MT_EDGE)
     assert len(net.calls) == 2 and g.claude_spent() == pytest.approx(2 * ACTUAL["claude"])
+
+
+def test_ledger_utc_is_llm_clock_and_spend_counts_by_row_date(tmp_path, offline, llm_clock):
+    """账本行的 utc 来自 llm.py 的时钟，不是注入的 today；已用按行的 utc 日期进窗口（仓库 yaml：claude 桶到 2026-11-14）。
+    时钟过了窗口末日，注入 today 的调用照样放行，但它的占额和花费都不进窗口内读数：
+    真实 UTC 2026-11-15 起这个文件里读 claude_spent() 的测试失败，就是这个原因。"""
+    net = offline(Net("claude"))
+    (tmp_path / "ledger").mkdir()
+    g = hl.ProviderBudget(_cfg(tmp_path), today=lambda: "2026-11-01")
+    _llm("claude", tmp_path, guard=g).chat(_edge_msgs(0), max_tokens=MT_EDGE)
+    rows = _rows(tmp_path)
+    assert [r.get("kind", "call") for r in rows] == ["call", "reserve"] and {r["utc"] for r in rows} == {"2026-11-02T04:00:00+00:00"}
+    assert g.claude_spent() == pytest.approx(ACTUAL["claude"])
+    llm_clock("2026-11-14T23:30:00+00:00")                          # 窗口最后一天
+    _llm("claude", tmp_path, guard=g).chat(_edge_msgs(1), max_tokens=MT_EDGE)
+    assert g.claude_spent() == pytest.approx(2 * ACTUAL["claude"])
+    llm_clock("2026-11-15T00:30:00+00:00")                          # 一小时之后，UTC 日期出了窗口
+    _llm("claude", tmp_path, guard=g).chat(_edge_msgs(2), max_tokens=MT_EDGE)
+    assert len(net.calls) == 3 and g.claude_spent() == pytest.approx(2 * ACTUAL["claude"])
+    late = [r for r in _rows(tmp_path) if r["utc"].startswith("2026-11-15")]
+    assert sorted(r.get("kind", "call") for r in late) == ["call", "reserve"] and late[0]["utc"] == "2026-11-15T00:30:00+00:00"
 
 
 def test_n1_reservation_counts_until_settled_and_release_rules(tmp_path, offline, monkeypatch):
