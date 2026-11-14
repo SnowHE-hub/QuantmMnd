@@ -6,6 +6,7 @@ import { GwClient, HttpGateway, memoryDeviceStore, pair, type DeviceStore } from
 import { IDEM_RE } from '../contract/types'
 import { SyncError, syncSnapshot } from '../net/sync'
 import { TransportError, type Platform } from '../platform/types'
+import { parseUsage, type UsageStore } from './usage'
 
 // 联网模式下的一次会话：配对、读回加密缓存、同步、吊销。不依赖界面框架，便于单独测试。
 //
@@ -13,7 +14,8 @@ import { TransportError, type Platform } from '../platform/types'
 //   device    设备编号。私钥不在这里，在 Keystore 里，应用拿不到。
 //   snapshot  上一次同步下来的整份快照。只留 24 小时：超过就删掉，不再显示。
 //   queue     离线时待发的回执和动作。
-// 设备被吊销时三样连同两把密钥一起清掉。
+//   usage     使用计数（打开次数和停留时间，按北京日期分天）。只在本机，不上传。
+// 设备被吊销或本机清空时四样连同两把密钥一起清掉。
 
 export const CACHE_TTL_MS = 24 * 3600 * 1000
 
@@ -50,6 +52,7 @@ export class Session {
   private readonly client: GwClient
   readonly gateway: Gateway
   readonly queue: QueuePersist
+  readonly usage: UsageStore
 
   constructor(
     private readonly p: Platform,
@@ -72,6 +75,21 @@ export class Session {
         if (this.state.phase !== 'ready') return
         if (items.length === 0) await p.store.remove('queue')
         else await p.store.put('queue', JSON.stringify(items))
+      },
+    }
+    this.usage = this.initUsage()
+  }
+
+  private initUsage(): UsageStore {
+    return {
+      load: async () => {
+        const r = await this.p.store.get('usage')
+        return r.kind === 'found' ? parseUsage(r.data) : {}
+      },
+      save: async (log) => {
+        // 清空或吊销之后不再写回去
+        if (this.state.phase !== 'ready') return
+        await this.p.store.put('usage', JSON.stringify(log))
       },
     }
   }
@@ -182,6 +200,20 @@ export class Session {
   /** 写接口被网关拒绝时由记录器转告 */
   noteRejected(e: GatewayError): void {
     if (e.code === 'clock') this.set({ notice: { kind: 'clock' } })
+  }
+
+  /**
+   * 用户自己在设置页里清空这台手机（重新配对，或本机清空）：和吊销清的是同样的东西，清完回到未配对。
+   * 这只动本机；电脑那边仍然认旧密钥，要在电脑上吊销才算数。
+   */
+  async forget(): Promise<void> {
+    this.devices.clear()
+    this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false })
+    try {
+      await this.p.wipe()
+    } catch {
+      // 清不掉也不继续用：状态已经是未配对
+    }
   }
 
   /** 设备被吊销：密钥、设备编号、缓存、待发队列全部清掉。 */

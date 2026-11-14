@@ -12,6 +12,8 @@ import { LiveApp } from '../src/App'
 import { UNLOCK_VALID_MS, useUnlock } from '../src/app/unlock'
 import { useRecorder } from '../src/data/recorder'
 import { EXAMPLE } from '../src/fixtures'
+import { parseUsage } from '../src/app/usage'
+import { memoryReminders } from '../src/native/reminders'
 import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
@@ -262,6 +264,175 @@ describe('联网模式：决策日志读同步下来的 me/decisions.json', () =
     expect(screen.getByTestId('decisions-window').textContent).toContain('来源：主链加网关日志')
     expect(screen.getByTestId('decision-summary-note').textContent).toContain('不给 0')
     expect(screen.getAllByTestId('decision-day').length).toBeGreaterThan(0)
+  })
+})
+
+describe('联网模式：本地提醒、使用计数、设置页（C4）', () => {
+  let rem: ReturnType<typeof memoryReminders>
+  const mountC4 = () => render(<LiveApp platform={plat} clock={clock} localZone={ZONE} reminders={rem} gatewayLabel="https://gw.test:8443" />)
+  const openSettings = () => {
+    tab('我')
+    fireEvent.click(screen.getByTestId('me-settings'))
+  }
+  const ops = () => rem.calls.map((c) => c.op)
+  beforeEach(() => {
+    rem = memoryReminders(() => now.getTime(), true)
+  })
+
+  it('同步成功之后：把应有数据的日子交给原生薄层；拿到的是当天应有的数据，告诉它今天不用再提醒', async () => {
+    mountC4()
+    await settle()
+    expect(rem.calls).toEqual([])
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    expect(rem.dates()).toEqual(expect.arrayContaining(['2026-11-26', '2026-11-27']))
+    expect(rem.dates()).not.toContain('2026-11-29')
+    expect((await rem.status()).lastFreshMs).toBe(now.getTime())
+    // 用户没有打开过提醒：同步不会替他打开
+    expect((await rem.status()).enabled).toBe(false)
+  })
+
+  it('同步下来的数据落后于应到日：不告诉原生薄层"到了"，死人开关到点照常响', async () => {
+    now = new Date('2026-11-27T06:00:00+08:00')
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('configure'), { timeout: 5000 })
+    await settle(80)
+    expect(ops()).not.toContain('noteFresh')
+    expect((await rem.status()).lastFreshMs).toBe(0)
+  })
+
+  it('同步时保留用户已有的提醒设置，只更新日期名单', async () => {
+    await rem.configure({ enabled: true, reminder: '06:50', deadman: '08:10' }, ['2020-01-01'])
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    expect(await rem.status()).toMatchObject({ enabled: true, reminder: '06:50', deadman: '08:10' })
+    expect(rem.dates()).not.toContain('2020-01-01')
+  })
+
+  it('断网冷启动只读到缓存、没有同步成功：不动提醒', async () => {
+    const first = mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    first.unmount()
+    rem.calls.length = 0
+    gw.flags.down = true
+    mountC4()
+    await settle(200)
+    expect(screen.getByTestId('offline-bar')).toBeTruthy()
+    expect(rem.calls).toEqual([])
+  })
+
+  it('同步失败：不动提醒', async () => {
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    const n = rem.calls.length
+    gw.flags.down = true
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await settle(200)
+    expect(rem.calls.length).toBe(n)
+  })
+
+  it('使用计数：打开一次记一次，加密落地在 usage 里；设置页的使用镜显示出来', async () => {
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(plat.store.names()).toContain('usage'), { timeout: 5000 })
+    const got = await plat.store.get('usage')
+    const log = parseUsage(got.kind === 'found' ? got.data : null)
+    // 北京 11-26 06:13，不在交易时段
+    expect(log['2026-11-26']).toMatchObject({ opens: 1, opensTrading: 0 })
+    openSettings()
+    expect(screen.getByTestId('usage').textContent).toContain('最近 7 天打开1 次')
+    expect(screen.getByTestId('usage').textContent).toContain('0 次，占 0%')
+  })
+
+  it('设置页：设备编号、网关地址、固定声明；在这里保存提醒会带上日期名单', async () => {
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    openSettings()
+    await settle()
+    expect(screen.getByTestId('device-block').textContent).toContain('d000000000001')
+    expect(screen.getByTestId('build-info').textContent).toContain('https://gw.test:8443')
+    expect(screen.getByTestId('fixed-statement').textContent).toContain('没有任何前瞻证据')
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    const last = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { enabled: boolean; dates: string[] }
+    expect(last.enabled).toBe(true)
+    expect(last.dates).toContain('2026-11-26')
+    // 设置页没有个人层内容：不问指纹
+    expect(unlockCalls).toBe(0)
+  })
+
+  it.each(['repair', 'wipe'] as const)('%s：确认之后密钥、缓存、待发、使用计数、提醒设置全部清掉，回到配对页并写明电脑那边还要吊销', async (which) => {
+    await rem.configure({ enabled: true, reminder: '07:40', deadman: '09:00' })
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(plat.store.names()).toContain('usage'), { timeout: 5000 })
+    expect(await plat.key.has()).toBe(true)
+    openSettings()
+    fireEvent.click(screen.getByTestId(which))
+    // 只点一下不清
+    expect(plat.store.names()).toContain('device')
+    fireEvent.click(screen.getByTestId('forget-go'))
+    await settle(120)
+    expect(screen.getByTestId('pairing')).toBeTruthy()
+    const bar = screen.getByTestId('wiped-bar').textContent!
+    expect(bar).toContain('已经清空')
+    expect(bar).toContain('请在电脑上吊销它')
+    expect(bar.includes('重新配对')).toBe(which === 'repair')
+    expect(screen.queryByTestId('revoked-bar')).toBeNull()
+    expect(plat.store.names()).toEqual([])
+    expect(await plat.key.has()).toBe(false)
+    expect(ops()).toContain('clear')
+    expect((await rem.status()).enabled).toBe(false)
+    expect(document.body.textContent).not.toContain('合并 30 条')
+    // 清空之后没有任何东西被写回去（使用计数、待发队列都不回写）
+    await settle(120)
+    expect(plat.store.names()).toEqual([])
+  })
+
+  it('本机清空之后重开应用：仍是未配对，没有旧内容', async () => {
+    const first = mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(plat.store.names()).toContain('usage'), { timeout: 5000 })
+    openSettings()
+    fireEvent.click(screen.getByTestId('wipe'))
+    fireEvent.click(screen.getByTestId('forget-go'))
+    await settle(120)
+    first.unmount()
+    mountC4()
+    await settle(80)
+    expect(screen.getByTestId('pairing')).toBeTruthy()
+    expect(screen.queryByTestId('today')).toBeNull()
+  })
+
+  it('被吊销：提醒的闹钟和设置也清掉', async () => {
+    await rem.configure({ enabled: true, reminder: '07:40', deadman: '09:00' })
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    gw.revoke('d000000000001')
+    tab('我')
+    fireEvent.click(screen.getByTestId('sync-now'))
+    await waitFor(() => expect(screen.getByTestId('revoked-bar')).toBeTruthy(), { timeout: 5000 })
+    await settle(50)
+    expect(ops()).toContain('clear')
+    expect((await rem.status()).enabled).toBe(false)
+    expect(plat.store.names()).toEqual([])
   })
 })
 

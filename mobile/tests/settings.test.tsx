@@ -1,0 +1,291 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { UsageLog } from '../src/app/usage'
+import { FixedStatement } from '../src/components/FixedStatement'
+import { ABOUT_LINES, FIXED_STATEMENT } from '../src/copy/words'
+import { memoryReminders, noReminders, type Reminders } from '../src/native/reminders'
+import { Settings } from '../src/pages/Settings'
+import { findAmounts, findForbidden } from './helpers'
+
+const NOW = new Date('2026-11-25T06:13:00+08:00')
+const BUILD = { commit: 'abc1234', builtAt: '2026-11-14T00:00:00Z' }
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))))
+
+function show(over: Partial<Parameters<typeof Settings>[0]> = {}) {
+  return render(
+    <Settings reminders={noReminders} dates={() => ['2026-11-26']} usage={{}} now={NOW} live={false} deviceId={null} queued={0} build={BUILD} gatewayBase={null} {...over} />,
+  )
+}
+
+describe('设置页：本地提醒和死人开关', () => {
+  it('没有原生薄层的环境：写明这里没有本地提醒，不给开关', () => {
+    show()
+    expect(screen.getByTestId('reminders-unavailable').textContent).toContain('没有本地提醒')
+    expect(screen.queryByTestId('reminders-enabled')).toBeNull()
+  })
+
+  it('从没设过：开关是关的，钟点先填缺省值 07:40 和 09:00', async () => {
+    show({ reminders: memoryReminders() })
+    await settle()
+    expect((screen.getByTestId('reminders-enabled') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('07:40')
+    expect((screen.getByTestId('deadman-time') as HTMLInputElement).value).toBe('09:00')
+  })
+
+  it('已有的设置读回来显示', async () => {
+    const r = memoryReminders(undefined, true)
+    await r.configure({ enabled: true, reminder: '06:50', deadman: '08:10' })
+    show({ reminders: r })
+    await settle()
+    expect((screen.getByTestId('reminders-enabled') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('06:50')
+    expect((screen.getByTestId('deadman-time') as HTMLInputElement).value).toBe('08:10')
+  })
+
+  it('保存：钟点、开关和日期名单一起交给原生薄层', async () => {
+    const r = memoryReminders(undefined, true)
+    show({ reminders: r, dates: () => ['2026-11-26', '2026-11-27'] })
+    await settle()
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.change(screen.getByTestId('reminder-time'), { target: { value: '07:35' } })
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '08:45' } })
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(r.calls.filter((c) => c.op === 'configure').pop()!.arg).toEqual({ enabled: true, reminder: '07:35', deadman: '08:45', dates: ['2026-11-26', '2026-11-27'] })
+    expect(screen.getByTestId('reminders-msg').textContent).toContain('已保存。到点会发一条固定文案的通知')
+    expect(r.calls.some((c) => c.op === 'requestPermission')).toBe(false)
+  })
+
+  it('死人开关不晚于提醒：不保存，写明原因', async () => {
+    const r = memoryReminders(undefined, true)
+    show({ reminders: r })
+    await settle()
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '07:00' } })
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(screen.getByTestId('reminders-msg').textContent).toContain('死人开关时刻要晚于提醒时刻')
+    expect(r.calls.filter((c) => c.op === 'configure')).toHaveLength(0)
+  })
+
+  it('打开提醒而系统不允许通知：这时才问一次；没给就明说到点也不会出现', async () => {
+    const r = memoryReminders(undefined, false)
+    show({ reminders: r })
+    await settle()
+    expect(r.calls.some((c) => c.op === 'requestPermission')).toBe(false)
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(r.calls.filter((c) => c.op === 'requestPermission')).toHaveLength(1)
+    expect(screen.getByTestId('reminders-blocked').textContent).toContain('系统现在不允许这个应用发通知')
+    // 用户之后点了允许
+    r.allow(true)
+    fireEvent.click(screen.getByTestId('reminders-allow'))
+    await settle()
+    expect(screen.queryByTestId('reminders-blocked')).toBeNull()
+  })
+
+  it('关着提醒保存：不问通知权限', async () => {
+    const r = memoryReminders(undefined, false)
+    show({ reminders: r })
+    await settle()
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(r.calls.some((c) => c.op === 'requestPermission')).toBe(false)
+    expect(screen.getByTestId('reminders-msg').textContent).toContain('提醒是关的')
+    expect(screen.queryByTestId('reminders-blocked')).toBeNull()
+  })
+
+  it('保存失败：如实说没有保存成功', async () => {
+    const r: Reminders = { ...memoryReminders(undefined, true), configure: async () => Promise.reject(new Error('x')) }
+    show({ reminders: r })
+    await settle()
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(screen.getByTestId('reminders-msg').textContent).toBe('▲没有保存成功')
+  })
+
+  it('页面上写出通知的两句固定文案，并说明里面没有条数、代码、价格、金额', async () => {
+    show({ reminders: memoryReminders() })
+    await settle()
+    const t = screen.getByTestId('reminders-explain').textContent!
+    expect(t).toContain('"QuantMind：请打开查看今日状态"')
+    expect(t).toContain('"QuantMind：到现在还没有同步到今天的数据，系统可能缺席。请打开查看"')
+    expect(t).toContain('没有条数、代码、价格、金额')
+    expect(t).toContain('不精确闹钟')
+  })
+})
+
+describe('设置页：使用镜', () => {
+  const day = (opens: number, opensTrading: number, ms = 600000, msTrading = 0) => ({ opens, opensTrading, ms, msTrading })
+
+  it('还没有记录：写"还没有记录"，不写 0%', () => {
+    show()
+    const t = screen.getByTestId('usage').textContent!
+    expect(t).toContain('最近 7 天打开0 次')
+    expect(t).toContain('其中在北京交易时段还没有记录')
+    expect(t).not.toContain('%')
+    expect(screen.queryByTestId('usage-warn')).toBeNull()
+  })
+
+  it('次数、占比、停留分钟数', () => {
+    const usage: UsageLog = { '2026-11-24': day(8, 1, 25 * 60000, 3 * 60000), '2026-11-25': day(2, 0, 5 * 60000, 0), '2026-11-10': day(99, 99) }
+    show({ usage })
+    const t = screen.getByTestId('usage').textContent!
+    expect(t).toContain('最近 7 天打开10 次')
+    expect(t).toContain('1 次，占 10%')
+    expect(t).toContain('30 分钟，其中交易时段 3 分钟')
+    expect(screen.queryByTestId('usage-warn')).toBeNull()
+    expect(screen.queryByTestId('usage-note')).toBeNull()
+  })
+
+  it('交易时段占比高于 20%：一行说明；刚好 20% 不提', () => {
+    const { unmount } = show({ usage: { '2026-11-25': day(10, 3) } })
+    expect(screen.getByTestId('usage-note').textContent).toContain('占 30%，高于观察期的目标 20%')
+    expect(screen.queryByTestId('usage-warn')).toBeNull()
+    unmount()
+    show({ usage: { '2026-11-25': day(10, 2) } })
+    expect(screen.queryByTestId('usage-note')).toBeNull()
+  })
+
+  it('超过 40%：提示可能在把你往盯盘的方向带；刚好 40% 只是说明', () => {
+    const { unmount } = show({ usage: { '2026-11-25': day(10, 5) } })
+    const w = screen.getByTestId('usage-warn')
+    expect(w.textContent).toContain('有 50% 的打开发生在交易时段，超过了 40%')
+    expect(w.dataset.tone).toBe('amber')
+    expect(screen.queryByTestId('usage-note')).toBeNull()
+    unmount()
+    show({ usage: { '2026-11-25': day(10, 4) } })
+    expect(screen.queryByTestId('usage-warn')).toBeNull()
+    expect(screen.getByTestId('usage-note')).toBeTruthy()
+  })
+
+  it('写明只记在这台手机上、不上传', () => {
+    show()
+    expect(screen.getByTestId('usage').textContent).toContain('只记在这台手机上，不上传')
+  })
+})
+
+describe('设置页：重新配对和本机清空', () => {
+  it('示例模式：没有设备，也没有清空的按钮', () => {
+    show()
+    expect(screen.getByTestId('device-none')).toBeTruthy()
+    expect(screen.queryByTestId('wipe')).toBeNull()
+    expect(screen.queryByTestId('repair')).toBeNull()
+  })
+
+  it('联网模式下没有给清空的做法：同样不出按钮', () => {
+    show({ live: true, deviceId: 'd000000000001' })
+    expect(screen.queryByTestId('wipe')).toBeNull()
+  })
+
+  it.each([
+    ['repair', '清掉并重新配对', '回到配对页'],
+    ['wipe', '清空这台手机', '什么都不剩'],
+  ] as const)('%s：点一下只是打开确认；确认里写明清什么、不能撤销、电脑那边还要吊销；再点才真的清', async (which, goText, tail) => {
+    const calls: string[] = []
+    show({ live: true, deviceId: 'd000000000001', onForget: async (w) => void calls.push(w) })
+    expect(screen.getByTestId('device-block').textContent).toContain('d000000000001')
+    expect(screen.queryByTestId('forget-confirm')).toBeNull()
+    fireEvent.click(screen.getByTestId(which))
+    expect(calls).toEqual([])
+    const c = screen.getByTestId('forget-confirm')
+    expect(c.textContent).toContain('设备密钥、缓存、待发的记录、使用计数和提醒设置全部清掉，不能撤销')
+    expect(c.textContent).toContain(tail)
+    expect(c.textContent).toContain('要在电脑上吊销这台设备')
+    expect(within(c).queryByTestId('forget-queued')).toBeNull()
+    expect(screen.getByTestId('forget-go').textContent).toBe(goText)
+    fireEvent.click(screen.getByTestId('forget-go'))
+    await settle()
+    expect(calls).toEqual([which])
+  })
+
+  it('可以反悔：点"不清了"什么都不发生', () => {
+    const calls: string[] = []
+    show({ live: true, deviceId: 'd1', onForget: async (w) => void calls.push(w) })
+    fireEvent.click(screen.getByTestId('wipe'))
+    fireEvent.click(screen.getByTestId('forget-cancel'))
+    expect(screen.queryByTestId('forget-confirm')).toBeNull()
+    expect(calls).toEqual([])
+  })
+
+  it('还有待发的记录：确认里写明这些记录会丢、账本里不会有', () => {
+    show({ live: true, deviceId: 'd1', queued: 3, onForget: async () => undefined })
+    fireEvent.click(screen.getByTestId('repair'))
+    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 3 条待发的记录没有发出去，清掉之后这些记录就没了')
+  })
+
+  it('点了确认之后按钮不能再点第二次', async () => {
+    let n = 0
+    show({ live: true, deviceId: 'd1', onForget: () => new Promise(() => void (n += 1)) })
+    fireEvent.click(screen.getByTestId('wipe'))
+    fireEvent.click(screen.getByTestId('forget-go'))
+    fireEvent.click(screen.getByTestId('forget-go'))
+    await settle()
+    expect(n).toBe(1)
+    expect((screen.getByTestId('forget-go') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('设置页：版本和构建、关于和声明', () => {
+  it('版本号、提交号、构建时刻、模式、网关地址', () => {
+    show({ live: true, deviceId: 'd1', gatewayBase: 'https://gw.example:8443', onForget: async () => undefined })
+    const t = screen.getByTestId('build-info').textContent!
+    expect(t).toContain('版本0.1.0')
+    expect(t).toContain('abc1234 · 2026-11-14T00:00:00Z')
+    expect(t).toContain('联网（连家里的电脑）')
+    expect(t).toContain('https://gw.example:8443')
+  })
+
+  it('示例模式：写明是示例数据、安装包里没有网关地址', () => {
+    show()
+    const t = screen.getByTestId('build-info').textContent!
+    expect(t).toContain('示例数据')
+    expect(t).toContain('这个安装包里没有')
+  })
+
+  it('固定声明逐字照产品方案，出现在关于和声明里', () => {
+    show()
+    expect(FIXED_STATEMENT).toBe('本系统目前没有任何前瞻证据表明它能带来超额收益。首个判定看点是 2027-03-04，届时大概率仍是证据不足。')
+    expect(screen.getByTestId('fixed-statement').textContent).toBe(`※${FIXED_STATEMENT}`)
+    const about = screen.getByTestId('about').textContent!
+    for (const l of ABOUT_LINES) expect(about).toContain(l)
+    expect(about).toContain('不构成投资建议')
+    expect(about).toContain('它不下单')
+  })
+
+  it('固定声明组件不接受改写：没有任何参数', () => {
+    expect(FixedStatement.length).toBe(0)
+    const { container } = render(<FixedStatement />)
+    expect(container.textContent).toBe(`※${FIXED_STATEMENT}`)
+    expect(container.querySelector('[role="note"]')).not.toBeNull()
+  })
+
+  it('整页没有禁用词，没有金额', async () => {
+    show({
+      reminders: memoryReminders(),
+      live: true,
+      deviceId: 'd1',
+      queued: 2,
+      onForget: async () => undefined,
+      usage: { '2026-11-25': { opens: 10, opensTrading: 6, ms: 1, msTrading: 1 } },
+    })
+    await settle()
+    fireEvent.click(screen.getByTestId('wipe'))
+    const t = screen.getByTestId('settings').textContent!
+    expect(findForbidden(t)).toEqual([])
+    expect(findAmounts(t)).toEqual([])
+  })
+})
+
+describe('C4 新增的文件：不用红绿', () => {
+  it('设置页和固定声明的类名里没有红、绿、涨跌色', () => {
+    const root = join(__dirname, '..', 'src')
+    for (const f of [join('pages', 'Settings.tsx'), join('components', 'FixedStatement.tsx')]) {
+      const s = readFileSync(join(root, f), 'utf8')
+      expect([f, /\b(bg|text|border)-(ok|bad|red|green|emerald|rose|lime)(-|\b)|#(f00|0f0|ff0000|00ff00)/i.test(s)]).toEqual([f, false])
+    }
+    expect(readdirSync(join(root, 'pages'))).toContain('Settings.tsx')
+  })
+})

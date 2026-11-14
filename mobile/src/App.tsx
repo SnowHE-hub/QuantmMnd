@@ -1,7 +1,9 @@
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Session, type Notice, type SessionState } from './app/session'
+import { dueLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
+import { useUsage, type UsageStore } from './app/usage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PageHead, Row, SecTitle } from './components/layout'
 import { Bar, EmptyState } from './components/status'
@@ -13,15 +15,17 @@ import { EMPTY_BUNDLE, makeClock, type Bundle } from './data/snapshot'
 import { buildToday } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
+import { nativeReminders, noReminders, type Reminders } from './native/reminders'
 import { Decisions } from './pages/Decisions'
 import { Health } from './pages/Health'
 import { Holdings } from './pages/Holdings'
 import { Pairing } from './pages/Pairing'
 import { Paper } from './pages/Paper'
+import { Settings } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
 import { alwaysUnlocked } from './platform/memory'
-import { liveConfigured, nativePlatform } from './platform/native'
+import { gatewayBase, liveConfigured, nativePlatform } from './platform/native'
 import type { Platform, Unlocker } from './platform/types'
 import { beijingMdhm, mdhm, parseTs } from './util/time'
 
@@ -72,6 +76,10 @@ export function syncKeyOf(sync: SyncState): string {
   return `${sync.last_sync_at ?? ''}#${sync.n_synced ?? 0}`
 }
 
+type UsageLogView = ReturnType<typeof useUsage>
+
+const BUILD = typeof __QM_BUILD__ === 'undefined' ? { commit: '未知', builtAt: '未知' } : __QM_BUILD__
+
 export function Shell({
   bundle,
   sync,
@@ -81,6 +89,9 @@ export function Shell({
   unlocker,
   banner,
   mePanel,
+  settings,
+  usageStore = null,
+  usageClock,
   hasProbe = false,
   initialTab = 'today',
   localZone,
@@ -95,16 +106,25 @@ export function Shell({
   banner: ReactNode
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
+  /** "我"标签下的设置页 */
+  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[] }) => ReactNode
+  /** 使用计数落在哪里；不给就不记 */
+  usageStore?: UsageStore | null
+  /** 使用计数用的钟；不给就是手机的钟 */
+  usageClock?: () => Date
   hasProbe?: boolean
   initialTab?: Tab
   localZone?: string
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
+  const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
   const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
   const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync) }), [recorder, sync])
   const { records, markSeen, commit, queued } = useRecorder(gateway, sync.online, recorderOpts)
+  // 使用计数：只记打开次数和停留时间，只在本机
+  const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
   const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal)
@@ -178,8 +198,33 @@ export function Shell({
         {tab === 'me' ? (
           <ErrorBoundary name="我">
             {banner}
-            <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
-            <div data-testid="me">{mePanel({ queued })}</div>
+            <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
+              {(
+                [
+                  ['health', '系统健康'],
+                  ['settings', '设置'],
+                ] as ['health' | 'settings', string][]
+              ).map(([id, text]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={meSub === id}
+                  data-testid={`me-${id}`}
+                  onClick={() => setMeSub(id)}
+                  className={'flex-1 py-1.5 text-center text-[12.5px] ' + (meSub === id ? 'bg-accent-soft font-semibold text-accent' : 'text-sub')}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+            {meSub === 'health' ? (
+              <>
+                <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+                <div data-testid="me">{mePanel({ queued })}</div>
+              </>
+            ) : (
+              settings({ queued, usage, dates: () => dueLocalDates(bundle, now) })
+            )}
           </ErrorBoundary>
         ) : null}
       </main>
@@ -253,6 +298,9 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       banner={banner}
       hasProbe={hasProbe}
       initialTab={initialTab}
+      settings={({ queued, usage, dates }) => (
+        <Settings reminders={noReminders} dates={dates} usage={usage} now={now} live={false} deviceId={null} queued={queued} build={BUILD} gatewayBase={null} />
+      )}
       mePanel={({ queued }) => (
         <>
           <div className="px-[14px] pb-1 pt-4 text-xs tracking-wider text-sub">示例场景（只用于开发时看各种状态）</div>
@@ -285,7 +333,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
             </button>
             <span data-testid="queue-count">待发 {queued} 条</span>
           </div>
-          <p className="px-[14px] py-2 text-xs text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。通知、使用镜、设置还没有做。</p>
+          <p className="px-[14px] py-2 text-xs text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
         </>
       )}
     />
@@ -337,7 +385,23 @@ function NoticeBar({ notice }: { notice: Notice | null }) {
 }
 
 /** 联网模式。platform 和 base 可以注入，测试里用内存实现和假的网关。 */
-export function LiveApp({ platform, base = '', clock, localZone }: { platform: Platform; base?: string; clock?: () => Date; localZone?: string }) {
+export function LiveApp({
+  platform,
+  base = '',
+  clock,
+  localZone,
+  reminders = noReminders,
+  gatewayLabel = null,
+}: {
+  platform: Platform
+  base?: string
+  clock?: () => Date
+  localZone?: string
+  /** 本地提醒的原生薄层；测试里给内存实现 */
+  reminders?: Reminders
+  /** 设置页里显示的网关地址 */
+  gatewayLabel?: string | null
+}) {
   const [state, setState] = useState<SessionState | null>(null)
   const session = useMemo(() => new Session(platform, { base, clock, onChange: setState }), [platform, base, clock])
   const [now, setNow] = useState(() => (clock ? clock() : new Date()))
@@ -365,6 +429,37 @@ export function LiveApp({ platform, base = '', clock, localZone }: { platform: P
     [session],
   )
 
+  // 本地提醒：每同步成功一次，把"应有数据的日子"交给原生薄层；拿到的是当天应有的数据，就告诉它今天不用再提醒。
+  const nSynced = state?.sync.n_synced ?? 0
+  const phase = state?.phase ?? 'boot'
+  useEffect(() => {
+    if (!reminders.available || state === null || phase !== 'ready' || nSynced === 0) return
+    const at = clock ? clock() : new Date()
+    const b = state.bundle
+    void (async () => {
+      try {
+        const st = await reminders.status()
+        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, dueLocalDates(b, at))
+        if (hasTodaysData(b, at)) await reminders.noteFresh()
+      } catch {
+        // 提醒设置失败不影响看内容
+      }
+    })()
+    // 只在同步成功的次数变了的时候做
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nSynced, phase, reminders])
+
+  // 被吊销或本机清空之后：闹钟取消，提醒设置清掉。
+  const [wiped, setWiped] = useState<'repair' | 'wipe' | null>(null)
+  useEffect(() => {
+    if (reminders.available && phase === 'revoked') void reminders.clear().catch(() => undefined)
+  }, [phase, reminders])
+  const forget = async (why: 'repair' | 'wipe') => {
+    await session.forget()
+    await reminders.clear().catch(() => undefined)
+    setWiped(why)
+  }
+
   if (state === null || state.phase === 'boot') {
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="boot">
@@ -375,11 +470,20 @@ export function LiveApp({ platform, base = '', clock, localZone }: { platform: P
   if (state.phase === 'unpaired' || state.phase === 'revoked') {
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]">
+        {state.phase === 'unpaired' && wiped ? (
+          <Bar tone="fix" testId="wiped-bar">
+            这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置已经清空。电脑那边仍然认旧密钥；这台设备不再用的话，请在电脑上吊销它。
+            {wiped === 'repair' ? '要继续用，在电脑上生成新的配对码，在下面重新配对。' : ''}
+          </Bar>
+        ) : null}
         <Pairing
           revoked={state.phase === 'revoked'}
           onPair={async (code, name) => {
             const r = await session.pairWith(code, name)
-            if (r.ok) void session.syncNow()
+            if (r.ok) {
+              setWiped(null)
+              void session.syncNow()
+            }
             return r
           }}
         />
@@ -398,6 +502,11 @@ export function LiveApp({ platform, base = '', clock, localZone }: { platform: P
       recorder={recorder}
       unlocker={platform.unlocker}
       localZone={localZone}
+      usageStore={session.usage}
+      usageClock={clock}
+      settings={({ queued, usage, dates }) => (
+        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} />
+      )}
       banner={<NoticeBar notice={state.notice} />}
       mePanel={({ queued }) => (
         <>
@@ -417,7 +526,7 @@ export function LiveApp({ platform, base = '', clock, localZone }: { platform: P
             </button>
           </div>
           <p className="px-[14px] py-2 text-xs text-sub">
-            版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。通知、使用镜、设置还没有做。
+            版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。提醒、使用镜、重新配对在"设置"里。
           </p>
         </>
       )}
@@ -439,6 +548,17 @@ export default function App() {
       alive = false
     }
   }, [])
+  const [gwLabel, setGwLabel] = useState<string | null>(null)
+  useEffect(() => {
+    if (mode !== 'live') return
+    let alive = true
+    void gatewayBase().then((b) => {
+      if (alive) setGwLabel(b)
+    })
+    return () => {
+      alive = false
+    }
+  }, [mode])
   if (mode === 'checking') return <div data-testid="boot" />
-  return mode === 'live' ? <LiveApp platform={nativePlatform} /> : <FixtureApp hasProbe={hasProbe} />
+  return mode === 'live' ? <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} /> : <FixtureApp hasProbe={hasProbe} />
 }

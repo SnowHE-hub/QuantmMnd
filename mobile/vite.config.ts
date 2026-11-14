@@ -1,6 +1,20 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { execFileSync } from 'node:child_process'
+
+// 构建信息：提交号和构建时刻，显示在设置页。拿不到提交号（不在 git 仓库里构建）就写"未知"。
+function buildInfo(): { commit: string; builtAt: string } {
+  let commit = '未知'
+  try {
+    commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || '未知'
+    const dirty = execFileSync('git', ['status', '--porcelain', '--', '.'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    if (dirty) commit += '+改动'
+  } catch {
+    commit = '未知'
+  }
+  return { commit, builtAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') }
+}
 
 // 打包产物只加载 APK 里的本地资源：不允许远程脚本、远程样式、远程连接。
 // 网络请求以后走原生通道（CapacitorHttp），不经过 WebView 的 fetch，所以 connect-src 只留 'self'。
@@ -33,6 +47,7 @@ function cspPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), cspPlugin()],
   base: './',
+  define: { __QM_BUILD__: JSON.stringify(buildInfo()) },
   server: { host: '127.0.0.1', port: 5183, strictPort: true },
   build: {
     // 国行系统 WebView 的版本还没有在真机上读到，产物目标取保守值。

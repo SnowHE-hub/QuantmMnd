@@ -1,0 +1,272 @@
+import { useEffect, useState } from 'react'
+import { DEFAULT_REMINDERS, settingsError, type ReminderSettings } from '../app/reminders'
+import { beijingDate, summarize, type UsageLog } from '../app/usage'
+import { FixedStatement } from '../components/FixedStatement'
+import { PageHead, Row, SecTitle } from '../components/layout'
+import { Bar } from '../components/status'
+import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT } from '../copy/words'
+import type { ReminderStatus, Reminders } from '../native/reminders'
+
+// 设置页（"我"标签下）。五块：本地提醒和死人开关、使用镜、这台手机（重新配对、本机清空）、版本和构建、关于和声明。
+// 这一页没有个人层内容：提醒的钟点、使用次数、版本号。
+
+export interface BuildInfo {
+  commit: string
+  builtAt: string
+}
+
+/** 交易时段打开占比的两条线：观察期门槛 20%（执行计划 5.3），连续一周超过 40% 是停止条件（5.4） */
+export const SHARE_TARGET = 0.2
+export const SHARE_STOP = 0.4
+
+const pct = (x: number) => `${Math.round(x * 100)}%`
+const minutes = (ms: number) => `${Math.round(ms / 60000)} 分钟`
+
+function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () => string[] }) {
+  const [st, setSt] = useState<ReminderStatus | null>(null)
+  const [draft, setDraft] = useState<ReminderSettings>(DEFAULT_REMINDERS)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    if (!reminders.available) return
+    let alive = true
+    void reminders.status().then((s) => {
+      if (!alive) return
+      setSt(s)
+      // 从没设过：钟点先填缺省值，开关是关的，要用户自己打开
+      setDraft({ enabled: s.enabled, reminder: s.reminder ?? DEFAULT_REMINDERS.reminder, deadman: s.deadman ?? DEFAULT_REMINDERS.deadman })
+    })
+    return () => {
+      alive = false
+    }
+  }, [reminders])
+
+  if (!reminders.available) {
+    return (
+      <p className="px-[14px] py-2 text-[12.5px] text-sub" data-testid="reminders-unavailable">
+        这个环境里没有本地提醒（只有装在手机里的应用才有）。
+      </p>
+    )
+  }
+
+  const save = async () => {
+    const err = settingsError(draft)
+    if (err) {
+      setMsg({ ok: false, text: err })
+      return
+    }
+    try {
+      let s = await reminders.configure(draft, dates())
+      // 打开提醒而系统还不让发通知：这时才问一次
+      if (draft.enabled && !s.notificationsAllowed) s = await reminders.requestPermission()
+      setSt(s)
+      setMsg({ ok: true, text: draft.enabled ? '已保存。到点会发一条固定文案的通知。' : '已保存。提醒是关的，不会发通知。' })
+    } catch {
+      setMsg({ ok: false, text: '没有保存成功' })
+    }
+  }
+
+  const time = (key: 'reminder' | 'deadman', label: string, testId: string) => (
+    <label className="flex items-center justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-[13px]">
+      <span>{label}</span>
+      <input
+        type="time"
+        data-testid={testId}
+        value={draft[key] ?? ''}
+        onChange={(e) => {
+          setDraft({ ...draft, [key]: e.target.value === '' ? null : e.target.value })
+          setMsg(null)
+        }}
+        className="rounded-md border border-line bg-paper px-2 py-1 text-[13px]"
+      />
+    </label>
+  )
+
+  return (
+    <div data-testid="reminders">
+      <label className="flex items-center justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-[13px]">
+        <span>打开本地提醒</span>
+        <input
+          type="checkbox"
+          data-testid="reminders-enabled"
+          checked={draft.enabled}
+          onChange={(e) => {
+            setDraft({ ...draft, enabled: e.target.checked })
+            setMsg(null)
+          }}
+        />
+      </label>
+      {time('reminder', '提醒时刻（手机本地时间）', 'reminder-time')}
+      {time('deadman', '死人开关时刻（手机本地时间）', 'deadman-time')}
+      <div className="px-[14px] py-2">
+        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="rounded-md border border-accent bg-accent px-[11px] py-1 text-xs text-white">
+          保存
+        </button>
+      </div>
+      {msg ? (
+        <Bar tone={msg.ok ? 'fix' : 'amber'} testId="reminders-msg">
+          {msg.text}
+        </Bar>
+      ) : null}
+      {st && st.enabled && !st.notificationsAllowed ? (
+        <Bar tone="amber" testId="reminders-blocked">
+          系统现在不允许这个应用发通知，提醒到点也不会出现。
+          <button type="button" data-testid="reminders-allow" onClick={() => void reminders.requestPermission().then(setSt)} className="ml-2 underline">
+            允许通知
+          </button>
+        </Bar>
+      ) : null}
+      <p className="px-[14px] py-2 text-xs text-sub" data-testid="reminders-explain">
+        到点时应用多半不在运行，所以通知只有固定的两句话，里面没有条数、代码、价格、金额：
+        <br />
+        提醒时刻："{NOTIFY_TITLE}：{REMINDER_TEXT}"
+        <br />
+        死人开关时刻，今天还没有同步到当天的数据："{NOTIFY_TITLE}：{DEADMAN_TEXT}"
+        <br />
+        今天已经打开并同步到当天的数据，这两条都不发。周末和节假日之后的早上没有新数据，也不发。实际情况以打开之后今日页和系统健康页显示的为准。
+        <br />
+        用的是不精确闹钟，系统省电时可能晚到几分钟到十几分钟。有的手机系统还要在系统设置里允许这个应用自启动和后台运行，否则可能收不到。
+      </p>
+    </div>
+  )
+}
+
+function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
+  const s = summarize(usage, beijingDate(now), 7)
+  return (
+    <div data-testid="usage">
+      <Row left="最近 7 天打开" right={<span className="num">{s.opens} 次</span>} />
+      <Row
+        left="其中在北京交易时段"
+        right={<span className="num">{s.share === null ? '还没有记录' : `${s.opensTrading} 次，占 ${pct(s.share)}`}</span>}
+      />
+      <Row left="停留" right={<span className="num">{s.opens === 0 ? '还没有记录' : `${minutes(s.ms)}，其中交易时段 ${minutes(s.msTrading)}`}</span>} />
+      {s.share !== null && s.share > SHARE_STOP ? (
+        <Bar tone="amber" testId="usage-warn">
+          最近 7 天有 {pct(s.share)} 的打开发生在交易时段，超过了 {pct(SHARE_STOP)}。这个应用是给盘前看的；盘中反复打开说明它可能在把你往盯盘的方向带。
+        </Bar>
+      ) : s.share !== null && s.share > SHARE_TARGET ? (
+        <Bar tone="fix" testId="usage-note">
+          最近 7 天交易时段的打开占 {pct(s.share)}，高于观察期的目标 {pct(SHARE_TARGET)}。
+        </Bar>
+      ) : null}
+      <p className="px-[14px] py-2 text-xs text-sub">
+        只记打开次数和停留时间，按北京日期分天，只留最近 60 天。只记在这台手机上，不上传；不记你看了哪一页、哪张卡。交易时段指交易日的北京 09:30 到 11:30、13:00 到 15:00。
+      </p>
+    </div>
+  )
+}
+
+type Pending = 'repair' | 'wipe' | null
+
+function DeviceBlock({ deviceId, queued, onForget }: { deviceId: string | null; queued: number; onForget: (why: 'repair' | 'wipe') => Promise<void> }) {
+  const [pending, setPending] = useState<Pending>(null)
+  const [busy, setBusy] = useState(false)
+  const go = async (why: 'repair' | 'wipe') => {
+    setBusy(true)
+    await onForget(why)
+  }
+  return (
+    <div data-testid="device-block">
+      <Row left="设备编号" right={<span className="num">{deviceId ?? '—'}</span>} />
+      <div className="flex flex-wrap gap-2 px-[14px] py-2">
+        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="rounded-md border border-line px-[9px] py-1 text-xs">
+          重新配对
+        </button>
+        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="rounded-md border border-line px-[9px] py-1 text-xs">
+          本机清空
+        </button>
+      </div>
+      {pending ? (
+        <div className="mx-3 my-1.5 rounded-xl border border-line bg-soft px-3 py-2.5 text-[12.5px]" data-testid="forget-confirm">
+          <p className="m-0">
+            {pending === 'repair' ? '重新配对' : '本机清空'}会把这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置全部清掉，不能撤销。
+            {pending === 'repair' ? '清掉之后回到配对页，要用电脑上新生成的一次性配对码重新配对。' : '清掉之后这台手机上什么都不剩。'}
+          </p>
+          {queued > 0 ? (
+            <p className="m-0 mt-1 text-amber" data-testid="forget-queued">
+              <span aria-hidden>▲ </span>
+              还有 {queued} 条待发的记录没有发出去，清掉之后这些记录就没了，账本里不会有它们。
+            </p>
+          ) : null}
+          <p className="m-0 mt-1 text-sub">
+            这只清这台手机，电脑那边仍然认这台设备的旧密钥。手机丢了或不再用，要在电脑上吊销这台设备。
+          </p>
+          <div className="mt-2 flex gap-1.5">
+            <button type="button" data-testid="forget-cancel" disabled={busy} onClick={() => setPending(null)} className="flex-1 rounded-lg border border-line bg-paper py-1.5 text-[13px]">
+              不清了
+            </button>
+            <button type="button" data-testid="forget-go" disabled={busy} onClick={() => void go(pending)} className="flex-1 rounded-lg border border-ink bg-ink py-1.5 text-[13px] text-paper disabled:opacity-45">
+              {pending === 'repair' ? '清掉并重新配对' : '清空这台手机'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function Settings({
+  reminders,
+  dates,
+  usage,
+  now,
+  live,
+  deviceId,
+  queued,
+  onForget,
+  build,
+  gatewayBase,
+}: {
+  reminders: Reminders
+  /** 给原生薄层的"应有数据的日子"，保存设置时一并带上 */
+  dates: () => string[]
+  usage: UsageLog
+  now: Date
+  /** 联网模式（已配对）。示例模式下没有设备，也没有可清空的东西 */
+  live: boolean
+  deviceId: string | null
+  queued: number
+  onForget?: (why: 'repair' | 'wipe') => Promise<void>
+  build: BuildInfo
+  gatewayBase: string | null
+}) {
+  return (
+    <div data-testid="settings">
+      <PageHead title="设置" sub="提醒、使用镜、这台手机、版本、声明" />
+
+      <SecTitle>本地提醒和死人开关</SecTitle>
+      <RemindersBlock reminders={reminders} dates={dates} />
+
+      <SecTitle>使用镜（只给你自己看）</SecTitle>
+      <UsageBlock usage={usage} now={now} />
+
+      <SecTitle>这台手机</SecTitle>
+      {live && onForget ? (
+        <DeviceBlock deviceId={deviceId} queued={queued} onForget={onForget} />
+      ) : (
+        <p className="px-[14px] py-2 text-[12.5px] text-sub" data-testid="device-none">
+          现在是示例模式，没有配对任何设备，也没有可以清空的东西。
+        </p>
+      )}
+
+      <SecTitle>版本和构建</SecTitle>
+      <div data-testid="build-info">
+        <Row left="版本" right={<span className="num">{APP_VERSION}</span>} />
+        <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
+        <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
+        <Row left="网关地址" right={<span className="num">{gatewayBase ?? '这个安装包里没有'}</span>} />
+      </div>
+
+      <SecTitle>关于和声明</SecTitle>
+      <FixedStatement />
+      <div className="px-[14px] py-2 text-xs text-sub" data-testid="about">
+        {ABOUT_LINES.map((l) => (
+          <p key={l} className="m-0 mb-1">
+            {l}
+          </p>
+        ))}
+      </div>
+    </div>
+  )
+}

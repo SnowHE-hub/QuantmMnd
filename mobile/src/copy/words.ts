@@ -3,3 +3,17 @@ export const FIXED_STATEMENT =
   '本系统目前没有任何前瞻证据表明它能带来超额收益。首个判定看点是 2027-03-04，届时大概率仍是证据不足。'
 
 export const APP_VERSION = '0.1.0'
+
+// 本地提醒的固定文案（主控裁决 D2：不带条数、代码、价格、金额）。到点时由原生的闹钟接收器发出，
+// 那边的三句写在 QmAlarmLogic.java 里，必须与这里逐字相同（tests/reminders.test.ts 会核对）。
+export const NOTIFY_TITLE = 'QuantMind'
+export const REMINDER_TEXT = '请打开查看今日状态'
+export const DEADMAN_TEXT = '到现在还没有同步到今天的数据，系统可能缺席。请打开查看'
+
+// 设置页"关于和声明"里的固定说明。
+export const ABOUT_LINES = [
+  '这个应用只读家里电脑生成的快照，并把你的决定记进账本。它不下单，不连接任何券商。',
+  '页面上的内容是研究记录，不构成投资建议。',
+  '没有统计分析、广告或崩溃上报的组件。使用计数只记在这台手机上。',
+  '缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。',
+]

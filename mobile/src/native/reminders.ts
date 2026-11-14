@@ -1,0 +1,103 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { minutesToHm, type ReminderSettings } from '../app/reminders'
+
+// 本地提醒的原生薄层（QmAlarmPlugin.java）在网页一侧的接口。
+// 测试和桌面浏览器里用内存实现顶替；没有原生薄层的环境里 available 为假，设置页写明"这里没有本地提醒"。
+
+export interface ReminderStatus extends ReminderSettings {
+  /** 系统允不允许这个应用发通知 */
+  notificationsAllowed: boolean
+  /** 上次同步到当天数据的时刻（手机的钟，毫秒）；从来没有是 0 */
+  lastFreshMs: number
+}
+
+export interface Reminders {
+  available: boolean
+  /** dates 不给就保留原生一侧已有的名单 */
+  configure(s: ReminderSettings, dates?: string[]): Promise<ReminderStatus>
+  noteFresh(): Promise<void>
+  status(): Promise<ReminderStatus>
+  requestPermission(): Promise<ReminderStatus>
+  /** 取消闹钟并清掉设置 */
+  clear(): Promise<void>
+}
+
+interface Raw {
+  enabled: boolean
+  reminderMinute: number
+  deadmanMinute: number
+  notificationsAllowed: boolean
+  lastFreshMs: number
+}
+
+interface QmAlarmPlugin {
+  configure(o: { enabled: boolean; reminder: string | null; deadman: string | null; dates?: string[] }): Promise<Raw>
+  noteFresh(): Promise<void>
+  status(): Promise<Raw>
+  requestPermission(): Promise<Raw>
+  clear(): Promise<void>
+}
+
+const QmAlarm = registerPlugin<QmAlarmPlugin>('QmAlarm')
+
+function fromRaw(r: Raw): ReminderStatus {
+  return { enabled: r.enabled === true, reminder: minutesToHm(r.reminderMinute), deadman: minutesToHm(r.deadmanMinute), notificationsAllowed: r.notificationsAllowed === true, lastFreshMs: Number(r.lastFreshMs) || 0 }
+}
+
+export const nativeReminders: Reminders = {
+  available: Capacitor.isNativePlatform(),
+  configure: async (s, dates) => fromRaw(await QmAlarm.configure({ enabled: s.enabled, reminder: s.reminder, deadman: s.deadman, ...(dates ? { dates } : {}) })),
+  noteFresh: () => QmAlarm.noteFresh(),
+  status: async () => fromRaw(await QmAlarm.status()),
+  requestPermission: async () => fromRaw(await QmAlarm.requestPermission()),
+  clear: () => QmAlarm.clear(),
+}
+
+const OFF: ReminderStatus = { enabled: false, reminder: null, deadman: null, notificationsAllowed: false, lastFreshMs: 0 }
+
+/** 没有原生薄层的环境 */
+export const noReminders: Reminders = {
+  available: false,
+  configure: async () => OFF,
+  noteFresh: async () => undefined,
+  status: async () => OFF,
+  requestPermission: async () => OFF,
+  clear: async () => undefined,
+}
+
+/** 测试用的内存实现：记下收到的每一次调用 */
+export function memoryReminders(now: () => number = () => Date.now(), allowed = false) {
+  let st: ReminderStatus = { ...OFF, notificationsAllowed: allowed }
+  const calls: { op: string; arg?: unknown }[] = []
+  let dates: string[] = []
+  const r: Reminders & { calls: typeof calls; dates: () => string[]; allow: (v: boolean) => void } = {
+    available: true,
+    calls,
+    dates: () => dates,
+    allow: (v) => {
+      allowed = v
+    },
+    configure: async (s, d) => {
+      calls.push({ op: 'configure', arg: { ...s, dates: d } })
+      st = { ...st, ...s }
+      if (d) dates = d
+      return st
+    },
+    noteFresh: async () => {
+      calls.push({ op: 'noteFresh' })
+      st = { ...st, lastFreshMs: now() }
+    },
+    status: async () => st,
+    requestPermission: async () => {
+      calls.push({ op: 'requestPermission' })
+      st = { ...st, notificationsAllowed: allowed }
+      return st
+    },
+    clear: async () => {
+      calls.push({ op: 'clear' })
+      st = { ...OFF, notificationsAllowed: st.notificationsAllowed }
+      dates = []
+    },
+  }
+  return r
+}

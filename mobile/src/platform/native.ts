@@ -89,6 +89,16 @@ export const nativePlatform: Platform = {
   },
 }
 
+/** 构建时写进安装包的网关地址；没有配就是空 */
+export async function gatewayBase(): Promise<string | null> {
+  try {
+    const i = await QmNet.info()
+    return i.configured && i.base ? i.base : null
+  } catch {
+    return null
+  }
+}
+
 /** 是不是装在手机里、并且构建时配了网关地址。两样都成立才进入联网模式，否则只看示例数据 */
 export async function liveConfigured(): Promise<boolean> {
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('QmNet') || !Capacitor.isPluginAvailable('QmVault')) return false
