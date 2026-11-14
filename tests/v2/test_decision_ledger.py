@@ -2571,6 +2571,8 @@ def test_b9_scrub_keeps_invisible_marks_away_from_digits():
     assert not _re.search(r"\d", pv.normalize(out)), out
     for t in ("8\u200b5\u200b3\u200b4\u200b9\u200b2", "85\u0301\u0302" + "3492", "\u200b853492\u200b"):
         assert pv.MASK in pv.scrub(t) and not _re.search(r"\d", pv.normalize(pv.scrub(t))), t
+    out = pv.scrub("备注 Jose\u0301：$\u200b5000")                                   # 左边不是数字、右边是数字的也删，才遮得准
+    assert out.startswith("备注 Jose\u0301：") and pv.MASK in out and not _re.search(r"\d", out), out
 
 
 def test_b9_user_layer_maps_enclosed_digits_by_value():
