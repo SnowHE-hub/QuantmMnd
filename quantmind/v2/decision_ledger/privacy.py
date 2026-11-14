@@ -66,23 +66,43 @@ _UNIT_COMPOUND = ("条记录", "条公告", "条新闻", "只股票", "家公司
 _MONEY_NEXT = re.compile(rf"\s*(?:[元块圆円万亿萬億股手份张$¥￥＄{_SYM}]|{_CNCUR}|(?:{_CODES})(?![A-Za-z]))", re.IGNORECASE)
 _MONEY_BEFORE = re.compile("市值|本金|资金|余额|净值|名义|账户|户头|持仓|仓位|成本|规模|总资产|净资产|金额|现金|保证金|市价|估值|盈亏|浮盈|浮亏|盈利|亏损"
                            "|年薪|月薪|工资|存款|贷款|负债|融资|投入|本钱")
-_CLAUSE_END = re.compile(r"[，。；;,!！?？\n]")
+_SENT_END = "。;!?\n"                                             # 句末（NFKC 之后；全角的；！？也是这些）。逗号不截断（事后改动 24.2）
+_MARKET = re.compile("资金面|资金流|北向资金|南向资金|主力资金|融资融券|两融余额")          # 市场用语，不算资金词（事后改动 24.3）
+# 英文资金词（事后改动 24.1）：不收 total、price、count
+ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "holding", "holdings", "mktval", "marketvalue", "exposure"])
+_ASCII_WORD = re.compile(r"[A-Za-z0-9_]+")
+_WORD_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_TIME_UNITS = frozenset({"天", "日", "个交易日", "交易日", "周", "个月", "月", "年", "小时", "分钟", "秒", "期"})
+_TIME_SUFFIX = ("以后", "以前", "以内", "之后", "之前", "之内", "后", "前", "内", "里")      # 事后改动 24.4
+
+
+def eng_money(word: str) -> bool:
+    """一个 ASCII 词含英文资金词：整个词小写在表里，或按下划线、数字、大小写切开后有一段在表里（事后改动 24.1）。"""
+    return word.lower() in ENG_MONEY or any(x.lower() in ENG_MONEY for x in _WORD_PARTS.findall(word))
+
+
+def _money_in_sentence(t: str, start: int) -> bool:
+    """数字前面同一句里有资金词（事后改动 23.2 第 3 条、24.2、24.3）：整句，不限字数，逗号不截断；市场用语先去掉。"""
+    cut = max(t.rfind(c, 0, start) for c in _SENT_END) + 1
+    window = _MARKET.sub(" ", t[cut:start])
+    return bool(_MONEY_BEFORE.search(window)) or any(eng_money(w) for w in _ASCII_WORD.findall(window))
 
 
 def _unit_exempt(t: str, start: int, end: int) -> bool:
-    """事后改动 22.1、23.2：数字后面的计数或单位词，三条都满足才不算金额。"""
+    """事后改动 22.1、23.2、24：数字后面的计数或单位词，三条都满足才不算金额。"""
     m = _UNIT_AFTER.match(t, end)
     if not m:
         return False
     after = m.end()
+    unit = m.group(0).lstrip()
+    if unit in _TIME_UNITS:                                      # 时长单位接“后、前、内”：后缀之后再看边界和金额单位（事后改动 24.4）
+        after += next((len(x) for x in _TIME_SUFFIX if t.startswith(x, after)), 0)
     nxt = t[after] if after < len(t) else ""
-    if not t.startswith(_UNIT_COMPOUND, after - len(m.group(0).lstrip())):          # 复合词本身就是后面那个词，不看第 2 条（23.7 第 1 条）
-        boundary = nxt == "" or nxt.isspace() or unicodedata.category(nxt).startswith("P")
+    if not t.startswith(_UNIT_COMPOUND, m.end() - len(unit)):   # 复合词本身就是后面那个词，不看第 2 条（23.7 第 1 条）
+        boundary = nxt == "" or nxt.isspace() or unicodedata.category(nxt).startswith("P") or after > m.end()
         if not boundary or _MONEY_NEXT.match(t, after):
             return False
-    window = t[max(0, start - 12):start]
-    cut = [x.end() for x in _CLAUSE_END.finditer(window)]
-    return not _MONEY_BEFORE.search(window[cut[-1]:] if cut else window)
+    return not _money_in_sentence(t, start)
 
 
 # 圈号、括号、带点的数字是列表编号：检查前各换成一个空格，不让 NFKC 把它们连成一个数（事后改动 22.1 第 4 条）
@@ -128,7 +148,9 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
         if re.match(r"\s*[%％]", t[m.end():m.end() + 3]) or _unit_exempt(t, s, m.end()):
             continue                                             # 百分比；点位、条数、天数这类计数和单位（事后改动 22.1、23.2）
         if s >= 2 and t[s - 1] in "-:" and t[s - 2].isascii() and t[s - 2].isalnum():
-            continue                                             # 编号里的一段：2026-11-06、pillars-v4-12345、localhost:12345（冒号见 23.7 第 3 条）
+            w = re.search(r"[A-Za-z0-9_]+$", t[:s - 1])
+            if not (t[s - 1] == ":" and eng_money(w.group(0))):  # 冒号前是英文资金词（NAV:853492）照常算（事后改动 24.1）
+                continue                                         # 编号里的一段：2026-11-06、pillars-v4-12345、localhost:12345（冒号见 23.7 第 3 条）
         out.append((s, m.end()))
     return out
 
