@@ -17,6 +17,11 @@
                                       paircode  重新生成一个配对码（写进信息文件的 pairing_code_live）
                                       export    用 LATER 那个时刻重新导出一次快照（记录之后再导出，决策日志里就有刚记的那几条）
   QM_E2E_UC_PORT                    再起一个用户链模式的网关（时钟同 A）。同一个幂等编号内容不同时，它返回第一次的结果
+  QM_E2E_HOLDINGS=1                 （后端 B5 起）给网关配上持仓比例版：在 /dev/shm 下的临时目录里，用后端测试夹具的假持仓库
+                                    （临时目录里现造的 sqlite）和假诊断跑一次一次性任务，生成 users/u01/holdings_ratio.json。
+                                    不碰真实持仓库，不碰个人目录（装了审计钩子，碰到就退出）。控制文件多两条命令：
+                                      holdings_gone  删掉这份文件（相当于电脑重启后还没重新生成）
+                                      holdings       重新生成一次
 """
 import json
 import os
@@ -40,6 +45,19 @@ from quantmind.v2.mobile_gw.__main__ import serve  # noqa: E402
 from quantmind.v2.mobile_gw.app import Config, Gateway, check_config  # noqa: E402
 from quantmind.v2.mobile_gw.state import State  # noqa: E402
 
+PERSONAL = str(Path.home() / ".local/share/quantmind/personal")
+
+
+def _guard(event, args):
+    """审计钩子：任何打开、列出、创建个人目录下路径的动作都直接让进程退出（联调绝不碰个人目录）"""
+    if event in ("open", "os.listdir", "os.scandir", "os.mkdir", "os.rename", "os.remove", "shutil.rmtree") and args:
+        a = args[0]
+        if isinstance(a, (str, bytes, os.PathLike)) and os.fsdecode(a).startswith(PERSONAL):
+            os._exit(97)
+
+
+sys.addaudithook(_guard)
+
 tmp = Path(tempfile.mkdtemp(prefix="qm_e2e_"))
 world = make_world(tmp)
 export(world)
@@ -48,16 +66,45 @@ for p in (world.out_root, world.ledger_dir):
     assert rp.startswith(str(tmp.resolve())), rp          # 账本和快照都必须在临时目录里
 state = State(tmp / "state/qm-mobile")
 
+HOLD = None                                                 # 持仓比例版所在的内存文件系统目录（只在 QM_E2E_HOLDINGS=1 时有）
+
+
+def make_holdings():
+    """用后端测试夹具的假库和假诊断跑一次一次性任务。诊断的行情日改成合成世界的数据日，好让手机按当天判断"""
+    from test_mobile_holdings import fake_diagnose
+    from quantmind.v2.mobile_holdings import task
+    rc, st = task.run(clock=lambda: NOW, diagnose=lambda store, acct: {**fake_diagnose(store, acct), "as_of": D})
+    if rc != 0:
+        raise SystemExit(f"持仓比例版没有生成：{st}")
+
+
+if os.environ.get("QM_E2E_HOLDINGS") == "1":
+    from conftest import _make_ref
+    from quantmind.v2.holdings.store import HoldingsStore
+    HOLD = Path(tempfile.mkdtemp(prefix="qm_e2e_hold_", dir="/dev/shm"))
+    db = tmp / "fake_store/holdings.sqlite"
+    store = HoldingsStore(db, refdata=_make_ref())
+    store.create_account("联调假账户", "均衡", capital=100000.0)
+    for t, n in (("600000.SH", 1000), ("300750.SZ", 300), ("688981.SH", 200)):
+        store.add_lot("联调假账户", ticker=t, buy_date="2026-10-12", shares=n, price=10.0, fees=5.0, rationale="联调", note="联调")
+    os.environ.update({"QM_V2_HOLDINGS_DB": str(db), "QM_MOBILE_HOLDINGS_DIR": str(HOLD), "QM_DECISION_LEDGER_DIR": str(tmp / "hold_ledger"),
+                       "QM_MOBILE_HOLDINGS": "1", "QM_DECISION_VIEW_LOG": "1"})
+    for k in ("QM_MOBILE_HOLDINGS_ACCOUNT",):
+        os.environ.pop(k, None)
+    make_holdings()
+
 
 def gw(clock, user_chain=False):
+    extra = {"holdings_dir": HOLD} if HOLD is not None else {}
     cfg = Config(snapshots=world.out_root, ledger_dir=world.ledger_dir, state=state, clock=clock,
-                 write_per_min=1000, read_per_min=100000, pair_per_hour=1000, user_chain=user_chain)
+                 write_per_min=1000, read_per_min=100000, pair_per_hour=1000, user_chain=user_chain, **extra)
     check_config(cfg)                                       # 账本目录指向生产数据目录时这里会抛错，网关起不来
     return Gateway(cfg)
 
 
 info = {"tmp": str(tmp), "data_date": D, "now": NOW.isoformat(), "later": LATER.isoformat(), "pairing_code": state.new_pairing_code("u01", NOW),
-        "port_a": PORT_A, "port_b": PORT_B, "ledger_dir": str(world.ledger_dir), "state_dir": str(tmp / "state/qm-mobile")}
+        "port_a": PORT_A, "port_b": PORT_B, "ledger_dir": str(world.ledger_dir), "state_dir": str(tmp / "state/qm-mobile"),
+        "holdings_dir": str(HOLD) if HOLD is not None else None}
 servers = [serve(gw(lambda: NOW), "127.0.0.1", PORT_A), serve(gw(lambda: LATER), "127.0.0.1", PORT_B)]
 
 if os.environ.get("QM_E2E_UC_PORT"):
@@ -92,6 +139,10 @@ def control(path: Path):
             info["pairing_code_live"] = state.new_pairing_code("u01", utcnow())
             info["pairing_code"] = state.new_pairing_code("u01", NOW)
             write_info()
+        elif cmd == "holdings_gone" and HOLD is not None:
+            (HOLD / "users/u01/holdings_ratio.json").unlink(missing_ok=True)
+        elif cmd == "holdings" and HOLD is not None:
+            make_holdings()
         elif cmd == "export":
             try:
                 export(world, now=LATER)

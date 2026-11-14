@@ -95,7 +95,7 @@ describe('同步和加密缓存', () => {
     expect(s.state.sync).toEqual({ online: true, last_sync_at: '2026-11-25T22:13:00Z', n_synced: 1 })
     expect(Object.keys(s.state.bundle.files).sort()).toEqual(Object.keys(EXAMPLE.OK.files).sort())
     for (const [k, v] of Object.entries(EXAMPLE.OK.files)) expect(s.state.bundle.files[k]).toBe(v)
-    expect(plat.store.names().sort()).toEqual(['device', 'snapshot'])
+    expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'snapshot']) // 持仓比例版（后端 B5）另存一份
   })
 
   it('冷启动：不用重新配对，不联网也能直接看到缓存', async () => {
@@ -211,7 +211,7 @@ describe('时钟偏差', () => {
     expect(phone.state.notice).toEqual({ kind: 'clock' })
     expect(phone.state.phase).toBe('ready')
     expect(await plat.key.has()).toBe(true)
-    expect(plat.store.names().sort()).toEqual(['device', 'snapshot'])
+    expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'snapshot'])
     expect(s.state.notice).toBeNull()
   })
 
@@ -237,7 +237,7 @@ describe('吊销', () => {
     const s = await paired()
     const item: QueueItem = { kind: 'seen', card: { item_id: 'x', view_ref: { ref_kind: 'freeze', ref: 'a1b2c3d4e5f60718' } } }
     await s.queue.save([item])
-    expect(plat.store.names().sort()).toEqual(['device', 'queue', 'snapshot'])
+    expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'queue', 'snapshot'])
     gw.revoke(s.state.deviceId!)
     await s.syncNow()
     expect(s.state.phase).toBe('revoked')
@@ -268,7 +268,7 @@ describe('吊销', () => {
     await stale.boot()
     await stale.syncNow()
     expect(stale.state.phase).toBe('ready')
-    expect(plat.store.names().sort()).toEqual(['device', 'snapshot'])
+    expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'snapshot'])
     expect(s.state.phase).toBe('ready')
   })
 })
@@ -291,7 +291,7 @@ describe('待发队列的落地', () => {
     const s = await paired()
     await s.queue.save(items)
     await s.queue.save([])
-    expect(plat.store.names().sort()).toEqual(['device', 'snapshot'])
+    expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'snapshot'])
   })
 
   it('没有配对或已吊销时不落地任何东西', async () => {

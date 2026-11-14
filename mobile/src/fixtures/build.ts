@@ -9,6 +9,7 @@
 // 后端 v1 的快照里 personal_cards 永远是空数组。这里保留一个带个人持仓卡的场景，只用来验证禁止截图那条线。
 
 import type { Bundle } from '../data/snapshot'
+import { addB5, candidateDetail } from './b5'
 
 type J = null | boolean | number | string | J[] | { [k: string]: J }
 
@@ -28,7 +29,9 @@ export function dumps(x: J): string {
 
 const SRC = '示例快照（fixture），不是系统输出'
 
-function env(status: string, asOf: string | null, expected: string, gen: string, data: J, reason: string | null = null, labels: string[] = [], notes: string[] = []): J {
+export type { J }
+
+export function env(status: string, asOf: string | null, expected: string, gen: string, data: J, reason: string | null = null, labels: string[] = [], notes: string[] = []): J {
   // 与后端的 with_staleness 相同：内容没问题但数据日落后于应到日，标陈旧。
   if (status === 'ok' && asOf !== null && asOf < expected) {
     status = 'stale'
@@ -52,7 +55,7 @@ export function exampleDays(from = '2026-08-17', to = '2027-12-31'): string[] {
   return out
 }
 
-const DAYS = exampleDays()
+export const DAYS = exampleDays()
 
 function nextDay(d: string): string {
   return DAYS[DAYS.indexOf(d) + 1]
@@ -93,6 +96,10 @@ export interface Opts {
   /** 这份快照生成时纸面合并卡已经记过的状态 */
   paperStatus?: string
   productionFailed?: boolean
+  /** 后端 B5：个股详情、记分牌、对账、复盘。缺省都有；false 就不放这几份文件 */
+  b5?: boolean
+  /** 个股详情：当日有没有四维评分文件。缺省有 */
+  pillarsFile?: boolean
 }
 
 function card(o: { item_id: string; section: string; ref: string; kind?: string; ticker: string | null; name: string | null; action: string | null; side: string | null; rationale: string | null; evidence: number; visible: string; deadline: string; labels?: string[] }): J {
@@ -267,12 +274,17 @@ export function makeBundle(o: Opts): Bundle {
     'candidates.json',
     'c3d4e5f607182930',
     Array.from({ length: 10 }, (_, k) =>
-      card({ item_id: `${D}:premarket:EX5${k}:候选`, section: 'premarket', ref: 'c3d4e5f607182930', ticker: `EX5${k}`, name: `示例5${k}`, action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, visible, deadline, labels: [] }),
+      ({
+        ...(card({ item_id: `${D}:premarket:EX5${k}:候选`, section: 'premarket', ref: 'c3d4e5f607182930', ticker: `EX5${k}`, name: `示例5${k}`, action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, visible, deadline, labels: [] }) as { [k: string]: J }),
+        detail: candidateDetail(k),
+      }) as J,
     ),
     {},
     false,
   )
   put('research', 'veto_summary.json', e('ok', { section: 'veto', decision_date: D, view_ref: { ref_kind: 'freeze', ref: 'd4e5f60718293041' }, frozen_at: frozenAt, freeze_state: '实时冻结', drift: false, n_items: 216 }))
+
+  if (o.b5 !== false) addB5(put, D, E, gen, o.pillarsFile !== false)
 
   // ---- ops/ ----
   const step = (id: string, title: string, status: string, reason: string | null, detail: J = {}, labels: string[] = []): J => {

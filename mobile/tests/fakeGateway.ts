@@ -3,6 +3,7 @@ import type { Bundle } from '../src/data/snapshot'
 import type { HttpRequest, HttpResponse, Transport } from '../src/net/client'
 import { canonical, sha256Hex, verifySignature } from '../src/net/sign'
 import { TransportError } from '../src/platform/types'
+import { exampleHoldings } from '../src/fixtures/b5'
 
 // 测试用的假网关：在进程里扮演后端网关的角色（配对、验签、防重放、时钟窗口、吊销、
 // 同步的四级路径、回执和动作）。规则照 docs/v2/mobile_gateway.md。真网关的联调见 e2e.gateway.test.ts。
@@ -21,6 +22,11 @@ export interface FakeGateway {
   flags: { down: boolean; tls: boolean; tamper: string | null; noHashHeader: boolean }
   revoke(deviceId: string): void
   setBundle(b: Bundle): Promise<void>
+  /**
+   * 持仓比例版（GET /m/v1/me/holdings_ratio.json）。raw 是文件原文；null 时照真网关回 200 加 missing。
+   * status 不是 200 时回网关的错误外层（例如 403 forbidden）。badHash 为真时响应头的哈希故意写错
+   */
+  holdings: { raw: string | null; status: number; badHash: boolean }
 }
 
 function reply(status: number, obj: unknown, headers: Record<string, string> = {}): HttpResponse {
@@ -72,6 +78,7 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
   const requests: { method: string; path: string }[] = []
   const flags = { down: false, tls: false, tamper: null as string | null, noHashHeader: false }
   const code = '0123456789abcdef0123456789abcdef'
+  const holdings = { raw: bundle.latestRaw ? exampleHoldings((JSON.parse(bundle.latestRaw) as { data_date: string }).data_date, '2026-11-26T03:31:40+08:00') : null, status: 200, badHash: false }
   let codeUsed = false
 
   const transport: Transport = async (req: HttpRequest) => {
@@ -114,6 +121,13 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
       }
       return { status: 200, headers: flags.noHashHeader ? {} : { 'x-qm-sha256': real }, body: bytes }
     }
+    if (req.method === 'GET' && path === '/m/v1/me/holdings_ratio.json') {
+      if (holdings.status !== 200) return fail(holdings.status, '没有权限', 'forbidden')
+      if (holdings.raw === null) return reply(200, { generated_at: 'x', status: 'missing', reason: '持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成', data: null })
+      const bytes = ENC.encode(holdings.raw)
+      const h = await sha256Hex(bytes)
+      return { status: 200, headers: { 'x-qm-sha256': holdings.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store' }, body: bytes }
+    }
     if (req.method === 'POST' && (path === '/m/v1/me/seen' || path === '/m/v1/me/actions')) {
       try {
         const b = JSON.parse(DEC.decode(body))
@@ -138,5 +152,6 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
     flags,
     revoke: (id) => void revoked.add(id),
     setBundle: build,
+    holdings,
   }
 }

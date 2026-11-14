@@ -60,7 +60,10 @@ export function findAmounts(text: string): string[] {
   const hits: string[] = []
   if (/[¥￥]/.test(text)) hits.push('货币符号')
   if (/amounts?"/.test(text)) hits.push('amounts')
-  if (/"(shares|qty|quantity|cost|market_value|pnl|principal|cash|proceeds|price|aum[a-z_]*)"/.test(text)) hits.push('金额类键名')
+  // 后端 B5 的个股详情里有两处叫 price 的键，都不是金额：四维里"量价波动"那一维（后面跟着 coverage），和恒为空的价位层。
+  // 只把这两种写法拿掉，别处出现的 price 键照样算
+  const t = text.replace(/"price": (null|\{\s*"coverage")/g, '')
+  if (/"(shares|qty|quantity|cost|market_value|pnl|principal|cash|proceeds|price|aum[a-z_]*)"/.test(t)) hits.push('金额类键名')
   if (/股数|市值|本金|到手|成本价|资金规模/.test(text)) hits.push('金额类词')
   return hits
 }

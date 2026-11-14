@@ -1,8 +1,10 @@
 import type { SyncState } from '../contract/types'
 import { GatewayError, type Gateway } from '../data/gateway'
+import { parseHoldings, type HoldingsCache } from '../data/holdings'
 import type { ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
 import { EMPTY_BUNDLE, readLatest, type Bundle } from '../data/snapshot'
 import { GwClient, HttpGateway, memoryDeviceStore, pair, type DeviceStore } from '../net/client'
+import { sha256Hex } from '../net/sign'
 import { IDEM_RE } from '../contract/types'
 import { SyncError, syncSnapshot } from '../net/sync'
 import { TransportError, type Platform } from '../platform/types'
@@ -18,6 +20,7 @@ import { parseUsage, type UsageStore } from './usage'
 //   parked    没记成的记录：被电脑明确拒绝的，和试了几次没有结果、等用户处理的。用户点掉才删。
 //   receipts  发成功、还没有在快照里出现的回执：重开应用后卡片上仍看得出已经记过。
 //   usage     使用计数（打开次数和停留时间，按北京日期分天）。只在本机，不上传。
+//   holdings  站长持仓的比例版（后端 B5）。和快照分开取、分开缓存，同样只留 24 小时。只有白名单 hr-1 的五个字段。
 // 设备被吊销或本机清空时四样连同两把密钥一起清掉。
 
 export const CACHE_TTL_MS = 24 * 3600 * 1000
@@ -45,7 +48,14 @@ export interface SessionState {
   sync: SyncState
   syncing: boolean
   notice: Notice | null
+  /** 持仓比例版的缓存；没有取到、或已过 24 小时被清掉是 null */
+  holdings?: HoldingsCache | null
+  /** 最近一次取持仓比例版没有换上新的一份时的说明（连不上、被拒收、不是站长）；成功后清掉 */
+  holdingsNote?: string | null
 }
+
+const HOLDINGS_PATH = '/m/v1/me/holdings_ratio.json'
+const DEC = new TextDecoder('utf-8', { fatal: true })
 
 interface CacheFile {
   v: 1
@@ -54,7 +64,7 @@ interface CacheFile {
 }
 
 export class Session {
-  state: SessionState = { phase: 'boot', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, syncing: false, notice: null }
+  state: SessionState = { phase: 'boot', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, syncing: false, notice: null, holdings: null, holdingsNote: null }
   private readonly devices: DeviceStore = memoryDeviceStore()
   private readonly client: GwClient
   readonly gateway: Gateway
@@ -150,6 +160,8 @@ export class Session {
       return
     }
     this.devices.set({ deviceId, sign: (m) => this.p.key.sign(m) })
+    const holdings = await this.loadHoldings()
+    if (holdings !== null) this.set({ holdings })
     const snap = await this.p.store.get('snapshot', CACHE_TTL_MS)
     if (snap.kind === 'found') {
       try {
@@ -206,7 +218,24 @@ export class Session {
     return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
   }
 
+  /** 持仓比例版的缓存此刻是不是已经过了 24 小时（或手机时间被往回拨了） */
+  holdingsOverAge(): boolean {
+    const h = this.state.holdings
+    if (this.state.phase !== 'ready' || !h) return false
+    const at = parseTs(h.fetched_at)
+    const age = at === null ? Number.POSITIVE_INFINITY : this.now().getTime() - at.getTime()
+    return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
+  }
+
   async checkCache(): Promise<boolean> {
+    if (this.holdingsOverAge()) {
+      this.set({ holdings: null })
+      try {
+        await this.p.store.remove('holdings')
+      } catch {
+        // 删不掉：内存里已经清了，下次冷启动时原生存储会按期限再删一次
+      }
+    }
     if (!this.cacheOverAge()) return false
     this.set({ bundle: EMPTY_BUNDLE, notice: { kind: 'cache_expired' } })
     try {
@@ -266,6 +295,8 @@ export class Session {
       this.nSynced += 1
       this.failures = 0
       this.set({ bundle: r.bundle, sync: { online: true, last_sync_at: at, n_synced: this.nSynced }, notice: null, syncing: false })
+      // 持仓比例版另走一条路由、另存一份。它取不到不影响快照
+      await this.syncHoldings(ep)
     } catch (e) {
       if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
         // 同步途中被吊销：已经清空，不再改状态
@@ -292,6 +323,62 @@ export class Session {
     }
   }
 
+  /** 冷启动时读回持仓比例版的缓存（原生存储按 24 小时的期限删）。读不懂、核对不过的直接删掉 */
+  private async loadHoldings(): Promise<HoldingsCache | null> {
+    const r = await this.p.store.get('holdings', CACHE_TTL_MS)
+    if (r.kind !== 'found') return null
+    try {
+      const c = JSON.parse(r.data) as HoldingsCache
+      if (c.v === 1 && typeof c.fetched_at === 'string' && typeof c.raw === 'string' && parseHoldings(c.raw).ok) return c
+    } catch {
+      // 读不懂：当作没有
+    }
+    await this.p.store.remove('holdings').catch(() => undefined)
+    return null
+  }
+
+  /**
+   * 取一次持仓比例版（mobile_gateway.md 6.4）。响应头的 X-QM-Sha256 要和字节对上；内容要过白名单。
+   * 过了才加密落地并换上；没过的不落地，手上原来那份不动（它仍受 24 小时的期限管）。
+   * 只有站长能取：成员会被 403 拒绝，这时写明原因，不算出错。
+   */
+  async syncHoldings(ep = this.epoch): Promise<void> {
+    if (this.state.phase !== 'ready') return
+    let raw: string
+    try {
+      const r = await this.client.request('GET', HOLDINGS_PATH)
+      const want = r.headers['x-qm-sha256']
+      if (want !== undefined && want !== (await sha256Hex(r.bytes))) throw new Error('hash')
+      raw = DEC.decode(r.bytes)
+    } catch (e) {
+      if (ep !== this.epoch || this.state.phase !== 'ready') return
+      let note = '这次没有取到持仓比例版，手机上原来那份（如果有）没有动'
+      if (e instanceof Error && e.message === 'hash') note = '持仓比例版的哈希和响应头对不上，没有保存'
+      else if (e instanceof GatewayError && e.httpStatus === 403 && e.fromGateway) note = '持仓比例版只给站长，这台设备取不到'
+      this.set({ holdingsNote: note })
+      return
+    }
+    const parsed = parseHoldings(raw)
+    if (!parsed.ok) {
+      if (ep === this.epoch && this.state.phase === 'ready') this.set({ holdingsNote: parsed.reason })
+      return
+    }
+    if (ep !== this.epoch || this.state.phase !== 'ready') return
+    const cache: HoldingsCache = { v: 1, fetched_at: this.now().toISOString().replace(/\.\d{3}Z$/, 'Z'), raw }
+    let note: string | null = null
+    try {
+      await this.p.store.put('holdings', JSON.stringify(cache))
+    } catch {
+      note = '持仓比例版没能保存到手机上；这次运行里照样显示'
+    }
+    // 写盘的那一下被吊销或清空了：刚写下去的再删掉，不换上
+    if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
+      await this.p.store.remove('holdings').catch(() => undefined)
+      return
+    }
+    this.set({ holdings: cache, holdingsNote: note })
+  }
+
   /** 写接口被网关拒绝时由记录器转告 */
   noteRejected(e: GatewayError): void {
     if (e.code === 'clock' && e.fromGateway) this.set({ notice: { kind: 'clock' } })
@@ -305,7 +392,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
-    this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false })
+    this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null })
     try {
       await this.p.wipe()
     } catch {
@@ -318,7 +405,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
-    this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false })
+    this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null })
     try {
       await this.p.wipe()
     } catch {

@@ -130,6 +130,7 @@ v1 的记录弹层没有任何文字输入框。证伪条件只有四个预制�
 | 待发队列 | `files/vault/queue.bin` | 同上 |
 | 没记成的记录 | `files/vault/parked.bin` | 同上。被电脑明确拒绝的，和试了几次没有结果、等用户处理的。用户点掉才删 |
 | 发成功的回执 | `files/vault/receipts.bin` | 同上。在快照的决策日志里出现（按序号加哈希对）或满 7 天后删掉 |
+| 持仓比例版 | `files/vault/holdings.bin` | 同上。只留 24 小时，和快照一样冷启动、每次显示、定时器、回到前台、同步失败时都查；只收白名单 hr-1 的五个字段，多一个键整份不落地 |
 | 使用计数 | `files/vault/usage.bin` | 同上。只有打开次数和停留时间，不上传 |
 | 提醒设置 | `shared_prefs/qm_alarm.xml` | 不加密：只有开关、两个钟点、日期名单和几个时刻，没有任何内容。闹钟到点时进程不在，接收器要能直接读它 |
 | 配对码 | 不落地 | 只在配对那一次请求里用 |
@@ -242,6 +243,31 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 - 签名检查不只是一个任务，挂了三处：`pre*ReleaseBuild` 依赖它；任务图定下来之后，只要这次要跑的任务里有发布打包任务就当场检查；**发布的打包任务（`packageClientRelease`、`packageProbeRelease`）自己在开始时也检查**（`doFirst`）。`-x qmCheckReleaseSigning` 排除不掉；要绕过只能把打包任务本身排除，那样也就没有安装包。
 - 网关 CA 和测试 CA 按**文件内容**登记为生成任务的输入（`inputs.file`，另加一项内容的 SHA-256 `caSha256`）：路径不变、内容换了（CA 轮换）也会重新生成，包里不会留着旧 CA；内容换成私钥同样构建失败。轮换 CA 之后仍然建议核对一次包里那张证书的指纹（`unzip -p <apk> res/raw/qm_gw_ca.pem | openssl x509 -noout -fingerprint -sha256`）。
 
+### 后端 B5 的页面（C5）
+
+依据：后端 `v2/app-backend-b5` 的 `docs/v2/mobile_export.md` 第 4、8、12 节和 `mobile_gateway.md` 6.4、10.2 第 18a 行。
+
+| 页面 | 在哪 | 读什么 | 要点 |
+|---|---|---|---|
+| 候选 | 今日 › 候选 | `research/candidates.json`、`research/stocks.json` | 顶部固定声明；按冻结卡片的次序；合成分旁标"等权占位，未经验证"；目录里有详情文件的才能点进去 |
+| 个股详情 | 从候选点进去（叠在标签上，点任何标签回到标签） | `research/stock_<代码>.json` | 顶部固定声明。先"为什么在名单上"（冻结版），再四维拆解（当日评分，不是冻结版；合成分标"等权占位，未经验证"；覆盖率不足的维度不给分并写原因），再"什么能证明这是错的"三层：系统层、个股层（否决命中、无法核查、覆盖率不足的维度、风险标记、大脑标记，每项没有就写"无"或"给不出"）、价位层（为空时写服务器的原因）。没有走势、价位、金额 |
+| 记分牌 | 裁判 | `judge/scoreboard.json` | 顶部固定声明；只显示预登记的常数；档位、前瞻数、试验次数空着并写服务器给的原因，不写 0；`not_available` 逐个列出原因 |
+| 对账 | 决策 › 对账 | `judge/reconcile_system.json` | 20 格，一天一格。按时 ●（蓝）、晚到 ◐、补跑 ↻（琥珀）、失败 ✕（黑粗）、未运行 –、未知 ?（灰），图形各不相同，不靠颜色区分，不用红绿。冻结情况为空时写"没有给出"，不写 0。不是个人层，不问指纹 |
+| 复盘 | 今日 › 复盘 | `research/review.json` | 后端恒为 `missing`，照原因显示 |
+| 我的持仓 | 账本 › 我的持仓 | `GET /m/v1/me/holdings_ratio.json` | 见下 |
+
+这几页都走同一套读法：结构校验不过按失败显示并写字段、陈旧判定与别的页面相同、外面有错误边界。
+
+**我的持仓（比例版）**：
+
+- 不在快照里，单独一条路由。每次快照同步成功之后取一次；响应头的 `X-QM-Sha256` 要和字节对上；内容要过白名单 hr-1（`src/data/holdings.ts`）：外层只许 `schema_version, status, reason, as_of, generated_at, source, data`，`data` 只许 `page, page_raw, view, items, recordable, notes`，`page` 只许 `as_of, whitelist, holdings`，每行只许 `ticker, name, weight_pct, holding_days, action`。**多一个键（例如任何金额字段）整份拒收、不落地**，页面写明原因，手上原来那份不动。`page_raw` 要和 `page` 是同一份内容，原文原样保存。
+- 过了才加密落地（`holdings.bin`），和快照分开、同样 24 小时。
+- 页面只有五列：代码、名称、占比、持有天数、诊断动作。没有任何金额，也没有给金额留的位置或"金额需要联网"之类的提示（裁决 D3）。
+- 个人层：禁止截图、指纹或锁屏密码，和别的个人页一样。
+- 电脑上这份文件只在内存文件系统里，电脑重启后暂时没有：网关回 200 加 `missing`，页面照原因显示。成员取会被 403 拒绝，页面写"只给站长"。
+- 陈旧：拿 `as_of`（诊断用的行情日）和手机算出的应到日比，规则同快照。
+- 个人持仓行的记录（`pv:` 编号）本阶段不做：退路模式下网关对它们回 422 `not_yet`。
+
 ### 今日页的字段从哪来
 
 今日页由客户端从几个文件拼出来，见 `src/data/today.ts` 顶部的清单。`me/today.json` 和 `me/decisions.json` 照后端 B3 的字段（`src/contract/types.ts` 的 `UsersToday`、`UsersDecisions`）。决策日志页读的就是同步下来的 `me/decisions.json`，没有示例数据：二乘二表 `summary` 现在恒为空，页面显示服务器写的 `summary_note`，不显示 0；另外写出时间窗、模式（主链加网关日志，或用户链）、没写完的批数、作废的批数，每条记录写明记在哪条链上。
@@ -265,7 +291,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
 ```
 S=/tmp/qm_e2e_src_b3; rm -rf "$S"; mkdir -p "$S"
-git -C ~/projects/quantmind archive v2/app-backend-b3 quantmind tests/v2 configs | tar -x -C "$S"
+git -C ~/projects/qmv2-app-be archive v2/app-backend-b5 quantmind tests/v2 configs docs/v2/prereg | tar -x -C "$S"
 cd /tmp && QM_E2E_UC_PORT=18794 QM_E2E_CTL=/tmp/qm_e2e_ctl PYTHONDONTWRITEBYTECODE=1 ~/miniforge3/envs/quantmind/bin/python \
   <本仓库>/mobile/scripts/e2e/gateway_harness.py "$S" 18791 18792 /tmp/qm_e2e_info.json
 ```
@@ -290,3 +316,6 @@ QM_E2E_INFO=//wsl.localhost/Ubuntu/tmp/qm_e2e_info.json QM_E2E_CTL=//wsl.localho
 | `check_alarm.mjs` | 本地提醒和死人开关：进程被杀之后到点仍发固定文案、一天一次、重启后重新排上、本机清空后取消 |
 | `check_tls.mjs` | 证书错误和连不上分开提示：用一个信了另一张 CA 的调试包（`-PqmGwCa=<other_ca.pem>`）配对，要看到"证书没有通过校验"且请求没有到达网关；断网再试要看到"联系不上家里的电脑" |
 | `check_secure.mjs` | 禁止截图、最近任务缩略图 |
+| `check_c5.mjs` | C5 的新页面：候选和个股详情的固定声明和三层、记分牌、对账、复盘；我的持仓过解锁门之后显示五列、窗口带 SECURE、`holdings.bin` 是密文；电脑上没了按缺失显示；进程活着过 25 小时内容消失。网关要加 `QM_E2E_HOLDINGS=1` |
+
+后端 B5 起，记分牌要读预登记的常数文件，`git archive` 要带上 `docs/v2/prereg`，不然记分牌是 `missing`。`QM_E2E_HOLDINGS=1` 时联调网关用后端测试夹具的假持仓库（临时目录里现造的 sqlite）和假诊断，在 `/dev/shm` 的临时目录里生成持仓比例版；不碰真实持仓库和个人目录（脚本装了审计钩子）。

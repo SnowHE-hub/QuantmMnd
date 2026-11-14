@@ -134,6 +134,8 @@ export interface ResearchCard {
   labels: string[]
   result_visible_at: string
   act_deadline: string
+  /** 该段白名单里的细节（盘前候选有排名、ENS 百分位、合成分等）。键随段不同，页面只显示认得的几项 */
+  detail?: Record<string, unknown>
 }
 
 export interface SectionDoc {
@@ -377,4 +379,167 @@ export interface SyncState {
 
 export function isMergedCardId(id: string): boolean {
   return id.startsWith('card:')
+}
+
+// ---- 后端 B5：个股详情、记分牌、系统承诺对账（docs/v2/mobile_export.md 第 12 节） ----
+
+/** research/stocks.json：个股详情的目录 */
+export interface StockIndex {
+  decision_date: string
+  stocks: { ticker: string; name: string | null; file: string; sections: string[]; has_pillars: boolean }[]
+  pillars_status: string
+  pillars_reason: string | null
+}
+
+export interface PillarDriver {
+  feature: string
+  subscore: number
+  direction: number
+  contribution: number
+}
+
+export interface PillarDim {
+  name: string
+  score: number | null
+  coverage: number | null
+  n_available: string | null
+  drivers: PillarDriver[]
+  reason: string | null
+}
+
+export interface StockOnList {
+  section: string
+  title: string
+  item_id: string
+  view_ref: ViewRef
+  action: string | null
+  side_class: string | null
+  rationale: string | null
+  evidence_count: number
+  freeze_state: FrozenState
+  detail: Record<string, unknown>
+}
+
+export interface VetoRule {
+  rule: string
+  name: string
+}
+
+/** research/stock_<代码>.json */
+export interface StockDoc {
+  ticker: string
+  name: string | null
+  decision_date: string
+  on_lists: StockOnList[]
+  on_lists_note: string | null
+  evidence_note: string | null
+  pillars: {
+    industry_sw_l1: string | null
+    in_pool: boolean
+    composite_eqw: number | null
+    composite_note: string
+    direction_note: string | null
+    raw_value_note: string | null
+    dims: Record<string, PillarDim>
+  } | null
+  pillars_reason: string | null
+  pillars_source: string | null
+  wrong_if: {
+    system: string[]
+    stock: {
+      veto: { hits: VetoRule[]; unknown: VetoRule[]; note: string | null } | null
+      veto_note: string | null
+      thin_pillars: string[]
+      risk_flags: { kind: string; text: string }[]
+      brain: { action: string | null; rationale: string | null; item_id: string }[]
+    }
+    price: unknown
+    price_note: string | null
+    mine_note: string | null
+  }
+  prices: unknown
+  prices_note: string | null
+}
+
+/** judge/scoreboard.json 的一行：只有预登记写定的常数 */
+export interface ScoreRow {
+  object: string
+  horizon: string | null
+  forward_since: string | null
+  segment_weeks: number | null
+  looks_at_segments: number[] | null
+  look_boundaries: Record<string, number> | null
+  research_ic: number | null
+  breakeven_ic: number | null
+  min_weeks_to_decide: number | null
+  tier: string | null
+  tier_note: string | null
+  forward: number | null
+  forward_note: string | null
+  trials: number | null
+  trials_note: string | null
+}
+
+export interface Scoreboard {
+  prereg: string
+  alpha_one_sided: number | null
+  z_downgrade: number | null
+  rows: ScoreRow[]
+  not_available: { object: string; reason: string }[]
+  order_note: string | null
+}
+
+/** 系统承诺对账的六种格子 */
+export const RECONCILE_CELLS = ['按时', '晚到', '补跑', '失败', '未运行', '未知'] as const
+export type ReconcileCell = (typeof RECONCILE_CELLS)[number]
+
+export interface ReconcileDay {
+  date: string
+  cell: ReconcileCell
+  reason: string | null
+  arrived_at: string | null
+  result_visible_at: string | null
+  frozen_ok: number | null
+  frozen_sections: number | null
+  frozen_backfilled: number | null
+}
+
+/** judge/reconcile_system.json */
+export interface ReconcileSystem {
+  promise: string[]
+  days: ReconcileDay[]
+  n_days: number
+  on_time: number
+  by_cell: Record<string, number>
+  frozen_note: string | null
+  cell_note: string | null
+}
+
+/** 站长持仓的比例版里的一行（白名单 hr-1）：只有这五个字段，没有任何金额（裁决 D3） */
+export interface HoldingRow {
+  ticker: string
+  name: string
+  weight_pct: number | null
+  holding_days: number | null
+  action: string
+}
+
+/** GET /m/v1/me/holdings_ratio.json 的 data（mobile_gateway.md 6.4） */
+export interface HoldingsRatioData {
+  page: { as_of: string; whitelist: string; holdings: HoldingRow[] }
+  page_raw: string
+  view: { page: string; decision_date: string; digest: string } | null
+  items: { ticker: string; decision_item_id: string }[]
+  recordable: boolean
+  notes: string[]
+}
+
+/** 持仓比例版文件的外层。和快照文件不同：没有 expected_as_of、labels、notes；网关没有文件时只回 status、reason、data */
+export interface HoldingsRatioDoc {
+  status: Status
+  reason: string | null
+  as_of: string | null
+  generated_at: string | null
+  source: string | null
+  data: HoldingsRatioData | null
 }

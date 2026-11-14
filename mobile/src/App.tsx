@@ -1,28 +1,35 @@
 import { Capacitor } from '@capacitor/core'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
 import { dueLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PageHead, Row, SecTitle } from './components/layout'
-import { Bar, EmptyState } from './components/status'
-import type { SyncState } from './contract/types'
+import { Bar } from './components/status'
+import type { HoldingsRatioDoc, SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
 import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
+import { holdingsView, parseHoldings } from './data/holdings'
 import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
-import { EMPTY_BUNDLE, makeClock, readDoc, type Bundle } from './data/snapshot'
+import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
 import { buildToday } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
+import { exampleHoldings } from './fixtures/b5'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { nativeReminders, noReminders, type Reminders } from './native/reminders'
+import { Candidates } from './pages/Candidates'
 import { Decisions } from './pages/Decisions'
 import { Health } from './pages/Health'
 import { Holdings } from './pages/Holdings'
 import { Pairing } from './pages/Pairing'
 import { Paper } from './pages/Paper'
+import { Reconcile } from './pages/Reconcile'
+import { Review } from './pages/Review'
+import { Scoreboard } from './pages/Scoreboard'
+import { StockDetail } from './pages/StockDetail'
 import { Settings } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
@@ -41,13 +48,31 @@ const TABS: { id: Tab; text: string }[] = [
   { id: 'me', text: '我' },
 ]
 
-function NotBuilt({ title }: { title: string }) {
+/** 一个标签里的几页之间切换的那一排按钮 */
+function SubTabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
   return (
-    <div>
-      <PageHead title={title} />
-      <EmptyState title="这一页还没有做" lead="不是系统出了问题。" reasons={['记分牌和实验记录排在后面的阶段']} />
+    <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
+      {items.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={value === id}
+          data-testid={`sub-${id}`}
+          onClick={() => onChange(id)}
+          className={'flex-1 py-1.5 text-center text-[12.5px] ' + (value === id ? 'bg-accent-soft font-semibold text-accent' : 'text-sub')}
+        >
+          {text}
+        </button>
+      ))}
     </div>
   )
+}
+
+/** 手上的持仓比例版：已经过白名单核对的文件、没取到新一份时的说明、是不是已经过了 24 小时 */
+export interface HoldingsInput {
+  doc: HoldingsRatioDoc | null
+  note: string | null
+  overAge: boolean
 }
 
 /**
@@ -55,14 +80,17 @@ function NotBuilt({ title }: { title: string }) {
  * 其余一律按个人层对待：禁止截图，并且要先过指纹或锁屏密码确认。
  *   今日页：只有在没有任何个人持仓卡时才算安全；
  *   账本：纸面账本安全，我的持仓不安全；
- *   决策日志：不安全；裁判、我、验证：安全。
+ *   决策日志：不安全；对账（系统承诺）安全；裁判、我、验证：安全。
  */
-export function isSensitive(tab: Tab, ledgerSub: 'paper' | 'holdings', todayHasPersonal: boolean): boolean {
+export function isSensitive(tab: Tab, ledgerSub: 'paper' | 'holdings', todayHasPersonal: boolean, decSub: 'log' | 'reconcile' = 'log'): boolean {
   switch (tab) {
     case 'today':
       return todayHasPersonal
     case 'ledger':
       return ledgerSub === 'holdings'
+    case 'decisions':
+      // 系统承诺对账只有系统自己的运行情况，没有个人内容；决策日志是个人的
+      return decSub !== 'reconcile'
     case 'judge':
     case 'me':
     case 'probe':
@@ -98,6 +126,7 @@ export function Shell({
   hasProbe = false,
   initialTab = 'today',
   localZone,
+  holdings,
 }: {
   bundle: Bundle
   /**
@@ -123,15 +152,24 @@ export function Shell({
   hasProbe?: boolean
   initialTab?: Tab
   localZone?: string
+  /** 持仓比例版（每次显示时取一次，期限照样查）。不给就是没有 */
+  holdings?: () => HoldingsInput
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   // 每次显示（任何一次重新渲染：换标签、点按钮、定时刷新）之前查缓存期限
   const overAge = cacheGuard ? cacheGuard.overAge() : false
   const bundle = overAge ? EMPTY_BUNDLE : bundleIn
   const onOverAge = cacheGuard?.onOverAge
+  // 持仓比例版同样在每次显示之前查期限：过了 24 小时这一次就不画，并清掉
+  const hold = holdings ? holdings() : { doc: null, note: null, overAge: false }
+  const holdDoc = hold.overAge ? null : hold.doc
   useEffect(() => {
-    if (overAge) onOverAge?.()
+    if (overAge || hold.overAge) onOverAge?.()
   })
+  const [todaySub, setTodaySub] = useState<'todo' | 'candidates' | 'review'>('todo')
+  const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
+  /** 打开着的个股详情（代码）；从候选进入 */
+  const [stock, setStock] = useState<string | null>(null)
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
@@ -164,7 +202,7 @@ export function Shell({
   const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
-  const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal)
+  const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal && todaySub === 'todo', decSub)
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
@@ -188,18 +226,41 @@ export function Shell({
       </Bar>
     ) : null
 
+  // 个股详情不是标签，是叠在当前标签上的一页；点任何标签都回到标签本身
+  const shown: Tab | 'stock' = stock !== null ? 'stock' : tab
   return (
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-paper">
       <main className="flex-1 overflow-y-auto pb-2.5 pt-[env(safe-area-inset-top)]">
-        {tab === 'today' ? (
+        {stock !== null ? (
+          <ErrorBoundary name="个股详情">
+            {banner}
+            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} onBack={() => setStock(null)} />
+          </ErrorBoundary>
+        ) : null}
+        {shown === 'today' ? (
           <ErrorBoundary name="今日">
             {banner}
             {recordBars}
-            {gateBar}
-            <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
+            <SubTabs
+              items={[
+                ['todo', '待办'],
+                ['candidates', '候选'],
+                ['review', '复盘'],
+              ]}
+              value={todaySub}
+              onChange={setTodaySub}
+            />
+            {todaySub === 'todo' ? (
+              <>
+                {gateBar}
+                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
+              </>
+            ) : null}
+            {todaySub === 'candidates' ? <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={setStock} /> : null}
+            {todaySub === 'review' ? <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
           </ErrorBoundary>
         ) : null}
-        {tab === 'ledger' ? (
+        {shown === 'ledger' ? (
           <ErrorBoundary name="账本">
             {banner}
             {recordBars}
@@ -222,14 +283,28 @@ export function Shell({
               ))}
             </div>
             {gateBar}
-            {ledgerSub === 'paper' ? <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : <Holdings secure={gate} />}
+            {ledgerSub === 'paper' ? (
+              <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+            ) : (
+              <Holdings secure={gate} doc={holdDoc} view={holdingsView(holdDoc, clock.phone)} note={hold.note} sync={sync} localZone={localZone} />
+            )}
           </ErrorBoundary>
         ) : null}
-        {tab === 'decisions' ? (
+        {shown === 'decisions' ? (
           <ErrorBoundary name="决策日志">
             {banner}
             {recordBars}
-            {gateBar}
+            <SubTabs
+              items={[
+                ['log', '决策日志'],
+                ['reconcile', '对账'],
+              ]}
+              value={decSub}
+              onChange={setDecSub}
+            />
+            {decSub === 'reconcile' ? <Reconcile bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
+            {decSub === 'log' ? gateBar : null}
+            {decSub === 'log' ? (
             <Decisions
               bundle={bundle}
               clock={clock}
@@ -242,11 +317,17 @@ export function Shell({
               onDismissParked={dismissParked}
               onRetryParked={retryParked}
             />
+            ) : null}
           </ErrorBoundary>
         ) : null}
-        {tab === 'judge' ? <NotBuilt title="裁判" /> : null}
-        {tab === 'probe' ? <Probe autoRun /> : null}
-        {tab === 'me' ? (
+        {shown === 'judge' ? (
+          <ErrorBoundary name="裁判">
+            {banner}
+            <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+          </ErrorBoundary>
+        ) : null}
+        {shown === 'probe' ? <Probe autoRun /> : null}
+        {shown === 'me' ? (
           <ErrorBoundary name="我">
             {banner}
             {recordBars}
@@ -286,7 +367,10 @@ export function Shell({
             key={t.id}
             type="button"
             aria-current={t.id === tab ? 'page' : undefined}
-            onClick={() => setTab(t.id)}
+            onClick={() => {
+              setStock(null)
+              setTab(t.id)
+            }}
             className={'flex-1 pb-2.5 pt-[9px] text-center text-xs ' + (t.id === tab ? 'font-semibold text-accent' : 'text-sub')}
           >
             {t.text}
@@ -325,6 +409,13 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
   }, [sc])
   const recorder = useMemo<RecorderOptions>(() => ({ onRevoked: () => setRevoked(true) }), [])
+  // 示例的持仓比例版：编的三行，只有白名单的五个字段
+  const holdings = useMemo(() => {
+    const d = readLatest(sc.bundle)?.data_date
+    const p = d ? parseHoldings(exampleHoldings(d, sc.now)) : null
+    const doc = p && p.ok ? p.doc : null
+    return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false })
+  }, [sc, revoked])
 
   const banner = (
     <>
@@ -350,6 +441,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       banner={banner}
       hasProbe={hasProbe}
       initialTab={initialTab}
+      holdings={holdings}
       settings={({ queued, usage, dates }) => (
         <Settings reminders={noReminders} dates={dates} usage={usage} now={now} live={false} deviceId={null} queued={queued} build={BUILD} gatewayBase={null} />
       )}
@@ -534,6 +626,15 @@ export function LiveApp({
 
   // 每次显示之前也查一次期限（BL-1）：过了 24 小时的内容这一次就不画，并马上清掉、删文件、给出提示
   const cacheGuard = useMemo(() => ({ overAge: () => session.cacheOverAge(), onOverAge: () => void session.checkCache() }), [session])
+  // 持仓比例版：落地之前已经核对过，这里再解析一次拿到结构（同一份原文只解析一次）；期限每次显示时查
+  const holdRaw = state?.holdings?.raw ?? null
+  const holdDoc = useMemo(() => {
+    if (holdRaw === null) return null
+    const p = parseHoldings(holdRaw)
+    return p.ok ? p.doc : null
+  }, [holdRaw])
+  const holdNote = state?.holdingsNote ?? null
+  const holdings = useCallback((): HoldingsInput => ({ doc: holdDoc, note: holdNote, overAge: session.holdingsOverAge() }), [holdDoc, holdNote, session])
 
   if (state === null || state.phase === 'boot') {
     return (
@@ -574,6 +675,7 @@ export function LiveApp({
       key={state.deviceId}
       bundle={state.bundle}
       cacheGuard={cacheGuard}
+      holdings={holdings}
       sync={state.sync}
       now={now}
       gateway={session.gateway}

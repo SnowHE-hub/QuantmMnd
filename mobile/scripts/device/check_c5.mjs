@@ -1,0 +1,282 @@
+// C5 的新页面在模拟器上的核对：装在模拟器里的应用，经原生传输层和 TLS，连本机起的后端 B5 联调网关
+// （带持仓比例版：gateway_harness.py 加 QM_E2E_HOLDINGS=1，假库、/dev/shm 临时目录）。只在模拟器上跑。
+//
+// 核对的内容：
+//   P 配对之后同步到内容
+//   K 今日 › 候选：有固定声明，合成分旁写"等权占位，未经验证"；点第一只进个股详情，顶部固定声明，三层"什么能证明这是错的"都在
+//   S 裁判：记分牌有固定声明，档位空着并写原因，列出没有机器可读来源的对象
+//   R 决策 › 对账：20 格；复盘：缺失并写原因
+//   H 账本 › 我的持仓：设锁屏密码并输对之后显示比例版五列；窗口带 SECURE；vault 里多了 holdings.bin 且是密文
+//   H2 电脑上的比例版没了（相当于电脑重启）：再同步之后按缺失显示原因
+//   H3 进程活着、断网、时间拨快 25 小时：再显示时持仓内容消失，holdings.bin 删掉
+// 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。结束时清掉锁屏密码、恢复自动对时和网络。
+//
+// 用法：
+//   node scripts/device/check_c5.mjs --serial emulator-5554 --apk <调试包> \
+//     --info //wsl.localhost/Ubuntu/tmp/qm_e2e_info.json --ctl //wsl.localhost/Ubuntu/tmp/qm_e2e_ctl
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+const args = process.argv.slice(2)
+const opt = (n) => {
+  const i = args.indexOf(n)
+  return i >= 0 ? args[i + 1] : undefined
+}
+const serial = opt('--serial')
+const apk = opt('--apk')
+const infoPath = opt('--info')
+const ctlPath = opt('--ctl')
+const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
+const PKG = 'app.qmm.client.dev'
+const ACT = `${PKG}/app.qmm.client.MainActivity`
+
+if (!serial || !serial.startsWith('emulator-')) {
+  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
+  process.exit(2)
+}
+for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
+  if (!p || !existsSync(p)) {
+    console.error(`${n} 没有给，或者文件不存在`)
+    process.exit(2)
+  }
+}
+
+const env = { ...process.env, MSYS_NO_PATHCONV: '1' }
+const adb = (a) => execFileSync(ADB, ['-s', serial, ...a], { maxBuffer: 64 * 1024 * 1024, env })
+const sh = (cmd) => adb(['shell', cmd]).toString('utf8')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const info = () => JSON.parse(readFileSync(infoPath, 'utf8'))
+if (sh('getprop ro.kernel.qemu').trim() !== '1') {
+  console.error('这台设备不是模拟器（ro.kernel.qemu 不是 1）。不运行。')
+  process.exit(2)
+}
+
+function screenText() {
+  try {
+    sh('uiautomator dump /sdcard/qm_ui.xml >/dev/null 2>&1')
+    const xml = sh('cat /sdcard/qm_ui.xml')
+    sh('rm -f /sdcard/qm_ui.xml')
+    const nodes = []
+    for (const m of xml.matchAll(/text="([^"]*)"[^>]*class="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)) {
+      nodes.push({ text: m[1], cls: m[2], x: (Number(m[3]) + Number(m[5])) / 2, y: (Number(m[4]) + Number(m[6])) / 2 })
+    }
+    return nodes
+  } catch {
+    return []
+  }
+}
+const allText = () => screenText().map((n) => n.text).join('\n')
+async function waitText(re, ms = 20000) {
+  const end = Date.now() + ms
+  let t = ''
+  while (Date.now() < end) {
+    t = allText()
+    if (re.test(t)) return t
+    await sleep(700)
+  }
+  return t
+}
+/** 点屏幕上文字等于 text（或以它开头）的那一项 */
+async function tap(text, pick = 'last', prefix = false) {
+  const hits = screenText().filter((n) => (prefix ? n.text.startsWith(text) : n.text === text))
+  if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
+  const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
+  sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
+  await sleep(1200)
+}
+/** 往下滑，直到这段文字出现在屏幕的上面六成里 */
+async function scrollTo(re) {
+  const h = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
+  for (let i = 0; i < 14; i++) {
+    const hit = screenText().filter((n) => re.test(n.text)).pop()
+    if (hit && hit.y < h * 0.6) return true
+    sh(`input swipe 540 ${Math.round(h * 0.7)} 540 ${Math.round(h * 0.35)} 300`)
+    await sleep(700)
+  }
+  return false
+}
+function secureFlag() {
+  const out = sh('dumpsys window windows')
+  const i = out.indexOf(`${ACT}}:`)
+  if (i < 0) return null
+  const m = /\bfl=([^\n]*)/.exec(out.slice(i, i + 1500))
+  return m ? /\bSECURE\b/.test(m[1]) : null
+}
+const vault = () => sh(`run-as ${PKG} sh -c 'ls files/vault 2>/dev/null'`).split(/\s+/).filter(Boolean).sort()
+async function restart() {
+  sh(`am force-stop ${PKG}`)
+  await sleep(500)
+  sh(`am start -n ${ACT}`)
+  await sleep(3500)
+}
+function setClockOffset(ms) {
+  adb(['root'])
+  execFileSync(ADB, ['-s', serial, 'wait-for-device'])
+  sh('settings put global auto_time 0')
+  const t = new Date(Date.now() + ms)
+  const p = (n) => String(n).padStart(2, '0')
+  sh(`TZ=UTC date ${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}${p(t.getUTCHours())}${p(t.getUTCMinutes())}${t.getUTCFullYear()}.${p(t.getUTCSeconds())}`)
+}
+function restoreClock() {
+  setClockOffset(0)
+  sh('settings put global auto_time 1')
+}
+
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok })
+  console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
+}
+
+const PIN = '2580'
+let pinSet = false
+
+try {
+  try {
+    adb(['uninstall', PKG])
+  } catch {
+    // 本来就没装
+  }
+  console.log(adb(['install', '-r', apk]).toString().trim().split('\n').pop())
+  sh('svc wifi enable')
+  sh('svc data enable')
+  sh(`am start -n ${ACT}`)
+
+  // ---- P 配对 ----
+  let t = await waitText(/配对这台手机/)
+  writeFileSync(ctlPath, 'paircode')
+  await sleep(2500)
+  const code = info().pairing_code_live
+  const field = screenText().filter((n) => /EditText/.test(n.cls))[0]
+  if (!field) throw new Error('找不到配对码输入框')
+  sh(`input tap ${Math.round(field.x)} ${Math.round(field.y)}`)
+  await sleep(600)
+  sh(`input text ${code}`)
+  await sleep(600)
+  sh('input keyevent 4')
+  await sleep(600)
+  await tap('配对')
+  t = await waitText(/合并 \d+ 条/, 30000)
+  check('P1 配对后经原生 HTTPS 同步到内容', /合并 \d+ 条/.test(t))
+
+  // ---- K 候选和个股详情 ----
+  await tap('候选')
+  t = await waitText(/盘前候选/, 8000)
+  check('K1 候选页有固定声明', /没有任何前瞻证据/.test(t))
+  await scrollTo(/^1\. /)
+  t = allText()
+  check('K2 候选的合成分旁写"等权占位，未经验证"', /等权占位，未经验证/.test(t))
+  await tap('1. ', 'first', true)
+  t = await waitText(/个股详情/, 8000)
+  check('K3 点进个股详情，顶部有固定声明', /个股详情/.test(t) && /没有任何前瞻证据/.test(t))
+  check('K4 先显示"为什么在名单上"', /一、为什么在名单上/.test(t))
+  await scrollTo(/三、什么能证明这是错的/)
+  await scrollTo(/价位层/)
+  t = allText()
+  check('K5 "什么能证明这是错的"三层都在，价位层为空时写原因', /系统层/.test(t) && /个股层/.test(t) && /价位层只在持仓诊断里有/.test(t))
+  await tap('‹ 返回')
+
+  // ---- S 记分牌 ----
+  await tap('裁判')
+  t = await waitText(/记分牌/, 8000)
+  check('S1 记分牌有固定声明', /没有任何前瞻证据/.test(t))
+  await scrollTo(/空着：档位由判定报告给出/)
+  t = allText()
+  check('S2 档位空着并写原因', /空着：档位由判定报告给出/.test(t))
+  await scrollTo(/没有机器可读来源的对象/)
+  await scrollTo(/态势 v4/)
+  t = allText()
+  check('S3 列出没有机器可读来源的对象', /态势 v4/.test(t))
+
+  // ---- R 对账和复盘 ----
+  await tap('今日')
+  await tap('复盘')
+  t = await waitText(/复盘没有导出/, 8000)
+  check('R2 复盘按缺失写原因', /复盘没有导出/.test(t))
+
+  // ---- H 我的持仓（要设锁屏密码才能过解锁门） ----
+  sh(`locksettings set-pin ${PIN}`)
+  pinSet = true
+  await restart()
+  await waitText(/合并 \d+ 条/, 30000)
+  await tap('账本')
+  await tap('我的持仓')
+  await sleep(2500)
+  sh(`input text ${PIN}`)
+  await sleep(500)
+  sh('input keyevent 66')
+  t = await waitText(/诊断动作/, 20000)
+  check('H1 输对锁屏密码之后显示比例版：代码、名称、占比、持有天数、诊断动作', /代码/.test(t) && /占比/.test(t) && /持有天数/.test(t) && /诊断动作/.test(t) && /600000\.SH/.test(t))
+  check('H1b 页面上没有金额类的字', !/金额|市值|股数|成本|盈亏|本金/.test(t))
+  check('H1c 我的持仓页的窗口带 SECURE', secureFlag() === true)
+  const v = vault()
+  const plainHold = sh(`run-as ${PKG} sh -c 'cat files/vault/holdings.bin 2>/dev/null | grep -c -a 600000; true'`).trim()
+  check('H1d vault 里多了 holdings.bin，是密文', v.includes('holdings.bin') && plainHold === '0', `${v.join(' ')}；明文命中 ${plainHold}`)
+
+  // 决策 › 对账（对账不是个人层，不用再输密码；这时已经解锁过了，也无所谓）
+  await tap('决策')
+  await sleep(1500)
+  await tap('对账')
+  t = await waitText(/按时 \d+ \/ 20/, 8000)
+  check('R1 对账：最近 20 个交易日，汇总"按时 N / 20"', /按时 \d+ \/ 20/.test(t), (/(按时 \d+ \/ 20)/.exec(t) ?? [])[1] ?? '')
+
+  // ---- H2 电脑上的比例版没了，再同步 ----
+  writeFileSync(ctlPath, 'holdings_gone')
+  await sleep(2000)
+  await tap('我')
+  await tap('现在同步')
+  await sleep(4000)
+  await tap('账本')
+  await tap('我的持仓')
+  t = await waitText(/还没有生成/, 15000)
+  check('H2 电脑上没有比例版（相当于重启后还没生成）：按缺失写原因', /持仓比例版还没有生成/.test(t) && !/600000\.SH/.test(t))
+  writeFileSync(ctlPath, 'holdings')
+  await sleep(3000)
+  await tap('我')
+  await tap('现在同步')
+  await sleep(4000)
+  await tap('账本')
+  await tap('我的持仓')
+  t = await waitText(/600000\.SH/, 15000)
+  check('H2b 重新生成之后再同步：又显示出来', /600000\.SH/.test(t))
+
+  // ---- H3 进程活着，断网，时间拨快 25 小时 ----
+  const pid0 = sh(`pidof ${PKG}; true`).trim()
+  await tap('纸面')
+  sh('svc wifi disable')
+  sh('svc data disable')
+  await sleep(1500)
+  setClockOffset(25 * 3600 * 1000)
+  await sleep(1500)
+  await tap('我的持仓')
+  await sleep(2500)
+  // 解锁管 5 分钟；时间拨快之后要重新输密码
+  if (/锁屏密码|指纹|确认/.test(allText())) {
+    sh(`input text ${PIN}`)
+    await sleep(500)
+    sh('input keyevent 66')
+  }
+  t = await waitText(/持仓比例版|缓存/, 20000)
+  const pid1 = sh(`pidof ${PKG}; true`).trim()
+  check('H3a 进程没有重启', pid0 !== '' && pid0 === pid1, `${pid0} → ${pid1}`)
+  check('H3b 过了 25 小时：持仓内容消失', !/600000\.SH/.test(t), t.replace(/\s+/g, ' ').slice(0, 160))
+  await sleep(1500)
+  check('H3c holdings.bin 已经删掉', !vault().includes('holdings.bin'), vault().join(' '))
+} catch (e) {
+  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+} finally {
+  try {
+    if (pinSet) sh(`locksettings clear --old ${PIN}`)
+    restoreClock()
+    sh('svc wifi enable')
+    sh('svc data enable')
+    sh(`am force-stop ${PKG}`)
+  } catch {
+    // 收尾失败不影响结论
+  }
+}
+
+const bad = results.filter((r) => !r.ok)
+console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
+process.exit(bad.length === 0 ? 0 : 1)

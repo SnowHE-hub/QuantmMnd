@@ -51,6 +51,17 @@ export function obj(shape: Record<string, Check>): Check {
   }
 }
 
+/** 和 obj 一样，另外不许出现表外的键。用在必须守白名单的地方（持仓比例版） */
+export function exact(shape: Record<string, Check>): Check {
+  const inner = obj(shape)
+  return (x, p) => {
+    const e = inner(x, p)
+    if (e) return e
+    for (const k of Object.keys(x as Record<string, unknown>)) if (!(k in shape)) return `${p}.${k} 不在白名单里`
+    return null
+  }
+}
+
 export function dict(c: Check): Check {
   return (x, p) => {
     if (typeof x !== 'object' || x === null || Array.isArray(x)) return `${p} 不是对象`
@@ -126,6 +137,7 @@ export const vCard = obj({
   labels: arr(str),
   result_visible_at: ts,
   act_deadline: ts,
+  detail: optional(dict(anyValue)),
 })
 
 export const vSectionDoc = obj({
@@ -242,4 +254,140 @@ export const vUsersDecisions = obj({
   incomplete_batches: num,
   voided_batches: obj({ n: num, n_actions: num }),
   mode: str,
+})
+
+// ---- 后端 B5（docs/v2/mobile_export.md 第 12 节） ----
+
+export const vStockIndex = obj({
+  decision_date: date,
+  stocks: arr(obj({ ticker: str, name: nullable(str), file: str, sections: arr(str), has_pillars: bool })),
+  pillars_status: str,
+  pillars_reason: nullable(str),
+})
+
+const between = (lo: number, hi: number): Check => (x, p) => (typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi ? null : `${p} 不在 ${lo} 到 ${hi} 之间`)
+const vDriver = obj({ feature: str, subscore: between(0, 1), direction: oneOfNum(-1, 0, 1), contribution: between(-100, 100) })
+function oneOfNum(...values: number[]): Check {
+  return (x, p) => (typeof x === 'number' && values.includes(x) ? null : `${p} 不在允许的取值里`)
+}
+const vDim = obj({ name: str, score: nullable(between(-1, 101)), coverage: nullable(between(0, 1)), n_available: nullable(str), drivers: arr(vDriver), reason: nullable(str) })
+const vVetoRule = obj({ rule: str, name: str })
+
+export const vStockDoc = obj({
+  ticker: str,
+  name: nullable(str),
+  decision_date: date,
+  on_lists: arr(
+    obj({
+      section: str,
+      title: str,
+      item_id: str,
+      view_ref: viewRef,
+      action: nullable(str),
+      side_class: nullable(str),
+      rationale: nullable(str),
+      evidence_count: num,
+      freeze_state: FROZEN,
+      detail: dict(anyValue),
+    }),
+  ),
+  on_lists_note: nullable(str),
+  evidence_note: nullable(str),
+  pillars: nullable(
+    obj({
+      industry_sw_l1: nullable(str),
+      in_pool: bool,
+      composite_eqw: nullable(between(-1, 101)),
+      composite_note: str,
+      direction_note: nullable(str),
+      raw_value_note: nullable(str),
+      dims: dict(vDim),
+    }),
+  ),
+  pillars_reason: nullable(str),
+  pillars_source: nullable(str),
+  wrong_if: obj({
+    system: arr(str),
+    stock: obj({
+      veto: nullable(obj({ hits: arr(vVetoRule), unknown: arr(vVetoRule), note: nullable(str) })),
+      veto_note: nullable(str),
+      thin_pillars: arr(str),
+      risk_flags: arr(obj({ kind: str, text: str })),
+      brain: arr(obj({ action: nullable(str), rationale: nullable(str), item_id: str })),
+    }),
+    price: anyValue,
+    price_note: nullable(str),
+    mine_note: nullable(str),
+  }),
+  prices: anyValue,
+  prices_note: nullable(str),
+})
+
+export const vScoreboard = obj({
+  prereg: str,
+  alpha_one_sided: nullable(num),
+  z_downgrade: nullable(num),
+  rows: arr(
+    obj({
+      object: str,
+      horizon: nullable(str),
+      forward_since: nullable(date),
+      segment_weeks: nullable(num),
+      looks_at_segments: nullable(arr(num)),
+      look_boundaries: nullable(dict(num)),
+      research_ic: nullable(num),
+      breakeven_ic: nullable(num),
+      min_weeks_to_decide: nullable(num),
+      tier: nullable(str),
+      tier_note: nullable(str),
+      forward: nullable(num),
+      forward_note: nullable(str),
+      trials: nullable(num),
+      trials_note: nullable(str),
+    }),
+  ),
+  not_available: arr(obj({ object: str, reason: str })),
+  order_note: nullable(str),
+})
+
+const CELL = oneOf('按时', '晚到', '补跑', '失败', '未运行', '未知')
+export const vReconcile = obj({
+  promise: arr(str),
+  days: arr(
+    obj({
+      date,
+      cell: CELL,
+      reason: nullable(str),
+      arrived_at: nullable(ts),
+      result_visible_at: nullable(ts),
+      frozen_ok: nullable(num),
+      frozen_sections: nullable(num),
+      frozen_backfilled: nullable(num),
+    }),
+  ),
+  n_days: num,
+  on_time: num,
+  by_cell: dict(num),
+  frozen_note: nullable(str),
+  cell_note: nullable(str),
+})
+
+// 持仓比例版：键恰好是白名单 hr-1 里的那几个，多一个键（例如任何金额字段）整份拒收（裁决 D3）
+const TICKER_RE = /^\d{6}\.(SH|SZ|BJ)$/
+const vTicker: Check = (x, p) => (typeof x === 'string' && TICKER_RE.test(x) ? null : `${p} 不是股票代码`)
+const vHoldingRow = exact({
+  ticker: vTicker,
+  name: str,
+  weight_pct: nullable(between(0, 100)),
+  holding_days: nullable((x, p) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 36500 ? null : `${p} 不是持有天数`)),
+  action: str,
+})
+export const vHoldingsPage = exact({ as_of: date, whitelist: oneOf('hr-1'), holdings: arr(vHoldingRow) })
+export const vHoldingsData = exact({
+  page: vHoldingsPage,
+  page_raw: str,
+  view: nullable(exact({ page: str, decision_date: date, digest: str })),
+  items: arr(exact({ ticker: vTicker, decision_item_id: str })),
+  recordable: bool,
+  notes: arr(str),
 })

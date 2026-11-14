@@ -5,6 +5,20 @@ import type { ActionRequest, SyncLatest, UsersDecisions, UsersToday } from '../s
 import { vSyncLatest, vUsersDecisions, vUsersToday } from '../src/contract/validate'
 import { GatewayError, newIdem } from '../src/data/gateway'
 import { isCodeless4xx, isRefusal } from '../src/data/recorder'
+import { holdingsView, parseHoldings } from '../src/data/holdings'
+import { stockIndex } from '../src/data/stocks'
+import { vReconcile, vScoreboard, vStockDoc, vStockIndex } from '../src/contract/validate'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createElement } from 'react'
+import { StockDetail } from '../src/pages/StockDetail'
+import { Scoreboard } from '../src/pages/Scoreboard'
+import { Reconcile } from '../src/pages/Reconcile'
+import { Review } from '../src/pages/Review'
+import { phoneExpected } from '../src/contract/calendar'
+import type { TradingCalendar } from '../src/contract/types'
+import { vCalendar as vCal } from '../src/contract/validate'
+import { readFileSync as rf } from 'node:fs'
+import { join } from 'node:path'
 import { makeClock, readDoc, type Bundle } from '../src/data/snapshot'
 import { buildToday } from '../src/data/today'
 import { GwClient, HttpGateway, fetchTransport, memoryDeviceStore, pair, type DeviceStore, type Transport } from '../src/net/client'
@@ -39,6 +53,7 @@ interface Info {
   port_uc?: number
   exports?: number
   export_error?: string
+  holdings_dir?: string | null
 }
 
 d('对着本机的后端网关端到端联调', () => {
@@ -274,6 +289,66 @@ d('对着本机的后端网关端到端联调', () => {
     const r = (await gw.act({ idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did: '不照做', client: '0.1.0' })).data!
     expect(r.timing).toBe('late')
     expect(r.n).toBe(card.n_items)
+  })
+
+  it('后端 B5：个股目录和个股文件、记分牌、对账都过得了结构校验，复盘是 missing；页面用真数据画得出来，没有禁用词，没有红绿', async () => {
+    const at = (t: string, f: string) => readDoc<unknown>(bundle, t as 'judge', f, (() => null) as never)
+    const idx = readDoc<unknown>(bundle, 'research', 'stocks.json', vStockIndex)!
+    expect(idx.env.status).toBe('ok')
+    const stocks = stockIndex(bundle)
+    expect(stocks.size).toBeGreaterThan(0)
+    for (const st of stocks.values()) {
+      const doc = readDoc<unknown>(bundle, 'research', st.file, vStockDoc)!
+      expect([st.file, doc.env.status, doc.env.reason]).toEqual([st.file, 'ok', null])
+    }
+    expect(readDoc<unknown>(bundle, 'judge', 'scoreboard.json', vScoreboard)!.env.status).toBe('ok')
+    expect(readDoc<unknown>(bundle, 'judge', 'reconcile_system.json', vReconcile)!.env.status).toBe('ok')
+    expect(at('research', 'review.json')!.env.status).toBe('missing')
+    // 用合成世界的"现在"画页面
+    const clock = makeClock(bundle, new Date(info.now))
+    const sync = { online: true, last_sync_at: info.now }
+    const words: string[] = JSON.parse(rf(join(__dirname, '..', 'scripts', 'forbidden_words.json'), 'utf8')).words
+    const RED_GREEN = /\b(bg|text|border)-(ok|bad|red|green|emerald|rose|lime)(-|\b)/
+    const pages = [
+      ...[...stocks.keys()].map((t) => createElement(StockDetail, { bundle, clock, sync, ticker: t, onBack: () => undefined })),
+      createElement(Scoreboard, { bundle, clock, sync }),
+      createElement(Reconcile, { bundle, clock, sync }),
+      createElement(Review, { bundle, clock, sync }),
+    ]
+    // 这个文件跑在 node 环境里：页面用服务端渲染成 HTML 再查
+    for (const el of pages) {
+      const html = renderToStaticMarkup(el)
+      const text = html.replace(/<[^>]+>/g, '')
+      expect(words.filter((w) => text.includes(w))).toEqual([])
+      expect(RED_GREEN.test(html)).toBe(false)
+    }
+    const rec = renderToStaticMarkup(createElement(Reconcile, { bundle, clock, sync }))
+    expect(rec.match(/data-testid="cell"/g)).toHaveLength(20)
+  })
+
+  it('后端 B5：持仓比例版单独一条路由；哈希对得上，只有白名单的五个字段；电脑上没有时 200 加 missing', async () => {
+    if (!info.holdings_dir || !CTL_PATH) return
+    const r = await a.request('GET', '/m/v1/me/holdings_ratio.json')
+    expect(r.headers['x-qm-sha256']).toBe(await sha256Hex(r.bytes))
+    const p = parseHoldings(new TextDecoder().decode(r.bytes))
+    expect(p.ok).toBe(true)
+    if (!p.ok) return
+    expect(p.doc.status).toBe('ok')
+    expect(p.doc.data!.page.holdings.length).toBe(3)
+    for (const row of p.doc.data!.page.holdings) expect(Object.keys(row).sort()).toEqual(['action', 'holding_days', 'name', 'ticker', 'weight_pct'])
+    const cal = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCal)!.env.data!
+    expect(holdingsView(p.doc, phoneExpected(cal, new Date(info.now))).kind).toBe('ok')
+    // 电脑重启后还没重新生成
+    writeFileSync(CTL_PATH, 'holdings_gone')
+    await sleep(1500)
+    const m = await a.request('GET', '/m/v1/me/holdings_ratio.json')
+    const pm = parseHoldings(new TextDecoder().decode(m.bytes))
+    expect(pm.ok && pm.doc.status).toBe('missing')
+    expect(pm.ok && pm.doc.reason).toContain('还没有生成')
+    writeFileSync(CTL_PATH, 'holdings')
+    await sleep(2500)
+    const back = parseHoldings(new TextDecoder().decode((await a.request('GET', '/m/v1/me/holdings_ratio.json')).bytes))
+    expect(back.ok && back.doc.status).toBe('ok')
   })
 
   it('吊销：下一个请求收到 401 revoked，密钥被清掉，上层被通知，之后不再发请求', async () => {

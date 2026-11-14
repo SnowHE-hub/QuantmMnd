@@ -844,3 +844,65 @@ describe('颜色：不用红绿表示好坏', () => {
     }
   })
 })
+
+describe('C5：联网模式下的新页面', () => {
+  async function ready() {
+    mount()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+  }
+
+  it('我的持仓：过了解锁门才画，五列，内容来自网关的比例版；页面要求禁止截图', async () => {
+    await ready()
+    secure.asked.length = 0
+    tab('账本')
+    fireEvent.click(screen.getByText('我的持仓'))
+    await settle()
+    expect(secure.asked).toContain(true)
+    expect(unlockCalls).toBe(1)
+    expect(screen.getByTestId('holdings').dataset.view).toBe('shown')
+    expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
+    expect(screen.getByTestId('holdings').textContent).toContain('示例甲')
+  })
+
+  it('我的持仓：不重启应用，过了 24 小时再显示时内容消失、落地的那份删掉', async () => {
+    await ready()
+    gw.flags.down = true
+    tab('账本')
+    fireEvent.click(screen.getByText('我的持仓'))
+    await settle()
+    expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
+    now = new Date(now.getTime() + 25 * 3600 * 1000)
+    // 换到纸面再换回来：重新显示
+    fireEvent.click(screen.getByText('纸面'))
+    fireEvent.click(screen.getByText('我的持仓'))
+    expect(screen.queryAllByTestId('holding-row')).toHaveLength(0)
+    await waitFor(() => expect(plat.store.names()).not.toContain('holdings'), { timeout: 5000 })
+  })
+
+  it('今日 › 候选 › 点一只进个股详情，返回；点标签也回到标签本身', async () => {
+    await ready()
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    expect(screen.getByTestId('stock-detail').textContent).toContain('EX50')
+    expect(screen.getByTestId('fixed-statement')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stock-back'))
+    expect(screen.queryByTestId('stock-detail')).toBeNull()
+    fireEvent.click(screen.getAllByTestId('candidate')[1])
+    tab('裁判')
+    expect(screen.queryByTestId('stock-detail')).toBeNull()
+    expect(screen.getByTestId('scoreboard')).toBeTruthy()
+  })
+
+  it('决策 › 对账：对账不问指纹（只有系统自己的运行情况）；复盘写缺失原因', async () => {
+    await ready()
+    tab('决策')
+    await settle()
+    fireEvent.click(screen.getByTestId('sub-reconcile'))
+    expect(screen.getAllByTestId('cell')).toHaveLength(20)
+    tab('今日')
+    fireEvent.click(screen.getByTestId('sub-review'))
+    expect(screen.getByTestId('review').dataset.view).toBe('missing')
+  })
+})

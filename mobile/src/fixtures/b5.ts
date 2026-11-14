@@ -1,0 +1,211 @@
+// 示例快照里后端 B5 的几份文件：个股详情目录和个股文件、记分牌、系统承诺对账、复盘。全部是编的。
+// 形状照 docs/v2/mobile_export.md 第 12 节，以及 v2/app-backend-b5 用它自己的合成数据导出的文件。
+// 另有一份示例的持仓比例版（mobile_gateway.md 6.4），只有白名单 hr-1 的五个字段，代码和名称都是编的。
+
+import { DAYS, dumps, env, type J } from './build'
+
+const SRC = '示例快照（fixture），不是系统输出'
+void SRC
+
+const PILLARS: [string, string][] = [
+  ['fundamental', '基本面'],
+  ['events', '消息事件'],
+  ['flow', '资金情绪'],
+  ['price', '量价波动'],
+]
+
+/** 个股详情的文件名：代码小写、点换成下划线（与后端 stock_file 相同） */
+export function stockFile(ticker: string): string {
+  return `stock_${ticker.toLowerCase().replace(/\./g, '_')}.json`
+}
+
+/** 盘前候选卡片的细节（排名、合成分等）。第 0 只带一个风险标记 */
+export function candidateDetail(k: number): J {
+  return { rank: k + 1, composite: 72.5 - k, composite_label: null, ens_pct: Math.round((0.97 - k / 100) * 100) / 100, industry: '示例行业', weight: null, risk_flags: k === 0 ? [{ kind: 'event', text: '示例风险标记' }] : [], confidence: null }
+}
+
+interface Pick {
+  t: string
+  name: string
+  section: string
+  title: string
+  ref: string
+  action: string
+  side: string
+  rationale: string | null
+  evidence: number
+  detail: J
+  inPool: boolean
+  thin: boolean
+}
+
+export function addB5(put: (tree: string, name: string, doc: J) => void, D: string, E: string, gen: string, pillarsFile: boolean): void {
+  const e = (status: string, data: J, reason: string | null = null, labels: string[] = [], notes: string[] = []) => env(status, D, E, gen, data, reason, labels, notes)
+  // 名单上的票：候选 EX50 到 EX59，大脑 EX41、EX42。
+  // EX50 有一个否决"无法核查"项和一维覆盖不足；EX51 不在研究池；EX41、EX42 有大脑标记。
+  const picks: Pick[] = []
+  for (let k = 0; k < 10; k++)
+    picks.push({ t: `EX5${k}`, name: `示例5${k}`, section: 'premarket', title: '盘前候选', ref: 'c3d4e5f607182930', action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, detail: candidateDetail(k), inPool: k !== 1, thin: k === 0 })
+  for (const i of [1, 2])
+    picks.push({ t: `EX4${i}`, name: `示例4${i}`, section: 'brain', title: '大脑标记', ref: 'b2c3d4e5f6071829', action: '提示', side: 'risk', rationale: null, evidence: 1, detail: {}, inPool: true, thin: false })
+  const noFile = `${D} 没有四维评分文件。最近一份是 2026-11-20，不拿它顶替`
+  const index: J[] = []
+  for (const s of picks) {
+    const hasPillars = pillarsFile && s.inPool
+    const dims: { [k: string]: J } = {}
+    const thin: string[] = []
+    PILLARS.forEach(([key, cn], j) => {
+      const isThin = s.thin && key === 'events'
+      if (isThin) thin.push(cn)
+      dims[key] = {
+        name: cn,
+        score: isThin ? null : 60 + j * 3.5,
+        coverage: isThin ? 0.375 : 0.875,
+        n_available: isThin ? '3/8' : '7/8',
+        drivers: isThin ? [] : [0, 1, 2].map((d) => ({ feature: `${key.slice(0, 1)}_${'abc'[d]}`, subscore: Math.round((0.9 - d * 0.1) * 10) / 10, direction: d === 2 ? -1 : 1, contribution: 12.5 - d * 2 })),
+        reason: isThin ? '可用子项不足一半（覆盖率低于 50%），这一维不给分' : null,
+      }
+    })
+    const pillars: J = hasPillars
+      ? {
+          industry_sw_l1: '示例行业',
+          in_pool: true,
+          composite_eqw: 63.25,
+          composite_note: '四维合成分是等权占位，未经验证',
+          direction_note: '方向是常规解读，不是已验证的预测方向',
+          raw_value_note: '子项的原值没有导出：导出不读子项的单位表，分不出哪些原值是价位，所以一律只给子项分、方向和贡献',
+          dims,
+        }
+      : null
+    const veto: J = hasPillars ? { hits: [], unknown: s.thin ? [{ rule: 'veto_holder_reduction', name: '大股东减持' }] : [], note: '“无法核查”不算未命中' } : null
+    const flags = ((s.detail as { risk_flags?: J[] }).risk_flags ?? []) as J[]
+    const data: J = {
+      ticker: s.t,
+      name: s.name,
+      decision_date: D,
+      on_lists: [
+        {
+          section: s.section,
+          title: s.title,
+          item_id: `${D}:${s.section}:${s.t}:${s.action}`,
+          view_ref: { ref_kind: 'freeze', ref: s.ref },
+          action: s.action,
+          side_class: s.side,
+          rationale: s.rationale,
+          evidence_count: s.evidence,
+          freeze_state: '实时冻结',
+          detail: s.detail,
+        },
+      ],
+      on_lists_note: '以下是冻结时的版本',
+      evidence_note: '证据编号没有导出：卡片的白名单只放条数',
+      pillars,
+      pillars_reason: hasPillars ? null : pillarsFile ? '这只票不在今天的研究池，四维评分不计算' : noFile,
+      pillars_source: '当日的四维评分文件（夜间生产算好的，不是冻结版）',
+      wrong_if: {
+        system: ['产生盘前名单的模型，前瞻判定还没有结论；档位和看点见记分牌', '降级线和下线线是预登记写定的，不由页面推断；数值见记分牌'],
+        stock: {
+          veto,
+          veto_note: veto === null ? '没有当日评分，否决命中和无法核查项给不出' : null,
+          thin_pillars: thin,
+          risk_flags: flags,
+          brain: s.section === 'brain' ? [{ action: s.action, rationale: '示例大脑备注（由字段拼出）', item_id: `${D}:brain:${s.t}:${s.action}` }] : [],
+        },
+        price: null,
+        price_note: '价位层只在持仓诊断里有，公开的个股详情没有',
+        mine_note: '我写下的证伪条件在我自己的决策日志里，不在这个文件里',
+      },
+      prices: null,
+      prices_note: '走势没有导出：导出不读行情文件',
+    }
+    put('research', stockFile(s.t), e('ok', data, null, hasPillars ? ['待验证'] : [], ['“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版', '四维合成分是等权占位，未经验证']))
+    index.push({ ticker: s.t, name: s.name, file: stockFile(s.t), sections: [s.section], has_pillars: hasPillars })
+  }
+  put('research', 'stocks.json', e('ok', { decision_date: D, stocks: index, pillars_status: pillarsFile ? 'ok' : 'missing', pillars_reason: pillarsFile ? null : noFile }))
+
+  const row = (object: string, horizon: string, seg: number, looks: number[], bounds: J, ric: number, be: number): J => ({
+    object,
+    horizon,
+    forward_since: '2026-10-14',
+    segment_weeks: seg,
+    looks_at_segments: looks,
+    look_boundaries: bounds,
+    research_ic: ric,
+    breakeven_ic: be,
+    min_weeks_to_decide: 26,
+    tier: null,
+    tier_note: '档位由判定报告给出，导出不推断；现在没有读到判定报告',
+    forward: null,
+    forward_note: '前瞻数不显示：导出不计算前瞻标签；两次看点之间按预登记也不该显示',
+    trials: null,
+    trials_note: '未计算',
+  })
+  // 记分牌的来源是预登记的常数文件，as_of 照后端写应到日
+  put(
+    'judge',
+    'scoreboard.json',
+    env('ok', E, E, gen, {
+      prereg: 'M1 前瞻判定的预登记',
+      alpha_one_sided: 0.0125,
+      z_downgrade: 1.645,
+      rows: [row('ENS20', '20d', 4, [4, 8, 12, 16], { '4': 4.5877, '8': 3.244, '12': 2.6487, '16': 2.2939 }, 0.1454, 0.114), row('ENS63', '63d', 13, [4, 8], { '4': 3.1815, '8': 2.2497 }, 0.1548, 0.081)],
+      not_available: [
+        { object: '相对 Ridge 的增益', reason: '没有机器可读的来源：结论只在 M1 材料的文字里' },
+        { object: '退出规则 X1 对 X0', reason: '没有接：竞技场的确认性结论要读竞技场的批次产物，导出本阶段不读它' },
+        { object: '四维合成', reason: '没有机器可读的来源：前瞻还没有判定文件' },
+        { object: '态势 v4', reason: '没有机器可读的来源：影子运行，没有判定文件' },
+      ],
+      order_note: '按对象名排，不按收益排',
+    }),
+  )
+
+  // 对账：最近 20 个交易日，六种格子都出现
+  const days = DAYS.filter((d) => d <= E).slice(-20)
+  const pattern = ['未知', '未知', '未运行', '按时', '按时', '晚到', '按时', '补跑', '按时', '失败', '按时', '按时', '按时', '晚到', '按时', '按时', '按时', '按时', '按时', '按时']
+  const why: Record<string, string | null> = { 按时: null, 晚到: '产物在结果可见之后才到齐', 补跑: '结果可见之后才开始运行', 失败: '这一天的数据更新没有完成', 未运行: '运行记录里没有这一天', 未知: '运行记录够不着这一天' }
+  const recDays = days.map((d, i) => {
+    const c = pattern[pattern.length - days.length + i]
+    const has = c === '按时' || c === '晚到' || c === '补跑'
+    return { date: d, cell: c, reason: why[c], arrived_at: has ? `${d}T23:40:00+08:00` : null, result_visible_at: `${d}T09:25:00+08:00`, frozen_ok: has ? 4 : 0, frozen_sections: has ? 4 : 0, frozen_backfilled: c === '补跑' ? 1 : 0 }
+  })
+  const byCell: { [k: string]: J } = {}
+  for (const c of ['失败', '按时', '晚到', '未知', '未运行', '补跑']) byCell[c] = recDays.filter((x) => x.cell === c).length
+  put(
+    'judge',
+    'reconcile_system.json',
+    e('ok', {
+      promise: ['每个交易日的产物在结果可见前到齐', '各段都冻结', '冻结是实时的，不是补建的'],
+      days: recDays as J[],
+      n_days: recDays.length,
+      on_time: byCell['按时'],
+      by_cell: byCell,
+      frozen_note: null,
+      cell_note: '“未运行”只说明运行记录里没有这一天，说明不了原因（关机、补跑没有发生等），所以不写成“关机”',
+    }),
+  )
+  put('research', 'review.json', env('missing', null, E, gen, null, '复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算'))
+}
+
+/** 示例里的持仓比例版。代码是常见格式的编号，名称是编的，不是任何人的持仓 */
+export function exampleHoldings(asOf: string, gen: string): string {
+  const page = {
+    as_of: asOf,
+    holdings: [
+      { action: '坚定持有', holding_days: 31, name: '示例甲', ticker: '600000.SH', weight_pct: 46.2 },
+      { action: '分批止盈', holding_days: 12, name: '示例乙', ticker: '300750.SZ', weight_pct: 38.5 },
+      { action: '止损卖出', holding_days: 5, name: '示例丙', ticker: '688981.SH', weight_pct: null },
+    ],
+    whitelist: 'hr-1',
+  }
+  // page_raw 照后端：键排序、紧凑写法
+  const pageRaw = JSON.stringify(JSON.parse(dumps(page as J)))
+  return JSON.stringify({
+    as_of: asOf,
+    data: { items: [], notes: ['旁路事件的开关没有打开：这一版没有事件，这些行不能记录'], page, page_raw: pageRaw, recordable: false, view: null },
+    generated_at: gen,
+    reason: null,
+    schema_version: 1,
+    source: '站长持仓的一次性任务（比例版，字段白名单 hr-1）',
+    status: 'ok',
+  })
+}
