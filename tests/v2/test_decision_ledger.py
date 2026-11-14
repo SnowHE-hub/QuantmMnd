@@ -2614,6 +2614,8 @@ def test_b10_every_english_money_word_blocks_before_a_colon_and_in_the_window(wo
     _blocks(f"{word.upper()}:853492")
     _blocks(f"{word} 853492 点")
     _blocks(f"total_{word}:853492")
+    _blocks(f"total{word.capitalize()}:853492")                                          # 驼峰：AMOUNT_RE 的 aum 规则看不到 totalAum
+    _blocks(f"{word}-853492")                                                            # 连字符同冒号（事后改动 24.7）
 
 
 @pytest.mark.parametrize("text", ["NAV:853492", "cash:853492", "PnL:853492", "cost:853492", "balance:853492", "持仓市值NAV:853492", "totalCash:853492",
@@ -2624,7 +2626,8 @@ def test_b10_k1_money_label_before_a_colon_is_not_an_id(text):
 
 
 @pytest.mark.parametrize("text", ["localhost:12345", "run:12345", "seq:12345", "pid:54321", "10:30:12345", "navigation:12345", "freeze:1234567890",
-                                  "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "item 2026-11-06:paper_orders:600000.SH"])
+                                  "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "item 2026-11-06:paper_orders:600000.SH",
+                                  "pillars-v4-12345", "run-12345", "2026-11-06", "navigation-12345", "v2-2026-10-25"])
 def test_b10_ids_after_a_colon_still_pass(text):
     _passes(text)
 

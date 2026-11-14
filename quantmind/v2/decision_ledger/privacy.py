@@ -149,7 +149,7 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
             continue                                             # 百分比；点位、条数、天数这类计数和单位（事后改动 22.1、23.2）
         if s >= 2 and t[s - 1] in "-:" and t[s - 2].isascii() and t[s - 2].isalnum():
             w = re.search(r"[A-Za-z0-9_]+$", t[:s - 1])
-            if not (t[s - 1] == ":" and eng_money(w.group(0))):  # 冒号前是英文资金词（NAV:853492）照常算（事后改动 24.1）
+            if not eng_money(w.group(0)):                        # 冒号或连字符前是英文资金词（NAV:853492、cash-853492）照常算（事后改动 24.1、24.7）
                 continue                                         # 编号里的一段：2026-11-06、pillars-v4-12345、localhost:12345（冒号见 23.7 第 3 条）
         out.append((s, m.end()))
     return out
