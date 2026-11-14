@@ -1205,6 +1205,71 @@
    "text": "\u096e\u096b\u0969\u096a\u096f\u0968",
    "hit": true,
    "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "\u0666\u0660\u0660\u0665\u0661\u0669",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "\u0662\u0660\u0662\u0666\u0661\u0661\u0660\u0666",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "\u0660\u0660\u0667\u0660\u0660",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "890000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "860000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "430000",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "920000",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "000100",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "004000",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "302000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "602000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "604000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "690000",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
   }
  ]
 }

@@ -525,6 +525,8 @@ export interface HoldingRow {
   weight_pct: number | null
   holding_days: number | null
   action: string
+  /** 白名单 hr-2 才有：触发的规则编号（只有编号，没有说明文字）。页面不显示它 */
+  rules?: string[]
 }
 
 /** GET /m/v1/me/holdings_ratio.json 的 data（mobile_gateway.md 6.4） */

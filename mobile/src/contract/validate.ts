@@ -375,14 +375,31 @@ export const vReconcile = obj({
 // 持仓比例版：键恰好是白名单 hr-1 里的那几个，多一个键（例如任何金额字段）整份拒收（裁决 D3）
 const TICKER_RE = /^\d{6}\.(SH|SZ|BJ)$/
 const vTicker: Check = (x, p) => (typeof x === 'string' && TICKER_RE.test(x) ? null : `${p} 不是股票代码`)
-const vHoldingRow = exact({
+const rowShape = {
   ticker: vTicker,
   name: str,
   weight_pct: nullable(between(0, 100)),
-  holding_days: nullable((x, p) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 36500 ? null : `${p} 不是持有天数`)),
+  holding_days: nullable((x: unknown, p: string) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 36500 ? null : `${p} 不是持有天数`)),
   action: str,
-})
-export const vHoldingsPage = exact({ as_of: date, whitelist: oneOf('hr-1'), holdings: arr(vHoldingRow) })
+}
+// hr-2（后端 v2/app-backend-b7，预登记 W21、W22）多一个 rules：触发的规则编号，只有编号。R 后面只有一位数字（可以再跟一个 b），
+// 下划线之后只许小写字母和下划线，编号里不许再有数字；最多 20 个，不重复（照后端 ratio.RULE_RE、MAX_RULES）
+const RULE_RE = /^R\db?_[a-z_]{1,40}$/
+const vRules: Check = (x, p) => {
+  if (!Array.isArray(x)) return `${p} 不是列表`
+  if (x.length > 20) return `${p} 超过 20 个`
+  if (new Set(x).size !== x.length) return `${p} 有重复`
+  for (let i = 0; i < x.length; i++) if (typeof x[i] !== 'string' || !RULE_RE.test(x[i])) return `${p}[${i}] 不是规则编号`
+  return null
+}
+const vHoldingRowHr1 = exact(rowShape)
+const vHoldingRowHr2 = exact({ ...rowShape, rules: vRules })
+/** 页面：白名单 hr-1 的行恰好五个键；hr-2 的行恰好六个键（多 rules）。别的版本号不认 */
+export const vHoldingsPage: Check = (x, p) => {
+  const w = (x as { whitelist?: unknown } | null)?.whitelist
+  if (w === 'hr-2') return exact({ as_of: date, whitelist: oneOf('hr-2'), holdings: arr(vHoldingRowHr2) })(x, p)
+  return exact({ as_of: date, whitelist: oneOf('hr-1'), holdings: arr(vHoldingRowHr1) })(x, p)
+}
 // 记录编号和摘要只许约定的字符集和长度（Judge C5 复核的 F-1）：它们不显示，但会落地，不能借它们夹带文字
 const pattern = (re: RegExp, what: string): Check => (x, p) => (typeof x === 'string' && re.test(x) ? null : `${p} 不是${what}`)
 const vRowId = pattern(/^pv:[0-9a-f]{16}:[0-9a-f]{16}$/, '记录编号（pv:16 位十六进制:16 位十六进制）')

@@ -6,6 +6,7 @@ import { vSyncLatest, vUsersDecisions, vUsersToday } from '../src/contract/valid
 import { GatewayError, newIdem } from '../src/data/gateway'
 import { isCodeless4xx, isRefusal } from '../src/data/recorder'
 import { holdingsView, parseHoldings } from '../src/data/holdings'
+import { findViolation } from '../src/contract/privacy'
 import { stockIndex } from '../src/data/stocks'
 import { vReconcile, vScoreboard, vStockDoc, vStockIndex } from '../src/contract/validate'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -264,11 +265,12 @@ d('对着本机的后端网关端到端联调', () => {
     expect(ver).toMatchObject({ httpStatus: 422, code: 'version', fromGateway: true })
     // 主控 C4：带网关代号的 4xx 才算被拒
     expect(isRefusal(ver)).toBe(true)
-    // 真网关的这一条 422 没有代号：客户端不当作被拒，按可重试计次（连续几次后移到"需处理"）
+    // 后端 B6 起每个 4xx 都带代号（cfbda49）：这一条 422 现在也有代号，按被拒处理；没有代号的计次兜底仍然保留
     const bad = await gw.act({ ...base, idem: 'ABC' }).catch((x: unknown) => x)
-    expect(bad).toMatchObject({ httpStatus: 422, code: null, fromGateway: true })
-    expect(isRefusal(bad)).toBe(false)
-    expect(isCodeless4xx(bad)).toBe(true)
+    expect(bad).toMatchObject({ httpStatus: 422, fromGateway: true })
+    expect(typeof (bad as { code: unknown }).code === 'string' && (bad as { code: string }).code !== '').toBe(true)
+    expect(isRefusal(bad)).toBe(true)
+    expect(isCodeless4xx(bad)).toBe(false)
   })
 
   it('过期口径：几天之后，网关的 sync/latest 说 overdue，手机自己按日历和应到时刻也判陈旧', async () => {
@@ -326,6 +328,22 @@ d('对着本机的后端网关端到端联调', () => {
     expect(rec.match(/data-testid="cell"/g)).toHaveLength(20)
   })
 
+  it('后端 B7：同步下来的每一个快照文件、持仓比例版，过客户端的金额检查都不命中（照抄后端隐私闸之后不误拦真实形状）', async () => {
+    const hits: string[] = []
+    for (const [k, raw] of Object.entries(bundle.files)) {
+      const v = findViolation(JSON.parse(raw))
+      if (v) hits.push(`${k}：${v}`)
+    }
+    expect(hits).toEqual([])
+    expect(Object.keys(bundle.files).length).toBeGreaterThan(10)
+    if (info.holdings_dir) {
+      const r = await a.request('GET', '/m/v1/me/holdings_ratio.json')
+      const p = parseHoldings(new TextDecoder().decode(r.bytes))
+      expect(p.ok ? '' : p.reason).toBe('')
+      expect(findViolation(JSON.parse(new TextDecoder().decode(r.bytes)).data.page)).toBeNull()
+    }
+  })
+
   it('后端 B5：持仓比例版单独一条路由；哈希对得上，只有白名单的五个字段；电脑上没有时 200 加 missing', async () => {
     if (!info.holdings_dir || !CTL_PATH) return
     const r = await a.request('GET', '/m/v1/me/holdings_ratio.json')
@@ -335,7 +353,9 @@ d('对着本机的后端网关端到端联调', () => {
     if (!p.ok) return
     expect(p.doc.status).toBe('ok')
     expect(p.doc.data!.page.holdings.length).toBe(3)
-    for (const row of p.doc.data!.page.holdings) expect(Object.keys(row).sort()).toEqual(['action', 'holding_days', 'name', 'ticker', 'weight_pct'])
+    // 白名单 hr-1 是五个字段；后端 B7 起是 hr-2，多一个 rules（触发的规则编号）
+    const want = p.doc.data!.page.whitelist === 'hr-2' ? ['action', 'holding_days', 'name', 'rules', 'ticker', 'weight_pct'] : ['action', 'holding_days', 'name', 'ticker', 'weight_pct']
+    for (const row of p.doc.data!.page.holdings) expect(Object.keys(row).sort()).toEqual(want)
     const cal = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCal)!.env.data!
     expect(holdingsView(p.doc, phoneExpected(cal, new Date(info.now))).kind).toBe('ok')
     // 电脑重启后还没重新生成

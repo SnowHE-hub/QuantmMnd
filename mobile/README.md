@@ -130,7 +130,7 @@ v1 的记录弹层没有任何文字输入框。证伪条件只有四个预制�
 | 待发队列 | `files/vault/queue.bin` | 同上 |
 | 没记成的记录 | `files/vault/parked.bin` | 同上。被电脑明确拒绝的，和试了几次没有结果、等用户处理的。用户点掉才删 |
 | 发成功的回执 | `files/vault/receipts.bin` | 同上。在快照的决策日志里出现（按序号加哈希对）或满 7 天后删掉 |
-| 持仓比例版 | `files/vault/holdings.bin` | 同上。只留 24 小时，和快照一样冷启动、每次显示、定时器、回到前台、同步失败时都查；只收白名单 hr-1 的五个字段，多一个键整份不落地 |
+| 持仓比例版 | `files/vault/holdings.bin` | 同上。只留 24 小时，和快照一样冷启动、每次显示、定时器、回到前台、同步失败时都查；只收白名单 hr-1 的五个字段或 hr-2 的六个字段，多一个键整份不落地 |
 | 使用计数 | `files/vault/usage.bin` | 同上。只有打开次数和停留时间，不上传 |
 | 提醒设置 | `shared_prefs/qm_alarm.xml` | 不加密：只有开关、两个钟点、日期名单和几个时刻，没有任何内容。闹钟到点时进程不在，接收器要能直接读它 |
 | 配对码 | 不落地 | 只在配对那一次请求里用 |
@@ -274,7 +274,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
 **我的持仓（比例版）**：
 
-- 不在快照里，单独一条路由。每次快照同步成功之后取一次；响应头的 `X-QM-Sha256` 要和字节对上，**缺了也拒收**（和快照同一个口径；只有网关的 `missing`、`failed` 答复没有内容，可以不带，Judge C5 I-5）；原文里有**重复的键**整份拒收；内容要过白名单 hr-1（`src/data/holdings.ts`）：外层只许 `schema_version, status, reason, as_of, generated_at, source, data`，`data` 只许 `page, page_raw, view, items, recordable, notes`，`page` 只许 `as_of, whitelist, holdings`，每行只许 `ticker, name, weight_pct, holding_days, action`。**多一个键（例如任何金额字段）整份拒收、不落地**，页面写明原因，手上原来那份不动。`page_raw` 要和 `page` 是同一份内容，原文原样保存。
+- 不在快照里，单独一条路由。每次快照同步成功之后取一次；响应头的 `X-QM-Sha256` 要和字节对上，**缺了也拒收**（和快照同一个口径；只有网关的 `missing`、`failed` 答复没有内容，可以不带，Judge C5 I-5）；原文里有**重复的键**整份拒收；内容要过白名单 hr-1（`src/data/holdings.ts`）：外层只许 `schema_version, status, reason, as_of, generated_at, source, data`，`data` 只许 `page, page_raw, view, items, recordable, notes`，`page` 只许 `as_of, whitelist, holdings`，每行只许 `ticker, name, weight_pct, holding_days, action`（白名单 hr-1），或者再加一个 `rules`（hr-2，后端 B7 起：触发的规则编号，只有编号，照后端 `RULE_RE` 校验：`R` 加一位数字、可再跟 `b`、下划线之后只许小写字母和下划线，最多 20 个、不重复；页面不显示它，仍只有五列）。**多一个键（例如任何金额字段）整份拒收、不落地**，页面写明原因，手上原来那份不动。`page_raw` 要和 `page` 是同一份内容，原文原样保存。
 - **值也要守规矩**（Judge C5 I-7），照后端写，对应关系：
 
   | 后端（v2/app-backend-b5） | 客户端 | 规矩 |
