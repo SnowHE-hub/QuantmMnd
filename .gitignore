@@ -208,3 +208,9 @@ state/.takeover_*
 
 # 决策账本页面旁路的盐，绝不进库
 data/line_a_v2/v2/decision_ledger/views/.salt*
+# 决策账本的键索引是缓存，可以从 chain.jsonl 重建（账本目录里也会自动写一份同样的规则）
+data/line_a_v2/v2/decision_ledger/**/index/
+data/line_a_v2/v2/decision_ledger/**/index.json
+data/line_a_v2/v2/decision_ledger/**/index.json.tmp
+data/line_a_v2/v2/decision_ledger/**/index.rebuild.*
+data/line_a_v2/v2/decision_ledger/**/index.old.*

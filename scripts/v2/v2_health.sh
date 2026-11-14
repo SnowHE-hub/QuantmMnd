@@ -69,6 +69,13 @@ age = (now - datetime.fromisoformat(st["run_at"])).total_seconds() / 3600
 print(f"   链 {st['chain']['n']} 条，校验{'通过' if v else '未通过' if v is False else '没跑'}；最近运行 {age:.1f} 小时前")
 n = (st.get("views") or {}).get("n", 0)
 print(f"   页面旁路事件 {n} 条" + ("（没部署，或没打开过带账户的页面：这时账本答不了用户看到什么）" if not n else ""))
+sa = (st.get("views") or {}).get("salt")
+if sa is not None:
+    if not sa.get("exists"):
+        print("   盐：没有（还没写过事件）")
+    else:
+        bad = [x for x, ok in (("权限过宽", sa.get("mode_ok")), ("长度不对", sa.get("length_ok"))) if not ok]
+        print(f"   盐：存在，权限 {sa.get('mode')}，" + ("、".join(bad) + "：这时不会写事件" if bad else "长度正确") + "（只看属性，不读内容）")
 if now >= dead:
     print(f"   过期：{st['next_session']} 已收盘，应该有更新的决策日，查 decision_ledger.log")
 PY
