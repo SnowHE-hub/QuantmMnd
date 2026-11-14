@@ -281,17 +281,21 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
   |---|---|---|
   | `mobile_holdings/ratio.py` 的 `check_page` | `src/data/holdings.ts` 的 `checkHoldingsPage` | 不超过 500 行；代码是 6 位数字加 .SH、.SZ 或 .BJ，且不重复；名称不超过 40 字；占比为空或 0 到 100 的一位小数；持有天数为空或 0 到 36500 的整数；动作只能是诊断动作之一 |
   | `exits/schema.py` 的 `ACTIONS` | `src/contract/types.ts` 的 `HOLD_ACTIONS` | 坚定持有、分批止盈、止损卖出、逻辑证伪清仓、弱转强加仓、换股调仓 |
-  | `decision_ledger/privacy.py` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `AMOUNT_RE`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍：键名在禁用表里、键名或文字有金额样式（带货币符号、千分位、万元、股数、手数等），整份拒收 |
+  | `decision_ledger/privacy.py`（v2/app-backend-b7 5ed1f8a，对照表 `docs/v2/privacy_gate.md`）的 `normalize`、`AMOUNT_RE`、`EXTRA_RE`、`big_numbers`、`amount_hit`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `normalizeBase`、`AMOUNT_RE`、`EXTRA_RE`、`bigNumbers`、`amountHit`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍，命中就整份拒收 |
 
-  后端改了这几处，客户端要跟着改（测试里有一组"该中的中、不该中的不中"的样例，含大小写变体）。
+  只同步了对照表的"总检查"这一层：货币符号（`$ ¥ ￥ ＄` 和 `€ £ ₹ ₩ ₽ ₺ ₫ ₦ ₱ ₴ ₪ ₡ ₲ ₵ ₸ ₭ ₮ ₼ ₾ ฿ ¢`）、货币代码（RMB、CNY、USD、HKD 和新增的 27 个，不分大小写）、中文货币词（港币、港幣等）、万亿和萬億、thousand、million、billion、trillion、mn、bn、`k w m kw mil shares`、逗号空格千分位、点号千分位、科学计数法、股和手、`aum`、裸大数字，以及对照表里这些写法的全部例外（代码、日期、时刻、以 0 开头、百分比、编号、小数部分、哈希）。
+  **用户文字那一层（`assert_user_text`）没有同步**：客户端没有任何让用户自由输入文字的地方（v1 的记录弹层只有按钮和四个预制的证伪短语，见"v1 有意不做：自由文字"），以后加文字框时再照抄。
 
-  **客户端比后端多做的几步（两边在这几处有差异）**（Judge C5 复核的 F-1）：
+  **两边逐条一致**：`scripts/e2e/make_privacy_vector.py` 用后端代码（`git archive` 导出的副本）对 241 条样例算出 `amount_hit` 的结果，写进 `tests/vectors/privacy_gate_b7.json`。样例包括对照表第 3 节每一行的例子和反例、后端测试的 `B7_MUST_BLOCK` 和 `B7_MUST_PASS`、客户端补充的边界写法。`tests/privacy_gate.test.ts` 要求客户端对每一条的判定都和后端相同。后端改了规则，重新生成这份样例、照着改 `privacy.ts`，直到测试全过。
 
-  | 客户端多做的 | 后端 privacy.py 的情况 | 后果 |
+  **两边口径不同的几处**：
+
+  | 客户端 | 后端 | 说明 |
   |---|---|---|
-  | 检查之前先去掉零宽字符（U+200B、U+200C、U+200D、U+2060、U+FEFF），再做 NFKC 归一化，最后把所有 Unicode 十进制数字（`\p{Nd}`：阿拉伯-印度、波斯、天城文等）换成 ASCII 0-9（`normalizeForCheck`）。只用于检查，显示和落地的仍是原文 | 不做归一化。Python 的 `\d` 认全角数字，所以 `８５３４９２元` 两边都拦；全角字母 `ＲＭＢ５０００`、零宽字符隔开的 `85万` 后端放过、客户端拦下 | 后端写得出、客户端不收的文件可能出现，客户端整份拒收并写明原因 |
-  | `items[].decision_item_id` 只许 `pv:` 加 16 位小写十六进制、冒号、16 位小写十六进制；`view.digest` 只许 64 位小写十六进制；`view.page` 只许 `diagnosis_ratio`；编号和持仓行一一对应、次序相同，编号的前 16 位等于摘要的前 16 位；没有旁路事件时不许有编号 | 后端由代码生成，不过隐私闸 | 这两处不显示但会落地，不能借它们夹带文字 |
-  | 原文在 `JSON.parse` 之前查重复键和极深的嵌套（`jsonShapeProblem`），扫描自己接住异常，按"结构不对"拒收 | Python 的 `json.dumps` 产生不了重复键 | 只有被改过的内容会碰到 |
+  | `normalizeForCheck` 在后端的归一化（NFKC，去 `Cf`、`Mn`）之后，再把所有 Unicode 十进制数字（`\p{Nd}`：阿拉伯-印度、波斯、天城文等）换成 ASCII 0-9，`AMOUNT_RE`、`EXTRA_RE` 在换过的文字上查 | Python 的 `\d` 本来就认这些数字，不换 | 用 ASCII 数字写的文字两边完全一样（样例逐条核对）。非 ASCII 数字刚好拼出 `1e5`、`5e6` 这类字面量时客户端更严。裸大数字照后端在没换的文字上查（`\p{Nd}`），所以非 ASCII 数字拼成的代码、日期不享受例外，和后端相同 |
+  | 键名在禁用表里：原文小写和归一化之后的小写都查 | 只查原文小写 | 全角写的 `ｍａｒｋｅｔ_ｖａｌｕｅ` 客户端也拦 |
+  | `items[].decision_item_id` 只许 `pv:` 加 16 位小写十六进制、冒号、16 位小写十六进制；`view.digest` 只许 64 位小写十六进制；`view.page` 只许 `diagnosis_ratio`；编号和持仓行一一对应、次序相同，编号的前 16 位等于摘要的前 16 位；没有旁路事件时不许有编号 | 由代码生成，不过隐私闸 | 这两处不显示但会落地，不能借它们夹带文字 |
+  | 原文在 `JSON.parse` 之前查重复键和极深的嵌套（`jsonShapeProblem`），按"结构不对"拒收 | `json.dumps` 产生不了重复键 | 只有被改过的内容会碰到 |
 
   持仓那一路出了任何意料之外的错，都只记一句"处理持仓比例版时出了错"，快照同步照常算成功（两条路隔开，F-3）。
 - **重复的键**（Judge C5 G-1）：`JSON.parse` 遇到重复键取后一个，前一个悄悄留在原文里。持仓比例版的原文、`page_raw`，以及快照的每个文件，解析之前先扫一遍（`src/contract/strictJson.ts`），有重复键就整份拒收或按失败显示。
