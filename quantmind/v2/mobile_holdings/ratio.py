@@ -8,10 +8,12 @@ import re
 
 from quantmind.v2.decision_ledger.privacy import assert_clean, scrub
 
-WHITELIST = "hr-1"                                    # 改字段要升版本号：版本号在页面里，进摘要
+WHITELIST = "hr-2"                                    # 改字段要升版本号：版本号在页面里，进摘要。hr-2 加了 rules（预登记 W21）
 PAGE_KEYS = ("as_of", "whitelist", "holdings")
-ROW_KEYS = ("ticker", "name", "weight_pct", "holding_days", "action")
+ROW_KEYS = ("ticker", "name", "weight_pct", "holding_days", "action", "rules")
 TICKER_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+RULE_RE = re.compile(r"^R\d{1,2}b?_[a-z0-9_]{1,40}$")    # 只放触发的规则编号；说明文字和里面的数会反推成本，不放（W21 第 1、2 条）
+MAX_RULES = 20
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_ROWS = 500
 
@@ -45,9 +47,11 @@ def build_page(diag: dict) -> dict:
         pos = r.get("position") if isinstance(r.get("position"), dict) else {}
         hd = _num(pos.get("holding_days"))
         name = r.get("name")
+        rules = r.get("triggered_rules")
         out.append({"ticker": r.get("ticker"), "name": scrub(name) if isinstance(name, str) else "",
                     "weight_pct": round(mv / total * 100, 1) if mv is not None and total > 0 else None,
-                    "holding_days": int(hd) if hd is not None and hd >= 0 else None, "action": r.get("action")})
+                    "holding_days": int(hd) if hd is not None and hd >= 0 else None, "action": r.get("action"),
+                    "rules": list(rules) if isinstance(rules, (list, tuple)) else ([] if rules is None else rules)})
     page = {"as_of": str(diag.get("as_of"))[:10], "whitelist": WHITELIST, "holdings": out}
     check_page(page)
     return page
@@ -66,7 +70,7 @@ def check_page(page: dict, actions: tuple[str, ...] | None = None) -> None:
     for r in rows:
         if not isinstance(r, dict) or tuple(r) != ROW_KEYS:
             raise RatioError("比例版的行的字段不是白名单里的那几个")
-        t, name, w, hd, act = (r[k] for k in ROW_KEYS)
+        t, name, w, hd, act, rules = (r[k] for k in ROW_KEYS)
         if not isinstance(t, str) or not TICKER_RE.match(t) or t in seen:
             raise RatioError("比例版里有一行的代码不对或重复")
         seen.add(t)
@@ -78,6 +82,9 @@ def check_page(page: dict, actions: tuple[str, ...] | None = None) -> None:
             raise RatioError("比例版里有一行的持有天数不对")
         if not isinstance(act, str) or not 0 < len(act) <= 20 or (actions is not None and act not in actions):
             raise RatioError("比例版里有一行的动作不在诊断的动作集合里")
+        if (not isinstance(rules, list) or len(rules) > MAX_RULES or len(set(rules)) != len(rules)
+                or not all(isinstance(x, str) and RULE_RE.match(x) for x in rules)):
+            raise RatioError("比例版里有一行的规则编号不对")
     try:
         assert_clean(page)
     except ValueError as e:

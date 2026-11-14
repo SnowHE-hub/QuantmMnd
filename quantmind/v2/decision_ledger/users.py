@@ -23,6 +23,7 @@ from quantmind.v2.decision_ledger.chain import (
     GENESIS,
     Chain,
     DuplicateKeyError,
+    _fsync_dir,
     canonical,
     record_hash,
 )
@@ -315,8 +316,12 @@ def torn_dir(root: Path, uid: str) -> Path:
 
 
 def torn_log(root: Path, uid: str) -> list[dict]:
+    return read_torn_log(torn_dir(root, uid))
+
+
+def read_torn_log(td: Path) -> list[dict]:
     try:
-        text = (torn_dir(root, uid) / "log.jsonl").read_text(encoding="utf-8")
+        text = (td / "log.jsonl").read_text(encoding="utf-8")
     except OSError:
         return []
     out = []
@@ -364,15 +369,52 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
     登记先行、两阶段（W19.1）：动手之前在 torn/log.jsonl 里写一行 intent，全部做完再写一行 done。中途断电后重跑是幂等的：
     沿用 intent 里的文件名接着做，不会多出第二份 .bin，也不会留下没有登记的文件。返回 done 那一行。
     """
-    chain = user_chain(root, uid, clock)
+    return repair_chain_tail(user_chain(root, uid, clock), torn_dir(root, uid), clock)
+
+
+def main_torn_dir(root: Path) -> Path:
+    return Path(root) / "torn"
+
+
+def repair_main_tail(root: Path, clock: Callable[[], datetime] = utcnow) -> dict:
+    """主链尾部的恢复（D1 事后改动 19）：做法与用户链完全相同，半行搬到账本目录下的 torn/。
+
+    只由命令行 `repair-tail --main --confirm` 调用：网关、冻结、打分、verify 都不调用它。持主链的独占锁，与冻结、打分不会同时进行。
+    """
+    return repair_chain_tail(Chain(root, clock=clock), main_torn_dir(root), clock)
+
+
+def _write_once(td: Path, name: str, data: bytes, sha: str) -> Path:
+    """把 data 写成 td/name：先写一个每次不同名的临时文件（落盘），再用硬链接改名（同名文件已经在就失败，绝不覆盖），最后读回核对（W20）。
+    上一次断电留下的临时文件不挡路，留着不删。"""
+    dst = td / name
+    tmp = td / f".{name}.{os.getpid()}.{secrets.token_hex(3)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
+    try:
+        n = os.write(fd, data)
+        if n != len(data):
+            raise RefusedError("隔离出去的文件没有写全（磁盘满？），没有截链文件。", "chain")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.link(tmp, dst)                                     # 已经有同名文件就抛 FileExistsError：绝不覆盖搬出去的东西
+    os.unlink(tmp)
+    if not _same_bytes(dst, sha, len(data)):              # 读回核对：对不上就不截链（W20 第 1 条）
+        raise RefusedError("隔离出去的文件读回来对不上，没有截链文件。", "chain")
+    return dst
+
+
+def repair_chain_tail(chain: Chain, td: Path, clock: Callable[[], datetime] = utcnow) -> dict:
+    """repair_tail 和 repair_main_tail 共用的做法（W18.1、W19.1、W20、事后改动 19）。"""
     if not chain.path.exists():
-        raise RefusedError("这条用户链不存在", "version")
+        raise RefusedError("这条链不存在", "version")
     if chain.path.is_symlink():
         raise RefusedError("链文件是符号链接，不动它", "chain")
+    if td.is_symlink() or (td.exists() and not td.is_dir()):
+        raise RefusedError("torn 不是一个普通目录（是文件或符号链接），没有动文件。", "chain")
     with open(chain.lock_path, "a+", encoding="utf-8") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        td = torn_dir(root, uid)
-        pending = open_repairs(torn_log(root, uid))
+        pending = open_repairs(read_torn_log(td))
         if len(pending) > 1:
             raise RefusedError("登记里有不止一次没做完的恢复，没有动文件。", "chain")
         data = chain.path.read_bytes()
@@ -429,8 +471,12 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
             now = clock()
             it = {"phase": "intent", "at": iso(now), "mode": mode, "offset": cut, "bytes": len(tail), "sha256": sha, "lines_before": n_before,
                   "file": None if whole else f"{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{cut}.bin"}
+            new_dir = not td.exists()
             td.mkdir(exist_ok=True)
             _log_append(td, it)                                   # 先登记，再动文件
+            _fsync_dir(td)                                        # 登记落盘之后才动文件（W20 第 3 条）
+            if new_dir:
+                _fsync_dir(td.parent)
         _crash("after_intent")
         if not whole:
             dst = td / it["file"]
@@ -438,16 +484,8 @@ def repair_tail(root: Path, uid: str, clock: Callable[[], datetime] = utcnow) ->
                 if dst.is_symlink() or not _same_bytes(dst, sha, len(tail)):
                     raise RefusedError("要用的文件名已经被占，内容不同。不覆盖，没有截链文件。", "chain")
             else:
-                # 先写临时文件再改名：那个文件要么不存在，要么完整。临时文件名每次不同：上一次断电留下的只读半截不挡路（留着，不删）
-                tmp = td / f".{it['file']}.{os.getpid()}.{secrets.token_hex(3)}.tmp"
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o444)
-                try:
-                    os.write(fd, tail)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                os.link(tmp, dst)                                 # 已经有同名文件就失败：绝不覆盖搬出去的东西
-                os.unlink(tmp)
+                _write_once(td, it["file"], tail, sha)
+                _fsync_dir(td)                                    # 隔离出去的文件落盘之后才截链（W20 第 3 条）
             _crash("after_bin")
         os.chmod(chain.path, 0o644)
         try:

@@ -4,7 +4,8 @@
 # 它做的事（--apply 时）：
 #   1. 检查前置条件，有一条不满足就停；
 #   2. 把两个单元文件复制到 ~/.config/systemd/user/，daemon-reload；
-#   3. 只有加了 --with-patches 才给三个脚本打补丁（先 --dry-run 检查能不能干净地打上）。
+#   3. 只有加了 --with-patches 才给 qm-t035 的夜间脚本打补丁（先 --dry-run -F0 检查能不能一字不差地打上）。
+#      本仓库里的三处（V2 增量、账本冻结之后触发导出，导出之后发心跳）APP-B6 起是正常提交，默认关，不再打补丁。
 # 它不做的事，永远不做：
 #   - 不改 crontab（只有站长能改；建议的行在 docs/v2/ledger_early_freeze.md）；
 #   - 不建开关文件 ~/qm_app/export.enabled，不建秘密文件，不启动、不 enable 任何单元：这些由站长本人做；
@@ -26,7 +27,6 @@ UNIT_DIR=${QMM_UNIT_DIR:-$HOME/.config/systemd/user}
 CFG_DIR=${QMM_CFG_DIR:-$HOME/.config/qmm}
 EXPECT_REPO=${QMM_EXPECT_REPO:-/home/lenovo/projects/qmv2-integration}
 T035=${QMM_T035:-/home/lenovo/projects/qm-t035}
-TARGET=${QMM_PATCH_TARGET:-$REPO}        # 仓库内三个补丁打到哪个检出：缺省就是本脚本所在的检出。测试时指到副本
 SYSTEMCTL=${QMM_SYSTEMCTL:-systemctl}
 FAIL=0
 
@@ -69,14 +69,14 @@ run install -m 644 "$HERE/qmm-export.service" "$UNIT_DIR/qmm-export.service"
 run "$SYSTEMCTL" --user daemon-reload
 
 say "== 补丁（$([ "$PATCHES" = 1 ] && echo '--with-patches：会打' || echo '没有 --with-patches：只检查，不打')）"
-check_patch() {   # check_patch <目标检出> <补丁文件>
-  if patch -p1 --dry-run --silent -d "$1" < "$2" >/dev/null 2>&1; then say "  [能干净打上] $(basename "$2") → $1"; return 0; fi
-  if patch -p1 -R --dry-run --silent -d "$1" < "$2" >/dev/null 2>&1; then say "  [已经打过] $(basename "$2")"; return 1; fi
+check_patch() {   # check_patch <目标检出> <补丁文件>。-F0：上下文一行都不许对不上（不许模糊匹配，Judge B4 的 C5）
+  if patch -p1 -F0 --dry-run --silent -d "$1" < "$2" >/dev/null 2>&1; then say "  [能干净打上] $(basename "$2") → $1"; return 0; fi
+  if patch -p1 -F0 -R --dry-run --silent -d "$1" < "$2" >/dev/null 2>&1; then say "  [已经打过] $(basename "$2")"; return 1; fi
   say "  [打不上] $(basename "$2") → $1：目标文件不在，或和生成补丁时不一样了（要重新生成补丁）"
   [ "$PATCHES" = 1 ] && FAIL=1      # 只是检查的时候不算失败；真要打补丁而打不上才停
   return 1
 }
-PAIRS=("$T035:qm-t035_cron_daily_shadow.patch" "$TARGET:daily_v2.patch" "$TARGET:decision_ledger_daily.patch" "$TARGET:mobile_export_heartbeat.patch")
+PAIRS=("$T035:qm-t035_cron_daily_shadow.patch")          # 只剩 qm-t035 这一个：本仓库里的三处已是正常提交（Judge B4 的 C4）
 TODO=()
 for pair in "${PAIRS[@]}"; do
   dir=${pair%%:*}; pf=$HERE/patches/${pair#*:}
@@ -87,7 +87,7 @@ if [ "$PATCHES" = 1 ]; then
   [ "$FAIL" = 1 ] && [ "$APPLY" = 1 ] && { say "== 有补丁打不上，一个都没有打。"; exit 4; }
   for pair in "${TODO[@]}"; do
     dir=${pair%%:*}; pf=$HERE/patches/${pair#*:}
-    run patch -p1 -d "$dir" -i "$pf"
+    run patch -p1 -F0 -d "$dir" -i "$pf"
   done
 fi
 

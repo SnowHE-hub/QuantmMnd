@@ -47,6 +47,34 @@ class ChainBusyError(ChainError):
     """block=False 时拿不到锁。"""
 
 
+class TailError(ChainError):
+    """链文件的最后一个字节不是换行符（半行，或最后一行少换行符）。不往后接，也不替它补（D1 事后改动 19）。"""
+
+
+TAIL_BROKEN = "链的最后一行没有以换行符结束（写到一半断电留下的半行，或少了换行符）：没有写入任何事件"
+
+
+def tail_problem(path: Path) -> str | None:
+    """只看最后一个字节。文件不存在或为空返回 None；最后一个字节不是换行符时返回原因（D1 事后改动 19）。"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return None
+            f.seek(-1, os.SEEK_END)
+            return None if f.read(1) == b"\n" else TAIL_BROKEN
+    except FileNotFoundError:
+        return None
+
+
+def _fsync_dir(p: Path) -> None:
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 LINE_SEPARATORS = (0x2028, 0x2029, 0x0085)        # 行分隔符、段分隔符、下一行：str.splitlines() 会在它们那里断行
 
 
@@ -228,8 +256,14 @@ class Chain:
         return m.get("seq") == tail["seq"] and m.get("hash") == tail["hash"]
 
     def _write_meta(self, seq: int, h: str | None, n_keys: int) -> None:
+        """调用方保证这一批的键文件已经落盘（预登记 V15）。index.json 自己也先落盘再改名。"""
         tmp = self.index_meta.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"seq": seq, "hash": h, "n_keys": n_keys}), encoding="utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(fd, json.dumps({"seq": seq, "hash": h, "n_keys": n_keys}).encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, self.index_meta)
 
     def _ensure_gitignore(self) -> None:
@@ -240,10 +274,20 @@ class Chain:
             p.write_text("# 决策账本的键索引是缓存，可以从 chain.jsonl 重建，不进 git\nindex/\nindex.json\nindex.json.tmp\nindex.rebuild.*\nindex.old.*\n",
                          encoding="utf-8")
 
-    def _write_key(self, key: str, seq: int, offset: int) -> None:
+    def _write_key(self, key: str, seq: int, offset: int) -> set[Path]:
+        """写一个键文件并 fsync 它。返回要 fsync 的目录（它所在的目录；新建了子目录时加上一级）：调用方写 index.json 之前统一 fsync（预登记 V15）。"""
         p = self._key_path(key)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{seq} {offset}", encoding="utf-8")
+        dirs = {p.parent}
+        if not p.parent.is_dir():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            dirs.add(p.parent.parent)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(fd, f"{seq} {offset}".encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return dirs
 
     def _rebuild_index(self) -> None:
         """从链上整个重建。只在索引对不上时走这里（崩溃、丢失、被改），代价随链长增长。"""
@@ -268,7 +312,7 @@ class Chain:
                             p.parent.mkdir(exist_ok=True)          # 链上有重复键（只能是篡改）时留最后一条，查重结果一样，verify 会报
                             p.write_text(f"{r['seq']} {off}", encoding="utf-8")
                     off += len(line)
-        old = self.root / f"index.old.{os.getpid()}"
+        old = self.root / f"index.old.{os.getpid()}.{os.urandom(3).hex()}"     # 每次不同名：被杀之后留下的旧目录不挡下一次重建（Judge B4 3.3）
         if self.index_dir.exists() or self.index_dir.is_symlink():
             os.replace(self.index_dir, old)
         os.replace(tmp, self.index_dir)
@@ -276,6 +320,7 @@ class Chain:
             shutil.rmtree(old, ignore_errors=True)
         else:
             old.unlink(missing_ok=True)
+        os.sync()                                                # 重建出来的键文件全部落盘之后才写 index.json（预登记 V15）；逐个 fsync 太慢
         self._write_meta(last["seq"] if last else 0, last["hash"] if last else None, len(keys))
 
     def _key_status(self, key: str) -> bool | None:
@@ -325,7 +370,10 @@ class Chain:
                 fcntl.flock(lk, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
                 raise ChainBusyError(str(self.root.name)) from e
-            tail = self._tail()
+            tail = self._tail()                                  # 最后是半行：这里抛 JSONDecodeError，不把上一行当链尾
+            bad = tail_problem(self.path)                        # 最后一行完整而少换行符：不接在后面（D1 事后改动 19）
+            if bad:
+                raise TailError(bad)
             meta = self._load_meta()
             if not self._index_ok(tail, meta):
                 self._rebuild_index()
@@ -366,19 +414,26 @@ class Chain:
                 if e.errno == errno.ELOOP:
                     raise ChainError("chain.jsonl 是符号链接，不往里写") from e
                 raise
+            data = b"".join(lines)
             try:
                 offset = os.fstat(fd).st_size                     # 持独占锁，没人同时追加
-                os.write(fd, b"".join(lines))                     # 一次 write：整批一起落盘
+                n = os.write(fd, data)                            # 一次 write：整批一起落盘
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            os.chmod(self.path, 0o444)
+                os.chmod(self.path, 0o444)                        # 写失败也回到只读（Judge B4 3.2）
+            if n != len(data):
+                # 短写（磁盘满时可能）：链尾现在是半行。不写键文件、index.json、head.json，下一次写入会按事后改动 19 停下
+                raise ChainError(f"写链只写进了 {n}/{len(data)} 字节，链尾是半行，要站长按事后改动 19 处理")
             last = recs[-1]
             # 顺序：链 → 键文件 → index.json → head.json。任何一步之前崩溃，下次 index.json 和链尾对不上，整个重建
+            dirs: set[Path] = set()
             for r, line in zip(recs, lines, strict=True):
                 if r.get("key") is not None:
-                    self._write_key(r["key"], r["seq"], offset)   # 每条记录自己那一行的起始字节：起始偏移加前面各行的长度
+                    dirs |= self._write_key(r["key"], r["seq"], offset)   # 每条记录自己那一行的起始字节：起始偏移加前面各行的长度
                 offset += len(line)
+            for d in sorted(dirs, key=lambda x: len(x.parts), reverse=True):   # 键文件的目录项落盘之后才写 index.json（预登记 V15）
+                _fsync_dir(d)
             self._write_meta(last["seq"], last["hash"], meta["n_keys"] + len(new_keys))
             tmp = self.head_path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"seq": last["seq"], "hash": last["hash"], "recorded_at": last["recorded_at"]}), encoding="utf-8")

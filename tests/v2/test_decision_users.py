@@ -1415,3 +1415,326 @@ def test_w19_1_an_open_intent_that_does_not_match_is_refused(led, monkeypatch, c
         us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
     assert ex.value.code == "chain", str(ex.value)
     assert (p.read_bytes(), sorted(x.name for x in td.iterdir()), (td / "log.jsonl").read_bytes()) == before
+
+
+# ============================================================================ APP-B6
+def _drift(key):
+    return {"kind": "drift", "key": key, "decision_date": D, "section": "veto", "old_sha256": "0", "new_sha256": "1"}
+
+
+def _fd_path(fd: int) -> str:
+    return os.readlink(f"/proc/self/fd/{fd}")
+
+
+class _Durability:
+    """记下 fsync、sync、改名的先后（Judge B4 的 C1、预登记 V15）。"""
+
+    def __init__(self, monkeypatch):
+        self.events: list = []
+        real_fsync, real_replace, real_sync = os.fsync, os.replace, os.sync
+
+        def fsync(fd):
+            self.events.append(("fsync", _fd_path(fd)))
+            return real_fsync(fd)
+
+        def replace(a, b, *x, **k):
+            self.events.append(("replace", str(b)))
+            return real_replace(a, b, *x, **k)
+
+        def sync():
+            self.events.append(("sync", None))
+            return real_sync()
+        monkeypatch.setattr(chain_mod.os, "fsync", fsync)
+        monkeypatch.setattr(chain_mod.os, "replace", replace)
+        monkeypatch.setattr(chain_mod.os, "sync", sync)
+
+    def index_replaced_at(self, ch) -> int:
+        return max(i for i, e in enumerate(self.events) if e == ("replace", str(ch.index_meta)))
+
+
+def test_c1_key_files_and_their_dirs_reach_disk_before_index_json(tmp_path, monkeypatch):
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("first"))                                           # 建好索引
+    rec = _Durability(monkeypatch)
+    clk[0] += timedelta(seconds=1)
+    ch.append_many([_drift("k1"), _drift("k2")])
+    cut = rec.index_replaced_at(ch)
+    before = rec.events[:cut]
+    for k in ("k1", "k2"):
+        p = ch._key_path(k)
+        assert ("fsync", str(p)) in before, k                            # 键文件本身
+        assert ("fsync", str(p.parent)) in before, k                     # 它的目录项
+    newdirs = {ch._key_path(k).parent for k in ("k1", "k2")}
+    assert ("fsync", str(ch.index_dir)) in before or all(d.name in {ch._key_path("first").parent.name} for d in newdirs)
+    assert ("fsync", str(ch.index_meta.with_suffix(".tmp"))) in before   # index.json 自己也先落盘再改名
+
+
+def test_c1_a_rebuilt_index_is_synced_before_index_json(tmp_path, monkeypatch):
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append_many([_drift("a"), _drift("b")])
+    ch.index_meta.unlink()                                               # 下一次追加必然整个重建
+    rec = _Durability(monkeypatch)
+    clk[0] += timedelta(seconds=1)
+    ch.append(_drift("c"))
+    first_meta = min(i for i, e in enumerate(rec.events) if e == ("replace", str(ch.index_meta)))
+    assert ("sync", None) in rec.events[:first_meta]
+    with pytest.raises(DuplicateKeyError):
+        ch.append(_drift("a"))
+    assert ch.verify()["ok"]
+
+
+def test_c1_power_loss_model_unsynced_key_files_cannot_hide_behind_a_new_index(tmp_path, monkeypatch):
+    """断电模型：没有 fsync 过的键文件在“断电”后消失。只有键文件落盘之后 index.json 才可能是新的，所以重复键一定被拒。"""
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    root = tmp_path / "led"
+    ch = Chain(root, clock=lambda: clk[0])
+    ch.append(_drift("first"))
+    rec = _Durability(monkeypatch)
+    clk[0] += timedelta(seconds=1)
+    ch.append(_drift("k2"))
+    synced = {p for e, p in rec.events if e == "fsync"} | ({str(x) for x in ch.index_dir.rglob("*")} if ("sync", None) in rec.events else set())
+    meta_new = ("replace", str(ch.index_meta)) in rec.events
+    for p in ch.index_dir.rglob("*"):
+        if p.is_file() and str(p) not in synced:
+            p.unlink()                                                   # “断电”：没落盘的键文件没了
+    assert meta_new
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(DuplicateKeyError):
+        Chain(root, clock=lambda: clk[0]).append(_drift("k2"))
+    assert Chain(root).verify()["ok"]
+
+
+def test_c3_a_complete_last_line_without_newline_is_not_appended_to(tmp_path):
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("a"))
+    ch.append(_drift("b"))
+    raw = ch.path.read_bytes()
+    os.chmod(ch.path, 0o644)
+    ch.path.write_bytes(raw[:-1])                                        # 最后一行完整，只少换行符
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(chain_mod.TailError):
+        ch.append(_drift("c"))
+    assert ch.path.read_bytes() == raw[:-1]                              # 没有接在后面
+    ch.path.write_bytes(raw + b"   ")                                    # 尾部是几个空格：同样不接
+    with pytest.raises(chain_mod.TailError):
+        ch.append(_drift("c"))
+    assert chain_mod.tail_problem(ch.path) and chain_mod.tail_problem(tmp_path / "none.jsonl") is None
+
+
+@pytest.mark.parametrize("cmd", [["freeze", "--auto"], ["score"], ["act", "--item", PO[0], "--did", "照做"]])
+@pytest.mark.parametrize("damage", ["half", "no_newline"])
+def test_c3_writers_stop_with_rc5_on_a_broken_main_tail_and_change_nothing(cli_env, capsys, cmd, damage):
+    led = cli_env
+    p = led.main.path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw + b'{"kind": "freeze", "se' if damage == "half" else raw[:-1])
+    before = {x.name: x.read_bytes() for x in led.root.iterdir() if x.is_file()}
+    assert cli(cmd) == 5
+    assert "事后改动 19" in capsys.readouterr().err
+    assert {x.name: x.read_bytes() for x in led.root.iterdir() if x.is_file()} == before          # 什么都没写，status.json 也没动
+    assert not us.main_torn_dir(led.root).exists()                                               # 不自动修
+
+
+def test_c3_main_repair_needs_confirm_then_isolates_two_phase(cli_env, capsys):
+    led = cli_env
+    p = led.main.path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    half = b'{"kind": "freeze", "section": "brain", "items": [{"item_id": "x'
+    p.write_bytes(raw + half)
+    assert cli(["repair-tail", "--main"]) == 5 and p.read_bytes() == raw + half                  # 不带 --confirm：只打印
+    assert not us.main_torn_dir(led.root).exists()
+    assert cli(["repair-tail", "--main", "--confirm"]) == 0
+    td = us.main_torn_dir(led.root)
+    assert p.read_bytes() == raw and oct(p.stat().st_mode & 0o777) == "0o444"
+    bins = [x for x in td.iterdir() if x.suffix == ".bin"]
+    assert len(bins) == 1 and bins[0].read_bytes() == half and oct(bins[0].stat().st_mode & 0o777) == "0o444"
+    assert [x["phase"] for x in us.read_torn_log(td)] == ["intent", "done"]
+    capsys.readouterr()
+    assert cli(["verify"]) == 0
+    out = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert out["tail_repairs"] == {"done": 1, "unfinished": 0}
+    assert cli(["act", "--item", PO[0], "--did", "照做"]) == 0                                    # 修好之后照常写
+    assert cli(["repair-tail", "--main", "--confirm"]) == 2                                       # 没有要修的
+
+
+def test_c3_main_repair_only_adds_the_newline_for_a_complete_canonical_line(cli_env):
+    led = cli_env
+    p = led.main.path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw[:-1])
+    assert cli(["repair-tail", "--main", "--confirm"]) == 0 and p.read_bytes() == raw
+    assert [x.name for x in us.main_torn_dir(led.root).iterdir()] == ["log.jsonl"]
+
+
+def test_c3_verify_output_unchanged_without_main_repairs(cli_env, capsys):
+    assert cli(["verify"]) == 0
+    assert "tail_repairs" not in json.loads(capsys.readouterr().out.splitlines()[-1])
+
+
+@pytest.mark.parametrize("point", ["after_intent", "after_bin", "after_chain"])
+def test_c3_main_repair_is_idempotent_after_a_power_cut(cli_env, monkeypatch, point):
+    led = cli_env
+    p = led.main.path
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw + b'{"kind": "dri')
+    _cut_at(monkeypatch, point)
+    with pytest.raises(_PowerCut):
+        us.repair_main_tail(led.root, clock=lambda: led.now[0])
+    monkeypatch.setattr(us, "_crash", lambda p: None)
+    e = us.repair_main_tail(led.root, clock=lambda: led.now[0])
+    td = us.main_torn_dir(led.root)
+    assert e["phase"] == "done" and p.read_bytes() == raw and [x["phase"] for x in us.read_torn_log(td)] == ["intent", "done"]
+    assert sorted(x.name for x in td.iterdir()) == [e["file"], "log.jsonl"]
+
+
+def test_c2_judge_scenario_cut_after_the_chain_is_truncated_before_the_log_is_written(led, monkeypatch):
+    """Judge B4 的 E3b：登记写不进去时断电。两阶段之后，“链已截、登记未写”只可能是“intent 在、done 不在”，重跑补上 done。"""
+    _idem, keep, tail = torn_tail(led)
+    real_open = os.open
+    n_log = []
+
+    def op(path, flags, *a):
+        if str(path).endswith("log.jsonl"):
+            n_log.append(1)
+            if len(n_log) == 2:                                              # 第一次是 intent；第二次（done）时断电
+                raise _PowerCut("power loss before the done line")
+        return real_open(path, flags, *a)
+    monkeypatch.setattr(us.os, "open", op)
+    with pytest.raises(_PowerCut):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    monkeypatch.setattr(us.os, "open", real_open)
+    assert led.chain().path.read_bytes() == keep                            # 链已截
+    assert [x["phase"] for x in us.torn_log(led.root, "u01")] == ["intent"]
+    v = led.verify()
+    assert (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (0, 1)  # 没做完的那一次看得见
+    e = us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert e["phase"] == "done" and led.chain().path.read_bytes() == keep
+    v = led.verify()
+    assert (v["n_tail_repairs"], v["n_tail_repairs_unfinished"]) == (1, 0)
+    assert [x.read_bytes() for x in us.torn_dir(led.root, "u01").glob("*.bin")] == [tail]
+
+
+def test_c2_torn_dir_is_synced_after_the_intent_and_after_the_bin_before_the_cut(led, monkeypatch):
+    _idem, keep, tail = torn_tail(led)
+    events = []
+    real_fsync, real_trunc = os.fsync, os.ftruncate
+
+    def fsync(fd):
+        events.append(("fsync", _fd_path(fd)))
+        return real_fsync(fd)
+
+    def ftruncate(fd, n):
+        events.append(("truncate", _fd_path(fd)))
+        return real_trunc(fd, n)
+    monkeypatch.setattr(us.os, "fsync", fsync)
+    monkeypatch.setattr(chain_mod.os, "fsync", fsync)
+    monkeypatch.setattr(us.os, "ftruncate", ftruncate)
+    us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = str(us.torn_dir(led.root, "u01"))
+    cut = events.index(("truncate", str(led.chain().path)))
+    assert [e for e in events[:cut] if e == ("fsync", td)].__len__() >= 2   # intent 之后一次、.bin 之后一次
+
+
+def test_j10_isolated_bytes_are_read_back_before_the_chain_is_cut(led, monkeypatch):
+    """Judge B4 的 J10：搬出去的文件读回对不上就不截链。注入：写临时文件时只落一半，却报告写全了。"""
+    _idem, keep, tail = torn_tail(led)
+    real_write = os.write
+
+    def lying_write(fd, b):
+        if _fd_path(fd).endswith(".tmp") and len(b) > 4:
+            real_write(fd, b[: len(b) // 2])
+            return len(b)
+        return real_write(fd, b)
+    monkeypatch.setattr(us.os, "write", lying_write)
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert ex.value.code == "chain" and "读回" in str(ex.value)
+    assert led.chain().path.read_bytes() == keep + tail                     # 链没有截
+
+
+def test_j10_a_short_write_is_refused(led, monkeypatch):
+    _idem, keep, tail = torn_tail(led)
+    real_write = os.write
+
+    def short(fd, b):
+        if _fd_path(fd).endswith(".tmp") and len(b) > 4:
+            return real_write(fd, b[:3])
+        return real_write(fd, b)
+    monkeypatch.setattr(us.os, "write", short)
+    with pytest.raises(us.RefusedError) as ex:
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    assert "没有写全" in str(ex.value)                                      # 先由返回的字节数拦下，不等读回
+    assert led.chain().path.read_bytes() == keep + tail
+
+
+def test_j11_the_isolated_file_is_never_overwritten(led, monkeypatch):
+    """Judge B4 的 J11：同名文件在检查之后、改名之前出现（并发或同一秒重跑），也不覆盖它。"""
+    _idem, keep, tail = torn_tail(led)
+    real_link = os.link
+
+    def racing_link(src, dst):
+        Path(dst).write_bytes(b"someone else's bytes")                      # 抢先出现的同名文件
+        return real_link(src, dst)
+    monkeypatch.setattr(us.os, "link", racing_link)
+    with pytest.raises(FileExistsError):
+        us.repair_tail(led.root, "u01", clock=lambda: led.now[0])
+    td = us.torn_dir(led.root, "u01")
+    assert [x.read_bytes() for x in td.glob("*.bin")] == [b"someone else's bytes"]
+    assert led.chain().path.read_bytes() == keep + tail
+
+
+def test_b6_a_short_append_write_does_not_move_the_head_and_the_chain_goes_back_to_read_only(tmp_path, monkeypatch):
+    """Judge B4 3.2 的两处小事：短写之后不再写键文件、index.json、head.json；写失败之后链文件也回到 444。"""
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("a"))
+    head, meta = ch.head_path.read_bytes(), ch.index_meta.read_bytes()
+    real_write = os.write
+
+    def short(fd, b):
+        if _fd_path(fd).endswith("chain.jsonl"):
+            return real_write(fd, b[:10])
+        return real_write(fd, b)
+    monkeypatch.setattr(chain_mod.os, "write", short)
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(ChainError, match="只写进了"):
+        ch.append(_drift("b"))
+    assert ch.head_path.read_bytes() == head and ch.index_meta.read_bytes() == meta and not ch._key_path("b").exists()
+    assert oct(ch.path.stat().st_mode & 0o777) == "0o444"
+    monkeypatch.setattr(chain_mod.os, "write", real_write)
+    with pytest.raises(json.JSONDecodeError):
+        ch.append(_drift("c"))                                           # 链尾是半行：停下（事后改动 19）
+
+    def enospc(fd, b):
+        raise OSError(28, "No space left on device")
+    ch2 = Chain(tmp_path / "led2", clock=lambda: clk[0])
+    ch2.append(_drift("a"))
+    monkeypatch.setattr(chain_mod.os, "write", enospc)
+    clk[0] += timedelta(seconds=1)
+    with pytest.raises(OSError):
+        ch2.append(_drift("b"))
+    assert oct(ch2.path.stat().st_mode & 0o777) == "0o444"
+
+
+def test_b6_a_leftover_old_index_from_a_killed_rebuild_does_not_block_the_next_one(tmp_path):
+    """Judge B4 3.3：重建在“搬走旧索引”和“删掉它”之间被杀，留下非空的 index.old.<pid>；同一个 pid 的下一次重建不能因此失败。"""
+    clk = [datetime(2026, 11, 6, 12, 0, tzinfo=UTC)]
+    ch = Chain(tmp_path / "led", clock=lambda: clk[0])
+    ch.append(_drift("a"))
+    left = ch.root / f"index.old.{os.getpid()}"
+    (left / "zz").mkdir(parents=True)
+    (left / "zz" / "f").write_text("1 0")
+    ch._write_meta(0, None, 0)                                           # 下一次追加必然重建
+    clk[0] += timedelta(seconds=1)
+    ch.append(_drift("b"))
+    assert (left / "zz" / "f").read_text() == "1 0"                     # 留下的东西不动
+    with pytest.raises(DuplicateKeyError):
+        ch.append(_drift("a"))
+    assert ch.verify()["ok"]

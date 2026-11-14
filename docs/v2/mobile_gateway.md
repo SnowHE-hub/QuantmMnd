@@ -37,6 +37,58 @@
 - `index.json` 只给站长：它列着 `ops/` 和每个用户树的哈希。成员从各棵树的 `manifest.json` 起校验。
 - 持仓只有比例版这一条路由（`me/holdings_ratio.json`，APP-B5 加的）。`owner/holdings/*` 一条都没有，金额接口没有（裁决 D3），请求它们是 404。
 
+### 2.1 被拒的代号（`code`）
+
+**网关发出的每一个 4xx 都带非空的 `code`**（APP-B6）。客户端的规则是“只有带 `code` 的 4xx 才算被拒”：被拒的请求不要重发；不带 `code` 的 4xx 不应出现，出现了按网络或前置代理的问题处理。外形固定：`{"status": "failed", "reason": "<中文原因，原样显示>", "code": "<代号>", "data": null, "generated_at": …}`。5xx 也带 `code`（`ledger`、`user_chain`、`calendar`，或内部错误的异常类型名），但 5xx 是“稍后再试”，不是被拒。
+
+代码上的保证：`RejectError` 的 `code` 是必填参数、不能为空；标准库自己回的错误页（请求行坏了、地址太长、请求头太多）和请求体长度不对的 413 也换成同样外形的 JSON。测试 `test_b6_every_reject_in_the_gateway_source_names_a_code`（静态枚举源码里每一处）、`test_b6_each_4xx_path_answers_with_its_code`（动态枚举每一种能从外面造出来的 4xx）、`test_b6_http_layer_errors_are_json_with_a_code`，以及 `test_mobile_gateway.py` 里一个对每个测试都生效的检查：本文件任何测试里出现不带 `code` 的 4xx 就失败。下表要覆盖源码里出现的全部代号，`test_b6_the_code_table_in_the_gateway_notes_covers_every_code` 核对。
+
+| 代号 | 状态 | 什么时候 |
+|---|---|---|
+| `no_route` | 404 | 路由不存在、方法不对；配了门禁头而请求没带对（与路由不存在一模一样，不暴露网关在这里） |
+| `query` | 404 | 地址带了 `?` 或 `#`（任何接口都不收查询参数） |
+| `gone` | 404 | 快照的这一代或这个文件不存在；吊销的设备不存在 |
+| `unauthenticated` | 401 | 没有签名、签名不对、设备不认识 |
+| `revoked` | 401 | 设备已被吊销（手机要清空本地缓存和密钥） |
+| `clock` | 401 | 请求时刻与服务器相差超过 300 秒 |
+| `replay` | 401 | 同一设备的同一个随机数第二次出现 |
+| `forbidden` | 403 | 这部分没有向你开放（研究层、运维、站长层；成员在退路期间的回执和记录） |
+| `pair` | 403 | 配对码不对、已用过或已过期 |
+| `rate` | 429 | 请求太频繁；配对尝试太多 |
+| `too_large` | 413 | 请求体超过上限，或 `Content-Length` 不对 |
+| `json` | 422 | 请求体不是合法的 JSON |
+| `fields` | 422 | 请求体不是对象，或有不认识的字段（时刻、用户、条目清单一律不收） |
+| `body` | 422 | 吊销请求带了内容 |
+| `pair_format` | 422 | 配对请求的配对码或公钥格式不对 |
+| `idem_format` | 422 | 幂等编号不是 32 位小写十六进制 |
+| `did` | 422 | `did` 不是照做、不照做、部分照做 |
+| `fraction` | 422 | `fraction` 不在 0 到 1 之间，或不是部分照做却带了它 |
+| `falsify_code` | 422 | `falsify_code` 不在预登记的四个取值里 |
+| `confidence` | 422 | `confidence` 不是低、中、高 |
+| `client` | 422 | `client`（应用版本号）格式不对 |
+| `text_type` | 422 | 备注或证伪条件不是文字 |
+| `text` | 422 | 备注或证伪条件里有金额、股数、资金规模样式的内容（不回显被拒的内容） |
+| `format` | 422 | 卡片编号或所见版本的格式不对 |
+| `version` | 422 | 账本里没有这张卡的这个版本（先同步再记）；条目不属于那条冻结事件；没有给用户看过的冻结事件 |
+| `card` | 422 | 这一段没有合并卡 |
+| `empty_card` | 422 | 合并卡没有条目，不可记录 |
+| `not_yet` | 422 | 个人持仓的行本阶段还不能在手机上记录 |
+| `idem` | 409 | 同一个幂等编号对应了不同的内容 |
+| `incomplete_batch` | 409 | 用户链上这个编号的批没有写完（W18.2），不能用原编号重放；换新编号 |
+| `voided` | 409 | 这个编号的批已经作废（W18.2）；换新编号 |
+| `chain` | 422 | 用户链模式：请求与链上的状态对不上（内部规则拒绝） |
+| `tail` | 422 | 用户链模式：同上（尾部相关） |
+| `void` | 422 | 用户链模式：作废相关的拒绝 |
+| `refused` | 422 | 用户链模式下其余被拒的情形（`RefusedError` 的缺省代号） |
+| `http_400` | 400 | 请求行坏了（不是 HTTP） |
+| `http_414` | 414 | 地址太长 |
+| `http_431` | 431 | 请求头太多或太长 |
+| `ledger` | 503 | 稍后再试：账本链读不了、校验没通过、账本目录里有不该有的链接、主链最后一行没写完（事后改动 19） |
+| `user_chain` | 503 | 稍后再试：用户链读不出来（比如最后一行只写了一截，要站长运行 `repair-tail`） |
+| `calendar` | 503 | 稍后再试：交易日历定不了截止或结果可见时刻 |
+
+内部错误是 500，`code` 是异常的类型名（不带内容）。
+
 ## 3. 认证、配对、吊销
 
 - **设备密钥**：P-256。公钥是未压缩点（65 字节，WebCrypto 的 `raw` 导出），base64。
@@ -241,7 +293,7 @@ Judge 的 `probe_mem.py` 我没有原样重跑：它的夹具用的是导出里�
 | `status`、`reason` | `ok`；或 `missing`（持仓库还没有建，或里面没有账户），这时 `data` 为空 |
 | `as_of` | 诊断所用行情的日期。手机拿它和日历比，判断是不是陈旧，规则与快照相同 |
 | `generated_at`、`source` | 任务运行的时刻；固定的来源说明，里面有白名单版本号 |
-| `data.page` | 比例版页面：`as_of`、`whitelist`（现在是 `hr-1`）、`holdings[]`，每行 `ticker, name, weight_pct, holding_days, action`。**没有别的字段** |
+| `data.page` | 比例版页面：`as_of`、`whitelist`（现在是 `hr-2`）、`holdings[]`，每行 `ticker, name, weight_pct, holding_days, action, rules`（`rules` 是触发的规则编号，只有编号）。**没有别的字段**。契约 4.4 列了而这里没有的：**价位、浮动比例**——两者都能反推成本（价位里的硬止损就是成本的固定倍数；浮动比例加公开收盘价就是每股成本），裁决 D3 不许成本出现；**规则的说明文字**——里面写着成本一类的数。详见《站长持仓的比例版》第 2 节和预登记 W21 |
 | `data.page_raw` | `page` 的规范化 JSON 原文，一个字符串。旁路事件的摘要算在它上面。**手机原样保存这个字符串**，复算摘要时用它 |
 | `data.view` | `{page: "diagnosis_ratio", decision_date, digest}`；旁路事件的开关没开或没有持仓时为空 |
 | `data.items[]` | `{ticker, decision_item_id}`，行编号 `pv:<摘要前 16 位>:<16 位>`，与 `page.holdings` 一一对应、次序相同；`view` 为空时是空数组 |
@@ -294,6 +346,7 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 
 - **三个目录都必须显式给，没有缺省值。** 少一个就起不来（退出码 2）。以前账本目录的缺省值是生产主链，照着说明敲一行就会写进去（Judge B2 的 BL-3）。
 - **账本目录解析符号链接之后落在生产数据目录下**（`/home/lenovo/projects/quantmind/data`）时，还要加 `--production-ledger` 才肯起来。联调、调试、测试一律指向临时目录里的合成账本，不加这个开关。
+- **快照目录和状态目录**不许在生产数据目录下，也不许在个人目录下（解析符号链接前后各查一次），没有任何开关能放行。`serve` 和命令行的 `pair`、`devices`、`revoke` 走同一道检查，而且在建任何目录之前就拒绝，退出码 2（APP-B6，Judge B5 的 C4：原来只有 `serve` 查）。
 - **账本目录只许整份复制，不许链接**（Judge B3 的 BL-3 残留）。账本目录、`views/`、`users/`、`users/<uid>/` 下：子目录是符号链接、`chain.jsonl`、`head.json`、`.lock`、`status.json` 是符号链接、`chain.jsonl` 还有别的硬链接，都起不来；`chain.jsonl` 与生产主链是同一个文件（设备号和 inode 相同）而没有 `--production-ledger`，也起不来。每次写之前再查一遍，启动之后才放进去的链接同样会被拦下（503，`code = ledger`）。`--production-ledger` 不放行链接。账本自己的 `Chain.append` 打开文件时不跟符号链接走。硬链接这一条只在网关里查，账本的冻结任务不查：给生产主链做硬链接备份不会让冻结任务停下，但会让网关拒绝写，要用就改成复制。
 - 从 `qmv2-integration` 检出运行（主控已定），与定时冻结任务用同一份账本代码。写进服务单元的 `WorkingDirectory` 和 `PYTHONPATH`，不从开发工作树跑。
 - 单元名用 `qmm-*`，`MemoryHigh=120M`、`MemoryMax=160M`、`MemorySwapMax=0`，只监听 `127.0.0.1`。

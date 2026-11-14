@@ -55,6 +55,7 @@ class Ctx:
     ledger_status: dict | None = None
     dropped: list = field(default_factory=list)      # 白名单丢掉的字段（只有位置和键名）
     user: dict | None = None                         # 站长自己的链 users/u01/（增补 W）；没有这条链时是 None
+    log_start: str | None = None                     # cron.log 第一行的日期（悉尼）：对账里“未知”的下限
 
     @property
     def gen(self) -> str:
@@ -77,7 +78,8 @@ def make_ctx(paths: src.Paths, cal: Calendar, now: datetime, data_date: str | No
         raise ValueError(f"{d} 不是交易日")
     if d > e:
         raise ValueError(f"{d} 还没有收盘")
-    ctx = Ctx(paths, cal, now, d, e, events, chain=src.read_chain(paths.ledger_dir), ledger_status=src.read_json(paths.ledger_dir / "status.json"))
+    ctx = Ctx(paths, cal, now, d, e, events, chain=src.read_chain(paths.ledger_dir), ledger_status=src.read_json(paths.ledger_dir / "status.json"),
+              log_start=src.cron_log_start(paths) if events is not None else None)
     if (paths.ledger_dir / "users" / us.OWNER / "chain.jsonl").is_file():
         ctx.user = src.read_chain(paths.ledger_dir / "users" / us.OWNER)
     try:
@@ -431,7 +433,7 @@ def reconcile_system(ctx: Ctx) -> dict:
     格子只取自运行日志和冻结事件，不推断：日志里没有这一天写“未运行”，说明不了是不是关机；日志够不着的日子写“未知”。
     """
     days = [x for x in ctx.cal.days if x <= ctx.e][-RECONCILE_DAYS:]
-    first_logged = min((x["date"] for x in ctx.events), default=None) if ctx.events else None
+    first_logged = ctx.log_start                     # 日志第一行的日期，不是事件日期的最小值（Judge B5 的 C2）
     frz: dict = {}
     ledger_ok = bool(ctx.chain.get("hash_ok")) and not verify_failed(ctx)
     for r in (ctx.chain["rows"] if ledger_ok else []):
@@ -481,7 +483,7 @@ def scoreboard(ctx: Ctx) -> dict:
     if not isinstance(c, dict) or not isinstance(c.get("objects"), dict):
         return ctx.env("missing", SRC_SCOREBOARD, reason="读不到预登记的常数文件")
     rows = []
-    for name, o in sorted(c["objects"].items()):
+    for name, o in sorted(c["objects"].items(), key=lambda kv: (str((kv[1] or {}).get("first_as_of") if isinstance(kv[1], dict) else ""), kv[0])):
         if not isinstance(o, dict):
             continue
         rows.append({"object": name, "horizon": o.get("horizon"), "forward_since": o.get("first_as_of"), "segment_weeks": o.get("segment_weeks"),
@@ -492,7 +494,7 @@ def scoreboard(ctx: Ctx) -> dict:
                      "trials": None, "trials_note": "未计算"})
     # prereg 只给名字，不给文件路径（契约第 6 节）
     data = {"prereg": "M1 前瞻判定的预登记", "alpha_one_sided": c.get("alpha_one_sided"), "z_downgrade": c.get("z_downgrade"), "rows": rows,
-            "not_available": SCOREBOARD_NO_SOURCE, "order_note": "按对象名排，不按收益排"}
+            "not_available": SCOREBOARD_NO_SOURCE, "order_note": "按预登记写定的前瞻起点日期排（同一天按对象名），不按收益排"}
     return ctx.env("ok", SRC_SCOREBOARD, as_of=ctx.e, data=data)
 
 
@@ -541,6 +543,10 @@ def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
     return {"status": "ok", "reason": None, "rows": rows}
 
 
+class PillarShapeError(ValueError):
+    """评分文件里某只票的某一格形状不对。只影响这只票，不挡住别的票和整份快照。"""
+
+
 def _pillar_block(rec: dict | None, fail: dict) -> tuple[dict | None, str | None, list]:
     """一只票的四维拆解：(块, 不给块时的原因, 覆盖率不足的维度)。全部字段过白名单。"""
     if rec is None:
@@ -555,6 +561,8 @@ def _pillar_block(rec: dict | None, fail: dict) -> tuple[dict | None, str | None
             raw = json.loads(rec[f"drivers_{p}"]) if isinstance(rec.get(f"drivers_{p}"), str) else None
         except ValueError:
             raw = None
+        if raw is not None and not isinstance(raw, list):
+            raise PillarShapeError(cn)                   # 驱动子项不是数组（对象、数）：这只票的四维拆解整个不给（Judge B5 的 C1）
         drivers = [d for d in (DRIVER(x) for x in (raw or [])[:3]) if d is not wl.DROP and d.get("feature")]
         score = None if score is wl.DROP else score
         if score is None:
@@ -589,36 +597,48 @@ def stock_docs(ctx: Ctx, research: dict) -> dict:
         system.append("降级线和下线线是预登记写定的，不由页面推断；数值见记分牌")
     out, index = {}, []
     for t in sorted(by):
-        cards = by[t]
-        rec = pil["rows"].get(t)
-        block, why, thin = _pillar_block(rec, pil)
-        flags = [f for sec, c in cards if sec == "premarket" for f in (c["detail"].get("risk_flags") or [])]
-        brain = [{"action": c["action"], "rationale": c["rationale"], "item_id": c["item_id"]} for sec, c in cards if sec == "brain"]
-        veto = None
-        if block is not None:
-            veto = {"hits": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_rules")) if r in VETO_CN],
-                    "unknown": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_unknown")) if r in VETO_CN],
-                    "note": "“无法核查”不算未命中"}
-        data = {"ticker": t, "name": next((c["name"] for _s, c in cards if c.get("name")), None), "decision_date": ctx.d,
-                "on_lists": [{"section": sec, "title": TITLES[sec], "item_id": c["item_id"], "view_ref": c["view_ref"], "action": c["action"],
-                              "side_class": c["side_class"], "rationale": c["rationale"], "evidence_count": c["evidence_count"],
-                              "freeze_state": c["freeze_state"], "detail": c["detail"]} for sec, c in cards],
-                "on_lists_note": "以下是冻结时的版本", "evidence_note": NO_EVIDENCE,
-                "pillars": block, "pillars_reason": why, "pillars_source": SRC_PILLARS,
-                "wrong_if": {"system": system,
-                             "stock": {"veto": veto, "veto_note": None if veto is not None else "没有当日评分，否决命中和无法核查项给不出",
-                                       "thin_pillars": thin, "risk_flags": flags, "brain": brain},
-                             "price": None, "price_note": NO_PRICE_LAYER,
-                             "mine_note": "我写下的证伪条件在我自己的决策日志里，不在这个文件里"},
-                "prices": None, "prices_note": NO_PRICES}
-        out[stock_file(t)] = ctx.env("ok", SRC_FREEZE + "；" + SRC_PILLARS, data=data,
-                                     labels=["待验证"] if block is not None else [],
-                                     notes=["“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版", COMPOSITE_NOTE])
-        index.append({"ticker": t, "name": data["name"], "file": stock_file(t), "sections": [sec for sec, _c in cards],
-                      "has_pillars": block is not None})
+        try:
+            doc, entry = _stock_doc(ctx, t, by[t], pil, system)
+        except Exception as ex:  # noqa: BLE001  一只票出错不能挡住别的票和整份快照（Judge B5 的 C1）；只记类型
+            doc = ctx.env("missing", SRC_FREEZE + "；" + SRC_PILLARS, reason=f"这只票的个股详情没有生成出来（{type(ex).__name__}），别的票不受影响")
+            entry = {"ticker": t, "name": None, "file": stock_file(t), "sections": [sec for sec, _c in by[t]], "has_pillars": False}
+        out[stock_file(t)] = doc
+        index.append(entry)
     out["stocks.json"] = ctx.env("ok", SRC_FREEZE, data={"decision_date": ctx.d, "stocks": index,
                                                          "pillars_status": pil["status"], "pillars_reason": pil["reason"]})
     return out
+
+
+def _stock_doc(ctx: Ctx, t: str, cards: list, pil: dict, system: list) -> tuple[dict, dict]:
+    """一只票的个股详情和它在目录里的一行。"""
+    rec = pil["rows"].get(t)
+    try:
+        block, why, thin = _pillar_block(rec, pil)
+    except PillarShapeError as ex:
+        block, why, thin = None, f"评分文件里这只票“{ex}”一维的驱动子项格式不对，四维拆解没有给出", []
+        rec = None
+    flags = [f for sec, c in cards if sec == "premarket" for f in (c["detail"].get("risk_flags") or [])]
+    brain = [{"action": c["action"], "rationale": c["rationale"], "item_id": c["item_id"]} for sec, c in cards if sec == "brain"]
+    veto = None
+    if block is not None:
+        veto = {"hits": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_rules")) if r in VETO_CN],
+                "unknown": [{"rule": r, "name": VETO_CN.get(r, r)} for r in _split(rec.get("veto_unknown")) if r in VETO_CN],
+                "note": "“无法核查”不算未命中"}
+    data = {"ticker": t, "name": next((c["name"] for _s, c in cards if c.get("name")), None), "decision_date": ctx.d,
+            "on_lists": [{"section": sec, "title": TITLES[sec], "item_id": c["item_id"], "view_ref": c["view_ref"], "action": c["action"],
+                          "side_class": c["side_class"], "rationale": c["rationale"], "evidence_count": c["evidence_count"],
+                          "freeze_state": c["freeze_state"], "detail": c["detail"]} for sec, c in cards],
+            "on_lists_note": "以下是冻结时的版本", "evidence_note": NO_EVIDENCE,
+            "pillars": block, "pillars_reason": why, "pillars_source": SRC_PILLARS,
+            "wrong_if": {"system": system,
+                         "stock": {"veto": veto, "veto_note": None if veto is not None else "没有当日评分，否决命中和无法核查项给不出",
+                                   "thin_pillars": thin, "risk_flags": flags, "brain": brain},
+                         "price": None, "price_note": NO_PRICE_LAYER,
+                         "mine_note": "我写下的证伪条件在我自己的决策日志里，不在这个文件里"},
+            "prices": None, "prices_note": NO_PRICES}
+    doc = ctx.env("ok", SRC_FREEZE + "；" + SRC_PILLARS, data=data, labels=["待验证"] if block is not None else [],
+                  notes=["“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版", COMPOSITE_NOTE])
+    return doc, {"ticker": t, "name": data["name"], "file": stock_file(t), "sections": [sec for sec, _c in cards], "has_pillars": block is not None}
 
 
 def review_doc(ctx: Ctx) -> dict:
