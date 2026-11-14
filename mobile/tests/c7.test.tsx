@@ -60,6 +60,9 @@ describe('F-1：检查之前先去零宽字符、做 NFKC', () => {
     expect(reason(holdingsWith((_p, d) => (d.data.items[0].decision_item_id = `pv:${DIGEST.slice(0, 16)}:XYZ`)))).toContain('记录编号')
     expect(reason(holdingsWith((_p, d) => (d.data.view.digest = '本金853492元')))).toContain('摘要')
     expect(reason(holdingsWith((_p, d) => (d.data.view.digest = 'AB'.repeat(32))))).toContain('摘要')
+    // 前 16 位和编号对得上、后面夹着别的字：只有格式检查拦得住
+    expect(reason(holdingsWith((_p, d) => (d.data.view.digest = DIGEST.slice(0, 16) + '市值853492元'.padEnd(48, 'z'))))).toContain('64 位十六进制')
+    expect(reason(holdingsWith((_p, d) => (d.data.view.digest = DIGEST.slice(0, 16) + 'g'.repeat(48))))).toContain('64 位十六进制')
     expect(reason(holdingsWith((_p, d) => (d.data.view.page = 'diagnosis')))).not.toBe('')
     expect(reason(holdingsWith((_p, d) => ([d.data.items[0], d.data.items[1]] = [d.data.items[1], d.data.items[0]])))).toContain('次序')
     expect(reason(holdingsWith((_p, d) => (d.data.items[0].decision_item_id = `pv:${'cd'.repeat(8)}:${'0'.repeat(16)}`)))).toContain('摘要对不上')
