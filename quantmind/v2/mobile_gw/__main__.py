@@ -98,17 +98,28 @@ def make_handler(gw: Gateway):
             except ValueError:
                 n = -1
             if n < 0 or n > MAX_BODY:
-                self.send_error(413)
+                self.close_connection = True                      # 请求体没有读，连接不能再用
+                self._send(gw.reject(413, "请求体太大或长度不对", "too_large"))
                 return
             body = self.rfile.read(n) if n else b""
-            resp = gw.handle(Request(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body, self.client_address[0]))
+            self._send(gw.handle(Request(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body, self.client_address[0])))
+
+        def send_error(self, code, message=None, explain=None):
+            """标准库在请求行坏了、地址太长、请求头太多时自己回错误页：换成和网关一样的 JSON，带 code（客户端只认带 code 的 4xx）。"""
+            self.close_connection = True
+            if self.request_version not in ("HTTP/1.0", "HTTP/1.1"):     # 请求行坏了时还停在缺省的 HTTP/0.9：那样连状态行都不写
+                self.request_version = "HTTP/1.1"
+            self._send(gw.reject(int(code), "请求的格式不对", f"http_{int(code)}"))
+
+        def _send(self, resp):
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
             self.send_header("Content-Length", str(len(resp.body)))
             for k, v in resp.headers.items():
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(resp.body)
+            if self.command != "HEAD":
+                self.wfile.write(resp.body)
 
 
         def log_message(self, *a):                # 不用标准库的访问日志：它会记下完整的请求行

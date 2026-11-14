@@ -1314,7 +1314,7 @@ def test_g07_query_string_is_refused_before_routing(env):
     for t in ("/m/v1/sync/latest?x=1", "/m/v1/me/chain/head?", "/m/v1/sync/latest#a", e.g + "/judge/status.json?uid=u01"):
         r = e.call("GET", t)
         assert r.status == 404 and r.json["code"] == "query", t
-    assert e.call("GET", "/m/v1/nope").json["code"] is None
+    assert e.call("GET", "/m/v1/nope").json["code"] == "no_route"
     assert e.state.rows("audit.jsonl")[-2]["route"] == "-"
 
 
@@ -1830,3 +1830,171 @@ def test_b5_task_output_goes_through_the_gateway_unchanged(tmp_path, shm, monkey
     assert r.status == 422 and r.json["code"] == "not_yet"
     assert not list(e.world.out_root.rglob("holdings_ratio*")) and b"600000.SH\",\"weight_pct" not in b"".join(
         x.read_bytes() for x in e.world.out_root.rglob("*") if x.is_file() and "users" in x.parts)
+
+
+# ============================================================================ APP-B6：所有 4xx 都带非空的 code；主链尾部坏了 503
+_SEEN_4XX: list = []
+
+
+@pytest.fixture(autouse=True)
+def every_4xx_carries_a_code(monkeypatch):
+    """本文件的每个测试里，网关发出的每个 4xx 都要带非空的 code（客户端只认带 code 的 4xx 为“被拒”）。"""
+    real = Gateway._json
+    seen: list = []
+
+    def spy(self, status, obj, now):
+        seen.append((status, obj.get("code"), obj.get("reason")))
+        return real(self, status, obj, now)
+    monkeypatch.setattr(Gateway, "_json", spy)
+    yield
+    _SEEN_4XX.extend(s for s in seen if 400 <= s[0] < 500)
+    bad = [s for s in seen if 400 <= s[0] < 500 and not (isinstance(s[1], str) and s[1])]
+    assert bad == [], bad
+
+
+def _reject_calls(path: Path) -> list:
+    import ast
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "RejectError"]
+
+
+def _code_of(call) -> str | None:
+    """RejectError(状态, 原因, code) 的 code：字面量直接给；`e.code or "refused"` 给 "refused"（e.code 的取值在 users.RefusedError 里）。"""
+    import ast
+    arg = call.args[2] if len(call.args) >= 3 else next((k.value for k in call.keywords if k.arg == "code"), None)
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value:
+        return arg.value
+    if isinstance(arg, ast.BoolOp) and isinstance(arg.op, ast.Or) and isinstance(arg.values[-1], ast.Constant) and arg.values[-1].value:
+        return arg.values[-1].value
+    return None
+
+
+def test_b6_every_reject_in_the_gateway_source_names_a_code():
+    """静态枚举：网关源码里每一处 RejectError 都带非空的 code；不带 code 构造不出来。"""
+    calls = _reject_calls(REPO / "quantmind/v2/mobile_gw/app.py")
+    assert len(calls) >= 50
+    missing = [c.lineno for c in calls if _code_of(c) is None]
+    assert missing == [], f"这些行的 RejectError 没有 code：{missing}"
+    with pytest.raises(TypeError):
+        gwapp.RejectError(404, "没有这个接口")
+    with pytest.raises(ValueError):
+        gwapp.RejectError(404, "没有这个接口", "")
+
+
+def _doc_codes() -> set:
+    import re
+    text = (REPO / "docs/v2/mobile_gateway.md").read_text(encoding="utf-8")
+    sec = text[text.index("### 2.1 被拒的代号"):]
+    sec = sec[: sec.index("\n## ")]
+    return set(re.findall(r"^\| `([a-z_0-9]+)` \|", sec, flags=re.M))
+
+
+def _refused_codes() -> set:
+    import re
+    text = (REPO / "quantmind/v2/decision_ledger/users.py").read_text(encoding="utf-8")
+    return set(re.findall(r'RefusedError\([^)]*?, "([a-z_]+)"\)', text)) | {"refused"}
+
+
+def test_b6_the_code_table_in_the_gateway_notes_covers_every_code():
+    codes = {_code_of(c) for c in _reject_calls(REPO / "quantmind/v2/mobile_gw/app.py")} | _refused_codes() | {"http_400", "http_414", "http_431"}
+    doc = _doc_codes()
+    assert codes - doc == set(), f"说明文件的代号表里少了：{sorted(codes - doc)}"
+
+
+def test_b6_each_4xx_path_answers_with_its_code(tmp_path):
+    """动态枚举：能从外面构造出来的每一种 4xx，代号都对。"""
+    e = Env(tmp_path, gate="g-" + "7" * 20)
+    gate = {"x-qm-gate": "g-" + "7" * 20}
+    m = e.add_user("u02", False)
+    ref = e.refs()["paper_orders"]
+    act = {"idem": secrets.token_hex(16), "item_id": PO[0], "view_ref": {"ref_kind": "freeze", "ref": ref}, "did": "照做", "client": "a1"}
+
+    def call(method, target, body=None, dev="owner", raw=None, headers=None):
+        return e.call(method, target, body, dev, raw=raw, headers=gate | (headers or {}))
+
+    cases = [
+        (e.call("GET", "/m/v1/sync/latest"), 404, "no_route"),                                     # 门禁头不对：和路由不存在一样
+        (call("GET", "/m/v1/nope"), 404, "no_route"),
+        (call("PUT", "/m/v1/me/actions", act), 404, "no_route"),
+        (call("GET", "/m/v1/sync/latest?x=1"), 404, "query"),
+        (call("GET", "/m/v1/sync/latest", dev=None), 401, "unauthenticated"),
+        (call("GET", e.g + "/ops/health.json", dev=m), 403, "forbidden"),
+        (call("GET", e.g + "/judge/nothing_here.json"), 404, "gone"),
+        (call("GET", "/m/v1/sync/g/2026-01-02/20000101T000000Z/judge/status.json"), 404, "gone"),
+        (call("POST", "/m/v1/me/actions", raw=b"{"), 422, "json"),
+        (call("POST", "/m/v1/me/actions", raw=b"{" + b" " * 9000 + b"}"), 413, "too_large"),
+        (call("POST", "/m/v1/me/actions", act | {"recorded_at": "2026-11-06T09:00:00+08:00"}), 422, "fields"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": "XYZ"}), 422, "idem_format"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "did": "followed"}), 422, "did"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "fraction": 0.5}), 422, "fraction"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "falsify_code": "nope"}), 422, "falsify_code"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "confidence": "很高"}), 422, "confidence"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "client": "a b"}), 422, "client"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "note": 12}), 422, "text_type"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "note": "账户还有 987654.32"}), 422, "text"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "view_ref": "x"}), 422, "format"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "item_id": 7}), 422, "format"),
+        (call("POST", "/m/v1/me/actions", act | {"idem": secrets.token_hex(16), "view_ref": {"ref_kind": "freeze", "ref": "0" * 16}}), 422, "version"),
+        (call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a b"}), 422, "client"),
+        (call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"}, dev=m), 403, "forbidden"),
+        (call("POST", "/m/v1/owner/devices/d000000000000/revoke", raw=b'{"x": 1}'), 422, "body"),
+        (call("POST", "/m/v1/owner/devices/d000000000000/revoke"), 404, "gone"),
+        (call("POST", "/m/v1/pair", raw=b"[]", dev=None), 422, "fields"),
+        (call("POST", "/m/v1/pair", {"code": "0" * 32, "pub": pub_b64(ec.generate_private_key(ec.SECP256R1())), "name": "x"}, dev=None), 403, "pair"),
+        (call("POST", "/m/v1/pair", {"code": "x", "pub": "y"}, dev=None), 422, "pair_format"),
+    ]
+    idem = secrets.token_hex(16)
+    assert call("POST", "/m/v1/me/actions", act | {"idem": idem}).status == 200
+    cases.append((call("POST", "/m/v1/me/actions", act | {"idem": idem, "did": "不照做"}), 409, "idem"))
+    for i, (r, status, code) in enumerate(cases):
+        assert (r.status, r.json["code"]) == (status, code), (i, r.status, r.json)
+        assert r.json["status"] == "failed" and r.json["reason"]
+
+
+def test_b6_http_layer_errors_are_json_with_a_code(env):
+    """不经过路由的错误（请求行坏了、长度不对、方法不认识）：标准库原来回 HTML 错误页，现在是同样外形的 JSON，带 code。"""
+    import socket
+    srv = gwmain.serve(env.gw, "127.0.0.1", 0)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        def raw(req: bytes) -> tuple[int, dict]:
+            with socket.create_connection(srv.server_address, timeout=5) as s:
+                s.sendall(req)
+                buf = b""
+                while True:
+                    c = s.recv(65536)
+                    if not c:
+                        break
+                    buf += c
+            head, _, body = buf.partition(b"\r\n\r\n")
+            return int(head.split()[1]), json.loads(body)
+        for req, status, code in ((b"GARBAGE\r\n\r\n", 400, "http_400"),
+                                  (b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999\r\n\r\n", 413, "too_large"),
+                                  (b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\nContent-Length: -5\r\n\r\n", 413, "too_large"),
+                                  (b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n\r\n", 414, "http_414")):
+            st, body = raw(req)
+            assert (st, body["code"]) == (status, code), req[:40]
+            assert body["status"] == "failed" and body["data"] is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.parametrize("damage", ["half", "no_newline"])
+def test_c3_gateway_refuses_with_503_when_the_main_chain_tail_is_broken(env, damage):
+    """退路模式写的是主链：尾巴坏了，回执和动作都是 503 ledger，什么都不写、不重试、不修（事后改动 19 第 3 条）。"""
+    e = env
+    ref = e.refs()["paper_orders"]                                                          # 先取好版本：尾巴坏了之后链读不出来
+    p = e.world.ledger_dir / "chain.jsonl"
+    raw = p.read_bytes()
+    os.chmod(p, 0o644)
+    p.write_bytes(raw + b'{"kind": "user_act' if damage == "half" else raw[:-1])
+    before = p.read_bytes()
+    r = e.call("POST", "/m/v1/me/actions", {"idem": secrets.token_hex(16), "item_id": CARD, "view_ref": {"ref_kind": "freeze", "ref": ref}, "did": "照做",
+                                             "client": "a1"})
+    assert (r.status, r.json["code"]) == (503, "ledger")
+    r = e.call("POST", "/m/v1/me/seen", {"ref_kind": "freeze", "ref": ref, "item_id": PO[0], "client": "a1"})
+    assert (r.status, r.json["code"]) == (503, "ledger")
+    assert p.read_bytes() == before and not (e.world.ledger_dir / "torn").exists()
+    assert [x for x in e.state.rows("actions.jsonl") if x.get("t") == "intent"] == []          # 连“准备写”都没有记

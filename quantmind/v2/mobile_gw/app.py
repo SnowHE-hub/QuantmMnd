@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from quantmind.v2.decision_ledger import users as us
-from quantmind.v2.decision_ledger.chain import Chain, ChainError
+from quantmind.v2.decision_ledger.chain import Chain, ChainError, tail_problem
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
 from quantmind.v2.memfs import on_memory_fs
@@ -185,7 +185,11 @@ def ledger_links(cfg: Config, uid: str | None = None) -> str | None:
 
 
 class RejectError(Exception):
-    def __init__(self, status: int, reason: str, code: str | None = None):
+    """被拒的请求。code 必填、不能为空：客户端只认带 code 的 4xx 为“被拒”（代号表见 docs/v2/mobile_gateway.md 2.1 节）。"""
+
+    def __init__(self, status: int, reason: str, code: str):
+        if not isinstance(code, str) or not code:
+            raise ValueError("RejectError 要带非空的 code")
         self.status, self.reason, self.code = status, reason, code
 
 
@@ -259,13 +263,13 @@ class Gateway:
 
     def _handle(self, req: Request, now: datetime, who: dict) -> Response:
         if self.cfg.gate is not None and req.headers.get("x-qm-gate") != self.cfg.gate:
-            raise RejectError(404, "没有这个接口")
+            raise RejectError(404, "没有这个接口", "no_route")              # 门禁头不对：和路由不存在一模一样，不暴露网关在这里
         if "?" in req.target or "#" in req.target:
             raise RejectError(404, "没有这个接口", "query")              # 任何接口都不接受查询参数：造不出“读别人”的请求，个人数据也进不了地址
         hit = next(((rx.match(req.target), name, fn, need) for method, rx, name, fn, need in self.routes
                     if method == req.method and rx.match(req.target)), None)
         if hit is None:
-            raise RejectError(404, "没有这个接口")                       # 到这里还没有读过任何文件
+            raise RejectError(404, "没有这个接口", "no_route")           # 到这里还没有读过任何文件
         m, name, fn, need = hit
         try:
             if fn == self.h_pair:
@@ -293,6 +297,10 @@ class Gateway:
     def _json(self, status: int, obj: dict, now: datetime) -> Response:
         obj = {"generated_at": iso(now), **obj}
         return Response(status, json.dumps(obj, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+
+    def reject(self, status: int, reason: str, code: str) -> Response:
+        """不经过路由的拒绝（HTTP 层：请求体长度不对、请求行坏了）：同样的 JSON 外形，同样带 code。"""
+        return self._json(status, {"status": "failed", "reason": reason, "code": code, "data": None}, self.cfg.clock())
 
     def _ok(self, data: dict, now: datetime, status: str = "ok", reason: str | None = None) -> Response:
         return self._json(200, {"status": status, "reason": reason, "data": data}, now)
@@ -439,11 +447,11 @@ class Gateway:
     # ------------------------------------------------------------------ 写：配对、吊销
     def _body(self, req: Request, allowed: frozenset) -> dict:
         if len(req.body) > MAX_BODY:
-            raise RejectError(413, "请求体太大")
+            raise RejectError(413, "请求体太大", "too_large")
         try:
             obj = json.loads(req.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
-            raise RejectError(422, "请求体不是合法的 JSON") from e
+            raise RejectError(422, "请求体不是合法的 JSON", "json") from e
         if not isinstance(obj, dict) or set(obj) - allowed:
             raise RejectError(422, "请求体里有不认识的字段。时刻由服务器写，是谁由设备决定，这两样都不接受传入。", "fields")
         return obj
@@ -454,11 +462,11 @@ class Gateway:
         b = self._body(req, frozenset({"code", "pub", "name"}))
         code, pub = b.get("code"), b.get("pub")
         if not isinstance(code, str) or not IDEM_RE.match(code) or not isinstance(pub, str) or not isinstance(b.get("name", ""), str):
-            raise RejectError(422, "配对请求的格式不对")
+            raise RejectError(422, "配对请求的格式不对", "pair_format")
         try:
             load_pub(pub)
         except ValueError as e:
-            raise RejectError(422, "配对请求的格式不对") from e
+            raise RejectError(422, "配对请求的格式不对", "pair_format") from e
         res = self.cfg.state.redeem(code, pub, b.get("name"), now)
         if res is None:
             raise RejectError(403, "配对码不对、已用过或已过期", "pair")
@@ -466,7 +474,7 @@ class Gateway:
 
     def h_revoke(self, req, now, dev, m) -> Response:
         if req.body not in (b"", b"{}"):
-            raise RejectError(422, "这个请求不带内容")
+            raise RejectError(422, "这个请求不带内容", "body")
         if not self.cfg.state.revoke(m["device"], now):
             raise RejectError(404, "没有这台设备", "gone")
         return self._ok({"device": m["device"], "revoked": True}, now)
@@ -480,6 +488,8 @@ class Gateway:
 
     def _chain(self) -> list[dict]:
         """主链的精简索引，增量读（BL-5）。不是整条链：每条事件只有网关用得着的几个字段。"""
+        if tail_problem(self.cfg.ledger_dir / "chain.jsonl"):
+            raise RejectError(503, "账本链的最后一行没有写完，现在不接受记录", "ledger")      # 事后改动 19 第 3 条：不写、不重试、不修
         ch = self.index.refresh()
         if not ch["exists"] or not ch["hash_ok"]:
             raise RejectError(503, "账本链读不了或校验没有通过，现在不接受记录", "ledger")
@@ -505,14 +515,14 @@ class Gateway:
     def _target(rows: list[dict], item_id, view_ref) -> tuple[dict, list[dict], str | None]:
         """卡片或条目 → (冻结事件, 条目清单, 合并卡编号)。版本必须对得上那条冻结事件的哈希前缀。"""
         if not isinstance(item_id, str) or not isinstance(view_ref, dict) or set(view_ref) != {"ref_kind", "ref"}:
-            raise RejectError(422, "卡片编号或所见版本的格式不对")
+            raise RejectError(422, "卡片编号或所见版本的格式不对", "format")
         kind, ref = view_ref["ref_kind"], view_ref["ref"]
         if not isinstance(ref, str) or not REF_RE.match(ref):
-            raise RejectError(422, "卡片编号或所见版本的格式不对")
+            raise RejectError(422, "卡片编号或所见版本的格式不对", "format")
         if item_id.startswith("pv:") or kind == "view":
             raise RejectError(422, "个人持仓的行本阶段还不能在手机上记录", "not_yet")
         if kind != "freeze":
-            raise RejectError(422, "卡片编号或所见版本的格式不对")
+            raise RejectError(422, "卡片编号或所见版本的格式不对", "format")
         evs = [r for r in rows if r.get("kind") == "freeze" and r.get("status") == "ok" and r.get("shown_to_user") is not False
                and str(r.get("hash", "")).startswith(ref)]
         cm = CARD_RE.match(item_id)
@@ -539,7 +549,7 @@ class Gateway:
         if dev["role"] != "owner":
             raise RejectError(403, "成员的回执要等按用户分链启用之后才开放", "forbidden")
         if not isinstance(b.get("client"), str) or not CLIENT_RE.match(b["client"]):
-            raise RejectError(422, "client 的格式不对")
+            raise RejectError(422, "client 的格式不对", "client")
         ev, _items, _card = self._target(self._chain(), b.get("item_id"), {"ref_kind": b.get("ref_kind"), "ref": b.get("ref")})
         st = self.cfg.state
         with self.write_lock, st.lock("receipts"):
@@ -563,20 +573,20 @@ class Gateway:
             raise RejectError(403, "成员的记录要等按用户分链启用之后才开放", "forbidden")
         idem, did, frac = b.get("idem"), b.get("did"), b.get("fraction")
         if not isinstance(idem, str) or not IDEM_RE.match(idem):
-            raise RejectError(422, "幂等编号要是 32 位小写十六进制")
+            raise RejectError(422, "幂等编号要是 32 位小写十六进制", "idem_format")
         if did not in DID:
-            raise RejectError(422, "did 只能是照做、不照做、部分照做")
+            raise RejectError(422, "did 只能是照做、不照做、部分照做", "did")
         if frac is not None and (did != "部分照做" or isinstance(frac, bool) or not isinstance(frac, (int, float)) or not 0 < frac < 1):
-            raise RejectError(422, "fraction 只用于部分照做，取值在 0 和 1 之间")
+            raise RejectError(422, "fraction 只用于部分照做，取值在 0 和 1 之间", "fraction")
         if b.get("falsify_code") is not None and b["falsify_code"] not in FALSIFY_CODES:
-            raise RejectError(422, "falsify_code 不在预登记的四个取值里")
+            raise RejectError(422, "falsify_code 不在预登记的四个取值里", "falsify_code")
         if b.get("confidence") is not None and b["confidence"] not in CONFIDENCE:
-            raise RejectError(422, "confidence 只能是低、中、高")
+            raise RejectError(422, "confidence 只能是低、中、高", "confidence")
         if not isinstance(b.get("client"), str) or not CLIENT_RE.match(b["client"]):
-            raise RejectError(422, "client 的格式不对")
+            raise RejectError(422, "client 的格式不对", "client")
         for k in ("falsify", "note"):
             if b.get(k) is not None and not isinstance(b[k], str):
-                raise RejectError(422, "备注和证伪条件要是文字")
+                raise RejectError(422, "备注和证伪条件要是文字", "text_type")
         try:
             assert_user_text(b.get("note"))
             assert_user_text(b.get("falsify"))
@@ -630,8 +640,11 @@ class Gateway:
                     st.append("actions.jsonl", {"t": "intent", "uid": dev["uid"], "idem": idem, "fp": fp, "i": i, "n": len(items), "card": card,
                                                 "item_id": it["item_id"], "at": iso(self.cfg.clock())})
                 # 与命令行 act 完全相同的事件：不带任何新字段（增补 W0 第一步）
-                rec = chain.append({"kind": "user_action", "item_id": it["item_id"], "decision_date": d, "did": did, "falsify": b.get("falsify"),
-                                    "fraction": frac, "note": b.get("note"), "act_deadline": deadline})
+                try:
+                    rec = chain.append({"kind": "user_action", "item_id": it["item_id"], "decision_date": d, "did": did, "falsify": b.get("falsify"),
+                                        "fraction": frac, "note": b.get("note"), "act_deadline": deadline})
+                except (ChainError, ValueError) as e:                 # 主链读不出来或尾巴坏了：503，不是 500（事后改动 19 第 3 条）
+                    raise RejectError(503, "账本链的最后一行没有写完，现在不接受记录", "ledger") from e
                 done[i] = result(i, it, rec, False)
         out = [done[i] for i in range(len(items))]
         first = out[0]
@@ -659,7 +672,7 @@ class Gateway:
                 rec, first = us.write_seen(self.cfg.ledger_dir, dev["uid"], ref_kind=b.get("ref_kind"), ref=b.get("ref"), item_id=b.get("item_id"),
                                            client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock)
         except us.RefusedError as e:
-            raise RejectError(422, str(e), e.code) from e
+            raise RejectError(422, str(e), e.code or "refused") from e
         except (ChainError, ValueError) as e:                       # 用户链读不出来（比如最后一行只写了一截）：不是 500
             raise RejectError(503, USER_CHAIN_BROKEN, "user_chain") from e
         return self._ok({"rid": rec["seq"], "recorded_at": rec["recorded_at"], "first": first, "where": "用户链"}, now)
@@ -680,7 +693,7 @@ class Gateway:
         except us.RefusedError as e:
             # 不完整的批、已作废的批用原编号重放（W18.2）：409，手机不能把它标成已发送
             status = 503 if e.code == "calendar" else 409 if e.code in ("incomplete_batch", "voided") else 422
-            raise RejectError(status, str(e), e.code) from e
+            raise RejectError(status, str(e), e.code or "refused") from e
         except (ChainError, ValueError) as e:
             raise RejectError(503, USER_CHAIN_BROKEN, "user_chain") from e
         first = recs[0]
