@@ -36,9 +36,33 @@
             </intent-filter>
 
         </activity>
+
+        <!--
+          本地提醒的闹钟接收器。不导出：别的应用叫不动它。
+          开机、应用更新、改时间或时区之后系统会丢掉或错开已有的闹钟，所以这几种广播来了要重新排。
+        -->
+        <receiver
+            android:name=".QmAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
-    <!-- 两项普通权限：联网；调起系统的指纹或锁屏密码确认。没有存储、定位、电话、读取应用列表等权限。 -->
+    <!--
+      权限一共四项。没有存储、定位、电话、读取应用列表、精确闹钟、前台服务等权限。
+        INTERNET                 联网（只连构建时配置的那一个网关）
+        USE_BIOMETRIC            调起系统的指纹或锁屏密码确认
+        POST_NOTIFICATIONS       本地提醒要发通知。安卓 13 起要用户点头，只在设置页里由用户自己点"允许通知"时才问
+        RECEIVE_BOOT_COMPLETED   手机重启后把提醒的闹钟重新排上；不然重启之后提醒就没了
+      提醒用的是不精确闹钟，不申请 SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM。
+    -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 </manifest>

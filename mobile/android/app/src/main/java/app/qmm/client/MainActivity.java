@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PrivacyScreenPlugin.class);
         registerPlugin(QmVaultPlugin.class);
         registerPlugin(QmNetPlugin.class);
+        registerPlugin(QmAlarmPlugin.class);
         FlavorPlugins.register(this);
         super.onCreate(savedInstanceState);
     }

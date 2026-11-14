@@ -1,0 +1,111 @@
+package app.qmm.client;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+import java.util.TimeZone;
+
+/**
+ * 本地提醒的闹钟接收器。进程被杀掉之后，系统到点仍会把它叫起来。
+ * 它不联网，不读快照、密钥或任何个人内容；只读 qm_alarm 这份设置（两个钟点、一份日期名单、一个时刻），
+ * 发的通知是固定文案。判断规则在 QmAlarmLogic 里。
+ *
+ * 用的是不精确闹钟（setAndAllowWhileIdle）：不需要"精确闹钟"权限，代价是系统省电时可能晚几分钟到十几分钟。
+ */
+public class QmAlarmReceiver extends BroadcastReceiver {
+
+    static final String ACTION = "app.qmm.client.QM_ALARM";
+    static final String PREFS = "qm_alarm";
+    static final String CHANNEL = "qm_status";
+    static final String K_ENABLED = "enabled";
+    static final String K_DATES = "dates";
+    static final String K_LAST_FRESH = "last_fresh_ms";
+
+    static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static PendingIntent pending(Context ctx, String kind) {
+        Intent i = new Intent(ctx, QmAlarmReceiver.class).setAction(ACTION).putExtra("kind", kind);
+        int code = QmAlarmLogic.KIND_DEADMAN.equals(kind) ? 2 : 1;
+        return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** 按现在的设置把两个闹钟重新排一遍。设置关了或钟点没设，就取消。 */
+    static void arm(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        SharedPreferences sp = prefs(ctx);
+        boolean on = sp.getBoolean(K_ENABLED, false);
+        long now = System.currentTimeMillis();
+        for (String kind : new String[] {QmAlarmLogic.KIND_REMINDER, QmAlarmLogic.KIND_DEADMAN}) {
+            PendingIntent pi = pending(ctx, kind);
+            am.cancel(pi);
+            int minute = sp.getInt("minute_" + kind, -1);
+            if (!on || minute < 0) continue;
+            long at = QmAlarmLogic.nextTrigger(now, minute, TimeZone.getDefault());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, at, pi);
+            }
+        }
+    }
+
+    static boolean notificationsAllowed(Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.N || nm.areNotificationsEnabled();
+    }
+
+    /** 发一条固定文案的通知。点它只是打开应用。返回有没有发出去。 */
+    static boolean post(Context ctx, String kind) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !notificationsAllowed(ctx)) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "状态提醒", NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
+        b.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(QmAlarmLogic.TITLE)
+                .setContentText(QmAlarmLogic.textFor(kind))
+                .setContentIntent(tap)
+                .setAutoCancel(true);
+        try {
+            nm.notify(QmAlarmLogic.KIND_DEADMAN.equals(kind) ? 2 : 1, b.build());
+            return true;
+        } catch (RuntimeException e) {
+            return false;                                         // 通知权限被收回等：不让接收器崩掉
+        }
+    }
+
+    @Override
+    public void onReceive(Context ctx, Intent intent) {
+        String action = intent.getAction();
+        if (ACTION.equals(action)) {
+            String kind = intent.getStringExtra("kind");
+            if (QmAlarmLogic.KIND_REMINDER.equals(kind) || QmAlarmLogic.KIND_DEADMAN.equals(kind)) {
+                SharedPreferences sp = prefs(ctx);
+                long now = System.currentTimeMillis();
+                TimeZone tz = TimeZone.getDefault();
+                boolean fire = QmAlarmLogic.shouldNotify(sp.getBoolean(K_ENABLED, false), now, tz, sp.getString(K_DATES, ""),
+                        sp.getLong(K_LAST_FRESH, 0L), sp.getString("fired_" + kind, ""));
+                if (fire && post(ctx, kind)) {
+                    sp.edit().putString("fired_" + kind, QmAlarmLogic.localDate(now, tz)).apply();
+                }
+            }
+        }
+        // 到点之后排下一天的；开机、应用更新、改时间或时区之后重新排（这些情况下系统会丢掉或错开已有的闹钟）。
+        arm(ctx);
+    }
+}
