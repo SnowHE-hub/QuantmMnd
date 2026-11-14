@@ -135,6 +135,8 @@ describe('候选页', () => {
     expect(before(screen.getByTestId('fixed-statement'), cands[0])).toBe(true)
     expect(cands[0].textContent).toContain('1. EX50')
     expect(cands[0].textContent).toContain('等权占位，未经验证')
+    // 冻结卡片上的理由原样显示
+    expect(cands[0].textContent).toContain('四维合成分靠前（由字段拼出）')
     fireEvent.click(cands[2])
     expect(opened).toEqual(['EX52'])
   })
@@ -457,6 +459,26 @@ describe('会话：持仓比例版另取、另存、同样 24 小时', () => {
       const res = await orig(r)
       if (r.url === '/m/v1/me/holdings_ratio.json') await s.revoke()
       return res
+    }
+    // 吊销之后连"先写下去再删掉"都不该有：一次也不往存储里写
+    const put = plat.store.put.bind(plat.store)
+    let putsAfter = 0
+    plat.store.put = async (name, data) => {
+      if (name === 'holdings') putsAfter += 1
+      await put(name, data)
+    }
+    await s.syncHoldings()
+    expect(s.state.holdings).toBeNull()
+    expect(plat.store.names()).toEqual([])
+    expect(putsAfter).toBe(0)
+  })
+
+  it('写盘的那一下被吊销：刚写下去的再删掉，不换上', async () => {
+    const s = await paired()
+    const put = plat.store.put.bind(plat.store)
+    plat.store.put = async (name, data) => {
+      if (name === 'holdings') await s.revoke()
+      await put(name, data)
     }
     await s.syncHoldings()
     expect(s.state.holdings).toBeNull()
