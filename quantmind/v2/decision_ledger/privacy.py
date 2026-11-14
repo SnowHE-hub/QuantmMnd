@@ -56,7 +56,10 @@ EXTRA_RE = re.compile(
     re.IGNORECASE,
 )
 _BIG5 = re.compile(r"(?<![A-Za-z0-9_./])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
-_CODE6 = re.compile(r"^(?:00[0-3]|30[01]|60[0135]|68[89]|43\d|8[378]\d|92\d)\d{3}$")     # 沪深北 A 股代码的号段；85x、86x、89x 不是
+_CODE6 = re.compile(r"^(?:00[0-3]|30[012]|60[0135]|68[89]|43\d|8[378]\d|92\d"            # 沪深北 A 股代码的号段；85x、86x、89x 不是；302 见事后改动 25.1
+                    r"|399|159|51[0-8]|56[0-3]|58[89]|200|900)\d{3}$")                         # 指数、ETF、B 股（事后改动 25.3）
+_EXCHANGE = re.compile(r"\.(?:SH|SZ|BJ)(?![A-Za-z0-9])")                                       # 6 位数紧跟交易所后缀：一律是代码（事后改动 25.2）
+_LABEL_GAP = re.compile(r"[\s:=]*$")
 _DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 # 裸大数字后面跟计数或单位词：不是金额（事后改动 22.1）。元、块、万、亿、股、手、份、张不在这里
 _UNIT_AFTER = re.compile(r"\s*(?:个交易日|交易日|基点|个月|小时|分钟|点|条|只|家|个|次|笔|项|篇|名|位|行|页|字|人|户|天|日|期|周|月|年|秒|倍"
@@ -137,12 +140,27 @@ def normalize(text: str, *, user: bool = False) -> str:
     return "".join(c for c in t if not _invisible(c))
 
 
+def _money_label_before(t: str, s: int) -> bool:
+    """数字前面只隔空白、冒号、等号就是资金词（中文表或英文表）：这时号段形状的 6 位数不当代码（事后改动 25.4）。"""
+    head = t[:s]
+    head = head[:_LABEL_GAP.search(head).start()]
+    if head.endswith(tuple(_MONEY_BEFORE.pattern.split("|"))):
+        return True
+    w = re.search(r"[A-Za-z0-9_]+$", head)
+    return bool(w) and eng_money(w.group(0))
+
+
 def big_numbers(t: str) -> list[tuple[int, int]]:
     """裸大数字的位置（事后改动 21 第 2 条最后一项）。代码、日期、时刻、编号、百分比、小数部分不算。"""
     out = []
     for m in _BIG5.finditer(t):
         d = m.group(0).split(".")[0]
         s = m.start()
+        if len(d) == 6 and m.group(0) == d and _EXCHANGE.match(t, m.end()):
+            continue                                             # 302132.SZ、399006.SZ：带交易所后缀的 6 位数是代码（事后改动 25.2）
+        if len(d) == 6 and _CODE6.match(d) and _money_label_before(t, s):
+            out.append((s, m.end()))                             # 市值 302132、余额：600000：资金词紧挨着的号段数照常算（事后改动 25.4）
+            continue
         if d[0] == "0" or _DATE8.match(d) or (len(d) == 14 and _DATE8.match(d[:8])) or (len(d) == 6 and _CODE6.match(d)):
             continue
         if re.match(r"\s*[%％]", t[m.end():m.end() + 3]) or _unit_exempt(t, s, m.end()):
