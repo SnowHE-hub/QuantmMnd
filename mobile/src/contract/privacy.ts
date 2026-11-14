@@ -48,7 +48,25 @@ const ZERO_WIDTH = new RegExp(`[${String.fromCharCode(0x200b, 0x200c, 0x200d, 0x
  * 只用于检查；显示和落地的仍是原文。
  */
 export function normalizeForCheck(s: string): string {
-  return s.replace(ZERO_WIDTH, '').normalize('NFKC')
+  return asciiDigits(s.replace(ZERO_WIDTH, '').normalize('NFKC'))
+}
+
+const ND = /\p{Nd}/u
+const ND_ALL = /\p{Nd}/gu
+
+/**
+ * 所有 Unicode 十进制数字（\p{Nd}：阿拉伯-印度数字、波斯数字、天城文数字等）一律换成 ASCII 0-9。NFKC 不转这些，
+ * 而 JS 正则的 \d 只认 ASCII，不换的话"٨٥٣٤٩٢元"能过金额检查。只用于检查。
+ * Unicode 里每一种十进制数字都是从 0 到 9 连续排的 10 个码位（有几处几组首尾相接），所以往前数到这一串的开头，取余 10 就是它的值。
+ */
+export function asciiDigits(s: string): string {
+  return s.replace(ND_ALL, (c) => {
+    const cp = c.codePointAt(0)!
+    if (cp >= 0x30 && cp <= 0x39) return c
+    let start = cp
+    while (start > 0 && ND.test(String.fromCodePoint(start - 1))) start--
+    return String((cp - start) % 10)
+  })
 }
 
 /** 第一处违规的路径；没有违规返回 null。只给路径，不回显内容。键名和文字都先归一化再查 */

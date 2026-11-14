@@ -70,6 +70,21 @@ describe('F-1：检查之前先去零宽字符、做 NFKC', () => {
   })
 })
 
+describe('各种文字的十进制数字一律换成 ASCII 再查（主控 C7 补充）', () => {
+  it('阿拉伯-印度、波斯、天城文、孟加拉、泰文数字：换成 0-9；写成金额的整份拒收', () => {
+    expect(normalizeForCheck('٨٥٣٤٩٢元')).toBe('853492元')
+    expect(normalizeForCheck('۱۰۰۰股')).toBe('1000股')
+    expect(normalizeForCheck('८५३४९२元')).toBe('853492元')
+    expect(normalizeForCheck('৫০০০元')).toBe('5000元')
+    expect(normalizeForCheck('๑๒๓')).toBe('123')
+    expect(normalizeForCheck('浦发银行 31 天')).toBe('浦发银行 31 天')
+    expect(reason(holdingsWith((p) => (p.holdings[0].name = '示例甲٨٥٣٤٩٢元')))).toContain('金额样式')
+    expect(reason(holdingsWith((_p, d) => (d.data.notes = ['۱۰۰۰股'])))).toContain('金额样式')
+    // 显示和落地的仍是原文：这里只是检查用
+    expect(parseHoldings(holdingsWith((p) => (p.holdings[0].name = '示例甲٣')))).toMatchObject({ ok: true })
+  })
+})
+
 describe('F-4：大小写变体', () => {
   it('50W、3K、rmb、Rmb、AUM、Usd 都算金额样式', () => {
     for (const s of ['50W', '3K', '2M', 'rmb 5000', 'Rmb 100', 'AUM 30m', 'Usd 20', '10 Shares', '1E6'])
