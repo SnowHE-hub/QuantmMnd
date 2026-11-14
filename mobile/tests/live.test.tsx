@@ -937,3 +937,29 @@ describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
     expect(t).toContain('需处理 0 条')
   })
 })
+
+describe('Judge C4 I-3：需处理的记录也报出来', () => {
+  it('服务器连续 3 次定不了截止时间：移到需处理；清空的确认里写"需处理 1 条"', async () => {
+    mount()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    gw.mock.calendarDown = true
+    fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await settle(100)
+    for (let i = 0; i < 3; i++) {
+      tab('我')
+      fireEvent.click(screen.getByTestId('sync-now'))
+      await settle(150)
+    }
+    tab('今日')
+    await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
+    tab('我')
+    fireEvent.click(screen.getByTestId('me-settings'))
+    fireEvent.click(screen.getByTestId('repair'))
+    const t = screen.getByTestId('forget-queued').textContent!
+    expect(t).toContain('需处理 1 条')
+    expect(t).toContain('被电脑拒绝 0 条')
+  })
+})
