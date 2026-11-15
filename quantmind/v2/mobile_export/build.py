@@ -41,6 +41,23 @@ DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整�
 ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
 
 
+def stock_label(name: str | None, ticker: str | None) -> str:
+    """导出拼文字时股票的写法（裁决 D9，预登记事后改动 28）：名称（代码.后缀），全角括号；缺哪样就只写另一样，两样都没有是空。
+
+    调用方传进来的必须是已经过了卡片白名单的值：代码带交易所后缀、过了隐私闸，名称过了隐私闸。
+    """
+    if name and ticker:
+        return f"{name}（{ticker}）"
+    return name or ticker or ""
+
+
+def decision_title(name: str | None, ticker: str | None, action: str | None) -> str:
+    """决策日志一条的标题：`名称（代码.后缀） · 动作`；没有股票时只有动作。"""
+    act = ACTION_CN.get(action, action or "")
+    label = stock_label(name, ticker)
+    return f"{label} · {act}" if label and act else label or act
+
+
 @dataclass
 class Ctx:
     paths: src.Paths
@@ -791,8 +808,9 @@ def users_decisions(ctx: Ctx) -> dict:
                 has_seen = extra.get("seen_seq") is not None or extra.get("seen_rid") is not None or (vref, it["item_id"]) in seen_w
                 seen = "没有看到回执" if not has_seen else "看到了当前冻结版" if vref == ref else "看到的是旧版"
                 pub = wl.keep({k: it.get(k) for k in wl.CARD}, wl.CARD, [], "x")
-                title = " ".join(x for x in (pub["ticker"], pub["name"]) if x) + " · " + ACTION_CN.get(pub["action"], pub["action"] or "")
-                row["items"].append({"item_id": it["item_id"], "title": title, "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
+                title = decision_title(pub["name"], pub["ticker"], pub["action"])          # 名称（代码.后缀） · 动作（裁决 D9）
+                row["items"].append({"item_id": it["item_id"], "title": title, "ticker": pub["ticker"], "name": pub["name"],
+                                     "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
                                      "timing": _timing(ctx, r), "seen": seen, "falsify_code": extra.get("falsify_code"),
                                      "confidence": extra.get("confidence"), "seq": r["seq"], "hash": r["hash"][:10], "scorable": True,
                                      "chain": "用户链" if "view_ref" in r else "主链"})
