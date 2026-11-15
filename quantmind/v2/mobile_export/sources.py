@@ -222,7 +222,7 @@ def day_steps(paths: Paths, d: str) -> list[dict] | None:
     """<日志目录>/<YYYYMMDD>/status → 每步的开始、结束、退出码。文件不存在返回 None。"""
     p = paths.log_dir / d.replace("-", "") / "status"
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()      # utf-8-sig：开头的 BOM 不粘到第一个步骤名上（事后改动 28.5）
     except OSError:
         return None
     steps: dict = {}

@@ -784,13 +784,46 @@ def test_no_internal_details_outside_ops(world):
             assert word not in b, (name, word)
 
 
+PKG_BANNED = ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai", "assistant", "llm")
+
+
+def _banned_in(text: str) -> list:
+    """两条（事后改动 28.5）：(a) 导入语句里的模块名，任何一段（或前缀 quantmind.v2.api）是禁用的名字；(b) 源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）。"""
+    import ast
+    hits = []
+    for node in ast.walk(ast.parse(text)):
+        mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+               [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
+        for m in mods:
+            parts = m.split(".")
+            hits += [("import", m, b) for b in PKG_BANNED if b in parts or m == b or m.startswith(b + ".")]
+    hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
+    return hits
+
+
 def test_package_does_not_import_holdings_or_the_api():
     pkg = REPO / "quantmind/v2/mobile_export"
     for p in pkg.glob("*.py"):
-        text = p.read_text(encoding="utf-8")
-        for bad in ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai",
-                    "assistant", "llm"):
-            assert bad not in text.replace("llm_quota", ""), (p.name, bad)
+        assert _banned_in(p.read_text(encoding="utf-8")) == [], p.name
+    # 判断方法本身：无关的词（fullmatch、llm_quota）不算；导入语句和完整单词都抓得到
+    assert _banned_in("x = re.compile('a').fullmatch('a')\nllm_quota = 1\n") == []
+    for bad in ("import sqlite3\n", "from quantmind.v2.api import holdings as h\n", "from quantmind.v2 import assistant\n", "import urllib.request\n",
+                "from quantmind.v2.holdings.store import db_path\n", "x = 1  # 这里调用 LLM\n", "s = 'openai'\n", "import socket as s\n"):
+        assert _banned_in(bad), bad
+
+
+def test_28_5_day_steps_ignores_a_bom(tmp_path):
+    """status 文件开头带 BOM：去掉之后结论与没有 BOM 的文件相同，第一个步骤名不带 \\ufeff。"""
+    from types import SimpleNamespace
+    body = "daily_v2 start 2026-11-06 18:01:02\ndaily_v2 exit 0 2026-11-06 18:20:00\nbrain start 2026-11-06 18:21:00\n"
+    got = {}
+    for tag, raw in (("plain", body.encode()), ("bom", b"\xef\xbb\xbf" + body.encode())):
+        d = tmp_path / tag / "20261106"
+        d.mkdir(parents=True)
+        (d / "status").write_bytes(raw)
+        got[tag] = src.day_steps(SimpleNamespace(log_dir=tmp_path / tag, local_tz="Australia/Sydney"), "2026-11-06")
+    assert got["bom"] == got["plain"] and [s["name"] for s in got["bom"]] == ["daily_v2", "brain"]
+    assert [s["status"] for s in got["bom"]] == ["ok", "unknown"]
 
 
 def test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code(world, tmp_path):
