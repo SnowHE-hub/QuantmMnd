@@ -258,6 +258,7 @@ def test_t5_connection_cap_refuses_new_connections_at_once(start, certs):
     hold = [r.raw(), r.raw()]
     assert wait_until(lambda: r.srv.guard.active == 2)
     assert get(r, certs)[0] == 200                         # 2 个挂着，再来 1 个正好用满 3 个：还能进
+    assert wait_until(lambda: r.srv.guard.active == 2)     # 客户端关了之后，服务端那一头的名额是异步归还的：等它还回来
     hold.append(r.raw())
     assert wait_until(lambda: r.srv.guard.active == 3)
     took = closed_within(r.raw(), 2)
