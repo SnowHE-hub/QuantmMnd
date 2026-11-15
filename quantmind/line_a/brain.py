@@ -213,11 +213,11 @@ def _postprocess(memo: dict, evidence: dict, formal: dict, lake: Path) -> tuple[
         errors.append(f"would_drop_pre_rev: {type(e).__name__}")
     try:
         from quantmind.line_a import ticker_suffix as ts
-        names, index = ts.load_reference(str(lake))
+        names = ts.load_reference(str(lake))
         plan = {h["ticker"] for t in formal.get("tiers", {}).values() for h in t.get("holdings", [])} | \
             {o["ticker"] for t in formal.get("tiers", {}).values() for o in t.get("orders_next_open", [])}
         named = {x.get("ticker") for k in ("flags", "research_requests") for x in memo.get(k, []) if isinstance(x, dict)}
-        out, suffixed = ts.suffix_memo(memo, ts.whitelist(plan | named, names, index))
+        out, suffixed = ts.suffix_memo(memo, ts.whitelist(plan | named, names))
         return out, suffixed, ("; ".join(errors) or None)
     except Exception as e:  # noqa: BLE001
         errors.append(f"suffix: {type(e).__name__}")

@@ -11,12 +11,12 @@ from test_line_a_claude_brain import ISO, _rep, _root
 from quantmind.line_a import brain
 from quantmind.line_a import ticker_suffix as ts
 from quantmind.line_a.harness.loop import RunRecord
-from quantmind.line_a.ticker_suffix import INDEX_CODES, add_suffix, suffix_memo, whitelist
+from quantmind.line_a.ticker_suffix import add_suffix, suffix_memo, whitelist
 
 NAMES = {"600519.SH": "贵州茅台", "300750.SZ": "宁德时代", "600000.SH": "浦发银行", "002594.SZ": "比亚迪", "601318.SH": "中国平安", "000858.SZ": "五粮液",
          "000688.SZ": "国城矿业", "000016.SZ": "深康佳A", "000510.SZ": "新金路", "000906.SZ": "浙商中拓", "000922.SZ": "佳电股份", "000903.SZ": "云内动力",
          "000001.SZ": "平安银行", "600225.SH": "*ST天津", "300001.SZ": "特锐德", "600520.SH": "文一科技", "688072.SH": "拓荆科技"}
-WORST = whitelist(NAMES, NAMES)                    # 最坏情况：用到的代码全在白名单里（撞号的仍按规则去掉）
+WORST = whitelist(NAMES, NAMES)                    # 最坏情况：用到的代码全在白名单里（第 6 条起不再剔除撞号的）
 
 # Judge 第一轮的 46 条应保持原样（judge_sb/out/counter.txt）
 JUDGE_KEEP_1 = [
@@ -46,22 +46,29 @@ JUDGE_OLD_FIX = [
 ]
 # 我自己写的 30 条反例（不照抄 Judge 的）：名称不完整、隔了别的字、单位、撞号、括号不配对、更长的数
 MY_KEEP = [
-    "浦发银行 600000 股已质押", "浦发银行600000元", "贵州茅台 600519%", "据统计 600519 次", "平安银行 000001", "国城矿业 000688", "新金路（000510）",
+    "浦发银行 600000 股已质押", "浦发银行600000元", "贵州茅台 600519%", "据统计 600519 次", "上证指数 000001 收涨", "科创50（000688）", "中证A500（000510）",
     "浦发银行 600000.SH", "浦发银行（600000.SH）", "600519 号文件", "茅台 600519", "贵州茅台，600519", "贵州茅台：600519", "贵州茅台 和 600519",
     "贵州茅台的代码是 600519", "600519 茅台", "（600519）贵州茅台", "贵州茅台 600519600520", "贵州茅台 6005190", "贵州茅台 600519x",
     "贵州茅台 v600519", "宁德时代 300750 万", "比亚迪(002594", "比亚迪（002594】", "300750（宁德时代", "300750（宁德）", "沪深300 000300",
     "某公司 123456", "中国平安 601318 手", "五粮液 000858 美元",
     # 第五种写法（代码 名称）加进来之后补的反例
-    "600000 股", "000688 国城矿业", "600519\n贵州茅台", "600519 贵州", "600519 宁德时代", "600519，贵州茅台", "600519 的贵州茅台",
+    "600000 股", "000688 科创50", "600519\n贵州茅台", "600519 贵州", "600519 宁德时代", "600519，贵州茅台", "600519 的贵州茅台",
+    # 第 6 条：宽单位表、所有写法都不跨行
+    "贵州茅台 600519 块", "贵州茅台 600519 千元", "贵州茅台 600519 人民币", "贵州茅台 600519 RMB", "贵州茅台 600519 shares", "贵州茅台 600519 点",
+    "贵州茅台 600519 张", "宁德时代 300750 号", "贵州茅台\n600519", "贵州茅台（\n600519）", "600519（\n贵州茅台）", "贵州茅台\r\n600519",
+    "600519\r\n贵州茅台", "贵州茅台 600519 股东减持",
 ]
 MY_FIX = [
     ("贵州茅台 600519 今日上涨", "贵州茅台 600519.SH 今日上涨"), ("宁德时代(300750)", "宁德时代(300750.SZ)"), ("300750（宁德时代）", "300750.SZ（宁德时代）"),
     ("300750(宁德时代)", "300750.SZ(宁德时代)"), ("比亚迪  002594", "比亚迪  002594.SZ"), ("ST天津 600225 停牌", "ST天津 600225.SH 停牌"),
-    ("中国平安（601318），五粮液 000858。", "中国平安（601318.SH），五粮液 000858.SZ。"), ("关注浦发银行 600000、平安银行 000001", "关注浦发银行 600000.SH、平安银行 000001"),
+    ("中国平安（601318），五粮液 000858。", "中国平安（601318.SH），五粮液 000858.SZ。"), ("关注浦发银行 600000、平安银行 000001", "关注浦发银行 600000.SH、平安银行 000001.SZ"),
     ("（宁德时代 300750）", "（宁德时代 300750.SZ）"), ("贵州茅台\t600519", "贵州茅台\t600519.SH"),
     # 第五种写法：代码 名称
     ("688072 拓荆科技", "688072.SH 拓荆科技"), ("688072 拓荆科技（重组申请已获受理，波动高）", "688072.SH 拓荆科技（重组申请已获受理，波动高）"),
     ("600519 贵州茅台", "600519.SH 贵州茅台"), ("600225 *ST天津", "600225.SH *ST天津"), ("（600519 贵州茅台）", "（600519.SH 贵州茅台）"),
+    # 第 6 条：不再剔除和指数撞号的代码；旁边是这只股票自己的简称就补
+    ("平安银行 000001", "平安银行 000001.SZ"), ("国城矿业 000688", "国城矿业 000688.SZ"), ("新金路（000510）", "新金路（000510.SZ）"),
+    ("000688 国城矿业", "000688.SZ 国城矿业"), ("深康佳A（000016）", "深康佳A（000016.SZ）"), ("贵州茅台　600519", "贵州茅台　600519.SH"),
 ]
 
 
@@ -80,12 +87,11 @@ def test_only_name_next_to_code_gets_a_suffix(text, want):
     assert add_suffix(text, WORST)[0] == (want or text)
 
 
-def test_whitelist_drops_index_collisions_ambiguous_and_nameless_codes():
-    wl = whitelist(["600519.SH", "000688.SZ", "000001.SZ", "300750.SZ", "999999.SH", "bad", None, "932000.CSI"], NAMES)
-    assert set(wl) == {"600519", "300750"}                                                   # 000688、000001 撞指数；999999 没有名称；CSI 不是股票
+def test_whitelist_drops_ambiguous_and_nameless_codes_but_keeps_index_collisions():
+    wl = whitelist(["600519.SH", "000688.SZ", "000001.SZ", "300750.SZ", "999999.SH", "bad", None, "932000.CSI", "000001.SH"], {**NAMES, "000001.SH": "假股票"})
+    assert set(wl) == {"600519", "300750", "000688"}          # 000001 对应 .SZ、.SH 两个；999999 没有名称；CSI 不是股票；000688 撞号但照收（第 6 条）
     assert wl["600519"] == ("600519.SH", ("贵州茅台",)) and whitelist(["600225.SH"], NAMES)["600225"][1] == ("*ST天津", "天津", "ST天津")
-    assert whitelist(["000016.SZ"], NAMES, index=frozenset()) == {"000016": ("000016.SZ", ("深康佳A",))}      # 不给指数表时才收
-    assert {"000688", "000016", "000510", "000906", "000922", "000903", "000001", "399001", "932000"} <= INDEX_CODES
+    assert whitelist(["000016.SZ"], NAMES) == {"000016": ("000016.SZ", ("深康佳A",))}
 
 
 def test_worst_case_full_lake_table_never_suffixes_a_lone_code():
@@ -93,8 +99,8 @@ def test_worst_case_full_lake_table_never_suffixes_a_lone_code():
     lake = Path("/home/lenovo/projects/quantmind/data/lake")
     if not (lake / "stock_basic_full.parquet").is_file():
         pytest.skip("没有 lake")
-    names, index = ts.load_reference(str(lake))
-    wl = whitelist(names, names, index)
+    names = ts.load_reference(str(lake))
+    wl = whitelist(names, names)
     assert len(wl) > 4000
     for d, (code, forms) in list(wl.items()):
         for t in (f"关注 {d} 走势", f"{d}", f"（{d}）", f"代码 {d}", f"持仓 {d}", f"{d} 股"):
@@ -113,16 +119,25 @@ def test_worst_case_full_lake_table_never_suffixes_a_lone_code():
         assert add_suffix(t, wl) == (t, []), t
 
 
-def test_load_reference_reads_names_and_index_codes(tmp_path):
+def test_load_reference_reads_names(tmp_path):
     lake = tmp_path / "lake"
     lake.mkdir()
     pd.DataFrame({"ts_code": ["600519.SH", "000688.SZ"], "name": ["贵州茅台", "国城矿业"]}).to_parquet(lake / "stock_basic_full.parquet")
-    pd.DataFrame({"ts_code": ["000688.SH", "H30269.CSI", "931000.CSI"], "close": [1.0, 2.0, 3.0]}).to_parquet(lake / "index_daily_extra.parquet")
     ts.load_reference.cache_clear()
-    names, index = ts.load_reference(str(lake))
-    assert names == {"600519.SH": "贵州茅台", "000688.SZ": "国城矿业"} and "931000" in index and "000688" in index
-    assert ts.load_reference(str(tmp_path / "nowhere")) == ({}, INDEX_CODES)
+    assert ts.load_reference(str(lake)) == {"600519.SH": "贵州茅台", "000688.SZ": "国城矿业"}
+    assert ts.load_reference(str(tmp_path / "nowhere")) == {}
     ts.load_reference.cache_clear()
+
+
+# 第 6 条：在 lake 的指数表上逐一核实过撞号（~/c3_scratch/app_b5/index_check.out）；这里锁住几只
+@pytest.mark.parametrize(("digits", "stock", "index_name"), [("000001", "平安银行", "上证指数"), ("000688", "国城矿业", "科创50"), ("000510", "新金路", "中证A500"),
+                                                             ("000016", "深康佳A", "上证50"), ("000906", "浙商中拓", "中证800")])
+def test_index_collisions_follow_the_name(digits, stock, index_name):
+    code = WORST[digits][0]
+    for t in (f"{stock} {digits}", f"{stock}（{digits}）", f"{digits}（{stock}）", f"{digits} {stock}"):
+        assert add_suffix(t, WORST)[0] == t.replace(digits, code)
+    for t in (f"{index_name} {digits}", f"{index_name}（{digits}）", f"{index_name}({digits})", f"{digits}（{index_name}）", f"{digits} {index_name}"):
+        assert add_suffix(t, WORST) == (t, [])
 
 
 def test_idempotent_and_empty_inputs():
