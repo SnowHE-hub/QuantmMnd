@@ -42,7 +42,7 @@ DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整�
 ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
 
 
-STOCK_CODE_RE = re.compile(r"([0-9]{6})\.(SH|SZ|BJ)")          # 用 fullmatch：$ 会放过末尾的换行，\d 会认 Unicode 数字（事后改动 28.2）
+STOCK_CODE_RE = re.compile(r"^([0-9]{6})\.(SH|SZ|BJ)\Z")      # 整串匹配：$ 会放过末尾的换行，所以用 \Z；\d 会认 Unicode 数字，所以写 [0-9]（事后改动 28.2）
 
 
 def stock_code(ticker) -> str | None:
@@ -50,7 +50,7 @@ def stock_code(ticker) -> str | None:
     开头和交易所对得上；6 位数在号段表里。两张表都用隐私闸自己的（privacy._EXCHANGE_FIRST、privacy._CODE6），不另抄。
     过不了返回 None：当作没有代码。
     """
-    m = STOCK_CODE_RE.fullmatch(ticker) if isinstance(ticker, str) else None
+    m = STOCK_CODE_RE.match(ticker) if isinstance(ticker, str) else None
     if m is None:
         return None
     digits, ex = m.groups()
