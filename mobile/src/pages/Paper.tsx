@@ -8,7 +8,8 @@ import { load, type Bundle, type Clock } from '../data/snapshot'
 // 纸面账本（产品方案 5.3 的第一块：净值对照）。读 judge/paper_summary.json。
 // 只有比例，没有持仓代码，没有资金规模；三档用化名。持仓和成交明细不在本阶段。
 // C10：顶上一张"相对对照"卡，三档的超额各一行小条形（零在中间，一个数轴，三档同一个刻度）；
-// 正负靠 ▲▼ 符号和明暗区分，不用红绿。下面每档一张卡，数字照旧。
+// 正负靠 ▲▼ 符号和明暗区分（正的实心强调色，负的实心中性色），不用红绿。下面每档一张卡，数字照旧。
+// C10.1：每档卡片里的超额用正文字号，同一行写明"仅作描述，不进入判定"，不放大短期表现。
 
 const TIER_NAME: Record<string, string> = { paper_a: '纸面一档', paper_b: '纸面二档', paper_c: '纸面三档' }
 
@@ -42,7 +43,7 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
                 <Card testId="paper-excess">
                   <div className="flex items-baseline justify-between">
                     <span className="text-section text-ink">账户减对照</span>
-                    <span className="text-micro text-faint">零在中间 · 三档同一刻度</span>
+                    <span className="text-micro text-sub">零在中间 · 三档同一刻度 · 仅作描述</span>
                   </div>
                   <div className="mt-3 space-y-3">
                     {names.map((k) => {
@@ -84,26 +85,24 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
                         {t.start ?? '—'} 到 {t.end ?? '—'}
                       </span>
                     </div>
-                    <div className="mt-2 flex items-baseline gap-2">
-                      <span className="num text-display text-ink">
-                        <span aria-hidden className="mr-1 align-middle text-[16px] text-sub">
+                    {/* C10.1 建议 3：短窗口的超额只是描述，不放大成全页最大的数字；和"描述，不进入判定"写在同一行 */}
+                    <p className="num mb-0 mt-2 text-body text-ink" data-testid="tier-excess">
+                      账户减对照{' '}
+                      <span className="font-semibold">
+                        <span aria-hidden className="mr-0.5 text-micro text-sub">
                           {dirMark(t.account_minus_control)}
                         </span>
                         {pct(t.account_minus_control)}
                       </span>
-                      <span className="text-caption text-sub">账户减对照</span>
-                    </div>
+                      <span className="text-caption text-sub"> · 窗口 {t.n ?? t.n_days ?? '—'} 个交易日，是描述，不进入判定</span>
+                    </p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       {cell('账户', pct(t.account_ret))}
                       {cell('对照', pct(t.control_ret))}
                       {cell('账户最大回撤', pct(t.account_max_dd))}
                       {cell('对照最大回撤', pct(t.control_max_dd))}
                       {cell('平均仓位', t.avg_exposure === null ? '—' : `${(t.avg_exposure * 100).toFixed(0)}%`)}
-                      {cell('窗口', `${t.n ?? t.n_days ?? '—'} 个交易日`)}
                     </div>
-                    <p className="mb-0 mt-2 text-caption text-sub">
-                      窗口 {t.n ?? t.n_days ?? '—'} 个交易日，是描述，不进入判定。
-                    </p>
                   </Card>
                 )
               })}

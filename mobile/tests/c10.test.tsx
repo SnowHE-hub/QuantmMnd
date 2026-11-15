@@ -90,14 +90,17 @@ describe('C10 颜色令牌', () => {
     }
   })
 
-  it('分类色板：深浅两套各 6 色，相邻两色在正常和三种色盲模拟下 OKLab 距离（乘 100）都不小于 8', () => {
+  it('分类色板：深浅两套各 5 色，任意两色（不只相邻）在正常和三种色盲模拟下 OKLab 距离（乘 100）都不小于 8', () => {
     for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
-      const pal = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((k) => t[k])
-      expect(pal.every(Boolean)).toBe(true)
+      const keys = ['c1', 'c2', 'c3', 'c4', 'c5']
+      expect(keys.every((k) => Boolean(t[k]))).toBe(true)
+      expect(t.c6).toBeUndefined()
       for (const k of ['none', 'protan', 'deutan', 'tritan']) {
-        for (let i = 0; i + 1 < pal.length; i++) {
-          const d = dE(pal[i], pal[i + 1], k)
-          expect([name, k, `c${i + 1}-c${i + 2}`, d >= 8]).toEqual([name, k, `c${i + 1}-c${i + 2}`, true])
+        for (let i = 0; i < keys.length; i++) {
+          for (let j = i + 1; j < keys.length; j++) {
+            const d = dE(t[keys[i]], t[keys[j]], k)
+            expect([name, k, `${keys[i]}-${keys[j]}`, d >= 8]).toEqual([name, k, `${keys[i]}-${keys[j]}`, true])
+          }
         }
       }
     }
@@ -183,13 +186,17 @@ describe('C10 图形和数字一致', () => {
     expect(rows.map((r) => r.children[1].textContent)).toEqual(
       ['fundamental', 'price', 'flow', 'events'].filter((k) => k in doc.pillars!.dims).map((k) => (doc.pillars!.dims[k].score === null ? '不给分' : doc.pillars!.dims[k].score!.toFixed(1))),
     )
-    // 子项贡献：每一维里最大的一条是满格，其余按比例
-    for (const p of screen.getAllByTestId('pillar')) {
-      const ds = within(p).queryAllByTestId('driver-bar')
-      if (ds.length === 0) continue
-      const vs = ds.map((x) => Number(x.getAttribute('data-value')))
-      const m = Math.max(...vs.map(Math.abs))
-      ds.forEach((x, i) => expect(near(widthOf(x.querySelector('[data-bar]')!), (Math.abs(vs[i]) / m) * 100)).toBe(true))
+    // 子项贡献（C10.1 的 C-1）：整页同一个刻度 = 所有维度里贡献绝对值的最大值；正负条，半边按这个刻度
+    const all = dims.flatMap((x) => x.drivers.map((y) => y.contribution))
+    const m = Math.max(...all.map(Math.abs))
+    const ds = screen.getAllByTestId('driver-bar')
+    expect(ds).toHaveLength(all.length)
+    for (const x of ds) {
+      const v = Number(x.getAttribute('data-value'))
+      expect(Number(x.getAttribute('data-max'))).toBe(m)
+      const bar = x.querySelector('[data-bar]')!
+      expect(near(widthOf(bar), (Math.abs(v) / m) * 50)).toBe(true)
+      expect(near(v >= 0 ? xOf(bar) : xOf(bar) + widthOf(bar), 50)).toBe(true)
     }
   })
 
@@ -216,12 +223,12 @@ describe('C10 图形和数字一致', () => {
     expect(amountHit(screen.getByTestId('holdings').textContent!)).toBe(false)
   })
 
-  it('堆叠条超过五段：前五段各一色，其余并成一段，值是合计', () => {
+  it('堆叠条超过四段：前四段各一色，其余并成一段（c5），值是合计', () => {
     const items = Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `示例${i}`, value: 10 + i }))
     const parts = stackParts(items)
-    expect(parts.map((p) => p.cls)).toEqual(['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5', 'bg-c6'])
-    expect(parts.map((p) => p.fill)).toEqual(['fill-c1', 'fill-c2', 'fill-c3', 'fill-c4', 'fill-c5', 'fill-c6'])
-    expect(parts[5]).toMatchObject({ key: '__rest', label: '其余 3 只', value: 15 + 16 + 17 })
+    expect(parts.map((p) => p.cls)).toEqual(['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5'])
+    expect(parts.map((p) => p.fill)).toEqual(['fill-c1', 'fill-c2', 'fill-c3', 'fill-c4', 'fill-c5'])
+    expect(parts[4]).toMatchObject({ key: '__rest', label: '其余 4 只', value: 14 + 15 + 16 + 17 })
   })
 
   it('决策日志：每天的进度条 = 结果可见前已记 / 已记录，旁边写的分数相同', () => {
@@ -272,7 +279,8 @@ describe('C10 股票：名称 + 带交易所后缀的代码，名称在前', () 
     render(<App />)
     const names = screen.getAllByTestId('stock-name')
     expect(names.length).toBeGreaterThan(0)
-    for (const n of names) expect(n.textContent).toMatch(/^示例\S*\s?\d{6}\.(SH|SZ|BJ)$/)
+    // 示例模式下代码后面跟一枚"示例"标签（C10.1）
+    for (const n of names) expect(n.textContent).toMatch(/^示例\S*\s?\d{6}\.(SH|SZ|BJ)示例$/)
     for (const c of modelOf(EXAMPLE.OK, NOW_OK).cards.filter((x) => x.show.kind === 'stock')) expect(c.title).toMatch(/^示例\S* \d{6}\.(SH|SZ|BJ) · /)
   })
 
@@ -287,7 +295,7 @@ describe('C10 股票：名称 + 带交易所后缀的代码，名称在前', () 
     const doc = p.ok ? p.doc : null
     render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
     const r = screen.getAllByTestId('holding-row')[0]
-    expect(Array.from(r.children).map((x) => x.textContent)).toEqual(['示例甲', '600000.SH', '46.2%', '31 天', '坚定持有'])
+    expect(Array.from(r.children).map((x) => x.textContent)).toEqual(['示例甲', '605168.SH', '46.2%', '31 天', '坚定持有'])
   })
 })
 

@@ -1,0 +1,326 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import App from '../src/App'
+import { ExampleTag, StockName } from '../src/components/stock'
+import { holdingsView, parseHoldings } from '../src/data/holdings'
+import type { Bundle } from '../src/data/snapshot'
+import { EXAMPLE } from '../src/fixtures'
+import { exampleHoldings } from '../src/fixtures/b5'
+import { exCode } from '../src/fixtures/codes'
+import { patchFile } from '../src/fixtures/build'
+import { FAMOUS_CODES } from '../src/fixtures/famous'
+import { Holdings } from '../src/pages/Holdings'
+import { Paper } from '../src/pages/Paper'
+import { StockDetail } from '../src/pages/StockDetail'
+import { NOW_OK, ONLINE, P, ZONE, clockOf, phoneAt } from './helpers'
+
+// C10.1：Judge C10 的条件（C-1 到 C-5）、审美建议 1 到 10、G-1 和 G-2。
+// 每一条都有会失败的测试；变异清单在设计说明里。
+
+const root = join(__dirname, '..')
+const props = (b: Bundle, now = NOW_OK) => ({ bundle: b, clock: clockOf(b, now), sync: ONLINE, localZone: ZONE })
+
+beforeEach(() => cleanup())
+
+// ---------------------------------------------------------------------------- 颜色和对比度
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const rgb = (h: string) => [1, 3, 5].map((i) => lin(parseInt(h.slice(i, i + 2), 16) / 255))
+const Y = (h: string) => {
+  const [r, g, b] = rgb(h)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+/** WCAG 2.x 对比度 */
+const contrast = (a: string, b: string) => {
+  const x = Y(a)
+  const y = Y(b)
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8')
+function tokens(block: string): Record<string, string> {
+  return Object.fromEntries([...block.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\b/gi)].map((m) => [m[1], m[2].toLowerCase()]))
+}
+const LIGHT = tokens(css.slice(css.indexOf(':root {'), css.indexOf('DARK-BEGIN')))
+const DARK = tokens(css.slice(css.indexOf('DARK-BEGIN'), css.indexOf('DARK-END')))
+const THEMES = [
+  ['浅色', LIGHT],
+  ['深色', DARK],
+] as const
+const BACKS = ['bg', 'surface', 'raised', 'muted', 'grey-soft', 'seg', 'accent-soft', 'amber-soft']
+
+describe('C10.1 对比度（Judge C-3、第 4 节）', () => {
+  it('文字色 ink、sub、faint 在所有背景上都不小于 4.5:1（深浅两套）', () => {
+    for (const [name, t] of THEMES) {
+      for (const fg of ['ink', 'sub', 'faint']) {
+        for (const bg of BACKS) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 4.5]).toEqual([name, fg, bg, true])
+      }
+    }
+  })
+
+  it('强调色、琥珀文字在它们会出现的背景上不小于 4.5:1；强调色块、深色块上的文字也是', () => {
+    const pairs: [string, string][] = [
+      ['accent', 'surface'],
+      ['accent', 'bg'],
+      ['accent', 'muted'],
+      ['accent', 'accent-soft'],
+      ['accent', 'raised'],
+      ['amber', 'amber-soft'],
+      ['amber', 'surface'],
+      ['on-accent', 'accent'],
+      ['on-strong', 'strong'],
+    ]
+    for (const [name, t] of THEMES) for (const [fg, bg] of pairs) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 4.5]).toEqual([name, fg, bg, true])
+  })
+
+  it('图形色（分类色、强调色、中性条形、琥珀图形）对卡片底、页面底和条形轨道都不小于 3:1', () => {
+    for (const [name, t] of THEMES) {
+      for (const fg of ['c1', 'c2', 'c3', 'c4', 'c5', 'accent', 'bar-neutral', 'amber-mark']) {
+        for (const bg of ['surface', 'bg', 'muted']) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 3]).toEqual([name, fg, bg, true])
+      }
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------- 图形
+describe('C10.1 图形（Judge C-1、C-2、C-5，建议 4、5、6）', () => {
+  it('子项贡献用中性色，条旁不标 ↑↓；常规方向只在"查看数字"表里；页面写明整页同一刻度', () => {
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />)
+    const bars = screen.getAllByTestId('driver-bar')
+    expect(bars.length).toBeGreaterThan(3)
+    for (const x of bars) expect(x.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-bar-neutral')
+    for (const p of screen.getAllByTestId('pillar')) {
+      const outside = Array.from(p.querySelectorAll('*'))
+        .filter((e) => !e.closest('details') && e.children.length === 0)
+        .map((e) => e.textContent)
+        .join('')
+      expect(outside).not.toMatch(/[↑↓]/)
+    }
+    expect(screen.getByTestId('driver-note').textContent).toContain('整页同一刻度')
+    const head = within(screen.getAllByTestId('driver-numbers')[0]).getAllByRole('columnheader').map((x) => x.textContent)
+    expect(head).toEqual(['子项', '子项分', '常规方向', '贡献'])
+  })
+
+  it('子项贡献整页同一刻度（Judge C-1）：一维的贡献小、另一维的大时，小的那维的条也按全页最大值画，不各自满格', () => {
+    const t = exCode(50)
+    const path = `${P}/research/stock_${t.toLowerCase().replace('.', '_')}.json`
+    const b = patchFile(EXAMPLE.OK, path, (d) => {
+      const dims = (d.data as { pillars: { dims: Record<string, { drivers: { contribution: number }[] }> } }).pillars.dims
+      dims.price.drivers.forEach((x, i) => (x.contribution = [2, -1, 0.5][i]))
+    })
+    render(<StockDetail {...props(b)} ticker={t} onBack={() => undefined} />)
+    const bars = screen.getAllByTestId('driver-bar')
+    for (const x of bars) expect(Number(x.getAttribute('data-max'))).toBe(12.5)
+    const price = screen.getAllByTestId('pillar').find((p) => p.textContent!.includes('量价波动'))!
+    const w = within(price)
+      .getAllByTestId('driver-bar')
+      .map((x) => parseFloat(x.querySelector('[data-bar]')!.getAttribute('width')!))
+    expect(w.map((v) => Math.round(v * 1000) / 1000)).toEqual([8, 4, 2])
+  })
+
+  it('负数条用实心中性色（不是浅色加描边）；正数用强调色；中性色和轨道的对比度不小于 3:1', () => {
+    render(<Paper {...props(EXAMPLE.OK)} />)
+    const bars = screen.getAllByTestId('excess-bar')
+    const neg = bars.filter((b) => Number(b.getAttribute('data-value')) < 0)
+    const pos = bars.filter((b) => Number(b.getAttribute('data-value')) > 0)
+    expect([neg.length > 0, pos.length > 0]).toEqual([true, true])
+    for (const b of neg) expect(b.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-bar-neutral')
+    for (const b of pos) expect(b.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-accent')
+    for (const [, t] of THEMES) expect(contrast(t['bar-neutral'], t.muted)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('不给分的一维：虚线空轨道用弱文字色（看得清），不用细线色', () => {
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />)
+    const empty = screen.getAllByTestId('hbar-empty')
+    expect(empty.length).toBeGreaterThan(0)
+    for (const e of empty) expect(e.querySelector('rect')!.getAttribute('class')).toContain('stroke-faint')
+  })
+
+  it('持仓表格每行的色块 = 条里同一行那一段的颜色；并进"其余"的几行用"其余"那一段的颜色（Judge 变异 Y6）', () => {
+    const p = parseHoldings(exampleHoldings(P, NOW_OK))
+    const base = p.ok ? p.doc : null
+    const rows = Array.from({ length: 6 }, (_, i) => ({ action: '坚定持有', holding_days: 10 + i, name: `示例${i}`, ticker: exCode(60 + i), weight_pct: 20 - i }))
+    const doc = { ...base!, data: { ...base!.data!, page: { ...base!.data!.page, holdings: rows } } }
+    render(<Holdings secure="ok" doc={doc} view={holdingsView(base, phoneAt(NOW_OK))} />)
+    const segCls = new Map(
+      Array.from(screen.getByTestId('holdings-stack').querySelectorAll('[data-bar]')).map((s) => [s.getAttribute('data-key'), (s.getAttribute('class') ?? '').split(' ')[0].replace('fill-', 'bg-')]),
+    )
+    expect(segCls.size).toBe(5)
+    expect(new Set(segCls.values()).size).toBe(5)
+    screen.getAllByTestId('holding-row').forEach((r, i) => {
+      const sw = within(r).getByTestId('swatch').getAttribute('data-cls')
+      const want = i < 4 ? segCls.get(rows[i].ticker) : segCls.get('__rest')
+      expect([i, sw]).toEqual([i, want])
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------- 示例代码
+describe('C10.1 示例代码（Judge C-4）', () => {
+  const CODE = /\d{6}\.(SH|SZ|BJ)/
+  /** 页面上含股票代码、但父元素和祖父元素里都没有"示例"标签的文字 */
+  function untagged(): string[] {
+    const out: string[] = []
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = n.textContent ?? ''
+      if (!CODE.test(t)) continue
+      const p = n.parentElement!
+      if (![p, p.parentElement].some((e) => e && e.querySelector('[data-testid="example-tag"]'))) out.push(t)
+    }
+    return out
+  }
+  const tab = (name: string) => fireEvent.click(Array.from(screen.getByRole('navigation').querySelectorAll('button')).find((b) => b.textContent === name)!)
+
+  it('示例模式下，页面上每个股票代码旁边都有"示例"标签（今日、记录弹层、候选、个股详情、持仓、决策日志）', async () => {
+    render(<App />)
+    let seen = 0
+    const check = (where: string) => {
+      seen += ((document.body.textContent ?? '').match(new RegExp(CODE.source, 'g')) ?? []).length
+      expect([where, untagged()]).toEqual([where, []])
+    }
+    check('今日')
+    const card = screen.getAllByTestId('today-card')[1]
+    fireEvent.click(within(card).getByTestId('card-record'))
+    fireEvent.click(within(card).getByText('不照做'))
+    check('记录弹层')
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button').find((b) => b.textContent === '撤回')!)
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    check('候选')
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    expect(screen.getByTestId('stock-detail').dataset.view).toBe('ok')
+    check('个股详情')
+    tab('账本')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
+    // 个人层的页面要等禁止截图和解锁确认之后才画
+    expect((await screen.findAllByTestId('holding-row')).length).toBe(3)
+    check('持仓')
+    tab('决策')
+    for (const d of await screen.findAllByTestId('decision-day')) fireEvent.click(within(d).getAllByRole('button')[0])
+    expect(screen.getAllByTestId('decision-item').length).toBeGreaterThan(1)
+    check('决策日志')
+    expect(seen).toBeGreaterThan(15)
+  })
+
+  it('联网模式（外壳没有声明示例模式）不出现"示例"标签', () => {
+    render(
+      <>
+        <StockName name="示例甲" ticker="605168.SH" />
+        <ExampleTag />
+      </>,
+    )
+    expect(screen.queryAllByTestId('example-tag')).toHaveLength(0)
+  })
+
+  it('示例快照、示例持仓、exCode 生成的代码里没有一个知名代码；示例持仓的代码过得了隐私闸', () => {
+    expect(FAMOUS_CODES.length).toBeGreaterThan(100)
+    expect(FAMOUS_CODES).toEqual(expect.arrayContaining(['600000', '300750', '688981', '600519', '000001']))
+    const famous = new Set(FAMOUS_CODES)
+    for (let n = 1; n < 100; n++) expect([n, famous.has(exCode(n).slice(0, 6))]).toEqual([n, false])
+    const files = Object.values(EXAMPLE).flatMap((b) => (b && typeof b === 'object' && 'files' in b ? Object.values((b as Bundle).files) : []))
+    expect(files.length).toBeGreaterThan(50)
+    const raw = [...files, exampleHoldings(P, NOW_OK)].join('\n')
+    for (const c of FAMOUS_CODES) expect([c, new RegExp(`(?<![0-9])${c}(?![0-9])`).test(raw)]).toEqual([c, false])
+    expect(parseHoldings(exampleHoldings(P, NOW_OK)).ok).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------- 审美建议
+describe('C10.1 审美建议（Judge 第 8 节）', () => {
+  it('1. 触控目标不小于 44px：返回、分段控件、"记录"入口和三个按钮、弹层里的胶囊、"查看数字"、"再试一次"、"允许通知"', () => {
+    render(<App />)
+    const card = screen.getAllByTestId('today-card')[1]
+    const rec = within(card).getByTestId('card-record')
+    expect(rec.className).toContain('min-h-11')
+    fireEvent.click(rec)
+    const three = within(card)
+      .getAllByRole('button')
+      .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? ''))
+    expect(three).toHaveLength(3)
+    for (const b of three) expect(b.className).toContain('min-h-11')
+    for (const b of ['sub-todo', 'sub-candidates', 'sub-review']) expect(screen.getByTestId(b).className).toContain('min-h-11')
+    fireEvent.click(three[2])
+    const chips = within(screen.getByRole('dialog'))
+      .getAllByRole('button')
+      .filter((x) => x.hasAttribute('aria-pressed'))
+    expect(chips.length).toBeGreaterThan(5)
+    for (const b of chips) expect(b.className).toContain('min-h-11')
+    cleanup()
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />)
+    expect(screen.getByTestId('stock-back').className).toContain('min-h-11')
+    for (const d of screen.getAllByTestId('pillar-numbers')) expect(d.querySelector('summary')!.className).toContain('min-h-11')
+    // 解锁门的"再试一次"、通知的"允许通知"要构造失败的解锁或被禁的通知才画得出来，在源码里核对
+    expect(readFileSync(join(root, 'src', 'App.tsx'), 'utf8')).toMatch(/className="[^"]*min-h-11[^"]*" data-testid="unlock-retry"/)
+    expect(readFileSync(join(root, 'src', 'pages', 'Settings.tsx'), 'utf8')).toMatch(/data-testid="reminders-allow"[\s\S]{0,160}?className="[^"]*min-h-11/)
+  })
+
+  it('3. 纸面：每档的短窗口超额用正文字号，和"是描述，不进入判定"写在同一行；卡片里没有放大的数字', () => {
+    render(<Paper {...props(EXAMPLE.OK)} />)
+    const tiers = screen.getAllByTestId('paper-tier')
+    expect(tiers.length).toBe(3)
+    for (const c of tiers) {
+      const line = within(c).getByTestId('tier-excess')
+      expect(line.className).toContain('text-body')
+      expect(line.textContent).toContain('是描述，不进入判定')
+      expect(c.querySelector('.text-display, .text-title')).toBeNull()
+    }
+  })
+
+  it('7. "等权占位，未经验证"在个股详情只出现一次', () => {
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />)
+    expect(screen.getByTestId('stock-detail').textContent!.split('等权占位，未经验证').length - 1).toBe(1)
+    expect(screen.getByTestId('composite').textContent).toContain('等权占位，未经验证')
+  })
+
+  it('8. 今日卡片默认折叠：先只有"记录"入口，点开才有三个按钮；三个按钮样式完全相同、没有默认项；能再收起', () => {
+    render(<App />)
+    const cards = screen.getAllByTestId('today-card')
+    expect(cards.length).toBe(3)
+    for (const c of cards) {
+      const btns = () =>
+        within(c)
+          .queryAllByRole('button')
+          .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? ''))
+      expect(btns()).toHaveLength(0)
+      fireEvent.click(within(c).getByTestId('card-record'))
+      const b = btns()
+      expect(b).toHaveLength(3)
+      expect(new Set(b.map((x) => x.className)).size).toBe(1)
+      for (const x of b) expect([x.hasAttribute('aria-pressed'), x.hasAttribute('autofocus'), document.activeElement === x]).toEqual([false, false, false])
+      fireEvent.click(within(c).getByTestId('card-collapse'))
+      expect(btns()).toHaveLength(0)
+    }
+  })
+
+  it('9. 合并卡的买、卖两块用同一种样式（不暗示哪边更重要）', () => {
+    render(<App />)
+    const split = screen.getByTestId('merged-split')
+    expect(split.children).toHaveLength(2)
+    expect(new Set(Array.from(split.children).map((x) => x.className)).size).toBe(1)
+  })
+
+  it('10. 示例条压成页头的"示例"胶囊：默认只有胶囊（读屏仍读到全文），点开才出整条', () => {
+    render(<App />)
+    expect(screen.queryByTestId('fixture-bar')).toBeNull()
+    const t = screen.getByTestId('fixture-text')
+    expect(t.className).toContain('sr-only')
+    expect(t.textContent).toContain('示例数据，不是系统输出，也不是任何人的持仓')
+    const chip = screen.getByTestId('example-chip')
+    expect(chip.className).toContain('min-h-11')
+    fireEvent.click(chip)
+    expect(screen.getByTestId('fixture-bar').textContent).toContain('示例数据，不是系统输出，也不是任何人的持仓')
+  })
+})
+
+// ---------------------------------------------------------------------------- 设备脚本（G-1）
+describe('C10.1 设备脚本跟上改版（Judge G-1）', () => {
+  it('check_c5 点"返回"（去掉首尾空白再比），不再找"‹ 返回"；check_live 先点"记录"展开卡片', () => {
+    const s = readFileSync(join(root, 'scripts', 'device', 'check_c5.mjs'), 'utf8')
+    expect(s).not.toContain('‹ 返回')
+    expect(s).toContain("await tap('返回')")
+    expect(s).toContain('n.text.trim() === text')
+    const l = readFileSync(join(root, 'scripts', 'device', 'check_live.mjs'), 'utf8')
+    expect(l.indexOf("await tap('记录 ›', 'first')")).toBeGreaterThan(-1)
+    expect(l.indexOf("await tap('记录 ›', 'first')")).toBeLessThan(l.indexOf("await tap('仍要记为 late ›', 'first')"))
+  })
+})

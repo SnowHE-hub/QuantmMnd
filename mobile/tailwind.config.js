@@ -30,7 +30,7 @@ export default {
       c3: v('c3'),
       c4: v('c4'),
       c5: v('c5'),
-      c6: v('c6'),
+      'bar-neutral': v('bar-neutral'),
     },
     extend: {
       fontFamily: {

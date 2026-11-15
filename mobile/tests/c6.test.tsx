@@ -17,7 +17,7 @@ import { patchFile } from '../src/fixtures/build'
 import { Reconcile } from '../src/pages/Reconcile'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
-import { NOW_OK, ONLINE, P, ZONE, clockOf } from './helpers'
+import { NOW_OK, ONLINE, P, ZONE, clockOf, openCard } from './helpers'
 
 // 客户端 C6：Judge C5 的 I-5、I-6、I-7、G-1、G-2。
 
@@ -170,6 +170,7 @@ describe('Judge C5 I-6：每一页顶上都有"没记成的记录"提示（个�
     fireEvent.click(screen.getByTestId('pair-submit'))
     await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
     await gw.setBundle(EXAMPLE.STALE)
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })

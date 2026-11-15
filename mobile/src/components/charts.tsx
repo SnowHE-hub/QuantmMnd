@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 // 长度用百分比写在 rect 的 x、width 上（SVG 没有 viewBox 时百分比按图形宽度算，圆角不会被拉变形）。
 // 规矩：只有一个数轴，不做双轴；图形的颜色只用设计令牌里的强调色和分类色板（fill-* 类名），文字一律用文字色；
 // 每个图形都有读屏标签（role="img" 加 aria-label），条形的长度和旁边写出来的数字来自同一个值（data-value 可核对）。
+// C10.1：分类色板减到 4 色加"其余"，任意两色在三种色盲模拟下可分；负数和子项贡献用实心的中性色（bar-neutral），
+// 对卡片底和轨道的对比度都不小于 3:1；空轨道的虚线用弱文字色，看得清。
 
 /** 值在 [0, max] 里占多少，按百分比，夹在 0 到 100 之间。max 不是正数时是 0 */
 export function barPct(value: number, max: number): number {
@@ -11,11 +13,11 @@ export function barPct(value: number, max: number): number {
   return Math.max(0, Math.min(100, (value / max) * 100))
 }
 
-/** 分类色板：只给图形用。少于这个数的分段各用一色；更多的并成"其余"，用最后一色。
+/** 分类色板：只给图形用。前 4 段各用一色；更多的并成"其余"，用 c5。
  *  cls 给色块（bg-*），fill 给 SVG（fill-*），两者是同一个令牌 */
-export const SERIES = ['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5'] as const
-export const SERIES_REST = 'bg-c6'
-const FILL: Record<string, string> = { 'bg-c1': 'fill-c1', 'bg-c2': 'fill-c2', 'bg-c3': 'fill-c3', 'bg-c4': 'fill-c4', 'bg-c5': 'fill-c5', 'bg-c6': 'fill-c6' }
+export const SERIES = ['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4'] as const
+export const SERIES_REST = 'bg-c5'
+const FILL: Record<string, string> = { 'bg-c1': 'fill-c1', 'bg-c2': 'fill-c2', 'bg-c3': 'fill-c3', 'bg-c4': 'fill-c4', 'bg-c5': 'fill-c5' }
 
 const f = (x: number) => `${x}%`
 
@@ -35,16 +37,21 @@ export function HBar({ value, max, label, testId = 'hbar', thin = false }: { val
 export function EmptyTrack({ label }: { label: string }) {
   return (
     <svg role="img" aria-label={label} data-testid="hbar-empty" width="100%" height="8" className="block overflow-visible">
-      <rect x="0" y="0.5" width="100%" height="7" rx="3.5" className="fill-transparent stroke-line" strokeDasharray="3 3" />
+      <rect x="0" y="0.5" width="100%" height="7" rx="3.5" className="fill-transparent stroke-faint" strokeDasharray="3 3" />
     </svg>
   )
 }
 
 /**
- * 正负条形：零在中间，正的往右（实心强调色），负的往左（浅色加描边）。
- * 正负靠方向、明暗和旁边的 ▲▼ 符号区分，不用红绿。
+ * 正负条形：零在中间，正的往右，负的往左。
+ * accent：正的用实心强调色，负的用实心中性色（明暗不同，旁边另有 ▲▼ 符号）；
+ * neutral：正负都用实心中性色，只靠方向区分（子项贡献用它，免得和分数条混淆）。不用红绿。
  */
-export function DivergingBar({ value, maxAbs, label, testId = 'dbar' }: { value: number; maxAbs: number; label: string; testId?: string }) {
+export function negFill(tone: 'accent' | 'neutral', pos: boolean): string {
+  return tone === 'accent' && pos ? 'fill-accent' : 'fill-bar-neutral'
+}
+
+export function DivergingBar({ value, maxAbs, label, testId = 'dbar', tone = 'accent' }: { value: number; maxAbs: number; label: string; testId?: string; tone?: 'accent' | 'neutral' }) {
   const pct = barPct(Math.abs(value), maxAbs) / 2
   const pos = value >= 0
   return (
@@ -58,8 +65,7 @@ export function DivergingBar({ value, maxAbs, label, testId = 'dbar' }: { value:
         width={f(pct)}
         height="12"
         rx="3"
-        className={pos ? 'fill-accent' : 'fill-accent-soft stroke-accent'}
-        strokeWidth={pos ? 0 : 1}
+        className={negFill(tone, pos)}
       />
       <line x1="50%" x2="50%" y1="0" y2="16" className="stroke-faint" strokeWidth="1" />
     </svg>
@@ -114,19 +120,19 @@ export function Progress({ done, total, label, testId = 'progress' }: { done: nu
   )
 }
 
-/** 色块：图例里用，和图形同色；旁边一定有文字 */
+/** 色块：图例里用，和图形同色；旁边一定有文字。data-cls 给测试核对色块和条里那一段是同一色 */
 export function Swatch({ cls }: { cls: string }) {
-  return <span aria-hidden className={`inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] ${cls}`} />
+  return <span aria-hidden data-testid="swatch" data-cls={cls} className={`inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] ${cls}`} />
 }
 
 /** "查看数字"：图形的文字等价物，一张表 */
 export function NumbersTable({ head, rows, testId = 'numbers' }: { head: string[]; rows: ReactNode[][]; testId?: string }) {
   return (
     <details data-testid={testId} className="group mt-2">
-      <summary className="cursor-pointer select-none list-none text-caption font-medium text-accent">查看数字</summary>
+      <summary className="inline-flex min-h-11 cursor-pointer select-none list-none items-center text-caption font-medium text-accent">查看数字</summary>
       <table className="num mt-2 w-full border-collapse text-caption">
         <thead>
-          <tr className="text-faint">
+          <tr className="text-sub">
             {head.map((h, i) => (
               <th key={h} className={`py-1 font-normal ${i === 0 ? 'text-left' : 'text-right'}`}>
                 {h}

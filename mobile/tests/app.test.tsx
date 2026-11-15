@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openCard } from './helpers'
 import type { SecureState } from '../src/native/privacyScreen'
 
 // 把原生的禁止截图换成可以观察的替身：记下每次要求的是开还是关，并且可以让它"确认不了"。
@@ -89,7 +90,7 @@ describe('Judge C-4：禁止截图确认不了时，不显示个人层内容', (
     scenario('含个人持仓卡')
     const today = screen.getByTestId('today').textContent!
     expect(today).not.toContain('示例甲')
-    expect(today).not.toContain('600000.SH')
+    expect(today).not.toContain('605168.SH')
     expect(today).toContain('1 张个人持仓卡没有显示')
     expect(today).toContain('合并 30 条')
 
@@ -157,6 +158,7 @@ describe('离线待发队列：恢复联网后自动补发', () => {
     render(<App />)
     scenario('机器离线')
     const card = screen.getAllByTestId('today-card')[1]
+    openCard(card)
     fireEvent.click(within(card).getByText('不照做'))
     await act(async () => {
       fireEvent.click(screen.getByText('现在提交'))
@@ -186,6 +188,7 @@ describe('设备被吊销：清空本地缓存', () => {
     tab('我')
     fireEvent.click(screen.getByTestId('simulate-revoke'))
     tab('今日')
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     await act(async () => {
       fireEvent.click(screen.getByText('现在提交'))

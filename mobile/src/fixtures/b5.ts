@@ -192,9 +192,9 @@ export function exampleHoldings(asOf: string, gen: string): string {
   const page = {
     as_of: asOf,
     holdings: [
-      { action: '坚定持有', holding_days: 31, name: '示例甲', ticker: '600000.SH', weight_pct: 46.2 },
-      { action: '分批止盈', holding_days: 12, name: '示例乙', ticker: '300750.SZ', weight_pct: 38.5 },
-      { action: '止损卖出', holding_days: 5, name: '示例丙', ticker: '688981.SH', weight_pct: null },
+      { action: '坚定持有', holding_days: 31, name: '示例甲', ticker: '605168.SH', weight_pct: 46.2 },
+      { action: '分批止盈', holding_days: 12, name: '示例乙', ticker: '301297.SZ', weight_pct: 38.5 },
+      { action: '止损卖出', holding_days: 5, name: '示例丙', ticker: '688593.SH', weight_pct: null },
     ],
     whitelist: 'hr-1',
   }

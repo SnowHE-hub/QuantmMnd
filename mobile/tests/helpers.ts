@@ -1,3 +1,4 @@
+import { fireEvent, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { phoneExpected, type PhoneExpected } from '../src/contract/calendar'
@@ -66,4 +67,18 @@ export function findAmounts(text: string): string[] {
   if (/"(shares|qty|quantity|cost|market_value|pnl|principal|cash|proceeds|price|aum[a-z_]*)"/.test(t)) hits.push('金额类键名')
   if (/股数|市值|本金|到手|成本价|资金规模/.test(text)) hits.push('金额类词')
   return hits
+}
+
+/**
+ * C10.1：今日页的卡片默认折叠，三个按钮要先点"记录"才出来。点开一张卡（已经开着或没有"记录"入口就什么都不做）。
+ * 点开之后三个按钮必须都在，免得"每个按钮都置灰"这类断言在零个按钮上空过。
+ */
+export function openCard(card: HTMLElement): void {
+  const r = within(card).queryByTestId('card-record')
+  if (!r) return
+  fireEvent.click(r)
+  const n = within(card)
+    .queryAllByRole('button')
+    .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? '')).length
+  if (n !== 3) throw new Error(`点开之后应有三个按钮，实际 ${n} 个`)
 }

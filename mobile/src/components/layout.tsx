@@ -76,11 +76,14 @@ export function DocView<T>({
   sync,
   localZone,
   children,
+  skipNote,
 }: {
   doc: Loaded<T>
   sync: SyncState
   localZone?: string
   children: (data: T) => ReactNode
+  /** 页面上已经用别的方式说过的那句服务器说明：不再重复显示（C10.1 建议 7） */
+  skipNote?: (note: string) => boolean
 }) {
   const v = doc.view
   return (
@@ -100,7 +103,7 @@ export function DocView<T>({
       {doc.data !== null ? (
         <>
           {children(doc.data)}
-          {doc.env?.notes.map((n) => (
+          {doc.env?.notes.filter((n) => !skipNote?.(n)).map((n) => (
             <Bar key={n} tone="fix">
               {n}
             </Bar>

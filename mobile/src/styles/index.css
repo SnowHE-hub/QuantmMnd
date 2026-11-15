@@ -6,7 +6,8 @@
    颜色里没有红和绿：A 股是红涨绿跌，用红绿表示好坏容易看反。
    状态靠三样一起表达：中性的状态色（蓝、琥珀、灰、深色块）、图标或形状、文字。
    深浅两套色值分开设计，不是反色：深色的底偏冷，层级靠明度拉开；强调色提亮、降饱和；"出了问题"的深色块在深色模式里换成浅色块。
-   tests/c10.test.tsx 读这个文件：逐个检查色相不在红、绿区间；分类色板在三种色盲模拟下相邻两色的 OKLab 距离不小于 8。 */
+   tests/c10.test.tsx 读这个文件：逐个检查色相不在红、绿区间；分类色板任意两色在三种色盲模拟下的 OKLab 距离不小于 8（C10.1 起，不只相邻两色）；
+   文字色（ink、sub、faint）在所有背景上的对比度不小于 4.5:1；图形色（分类色、强调色、中性条形、琥珀图形）对卡片底和轨道不小于 3:1。 */
 
 :root {
   color-scheme: light;
@@ -17,15 +18,15 @@
   /* 卡片里再分一层的浅底（按钮、格子、轨道） */
   --muted: #f3f4f7;
   --ink: #12151b;
-  --sub: #5b6271;
-  --faint: #6a707c;
+  --sub: #555c6a;
+  --faint: #606672;
   --line: #e4e7ed;
   --accent: #2f5bd3;
   --accent-strong: #1f46b3;
   --accent-soft: #e6edfc;
   --on-accent: #ffffff;
   --amber: #8a5600;
-  --amber-mark: #c9931c;
+  --amber-mark: #a9740f;
   --amber-soft: #fcf1da;
   --grey-soft: #eceef3;
   /* 分段控件选中的那一格 */
@@ -34,12 +35,14 @@
   --on-strong: #ffffff;
   --scrim: rgba(12, 15, 20, 0.36);
   /* 分类色板：只用于图形，文字一律用文字色 */
-  --c1: #2f5bd3;
-  --c2: #c9931c;
-  --c3: #7c5cd6;
-  --c4: #2b9bc7;
-  --c5: #5b6b82;
-  --c6: #b9c1ce;
+  /* 中性条形：子项贡献、纸面的负数。对卡片底和轨道的对比度都不小于 3:1 */
+  --bar-neutral: #737d8a;
+  --c1: #205ed4;
+  --c2: #b68022;
+  --c3: #431f88;
+  --c4: #734c17;
+  /* c5 给"其余"那一段 */
+  --c5: #7d878d;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 18px rgba(16, 24, 40, 0.05);
   --shadow-float: 0 -1px 0 rgba(16, 24, 40, 0.04), 0 -8px 24px rgba(16, 24, 40, 0.08);
 }
@@ -53,8 +56,8 @@
     --raised: #1c2538;
     --muted: #20242c;
     --ink: #eceef2;
-    --sub: #a3aab6;
-    --faint: #858c98;
+    --sub: #b4bac4;
+    --faint: #959ca8;
     --line: #2a2f38;
     --accent: #85a7ff;
     --accent-strong: #a9c1ff;
@@ -64,16 +67,16 @@
     --amber-mark: #e3ab45;
     --amber-soft: #352a14;
     --grey-soft: #252a33;
-    --seg: #3a404c;
+    --seg: #2c313b;
     --strong: #eceef2;
     --on-strong: #0d0f13;
     --scrim: rgba(0, 0, 0, 0.55);
-    --c1: #85a7ff;
-    --c2: #e3ab45;
-    --c3: #b195fb;
-    --c4: #6fd3f0;
-    --c5: #8d9ab0;
-    --c6: #4a5262;
+    --bar-neutral: #8d939c;
+    --c1: #7da9ff;
+    --c2: #ebb34f;
+    --c3: #805edb;
+    --c4: #b58047;
+    --c5: #969aa1;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04);
     --shadow-float: 0 -1px 0 rgba(255, 255, 255, 0.05), 0 -8px 24px rgba(0, 0, 0, 0.4);
   }

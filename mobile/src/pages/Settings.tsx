@@ -101,7 +101,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
       {time('deadman', '死人开关时刻（手机本地时间）', 'deadman-time')}
       </div>
       <div className="px-gutter py-2">
-        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent">
+        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="min-h-11 w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent">
           保存
         </button>
       </div>
@@ -113,7 +113,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
       {st && st.enabled && !st.notificationsAllowed ? (
         <Bar tone="amber" testId="reminders-blocked">
           系统现在不允许这个应用发通知，提醒到点也不会出现。
-          <button type="button" data-testid="reminders-allow" onClick={() => void reminders.requestPermission().then(setSt)} className="ml-2 underline">
+          <button type="button" data-testid="reminders-allow" onClick={() => void reminders.requestPermission().then(setSt)} className="ml-2 inline-flex min-h-11 items-center font-medium underline">
             允许通知
           </button>
         </Bar>
@@ -186,10 +186,10 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
         <Row left="设备编号" right={<span className="num">{deviceId ?? '—'}</span>} />
       </div>
       <div className="grid grid-cols-2 gap-2 px-gutter py-2">
-        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
+        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
           重新配对
         </button>
-        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
+        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
           本机清空
         </button>
       </div>

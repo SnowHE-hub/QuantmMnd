@@ -6,6 +6,7 @@ import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Group, PageHead, Row, SecTitle } from './components/layout'
+import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
 import { Bar } from './components/status'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
@@ -69,7 +70,7 @@ function SubTabs<T extends string>({ items, value, onChange, prefix = 'sub' }: {
           aria-pressed={value === id}
           data-testid={`${prefix}-${id}`}
           onClick={() => onChange(id)}
-          className={'flex-1 rounded-[9px] py-1.5 text-center text-[13px] transition-colors ' + (value === id ? 'bg-seg font-semibold text-ink shadow-card' : 'text-sub')}
+          className={'min-h-11 flex-1 rounded-[9px] py-1.5 text-center text-[13px] transition-colors ' + (value === id ? 'bg-seg font-semibold text-ink shadow-card' : 'text-sub')}
         >
           {text}
         </button>
@@ -231,7 +232,7 @@ export function Shell({
               ? `${UNLOCK_REASON[unlock.reason]}，个人内容不显示。`
               : '正在等你用指纹或锁屏密码确认。'}
         {secure === 'ok' && unlock.state === 'failed' ? (
-          <button type="button" onClick={retry} className="ml-2 underline" data-testid="unlock-retry">
+          <button type="button" onClick={retry} className="ml-2 inline-flex min-h-11 items-center font-medium underline" data-testid="unlock-retry">
             再试一次
           </button>
         ) : null}
@@ -405,6 +406,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return () => window.clearInterval(t)
   }, [sc])
 
+  const [showExample, setShowExample] = useState(false)
   // 设备被吊销后，本地的快照整份清掉。
   const [revoked, setRevoked] = useState(false)
   const bundle = revoked ? EMPTY_BUNDLE : sc.bundle
@@ -424,11 +426,33 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false })
   }, [sc, revoked])
 
+  // C10.1 建议 10：示例条压成页头的一枚"示例"胶囊，点开再看全文；读屏一直读得到全文
+  const exampleText = `示例数据，不是系统输出，也不是任何人的持仓。场景：${sc.label} · 示例时钟 北京 ${beijingMdhm(now)}`
   const banner = (
     <>
-      <Bar tone="fix" testId="fixture-bar" title="示例数据">
-        示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
-      </Bar>
+      <div className="flex items-center justify-between px-gutter pt-1">
+        <button
+          type="button"
+          data-testid="example-chip"
+          aria-expanded={showExample}
+          onClick={() => setShowExample(!showExample)}
+          className="inline-flex min-h-11 items-center gap-2 text-micro text-sub"
+        >
+          <span className="rounded-full bg-amber-soft px-2.5 py-0.5 font-semibold text-amber">示例</span>
+          <span>
+            {sc.label} · 北京 {beijingMdhm(now)}
+          </span>
+        </button>
+      </div>
+      {showExample ? (
+        <Bar tone="fix" testId="fixture-bar" title="示例数据">
+          {exampleText}
+        </Bar>
+      ) : (
+        <span className="sr-only" data-testid="fixture-text">
+          {exampleText}
+        </span>
+      )}
       {revoked ? (
         <Bar tone="strong" testId="revoked-bar" title="设备已被吊销">
           这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
@@ -438,6 +462,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
   )
 
   return (
+    <ExampleMode.Provider value={true}>
     <Shell
       bundle={bundle}
       sync={sync}
@@ -462,7 +487,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
                 type="button"
                 aria-pressed={s.id === scenarioId}
                 onClick={() => onScenario(s.id)}
-                className={'rounded-full border px-3 py-1 text-caption ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
+                className={'min-h-11 rounded-full border px-3 py-1 text-caption ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
               >
                 {s.label}
               </button>
@@ -488,6 +513,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
         </>
       )}
     />
+    </ExampleMode.Provider>
   )
 }
 

@@ -1,9 +1,10 @@
 import type { HoldingsRatioDoc, SyncState } from '../contract/types'
 import type { ViewState } from '../contract/viewState'
-import { StackBar, Swatch, stackParts } from '../components/charts'
+import { SERIES_REST, StackBar, Swatch, stackParts } from '../components/charts'
 import { Card, Note, PageHead, SourceFoot } from '../components/layout'
 import { Bar, ErrorState, OfflineBar, StaleBar } from '../components/status'
 import type { SecureState } from '../native/privacyScreen'
+import { StockCode } from '../components/stock'
 
 // 账本标签下的"我的持仓"：站长持仓的比例版（后端 B5，mobile_gateway.md 6.4）。
 // 这一页属于个人层：禁止截图没有确认打开、或者没有通过指纹或锁屏密码确认时，什么内容都不画。
@@ -45,7 +46,9 @@ export function Holdings({
   // 堆叠条只画有占比的行，按文件里的次序；前五行各一色，其余并成一段
   const weighted = rows.filter((r) => r.weight_pct !== null).map((r) => ({ key: r.ticker, label: r.name || r.ticker, value: r.weight_pct as number }))
   const parts = stackParts(weighted)
-  const colorOf = new Map(parts.filter((p) => p.key !== '__rest').map((p) => [p.key, p.cls]))
+  // 表格里每行名称前的色块 = 条里同一行那一段的颜色；并进"其余"的几行用"其余"那一段的颜色
+  const restCls = parts.find((p) => p.key === '__rest')?.cls
+  const colorOf = new Map(weighted.map((w) => [w.key, parts.find((p) => p.key === w.key)?.cls ?? restCls ?? SERIES_REST]))
   const sum = weighted.reduce((a, x) => a + x.value, 0)
   return (
     <div data-testid="holdings" data-view={data ? 'shown' : v.kind}>
@@ -85,11 +88,11 @@ export function Holdings({
               <table data-testid="holdings-table" className="num mt-3 w-full border-collapse text-caption">
                 <thead>
                   <tr className="text-micro text-faint">
-                    <th className="py-1 text-left font-normal">名称</th>
-                    <th className="py-1 text-left font-normal">代码</th>
-                    <th className="py-1 text-right font-normal">占比</th>
-                    <th className="py-1 text-right font-normal">持有天数</th>
-                    <th className="py-1 text-right font-normal">诊断动作</th>
+                    <th className="whitespace-nowrap py-1 text-left font-normal">名称</th>
+                    <th className="whitespace-nowrap py-1 text-left font-normal">代码</th>
+                    <th className="whitespace-nowrap py-1 text-right font-normal">占比</th>
+                    <th className="whitespace-nowrap py-1 text-right font-normal">持有天数</th>
+                    <th className="whitespace-nowrap py-1 text-right font-normal">诊断动作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -97,11 +100,13 @@ export function Holdings({
                     <tr key={r.ticker} data-testid="holding-row" className="border-t border-line">
                       <td className="py-2.5 pr-1">
                         <span className="inline-flex items-center gap-1.5">
-                          {r.weight_pct === null ? <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed border-faint" /> : <Swatch cls={colorOf.get(r.ticker) ?? 'bg-c6'} />}
-                          <span className="text-body font-semibold text-ink">{r.name || '—'}</span>
+                          {r.weight_pct === null ? <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed border-faint" /> : <Swatch cls={colorOf.get(r.ticker) ?? SERIES_REST} />}
+                          <span className="whitespace-nowrap text-body font-semibold text-ink">{r.name || '—'}</span>
                         </span>
                       </td>
-                      <td className="py-2.5 pr-1 text-sub">{r.ticker}</td>
+                      <td className="py-2.5 pr-1 text-sub">
+                        <StockCode ticker={r.ticker} />
+                      </td>
                       <td className="py-2.5 text-right text-body font-semibold text-ink">{r.weight_pct === null ? '—' : `${r.weight_pct.toFixed(1)}%`}</td>
                       <td className="py-2.5 text-right text-ink">{r.holding_days === null ? '—' : `${r.holding_days} 天`}</td>
                       <td className="py-2.5 pl-1 text-right">

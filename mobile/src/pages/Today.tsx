@@ -213,7 +213,7 @@ export function Today({
             />
           ))}
           {cards.length > MAX_CARDS && !showMore ? (
-            <button type="button" className="mx-gutter my-1 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-body font-medium text-accent shadow-card" onClick={() => setShowMore(true)}>
+            <button type="button" className="mx-gutter my-1 min-h-11 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-body font-medium text-accent shadow-card" onClick={() => setShowMore(true)}>
               更多 {cards.length - MAX_CARDS} 项 ›
             </button>
           ) : null}

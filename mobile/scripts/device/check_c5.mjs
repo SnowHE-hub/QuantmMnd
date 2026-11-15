@@ -79,7 +79,8 @@ async function waitText(re, ms = 20000) {
 }
 /** 点屏幕上文字等于 text（或以它开头）的那一项 */
 async function tap(text, pick = 'last', prefix = false) {
-  const hits = screenText().filter((n) => (prefix ? n.text.startsWith(text) : n.text === text))
+  // C10 起有的按钮前面带图标（例如个股详情的返回），精确比较前先去掉首尾空白
+  const hits = screenText().filter((n) => (prefix ? n.text.startsWith(text) : n.text.trim() === text))
   if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
   const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
   sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
@@ -205,7 +206,7 @@ try {
   await scrollTo(/价位层/)
   t = allText()
   check('K5 "什么能证明这是错的"三层都在，价位层为空时写原因', /系统层/.test(t) && /个股层/.test(t) && /价位层只在持仓诊断里有/.test(t))
-  await tap('‹ 返回')
+  await tap('返回') // 个股详情的返回按钮（data-testid=stock-back）：C10 起是图标加"返回"两个字
 
   // ---- S 记分牌 ----
   await tap('裁判')

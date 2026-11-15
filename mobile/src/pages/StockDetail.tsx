@@ -13,6 +13,10 @@ import { stockFileOf, stockIndex } from '../data/stocks'
 // 顺序：页头和固定声明 → 一、为什么在名单上（冻结时的版本）→ 二、四维拆解（当日评分，不是冻结版）→ 三、什么能证明这是错的（三层）。
 // 四维合成分旁边固定标"等权占位，未经验证"。没有数据的层写明原因，不留空白。没有走势、没有价位、没有任何金额。
 // C10：四维拆解画成横向条形（0 到 100 分，一个数轴），子项贡献也画成条形；每张图都有"查看数字"。
+// C10.1（Judge C-1、C-2、建议 7）：
+//   子项贡献整页用同一个刻度（所有维度里贡献绝对值的最大值），一律画正负条，用中性色，和分数条区分开；
+//   贡献旁边不再标 ↑↓（那是特征的常规方向，不是贡献的正负），常规方向只写在"查看数字"表里；
+//   "等权占位，未经验证"在这一页只出现一次（合成分旁的标签）；服务器的说明和它逐字相同时不再重复显示。
 
 const PILLAR_ORDER = ['fundamental', 'price', 'flow', 'events']
 
@@ -24,6 +28,11 @@ const DETAIL_LABELS: [string, string, (v: unknown) => string | null][] = [
   ['weight', '建议权重', (v) => (typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : null)],
   ['confidence', '信心', (v) => (typeof v === 'string' ? v : null)],
 ]
+
+/** 合成分的固定说明。页面上只用标签显示一次 */
+export const EQW = '等权占位，未经验证'
+/** 服务器的说明和标签说的是同一句话：不再重复显示 */
+export const sameAsEqw = (t: string | null | undefined) => typeof t === 'string' && t.replace(/[。\s]/g, '') === `四维合成分是${EQW}`
 
 function num(x: number | null, digits = 1): string {
   return x === null ? '—' : x.toFixed(digits)
@@ -48,7 +57,7 @@ function OnList({ x }: { x: StockOnList }) {
       </p>
       {composite !== null ? (
         <p className="num mb-0 mt-2 flex items-center gap-1 text-caption text-ink" data-testid="list-composite">
-          合成分 <b className="text-section">{num(composite)}</b> <StatusPill text="等权占位，未经验证" tone="grey" />
+          合成分 <b className="text-section">{num(composite)}</b> <span className="text-sub">（等权占位，见下方四维拆解）</span>
         </p>
       ) : null}
     </Card>
@@ -56,12 +65,14 @@ function OnList({ x }: { x: StockOnList }) {
 }
 
 const dirText = (x: number) => (x > 0 ? '正' : x < 0 ? '负' : '中性')
-const dirMark = (x: number) => (x > 0 ? '↑' : x < 0 ? '↓' : '·')
 
-/** 一维：名称、分数条（0 到 100）、覆盖；子项的贡献画成条形 */
-function Dim({ d }: { d: PillarDim }) {
-  const maxC = Math.max(0, ...d.drivers.map((x) => Math.abs(x.contribution)))
-  const signed = d.drivers.some((x) => x.contribution < 0)
+/** 整页子项贡献的统一刻度：所有维度里贡献绝对值的最大值 */
+export function contributionScale(dims: PillarDim[]): number {
+  return Math.max(0, ...dims.flatMap((d) => d.drivers.map((x) => Math.abs(x.contribution))))
+}
+
+/** 一维：名称、分数条（0 到 100）、覆盖；子项的贡献画成正负条（整页同一刻度 maxC） */
+function Dim({ d, maxC }: { d: PillarDim; maxC: number }) {
   const cover = `覆盖 ${d.n_available ?? '—'}${d.coverage !== null ? `（${Math.round(d.coverage * 100)}%）` : ''}`
   return (
     <div data-testid="pillar" className="border-b border-line py-3 last:border-b-0">
@@ -80,23 +91,13 @@ function Dim({ d }: { d: PillarDim }) {
           {d.drivers.map((x) => (
             <div key={x.feature} className="num grid grid-cols-[52px_1fr_auto] items-center gap-2 text-caption">
               <span className="truncate text-sub">{x.feature}</span>
-              {signed ? (
-                <DivergingBar value={x.contribution} maxAbs={maxC} label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
-              ) : (
-                <HBar value={x.contribution} max={maxC} label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" thin />
-              )}
-              <span className="text-right text-ink">
-                贡献 {x.contribution.toFixed(1)}
-                <span className="ml-1 text-faint">
-                  {dirMark(x.direction)}
-                  <span className="sr-only">方向 {dirText(x.direction)}</span>
-                </span>
-              </span>
+              <DivergingBar value={x.contribution} maxAbs={maxC} tone="neutral" label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
+              <span className="text-right text-ink">贡献 {x.contribution.toFixed(1)}</span>
             </div>
           ))}
           <NumbersTable
             testId="driver-numbers"
-            head={['子项', '子项分', '方向', '贡献']}
+            head={['子项', '子项分', '常规方向', '贡献']}
             rows={d.drivers.map((x) => [x.feature, `子项分 ${x.subscore.toFixed(2)}`, `方向 ${dirText(x.direction)}`, `贡献 ${x.contribution.toFixed(1)}`])}
           />
         </div>
@@ -120,10 +121,10 @@ function Body({ d }: { d: StockDoc }) {
   const p = d.pillars
   const s = d.wrong_if.stock
   const dims = p ? [...PILLAR_ORDER.filter((k) => k in p.dims), ...Object.keys(p.dims).filter((k) => !PILLAR_ORDER.includes(k))].map((k) => p.dims[k]) : []
+  const maxC = contributionScale(dims)
   return (
     <>
       <div className="flex flex-wrap gap-1.5 px-gutter pt-1 text-caption text-sub" data-testid="stock-head">
-        <span className="sr-only">{d.ticker} · {d.name ?? '名称缺'} · </span>
         <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p?.industry_sw_l1 ?? '行业：没有四维数据'}</span>
         <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p ? '在研究池' : '研究池：见下方原因'}</span>
         <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-card">决策日 {d.decision_date}</span>
@@ -149,18 +150,23 @@ function Body({ d }: { d: StockDoc }) {
                 <div className="num text-display text-ink" data-testid="composite">
                   {num(p.composite_eqw)}
                   <span className="ml-2 align-middle">
-                    <StatusPill text="等权占位，未经验证" tone="grey" />
+                    <StatusPill text={EQW} tone="grey" />
                   </span>
                 </div>
               </div>
               <span className="pb-1.5 text-micro text-faint">满分 100</span>
             </div>
-            <p className="mb-1 mt-1 text-caption text-sub">{p.composite_note}</p>
+            {p.composite_note && !sameAsEqw(p.composite_note) ? <p className="mb-1 mt-1 text-caption text-sub">{p.composite_note}</p> : null}
             <div className="mt-1">
               {dims.map((x) => (
-                <Dim key={x.name} d={x} />
+                <Dim key={x.name} d={x} maxC={maxC} />
               ))}
             </div>
+            {maxC > 0 ? (
+              <p className="mb-0 mt-2 text-micro text-sub" data-testid="driver-note">
+                子项贡献整页同一刻度：条形朝右是正贡献，朝左是负贡献。特征的常规方向不画在条上，见各维的"查看数字"。
+              </p>
+            ) : null}
             <NumbersTable
               testId="pillar-numbers"
               head={['维度', '分数', '覆盖']}
@@ -207,12 +213,12 @@ export function StockDetail({ bundle, clock, sync, localZone, ticker, onBack }: 
   const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
   return (
     <div data-testid="stock-detail" data-view={doc.view.kind}>
-      <button type="button" onClick={onBack} data-testid="stock-back" className="ml-2 mt-3 inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-body font-medium text-accent">
+      <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 mt-2 inline-flex min-h-11 min-w-11 items-center gap-0.5 rounded-full px-2.5 text-body font-medium text-accent">
         <IconChevronLeft size={18} /> 返回
       </button>
       <PageHead eyebrow="个股详情" title={<StockName name={name} ticker={ticker} big />} sub="只读 · 不是买卖建议" />
       <FixedStatement />
-      <DocView doc={doc} sync={sync} localZone={localZone}>
+      <DocView doc={doc} sync={sync} localZone={localZone} skipNote={sameAsEqw}>
         {(d) => <Body d={d} />}
       </DocView>
     </div>

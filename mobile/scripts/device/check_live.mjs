@@ -82,7 +82,8 @@ async function waitText(re, ms = 20000) {
 }
 
 async function tap(text, pick = 'last') {
-  const hits = screenText().filter((n) => n.text === text)
+  // C10 起有的按钮前面带图标，文字比较前先去掉首尾空白
+  const hits = screenText().filter((n) => n.text.trim() === text)
   if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
   const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
   sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
@@ -198,6 +199,8 @@ try {
 
   // ---- D 记录 ----
   const before = wslCount(actions)
+  // C10.1：卡片默认折叠，先点"记录"展开，才有"仍要记为 late"和三个按钮
+  await tap('记录 ›', 'first')
   await tap('仍要记为 late ›', 'first')
   await tap('照做', 'first')
   try {

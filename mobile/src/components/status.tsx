@@ -47,13 +47,19 @@ const BAR_STYLE: Record<BarTone, { box: string; icon: string; title: string }> =
   strong: { box: 'bg-strong text-on-strong', icon: 'text-on-strong', title: 'text-on-strong' },
 }
 
+/** 提示条的默认图标：出了问题是叉，要留意是三角，说明是 i */
+const BAR_ICON: Record<BarTone, typeof IconInfo> = { strong: IconCross, amber: IconAlert, fix: IconInfo }
+
 /** 提示条：图标、标题（可省）、说明。离线、陈旧、失败、空态都用它 */
 export function Bar({ tone, children, testId, title, icon }: { tone: BarTone; children: ReactNode; testId?: string; title?: string; icon?: ReactNode }) {
   const s = BAR_STYLE[tone]
-  const glyph = icon ?? (tone === 'strong' ? <IconCross size={18} /> : tone === 'amber' ? <IconAlert size={18} /> : <IconInfo size={18} />)
+  const Glyph = BAR_ICON[tone]
+  const glyph = icon ?? <Glyph size={18} />
   return (
     <div role="status" data-testid={testId} data-tone={tone} className={`mx-gutter my-2 flex gap-2.5 rounded-btn px-3.5 py-3 text-caption ${s.box}`}>
-      <span className={`mt-px shrink-0 ${s.icon}`}>{glyph}</span>
+      <span data-icon={icon ? 'custom' : tone === 'strong' ? 'cross' : tone === 'amber' ? 'alert' : 'info'} className={`mt-px shrink-0 ${s.icon}`}>
+        {glyph}
+      </span>
       <div className="min-w-0 flex-1">
         {title ? <div className={`mb-0.5 text-[13px] font-semibold leading-5 ${s.title}`}>{title}</div> : null}
         <div>{children}</div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ExampleTag } from './stock'
 import type { Confidence, Did, FalsifyCode } from '../contract/types'
 import type { UiCard } from '../data/today'
 
@@ -38,7 +39,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
       aria-pressed={on}
       onClick={onClick}
       className={
-        'rounded-full border px-3 py-1.5 text-caption font-medium ' +
+        'min-h-11 rounded-full border px-3.5 py-1.5 text-caption font-medium ' +
         (on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink')
       }
     >
@@ -117,7 +118,10 @@ export function RecordSheet({
         className="rounded-t-[20px] bg-surface px-gutter pb-[calc(16px+env(safe-area-inset-bottom))] pt-2 shadow-float"
       >
         <div aria-hidden className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-line" />
-        <div className="text-caption text-sub">{title} · 你实际做了什么？</div>
+        <div className="text-caption text-sub">
+          {title} · 你实际做了什么？
+          {/\d{6}\.(SH|SZ|BJ)/.test(title) ? <ExampleTag /> : null}
+        </div>
         {card.merged ? (
           <div className="mt-0.5 text-caption text-sub">这是合并卡：点一次，对其中 {card.n_items} 条各记一条同样的决定。</div>
         ) : null}

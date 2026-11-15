@@ -22,7 +22,7 @@ import { memoryReminders } from '../src/native/reminders'
 import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
-import { NOW_OK, ZONE, findForbidden } from './helpers'
+import { NOW_OK, ZONE, findForbidden, openCard } from './helpers'
 
 let now: Date
 const clock = () => now
@@ -132,6 +132,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     await settle(60)
     tab('今日')
     expect(screen.getByTestId('offline-bar')).toBeTruthy()
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(60)
@@ -186,6 +187,7 @@ describe('联网模式：时钟偏差和吊销', () => {
     await settle()
     await pairThroughUi()
     expect(screen.queryByTestId('notice-clock')).toBeNull()
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(80)
@@ -202,6 +204,7 @@ describe('联网模式：时钟偏差和吊销', () => {
     await settle()
     await pairThroughUi()
     gw.mock.calendarDown = true
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(120)
@@ -460,6 +463,7 @@ describe('Judge C3 的修复：在应用里', () => {
     return m
   }
   const record = async () => {
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(150)
@@ -885,7 +889,7 @@ describe('C5：联网模式下的新页面', () => {
     await ready()
     fireEvent.click(screen.getByTestId('sub-candidates'))
     fireEvent.click(screen.getAllByTestId('candidate')[0])
-    expect(screen.getByTestId('stock-detail').textContent).toContain('000950.SZ')
+    expect(screen.getByTestId('stock-detail').textContent).toContain('001950.SZ')
     expect(screen.getByTestId('fixed-statement')).toBeTruthy()
     fireEvent.click(screen.getByTestId('stock-back'))
     expect(screen.queryByTestId('stock-detail')).toBeNull()
@@ -915,6 +919,7 @@ describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
     await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
     // 网关换了一份快照：手上这张卡的版本它不认了，记录会被以 version 拒绝
     await gw.setBundle(EXAMPLE.STALE)
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(150)
@@ -925,6 +930,7 @@ describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
     fireEvent.click(screen.getByTestId('sync-now'))
     await settle(60)
     tab('今日')
+    openCard(screen.getAllByTestId('today-card')[1])
     fireEvent.click(within(screen.getAllByTestId('today-card')[1]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(60)
@@ -945,6 +951,7 @@ describe('Judge C4 I-3：需处理的记录也报出来', () => {
     await pairThroughUi()
     await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
     gw.mock.calendarDown = true
+    openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await settle(100)

@@ -10,6 +10,7 @@ import { Bar, EmptyState, StatusPill } from '../components/status'
 import type { Parked, Records } from '../data/recorder'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import type { SecureState } from '../native/privacyScreen'
+import { WithExample } from '../components/stock'
 import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 
 // 决策日志（产品方案 5.7）。先看过程，再看结果：结果栏默认折叠。
@@ -59,11 +60,13 @@ function ItemCard({ it }: { it: DecisionItem }) {
   const [open, setOpen] = useState(false)
   return (
     <div data-testid="decision-item" className="mt-2.5 rounded-inner bg-muted px-3 py-2.5">
-      <div className="text-body font-semibold text-ink">{it.title}</div>
+      <div className="text-body font-semibold text-ink">
+        <WithExample text={it.title} />
+      </div>
       <div className="mt-1 text-micro text-faint">过程（记录时就固定，之后不变）</div>
       <Process it={it} />
       {!it.scorable ? <p className="mb-0 mt-1 text-caption text-sub">个人持仓的动作：能记，不能打分。</p> : null}
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1.5 text-caption font-medium text-accent">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 inline-flex min-h-11 items-center text-caption font-medium text-accent">
         结果（到期后才有）{open ? '收起' : '展开'} ›
       </button>
       {open ? (
@@ -142,18 +145,20 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
               <span aria-hidden className={p.kind === 'rejected' ? 'text-ink' : 'text-amber'}>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
               {p.kind === 'rejected' ? '被电脑拒绝，没有记录' : '需处理：试了几次没有结果，不确定写没写进去'}
             </div>
-            <div className="num mt-1 break-all text-sub">卡片 {p.req.item_id}</div>
+            <div className="num mt-1 break-all text-sub">
+              <WithExample text={`卡片 ${p.req.item_id}`} />
+            </div>
             <div className="mt-0.5">你选的是：{didText(p)}</div>
             <div className="mt-0.5">原因：{p.reason}</div>
             <div className="num mt-0.5 text-sub">{at ? `北京 ${beijingMdhm(at)}` : p.at}</div>
             <div className="mt-3 flex gap-2">
               {p.kind === 'stuck' && onRetry ? (
-                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="rounded-full bg-accent px-3.5 py-1.5 text-caption font-medium text-on-accent">
+                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="min-h-11 rounded-full bg-accent px-4 py-1.5 text-caption font-medium text-on-accent">
                   用同一个编号重发
                 </button>
               ) : null}
               {onDismiss ? (
-                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-caption font-medium text-ink">
+                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="min-h-11 rounded-full border border-line bg-surface px-4 py-1.5 text-caption font-medium text-ink">
                   我知道了，清除
                 </button>
               ) : null}

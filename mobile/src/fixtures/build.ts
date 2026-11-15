@@ -421,8 +421,8 @@ export function makeBundle(o: Opts): Bundle {
             before_visible: 2,
             late: 0,
             items: [
-              { item_id: '2026-11-24:brain:300750.SZ', title: '示例乙 300750.SZ · 关注', section: 'brain', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: true, chain: '主链' },
-              { item_id: '2026-11-24:paper_orders:688981.SH', title: '示例丙 688981.SH · 卖出', section: 'paper_orders', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: true, chain: '主链' },
+              { item_id: '2026-11-24:brain:301297.SZ', title: '示例乙 301297.SZ · 关注', section: 'brain', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: true, chain: '主链' },
+              { item_id: '2026-11-24:paper_orders:688593.SH', title: '示例丙 688593.SH · 卖出', section: 'paper_orders', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: true, chain: '主链' },
             ],
           },
           { decision_date: '2026-11-23', pending: 0, recorded: 0, before_visible: 0, late: 0, items: [] },

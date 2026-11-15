@@ -8,7 +8,7 @@ import { EXAMPLE, SCENARIOS } from '../src/fixtures'
 import { makeBundle, patchFile, withFile } from '../src/fixtures/build'
 import type { SecureState } from '../src/native/privacyScreen'
 import { Today } from '../src/pages/Today'
-import { NOW_OK, OFFLINE, ONLINE, P, ZONE, findAmounts, findForbidden, modelOf } from './helpers'
+import { NOW_OK, OFFLINE, ONLINE, P, ZONE, findAmounts, findForbidden, modelOf, openCard } from './helpers'
 
 function show(
   bundle: Bundle,
@@ -32,10 +32,13 @@ function show(
 const text = () => screen.getByTestId('today').textContent ?? ''
 const view = () => screen.getByTestId('today').dataset.view
 const cards = () => screen.getAllByTestId('today-card')
-const actionButtons = (card: HTMLElement) =>
-  within(card)
+// C10.1：卡片默认折叠，先点开（openCard 点开后会核对三个按钮都在），再取三个按钮
+const actionButtons = (card: HTMLElement) => {
+  openCard(card)
+  return within(card)
     .queryAllByRole('button')
     .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? '')) as HTMLButtonElement[]
+}
 const GEN = { gen: '2026-11-26T03:31:40+08:00', updatedAt: '2026-11-26T02:12:00+08:00' }
 
 describe('今日页：正常', () => {
@@ -63,7 +66,7 @@ describe('今日页：正常', () => {
       expect(c.textContent).toContain('你实际做了什么')
     }
     expect(cards()[1].textContent).toContain('大脑标记')
-    expect(cards()[1].textContent).toContain('示例41 000941.SZ · 提示')
+    expect(cards()[1].textContent).toContain('示例41 001941.SZ · 提示')
   })
 
   it('合并卡用后端给的 card_id，不当普通条目：写明点一次记几条，不逐条列出', () => {
@@ -74,7 +77,7 @@ describe('今日页：正常', () => {
     expect(merged.textContent).toContain('纸面调仓')
     expect(merged.textContent).toContain('合并 30 条：买 16、卖 14')
     expect(merged.textContent).toContain('点一次，对这 30 条各记一条同样的决定')
-    expect(merged.textContent).not.toContain('600801.SH')
+    expect(merged.textContent).not.toContain('605801.SH')
     expect(cards()[1].dataset.merged).toBe('0')
   })
 
@@ -83,7 +86,7 @@ describe('今日页：正常', () => {
     expect(text()).toContain('盘前候选 10 只，不需要逐条决定')
     expect(text()).toContain('在研究页查看')
     expect(text()).toContain('否决命中 216 条，已排除在候选之外')
-    expect(text()).not.toContain('000950.SZ')
+    expect(text()).not.toContain('001950.SZ')
     expect(text()).toContain('态势：震荡轮动 · 第 7 天')
     expect(screen.queryByTestId('stale-bar')).toBeNull()
     expect(screen.queryByTestId('offline-bar')).toBeNull()
@@ -98,7 +101,7 @@ describe('今日页：正常', () => {
   it('rationale 和 action 为空的卡照常显示，不出现 null 字样', () => {
     show(makeBundle({ D: P, ...GEN, paper: 'none', brain: 'unfrozen', personal: [EXAMPLE.BING] }))
     const c = screen.getByTestId('today-card')
-    expect(c.textContent).toContain('示例丙 688981.SH · 没有写明动作')
+    expect(c.textContent).toContain('示例丙 688593.SH · 没有写明动作')
     expect(c.textContent).not.toContain('null')
   })
 
@@ -135,7 +138,7 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
   it('显示出来，但没有任何记录入口：网关现在不收个人持仓行', () => {
     show(EXAMPLE.PERSONAL)
     const c = cards().find((x) => x.textContent!.includes('示例甲'))!
-    expect(c.textContent).toContain('示例甲 600000.SH · 建议卖出 50%')
+    expect(c.textContent).toContain('示例甲 605168.SH · 建议卖出 50%')
     expect(c.textContent).toContain('证据 3')
     expect(within(c).getByTestId('no-record').textContent).toBe('个人持仓的行本阶段还不能在手机上记录')
     expect(actionButtons(c)).toHaveLength(0)
@@ -146,14 +149,14 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
   it.each(['pending', 'failed'] as const)('禁止截图是 %s 时不画个人卡，写明有几张没显示；公开卡照常', (secure) => {
     show(EXAMPLE.PERSONAL, { secure })
     expect(text()).not.toContain('示例甲')
-    expect(text()).not.toContain('600000.SH')
+    expect(text()).not.toContain('605168.SH')
     expect(cards()).toHaveLength(3)
     expect(screen.getByTestId('secure-hidden').textContent).toContain('1 张个人持仓卡没有显示')
   })
 
   it('确认打开之后才画', () => {
     show(EXAMPLE.PERSONAL, { secure: 'ok' })
-    expect(text()).toContain('示例甲 600000.SH')
+    expect(text()).toContain('示例甲 605168.SH')
     expect(screen.queryByTestId('secure-hidden')).toBeNull()
   })
 })
@@ -531,20 +534,22 @@ describe('记录弹层', () => {
   it('点了之后 5 秒内没有发出；5 秒到了才发出', () => {
     const onCommit = vi.fn()
     show(EXAMPLE.OK, { onCommit })
+    openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('不照做'))
     expect(screen.getByRole('dialog').textContent).toContain('不照做')
-    expect(screen.getByRole('dialog').textContent).toContain('示例41 000941.SZ · 提示 · 你实际做了什么？')
+    expect(screen.getByRole('dialog').textContent).toContain('示例41 001941.SZ · 提示 · 你实际做了什么？')
     act(() => void vi.advanceTimersByTime(4800))
     expect(onCommit).not.toHaveBeenCalled()
     act(() => void vi.advanceTimersByTime(400))
     expect(onCommit).toHaveBeenCalledTimes(1)
-    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:000941.SZ:提示')
+    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:001941.SZ:提示')
     expect(onCommit.mock.calls[0][1]).toEqual({ did: '不照做', fraction: undefined, falsify_code: undefined, confidence: undefined })
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('合并卡的弹层写明点一次记几条', () => {
     show(EXAMPLE.OK)
+    openCard(cards()[0])
     fireEvent.click(within(cards()[0]).getByText('照做'))
     expect(screen.getByRole('dialog').textContent).toContain('对其中 30 条各记一条同样的决定')
   })
@@ -552,6 +557,7 @@ describe('记录弹层', () => {
   it('撤回：什么都不发出', () => {
     const onCommit = vi.fn()
     show(EXAMPLE.OK, { onCommit })
+    openCard(cards()[0])
     fireEvent.click(within(cards()[0]).getByText('照做'))
     act(() => void vi.advanceTimersByTime(2000))
     fireEvent.click(screen.getByText('撤回'))
@@ -563,6 +569,7 @@ describe('记录弹层', () => {
   it('现在提交：立刻发出，只发一次；可选项带上，代码用增补 W4 的取值', () => {
     const onCommit = vi.fn()
     show(EXAMPLE.OK, { onCommit })
+    openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('不照做'))
     fireEvent.click(screen.getByText('20 日内跑输等权池'))
     fireEvent.click(screen.getByText('中'))
@@ -575,6 +582,7 @@ describe('记录弹层', () => {
   it('改动选项会让撤回窗口重新开始', () => {
     const onCommit = vi.fn()
     show(EXAMPLE.OK, { onCommit })
+    openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('照做'))
     act(() => void vi.advanceTimersByTime(4000))
     fireEvent.click(screen.getByText('高'))
@@ -587,6 +595,7 @@ describe('记录弹层', () => {
   it('部分照做：没选比例之前不计时也不能提交；选了才开始', () => {
     const onCommit = vi.fn()
     show(EXAMPLE.OK, { onCommit })
+    openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('部分照做'))
     expect((screen.getByText('现在提交') as HTMLButtonElement).disabled).toBe(true)
     act(() => void vi.advanceTimersByTime(8000))
@@ -599,6 +608,7 @@ describe('记录弹层', () => {
 
   it('离线时弹层写明先进待发队列、尚未写入账本、会自动重发', () => {
     show(EXAMPLE.OK, { sync: OFFLINE })
+    openCard(cards()[0])
     fireEvent.click(within(cards()[0]).getByText('照做'))
     const t = screen.getByRole('dialog').textContent!
     expect(t).toContain('尚未写入账本')
@@ -608,6 +618,7 @@ describe('记录弹层', () => {
 
   it('v1 有意不做自由文字：弹层里只有预制短语，没有文字输入框', () => {
     show(EXAMPLE.OK)
+    openCard(cards()[0])
     fireEvent.click(within(cards()[0]).getByText('照做'))
     expect(screen.getByRole('dialog').querySelectorAll('input, textarea')).toHaveLength(0)
     expect(findForbidden(screen.getByRole('dialog').textContent ?? '')).toEqual([])

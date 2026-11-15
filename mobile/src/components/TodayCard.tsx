@@ -169,7 +169,8 @@ function CardTitle({ card }: { card: UiCard }) {
           合并 <span className="num">{card.n_items}</span> 条
         </div>
         <div aria-hidden className="num mt-2 flex items-stretch gap-2" data-testid="merged-split">
-          <span className="flex-1 rounded-inner bg-raised px-3 py-2">
+          {/* C10.1 建议 9：买、卖两块用同一种中性底，只靠文字区分，不暗示哪边更重要 */}
+          <span className="flex-1 rounded-inner bg-muted px-3 py-2">
             <span className="block text-micro text-sub">买</span>
             <span className="text-[20px] font-bold leading-7 text-ink">{s.buy}</span>
           </span>
@@ -223,6 +224,8 @@ export function TodayCard({
   const ref = useSeen(onSeen ? () => onSeen(card) : undefined)
   const [again, setAgain] = useState(false)
   const [lateOverride, setLateOverride] = useState(false)
+  // C10.1 建议 8：卡片默认折叠，只显示标题、关键数字和"记录"入口；点开才出三个按钮（仍然等宽、没有默认项）
+  const [open, setOpen] = useState(false)
 
   const visibleAt = parseTs(card.result_visible_at)
   const afterVisible = visibleAt !== null && now.getTime() >= visibleAt.getTime()
@@ -256,6 +259,7 @@ export function TodayCard({
 
   const pick = (did: Did) => {
     setAgain(false)
+    setOpen(false)
     onPick(card, did)
   }
 
@@ -319,9 +323,24 @@ export function TodayCard({
         <p className="mb-0 mt-2 text-caption text-sub">可以先点。联网后自动提交，时刻以电脑收到为准，可能成为 late。</p>
       ) : null}
 
-      {card.noRecord ? null : showButtons ? (
+      {card.noRecord ? null : showButtons && !open ? (
+        <button
+          type="button"
+          data-testid="card-record"
+          aria-expanded={false}
+          onClick={() => setOpen(true)}
+          className="mt-3 flex min-h-11 w-full items-center justify-center gap-1 rounded-full bg-accent-soft text-body font-semibold text-accent"
+        >
+          记录 ›
+        </button>
+      ) : showButtons ? (
         <>
-          <div className="mt-3.5 text-caption font-medium text-sub">你实际做了什么</div>
+          <div className="mt-3.5 flex items-center justify-between">
+            <span className="text-caption font-medium text-sub">你实际做了什么</span>
+            <button type="button" data-testid="card-collapse" aria-expanded onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center px-1 text-caption font-medium text-accent">
+              收起
+            </button>
+          </div>
           {/* 三个按钮等宽、同样式，没有哪个是默认的 */}
           <div className="mt-1.5 grid grid-cols-3 gap-2" role="group" aria-label="你实际做了什么">
             {(['照做', '不照做', '部分照做'] as Did[]).map((d) => (
@@ -330,7 +349,7 @@ export function TodayCard({
                 type="button"
                 disabled={disabled}
                 onClick={() => pick(d)}
-                className="rounded-full border border-line bg-muted py-2.5 text-center text-body font-medium text-ink active:bg-accent-soft disabled:opacity-45"
+                className="min-h-11 rounded-full border border-line bg-muted py-2.5 text-center text-body font-medium text-ink active:bg-accent-soft disabled:opacity-45"
               >
                 {d}
               </button>
@@ -338,13 +357,20 @@ export function TodayCard({
           </div>
         </>
       ) : (
-        <button type="button" onClick={() => setAgain(true)} className="mt-3 text-caption font-medium text-accent">
+        <button
+          type="button"
+          onClick={() => {
+            setAgain(true)
+            setOpen(true)
+          }}
+          className="mt-2 inline-flex min-h-11 items-center text-caption font-medium text-accent"
+        >
           改主意了？再记一条 ›
         </button>
       )}
       {hasEntries ? <p className="mb-0 mt-1.5 text-micro text-faint">账本只追加。再记一条时两条都保留。</p> : null}
-      {canOverride && !lateOverride && showButtons ? (
-        <button type="button" onClick={() => setLateOverride(true)} className="mt-2 text-caption font-medium text-accent">
+      {canOverride && !lateOverride && showButtons && open ? (
+        <button type="button" onClick={() => setLateOverride(true)} className="mt-1 inline-flex min-h-11 items-center text-caption font-medium text-accent">
           仍要记为 late ›
         </button>
       ) : null}

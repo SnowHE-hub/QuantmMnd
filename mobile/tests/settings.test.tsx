@@ -103,9 +103,13 @@ describe('设置页：本地提醒和死人开关', () => {
     await settle()
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
-    // C10：提示条的三角从文字换成了 SVG 图标；改为核对提示条的语气（琥珀 = 带三角图标）和原文
-    expect(screen.getByTestId('reminders-msg').dataset.tone).toBe('amber')
-    expect(screen.getByTestId('reminders-msg').textContent).toBe('没有保存成功')
+    // C10：提示条的三角从文字换成了 SVG 图标。核对提示条的语气、三角图标本身（Judge C10 的 G-2）和原文
+    const msg = screen.getByTestId('reminders-msg')
+    expect(msg.dataset.tone).toBe('amber')
+    const icon = msg.querySelector('[data-icon]') as HTMLElement
+    expect(icon.dataset.icon).toBe('alert')
+    expect(icon.querySelector('svg')!.getAttribute('data-icon-name')).toBe('alert')
+    expect(msg.textContent).toBe('没有保存成功')
   })
 
   it('页面上写出通知的两句固定文案，并说明里面没有条数、代码、价格、金额', async () => {
