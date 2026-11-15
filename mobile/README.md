@@ -229,13 +229,13 @@ v1 的记录弹层没有任何文字输入框。证伪条件只有四个预制�
 ### 发布构建
 
 ```
-export QM_KEYSTORE=<仓库之外的 keystore 路径>
+export QM_KEYSTORE=<仓库之外>/qmm-release.p12
 export QM_KEYSTORE_PASS=<口令，只放在这个终端的环境变量里>
 export QM_KEY_ALIAS=qmm            # 可不设
 JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientRelease -PqmGwHost=... -PqmGwPort=... -PqmGwCa=...
 ```
 
-- keystore 由站长本人生成并离线保存，例如：`keytool -genkeypair -keystore <仓库之外>/qmm-release.jks -alias qmm -keyalg EC -groupname secp256r1 -validity 9125`。口令交互输入，不写进任何文件。
+- keystore 由站长本人用装机脚本 `deploy/mobile/user/gen_keystore.ps1`（后端分支 v2/install-prep）生成并离线保存：PKCS12 格式、RSA 4096、别名 `qmm`，文件是 `.p12`，放在仓库之外。口令交互输入，不写进任何文件。构建用的 JDK 17 默认的 keystore 类型就是 PKCS12，签名配置和签名检查都按默认类型打开，不用另设类型。
 - 口令只从环境变量读。没有设环境变量、keystore 在仓库里，构建都会直接失败并说明原因。
 - 发布包不可调试（`debuggable=false`），不往系统日志写内容。
 - keystore 丢了就只能卸载重装；手机上的缓存会丢，账本不受影响。
