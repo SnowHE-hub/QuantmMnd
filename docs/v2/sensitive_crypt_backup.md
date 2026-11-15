@@ -512,3 +512,8 @@ Judge 报告末尾“复核（ada1502）”一节。本节只增不删；和前�
 - 这个 crypt 远端只存在于那一个终端里。`backup_sensitive_crypt.sh` 发现环境里有 `RCLONE_` 变量会拒绝运行（第 11.2 节）。所以不要在那个终端里跑备份脚本；cron 也不会继承这些变量。
 - 不要把 `RCLONE_CONFIG_QMKEYS_*` 写进 `~/.bashrc`、任何脚本或 rclone 配置。
 - 换 keystore（一般不会）时，按日期新建一个目录再传一份，旧的不删。
+- 第 12.2、12.3 节依赖的两种 rclone 行为，在完全隔离的环境里（`env -i`、临时 HOME、空的临时配置、只用本地路径）用真 rclone v1.75.2 核实过：
+  - `rclone obscure -` 能从标准输入读口令；
+  - 只用 `RCLONE_CONFIG_QMKEYS_*` 环境变量定义的 crypt 远端能上传，`cryptcheck` 一致，底层没有明文、也没有明文文件名；
+  - 重新输入同样的两个口令能下载回来、逐字节相同；口令不对时什么都列不出来。
+  - 探针和输出：`~/c3_scratch/cr5_rc_keys.sh`、`cr5_rc_keys.out`。
