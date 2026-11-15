@@ -77,7 +77,11 @@ export function selfCheckText(r: SelfCheckResult): { title: string; text: string
     case 'ok':
       return { title: '连得上', text: `家里电脑的网关有答复，证书也通过了校验${r.tailscale ? '（走 Tailscale）' : ''}。`, tone: 'fix' }
     case 'tls':
-      return { title: '证书不对', text: '连上了，但家里电脑的证书没有通过校验，没有继续。不要在这个网络上继续用；检查电脑上的网关证书是不是这个安装包认的那一张。', tone: 'strong' }
+      return {
+        title: '证书不对',
+        text: '连上了，但对方的证书没有通过校验，没有继续。证书不对时手机不会改走 Tailscale：换个地址就放过，等于给冒充的人开门。如果你不在家，可能是这个网络里别的设备用了同一个地址，关掉 Wi-Fi 再试；在家的话，检查电脑上的网关证书是不是这个安装包认的那一张。',
+        tone: 'strong',
+      }
     case 'vpn_off':
       return { title: 'VPN 没开', text: '网关地址走 Tailscale，但手机上没有开着的 VPN。打开 Tailscale 之后再试。', tone: 'amber' }
     case 'gateway_down':

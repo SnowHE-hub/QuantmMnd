@@ -138,7 +138,7 @@ describe('模拟网关：规则照后端网关（mobile_gateway.md 第 4 节）'
     const r = (await g.act(req({ item_id: m.item_id, view_ref: m.view_ref, did: '照做' }))).data!
     expect(r.n).toBe(30)
     expect(r.items).toHaveLength(30)
-    expect(r.items[0]).toMatchObject({ item_id: '2026-11-25:paper_orders:605801.SH:买入', seq: 143 })
+    expect(r.items[0]).toMatchObject({ item_id: '2026-11-25:paper_orders:605801.SH:buy', seq: 143 })
     expect(r.items[29].seq).toBe(172)
     expect((await g.act(req())).data!.seq).toBe(173)
   })
@@ -152,7 +152,7 @@ describe('模拟网关：规则照后端网关（mobile_gateway.md 第 4 节）'
     expect(again).toMatchObject({ rid: 1, first: false, recorded_at: first.recorded_at })
     expect((await g.act(req({ item_id: m.item_id, view_ref: m.view_ref }))).data!.seen).toBe(true)
     // 条目级的动作没有条目级回执时，认卡片级的
-    const member = '2026-11-25:paper_orders:605801.SH:买入'
+    const member = '2026-11-25:paper_orders:605801.SH:buy'
     expect((await g.act(req({ item_id: member, view_ref: m.view_ref }))).data!.seen).toBe(true)
   })
 

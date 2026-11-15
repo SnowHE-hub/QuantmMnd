@@ -1,0 +1,46 @@
+{
+ "as_of": "2026-11-06",
+ "data": {
+  "decision_date": "2026-11-06",
+  "pillars_reason": null,
+  "pillars_status": "ok",
+  "stocks": [
+   {
+    "file": "stock_000001_sz.json",
+    "has_pillars": false,
+    "name": "平安银行",
+    "sections": [
+     "paper_orders"
+    ],
+    "ticker": "000001.SZ"
+   },
+   {
+    "file": "stock_600000_sh.json",
+    "has_pillars": true,
+    "name": "浦发银行",
+    "sections": [
+     "paper_orders"
+    ],
+    "ticker": "600000.SH"
+   },
+   {
+    "file": "stock_600109_sh.json",
+    "has_pillars": true,
+    "name": "国金证券",
+    "sections": [
+     "premarket"
+    ],
+    "ticker": "600109.SH"
+   }
+  ]
+ },
+ "expected_as_of": "2026-11-10",
+ "generated_at": "2026-11-10T20:00:00.000000+08:00",
+ "labels": [
+  "陈旧（截至 2026-11-06）"
+ ],
+ "notes": [],
+ "reason": "应为 2026-11-10，现为 2026-11-06",
+ "source": "账本冻结事件",
+ "status": "stale"
+}

@@ -96,7 +96,7 @@ function AmountsCard({ view, rows, hidden, onToggleHidden }: { view: AmountsView
                   <Money value={a.unrealized_pnl} hidden={hidden} pnl testId="amount-pnl" />
                   {pct !== null && !hidden ? (
                     <span className="block text-micro">
-                      <Money value={pct} hidden={false} pnl testId="amount-pct" />%
+                      <Money value={pct} hidden={false} pnl testId="amount-pct" suffix="%" />
                     </span>
                   ) : null}
                 </td>
@@ -169,7 +169,7 @@ export function Holdings({
   const sum = weighted.reduce((a, x) => a + x.value, 0)
   return (
     <div data-testid="holdings" data-view={data ? 'shown' : v.kind}>
-      <PageHead title="我的持仓" sub="只读 · 比例版 · 这一页禁止截图和录屏" />
+      <PageHead title="我的持仓" sub="只读 · 家里电脑生成 · 这一页禁止截图和录屏" />
       {sync ? <OfflineBar sync={sync} localZone={localZone} /> : null}
       {note ? (
         <Bar tone="amber" testId="holdings-note">

@@ -304,6 +304,8 @@ export class Session {
     this.clearRetry()
     const ep = this.epoch
     this.set({ syncing: true })
+    // C11.1（Judge C11 的 B-3）：一次同步只探一次局域网。告诉原生一侧新的一轮开始了（在家先走局域网）
+    if (this.p.newRound) await this.p.newRound().catch(() => undefined)
     try {
       const cur = readLatest(this.state.bundle)
       const r = await syncSnapshot(this.client, cur ? { data_date: cur.data_date, generation: cur.generation } : null)

@@ -234,6 +234,10 @@ export const vIndex = obj({ data_date: date, trees: dict(obj({ manifest: str, ma
 const decisionItem = obj({
   item_id: str,
   title: str,
+  // C11.1：后端以后可能直接给结构化字段；有就用，没有就从条目编号和个股目录拼
+  ticker: optional(nullable(str)),
+  name: optional(nullable(str)),
+  action: optional(nullable(str)),
   section: str,
   did: oneOf('照做', '不照做', '部分照做'),
   fraction: nullable(num),

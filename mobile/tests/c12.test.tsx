@@ -624,7 +624,8 @@ describe('C12 金额进不了的地方', () => {
   })
 
   it('持仓页仍是个人层（禁止截图、要解锁）；今日页显示总市值时也算个人层', () => {
-    const app = readFileSync(join(root, 'src', 'App.tsx'), 'utf8')
+    // 行尾按 LF 比（Windows 上检出时可能是 CRLF）
+    const app = readFileSync(join(root, 'src', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
     expect(app).toContain("case 'ledger':\n      return ledgerSub === 'holdings'")
     expect(app).toMatch(/isSensitive\(tab, ledgerSub, \(model\.hasPersonal \|\| todayAmountShown\)/)
   })

@@ -13,13 +13,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URL;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -29,7 +26,7 @@ import javax.net.ssl.HttpsURLConnection;
  * 原生传输层。应用只通过这里联网。
  *
  * - 只连构建时写进 BuildConfig 的网关地址：GW_BASE（局域网），以及可选的 GW_BASE_TS（Tailscale，C11 主控裁决 D7）。
- *   调用方只能给路径，给不了主机。先试局域网，握手之前就连不上才试 Tailscale（规则在 QmNetRoute）。
+ *   调用方只能给路径，给不了主机。先试局域网，连不上才试 Tailscale（规则在 QmNetRoute，发请求的步骤在 QmNetSend）。
  * - 只走 HTTPS。证书校验用系统默认的实现，不自定义信任管理器，也不关主机名校验；
  *   家里电脑的私有 CA 由 network_security_config 只对这一个主机信任（构建时生成，见 app/build.gradle）。
  * - 路径必须在 /m/v1/ 下，不带查询参数；不跟随重定向。
@@ -40,7 +37,10 @@ import javax.net.ssl.HttpsURLConnection;
 public class QmNetPlugin extends Plugin {
 
     private static final Pattern PATH = Pattern.compile("^/m/v1/[A-Za-z0-9._/\\-]{1,200}$");
-    private static final int MAX_RESPONSE = 4 * 1024 * 1024;
+    /** 记住上一次能连通的地址、局域网这一轮有没有连不上（进程内共用） */
+    private static final QmNetRoute.State STATE = new QmNetRoute.State();
+    /** 只开 https 的连接（地址在调用前已经核对过是 https://） */
+    private static final QmNetSend.Opener OPENER = url -> (HttpsURLConnection) new URL(url).openConnection();
 
     @PluginMethod
     public void info(PluginCall call) {
@@ -51,6 +51,8 @@ public class QmNetPlugin extends Plugin {
         com.getcapacitor.JSArray all = new com.getcapacitor.JSArray();
         for (String b : QmNetRoute.bases(BuildConfig.GW_BASE, BuildConfig.GW_BASE_TS)) all.put(b);
         ret.put("bases", all);
+        // C11.1：上一次能连通的是第几个地址（自检页显示用）；还没有连通过是 -1
+        ret.put("lastGood", STATE.lastGood());
         call.resolve(ret);
     }
 
@@ -76,6 +78,15 @@ public class QmNetPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /**
+     * C11.1：一次同步开始。这一轮重新先试局域网（在家先走局域网）；这一轮里局域网连不上一次，剩下的请求直接走 Tailscale。
+     */
+    @PluginMethod
+    public void newRound(PluginCall call) {
+        STATE.newRound();
+        call.resolve();
+    }
+
     @PluginMethod
     public void request(final PluginCall call) {
         final String method = call.getString("method", "GET");
@@ -91,7 +102,14 @@ public class QmNetPlugin extends Plugin {
             call.reject("bad_request");
             return;
         }
-        new Thread(() -> send(call, bases, 0, method, path, headers, bodyB64)).start();
+        final Map<String, String> hs = new LinkedHashMap<>();
+        for (Iterator<String> it = headers.keys(); it.hasNext(); ) {
+            String k = it.next();
+            hs.put(k, headers.getString(k));
+        }
+        final byte[] body = "POST".equals(method) ? (bodyB64 == null ? new byte[0] : Base64.decode(bodyB64, Base64.DEFAULT)) : null;
+        final boolean lan = lanUsable();
+        new Thread(() -> answer(call, QmNetSend.send(OPENER, STATE, bases, lan, System.currentTimeMillis(), method, path, hs, body))).start();
     }
 
     /**
@@ -102,83 +120,43 @@ public class QmNetPlugin extends Plugin {
     public void probe(final PluginCall call) {
         final List<String> bases = QmNetRoute.bases(BuildConfig.GW_BASE, BuildConfig.GW_BASE_TS);
         Integer index = call.getInt("index", 0);
-        if (bases.isEmpty() || index == null || index < 0 || index >= bases.size()) {
+        if (bases.isEmpty() || index == null || index < 0 || index >= bases.size() || !bases.get(index).startsWith("https://")) {
             call.reject("unconfigured");
             return;
         }
-        final List<String> one = java.util.Collections.singletonList(bases.get(index));
-        new Thread(() -> send(call, one, 0, "GET", "/m/v1/ping", new JSObject(), null)).start();
+        final String base = bases.get(index);
+        new Thread(() -> answer(call, QmNetSend.probe(OPENER, base))).start();
+    }
+
+    private static void answer(PluginCall call, QmNetSend.Result r) {
+        if (!r.ok()) {
+            call.reject(r.error);
+            return;
+        }
+        JSObject hs = new JSObject();
+        for (Map.Entry<String, String> e : r.headers.entrySet()) hs.put(e.getKey(), e.getValue());
+        JSObject ret = new JSObject();
+        ret.put("status", r.status);
+        ret.put("headers", hs);
+        ret.put("body", Base64.encodeToString(r.body, Base64.NO_WRAP));
+        call.resolve(ret);
     }
 
     /**
-     * 向 bases 里第 i 个地址发请求。握手之前就连不上的，按 QmNetRoute 换下一个地址；
-     * 证书不被信任立刻报 tls；连上之后出的错报 network，不换地址。
+     * C11.1：手机现在有没有 Wi-Fi 或以太网。没有（只有移动数据）时跳过局域网，直接走 Tailscale。
+     * 开着 VPN（Tailscale）时默认网络是 VPN，所以看全部网络，不只看默认网络。查不到时当作有（不跳过，在家先走局域网）。
      */
-    private void send(PluginCall call, List<String> bases, int i, String method, String path, JSObject headers, String bodyB64) {
-        HttpsURLConnection conn = null;
-        String stage = QmNetRoute.CONNECT;
+    private boolean lanUsable() {
         try {
-            conn = (HttpsURLConnection) new URL(bases.get(i) + path).openConnection();
-            conn.setRequestMethod(method);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(QmNetRoute.connectTimeoutMs(i, bases.size()));
-            conn.setReadTimeout(20000);
-            conn.setUseCaches(false);
-            for (Iterator<String> it = headers.keys(); it.hasNext(); ) {
-                String k = it.next();
-                String lk = k.toLowerCase(Locale.ROOT);
-                // 只带设备签名的四个头和内容类型，别的一概不带
-                if (lk.startsWith("x-qm-") || lk.equals("content-type")) conn.setRequestProperty(k, headers.getString(k));
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return true;
             }
-            // 发什么、发多长要在握手之前定好（连上之后再设会抛"已经连上"）
-            byte[] body = null;
-            if ("POST".equals(method)) {
-                body = bodyB64 == null ? new byte[0] : Base64.decode(bodyB64, Base64.DEFAULT);
-                conn.setDoOutput(true);
-                conn.setFixedLengthStreamingMode(body.length);
-            }
-            conn.connect();                                       // 握手在这里：之后出的错不再换地址
-            stage = QmNetRoute.AFTER;
-            if (body != null) {
-                try (OutputStream out = conn.getOutputStream()) {
-                    out.write(body);
-                }
-            }
-            int status = conn.getResponseCode();
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            try (InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
-                if (in != null) {
-                    byte[] chunk = new byte[8192];
-                    int n;
-                    while ((n = in.read(chunk)) > 0) {
-                        buf.write(chunk, 0, n);
-                        if (buf.size() > MAX_RESPONSE) throw new IllegalStateException("too_large");
-                    }
-                }
-            }
-            JSObject hs = new JSObject();
-            for (Map.Entry<String, List<String>> e : conn.getHeaderFields().entrySet()) {
-                if (e.getKey() != null && !e.getValue().isEmpty()) hs.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue().get(0));
-            }
-            JSObject ret = new JSObject();
-            ret.put("status", status);
-            ret.put("headers", hs);
-            ret.put("body", Base64.encodeToString(buf.toByteArray(), Base64.NO_WRAP));
-            call.resolve(ret);
-        } catch (javax.net.ssl.SSLException e) {
-            // 证书不被信任、主机名不符：如实报出来，不重试、不降级，也不换地址
-            call.reject("tls");
-        } catch (Exception e) {
-            int next = QmNetRoute.next(i, bases.size(), stage);
-            if (conn != null) conn.disconnect();
-            conn = null;
-            if (next >= 0) {
-                send(call, bases, next, method, path, headers, bodyB64);
-            } else {
-                call.reject("network");
-            }
-        } finally {
-            if (conn != null) conn.disconnect();
+            return false;
+        } catch (RuntimeException e) {
+            return true;
         }
     }
 }

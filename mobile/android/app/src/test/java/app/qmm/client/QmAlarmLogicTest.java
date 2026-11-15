@@ -96,6 +96,10 @@ public class QmAlarmLogicTest {
         assertEquals(QmAlarmLogic.TEXT_DEADMAN, QmAlarmLogic.textFor("deadman", 3));
         assertEquals("今天有 3 条待决定，请打开查看", QmAlarmLogic.textFor("reminder", 3));
         assertEquals("今天有 12 条待决定，请打开查看", QmAlarmLogic.textFor("别的", 12));
+        // C11.1：锁屏上的公开版本不带条数
+        assertEquals("有待决定事项", QmAlarmLogic.publicTextFor("reminder"));
+        assertFalse(QmAlarmLogic.publicTextFor("reminder").matches(".*[0-9].*"));
+        assertEquals(QmAlarmLogic.TEXT_DEADMAN, QmAlarmLogic.publicTextFor("deadman"));
     }
 
     @Test

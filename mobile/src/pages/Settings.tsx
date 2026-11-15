@@ -5,7 +5,7 @@ import { beijingDate, summarize, type UsageLog } from '../app/usage'
 import { FixedStatement } from '../components/FixedStatement'
 import { PageHead, Row, SecTitle } from '../components/layout'
 import { Bar } from '../components/status'
-import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, reminderText } from '../copy/words'
+import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, PUBLIC_TEXT, reminderText } from '../copy/words'
 import type { ReminderStatus, Reminders } from '../native/reminders'
 
 // 设置页（"我"标签下）。五块：本地提醒和死人开关、使用镜、这台手机（重新配对、本机清空）、版本和构建、关于和声明。
@@ -129,17 +129,30 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
 
 /** C11：提醒的规则（有没有原生薄层都写出来，让人看得懂什么时候会收到通知） */
 function ReminderRules() {
+  // C11.1（Judge C11 审美 5）：拆成"什么时候提醒 / 什么时候不提醒 / 已知限制"三个小列表
+  const li = 'relative pl-3 before:absolute before:left-0 before:content-["·"]'
   return (
-    <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
-        <b className="text-ink">提醒只在今天有待决定的项时才发。</b>
-        手机同步到今天的数据之后，在本地数出还要你决定几条（已经在手机上记下的不算），0 条到点就不提醒；有待决定才发，通知里写条数，例如"{NOTIFY_TITLE}：{reminderText(3)}"。条数只在这台手机上数，本地通知不经过任何服务器，里面没有代码、价格、金额。
-        <br />
-        到提醒时刻还没同步到今天的数据，不知道有几条，提醒不发，由死人开关管：到死人开关时刻今天还没有同步到当天的数据，发"{NOTIFY_TITLE}：{DEADMAN_TEXT}"。同步到了，死人开关就不发。
-        <br />
-        周末和节假日之后的早上没有新数据，两条都不发。实际情况以打开之后今日页和系统健康页显示的为准。
-        <br />
-        用的是不精确闹钟，系统省电时可能晚到几分钟到十几分钟。有的手机系统还要在系统设置里允许这个应用自启动和后台运行，否则可能收不到。
-    </p>
+    <div className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
+      <p className="m-0 font-semibold text-ink">提醒只在今天有待决定的项时才发。</p>
+      <div data-testid="reminders-when" className="mt-2 font-medium text-ink">什么时候提醒</div>
+      <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
+        <li className={li}>手机同步到今天的数据之后，在本地数出还要你决定几条（已经在手机上记下的不算），有待决定才发，通知里写条数，例如"{NOTIFY_TITLE}：{reminderText(3)}"。</li>
+        <li className={li}>锁屏上只显示"{NOTIFY_TITLE}：{PUBLIC_TEXT}"，不带条数；解锁之后才看得到条数。</li>
+        <li className={li}>到死人开关时刻今天还没有同步到当天的数据，发"{NOTIFY_TITLE}：{DEADMAN_TEXT}"。</li>
+      </ul>
+      <div data-testid="reminders-when-not" className="mt-2 font-medium text-ink">什么时候不提醒</div>
+      <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
+        <li className={li}>0 条待决定：到点就不提醒。</li>
+        <li className={li}>到提醒时刻还没同步到今天的数据：不知道有几条，提醒不发，由死人开关管；同步到了，死人开关就不发。</li>
+        <li className={li}>周末和节假日之后的早上没有新数据，两条都不发。</li>
+      </ul>
+      <div data-testid="reminders-limits" className="mt-2 font-medium text-ink">已知限制</div>
+      <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
+        <li className={li}>条数只在这台手机上数，本地通知不经过任何服务器，里面没有代码、价格、金额。实际情况以打开之后今日页和系统健康页显示的为准。</li>
+        <li className={li}>用的是不精确闹钟，系统省电时可能晚到几分钟到十几分钟。</li>
+        <li className={li}>有的手机系统还要在系统设置里允许这个应用自启动和后台运行，否则可能收不到。</li>
+      </ul>
+    </div>
   )
 }
 

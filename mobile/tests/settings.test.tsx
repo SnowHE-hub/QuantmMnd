@@ -117,7 +117,10 @@ describe('设置页：本地提醒和死人开关', () => {
     await settle()
     const t = screen.getByTestId('reminders-explain').textContent!
     expect(t).toContain('提醒只在今天有待决定的项时才发')
-    expect(t).toContain('0 条到点就不提醒')
+    expect(t).toContain('0 条待决定：到点就不提醒')
+    // C11.1：锁屏上只显示公开版本；拆成三个小列表
+    expect(t).toContain('锁屏上只显示"QuantMind：有待决定事项"，不带条数')
+    for (const id of ['reminders-when', 'reminders-when-not', 'reminders-limits']) expect(screen.getByTestId(id)).toBeTruthy()
     expect(t).toContain('"QuantMind：今天有 3 条待决定，请打开查看"')
     expect(t).toContain('本地通知不经过任何服务器')
     expect(t).toContain('没有代码、价格、金额')

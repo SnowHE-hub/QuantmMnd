@@ -4,12 +4,14 @@
 //
 // 核对的内容：
 //   A 配对并同步之后，在"我 › 设置"里打开本地提醒并保存（钟点用缺省的 07:40 和 09:00）：系统里排上了两个闹钟
-//   B 把进程杀掉（不是"强行停止"），把模拟器的时间拨到提醒时刻前一分钟：到点后通知出现，文案是固定的那一句
-//   C 再杀掉进程，把时间拨到死人开关时刻前一分钟：到点后出现"系统可能缺席"那一句
-//   D 同一天把时间拨回提醒时刻之前：不会再发第二次
+//   B 数据不是今天的（合成数据的数据日是几天前）：把进程杀掉（不是"强行停止"），把模拟器的时间拨到提醒时刻前一分钟：
+//     到点后提醒不发（C11 起提醒只在今天有待决定时才发）
+//   C 再杀掉进程，把时间拨到死人开关时刻前一分钟：到点后出现"系统可能缺席"那一句（死人开关照发）
+//   D 同一天把时间拨回死人开关时刻之前：不会再发第二次
+//   G 今天有待决定（C11.1）：把模拟器的日期拨到这份数据应到的那天早上，联调网关的时钟跟着拨（控制文件 shift），
+//     同步之后杀掉进程，等提醒到点：通知写"今天有 N 条待决定，请打开查看"，并且是 VISIBILITY_PRIVATE、带不含条数的公开版本
 //   E 重启模拟器：闹钟重新排上
 //   F 在设置页里本机清空：闹钟取消
-// 合成数据的数据日是几天前，所以"今天的数据"一直没到，两条都应该响。
 // 通知权限用 pm grant 直接给（模拟器上省掉点系统弹窗这一步；真机上是设置页里点"允许通知"时系统来问）。
 // 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。
 //
@@ -33,8 +35,10 @@ const skipReboot = args.includes('--skip-reboot')
 const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
-const REMINDER = '请打开查看今日状态'
+// C11 起提醒写条数：今天有 N 条待决定，请打开查看（只在今天有待决定时发）
+const REMINDER = /今天有 \d+ 条待决定，请打开查看/
 const DEADMAN = '系统可能缺席'
+const PUBLIC = '有待决定事项'
 
 if (!serial || !serial.startsWith('emulator-')) {
   console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
@@ -112,8 +116,13 @@ const alarms = () => {
   const end = dump.indexOf('Removal history:')
   return ((end >= 0 ? dump.slice(0, end) : dump).match(/app\.qmm\.client\.QM_ALARM/g) ?? []).length
 }
-/** 现在挂着的通知里有没有这句话 */
-const posted = (text) => sh('dumpsys notification --noredact').includes(text)
+/** 现在挂着的通知里有没有这句话（文字或正则） */
+const posted = (text) => {
+  const d = sh('dumpsys notification --noredact')
+  return typeof text === 'string' ? d.includes(text) : text.test(d)
+}
+/** 这个应用现在挂着的通知（每条一段转储） */
+const mineNotes = () => sh('dumpsys notification --noredact').split('NotificationRecord(').filter((x) => x.includes(`pkg=${PKG}`) && !x.includes('tag=ranker_group'))
 const clearNotifications = () => sh('service call notification 1 >/dev/null 2>&1; cmd notification snooze --for 1 x >/dev/null 2>&1; true')
 
 /** 把进程杀掉但不是"强行停止"：强行停止会连闹钟一起取消，那是系统的规矩 */
@@ -209,38 +218,71 @@ try {
   check('A2 保存之后页面写"已保存"，没有"系统不允许发通知"的提示', /已保存。到点会发一条固定文案的通知/.test(t) && !/系统现在不允许/.test(t))
   check('A3 系统里排上了两个闹钟', alarms() >= 2, `${alarms()} 处`)
 
-  // ---- B 杀掉进程，等提醒到点 ----
+  // ---- B 数据不是今天的：提醒不发 ----
   clearNotifications()
   const dead1 = await killProcess()
   check('B1 进程已经杀掉', dead1, pid() || '没有进程')
   check('B2 进程杀掉之后闹钟还在', alarms() >= 2, `${alarms()} 处`)
   setLocalClock('07:39', '20')
-  const got1 = await waitPosted(REMINDER, 6 * 60 * 1000)
-  check('B3 到点后通知出现：QuantMind：请打开查看今日状态', got1, `模拟器时间 ${sh('date +%H:%M:%S').trim()}`)
-  const dump1 = sh('dumpsys notification --noredact')
-  const mine = dump1.split('NotificationRecord(').filter((x) => x.includes(`pkg=${PKG}`) && !x.includes('tag=ranker_group'))
-  check('B4 这个应用只挂着一条通知，里面没有数字', mine.length === 1 && !/android\.(title|text)=[^\n]*[0-9]/.test(mine[0] ?? ''), `${mine.length} 条`)
-  check('B5 这时死人开关那一句还没有出现', !posted(DEADMAN))
+  // 等过了 07:40 再多等一会儿（不精确闹钟可能晚到）
+  const got1 = await waitPosted(REMINDER, 4 * 60 * 1000)
+  check('B3 数据不是今天的：到了提醒时刻也不发提醒', !got1 && mineNotes().length === 0, `模拟器时间 ${sh('date +%H:%M:%S').trim()}，挂着 ${mineNotes().length} 条`)
+  check('B4 这时死人开关那一句也还没有出现', !posted(DEADMAN))
 
   // ---- C 死人开关 ----
   await killProcess()
   setLocalClock('08:59', '20')
   const got2 = await waitPosted(DEADMAN, 6 * 60 * 1000)
   check('C1 到死人开关时刻、今天还没有同步到当天的数据：出现"系统可能缺席"那一句', got2, `模拟器时间 ${sh('date +%H:%M:%S').trim()}`)
+  const dm = mineNotes()
+  check('C2 死人开关的通知只有一条，里面没有数字，并且是 VISIBILITY_PRIVATE', dm.length === 1 && !/android\.(title|text)=[^\n]*[0-9]/.test(dm[0] ?? '') && /vis=PRIVATE/.test(dm[0] ?? ''), `${dm.length} 条`)
 
   // ---- D 同一天不发第二次 ----
   // 通知还挂着，所以看两样：那条通知的发出时刻没有变；设置里"今天已经发过"的日期还是今天
   const whenOf = () => {
-    const mineNow = sh('dumpsys notification --noredact').split('NotificationRecord(').filter((x) => x.includes(`pkg=${PKG}`) && !x.includes('tag=ranker_group'))
-    const all = mineNow.flatMap((x) => [...x.matchAll(/\bwhen=(\d+)/g)].map((m) => m[1])).sort()
+    const all = mineNotes().flatMap((x) => [...x.matchAll(/\bwhen=(\d+)/g)].map((m) => m[1])).sort()
     return all.length > 0 ? all.join(',') : null
   }
   const when1 = whenOf()
-  const firedBefore = (/fired_reminder">([^<]*)</.exec(sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)) ?? [])[1]
-  setLocalClock('07:39', '30')
+  const firedBefore = (/fired_deadman">([^<]*)</.exec(sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)) ?? [])[1]
+  setLocalClock('08:59', '30')
   await sleep(100 * 1000)
   const when2 = whenOf()
-  check('D1 同一天把时间拨回提醒时刻之前再等到点：不发第二次', when1 !== null && when1 === when2 && firedBefore === sh('date +%Y-%m-%d').trim(), `通知时刻 ${when1} → ${when2}，已发日期 ${firedBefore}`)
+  check('D1 同一天把时间拨回死人开关时刻之前再等到点：不发第二次', when1 !== null && when1 === when2 && firedBefore === sh('date +%Y-%m-%d').trim(), `通知时刻 ${when1} → ${when2}，已发日期 ${firedBefore}`)
+
+  // ---- G 今天有待决定：提醒写条数，锁屏只显示公开版本 ----
+  {
+    clearNotifications()
+    // 这份数据应到的那天（数据日的下一天，按应到规则）早上 07:30；网关的时钟跟着拨，签名的时刻才对得上
+    const due = new Date(`${info().data_date}T00:00:00Z`)
+    due.setUTCDate(due.getUTCDate() + 1)
+    const ymd = due.toISOString().slice(0, 10)
+    adb(['root'])
+    execFileSync(ADB, ['-s', serial, 'wait-for-device'])
+    sh('settings put global auto_time 0')
+    sh(`date ${ymd.slice(5, 7)}${ymd.slice(8, 10)}0730${ymd.slice(0, 4)}.00`)
+    const shift = Number(sh('date +%s').trim()) - Math.floor(Date.now() / 1000)
+    writeFileSync(ctlPath, `shift ${shift}`)
+    await sleep(2500)
+    console.log(`  模拟器时间 ${sh('date').trim()}；时区 ${sh('getprop persist.sys.timezone').trim()}；网关时钟拨 ${shift} 秒`)
+    sh(`am start -n ${ACT}`)
+    await waitText(/今日|配对这台手机/, 20000)
+    await tap('我')
+    await tap('现在同步')
+    for (let k = 0; k < 30 && /正在同步/.test(allText()); k++) await sleep(1000)
+    await sleep(4000)
+    const pendingNow = (/name="pending_n" value="(\d+)"/.exec(sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)) ?? [])[1]
+    check('G1 同步到应到日的数据之后，交给原生一侧的待决定条数大于 0', Number(pendingNow ?? 0) > 0, `条数 ${pendingNow ?? '没有'}`)
+    await killProcess()
+    setLocalClock('07:39', '20')
+    const got3 = await waitPosted(REMINDER, 6 * 60 * 1000)
+    const mine = mineNotes()
+    const note = mine.find((x) => REMINDER.test(x)) ?? ''
+    check('G2 今天有待决定：到点出现"今天有 N 条待决定，请打开查看"', got3, `模拟器时间 ${sh('date +%H:%M:%S').trim()}`)
+    check('G3 这条通知是 VISIBILITY_PRIVATE，锁屏上的公开版本只写"有待决定事项"、不带数字', /vis=PRIVATE/.test(note) && note.includes(PUBLIC), note ? '' : '没有找到这条通知')
+    writeFileSync(ctlPath, 'shift 0')
+    await sleep(1500)
+  }
 
   // ---- E 重启 ----
   if (!skipReboot) {

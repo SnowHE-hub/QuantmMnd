@@ -20,6 +20,7 @@ interface QmNetPlugin {
   info(): Promise<{ configured: boolean; base: string; bases?: string[] }>
   probe(o: { index: number }): Promise<{ status: number; headers: Record<string, string>; body: string }>
   vpnStatus(): Promise<{ vpn: boolean | null }>
+  newRound(): Promise<void>
   request(o: { method: string; path: string; headers: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>
 }
 
@@ -95,6 +96,13 @@ export const nativePlatform: Platform = {
       throw new TransportError(msg.includes('tls') ? 'tls' : msg.includes('unconfigured') ? 'unconfigured' : 'network')
     }
     return { status: r.status, headers: r.headers, body: b64decode(r.body) }
+  },
+  async newRound() {
+    try {
+      await QmNet.newRound()
+    } catch {
+      // 旧的原生层没有这个方法：照旧每个请求都先试局域网
+    }
   },
   async vpnActive() {
     try {

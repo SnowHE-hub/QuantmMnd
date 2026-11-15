@@ -215,8 +215,11 @@ export function Shell({
   const [stock, setStock] = useState<string | null>(null)
   // C11：从今日卡片的"证据""反方"进来时落到哪一节
   const [stockFocus, setStockFocus] = useState<StockFocus | undefined>(undefined)
-  const openStock = (t: string, f?: StockFocus) => {
+  // C11.1（主控对 Judge C11 S-8 的裁定）：从持仓行进来的个股详情，"这只票在我的持仓里"本身是个人内容：禁止截图保持开着
+  const [stockPersonal, setStockPersonal] = useState(false)
+  const openStock = (t: string, f?: StockFocus, personal = false) => {
     setStockFocus(f)
+    setStockPersonal(personal)
     setStock(t)
   }
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
@@ -262,7 +265,8 @@ export function Shell({
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
   // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；用眼睛藏起来就不是
-  const sensitive = isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)
+  // 个股详情叠在标签上时，算不算个人内容只看从哪里进来的（持仓行、个人持仓卡：算；候选、公开卡片：不算），不看底下被盖住的那一页
+  const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
@@ -344,7 +348,7 @@ export function Shell({
                 note={hold.note}
                 sync={sync}
                 localZone={localZone}
-                onOpenStock={(t) => openStock(t)}
+                onOpenStock={(t) => openStock(t, undefined, true)}
                 amounts={amountsView}
                 hidden={amountsHidden}
                 onToggleHidden={toggleHidden}

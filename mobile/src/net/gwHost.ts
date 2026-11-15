@@ -4,11 +4,12 @@
 // 接受：
 //   - IPv4 字面地址，只许家里能用的几段：10.0.0.0/8、172.16.0.0/12、192.168.0.0/16（局域网），
 //     100.64.0.0/10（Tailscale 给每台设备的地址，CGNAT 段）；公网地址和别的写法一律不收；
-//   - 主机名：每段 1 到 63 个字母、数字或连字符，不以连字符开头结尾，总长不超过 253。
-//     *.ts.net 是 Tailscale 的 MagicDNS 名字。
+//   - 主机名：每段 1 到 63 个字母、数字或连字符，不以连字符开头结尾，总长不超过 253；并且只收三种（C11.1，主控对 Judge C11 S-1 的裁定）：
+//     *.ts.net（Tailscale 的 MagicDNS 名字）、*.local（局域网的 mDNS 名字）、没有点的局域网主机名（例如 qm-home）。
+//     别的名字（gw.example.com、203.0.113.5.nip.io 这一类）都可能解析到公网，不收。
 // 不接受：IPv6 字面地址、带端口、带下划线、带别的字符。
 
-export type HostKind = 'tailscale-ip' | 'tailscale-name' | 'lan-ip' | 'name'
+export type HostKind = 'tailscale-ip' | 'tailscale-name' | 'lan-ip' | 'lan-name'
 
 export function classifyHost(host: string): { ok: true; kind: HostKind } | { ok: false; reason: string } {
   const h = host.toLowerCase()
@@ -23,7 +24,9 @@ export function classifyHost(host: string): { ok: true; kind: HostKind } | { ok:
   const labels = h.split('.')
   if (labels.some((l) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) return { ok: false, reason: '主机名只能有字母、数字、连字符和点' }
   if (labels.every((l) => /^\d+$/.test(l))) return { ok: false, reason: '主机名不能全是数字' }
-  return { ok: true, kind: h.endsWith('.ts.net') && labels.length >= 3 ? 'tailscale-name' : 'name' }
+  if (h.endsWith('.ts.net') && labels.length >= 3) return { ok: true, kind: 'tailscale-name' }
+  if ((h.endsWith('.local') && labels.length >= 2) || labels.length === 1) return { ok: true, kind: 'lan-name' }
+  return { ok: false, reason: '主机名只收 *.ts.net、*.local 或没有点的局域网主机名；别的名字可能解析到公网' }
 }
 
 /** 网关地址（https://主机[:端口]）里的主机名；写法不对是 null */

@@ -247,6 +247,10 @@ export type SeenKind = '看到了当前冻结版' | '看到的是旧版' | '没�
 export interface DecisionItem {
   item_id: string
   title: string
+  /** C11.1：后端以后可能给的结构化字段（代码、名称、动作代号）；没有时手机从条目编号和个股目录拼 */
+  ticker?: string | null
+  name?: string | null
+  action?: string | null
   section: string
   did: Did
   fraction: number | null

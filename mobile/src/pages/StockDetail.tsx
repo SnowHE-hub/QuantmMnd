@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { actionText } from '../data/action'
 import type { PillarDim, StockDoc, StockOnList, SyncState } from '../contract/types'
 import { vStockDoc } from '../contract/validate'
 import { DivergingBar, EmptyTrack, HBar, NumbersTable } from '../components/charts'
@@ -48,7 +49,7 @@ function OnList({ x }: { x: StockOnList }) {
       <div className="flex items-center justify-between gap-2">
         <span className="text-section text-ink">{x.title}</span>
         <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-caption text-sub">
-          {x.action ?? '—'} · {x.freeze_state}
+          {actionText(x.action) ?? '—'} · {x.freeze_state}
         </span>
       </div>
       <p className="mb-0 mt-1.5 text-ink">{x.rationale ?? '冻结卡片上没有写理由'}</p>
@@ -138,7 +139,7 @@ function Body({ d }: { d: StockDoc }) {
         <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-card">决策日 {d.decision_date}</span>
       </div>
 
-      <div data-testid="sec-why" className="scroll-mt-2">
+      <div data-testid="sec-why" className="scroll-mt-16">
         <SecTitle>一、为什么在名单上</SecTitle>
       </div>
       {d.on_lists_note ? <Note>{d.on_lists_note}</Note> : null}
@@ -188,7 +189,7 @@ function Body({ d }: { d: StockDoc }) {
         </div>
       )}
 
-      <div data-testid="sec-wrong" className="scroll-mt-2">
+      <div data-testid="sec-wrong" className="scroll-mt-16">
         <SecTitle>三、什么能证明这是错的</SecTitle>
       </div>
       <Layer title="系统层" testId="layer-system">
@@ -206,7 +207,7 @@ function Body({ d }: { d: StockDoc }) {
         )}
         <p className="m-0">覆盖率不足的维度：{s.thin_pillars.length === 0 ? (p === null ? '没有四维拆解，给不出' : '无') : s.thin_pillars.join('、')}</p>
         <p className="m-0">风险标记：{s.risk_flags.length === 0 ? '无' : s.risk_flags.map((f) => f.text).join('、')}</p>
-        <p className="m-0">大脑标记：{s.brain.length === 0 ? '无' : s.brain.map((b) => [b.action, b.rationale].filter(Boolean).join('：')).join('；')}</p>
+        <p className="m-0">大脑标记：{s.brain.length === 0 ? '无' : s.brain.map((b) => [actionText(b.action), b.rationale].filter(Boolean).join('：')).join('；')}</p>
       </Layer>
       <Layer title="价位层" testId="layer-price">
         {d.wrong_if.price === null || d.wrong_if.price === undefined ? <p className="m-0 text-amber">{d.wrong_if.price_note ?? '没有价位层，电脑没有写原因'}</p> : <p className="m-0">价位层有内容，但这一版手机不显示价位。</p>}
@@ -248,9 +249,15 @@ export function StockDetail({
   const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
   return (
     <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''}>
-      <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 mt-2 inline-flex min-h-11 min-w-11 items-center gap-0.5 rounded-full px-2.5 text-body font-medium text-accent">
-        <IconChevronLeft size={18} /> 返回
-      </button>
+      {/* C11.1（Judge C11 审美 5）：返回和这只票的名称、代码吸顶；从"反方"进来滚到第三节时也看得到是哪只票（各节留 64px 的偏移） */}
+      <div data-testid="stock-sticky" className="sticky top-0 z-10 flex min-h-12 items-center gap-1 border-b border-line bg-bg pr-gutter">
+        <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 inline-flex min-h-11 min-w-11 shrink-0 items-center gap-0.5 rounded-full px-2.5 text-body font-medium text-accent">
+          <IconChevronLeft size={18} /> 返回
+        </button>
+        <span aria-hidden className="min-w-0 truncate">
+          <StockName name={name} ticker={ticker} />
+        </span>
+      </div>
       <PageHead eyebrow="个股详情" title={<StockName name={name} ticker={ticker} big />} sub="只读 · 不是买卖建议" />
       <FixedStatement />
       <DocView doc={doc} sync={sync} localZone={localZone} skipNote={sameAsEqw}>

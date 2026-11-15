@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 SRC = sys.argv[1]
@@ -121,9 +122,16 @@ if os.environ.get("QM_E2E_UC_PORT"):
     info |= {"port_uc": int(os.environ["QM_E2E_UC_PORT"])}
 
 cert, key, tls_port = os.environ.get("QM_E2E_TLS_CERT"), os.environ.get("QM_E2E_TLS_KEY"), os.environ.get("QM_E2E_TLS_PORT")
+SHIFT = [0.0]                                               # 控制文件 shift <秒>：带 TLS 的那个网关的时钟拨多少（check_alarm 的 G 段把模拟器日期拨到应到日时用）
+
+
+def shifted():
+    return utcnow() + timedelta(seconds=SHIFT[0])
+
+
 if cert and key and tls_port:
-    servers.append(serve(gw(utcnow), "127.0.0.1", int(tls_port), cert, key))
-    info |= {"port_tls": int(tls_port), "pairing_code_live": state.new_pairing_code("u01", utcnow())}
+    servers.append(serve(gw(shifted), "127.0.0.1", int(tls_port), cert, key))
+    info |= {"port_tls": int(tls_port), "pairing_code_live": state.new_pairing_code("u01", shifted())}
     # 生成新码时会清掉"按当时的时钟已经过期"的旧码。真实时钟在合成世界的"现在"之后，所以合成世界的码要在它后面重新生成
     info["pairing_code"] = state.new_pairing_code("u01", NOW)
 
@@ -144,8 +152,12 @@ def control(path: Path):
         if cmd == "revoke":
             for dev in list(state.devices()):
                 state.revoke(dev, utcnow())
+        elif cmd.startswith("shift "):
+            SHIFT[0] = float(cmd.split()[1])
+            info["shift"] = SHIFT[0]
+            write_info()
         elif cmd == "paircode":
-            info["pairing_code_live"] = state.new_pairing_code("u01", utcnow())
+            info["pairing_code_live"] = state.new_pairing_code("u01", shifted())
             info["pairing_code"] = state.new_pairing_code("u01", NOW)
             write_info()
         elif cmd == "holdings_gone" and HOLD is not None:

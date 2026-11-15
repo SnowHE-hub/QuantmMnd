@@ -133,7 +133,8 @@ export function Today({
   onSeen?: (card: UiCard) => void
   undoWindowMs?: number
   /** C11：从卡片进入个股详情 */
-  onOpenStock?: (ticker: string, focus: StockFocus) => void
+  /** personal：从个人持仓卡进来（个股详情保持禁止截图） */
+  onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void
   /** C12：持仓总市值（没有就不画） */
   amount?: TodayAmount
 }) {

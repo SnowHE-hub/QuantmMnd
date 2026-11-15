@@ -25,12 +25,19 @@ final class QmAlarmLogic {
     static final String TITLE = "QuantMind";
     static final String TEXT_REMINDER = "今天有 %d 条待决定，请打开查看";
     static final String TEXT_DEADMAN = "到现在还没有同步到今天的数据，系统可能缺席。请打开查看";
+    /** C11.1：锁屏上显示的公开版本（通知设为 VISIBILITY_PRIVATE）。提醒的公开版本不带条数 */
+    static final String TEXT_PUBLIC = "有待决定事项";
 
     private QmAlarmLogic() {}
 
     /** 通知的正文。提醒写条数；死人开关是固定的一句 */
     static String textFor(String kind, int pending) {
         return KIND_DEADMAN.equals(kind) ? TEXT_DEADMAN : String.format(java.util.Locale.ROOT, TEXT_REMINDER, pending);
+    }
+
+    /** 锁屏上的公开版本：提醒不带条数；死人开关本来就没有数字，照原文 */
+    static String publicTextFor(String kind) {
+        return KIND_DEADMAN.equals(kind) ? TEXT_DEADMAN : TEXT_PUBLIC;
     }
 
     /** "07:40" 转成一天里的第几分钟；写法不对返回 -1（表示不设）。 */

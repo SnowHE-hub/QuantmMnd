@@ -42,6 +42,8 @@ export interface Platform {
   vpnActive?: () => Promise<boolean | null>
   /** C11：连通自检，只试第 index 个网关地址（0 局域网，1 Tailscale），不换地址、不带签名 */
   probe?: (index: number) => Promise<import('../net/client').HttpResponse>
+  /** C11.1：一次同步开始。原生一侧这一轮重新先试局域网；这一轮里局域网连不上一次，剩下的请求直接走 Tailscale */
+  newRound?: () => Promise<void>
 }
 
 /** 传输层报的错：连不上，或者证书不被信任 */

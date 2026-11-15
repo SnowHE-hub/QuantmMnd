@@ -30,7 +30,8 @@ def gwGenRes = layout.buildDirectory.dir('generated/qmGw/res')
 
 // 网关主机名的规则，和 src/net/gwHost.ts 的 classifyHost 是同一套（C11，tests/c11.test.tsx 核对两边一致）：
 //   IPv4 字面地址只收局域网（10/8、172.16/12、192.168/16）和 Tailscale（100.64.0.0/10）；
-//   主机名每段 1 到 63 个字母、数字、连字符，不以连字符开头结尾，总长不超过 253；*.ts.net 是 Tailscale 的 MagicDNS 名字。
+//   主机名每段 1 到 63 个字母、数字、连字符，不以连字符开头结尾，总长不超过 253；只收 *.ts.net（Tailscale 的 MagicDNS 名字）、
+//   *.local（局域网 mDNS）和没有点的局域网主机名（C11.1，主控对 Judge C11 S-1 的裁定：别的名字可能解析到公网）。
 //   不收的返回 null。
 def qmGwHostKind = { String host ->
     def h = host.toLowerCase(Locale.ROOT)
@@ -47,7 +48,9 @@ def qmGwHostKind = { String host ->
     def labels = h.split('\\.', -1)
     if (labels.any { !(it ==~ /[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/) }) return null
     if (labels.every { it ==~ /\d+/ }) return null
-    return (h.endsWith('.ts.net') && labels.size() >= 3) ? 'tailscale-name' : 'name'
+    if (h.endsWith('.ts.net') && labels.size() >= 3) return 'tailscale-name'
+    if ((h.endsWith('.local') && labels.size() >= 2) || labels.size() == 1) return 'lan-name'
+    return null
 }
 def gwCaFpFile = layout.buildDirectory.file('outputs/qm/gw_ca_sha256.txt')
 // 这次构建没有给网关地址：包里没有 CA，旧的指纹文件删掉，免得把上一次的指纹当成这一次的
@@ -233,7 +236,7 @@ tasks.register('qmGenerateGwRes') {
         }
         def hostKind = qmGwHostKind(gwHost)
         if (hostKind == null || !(gwPort ==~ /[0-9]{1,5}/)) {
-            throw new GradleException("网关地址不合法：${gwHost}:${gwPort}。只收局域网地址、Tailscale 地址（100.64.0.0/10）或主机名（含 *.ts.net）。")
+            throw new GradleException("网关地址不合法：${gwHost}:${gwPort}。只收局域网地址、Tailscale 地址（100.64.0.0/10）、*.ts.net、*.local 或没有点的局域网主机名。")
         }
         logger.lifecycle("网关主机：${gwHost}（${hostKind}）")
         def hostTsKind = gwHostTs ? qmGwHostKind(gwHostTs) : null

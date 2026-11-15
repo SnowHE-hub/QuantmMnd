@@ -7,6 +7,7 @@ import { GatewayError, newIdem } from '../src/data/gateway'
 import { isCodeless4xx, isRefusal } from '../src/data/recorder'
 import { holdingsView, parseHoldings } from '../src/data/holdings'
 import { hasAmountsCapability, pairAmounts, parseAmounts } from '../src/data/amounts'
+import { decisionTitle } from '../src/data/action'
 import { findViolation } from '../src/contract/privacy'
 import { stockIndex } from '../src/data/stocks'
 import { vReconcile, vScoreboard, vStockDoc, vStockIndex } from '../src/contract/validate'
@@ -224,6 +225,10 @@ d('对着本机的后端网关端到端联调', () => {
     for (const it of day.items) {
       expect(it).toMatchObject({ section: 'paper_orders', did: '照做', timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'underperform_pool_20d', confidence: '中', chain: '主链', scorable: true })
       expect(it.hash).toMatch(/^[0-9a-f]{10}$/)
+      // C11.1（B-2）：手机按结构化字段拼成"名称（代码.后缀） · 动作"，不原样显示后端的标题
+      const names = stockIndex(res.bundle)
+      const shown = decisionTitle(it, (tk) => names.get(tk)?.name ?? null)
+      expect([it.title, shown]).toEqual([it.title, expect.stringMatching(/^\S+（[0-9]{6}\.(SH|SZ|BJ)） · (买入|卖出)$/)])
     }
     expect(x.mode).toBe('主链加网关日志')
     expect(x.incomplete_batches).toBe(0)

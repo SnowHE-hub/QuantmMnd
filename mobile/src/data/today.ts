@@ -19,6 +19,7 @@ import type { ViewState } from '../contract/viewState'
 import { beijingMdhm, md, parseTs } from '../util/time'
 import { load, type Bundle, type Clock, type Loaded } from './snapshot'
 import { counterFor, hasStockDetail, type Counter } from './counter'
+import { actionText } from './action'
 
 // 今日页的内容由手机从快照的几个文件拼出来：
 //   judge/status.json          决策日、下一交易日、结果可见时刻、截止时刻、产物几点到齐
@@ -76,8 +77,13 @@ export type CardShow =
 export interface MergedMember {
   ticker: string | null
   name: string | null
+  /** 动作的中文（后端给的是代号，见 data/action.ts） */
   action: string | null
+  /** 买、卖、其他：逐只列表按它分组 */
+  side: 'buy' | 'sell' | 'other'
   detail: boolean
+  /** 这一只的证据条数（后端每张卡都给） */
+  evidence: number
 }
 
 /** 合并卡的系统层汇总反方：后端还没有为纸面调仓导出（C11 报告里列为待补），写"未提供" */
@@ -143,7 +149,14 @@ function mergedSplit(doc: SectionDoc, bundle?: Bundle): { kind: 'merged'; buy: n
     else if (c.side_class === 'sell') sell += 1
     else other += 1
   }
-  const members = doc.cards.map((c) => ({ ticker: c.ticker, name: c.name, action: c.action, detail: bundle ? hasStockDetail(bundle, c.ticker) : false }))
+  const members = doc.cards.map((c): MergedMember => ({
+    ticker: c.ticker,
+    name: c.name,
+    action: actionText(c.action),
+    side: c.side_class === 'buy' || c.side_class === 'sell' ? c.side_class : 'other',
+    detail: bundle ? hasStockDetail(bundle, c.ticker) : false,
+    evidence: c.evidence_count,
+  }))
   return { kind: 'merged', buy, sell, other, members }
 }
 
@@ -157,12 +170,12 @@ function mergedTitle(doc: SectionDoc): string {
 /** 股票一律"名称（代码.后缀）"（主控裁决 D9），名称在前 */
 function itemTitle(c: ResearchCard): string {
   const who = c.name && c.ticker ? `${c.name}（${c.ticker}）` : (c.name ?? c.ticker ?? '')
-  const act = c.action ?? '没有写明动作'
+  const act = actionText(c.action) ?? '没有写明动作'
   return who ? `${who} · ${act}` : act
 }
 
 function stockShow(c: ResearchCard): CardShow {
-  return { kind: 'stock', name: c.name, ticker: c.ticker, act: c.action ?? '没有写明动作' }
+  return { kind: 'stock', name: c.name, ticker: c.ticker, act: actionText(c.action) ?? '没有写明动作' }
 }
 
 /**

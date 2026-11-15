@@ -95,9 +95,9 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
     fireEvent.click(within(card).getByTestId('counter-link'))
     fireEvent.click(within(card).getByTestId('card-open'))
     expect(open.mock.calls).toEqual([
-      [exCode(41), 'why'],
-      [exCode(41), 'wrong'],
-      [exCode(41), 'why'],
+      [exCode(41), 'why', false],
+      [exCode(41), 'wrong', false],
+      [exCode(41), 'why', false],
     ])
   })
 
@@ -111,7 +111,10 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
     expect(members).toHaveLength(30)
     fireEvent.click(members[3])
     expect(open).toHaveBeenLastCalledWith(exCode(4), 'wrong')
-    expect(members[3].textContent).toContain('无详情文件')
+    // C11.1（审美 3）：不再每行写"无详情文件"，列表头一句汇总
+    expect(members[3].dataset.detail).toBe('0')
+    expect(members[3].textContent).not.toContain('无详情文件')
+    expect(within(card).getByTestId('members-summary').textContent).toContain('30 只里 0 只有详情文件')
   })
 
   it('没有个股详情的卡（个人持仓卡）：点"反方""证据"就地展开，写明未提供，不跳走', () => {
@@ -188,7 +191,12 @@ describe('C11 网关地址：局域网和 Tailscale', () => {
     expect(classifyHost('192.168.1.20')).toEqual({ ok: true, kind: 'lan-ip' })
     expect(classifyHost('10.0.2.2')).toEqual({ ok: true, kind: 'lan-ip' })
     expect(classifyHost('172.20.0.5')).toEqual({ ok: true, kind: 'lan-ip' })
-    expect(classifyHost('gw.home.lan')).toEqual({ ok: true, kind: 'name' })
+    // C11.1（主控对 S-1 的裁定）：名字只收 *.ts.net、*.local、没有点的局域网主机名
+    expect(classifyHost('qm-home.local')).toEqual({ ok: true, kind: 'lan-name' })
+    expect(classifyHost('qm-home')).toEqual({ ok: true, kind: 'lan-name' })
+    for (const bad of ['gw.home.lan', 'gw.example.com', '203.0.113.5.nip.io', '100.100.1.1.nip.io', 'ts.net', 'evil.com.local.example']) {
+      expect([bad, classifyHost(bad).ok]).toEqual([bad, false])
+    }
     for (const bad of ['100.63.0.1', '100.128.0.1', '8.8.8.8', '172.32.0.1', '192.168.1.256', '192.168.01.2', 'a_b.lan', '-a.lan', 'ts.net.', '', '10.0.2', '::1']) {
       expect([bad, classifyHost(bad).ok]).toEqual([bad, false])
     }
@@ -202,6 +210,7 @@ describe('C11 网关地址：局域网和 Tailscale', () => {
       ["o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168)", 'o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)'],
       ['[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?', '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'],
       ["h.endsWith('.ts.net') && labels.size() >= 3", "h.endsWith('.ts.net') && labels.length >= 3"],
+      ["(h.endsWith('.local') && labels.size() >= 2) || labels.size() == 1", "(h.endsWith('.local') && labels.length >= 2) || labels.length === 1"],
     ]) {
       expect([groovy, g.includes(groovy)]).toEqual([groovy, true])
       expect([tsx, ts.includes(tsx)]).toEqual([tsx, true])
@@ -213,20 +222,27 @@ describe('C11 网关地址：局域网和 Tailscale', () => {
     expect(g).toContain("buildConfigField 'String', 'GW_BASE_TS'")
   })
 
-  it('原生传输层：先局域网再 Tailscale，只在握手之前连不上时换地址；证书不对立刻报，不换地址', () => {
-    const src = readFileSync(join(root, 'android', 'app', 'src', 'main', 'java', 'app', 'qmm', 'client', 'QmNetPlugin.java'), 'utf8')
-    expect(src).toContain('QmNetRoute.bases(BuildConfig.GW_BASE, BuildConfig.GW_BASE_TS)')
-    expect(src).toMatch(/conn\.connect\(\);[^\n]*\n\s*stage = QmNetRoute\.AFTER;/)
-    const tls = src.slice(src.indexOf('catch (javax.net.ssl.SSLException e)'), src.indexOf('catch (Exception e)', src.indexOf('catch (javax.net.ssl.SSLException e)')))
-    expect(tls).toContain('call.reject("tls")')
-    expect(tls).not.toContain('send(')
-    // 写请求体的设置要在握手之前（连上之后再 setDoOutput 会抛"已经连上"，POST 全部失败：模拟器上实测过一次）
-    const send = src.slice(src.indexOf('private void send('))
-    expect(send.indexOf('conn.setDoOutput(true)')).toBeGreaterThan(-1)
-    expect(send.indexOf('conn.setFixedLengthStreamingMode(')).toBeLessThan(send.indexOf('conn.connect();'))
-    expect(send.indexOf('conn.setDoOutput(true)')).toBeLessThan(send.indexOf('conn.connect();'))
-    const route = readFileSync(join(root, 'android', 'app', 'src', 'main', 'java', 'app', 'qmm', 'client', 'QmNetRoute.java'), 'utf8')
-    expect(route).toContain('if (!CONNECT.equals(failure)) return -1;')
+  it('原生传输层：插件只把请求交给 QmNetSend（规则在 QmNetRoute）；行为由 JVM 测试 QmNetSendTest 对着本机的小服务器核对', () => {
+    const dir = join(root, 'android', 'app', 'src', 'main', 'java', 'app', 'qmm', 'client')
+    const plugin = readFileSync(join(dir, 'QmNetPlugin.java'), 'utf8')
+    expect(plugin).toContain('QmNetRoute.bases(BuildConfig.GW_BASE, BuildConfig.GW_BASE_TS)')
+    expect(plugin).toContain('QmNetSend.send(OPENER, STATE, bases, lan, System.currentTimeMillis(), method, path, hs, body)')
+    expect(plugin).toContain('QmNetSend.probe(OPENER, base)')
+    // 插件自己不再开连接、不再决定换不换地址
+    expect(plugin).not.toMatch(/conn\.connect\(|setRequestMethod|QmNetRoute\.moveOn|catch \(javax\.net\.ssl/)
+    const send = readFileSync(join(dir, 'QmNetSend.java'), 'utf8')
+    // 证书不被信任：只在握手阶段算 tls，tls 立刻返回，不试下一个地址
+    expect(send).toContain('if (QmNetRoute.TLS.equals(f.stage)) return Result.fail("tls");')
+    expect(send).toContain('throw new Failure(QmNetRoute.CONNECT.equals(stage) ? QmNetRoute.TLS : QmNetRoute.AFTER, e);')
+    // 不自定义信任管理器、主机名校验、套接字工厂
+    for (const f of ['QmNetSend.java', 'QmNetRoute.java', 'QmNetPlugin.java']) {
+      expect([f, /TrustManager|HostnameVerifier|SSLSocketFactory|setDefaultSSLSocketFactory|ALLOW_ALL/.test(readFileSync(join(dir, f), 'utf8'))]).toEqual([f, false])
+    }
+    // JVM 行为测试在仓库里（不在 vitest 里跑）：至少要有这几条
+    const t = readFileSync(join(root, 'android', 'app', 'src', 'test', 'java', 'app', 'qmm', 'client', 'QmNetSendTest.java'), 'utf8')
+    for (const name of ['postBodyArrivesWhole', 'getAndPostReallyWork', 'certificateErrorNeverMovesOn', 'probeTriesOnlyTheGivenAddress', 'probeIsABareGet', 'awaySyncProbesLanOnce', 'notOnWifiSkipsLan', 'brokenPooledConnectionGetMovesOnPostDoesNot']) {
+      expect([name, t.includes(`public void ${name}()`)]).toEqual([name, true])
+    }
   })
 })
 

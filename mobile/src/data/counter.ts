@@ -1,4 +1,5 @@
 import type { StockDoc } from '../contract/types'
+import { actionText } from './action'
 import { vStockDoc } from '../contract/validate'
 import { readDoc, type Bundle } from './snapshot'
 import { stockFileOf, stockIndex } from './stocks'
@@ -31,7 +32,7 @@ export function counterItems(d: StockDoc): { items: string[]; missing: string[] 
   }
   for (const p of s.thin_pillars) items.push(`覆盖率不足的维度：${p}`)
   for (const f of s.risk_flags) items.push(`风险标记：${f.text}`)
-  for (const b of s.brain) items.push(`大脑标记：${[b.action, b.rationale].filter(Boolean).join('：') || '没有写明'}`)
+  for (const b of s.brain) items.push(`大脑标记：${[actionText(b.action), b.rationale].filter(Boolean).join('：') || '没有写明'}`)
   return { items, missing }
 }
 

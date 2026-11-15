@@ -71,7 +71,7 @@ describe('今日页：正常', () => {
       expect(c.textContent).toContain('你实际做了什么')
     }
     expect(cards()[1].textContent).toContain('大脑标记')
-    expect(cards()[1].textContent).toContain('示例41（001941.SZ） · 提示')
+    expect(cards()[1].textContent).toContain('示例41（001941.SZ） · 留意风险')
   })
 
   it('合并卡用后端给的 card_id，不当普通条目：写明点一次记几条，不逐条列出', () => {
@@ -558,12 +558,12 @@ describe('记录弹层', () => {
     openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('不照做'))
     expect(screen.getByRole('dialog').textContent).toContain('不照做')
-    expect(screen.getByRole('dialog').textContent).toContain('示例41（001941.SZ） · 提示 · 你实际做了什么？')
+    expect(screen.getByRole('dialog').textContent).toContain('示例41（001941.SZ） · 留意风险 · 你实际做了什么？')
     act(() => void vi.advanceTimersByTime(4800))
     expect(onCommit).not.toHaveBeenCalled()
     act(() => void vi.advanceTimersByTime(400))
     expect(onCommit).toHaveBeenCalledTimes(1)
-    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:001941.SZ:提示')
+    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:001941.SZ:caution')
     expect(onCommit.mock.calls[0][1]).toEqual({ did: '不照做', fraction: undefined, falsify_code: undefined, confidence: undefined })
     expect(screen.queryByRole('dialog')).toBeNull()
   })

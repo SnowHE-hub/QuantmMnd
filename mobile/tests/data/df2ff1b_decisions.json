@@ -1,0 +1,70 @@
+{
+ "as_of": "2026-11-06",
+ "data": {
+  "days": [
+   {
+    "before_visible": 2,
+    "decision_date": "2026-11-06",
+    "items": [
+     {
+      "chain": "主链",
+      "confidence": "中",
+      "did": "照做",
+      "falsify_code": "underperform_pool_20d",
+      "fraction": null,
+      "hash": "911c9d5b0b",
+      "item_id": "2026-11-06:paper_orders:600000.SH:buy",
+      "scorable": true,
+      "section": "paper_orders",
+      "seen": "看到了当前冻结版",
+      "seq": 6,
+      "timing": "结果可见前",
+      "title": "600000.SH 浦发银行 · 买入"
+     },
+     {
+      "chain": "主链",
+      "confidence": "中",
+      "did": "照做",
+      "falsify_code": "underperform_pool_20d",
+      "fraction": null,
+      "hash": "660a71cf39",
+      "item_id": "2026-11-06:paper_orders:000001.SZ:sell",
+      "scorable": true,
+      "section": "paper_orders",
+      "seen": "看到了当前冻结版",
+      "seq": 7,
+      "timing": "结果可见前",
+      "title": "000001.SZ 平安银行 · 卖出"
+     }
+    ],
+    "late": 0,
+    "pending": 0,
+    "recorded": 2
+   }
+  ],
+  "incomplete_batches": 0,
+  "mode": "主链加网关日志",
+  "summary": null,
+  "summary_note": "过程与结果的二乘二表还没有实现，这里不给数，也不给 0",
+  "voided_batches": {
+   "n": 0,
+   "n_actions": 0
+  },
+  "window": {
+   "from": "2026-10-01",
+   "to": "2026-11-06",
+   "trading_days": 30
+  }
+ },
+ "expected_as_of": "2026-11-10",
+ "generated_at": "2026-11-10T20:00:00.000000+08:00",
+ "labels": [
+  "陈旧（截至 2026-11-06）"
+ ],
+ "notes": [
+  "退路期间的回执记在网关日志里，不是哈希链"
+ ],
+ "reason": "应为 2026-11-10，现为 2026-11-06",
+ "source": "主链的冻结事件和站长的动作；网关日志里的回执和信心",
+ "status": "stale"
+}

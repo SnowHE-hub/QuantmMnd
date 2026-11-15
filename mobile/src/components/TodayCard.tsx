@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Did } from '../contract/types'
 import type { RecordEntry } from '../data/recorder'
-import { SECTION_NAME, type UiCard } from '../data/today'
+import { SECTION_NAME, type MergedMember, type UiCard } from '../data/today'
 import { beijingHm, hm, parseTs } from '../util/time'
 import { FALSIFY_OPTIONS } from './RecordSheet'
 import { StatusPill } from './status'
@@ -159,7 +159,7 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
  * 卡片标题。单只票：名称为主、带交易所后缀的代码为辅，动作单独一枚标签；
  * 合并卡：总条数放大，买、卖分成两组。读屏读到的是完整的一句（card.title）。
  */
-function CardTitle({ card, onOpenStock }: { card: UiCard; onOpenStock?: (ticker: string, focus: StockFocus) => void }) {
+function CardTitle({ card, onOpenStock }: { card: UiCard; onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void }) {
   const s = card.show
   if (s.kind === 'merged') {
     return (
@@ -193,7 +193,7 @@ function CardTitle({ card, onOpenStock }: { card: UiCard; onOpenStock?: (ticker:
       <span className="sr-only">{card.title}</span>
       {s.ticker !== null && onOpenStock ? (
         // C11：点名称进入个股详情（没有详情文件也能进，进去之后写明缺失）
-        <button type="button" data-testid="card-open" onClick={() => onOpenStock(s.ticker!, 'why')} className="min-h-11 min-w-0 text-left">
+        <button type="button" data-testid="card-open" onClick={() => onOpenStock(s.ticker!, 'why', card.section === 'personal_diagnosis')} className="min-h-11 min-w-0 text-left">
           <span aria-hidden>
             <StockName name={s.name} ticker={s.ticker} />
           </span>
@@ -214,87 +214,157 @@ function CardTitle({ card, onOpenStock }: { card: UiCard; onOpenStock?: (ticker:
 export type StockFocus = 'why' | 'wrong'
 
 /**
- * C11："证据 N"和"反方 N"两个入口（用户原话"每条建议带证据和反方理由"）。
+ * C11："证据 N"和"反方 N"两个入口（用户原话"每条建议带证据和反方理由"）。每张卡都有这两个入口（C11.1，Judge C11 的 B-1）。
  * 有个股详情文件：点了进入个股详情，分别落到"为什么在名单上"和"什么能证明这是错的"。
- * 没有：就地展开一段说明，写明哪些"未提供"，不编造。
- * 合并卡：反方是系统层的汇总（后端还没有导出，写未提供），另有"逐只查看"，每一只都能进个股详情。
+ * 没有、或者电脑没给条数：就地展开一段说明，写明哪些"未提供"，不编造。
+ * 合并卡：证据和反方都是系统层的汇总（后端还没有导出，写"未提供"），另有"逐只查看"，每一只都能进个股详情。
+ * C11.1：反方有一层没给出时写"反方 N+"（读屏念出哪一层没给），不像完整条数；
+ *        所有入口同一个强调色，"未提供"是胶囊里小一号的弱文字，不像不能点的灰字；
+ *        单只票的卡把"记录"入口放在同一行的右边（trailing）。
  */
-function ProCon({ card, onOpenStock }: { card: UiCard; onOpenStock?: (ticker: string, focus: StockFocus) => void }) {
+function ProCon({ card, onOpenStock, trailing }: { card: UiCard; onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void; trailing?: ReactNode }) {
   const [panel, setPanel] = useState<'evidence' | 'counter' | 'members' | null>(null)
   const ticker = card.show.kind === 'stock' ? card.show.ticker : null
   const c = card.counter
-  const counterText = c.kind === 'known' ? `反方 ${c.n}` : '反方 未提供'
+  const partial = c.kind === 'known' && c.missing.length > 0
   const go = (focus: StockFocus) => {
-    if (ticker !== null && card.detail && onOpenStock) onOpenStock(ticker, focus)
+    if (ticker !== null && card.detail && onOpenStock) onOpenStock(ticker, focus, card.section === 'personal_diagnosis')
     else setPanel(panel === (focus === 'why' ? 'evidence' : 'counter') ? null : focus === 'why' ? 'evidence' : 'counter')
   }
-  const chip = 'inline-flex min-h-11 items-center gap-0.5 rounded-full px-1 text-caption font-medium'
+  // 证据：有个股详情、并且电脑给了条数，才直接进详情；否则就地说明
+  const evidenceGoes = !card.merged && card.evidence_count !== null && card.detail && ticker !== null && onOpenStock !== undefined
+  const chip = 'inline-flex min-h-11 items-center gap-1 rounded-full px-1 text-caption font-medium text-accent'
+  const missing = <span className="text-micro font-normal text-sub">未提供</span>
   return (
     <div data-testid="procon" className="mt-1">
-      <div className="flex flex-wrap items-center gap-x-3">
-        {card.evidence_count !== null ? (
-          <button type="button" data-testid="evidence-link" onClick={() => go('why')} aria-expanded={card.detail ? undefined : panel === 'evidence'} className={`${chip} text-accent`}>
-            证据 {card.evidence_count} ›
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+          <button
+            type="button"
+            data-testid="evidence-link"
+            data-evidence={card.evidence_count !== null ? String(card.evidence_count) : 'none'}
+            onClick={() => (evidenceGoes ? go('why') : setPanel(panel === 'evidence' ? null : 'evidence'))}
+            aria-expanded={evidenceGoes ? undefined : panel === 'evidence'}
+            className={chip}
+          >
+            证据 {card.evidence_count !== null ? <span className="num">{card.evidence_count}</span> : missing} ›
           </button>
-        ) : null}
-        <button
-          type="button"
-          data-testid="counter-link"
-          data-counter={c.kind === 'known' ? String(c.n) : 'none'}
-          onClick={() => (card.merged ? setPanel(panel === 'counter' ? null : 'counter') : go('wrong'))}
-          aria-expanded={card.merged || !card.detail ? panel === 'counter' : undefined}
-          className={`${chip} ${c.kind === 'known' ? 'text-accent' : 'text-sub'}`}
-        >
-          {counterText} ›
-        </button>
-        {card.merged && card.show.kind === 'merged' ? (
-          <button type="button" data-testid="members-link" onClick={() => setPanel(panel === 'members' ? null : 'members')} aria-expanded={panel === 'members'} className={`${chip} text-accent`}>
-            逐只查看 {card.show.members.length} 只 ›
+          <button
+            type="button"
+            data-testid="counter-link"
+            data-counter={c.kind === 'known' ? String(c.n) : 'none'}
+            data-partial={partial ? '1' : '0'}
+            onClick={() => (card.merged ? setPanel(panel === 'counter' ? null : 'counter') : go('wrong'))}
+            aria-expanded={card.merged || !card.detail ? panel === 'counter' : undefined}
+            className={chip}
+          >
+            反方 {c.kind === 'known' ? <span className="num">{c.n}{partial ? '+' : ''}</span> : missing}
+            {partial && c.kind === 'known' ? <span className="sr-only">（{c.missing.join('、')}没有给出，只数了能数的）</span> : null} ›
           </button>
-        ) : null}
+          {card.merged && card.show.kind === 'merged' ? (
+            <button type="button" data-testid="members-link" onClick={() => setPanel(panel === 'members' ? null : 'members')} aria-expanded={panel === 'members'} className={chip}>
+              逐只查看 <span className="num">{card.show.members.length}</span> 只 ›
+            </button>
+          ) : null}
+        </div>
+        {trailing}
       </div>
       {panel === 'evidence' ? (
         <p data-testid="evidence-panel" className="mb-0 mt-1 rounded-inner bg-muted px-3 py-2 text-caption text-sub">
-          证据明细未提供：电脑只导出了条数（{card.evidence_count} 条），{card.detail ? '' : '这只票也没有个股详情文件。'}
+          {card.merged && card.show.kind === 'merged' ? (
+            <>
+              合并卡的证据未提供：这是纸面调仓的汇总，电脑这一版没有给合并卡本身的证据。每一只的证据在"逐只查看"里，进个股详情看"为什么在名单上"
+              {card.show.members.length > 0 ? `（${card.show.members.length} 只里 ${card.show.members.filter((m) => m.evidence > 0).length} 只各有证据，共 ${card.show.members.reduce((a, m) => a + m.evidence, 0)} 条）` : ''}。
+            </>
+          ) : card.evidence_count === null ? (
+            <>证据未提供：电脑没有给这张卡的证据条数。{card.detail ? '' : '这只票也没有个股详情文件。'}</>
+          ) : (
+            <>证据明细未提供：电脑只导出了条数（{card.evidence_count} 条），{card.detail ? '' : '这只票也没有个股详情文件。'}</>
+          )}
         </p>
       ) : null}
       {panel === 'counter' ? (
         <div data-testid="counter-panel" className="mt-1 rounded-inner bg-muted px-3 py-2 text-caption text-sub">
           {c.kind === 'known' ? (
-            <ul className="m-0 list-none space-y-0.5 p-0">
-              {c.items.map((t) => (
-                <li key={t}>{t}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="m-0 list-none space-y-0.5 p-0">
+                {c.items.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+              {partial ? <p className="m-0 mt-1">{c.missing.join('、')}没有给出，上面只数了能数的。</p> : null}
+            </>
           ) : (
             <p className="m-0">{c.reason}。</p>
           )}
           {card.merged ? <p className="m-0 mt-1">每一只的反方，在"逐只查看"里进个股详情看"什么能证明这是错的"。</p> : null}
         </div>
       ) : null}
-      {panel === 'members' && card.show.kind === 'merged' ? (
-        <ul data-testid="members-panel" className="m-0 mt-1 list-none divide-y divide-line rounded-inner bg-muted p-0">
-          {card.show.members.map((m, i) => (
-            <li key={`${m.ticker ?? '?'}-${i}`}>
-              <button
-                type="button"
-                data-testid="member-open"
-                disabled={m.ticker === null || !onOpenStock}
-                onClick={() => m.ticker !== null && onOpenStock?.(m.ticker, 'wrong')}
-                className="flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-caption disabled:opacity-45"
-              >
-                <StockName name={m.name} ticker={m.ticker} />
-                <span className="shrink-0 text-sub">
-                  {m.action ?? '没有写明动作'}
-                  {m.detail ? '' : ' · 无详情文件'} ›
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {panel === 'members' && card.show.kind === 'merged' ? <Members members={card.show.members} onOpenStock={onOpenStock} onClose={() => setPanel(null)} /> : null}
     </div>
   )
+}
+
+/**
+ * 合并卡"逐只查看"（C11.1，Judge C11 审美 3）：列表头一句"N 只里 K 只有详情文件"，
+ * 不再每行都写"无详情文件"；按买、卖（和其他）分组并标条数；底部也有"收起"。
+ */
+function Members({ members, onOpenStock, onClose }: { members: MergedMember[]; onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void; onClose: () => void }) {
+  const withDetail = members.filter((m) => m.detail).length
+  const groups: [string, MergedMember[]][] = (
+    [
+      ['买', members.filter((m) => m.side === 'buy')],
+      ['卖', members.filter((m) => m.side === 'sell')],
+      ['其他', members.filter((m) => m.side === 'other')],
+    ] as [string, MergedMember[]][]
+  ).filter(([, g]) => g.length > 0)
+  return (
+    <div data-testid="members-panel" className="mt-1 rounded-inner bg-muted px-3 pb-1 pt-2 text-caption">
+      <p data-testid="members-summary" className="m-0 text-sub">
+        <span className="num">{members.length}</span> 只里 <span className="num">{withDetail}</span> 只有详情文件
+        {withDetail < members.length ? '；没有的也能点进去，详情页写明缺失' : ''}
+      </p>
+      {groups.map(([label, g]) => (
+        <div key={label} data-testid="members-group" className="mt-2">
+          <div className="text-micro font-semibold text-sub">
+            {label} <span className="num">{g.length}</span> 只
+          </div>
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {g.map((m, i) => (
+              <li key={`${m.ticker ?? '?'}-${i}`}>
+                <button
+                  type="button"
+                  data-testid="member-open"
+                  data-detail={m.detail ? '1' : '0'}
+                  disabled={m.ticker === null || !onOpenStock}
+                  onClick={() => m.ticker !== null && onOpenStock?.(m.ticker, 'wrong')}
+                  className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-caption disabled:opacity-45"
+                >
+                  <StockName name={m.name} ticker={m.ticker} />
+                  <span className="shrink-0 text-sub">{m.action ?? '没有写明动作'} ›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <div className="flex justify-end">
+        <button type="button" data-testid="members-close" onClick={onClose} className="inline-flex min-h-11 min-w-11 items-center justify-center px-1 text-caption font-medium text-accent">
+          收起
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** 陈旧标签只留一个（C11.1，Judge C11 审美 4）：卡上的"陈旧（截至 YYYY-MM-DD）"并进顶上的标签，写成"陈旧 · 截至 MM-DD" */
+const STALE_LABEL = /^陈旧（截至 ([0-9]{4})-([0-9]{2})-([0-9]{2})）$/
+export function staleTagText(labels: string[]): string {
+  for (const l of labels) {
+    const m = STALE_LABEL.exec(l)
+    if (m) return `陈旧 · 截至 ${m[2]}-${m[3]}`
+  }
+  return '陈旧 · 不是今天的'
 }
 
 export function TodayCard({
@@ -317,7 +387,7 @@ export function TodayCard({
   localZone?: string
   onPick: (card: UiCard, did: Did) => void
   /** C11：进入个股详情；focus 是落到哪一节（为什么在名单上 / 什么能证明这是错的） */
-  onOpenStock?: (ticker: string, focus: StockFocus) => void
+  onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void
   onSeen?: (card: UiCard) => void
 }) {
   const ref = useSeen(onSeen ? () => onSeen(card) : undefined)
@@ -365,6 +435,25 @@ export function TodayCard({
       ? `版本 ${card.view_ref.ref.slice(0, 4)}…`
       : `${card.freeze_state}${frozenAt ? ` ${hm(frozenAt, localZone)}` : ''}`
 
+  // C11（Judge C10.1 第 11 节 3）：次级按钮，不压过顶上的倒计时；高度仍不小于 44px
+  const entryButton = (
+    <button
+      type="button"
+      data-testid="card-record"
+      data-entry={entry ?? ''}
+      aria-expanded={false}
+      disabled={entry === 'blocked'}
+      onClick={start}
+      className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-5 text-body font-medium text-accent disabled:border-dashed disabled:text-sub"
+    >
+      {entry === 'late' ? '记为 late ›' : entry === 'blocked' ? '暂时不能记录' : '记录 ›'}
+    </button>
+  )
+  // C11.1（Judge C11 审美 1）：单只票的卡，"记录"入口和证据、反方放在同一行；合并卡入口多，仍单独一行
+  const entryInRow = !card.merged && !card.noRecord && showButtons && !open
+  // 陈旧时顶上已有一个标签，卡片自带的"陈旧（截至……）"不再重复
+  const shownLabels = stale ? card.labels.filter((l) => !l.startsWith('陈旧')) : card.labels
+
   const pick = (did: Did) => {
     setAgain(false)
     setOpen(false)
@@ -383,7 +472,7 @@ export function TodayCard({
     >
       {stale ? (
         <span data-testid="stale-tag" className="mb-1.5 inline-flex items-center rounded-full bg-amber-soft px-2 py-px text-micro font-semibold text-amber">
-          陈旧 · 不是今天的
+          {staleTagText(card.labels)}
         </span>
       ) : null}
       <div className="flex items-center justify-between gap-2 text-caption">
@@ -398,15 +487,15 @@ export function TodayCard({
       {card.merged ? (
         <p className="mb-0 mt-1 text-caption text-sub">合并卡：点一次，对这 {card.n_items} 条各记一条同样的决定。</p>
       ) : null}
-      {card.labels.length > 0 || card.drift ? (
+      {shownLabels.length > 0 || card.drift ? (
         <p className="mb-0 mt-2 flex flex-wrap items-center gap-y-1 text-caption">
-          {card.labels.map((l) => (
+          {shownLabels.map((l) => (
             <StatusPill key={l} text={l} />
           ))}
           {card.drift ? <StatusPill text="冻结后来源变过" tone="amber" /> : null}
         </p>
       ) : null}
-      <ProCon card={card} onOpenStock={onOpenStock} />
+      <ProCon card={card} onOpenStock={onOpenStock} trailing={entryInRow ? entryButton : undefined} />
       {card.my_status !== '未记录' && !hasEntries ? (
         <p className="mb-0 mt-2 text-body text-sub" data-testid="my-status">
           {partialBefore
@@ -439,20 +528,7 @@ export function TodayCard({
       ) : null}
 
       {card.noRecord ? null : showButtons && !open ? (
-        // C11（Judge C10.1 第 11 节 3）：次级按钮，不压过顶上的倒计时；高度仍不小于 44px
-        <div className="mt-3 flex justify-end">
-          <button
-            type="button"
-            data-testid="card-record"
-            data-entry={entry ?? ''}
-            aria-expanded={false}
-            disabled={entry === 'blocked'}
-            onClick={start}
-            className="inline-flex min-h-11 items-center gap-1 rounded-full border border-line bg-surface px-5 text-body font-medium text-accent disabled:border-dashed disabled:text-sub"
-          >
-            {entry === 'late' ? '记为 late ›' : entry === 'blocked' ? '暂时不能记录' : '记录 ›'}
-          </button>
-        </div>
+        entryInRow ? null : <div className="mt-3 flex justify-end">{entryButton}</div>
       ) : showButtons ? (
         <>
           <div className="mt-3.5 flex items-center justify-between">

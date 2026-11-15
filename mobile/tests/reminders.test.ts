@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_REMINDERS, dueLocalDates, hasTodaysData, minutesToHm, settingsError, validHm } from '../src/app/reminders'
-import { DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT, reminderText } from '../src/copy/words'
+import { DEADMAN_TEXT, NOTIFY_TITLE, PUBLIC_TEXT, REMINDER_TEXT, reminderText } from '../src/copy/words'
 import { EMPTY_BUNDLE } from '../src/data/snapshot'
 import { EXAMPLE } from '../src/fixtures'
 import { patchFile, withFile } from '../src/fixtures/build'
@@ -117,6 +117,8 @@ describe('本地提醒：文案（主控裁决 D2；C11 起提醒写条数）', 
     expect(get('TITLE')).toBe(NOTIFY_TITLE)
     expect(get('TEXT_REMINDER')).toBe(REMINDER_TEXT)
     expect(get('TEXT_DEADMAN')).toBe(DEADMAN_TEXT)
+    expect(get('TEXT_PUBLIC')).toBe(PUBLIC_TEXT)
+    expect(PUBLIC_TEXT).not.toMatch(/[0-9０-９%％¥￥$]/)
   })
 
   it('标题和死人开关没有数字；提醒只有一处条数（%d），别的没有数字、百分号、货币符号；都没有禁用词', () => {
@@ -135,8 +137,14 @@ describe('本地提醒：文案（主控裁决 D2；C11 起提醒写条数）', 
     // 提醒走 shouldRemind（要有今天数的待决定条数），死人开关仍走 shouldNotify
     expect(src).toMatch(/KIND_REMINDER\.equals\(kind\)\s*\?\s*QmAlarmLogic\.shouldRemind\(/)
     expect(java('QmAlarmLogic.java')).toContain('String.format(java.util.Locale.ROOT, TEXT_REMINDER, pending)')
-    expect(src.match(/setContentTitle\(/g)).toHaveLength(1)
-    expect(src.match(/setContentText\(/g)).toHaveLength(1)
+    // C11.1：正文两处——完整版（带条数）和锁屏上的公开版本（不带条数）；通知设为 VISIBILITY_PRIVATE
+    expect(src.match(/setContentTitle\(/g)).toHaveLength(2)
+    expect(src.match(/setContentTitle\(QmAlarmLogic\.TITLE\)/g)).toHaveLength(2)
+    expect(src.match(/setContentText\(/g)).toHaveLength(2)
+    expect(src).toContain('.setContentText(QmAlarmLogic.publicTextFor(kind))')
+    expect(src).toContain('.setVisibility(Notification.VISIBILITY_PRIVATE)')
+    expect(src).toContain('.setPublicVersion(pub.build())')
+    expect(src).not.toContain('VISIBILITY_PUBLIC')
     for (const banned of ['setSubText', 'setStyle', 'setTicker', 'setNumber', 'BigTextStyle', 'InboxStyle', 'QmVault', 'QmNet', 'HttpsURLConnection', 'files/vault']) {
       expect(src).not.toContain(banned)
     }

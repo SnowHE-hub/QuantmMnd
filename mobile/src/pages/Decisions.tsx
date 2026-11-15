@@ -11,6 +11,8 @@ import type { Parked, Records } from '../data/recorder'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import type { SecureState } from '../native/privacyScreen'
 import { WithExample } from '../components/stock'
+import { decisionTitle } from '../data/action'
+import { stockIndex } from '../data/stocks'
 import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 
 // 决策日志（产品方案 5.7）。先看过程，再看结果：结果栏默认折叠。
@@ -56,12 +58,13 @@ function Process({ it }: { it: DecisionItem }) {
   )
 }
 
-function ItemCard({ it }: { it: DecisionItem }) {
+function ItemCard({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => string | null }) {
   const [open, setOpen] = useState(false)
   return (
     <div data-testid="decision-item" className="mt-2.5 rounded-inner bg-muted px-3 py-2.5">
       <div className="text-body font-semibold text-ink">
-        <WithExample text={it.title} />
+        {/* C11.1（B-2）：按结构化字段自己拼"名称（代码.后缀） · 动作"，拿不到才回退到后端的标题 */}
+        <WithExample text={decisionTitle(it, nameOf)} />
       </div>
       <div className="mt-1 text-micro text-faint">过程（记录时就固定，之后不变）</div>
       <Process it={it} />
@@ -79,7 +82,7 @@ function ItemCard({ it }: { it: DecisionItem }) {
   )
 }
 
-function DayRow({ day }: { day: DecisionDay }) {
+function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) => string | null }) {
   const [open, setOpen] = useState(false)
   const line = `${md(day.decision_date)}（${weekday(day.decision_date)}） · 待决定 ${day.pending} · 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · late ${day.late}`
   return (
@@ -117,7 +120,7 @@ function DayRow({ day }: { day: DecisionDay }) {
       </button>
       {open ? (
         day.items.length > 0 ? (
-          day.items.map((it) => <ItemCard key={`${it.seq}-${it.item_id}`} it={it} />)
+          day.items.map((it) => <ItemCard key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />)
         ) : (
           <p className="mb-0 mt-2.5 text-caption text-sub">这一天没有记录。未记录的项一律显示未记录，不从任何数据推断你做了什么。</p>
         )
@@ -200,6 +203,8 @@ export function Decisions({
   onRetryParked?: (idem: string) => void
 }) {
   const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
+  const names = stockIndex(bundle)
+  const nameOf = (t: string) => names.get(t)?.name ?? null
   // 被拒的和需处理的在上面那一块单列，这里不重复
   const session = Object.values(records)
     .flat()
@@ -286,7 +291,7 @@ export function Decisions({
                 reasons={[]}
               />
             ) : (
-              d.days.map((day) => <DayRow key={day.decision_date} day={day} />)
+              d.days.map((day) => <DayRow key={day.decision_date} day={day} nameOf={nameOf} />)
             )}
           </>
         )}

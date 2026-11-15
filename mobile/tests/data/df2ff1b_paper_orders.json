@@ -1,0 +1,93 @@
+{
+ "as_of": "2026-11-06",
+ "data": {
+  "act_deadline": "2026-11-09T15:00:00.000000+08:00",
+  "card_id": "card:2026-11-06:paper_orders",
+  "cards": [
+   {
+    "act_deadline": "2026-11-09T15:00:00.000000+08:00",
+    "action": "buy",
+    "detail": {
+     "confidence": null,
+     "decided": null,
+     "ranks": null,
+     "tiers": {
+      "paper_a": 0.05
+     }
+    },
+    "drift": false,
+    "evidence_count": 1,
+    "freeze_state": "实时冻结",
+    "item_id": "2026-11-06:paper_orders:600000.SH:buy",
+    "labels": [],
+    "name": "浦发银行",
+    "rationale": "目标第 3 名，下一开盘买入",
+    "result_visible_at": "2026-11-09T09:25:00.000000+08:00",
+    "section": "paper_orders",
+    "side_class": "buy",
+    "ticker": "600000.SH",
+    "view_ref": {
+     "ref": "8dad740716f871de",
+     "ref_kind": "freeze"
+    }
+   },
+   {
+    "act_deadline": "2026-11-09T15:00:00.000000+08:00",
+    "action": "sell",
+    "detail": {
+     "confidence": null,
+     "decided": null,
+     "ranks": null,
+     "tiers": null
+    },
+    "drift": false,
+    "evidence_count": 0,
+    "freeze_state": "实时冻结",
+    "item_id": "2026-11-06:paper_orders:000001.SZ:sell",
+    "labels": [],
+    "name": "平安银行",
+    "rationale": "跌出目标，下一开盘卖出",
+    "result_visible_at": "2026-11-09T09:25:00.000000+08:00",
+    "section": "paper_orders",
+    "side_class": "sell",
+    "ticker": "000001.SZ",
+    "view_ref": {
+     "ref": "8dad740716f871de",
+     "ref_kind": "freeze"
+    }
+   }
+  ],
+  "context": {
+   "kill_switch": null,
+   "next_rebalance": null,
+   "ratio_note": null,
+   "tiers": [
+    "paper_a",
+    "paper_b",
+    "paper_c"
+   ],
+   "today_is_rebalance": true
+  },
+  "decision_date": "2026-11-06",
+  "drift": false,
+  "freeze_hash": "8dad740716f871dee63712055abd4b8f9df64acff0902001d9822c0564460cd3",
+  "freeze_state": "实时冻结",
+  "frozen_at": "2026-11-07T01:00:00.000000+08:00",
+  "n_items": 2,
+  "result_visible_at": "2026-11-09T09:25:00.000000+08:00",
+  "section": "paper_orders",
+  "view_ref": {
+   "ref": "8dad740716f871de",
+   "ref_kind": "freeze"
+  }
+ },
+ "expected_as_of": "2026-11-10",
+ "generated_at": "2026-11-10T20:00:00.000000+08:00",
+ "labels": [
+  "陈旧（截至 2026-11-06）"
+ ],
+ "notes": [],
+ "reason": "应为 2026-11-10，现为 2026-11-06",
+ "source": "账本冻结事件",
+ "status": "stale"
+}

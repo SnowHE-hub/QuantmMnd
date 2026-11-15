@@ -13,6 +13,8 @@ export const REMINDER_TEXT = '今天有 %d 条待决定，请打开查看'
 /** 提醒通知的正文：把条数填进去 */
 export const reminderText = (n: number) => REMINDER_TEXT.replace('%d', String(n))
 export const DEADMAN_TEXT = '到现在还没有同步到今天的数据，系统可能缺席。请打开查看'
+// C11.1（主控对 Judge C11 S-6 的裁定）：通知设为 VISIBILITY_PRIVATE，锁屏上只显示公开版本，不带条数
+export const PUBLIC_TEXT = '有待决定事项'
 
 // 设置页"关于和声明"里的固定说明。
 export const ABOUT_LINES = [

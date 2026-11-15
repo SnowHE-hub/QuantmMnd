@@ -9,6 +9,7 @@
 //   纸面账本、裁判、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
 // 后端 v1 的快照里没有个人持仓卡，所以用示例场景"含个人持仓卡"来验证今日页那一条。
 // C12：示例场景"含持仓金额"：今日页显示着总市值时禁止截图；点"眼睛"藏起来之后可以截图（藏起来之后页面上没有金额）。
+// C11.1：从持仓行进入的个股详情，禁止截图保持开着。
 // 任何一项不符，退出码为 1。
 //
 // 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug.apk>]
@@ -155,6 +156,10 @@ await tab('账本')
 check('账本 › 纸面', false)
 await tapText('我的持仓')
 check('账本 › 我的持仓', true)
+// C11.1（主控对 Judge C11 S-8 的裁定）：从持仓行进入个股详情，"这只票在我的持仓里"本身是个人内容，禁止截图保持开着
+await tapText('示例甲')
+if (!nodes().some((n) => n.text.includes('个股详情') || n.desc.includes('个股详情'))) throw new Error('点了持仓行，没有进到个股详情')
+check('我的持仓 › 从持仓行进入的个股详情', true)
 await tab('决策')
 check('决策日志', true)
 await tab('裁判')

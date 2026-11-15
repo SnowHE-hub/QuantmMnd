@@ -79,10 +79,17 @@ public class QmAlarmReceiver extends BroadcastReceiver {
         Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent tap = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
+        // C11.1：锁屏上只显示公开版本（"QuantMind：有待决定事项"，不带条数）；解锁之后才看到条数
+        Notification.Builder pub = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
+        pub.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(QmAlarmLogic.TITLE)
+                .setContentText(QmAlarmLogic.publicTextFor(kind));
         b.setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(QmAlarmLogic.TITLE)
                 .setContentText(QmAlarmLogic.textFor(kind, pending))
                 .setContentIntent(tap)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(pub.build())
                 .setAutoCancel(true);
         try {
             nm.notify(QmAlarmLogic.KIND_DEADMAN.equals(kind) ? 2 : 1, b.build());

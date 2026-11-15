@@ -212,7 +212,7 @@ describe('个股详情', () => {
 
   it('大脑标记的票：个股层列出大脑的备注', () => {
     show(OK, '001941.SZ')
-    expect(screen.getByTestId('layer-stock').textContent).toContain('大脑标记：提示：示例大脑备注')
+    expect(screen.getByTestId('layer-stock').textContent).toContain('大脑标记：留意风险：示例大脑备注')
   })
 
   it('文件不在、结构不对：按缺失、失败显示，不白屏', () => {
