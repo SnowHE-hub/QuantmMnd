@@ -28,7 +28,8 @@ GRID_STEP = 5                       # 周频决策点：每 5 个交易日一个
 TOL = 1e-6                          # 序列最后一点与同一文件里汇总数的容差
 INDEX_CODE = "000300.SH"
 MARK_SECTIONS = ("premarket", "paper_orders", "brain")          # 与个股详情同一套段；否决段不逐条展示
-TIER_KEY_RE = re.compile(r"^[a-z0-9_]{1,20}$")
+TIER_KEY_RE = re.compile(r"^[a-z0-9_]{1,20}\Z")                 # \Z：末尾带换行的键名不认（与 D9 的写法一致）
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 LEVEL = wl.num(0.01, 100)           # 净值指数。归一化漏做时是五位数以上，过不了
 DRAWDOWN = wl.num(-100, 0)
@@ -36,8 +37,8 @@ PCT = wl.num(-99.99, 5000)
 COUNT = wl.integer(0, 100000)
 
 PAPER_NOTE = "净值是相对各档起始规模的指数（起点 1.0000），不是金额；回撤是相对此前最高点的百分比"
-BENCHMARK_NAME = "沪深 300 价格指数（满仓，不含分红）"
-PRICES_NOTE = "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位"
+FULL_INDEX_NAME = "满仓沪深 300（首笔成交日开盘买入，扣佣金和滑点；价格指数，不含分红）"
+PRICES_NOTE = "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位。走势图要新版手机才显示"
 PROGRESS_NOTE = "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；有效段数由判定报告给出，这里只是日历"
 BLOCKED = "这部分没过导出前的隐私检查，没有写出"          # 不写“这一块”：“一块”会被隐私闸当成金额
 OUT_OF_RANGE = "序列里有数不在允许的范围里，整块没有写出"
@@ -67,8 +68,50 @@ def _count(v) -> int:
     return r
 
 
+def _date_list(v, maxn: int) -> bool:
+    return (isinstance(v, list) and 1 <= len(v) <= maxn and all(isinstance(x, str) and DATE_RE.match(x) for x in v)
+            and all(a < b for a, b in zip(v, v[1:], strict=False)))
+
+
+def _line(v, n: int, lo: float, hi: float, first: float) -> bool:
+    return isinstance(v, list) and len(v) == n and all(type(x) is float and math.isfinite(x) and lo <= x <= hi for x in v) and v[0] == first
+
+
+def _int(v, lo: int = 0, hi: int = 100000) -> bool:
+    return type(v) is int and lo <= v <= hi
+
+
+def check_block(key: str, b: dict) -> dict:
+    """成品再查一遍（增补 A1）：块做好之后、写进宿主文件之前，从头走一遍数值和形状。不依赖 _nums：那一道漏了，这一道还在。"""
+    try:
+        if key == "series":
+            n = b["n_points"]
+            ok = (_int(n, 1, MAX_POINTS) and _date_list(b["dates"], MAX_POINTS) and len(b["dates"]) == n and b["dates"][0] == b["start"]
+                  and b["dates"][-1] == b["end"] and isinstance(b["tiers"], dict) and bool(b["tiers"])
+                  and all(_line(t["account"], n, 0.01, 100, 1.0) and _line(t["control"], n, 0.01, 100, 1.0)
+                          and (t["full_index"] is None or _line(t["full_index"], n, 0.01, 100, 1.0))
+                          and _line(t["account_dd_pct"], n, -100, 0, 0.0) and _line(t["control_dd_pct"], n, -100, 0, 0.0) for t in b["tiers"].values()))
+        elif key == "prices":
+            n = b["n_points"]
+            ok = (_int(n, 2, STOCK_WINDOW) and _date_list(b["dates"], STOCK_WINDOW) and len(b["dates"]) == n and b["dates"][-1] == b["through"]
+                  and _line(b["pct"], n, -99.99, 5000, 0.0) and isinstance(b["marks"], list) and len(b["marks"]) <= MAX_MARKS)
+        elif key == "progress":
+            at = [m["at"] for m in b["looks"]]
+            ok = (all(_int(b[k]) for k in ("elapsed", "matured", "total")) and b["matured"] <= b["elapsed"] and 1 <= len(at) <= MAX_LOOKS
+                  and all(_int(x, 1) for x in at) and all(_int(m["k"], 1) for m in b["looks"]) and all(x < y for x, y in zip(at, at[1:], strict=False))
+                  and at[-1] == b["total"] and (b["min_periods"] is None or _int(b["min_periods"])))
+        else:
+            ok = False
+    except (KeyError, TypeError, IndexError, AttributeError):
+        ok = False
+    if not ok:
+        raise Unavailable(OUT_OF_RANGE)
+    return b
+
+
 def _checked(block: dict, key: str) -> dict:
-    """块自检：写进宿主文件之前自己先过隐私闸。命中就不写这一块，不连累宿主文件。"""
+    """块自检：写进宿主文件之前，先把成品的数值和形状再查一遍，再自己过隐私闸。不过就不写这一块，不连累宿主文件。"""
+    check_block(key, block)
     if find_violation({key: block}) is not None:
         raise Unavailable(BLOCKED)
     return block
@@ -109,7 +152,7 @@ def read_index(lake, code: str = INDEX_CODE):
 
 
 def paper_series(ctx) -> dict:
-    """三档纸面账户、各自的对照、满仓指数，都归一化到起点 1.0000。读不到、对不上都抛 Unavailable。"""
+    """三档纸面账户、各自的对照、各自口径的满仓指数，都归一化到起点 1.0000。读不到、对不上都抛 Unavailable。"""
     import pandas as pd
     import yaml
 
@@ -131,7 +174,7 @@ def paper_series(ctx) -> dict:
             raise Unavailable("没有纸面账本，不给净值序列")
         as_of = meta.get("as_of")
         if as_of != ctx.d:
-            shown = as_of if isinstance(as_of, str) and wl.DATE_RE.match(as_of) else "别的日子"
+            shown = as_of if isinstance(as_of, str) and DATE_RE.match(as_of) else "别的日子"
             raise Unavailable(f"纸面账本停在 {shown}，不是 {ctx.d}，不给净值序列")
         base = float(meta["aum"])                                   # 起始规模：只用来做除数，不往外带
         if not math.isfinite(base) or base <= 0:
@@ -140,7 +183,8 @@ def paper_series(ctx) -> dict:
         daily["date"] = pd.to_datetime(daily["date"])
         daily = daily.set_index("date").sort_index()
         trades = pd.read_parquet(d / "trades.parquet", columns=["date", "side", "gross"])
-        ctl = pcm.replay(daily.index, base, pcm.net_flows(trades), idx, exec_cfg)
+        flows = pcm.net_flows(trades)
+        ctl = pcm.replay(daily.index, base, flows, idx, exec_cfg)
         acct, ctrl = daily["equity"].astype(float) / base, ctl["equity"].astype(float) / base
         days = [str(x.date()) for x in daily.index]
         if not days or days[-1] != ctx.d:
@@ -152,22 +196,37 @@ def paper_series(ctx) -> dict:
         for got, want in ((acct.iloc[-1] - 1, summ.get("account_ret")), (ctrl.iloc[-1] - 1, summ.get("control_ret"))):
             if not isinstance(want, (int, float)) or isinstance(want, bool) or not abs(float(got) - float(want)) <= TOL:
                 raise Unavailable("净值序列的最后一点和汇总数对不上，没有写出")
-        tiers[alias[key]] = {"account": acct, "control": ctrl,
-                             "account_dd_pct": (acct / acct.cummax() - 1) * 100, "control_dd_pct": (ctrl / ctrl.cummax() - 1) * 100}
-    stamps = pd.DatetimeIndex(pd.to_datetime(dates))
-    if not stamps.isin(idx.index).all():
-        raise Unavailable("指数行情缺了几天，不给净值序列")
-    bench = idx["close"].reindex(stamps).astype(float)
-    bench = bench / float(bench.iloc[0])
-    keep, step = sample_indices(len(dates))                         # 回撤已经在完整的日序列上算好，这里才抽点
+        acct_dd, ctrl_dd = (acct / acct.cummax() - 1) * 100, (ctrl / ctrl.cummax() - 1) * 100
+        for got, name in ((acct_dd.min() / 100, "account_max_dd"), (ctrl_dd.min() / 100, "control_max_dd")):      # 图上最深的回撤 = 旁边的数（增补 A2）
+            want = summ.get(name)
+            if isinstance(want, (int, float)) and not isinstance(want, bool) and not abs(float(got) - float(want)) <= TOL:
+                raise Unavailable("净值序列的最大回撤和汇总数对不上，没有写出")
+        # 满仓指数（增补 A3）：和 forward/paper_control.summarize 的 full_hs300_ret 同一口径：首笔成交日开盘全部买入，扣佣金和滑点
+        full, want = None, summ.get("full_hs300_ret")
+        if len(flows):
+            first = flows.index[0]
+            fee = max(float(exec_cfg["commission_rate"]) * base, float(exec_cfg["min_commission"])) + pcm.SLIP_BP / 1e4 * base
+            close = idx["close"].reindex(daily.index).astype(float)
+            full = ((base - fee) * close / float(idx.at[first, "open"]) / base).where(daily.index >= first, 1.0)
+        if (full is None) != (want is None) or (full is not None and (isinstance(want, bool) or not isinstance(want, (int, float))
+                                                                      or not abs(float(full.iloc[-1]) - 1 - float(want)) <= TOL)):
+            raise Unavailable("满仓指数线的最后一点和汇总数对不上，没有写出")
+        tiers[alias[key]] = {"account": acct, "control": ctrl, "full_index": full, "account_dd_pct": acct_dd, "control_dd_pct": ctrl_dd}
+    n = len(dates)
+    # 回撤已经在完整的日序列上算好，这里才抽点。每档账户和对照回撤最深的那一天一定留着（增补 A2）；并列最深取最早的一天
+    deepest = sorted({int(t[k].to_numpy().argmin()) for t in tiers.values() for k in ("account_dd_pct", "control_dd_pct")})
+    keep, step = sample_indices(n, MAX_POINTS if n <= MAX_POINTS else max(2, MAX_POINTS - 2 * len(tiers)))
+    extra = [i for i in deepest if i not in set(keep)]
+    keep = sorted({*keep, *extra})
     out = {}
     for name, t in tiers.items():
         out[name] = {"account": _nums(t["account"].iloc[keep], LEVEL, 4), "control": _nums(t["control"].iloc[keep], LEVEL, 4),
+                     "full_index": None if t["full_index"] is None else _nums(t["full_index"].iloc[keep], LEVEL, 4),
                      "account_dd_pct": _nums(t["account_dd_pct"].iloc[keep], DRAWDOWN, 2),
                      "control_dd_pct": _nums(t["control_dd_pct"].iloc[keep], DRAWDOWN, 2)}
-    return {"base": 1.0, "dates": [dates[i] for i in keep], "tiers": out, "benchmark": _nums(bench.iloc[keep], LEVEL, 4),
-            "benchmark_name": BENCHMARK_NAME, "start": dates[0], "end": dates[-1], "n_days": _count(len(dates)), "n_points": _count(len(keep)),
-            "sampled_every": _count(step), "max_points": MAX_POINTS}
+    return {"base": 1.0, "dates": [dates[i] for i in keep], "tiers": out, "full_index_name": FULL_INDEX_NAME, "start": dates[0], "end": dates[-1],
+            "n_days": _count(n), "n_points": _count(len(keep)), "sampled_every": _count(step), "extra_points": _count(len(extra)),
+            "max_points": MAX_POINTS}
 
 
 def _paper(ctx, doc) -> None:
@@ -279,7 +338,7 @@ def progress(cal, d: str, o: dict) -> dict:
     """一个对象走到第几个周频期、看点在第几期。只用日历和预登记的常数，不读分数和标签。"""
     first, h, seg, looks, dmin = o.get("first_as_of"), o.get("h_td"), o.get("segment_weeks"), o.get("looks"), o.get("d_min_weeks")
     ints = [h, seg, *(looks if isinstance(looks, list) else [None])]
-    if (not isinstance(first, str) or not wl.DATE_RE.match(first) or not isinstance(looks, list) or not 1 <= len(looks) <= MAX_LOOKS
+    if (not isinstance(first, str) or not DATE_RE.match(first) or not isinstance(looks, list) or not 1 <= len(looks) <= MAX_LOOKS
             or any(isinstance(x, bool) or not isinstance(x, int) or not 1 <= x <= 1000 for x in ints) or looks != sorted(set(looks))):
         raise Unavailable("预登记常数的格式不对，进度没有给出")
     try:

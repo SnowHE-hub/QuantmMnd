@@ -54,17 +54,19 @@ SPLIT = WINDOW[30]                                                              
 SUSPENDED = WINDOW[10:13]                                                           # 600000.SH 停牌三天
 
 
-def _index_frame(days: list[str]) -> pd.DataFrame:
-    close = [4000.0 + 7.0 * i + 13.0 * math.sin(i) for i in range(len(days))]
-    return pd.DataFrame({"ts_code": "000300.SH", "trade_date": [d.replace("-", "") for d in days], "open": [c - 3.0 for c in close], "close": close})
+def _index_frame(days: list[str], dip: str | None = None) -> pd.DataFrame:
+    close = [(4000.0 + 7.0 * i + 13.0 * math.sin(i)) * (0.9 if d == dip else 1.0) for i, d in enumerate(days)]
+    # 开盘和收盘拉开差距，而且每天不一样（Judge J16）：开盘恒等于收盘减 3 时，拿开盘价当收盘价算出来的线四位小数内看不出差别
+    opens = [c * (1 + 0.004 * math.cos(1.7 * i)) - 3.0 for i, c in enumerate(close)]
+    return pd.DataFrame({"ts_code": "000300.SH", "trade_date": [d.replace("-", "") for d in days], "open": opens, "close": close})
 
 
-def write_ledger(paths: src.Paths, days: list[str], factors: dict, trades: dict | None = None) -> None:
+def write_ledger(paths: src.Paths, days: list[str], factors: dict, trades: dict | None = None, dip: str | None = None) -> None:
     """合成的纸面账本、指数和与之对得上的 paper_control.json。金额金丝雀埋在净值、成交额和导出不读的现金列里。"""
     trades = TRADES if trades is None else trades
     idx_days = [d for d in LONG if days[0] <= d <= "2026-11-13"]                     # 指数比账本多几天：数据日之后的不许带出去
     other = pd.DataFrame({"ts_code": "000905.SH", "trade_date": [d.replace("-", "") for d in idx_days], "open": 1.0, "close": 987654.32})
-    pd.concat([_index_frame(idx_days), other]).to_parquet(paths.lake / "index_daily.parquet")
+    pd.concat([_index_frame(idx_days, dip), other]).to_parquet(paths.lake / "index_daily.parquet")
     idx = series.read_index(paths.lake)
     exec_cfg = yaml.safe_load(pcm.FORMAL.read_text(encoding="utf-8"))["execution"]
     rep = paper_control(D)
@@ -79,9 +81,30 @@ def write_ledger(paths: src.Paths, days: list[str], factors: dict, trades: dict 
         tr.to_parquet(d / "trades.parquet")
         ctl = pcm.replay(pd.DatetimeIndex(pd.to_datetime(days)), base, pcm.net_flows(tr), idx, exec_cfg)
         rep["tiers"][key] |= {"account_ret": eq[-1] / base - 1, "control_ret": float(ctl["equity"].iloc[-1] / base - 1), "start": days[0], "end": days[-1],
-                              "n_days": len(days)}
+                              "n_days": len(days), "account_max_dd": max_dd(eq), "control_max_dd": max_dd([float(x) for x in ctl["equity"]]),
+                              "full_hs300_ret": (full_line(key, days, trades[key], idx)[-1] - 1) if trades[key] else None,
+                              "first_trade": trades[key][0][0] if trades[key] else None}
     p = paths.data_root / "v2/paper_control" / days[-1] / "paper_control.json"
     p.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
+
+
+def max_dd(levels: list[float]) -> float:
+    """最大回撤的独立算法（不用 pandas）：相对此前最高点，小数。"""
+    out, peak = 0.0, -math.inf
+    for x in levels:
+        peak = max(peak, x)
+        out = min(out, x / peak - 1)
+    return out
+
+
+def full_line(key: str, days: list[str], trades: list, idx: pd.DataFrame) -> list[float]:
+    """满仓指数的独立手算：首笔成交日之前是 1；之后是 (1 − 费用占比) × 当天收盘 ÷ 首笔成交日开盘。费用 = 佣金（有最低）加 5 bp 滑点。"""
+    cfg = yaml.safe_load(pcm.FORMAL.read_text(encoding="utf-8"))["execution"]
+    base = BASE[key]
+    fee = max(float(cfg["commission_rate"]) * base, float(cfg["min_commission"])) + 5.0 / 1e4 * base
+    first = min(t[0] for t in trades)
+    px0 = float(idx.at[pd.Timestamp(first), "open"])
+    return [1.0 if d < first else (base - fee) / base * float(idx.at[pd.Timestamp(d), "close"]) / px0 for d in days]
 
 
 def stock_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -177,7 +200,8 @@ def test_paper_series_is_a_normalised_index_starting_at_one(world):
     assert s["tiers"]["paper_b"]["account_dd_pct"] == dd_pct(FACTORS["aum_1e6"])
     for t in s["tiers"].values():
         assert t["account"][0] == 1.0 and t["control"][0] == 1.0 and t["account_dd_pct"][0] == 0.0
-        assert all(len(v) == 8 for v in t.values()) and all(x <= 0 for x in t["account_dd_pct"] + t["control_dd_pct"])
+        assert all(len(v) == 8 for v in t.values() if v is not None) and all(x <= 0 for x in t["account_dd_pct"] + t["control_dd_pct"])
+        assert sorted(t) == ["account", "account_dd_pct", "control", "control_dd_pct", "full_index"]
         for v in t["account"] + t["control"]:
             assert v == round(v, 4)
         for v in t["account_dd_pct"] + t["control_dd_pct"]:
@@ -212,12 +236,39 @@ def test_paper_control_line_is_the_mirror_account_from_the_shared_code(world):
     assert s["tiers"]["paper_b"]["control"] == hand
 
 
-def test_benchmark_is_the_full_index_normalised_to_the_first_day_and_stops_at_the_data_day(world):
+def test_full_index_line_is_the_same_quantity_as_full_hs300_ret(world):
+    """增补 A3：满仓指数线和旁边的 full_hs300_ret 是同一口径（首笔成交日开盘全部买入、扣费），最后一点就是那个数。"""
     export(world)
-    s = paper(world)["data"]["series"]
-    close = _index_frame([d for d in LONG if "2026-10-28" <= d <= "2026-11-13"])["close"].tolist()
-    assert s["benchmark"] == [round(c / close[0], 4) for c in close[:8]] and len(s["benchmark"]) == len(s["dates"])
-    assert s["benchmark_name"] == series.BENCHMARK_NAME and s["dates"][-1] == D          # 指数文件里 11-06 之后还有行，没有带出来
+    pp = paper(world)["data"]
+    s = pp["series"]
+    assert "benchmark" not in s and "benchmark_name" not in s and s["full_index_name"] == series.FULL_INDEX_NAME and s["dates"][-1] == D
+    idx = series.read_index(world.lake)
+    for key, name in (("aum_1e5", "paper_a"), ("aum_1e6", "paper_b")):
+        line = s["tiers"][name]["full_index"]
+        assert line == [round(x, 4) for x in full_line(key, LEDGER_DAYS, TRADES[key], idx)] and line[0] == 1.0 and line[1] != 1.0
+        assert abs(line[-1] - 1 - pp["tiers"][name]["full_hs300_ret"]) < 6e-5
+        # Judge J16：线上每一天用的是当天收盘，不是当天开盘。两种算法在合成数据上至少有 4 天差到四位小数以上
+        first = TRADES[key][0][0]
+        scale = line[LEDGER_DAYS.index(first)] / float(idx.at[pd.Timestamp(first), "close"])
+        by_open = [1.0 if d < first else round(scale * float(idx.at[pd.Timestamp(d), "open"]), 4) for d in LEDGER_DAYS]
+        assert sum(a != b for a, b in zip(line, by_open, strict=True)) >= 4
+    # 手算一个数：10-29 开盘买入，费用是万分之 2.5 的佣金加 5 bp 滑点；到 11-06 收盘
+    frame = _index_frame([d for d in LONG if "2026-10-28" <= d <= "2026-11-13"])
+    want = (1 - 0.00025 - 0.0005) * frame["close"].iloc[7] / frame["open"].iloc[1]
+    assert s["tiers"]["paper_b"]["full_index"][-1] == round(want, 4)
+    # 旧口径（从账本第一天收盘起算、不扣费）是另一个数
+    assert abs(frame["close"].iloc[7] / frame["close"].iloc[0] - want) > 1e-4
+    # 没有成交的那一档：汇总数是空，线也是空，不是一条 1.0 的平线
+    assert s["tiers"]["paper_c"]["full_index"] is None and pp["tiers"]["paper_c"]["full_hs300_ret"] is None
+
+
+def test_deepest_drawdown_on_the_chart_equals_the_summary_number(world):
+    export(world)
+    pp = paper(world)["data"]
+    for name, t in pp["series"]["tiers"].items():
+        assert abs(min(t["account_dd_pct"]) / 100 - pp["tiers"][name]["account_max_dd"]) < 6e-5
+        assert abs(min(t["control_dd_pct"]) / 100 - pp["tiers"][name]["control_max_dd"]) < 6e-5
+    assert pp["tiers"]["paper_a"]["account_max_dd"] == max_dd(FACTORS["aum_1e5"]) and pp["series"]["extra_points"] == 0
 
 
 def test_no_money_figure_from_the_paper_ledger_leaves_the_process(world, tmp_path):
@@ -254,7 +305,8 @@ def test_range_guard_refuses_anything_that_is_not_a_ratio():
 
 
 @pytest.mark.parametrize("label", ["meta_base_wrong", "summary_account", "summary_control", "tier_dates", "ledger_older", "no_ledger", "no_index",
-                                   "index_gap", "bad_trades"])
+                                   "index_gap", "bad_trades", "daily_older", "summary_dd", "summary_control_dd", "summary_full",
+                                   "summary_full_missing", "summary_full_extra", "key_newline"])
 def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(world, label):
     led = world.data_root / "ledger"
     pcp = world.data_root / "v2/paper_control" / D / "paper_control.json"
@@ -277,18 +329,37 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
     elif label == "index_gap":
         x = pd.read_parquet(world.lake / "index_daily.parquet")
         x[x["trade_date"] != "20261103"].to_parquet(world.lake / "index_daily.parquet")
+    elif label == "daily_older":                   # Judge J23：meta 说是数据日，日序列却停在前一天
+        df = pd.read_parquet(led / "formal_aum_1e5/daily.parquet").iloc[:-1]
+        df.to_parquet(led / "formal_aum_1e5/daily.parquet")
+    elif label == "summary_dd":
+        rep["tiers"]["aum_1e5"]["account_max_dd"] -= 0.0002
+    elif label == "summary_control_dd":
+        rep["tiers"]["aum_1e6"]["control_max_dd"] -= 0.0002
+    elif label == "summary_full":
+        rep["tiers"]["aum_1e6"]["full_hs300_ret"] += 0.0002
+    elif label == "summary_full_missing":
+        rep["tiers"]["aum_1e5"]["full_hs300_ret"] = None
+    elif label == "summary_full_extra":            # 没有成交的那一档，汇总数却有满仓指数
+        rep["tiers"]["aum_1e7"]["full_hs300_ret"] = 0.01
+    elif label == "key_newline":                   # 档名末尾带换行：不认，不去拼路径
+        rep["tiers"]["aum_1e7\n"] = rep["tiers"].pop("aum_1e7")
     elif label == "bad_trades":
         (led / "formal_aum_1e5/trades.parquet").write_bytes(b"not parquet 987654.32")
     pcp.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
     res = export(world)
     pp = paper(world)
-    assert res["blocked"] == [] and pp["status"] == "ok" and sorted(pp["data"]["tiers"]) == ["paper_a", "paper_b", "paper_c"]
+    assert res["blocked"] == [] and pp["status"] == "ok" and len(pp["data"]["tiers"]) == 3
     assert pp["data"]["series"] is None and pp["data"]["series_note"] and pp["data"]["series_note"] != series.PAPER_NOTE
     assert find_violation(pp) is None
     for bad in ("/", "parquet", "987654", "formal", "aum"):
         assert bad not in pp["data"]["series_note"], pp["data"]["series_note"]
     want = {"ledger_older": f"停在 {PREV}", "no_ledger": "没有纸面账本", "no_index": "没有指数行情", "tier_dates": "日期不一样",
-            "summary_account": "对不上", "summary_control": "对不上", "meta_base_wrong": "对不上", "index_gap": "ValueError", "bad_trades": "（"}
+            "summary_account": "最后一点和汇总数对不上", "summary_control": "最后一点和汇总数对不上", "meta_base_wrong": "对不上",
+            "index_gap": "ValueError", "bad_trades": "（", "daily_older": f"日序列没有到 {D}", "summary_dd": "最大回撤和汇总数对不上",
+            "summary_control_dd": "最大回撤和汇总数对不上", "summary_full": "满仓指数线的最后一点和汇总数对不上",
+            "summary_full_missing": "满仓指数线的最后一点和汇总数对不上", "summary_full_extra": "满仓指数线的最后一点和汇总数对不上",
+            "key_newline": "没有纸面账本"}
     assert want[label] in pp["data"]["series_note"]
 
 
@@ -314,9 +385,64 @@ def test_long_history_is_capped_at_260_points_and_drawdown_comes_from_the_full_s
     assert s["n_days"] == 600 and s["sampled_every"] == 3 and s["n_points"] == len(s["dates"]) == 201 <= s["max_points"] == 260
     assert s["dates"][0] == days[0] and s["dates"][-1] == D and s["dates"][1:] == days[2::3]
     a = s["tiers"]["paper_a"]
-    assert all(len(v) == 201 for v in a.values()) and len(s["benchmark"]) == 201
+    assert all(len(v) == 201 for v in a.values() if v is not None) and a["full_index"] is None and s["extra_points"] == 0
     assert a["account"][0] == 1.0 and a["account"][-1] == round(f[599], 4)
     assert a["account_dd_pct"][-1] == round((f[599] / 1.5 - 1) * 100, 2) < -29 and a["account_dd_pct"][-2] == 0.0
+
+
+def test_sampling_keeps_the_deepest_drawdown_day_of_every_account_and_control(tmp_path):
+    """增补 A2（Judge P3-2）：超过 260 天抽点时，每档账户和对照回撤最深的那一天一定在图上，图上的最小值就是旁边的最大回撤。"""
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - 599:LONG.index(D) + 1]
+    troughs = {"aum_1e5": 301, "aum_1e6": 402, "aum_1e7": 502}                 # 都不在等间隔抽到的下标上（599 − i 不是 3 的倍数）
+    factors = {}
+    for key, i in troughs.items():
+        f = [1.0 + 0.0001 * j for j in range(600)]
+        f[i] = 0.6
+        factors[key] = f
+    trades = {k: [(days[5], "buy", 0.9)] for k in BASE}
+    write_ledger(paths, days, factors, trades, dip=days[250])                # 指数在第 250 天（也不在网格上）跌一成：对照最深的那天
+    export(paths)
+    pp = paper(paths)["data"]
+    s = pp["series"]
+    assert s["n_days"] == 600 and s["sampled_every"] == 3 and 1 <= s["extra_points"] <= 6 and s["n_points"] == len(s["dates"]) == 201 + s["extra_points"] <= 260
+    assert s["dates"] == sorted(s["dates"]) and s["dates"][0] == days[0] and s["dates"][-1] == D
+    grid = set(days[2::3]) | {days[0]}
+    assert grid < set(s["dates"]) and {days[i] for i in (*troughs.values(), 250)} == set(s["dates"]) - grid and s["extra_points"] == 4
+    for (key, i), name in zip(troughs.items(), ("paper_a", "paper_b", "paper_c"), strict=True):
+        t = s["tiers"][name]
+        at = s["dates"].index(days[i])
+        assert t["account"][at] == 0.6 and t["account_dd_pct"][at] == min(t["account_dd_pct"]) == round((0.6 / factors[key][i - 1] - 1) * 100, 2)
+        assert abs(min(t["account_dd_pct"]) / 100 - pp["tiers"][name]["account_max_dd"]) < 6e-5
+        assert abs(min(t["control_dd_pct"]) / 100 - pp["tiers"][name]["control_max_dd"]) < 6e-5
+        assert t["control_dd_pct"][s["dates"].index(days[250])] == min(t["control_dd_pct"]) < -5
+        assert all(len(v) == s["n_points"] for v in t.values())
+    assert find_violation(paper(paths)) is None
+
+
+def test_extra_points_never_push_the_series_over_the_cap(tmp_path):
+    """519 天：按 260 个点的预算等间隔抽正好是 260 个，再加最深的那几天就超了。等间隔那部分要先让出位置。"""
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - 518:LONG.index(D) + 1]
+    assert len(series.sample_indices(519, 260)[0]) == 260
+    troughs = {"aum_1e5": 103, "aum_1e6": 205, "aum_1e7": 307}                 # 518 − i 既不是 2 的倍数也不是 3 的倍数：哪种步长都抽不到
+    factors = {}
+    for key, i in troughs.items():
+        f = [1.0 + 0.0001 * j for j in range(519)]
+        f[i] = 0.7
+        factors[key] = f
+    write_ledger(paths, days, factors, {k: [] for k in BASE})
+    export(paths)
+    s = paper(paths)["data"]["series"]
+    assert s is not None and s["n_days"] == 519 and s["n_points"] == len(s["dates"]) <= 260 and s["extra_points"] >= 1
+    assert {days[i] for i in troughs.values()} <= set(s["dates"])
+    assert [min(t["account_dd_pct"]) < -29 for t in s["tiers"].values()] == [True] * 3
+
+
+@pytest.mark.parametrize("n", [261, 300, 508, 509, 600, 1000, 5000])
+def test_sampling_budget_leaves_room_for_six_extra_points(n):
+    keep, _step = series.sample_indices(n, 254)
+    assert len(keep) + 6 <= 260 and keep[0] == 0 and keep[-1] == n - 1
 
 
 @pytest.mark.parametrize("n", [1, 2, 259, 260, 261, 519, 520, 521, 777, 1000, 5000, 67601])
@@ -440,6 +566,16 @@ def test_progress_counts_weekly_points_and_matured_labels_by_calendar_only(d, el
     assert p["next_look"] == p["looks"][0]
 
 
+def test_next_look_is_strictly_after_the_matured_count():
+    """Judge J06：到期的期数恰好等于某个看点的期数时，下一个看点是后面那个，不是这一个。"""
+    cal = Calendar([str(x.date()) for x in pd.bdate_range("2026-10-01", "2029-12-31")])
+    i0 = cal.index("2026-10-14")
+    for matured, k in ((15, 4), (16, 8), (17, 8), (31, 8), (32, 12), (48, 16), (63, 16)):
+        p = series.progress(cal, cal.days[i0 + 5 * (matured - 1) + 20], ENS20)
+        assert p["matured"] == matured and p["next_look"]["k"] == k and p["next_look"]["at"] > matured
+    assert series.progress(cal, cal.days[i0 + 5 * 63 + 20], ENS20)["next_look"] is None             # 到期 64 期：最后一个看点也过了
+
+
 def test_progress_look_dates_and_the_end_of_the_calendar():
     cal = Calendar(LONG)
     p = series.progress(cal, D, ENS20)
@@ -500,7 +636,8 @@ def test_progress_is_calendar_only_no_model_outputs_are_opened(world, tmp_path):
 
 # ---------------------------------------------------------------------------- 隐私闸
 def test_every_fixed_note_and_the_new_blocks_pass_the_privacy_gate(world):
-    for name in ("PAPER_NOTE", "BENCHMARK_NAME", "PRICES_NOTE", "PROGRESS_NOTE", "BLOCKED", "OUT_OF_RANGE"):
+    assert find_violation({"x": build.NO_PRICES}) is None and "不读行情" not in build.NO_PRICES and "新版手机" in series.PRICES_NOTE
+    for name in ("PAPER_NOTE", "FULL_INDEX_NAME", "PRICES_NOTE", "PROGRESS_NOTE", "BLOCKED", "OUT_OF_RANGE"):
         assert find_violation({"x": getattr(series, name)}) is None, name
     res = export(world)
     assert res["blocked"] == []
@@ -536,7 +673,7 @@ def test_how_the_privacy_gate_treats_closes_and_index_numbers(label, obj, hit):
 
 
 def test_a_block_that_fails_the_gate_is_dropped_without_taking_the_host_file_down(world, monkeypatch):
-    monkeypatch.setattr(series, "BENCHMARK_NAME", "规模 30万元")
+    monkeypatch.setattr(series, "FULL_INDEX_NAME", "规模 30万元")
     real = series.stock_marks
     monkeypatch.setattr(series, "stock_marks", lambda ctx, t, days: real(ctx, t, days) + ([{"date": D, "sections": ["成本 12.5 元"]}] if t == "600109.SH" else []))
     res = export(world)
@@ -548,6 +685,143 @@ def test_a_block_that_fails_the_gate_is_dropped_without_taking_the_host_file_dow
     assert stock(world, "600000.SH")["data"]["prices"]["n_points"] == 57
     blob = text_blob(world.out_root)
     assert "30万".encode() not in blob and "12.5 元".encode() not in blob
+
+
+# ---------------------------------------------------------------------------- 数值边界：只看导出结果（增补 A1，Judge P3-1）
+def assert_exported_numbers_are_ratios(root: Path) -> dict:
+    """只看导出的文件，不调用 series.py 的任何检查：三块里的每个数都在比值、百分比、期数的范围里，起点是 1.0000 或 0.0。"""
+    seen = {"series": 0, "prices": 0, "progress": 0}
+    for path in sorted(root.rglob("*.json")):
+        d = json.loads(path.read_bytes())
+        data = d.get("data") if isinstance(d, dict) else None
+        if not isinstance(data, dict):
+            continue
+        s = data.get("series")
+        if isinstance(s, dict):
+            seen["series"] += 1
+            n = len(s["dates"])
+            assert 1 <= n == s["n_points"] <= 260 and s["dates"] == sorted(set(s["dates"])), path
+            for t in s["tiers"].values():
+                for k in ("account", "control", "full_index"):
+                    if t[k] is not None:
+                        assert len(t[k]) == n and t[k][0] == 1.0 and all(isinstance(x, float) and 0.01 <= x <= 100 for x in t[k]), (path, k)
+                for k in ("account_dd_pct", "control_dd_pct"):
+                    assert len(t[k]) == n and t[k][0] == 0.0 and all(isinstance(x, float) and -100 <= x <= 0 for x in t[k]), (path, k)
+        p = data.get("prices")
+        if isinstance(p, dict):
+            seen["prices"] += 1
+            assert 2 <= len(p["dates"]) == len(p["pct"]) == p["n_points"] <= 60 and p["pct"][0] == 0.0, path
+            assert all(isinstance(x, float) and -99.99 <= x <= 5000 for x in p["pct"]) and len(p["marks"]) <= 60, path
+        for row in data.get("rows") or []:
+            g = row.get("progress") if isinstance(row, dict) else None
+            if isinstance(g, dict):
+                seen["progress"] += 1
+                nums = [g["elapsed"], g["matured"], g["total"], *(m["at"] for m in g["looks"]), *(m["k"] for m in g["looks"])]
+                assert all(type(x) is int and 0 <= x <= 100000 for x in nums) and g["matured"] <= g["elapsed"], path
+
+        def walk(x, where, path=path):               # 兜底：这三块里没有任何一个数的绝对值到 1e5（金额的量级）
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    walk(v, f"{where}.{k}")
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v, where)
+            elif isinstance(x, (int, float)) and not isinstance(x, bool):
+                assert abs(x) <= 100000, (path, where)
+        walk({"series": s, "prices": p, "progress": [r.get("progress") for r in data.get("rows") or [] if isinstance(r, dict)]}, "")
+    return seen
+
+
+def test_exported_numbers_are_within_bounds_judged_from_the_files_alone(world, tmp_path):
+    export(world)
+    assert assert_exported_numbers_are_ratios(world.out_root / D) == {"series": 1, "prices": 3, "progress": 2}
+    # 这条断言自己拦得住坏数：把导出文件里的一个数改掉，它要变红
+    p = world.out_root / D / "judge/paper_summary.json"
+    for old, new in (('"account": [\n      1.0,', '"account": [\n      123400.0,'), ('"account": [\n      1.0,', '"account": [\n      0.9999,')):
+        bad = tmp_path / "bad" / new[-9:-1].strip()
+        (bad / "judge").mkdir(parents=True)
+        text = p.read_text(encoding="utf-8")
+        assert old in text
+        (bad / "judge/paper_summary.json").write_text(text.replace(old, new, 1), encoding="utf-8")
+        with pytest.raises(AssertionError):
+            assert_exported_numbers_are_ratios(bad)
+
+
+def test_finished_blocks_are_checked_again_even_when_the_first_check_is_bypassed(world, monkeypatch):
+    """增补 A1：生成时的范围检查（_nums）被绕过时，写入前的 check_block 还在：整块不给，宿主文件照常。"""
+    monkeypatch.setattr(series, "_nums", lambda values, check, digits: [float(v) * 123400.0 for v in values])
+    res = export(world)
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    pp = paper(world)
+    assert pp["status"] == "ok" and pp["data"]["series"] is None and pp["data"]["series_note"] == series.OUT_OF_RANGE
+    st = stock(world, "600109.SH")
+    assert st["status"] == "ok" and st["data"]["prices"] is None and st["data"]["prices_note"] == series.OUT_OF_RANGE
+    assert b"123400" not in text_blob(world.out_root)
+    assert_exported_numbers_are_ratios(world.out_root / D)
+
+
+def _good_blocks(world) -> dict:
+    export(world)
+    return {"series": paper(world)["data"]["series"], "prices": stock(world, "600109.SH")["data"]["prices"],
+            "progress": doc(world, "judge/scoreboard.json")["data"]["rows"][0]["progress"]}
+
+
+BAD_BLOCKS = [
+    ("series", lambda b: b["tiers"]["paper_a"]["account"].__setitem__(0, 0.9999)),          # 起点不是 1.0000
+    ("series", lambda b: b["tiers"]["paper_a"]["account"].__setitem__(3, 123244.5)),        # 没归一化的数
+    ("series", lambda b: b["tiers"]["paper_b"]["control"].__setitem__(2, 1)),               # 整数混进净值线
+    ("series", lambda b: b["tiers"]["paper_b"]["control"].__setitem__(2, float("nan"))),
+    ("series", lambda b: b["tiers"]["paper_a"]["full_index"].__setitem__(5, 100.01)),
+    ("series", lambda b: b["tiers"]["paper_c"]["account_dd_pct"].__setitem__(4, 0.01)),     # 回撤是正的
+    ("series", lambda b: b["tiers"]["paper_c"]["account_dd_pct"].__setitem__(0, -0.5)),     # 回撤的起点不是 0
+    ("series", lambda b: b["tiers"]["paper_a"]["control_dd_pct"].pop()),                    # 长度对不上
+    ("series", lambda b: b["dates"].reverse()),
+    ("series", lambda b: b["dates"].__setitem__(1, "2026-10-29\n")),
+    ("series", lambda b: b.__setitem__("n_points", 261)),
+    ("series", lambda b: b.__setitem__("tiers", {})),
+    ("series", lambda b: b["tiers"]["paper_a"].pop("control")),
+    ("prices", lambda b: b["pct"].__setitem__(0, 0.01)),                                   # 第一天不是 0
+    ("prices", lambda b: b["pct"].__setitem__(7, 5000.01)),
+    ("prices", lambda b: b["pct"].__setitem__(7, 12)),
+    ("prices", lambda b: b["dates"].pop()),
+    ("prices", lambda b: b.__setitem__("marks", [{}] * 61)),
+    ("progress", lambda b: b.__setitem__("matured", b["elapsed"] + 1)),
+    ("progress", lambda b: b.__setitem__("total", 63)),
+    ("progress", lambda b: b.__setitem__("elapsed", 4.0)),
+    ("progress", lambda b: b["looks"].reverse()),
+    ("progress", lambda b: b.__setitem__("elapsed", 100001)),
+    ("nonsense", lambda b: None),
+]
+
+
+@pytest.mark.parametrize("i", range(len(BAD_BLOCKS)))
+def test_check_block_refuses_malformed_blocks(world, i):
+    import copy
+    good = _good_blocks(world)
+    for key, block in good.items():
+        assert series.check_block(key, copy.deepcopy(block)) == block
+    key, damage = BAD_BLOCKS[i]
+    block = copy.deepcopy(good.get(key, good["series"]))
+    damage(block)
+    with pytest.raises(series.Unavailable, match="不在允许的范围里"):
+        series.check_block(key, block)
+
+
+def test_key_and_date_patterns_end_with_z_and_accept_ascii_digits_only():
+    assert series.TIER_KEY_RE.pattern.endswith(r"\Z") and series.DATE_RE.pattern.endswith(r"\Z") and r"\d" not in series.DATE_RE.pattern
+    assert series.TIER_KEY_RE.match("aum_1e5") and not series.TIER_KEY_RE.match("aum_1e5\n") and not series.TIER_KEY_RE.match("aum_１e5")
+    assert series.DATE_RE.match("2026-10-14") and not series.DATE_RE.match("2026-10-14\n") and not series.DATE_RE.match("２０２６-10-14")
+    with pytest.raises(series.Unavailable):
+        series.progress(Calendar(LONG), D, ENS20 | {"first_as_of": "2026-10-14\n"})
+
+
+def test_a_stock_the_series_step_never_reached_keeps_an_accurate_note(world, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(series, "_stocks", boom)
+    export(world)
+    d = stock(world, "600109.SH")["data"]
+    assert d["prices"] is None and d["prices_note"] == build.NO_PRICES == "走势没有导出：图表序列这一步没有处理到这只票"
 
 
 # ---------------------------------------------------------------------------- 出错不连累
@@ -758,6 +1032,13 @@ def test_real_lake_sixty_day_series_for_public_tickers(capsys):
     assert got["dates"] == m["date"].tolist() and got["pct"] == [round((x / adj[0] - 1) * 100, 2) + 0.0 for x in adj]
     idx = series.read_index(REAL_LAKE)
     assert all(pd.Timestamp(x) in idx.index for x in window[-13:])
+    # 增补 A3：满仓指数的口径。10-29 开盘买入、扣 7.5 bp、到 11-13 收盘 = Judge 报告里的 full_hs300_ret −1.5261%；
+    # 旧口径（10-28 收盘起算、不扣费）是 −1.65%。差别就是起点隔了一个隔夜，加上费用
+    o, c0, c1 = float(idx.at[pd.Timestamp("2026-10-29"), "open"]), float(idx.at[pd.Timestamp("2026-10-28"), "close"]), float(
+        idx.at[pd.Timestamp("2026-11-13"), "close"])
+    new, old = (1 - 0.00075) * c1 / o - 1, c1 / c0 - 1
+    assert round(new * 100, 4) == -1.5261 and round(old * 100, 2) == -1.65
     with capsys.disabled():
         print(f"\n[S1 真实 lake] 数据日 {d}；5 只票读行情 {took:.2f} 秒；峰值常驻内存 {rss0 / 1024:.0f} → {rss1 / 1024:.0f} MB；"
-              f"每只票 prices 的字节数 {sizes}；600519.SH 点数 {got['n_points']}，区间 {min(got['pct'])} ~ {max(got['pct'])}%")
+              f"每只票 prices 的字节数 {sizes}；600519.SH 点数 {got['n_points']}，区间 {min(got['pct'])} ~ {max(got['pct'])}%；"
+              f"满仓指数：新口径 {new * 100:.4f}%，旧口径 {old * 100:.4f}%，隔夜 {(o / c0 - 1) * 100:.4f}%，费用 -0.0750%")
