@@ -189,3 +189,49 @@
 | N7 | 证书在绑定之后才加载 | 证书读不了的测试 |
 | N8 | 不调监听队列 | 监听队列测试 |
 | N9 | 重新 `import socket`（P2-1 本身） | `test_mobile_gateway.py::test_c5_…` |
+
+## 13. Judge GW-D7 之后的结果（代码提交 1fa5f4d 之后补记）
+
+### 13.1 监听地址（取代第 4 节的表；第 4 节原样保留不改）
+
+| 地址 | 缺省 | `--allow-lan` |
+|---|---|---|
+| 回环 `127.0.0.0/8` | 允许，可以不带 TLS | 允许 |
+| tailnet `100.64.0.0/10` | 允许，**必须带 TLS** | 允许，必须带 TLS |
+| RFC 1918：`10/8`、`172.16/12`、`192.168/16` | **拒绝** | 允许，必须带 TLS |
+| `0.0.0.0`、`255.255.255.255`、`169.254/16`、`192.0.2/24`、`198.18/15`、组播、tailnet 段外的 `100.x`、公网地址 | 拒绝 | 仍然拒绝 |
+| 任何 IPv6 写法（`::1`、`::`、`::ffff:…`、`fd7a:115c:a1e0::/48` 这类 Tailscale 自己的 IPv6 段、`fe80::…`） | 拒绝：只支持 IPv4（监听套接字是 `AF_INET`） | 仍然拒绝 |
+
+第 4 节原表里把 `fd7a:115c:a1e0::/48` 写成“局域网 IPv6 私有地址”是错的：它是 Tailscale 自己的 IPv6 段；而且服务器是 IPv4 的，原表里“`::1` 允许”实际也绑不上。
+
+### 13.2 回归
+
+经 `heavy_run.sh`（4G）在 1fa5f4d 上跑 `test_mobile_gateway.py` 全文件、`test_mobile_gw_transport.py`、`test_mobile_deploy.py`、`test_install_prep.py`：**155 passed，0 failed**（06:40–06:42）。P2-1 那条 `test_c5_no_forwarding_whitelist_only_and_nothing_read_from_disk` 恢复通过。和 `v2/app-amounts` 试合并（`git merge-tree`）仍然只有 `__main__.py` 一处冲突，合并结果里 `transport.py` 不导入 `socket`。
+
+### 13.3 第二轮变异：29 个，全部杀死
+
+每个变异都跑上面四个测试文件（`test_mobile_gateway.py` 全文件在内），经 `heavy_run.sh`，加 `-x`：杀死就停在第一条失败的测试；没被杀死的会把四个文件全部跑完。跑完恢复原文件，工作树里只有本轮未提交的文档改动。
+
+12.3 节计划的 13 个（**13/13 杀死**），表里是第一条失败的测试（`test_mobile_gw_transport.py`，除非注明）：
+
+| # | 变异 | 第一条失败的测试 |
+|---|---|---|
+| J4 | 写之前不按“空闲时限和响应截止”重设超时 | `test_gw_d7_j4_a_response_after_a_late_request_gets_the_full_write_time` |
+| J9 | 请求中途的 `ssl.SSLError` 不吞 | `test_gw_d7_j9_a_bad_tls_record_mid_request_closes_quietly` |
+| J10 | `finish` 不显式关 TLS 套接字 | `test_gw_d7_j10_tls_sockets_are_closed_explicitly` |
+| J18 | 服务文件 `Restart=no` | T9 |
+| N1 | 去掉写响应的总时限 | `test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline` |
+| N2 | `--allow-lan` 退回放行所有 `is_private` | T7 |
+| N3 | 接受 IPv6 | T7 |
+| N4 | 安装脚本不接受 400 的私钥 | `test_mobile_deploy.py::test_gw_d7_install_checks_certificate_files_precisely` |
+| N5 | 安装脚本不检查证书能不能读 | 同上 |
+| N6 | 等待脚本去掉 `timeout 5` | `test_gw_d7_wait_script_does_not_hang_on_a_stuck_ip` |
+| N7 | 证书在绑定之后才加载 | `test_t7_bad_certificate_leaves_no_bound_port` |
+| N8 | 不调监听队列 | `test_gw_d7_listen_backlog_is_raised` |
+| N9 | `transport.py` 重新 `import socket`（P2-1 本身） | `test_mobile_gateway.py::test_c5_no_forwarding_whitelist_only_and_nothing_read_from_disk` |
+
+第一轮的 M1–M16 按改过的代码重新写了替换串，同样跑四个文件：**16/16 杀死**，第一条失败的测试与 12.1 节一致（M15 改成“私钥任何权限都放行”）。
+
+### 13.4 偏离 12.2 节的地方
+
+- 没有偏离。P3-6（按来源的并发上限）和限速按计划延后，理由写在 `mobile_gateway.md` 第 11 节第 8 条；P3-10 本分支不改，合并说明写在 `mobile_gateway.md` 9.5 节末尾；P3-11 ① 不查，记为遗留。

@@ -153,46 +153,76 @@ grep -n instanceIdleTimeout /mnt/c/Users/lenovo/.wslconfig            # instance
 ss -ltn | grep -v -e '127\.0\.0\.' -e '\[::1\]'     # 列出所有不在回环地址上的监听，逐个确认都是自己知道的
 ```
 
-`instanceIdleTimeout=-1` 只管“WSL 起来之后不空闲关闭”。**Windows 重启之后 WSL 不会自己起来**，要打开一次 WSL 终端（或者另外做一个登录时运行的计划任务），网关和定时任务才会跑。
+`instanceIdleTimeout=-1` 只管“WSL 起来之后不空闲关闭”。**Windows 重启之后 WSL 不会自己起来**，网关和定时任务都要等有人打开一次 WSL。所以做下面的 4.1a。
+
+### 4.1a Windows 登录时自动启动 WSL
+
+在 Windows 的“任务计划程序”里建一个**用户登录时**运行的任务（WSL 是按用户的，“系统启动时”触发不可靠）。在**普通的** PowerShell 窗口（不用管理员）里运行：
+
+```powershell
+$a = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wsl.exe" -Argument "-d Ubuntu --exec /bin/true"
+$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+Register-ScheduledTask -TaskName "QuantMind WSL at logon" -Action $a -Trigger $t -Settings $s
+```
+
+- 它只是在登录时把 WSL 拉起来（运行一次 `/bin/true` 就退出）。WSL 起来之后，因为 `instanceIdleTimeout=-1` 不会空闲关闭，用户级的 systemd（`Linger=yes`）会把网关、定时任务带起来。
+- 也可以在图形界面里建：任务计划程序 → 创建任务 → 触发器“登录时”、指定自己的用户 → 操作“启动程序” `C:\Windows\System32\wsl.exe`，参数 `-d Ubuntu --exec /bin/true` → 条件里去掉“只有在计算机使用交流电源时才启动”。
+- 验证：`Get-ScheduledTask -TaskName "QuantMind WSL at logon"` 能看到它；下次重启、登录之后，不打开任何 WSL 终端，在 PowerShell 里 `wsl -l -v` 应显示 Ubuntu 是 `Running`，过一两分钟 `wsl -d Ubuntu -e systemctl --user is-active qmm-gateway` 是 `active`（网关装好之后）。
+- 回滚：`Unregister-ScheduledTask -TaskName "QuantMind WSL at logon" -Confirm:$false`。
+- 只有登录了 Windows 才会起来：电脑重启后停在登录界面时，手机连不上。
 
 ### 4.2 Tailscale 访问规则：只放行手机到这台电脑的 8791
 
 Tailscale 缺省让 tailnet 里的任何设备访问任何设备的任何端口。网关有设备签名，但这台电脑上以后可能还有别的服务监听在 tailnet 地址上（比如 8780），所以要在管理台把其余的全部关掉。
 
+写法：**这台电脑打一个 tag（`tag:qm-gw`），手机用地址别名**。tag 跟着机器走，机器重装、地址变了规则仍然对；手机不打 tag（打了 tag 的设备会失去用户身份，Android 上也不方便）。
+
 1. **查手机的 tailnet 地址**：浏览器登录 Tailscale 管理台 <https://login.tailscale.com/admin/machines>（“Machines”页），手机那一行的 `100.x.y.z`；手机上的 Tailscale App 里也能看到。
 2. **打开策略文件**：管理台顶部的 **Access controls**（访问控制），地址 <https://login.tailscale.com/admin/acls/file>，选 JSON 编辑（“JSON editor”/“Edit file”）。
 3. **先把原来的全文复制下来**，存成电脑上的一个文本文件（例如 `D:\qm_keys\tailscale_policy_before.hujson`）。回滚时原样贴回去。
-4. **整个替换**成下面这段，把 `100.x.y.z` 换成第 1 步查到的手机地址，点 **Save**：
+4. **看原文件里有没有别的段**：`tagOwners`、`groups`、`nodeAttrs`、`autoApprovers`、出口节点或子网路由的放行等。**有就保留**，不要整份替换（整份替换会把它们一起删掉，tailnet 里其他设备之间的互访也会全部断掉）。只做两件事：
+   - **删掉缺省的“全部放行”**：`acls` 里的 `{"action": "accept", "src": ["*"], "dst": ["*:*"]}`，或者新建的 tailnet 写在 `grants` 里的 `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`；
+   - **把下面这段的内容并进去**：`tagOwners` 里加一行，`hosts` 里加一行，`acls` 里加一条，`tests` 里加一条；原来没有的段就整段加上。原文件只有缺省内容时，可以直接整份换成下面这段。
+   - 把 `100.x.y.z` 换成第 1 步查到的手机地址，`<站长的 Tailscale 登录邮箱>` 换成你登录 Tailscale 用的邮箱（只在你自己的管理台里，不要贴进任何对话），点 **Save**。
 
 ```jsonc
 {
-  // QuantMind 手机网关（D7）：只放行“手机 → 这台电脑的 8791”。没有写的一律拒绝。
+  // QuantMind 手机网关（D7）：只放行“手机 → 这台电脑的 8791（TCP）”。没有写的一律拒绝。
+  "tagOwners": {
+    "tag:qm-gw": ["<站长的 Tailscale 登录邮箱>"],   // 只有站长能给机器打这个 tag
+  },
   "hosts": {
-    "qm-pc":    "100.76.31.31",   // 这台电脑（WSL 里的 tailscaled）
-    "qm-phone": "100.x.y.z",      // 换成手机的 tailnet 地址
+    "qm-phone": "100.x.y.z",                          // 手机的 tailnet 地址
   },
   "acls": [
-    {"action": "accept", "src": ["qm-phone"], "dst": ["qm-pc:8791"]},
+    {"action": "accept", "proto": "tcp", "src": ["qm-phone"], "dst": ["tag:qm-gw:8791"]},
+    // 站长自己的其他设备如果还要访问别的东西，在这里另写明确的规则；不要写回 "*"
   ],
   "ssh": [],
   // 保存时 Tailscale 会跑一遍下面的检查，不通过就不让保存
   "tests": [
-    {"src": "qm-phone", "accept": ["qm-pc:8791"], "deny": ["qm-pc:22", "qm-pc:443", "qm-pc:5432", "qm-pc:8780", "qm-pc:8799"]},
+    {"src": "qm-phone", "proto": "tcp", "accept": ["tag:qm-gw:8791"],
+     "deny": ["tag:qm-gw:22", "tag:qm-gw:443", "tag:qm-gw:5432", "tag:qm-gw:8780", "tag:qm-gw:8799"]},
   ],
 }
 ```
 
+5. **给这台电脑打 tag**：Machines 页，这台电脑（WSL 里的 tailscaled 那一台）那一行右边的 “…” → **Edit ACL tags…** → 加上 `tag:qm-gw` → Save。要先保存上面的策略（`tagOwners` 里有这个 tag），这一步才选得到它。打了 tag 的机器缺省关闭密钥过期，与《装机记录》“电脑已关闭 key expiry”一致。
+
 要点：
 
-- **缺省的“全部放行”必须删掉。** 老的策略文件里是 `acls` 里的 `{"action": "accept", "src": ["*"], "dst": ["*:*"]}`；新建的 tailnet 可能写在 `grants` 里（`{"src": ["*"], "dst": ["*"], "ip": ["*"]}`）。上面是整个替换，两种都不会留下。
+- 用的是 grants 写法的策略文件时，把 `acls` 那一条换成 `{"src": ["qm-phone"], "dst": ["tag:qm-gw"], "ip": ["tcp:8791"]}`，效果相同。
 - 规则只按方向放行：电脑回给手机的应答自动允许，不用另写。
-- 这样写之后，tailnet 里别的设备（比如以后加进来的笔记本）连不到这台电脑的任何端口，这台电脑也连不到它们；`ssh` 留空即关掉 Tailscale SSH。要加别的访问，再写一条明确的规则。
-- 手机重新登录 Tailscale 后地址可能变，要回来改 `qm-phone`。
+- 不要写成 `"src": ["<站长邮箱>"]`：那会放行站长名下的所有设备（包括笔记本），比只放手机宽。
+- `ssh` 留空即关掉 Tailscale SSH。tailnet 里别的设备要访问这台电脑，另写一条明确的规则。
+- 手机被移除再加入 tailnet 后地址可能变，要回来改 `qm-phone`。改之前手机连不上（失效方向是安全的一边）。
+- 不想打 tag 的最简写法：`hosts` 里再加 `"qm-pc": "100.76.31.31"`，把上面所有 `tag:qm-gw` 换成 `qm-pc`，不要 `tagOwners`。
 - 保存时如果提示 `tests` 的写法不对（管理台版本不同），把 `tests` 整段删掉再保存，用下面 4.3 的手工检查代替。
 
 ### 4.3 验证访问规则生效
 
-1. **管理台预览**：Access controls 页的 **Preview rules**（预览）里选手机，只应看到 `100.76.31.31:8791` 一条。
+1. **管理台预览**：Access controls 页的 **Preview rules**（预览）里选手机，只应看到 `tag:qm-gw:8791`（TCP）一条；选别的设备，看不到这台电脑的任何端口。
 2. **手机上做反例**（最可靠，能证明“别的端口被挡”）：在 WSL 里临时开一个无害的监听，放在 tailnet 地址的另一个端口，目录是空的：
    ```bash
    d=$(mktemp -d); python3 -m http.server 8799 --bind 100.76.31.31 --directory "$d"
@@ -208,9 +238,9 @@ Tailscale 缺省让 tailnet 里的任何设备访问任何设备的任何端口�
 
 ```bash
 cd ~/projects/qmv2-integration
-bash deploy/mobile/install.sh             # 只打印：前置条件里应该有“server.crt 存在”“server.key 存在，权限 600”
+bash deploy/mobile/install.sh             # 只打印：前置条件里应该有“server.crt 存在，当前用户能读”“server.key 存在，权限 600”（400 也行）
 bash deploy/mobile/install.sh --apply     # 复制两个单元文件，daemon-reload。不启动任何东西
-systemd-analyze --user verify ~/.config/systemd/user/qmm-gateway.service    # 可选：检查写法。提示找不到 tailscaled.service 是预期的（见下）
+systemd-analyze --user verify ~/.config/systemd/user/qmm-gateway.service    # 可选：检查写法，应该什么都不输出（Judge 实测 rc=0、没有提示）
 ```
 
 服务文件里的 `After=`/`Wants=tailscaled.service` 在用户单元里不起作用（用户的 systemd 看不到系统级的 tailscaled），写着是为以后改成系统单元准备的。真正保证顺序的是 `ExecStartPre`：每秒看一次 `tailscale0` 上有没有 `100.76.31.31`，最多等 120 秒；等不到这次启动算失败，10 秒后自动再来。
@@ -249,7 +279,7 @@ systemd-analyze --user verify ~/.config/systemd/user/qmm-gateway.service    # �
 ### 4.6 重启之后还在不在（建议上线当天做）
 
 - 只重启网关：`systemctl --user restart qmm-gateway`，再做 4.5 第 4 条。
-- 重启 tailscaled：`sudo systemctl restart tailscaled`，等 `tailscale status` 正常后再做 4.5 第 4 条。**这一项没有实测过**：理论上地址回来之后网关照常收连接；如果连不上，执行 `systemctl --user restart qmm-gateway`，并告诉主控，把它写进上线手册。
+- 重启 tailscaled：`sudo systemctl restart tailscaled`，等 `tailscale status` 正常后再做 4.5 第 4 条。Judge 在私有网络命名空间里做过实验：删掉整个接口再建回、加回地址之后，同一个监听套接字照常收连接；但真实的 tailscaled 重启没有做过。如果连不上，执行 `systemctl --user restart qmm-gateway`，并告诉主控，把它写进上线手册。
 - 整个 WSL 重启（`wsl --shutdown` 会停掉 WSL 里所有东西，包括定时任务，**只在没有任务在跑的时候做**）：重新打开 WSL 终端，一两分钟后 `systemctl --user status qmm-gateway` 应该是 active。
 
 ### 4.7 回滚
@@ -257,7 +287,8 @@ systemd-analyze --user verify ~/.config/systemd/user/qmm-gateway.service    # �
 | 要撤的东西 | 怎么撤 |
 |---|---|
 | 网关 | `systemctl --user disable --now qmm-gateway.service` |
-| 访问规则 | 把 4.2 第 3 步存下的原文整个贴回 Access controls，Save |
+| 访问规则 | 把 4.2 第 3 步存下的原文整个贴回 Access controls，Save；Machines 页去掉这台电脑的 `tag:qm-gw` |
+| 登录时启动 WSL 的任务 | `Unregister-ScheduledTask -TaskName "QuantMind WSL at logon" -Confirm:$false` |
 | 单元文件 | 删掉 `~/.config/systemd/user/qmm-*.service`，`systemctl --user daemon-reload` |
 
 ---

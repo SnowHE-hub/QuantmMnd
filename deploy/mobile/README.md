@@ -14,7 +14,7 @@
 | 2 | `~/.config/qmm/` 目录 700 | 站长本人 | 安装脚本检查 |
 | 3 | `~/.config/qmm/gateway.env`，权限 600，照 `gateway.env.example` 写。三个目录都要有 | 站长本人 | 安装脚本检查 |
 | 4 | 要用心跳的话：`~/.config/qmm/heartbeat_nightly.url`、`heartbeat_export.url`，各一行地址，权限 600。**不贴进任何对话、不进仓库、不进日志** | 站长本人 | 安装脚本只看权限，不读内容 |
-| 5 | **D7：只走 Tailscale，网关直连 TLS，不用 nginx**（nginx 方案不采用，见 `docs/v2/mobile_gateway_d7.md`）。网关证书 `~/.config/qmm/tls/server.crt`、`server.key`（600）已由站长生成；tailscaled 在跑，`tailscale0` 上有 `100.76.31.31`；Tailscale 访问规则只放行手机到这台电脑的 8791 | 站长本人 | 安装脚本只看证书文件在不在、私钥的权限（不读内容）；访问规则按 `user/README.md` 第 4 步（A4）验证；网关起来之后用不带签名的请求取 `…/ops/health.json`，要拿不到（401） |
+| 5 | **D7：只走 Tailscale，网关直连 TLS，不用 nginx**（nginx 方案不采用，见 `docs/v2/mobile_gateway_d7.md`）。网关证书 `~/.config/qmm/tls/server.crt`、`server.key`（600 或 400，属主是自己，不是符号链接）已由站长生成；tailscaled 在跑，`tailscale0` 上有 `100.76.31.31`；Tailscale 访问规则只放行手机到这台电脑（`tag:qm-gw`）的 8791（TCP）；Windows 登录时启动 WSL 的计划任务已建 | 站长本人 | 安装脚本只看证书和私钥在不在、是不是真文件、能不能读、私钥的权限和属主（不读内容）；访问规则按 `user/README.md` 第 4 步（A4）验证；网关起来之后用不带签名的请求取 `…/ops/health.json`，要拿不到（401） |
 | 6 | 导出开关 `~/qm_app/export.enabled` | 站长本人，最后一步 | 先手工导出到临时目录并 `verify` 通过，再建它 |
 
 ## 文件
