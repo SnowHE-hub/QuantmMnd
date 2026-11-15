@@ -57,6 +57,11 @@ FAKE_RCLONE = textwrap.dedent('''\
         for q in sorted(d.iterdir()) if d.is_dir() else []:
             if q.is_dir():
                 print(q.name + "/")
+    elif cmd == "cat":
+        f = p(args[1])
+        if not f.is_file():
+            sys.exit(3)
+        sys.stdout.buffer.write(f.read_bytes())
     elif cmd == "purge":
         shutil.rmtree(p(args[1]))
     else:
@@ -162,11 +167,13 @@ def test_keeps_only_the_newest_dated_backups(world):
     base = remote / "cold/decision_ledger"
     for d in ("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"):
         (base / d).mkdir(parents=True)
-        (base / d / "chain.jsonl").write_text(d)
+        (base / d / "chain.jsonl").write_text('{"seq": 1}\n')                                  # 更早的备份：链是现在的前缀
     (base / "notes").mkdir()
+    (base / "2026-13-45").mkdir()                                                            # 名字不是合法日期：不计数、不删
+    (base / "2026-13-45" / "x").write_text("x")
     r = _run(world, "--keep", "3")
     assert r.returncode == 0, r.stderr
-    assert sorted(p.name for p in base.iterdir()) == ["2026-11-12", "2026-11-13", DAY, "notes"]          # 只删日期目录里最旧的
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-12", "2026-11-13", DAY, "2026-13-45", "notes"]   # 只删合法日期目录里最旧的
     assert "删掉旧备份 gdrive:cold/decision_ledger/2026-11-09" in r.stderr
 
 
@@ -179,7 +186,8 @@ def test_waits_for_the_ledger_lock_and_gives_up_without_uploading(world):
     assert not (remote / "cold/decision_ledger" / DAY).exists()
 
 
-@pytest.mark.parametrize("args", [("--date", "16-11-2026"), ("--keep", "0"), ("--dest", "gdrive:cold/"), ("--dest", "nocolon"), ("--bogus", "x")])
+@pytest.mark.parametrize("args", [("--date", "16-11-2026"), ("--date", "2026-02-30"), ("--keep", "0"), ("--dest", "gdrive:cold/"), ("--dest", "nocolon"),
+                                  ("--dest", "gdrive:."), ("--dest", "gdrive:./x"), ("--dest", "gdrive:a/../b"), ("--dest", "gdrive:a/.."), ("--bogus", "x")])
 def test_bad_arguments_exit_2(world, args):
     r = _run(world, *args)
     assert r.returncode == 2
@@ -199,3 +207,89 @@ def test_script_never_shows_rclone_config_or_debug_output():
     for bad in ("config show", "config dump", "rclone.conf", "--dump", " -vv", "--log-level DEBUG", "--log-level INFO", "set -x"):
         assert bad not in code, bad
     assert '"$RCLONE" --log-level NOTICE "$@"' in code
+
+
+# ---------------------------------------------------------------------------- Judge 复核之后（P2-1、P2-2、P3）
+def _prev(remote: Path, day: str, content: bytes) -> Path:
+    d = remote / "cold/decision_ledger" / day
+    d.mkdir(parents=True)
+    (d / "chain.jsonl").write_bytes(content)
+    return d
+
+
+@pytest.mark.parametrize(("content", "why"), [(b'{"seq": 1}\n{"seq": 2}\n{"seq": 3}\n', "短"), (b'{"seq": 9}\n', "前缀")])
+def test_monotonic_check_blocks_pruning_when_the_new_chain_is_shorter_or_rewritten(world, content, why):
+    """P2-2：一份合法但更短（或前面被改写）的链也能过 verify；这时不清理，退出码 6，好的旧备份都留着。"""
+    tmp, led, remote = world
+    olds = [_prev(remote, d, b'{"seq": 1}\n') for d in ("2026-11-01", "2026-11-02")]
+    _prev(remote, "2026-11-13", content)
+    r = _run(world, "--keep", "1")
+    assert r.returncode == 6 and "单调性不满足" in r.stderr and why in r.stderr
+    assert all(d.exists() for d in olds) and (remote / "cold/decision_ledger/2026-11-13").exists()
+    assert "单调性不满足" in (tmp / "backup.log").read_text(encoding="utf-8")
+
+
+def test_monotonic_check_passes_for_an_equal_or_longer_chain_with_the_same_prefix(world):
+    tmp, led, remote = world
+    _prev(remote, "2026-11-12", b'{"seq": 1}\n')
+    _prev(remote, "2026-11-13", b'{"seq": 1}\n{"seq": 2}\n')                                   # 和现在一样长
+    r = _run(world, "--keep", "2")
+    assert r.returncode == 0, r.stderr
+    assert "单调性通过：上一份 2026-11-13 有 2 行" in r.stderr
+    assert sorted(p.name for p in (remote / "cold/decision_ledger").iterdir()) == ["2026-11-13", DAY]
+
+
+def test_monotonic_check_fails_safe_when_the_previous_chain_cannot_be_read(world):
+    tmp, led, remote = world
+    (remote / "cold/decision_ledger/2026-11-13").mkdir(parents=True)                         # 上一份里没有 chain.jsonl
+    _prev(remote, "2026-11-01", b'{"seq": 1}\n')
+    r = _run(world, "--keep", "1")
+    assert r.returncode == 6 and (remote / "cold/decision_ledger/2026-11-01").exists()
+
+
+def test_verify_runs_on_a_copy_not_on_the_ledger_or_the_snapshot(world):
+    """P2-1：用假的 QM_PY 记下 verify 收到的 QM_DECISION_LEDGER_DIR 和工作目录。"""
+    tmp, led, remote = world
+    rec = tmp / "py_calls.txt"
+    (tmp / "bin/py").write_text('#!/bin/bash\necho "dir=$QM_DECISION_LEDGER_DIR cwd=$PWD args=$*" >> ' + str(rec) + '\necho "{}"\n')
+    (tmp / "bin/py").chmod(0o755)
+    code = tmp / "code"
+    code.mkdir()
+    r = _run(world, "--code-dir", str(code), QM_BACKUP_VERIFY_CMD="", QM_PY=str(tmp / "bin/py"))
+    assert r.returncode == 0, r.stderr
+    calls = rec.read_text().splitlines()
+    assert len(calls) == 2 and "--replay-chain verify" in calls[1] and calls[0].endswith("-m quantmind.v2.decision_ledger verify")
+    for c in calls:
+        d = c.split()[0].removeprefix("dir=")
+        assert d.endswith("/verify") and d.startswith(str(tmp) + "/qm_ledger_backup.") and str(led) not in d and "/snap" not in d
+        assert f"cwd={code}" in c
+
+
+def test_e2e_real_verify_on_a_production_shaped_ledger_leaves_it_byte_identical(tmp_path):
+    """回归：真的 verify（这个检出的代码）、生产形状的临时账本（含 status.json）。生产目录全部文件的字节和 mtime 都不变；
+    把 verify 改成在生产目录上跑（变异），status.json 会被重写，这条测试就失败。"""
+    if not Path("/home/lenovo/projects/quantmind/data/lake/trade_cal_sse_future.parquet").is_file():
+        pytest.skip("verify 读交易日历：这台机器没有 lake")
+    from test_mobile_export import make_world
+    paths = make_world(tmp_path)
+    led = paths.ledger_dir if hasattr(paths, "ledger_dir") else tmp_path / "prod/line_a_v2/v2/decision_ledger"
+    assert (led / "chain.jsonl").is_file() and (led / "status.json").is_file()
+    (led / ".lock").touch()
+    before = _snap(led)
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "rclone").write_text(FAKE_RCLONE)
+    (bin_ / "rclone").chmod(0o755)
+    import sys
+    e = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "QM_RCLONE": str(bin_ / "rclone"), "QM_PY": sys.executable,
+         "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp_path / "calls.txt"), "TMPDIR": str(tmp_path)}
+    r = subprocess.run(["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--code-dir", str(REPO),
+                        "--log", str(tmp_path / "backup.log")], capture_output=True, text=True, env=e, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert "verify（main）通过" in r.stderr
+    assert _snap(led) == before                                                               # status.json 和全部文件：字节、mtime 都不变
+    got = _remote_files(remote)
+    assert got["status.json"] == (led / "status.json").read_bytes() and got["chain.jsonl"] == (led / "chain.jsonl").read_bytes()
+

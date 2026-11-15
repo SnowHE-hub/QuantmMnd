@@ -15,8 +15,10 @@
 #   3. rclone copy 快照到 <dest>/<日期>/。
 #   4. 核对：rclone check（Drive 用 md5）；再逐个文件比 sha256：Drive 给出的 sha256 和本地快照的 sha256 一一相同；
 #      Drive 没给 sha256 的文件，下载回来算。有一个不同：退出码 4，不做清理。
-#   5. 保留最近 --keep 份：<dest> 下名字是 YYYY-MM-DD 的目录，按名字排序，只删最旧的多余几份。别的目录不动。删失败退出码 5（备份本身已经好了）。
-# 退出码：0 成功；2 参数或环境不对；3 链校验没过（没有上传）；4 上传或核对失败；5 清理旧备份失败。
+#   5. 单调性：新备份的链不能比最近一份已有备份短，前面那些行要逐字节相同；不满足就不清理，退出码 6。
+#   6. 保留最近 --keep 份：<dest> 下名字是合法日期（YYYY-MM-DD）的目录，按名字排序，只删最旧的多余几份。别的目录（包括 2026-13-45
+#      这种不合法的日期名）不计数、不删。删失败退出码 5（备份本身已经好了）。
+# 退出码：0 成功；2 参数或环境不对；3 链校验没过（没有上传）；4 上传或核对失败；5 清理旧备份失败；6 单调性不满足（新备份已上传，没有清理）。
 #
 # 不打印 token：不读、不显示 rclone 的配置；rclone 只用 NOTICE 级别的日志。日志写到 --log（缺省 ~/logs/ledger_drive_backup.log），同时打到标准错误。
 set -euo pipefail
@@ -49,11 +51,14 @@ mkdir -p "$(dirname "$LOG")"
 log() { local m; m="$(TZ=Australia/Sydney date '+%F %T') [ledger-backup] $*"; echo "$m" >> "$LOG"; echo "$m" >&2; }
 fail() { local rc=$1; shift; log "失败（退出码 $rc）：$*"; exit "$rc"; }
 
-[[ $DAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail 2 "日期要是 YYYY-MM-DD：$DAY"
+valid_day() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$1" +%F 2> /dev/null)" = "$1" ]; }   # 2026-13-45 这种不算日期
+valid_day "$DAY" || fail 2 "日期要是合法的 YYYY-MM-DD：$DAY"
 [[ $KEEP =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 1 ] || fail 2 "--keep 要是正整数：$KEEP"
 [[ $LOCK_WAIT =~ ^[0-9]+$ ]] || fail 2 "QM_BACKUP_LOCK_WAIT 要是非负整数：$LOCK_WAIT"
 [[ $DEST =~ ^[A-Za-z0-9_-]+:[^[:space:]]+$ ]] || fail 2 "--dest 要是 <remote>:<路径>：$DEST"
 case $DEST in */) fail 2 "--dest 不要以 / 结尾：$DEST" ;; esac
+dest_path=${DEST#*:}
+case "/$dest_path/" in */./*|*/../*|//) fail 2 "--dest 的路径不能是 .、..，也不能含 . 或 .. 这一级：$DEST" ;; esac
 [ -x "$RCLONE" ] || fail 2 "找不到 rclone：$RCLONE"
 [ -d "$LEDGER" ] && [ -f "$LEDGER/chain.jsonl" ] || fail 2 "账本目录不对（没有 chain.jsonl）：$LEDGER"
 case $(cd "$LEDGER" && pwd -P) in "$HOME"/.local/share/quantmind*) fail 2 "账本目录不能在个人目录下" ;; esac
@@ -133,8 +138,26 @@ if ! diff -q "$TMP/local.sha256" "$TMP/remote.sha256" > /dev/null; then
 fi
 log "sha256 核对通过：$(wc -l < "$TMP/local.sha256") 个文件；chain.jsonl $(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")"
 
-# ---- 5. 保留最近 KEEP 份（只看名字是日期的目录）
-dirs=$(rc lsf --dirs-only "$DEST" | sed 's|/$||' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort) || fail 5 "列不出 $DEST 下的备份"
+# ---- 5. 清理之前：单调性检查。账本只追加：新备份的链不能比最近一份已有备份短，前面那些行要逐字节相同。
+#      一份“合法但更短”的链（被回滚或误替换）也能过 verify；不查的话，30 天后好的备份会全部被轮换掉。不满足：不清理，退出码 6。
+listing=$(rc lsf --dirs-only "$DEST") || fail 5 "列不出 $DEST 下的备份"
+only_days() { while read -r x; do if valid_day "$x"; then echo "$x"; fi; done; }
+dirs=$(printf '%s\n' "$listing" | sed 's|/$||' | only_days | sort)   # 名字不是合法日期的目录：不计数，不删
+prev=$(printf '%s\n' "$dirs" | grep -v -x -F "$DAY" | grep . | tail -n 1 || true)
+if [ -n "$prev" ]; then
+  rc cat "$DEST/$prev/chain.jsonl" > "$TMP/prev_chain.jsonl" || fail 6 "读不到上一份备份 $prev 的 chain.jsonl，没有清理"
+  n_old=$(wc -l < "$TMP/prev_chain.jsonl")
+  n_new=$(wc -l < "$SNAP/chain.jsonl")
+  if [ "$n_new" -lt "$n_old" ]; then
+    fail 6 "单调性不满足：新链 $n_new 行，比上一份备份 $prev 的 $n_old 行短，没有清理"
+  fi
+  if ! head -n "$n_old" "$SNAP/chain.jsonl" | cmp -s - "$TMP/prev_chain.jsonl"; then
+    fail 6 "单调性不满足：新链的前 $n_old 行和上一份备份 $prev 不一致（链头前缀变了），没有清理"
+  fi
+  log "单调性通过：上一份 $prev 有 $n_old 行，新链 $n_new 行，前 $n_old 行逐字节相同"
+fi
+
+# ---- 6. 保留最近 KEEP 份（只看名字是合法日期的目录）
 n=$(printf '%s\n' "$dirs" | grep -c . || true)
 if [ "$n" -gt "$KEEP" ]; then
   printf '%s\n' "$dirs" | head -n $((n - KEEP)) | while read -r old; do
@@ -143,4 +166,4 @@ if [ "$n" -gt "$KEEP" ]; then
     log "删掉旧备份 $DEST/$old"
   done || fail 5 "删旧备份失败（新备份已经好了）"
 fi
-log "完成：$TARGET；现在有 $(rc lsf --dirs-only "$DEST" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}/$' || true) 份"
+log "完成：$TARGET；现在有 $(rc lsf --dirs-only "$DEST" | sed 's|/$||' | only_days | grep -c . || true) 份"
