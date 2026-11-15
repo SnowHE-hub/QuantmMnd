@@ -20,6 +20,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from quantmind.common import nodump
 from quantmind.line_a.f8_books import forward_grid
 from quantmind.line_a.sim_account import AccountSimulator, Market, SimConfig, board_of, lot_shares
 
@@ -267,6 +268,7 @@ def render(rep: dict, out_root: Path) -> str:
 
 
 def main() -> None:
+    nodump.harden("formal")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("--as-of", required=True)
     ap.add_argument("--data-root", type=Path, required=True)

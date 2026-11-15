@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from quantmind.common import nodump
 from quantmind.line_a.sim_account import board_of
 from quantmind.v2.exits.schema import clean
 from quantmind.v2.postmarket import evaluate as ev
@@ -372,6 +373,7 @@ def default_deps() -> PMDeps:
 
 
 def main(argv=None) -> None:
+    nodump.harden("postmarket.review")  # 最先做：关掉内存转储；失败只警告（docs/v2/nodump_desktop_api.md 第 3 节）
     ap = argparse.ArgumentParser(description="盘后复盘（只在本机运行；持仓不外发）")
     ap.add_argument("--date", required=True)
     ap.add_argument("--account", default=None)

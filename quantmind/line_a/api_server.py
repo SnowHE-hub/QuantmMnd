@@ -19,6 +19,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import PlainTextResponse
 
+from quantmind.common import nodump
+
 ROOT = Path("/home/lenovo/projects/quantmind")
 OUT = ROOT / "data/line_a_v2"
 REPO = Path(__file__).resolve().parents[2]
@@ -70,7 +72,8 @@ def _json(p: Path):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "data_root": str(ROOT), "latest_run": _date("latest")}
+    return {"ok": True, "data_root": str(ROOT), "latest_run": _date("latest"),
+            "core_dumps": "off" if nodump.is_off() else "on"}     # 现查：off 表示进程不可转储（docs/work/nodump_core_dumps.md 第 12 节）
 
 
 @app.get("/api/dates")
@@ -426,6 +429,7 @@ _mount_v2(app)
 
 
 def main() -> None:
+    nodump.harden("api_server")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8780)
     a = ap.parse_args()

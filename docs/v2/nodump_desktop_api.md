@@ -75,3 +75,11 @@ Line A 上“只警告、照常运行”的理由有两条：进程里只有写�
 
 合进 `v2/integration` 之后，从那个工作树按 `docs/work/nodump_core_dumps.md` 第 10 节的命令重启 8780（把 `W` 换成 integration 的工作树）。
 通过的样子：`/api/health` 里 `core_dumps` 是 `off`，`/api/v2/holdings/accounts` 不是 503。
+
+## 8. 实现记录（随代码提交追加）
+
+- 第 4 节第 3 条写“请求体读不出来按带持仓算”。实际上 `POST /api/v2/assistant/ask` 的请求体不是合法 JSON 时，框架在这道闸之前就回 422，处理函数不会运行，持仓不会被读；
+  闸里“读不出来按带持仓算”的分支留着兜底，测试核对的是 422 且处理函数没有被调用。
+- `/api/v2/holdings/meta` 不拦。它不打开账本，但会按路径看一眼库文件在不在、读 `PRAGMA user_version`；返回里没有任何持仓内容。
+- 闸放在 `quantmind/v2/api/__init__.py` 的 `include()`（`mount` 和测试共用的那条路径）。`tests/v2` 里自己用 `app.include_router(...)` 搭应用的测试不经过它，行为不变。
+- 判断函数和状态在 `quantmind/v2/nodump_gate.py`，只导入 `quantmind.common.nodump`。

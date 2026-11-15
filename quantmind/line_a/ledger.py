@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from quantmind.common import nodump
 from quantmind.line_a.sim_account import LOT, AccountSimulator, board_of
 
 ROOT = Path("/home/lenovo/projects/quantmind")
@@ -454,6 +455,7 @@ def accounts() -> list[dict]:
 
 
 def main() -> None:
+    nodump.harden("ledger")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["build"])
     ap.add_argument("--t052", action="store_true")
