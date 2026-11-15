@@ -1,5 +1,7 @@
 // 示例快照里后端 B5 的几份文件：个股详情目录和个股文件、记分牌、系统承诺对账、复盘。全部是编的。
 import { exCode } from './codes'
+import { sha256OfText } from '../util/sha256'
+import { COST_BASIS_MWA, PAD_BASE, PAD_ROW } from '../data/amounts'
 // 形状照 docs/v2/mobile_export.md 第 12 节，以及 v2/app-backend-b5 用它自己的合成数据导出的文件。
 // 另有一份示例的持仓比例版（mobile_gateway.md 6.4），只有白名单 hr-1 的五个字段，代码和名称都是编的。
 
@@ -209,4 +211,36 @@ export function exampleHoldings(asOf: string, gen: string): string {
     source: '站长持仓的一次性任务（比例版，字段白名单 hr-1）',
     status: 'ok',
   })
+}
+
+/**
+ * C12：示例里的持仓金额版（ha-1）。金额全是合成的，一看就是假的（88888.88、12345.67 这一类），页面上标"示例"。
+ * 和比例版配对用的哈希照后端：比例版 data.page_raw 字符串的 UTF-8 sha256。三列恒等、总数等于各行市值之和。
+ */
+export function exampleAmounts(ratioRaw: string, gen: string): string {
+  const ratio = JSON.parse(ratioRaw) as { as_of: string; data: { page_raw: string } }
+  const data = {
+    as_of: ratio.as_of,
+    currency: 'CNY',
+    format: 'ha-1',
+    holdings: [
+      { cost: '77777.77', market_value: '88888.88', ticker: '605168.SH', unrealized_pnl: '11111.11' },
+      { cost: '23456.78', market_value: '12345.67', ticker: '301297.SZ', unrealized_pnl: '-11111.11' },
+      { cost: '9999.99', market_value: null, ticker: '688593.SH', unrealized_pnl: null },
+    ],
+    cost_basis: COST_BASIS_MWA,
+    ratio_page_sha256: sha256OfText(ratio.data.page_raw),
+    scale: 2,
+    total_market_value: '101234.55',
+  }
+  return padAmounts(JSON.stringify({ as_of: ratio.as_of, data, generated_at: gen, reason: null, schema_version: 1, source: '站长持仓的一次性任务（金额版，ha-1）', status: 'ok' }))
+}
+
+/** 照后端 amounts.pad：JSON 之后补 ASCII 空格到 1024 + 192 × 行数 字节（status 不是 ok 的按 0 行） */
+export function padAmounts(json: string): string {
+  const x = JSON.parse(json) as { status?: unknown; data?: { holdings?: unknown } | null }
+  const rows = x.status === 'ok' && x.data && Array.isArray(x.data.holdings) ? x.data.holdings.length : 0
+  const n = PAD_BASE + PAD_ROW * rows - new TextEncoder().encode(json).length
+  if (n < 0) throw new Error('金额版比定长还长')
+  return json + ' '.repeat(n)
 }

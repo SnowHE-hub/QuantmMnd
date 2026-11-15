@@ -3,7 +3,7 @@ import type { Bundle } from '../src/data/snapshot'
 import type { HttpRequest, HttpResponse, Transport } from '../src/net/client'
 import { canonical, sha256Hex, verifySignature } from '../src/net/sign'
 import { TransportError } from '../src/platform/types'
-import { exampleHoldings } from '../src/fixtures/b5'
+import { exampleAmounts, exampleHoldings } from '../src/fixtures/b5'
 
 // 测试用的假网关：在进程里扮演后端网关的角色（配对、验签、防重放、时钟窗口、吊销、
 // 同步的四级路径、回执和动作）。规则照 docs/v2/mobile_gateway.md。真网关的联调见 e2e.gateway.test.ts。
@@ -27,6 +27,12 @@ export interface FakeGateway {
    * status 不是 200 时回网关的错误外层（例如 403 forbidden）。badHash 为真时响应头的哈希故意写错
    */
   holdings: { raw: string | null; status: number; badHash: boolean; noHash: boolean }
+  /**
+   * C12：持仓金额版（GET /m/v1/me/holdings_amounts.json）。capable 为假时照旧网关：签名响应不带能力标记，这条路由回 404 no_route。
+   * capable 为真时持仓响应带 X-QM-Capabilities: holdings_amounts=ha-1；raw 为 null 时回 200 加 missing
+   */
+  amounts: { raw: string | null; status: number; badHash: boolean; noHash: boolean; hashUnpadded: boolean; capable: boolean; capabilityHeader: string; noRoute: boolean }  /** C12：金额版路由被请求过几次 */
+  readonly amountsRequests: number
 }
 
 function reply(status: number, obj: unknown, headers: Record<string, string> = {}): HttpResponse {
@@ -78,7 +84,9 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
   const requests: { method: string; path: string }[] = []
   const flags = { down: false, tls: false, tamper: null as string | null, noHashHeader: false }
   const code = '0123456789abcdef0123456789abcdef'
+  let amountsRequests = 0
   const holdings = { raw: bundle.latestRaw ? exampleHoldings((JSON.parse(bundle.latestRaw) as { data_date: string }).data_date, '2026-11-26T03:31:40+08:00') : null, status: 200, badHash: false, noHash: false }
+  const amounts = { raw: holdings.raw ? exampleAmounts(holdings.raw, '2026-11-26T03:31:40+08:00') : null, status: 200, badHash: false, noHash: false, hashUnpadded: false, capable: false, capabilityHeader: 'holdings_amounts=ha-1', noRoute: false }
   let codeUsed = false
 
   const transport: Transport = async (req: HttpRequest) => {
@@ -126,7 +134,18 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
       if (holdings.raw === null) return reply(200, { generated_at: 'x', status: 'missing', reason: '持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成', data: null })
       const bytes = ENC.encode(holdings.raw)
       const h = await sha256Hex(bytes)
-      return { status: 200, headers: holdings.noHash ? { 'cache-control': 'no-store' } : { 'x-qm-sha256': holdings.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store' }, body: bytes }
+      const cap: Record<string, string> = amounts.capable ? { 'x-qm-capabilities': amounts.capabilityHeader } : {}
+      return { status: 200, headers: holdings.noHash ? { 'cache-control': 'no-store', ...cap } : { 'x-qm-sha256': holdings.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store', ...cap }, body: bytes }
+    }
+    if (req.method === 'GET' && path === '/m/v1/me/holdings_amounts.json') {
+      amountsRequests += 1
+      if (!amounts.capable || amounts.noRoute) return fail(404, '没有这个路由', 'no_route')
+      if (amounts.status !== 200) return fail(amounts.status, '没有权限', 'forbidden')
+      if (amounts.raw === null) return reply(200, { status: 'missing', reason: '持仓金额版还没有生成：金额版的开关没开、任务没有跑成，或电脑重启后还没有重新生成', data: null })
+      const bytes = ENC.encode(amounts.raw)
+      // hashUnpadded：错的网关只对去掉补齐的 JSON 算哈希（对的做法是对补齐后的完整字节算）
+      const h = await sha256Hex(amounts.hashUnpadded ? ENC.encode(amounts.raw.replace(/ +$/, '')) : bytes)
+      return { status: 200, headers: amounts.noHash ? { 'cache-control': 'no-store' } : { 'x-qm-sha256': amounts.badHash ? '0'.repeat(64) : h, 'cache-control': 'no-store' }, body: bytes }
     }
     if (req.method === 'POST' && (path === '/m/v1/me/seen' || path === '/m/v1/me/actions')) {
       try {
@@ -153,5 +172,9 @@ export async function fakeGateway(bundle: Bundle, clock: () => Date, generation 
     revoke: (id) => void revoked.add(id),
     setBundle: build,
     holdings,
+    amounts,
+    get amountsRequests() {
+      return amountsRequests
+    },
   }
 }

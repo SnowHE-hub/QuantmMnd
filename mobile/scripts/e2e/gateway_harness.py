@@ -58,6 +58,15 @@ def _guard(event, args):
 
 sys.addaudithook(_guard)
 
+# 后端 0b5ef6a 起（W23.1 第 1 条）：网关和持仓任务的命令行入口最先关掉内存转储，金额路由和任务都核对，
+# 进程还能转储就不给金额。这个联调脚本自己当入口，所以照样先关掉；旧后端没有这个模块就跳过。
+try:
+    from quantmind.v2 import nodump  # noqa: E402
+except ImportError:
+    nodump = None
+if nodump is not None and not nodump.disable():
+    raise SystemExit("关不掉内存转储：金额版不会生成")
+
 tmp = Path(tempfile.mkdtemp(prefix="qm_e2e_"))
 world = make_world(tmp)
 export(world)
@@ -141,6 +150,7 @@ def control(path: Path):
             write_info()
         elif cmd == "holdings_gone" and HOLD is not None:
             (HOLD / "users/u01/holdings_ratio.json").unlink(missing_ok=True)
+            (HOLD / "users/u01/holdings_amounts.json").unlink(missing_ok=True)   # C12：电脑重启后金额版也没有
         elif cmd == "holdings" and HOLD is not None:
             make_holdings()
         elif cmd == "export":

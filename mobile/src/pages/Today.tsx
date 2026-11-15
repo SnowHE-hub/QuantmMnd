@@ -5,6 +5,8 @@ import { RecordSheet } from '../components/RecordSheet'
 import { TodayCard, type StockFocus } from '../components/TodayCard'
 import { Bar, Dot, EmptyState, ErrorState, OfflineBar, SectionStateRow, StaleBar, StatusPill, StatusTag } from '../components/status'
 import { Group, SourceFoot } from '../components/layout'
+import { EyeButton, Money } from '../components/money'
+import { ExampleTag } from '../components/stock'
 import { IconAlert, IconCheck, IconChevronRight, IconClock } from '../components/icons'
 import type { Records } from '../data/recorder'
 import type { TodayModel, UiCard } from '../data/today'
@@ -30,7 +32,7 @@ function lastContact(sync: SyncState, localZone?: string): string {
  * 顶部"今天"概览卡（C10）：决策日、距结果可见的倒计时、产物是否到齐、待决定几条。
  * 关键数字放大；文字和 C9 以前的顶栏逐字相同（测试按原句查）。
  */
-function Top({ model, now, sync, stale, localZone, pending }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string; pending: number }) {
+function Top({ model, now, sync, stale, localZone, pending, amount }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string; pending: number; amount?: TodayAmount }) {
   const f = model.frame!
   const visibleAt = parseTs(f.result_visible_at)
   const readyAt = parseTs(f.updated_at)
@@ -86,8 +88,25 @@ function Top({ model, now, sync, stale, localZone, pending }: { model: TodayMode
           </div>
         </>
       )}
+      {amount ? (
+        // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"
+        <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-caption text-sub">
+          <span>
+            持仓总市值 <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" /> 元
+            <ExampleTag />
+          </span>
+          <EyeButton hidden={amount.hidden} onToggle={amount.onToggle} />
+        </div>
+      ) : null}
     </div>
   )
+}
+
+/** C12：今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
+export interface TodayAmount {
+  total: string | null
+  hidden: boolean
+  onToggle: () => void
 }
 
 export function Today({
@@ -101,6 +120,7 @@ export function Today({
   onSeen,
   undoWindowMs,
   onOpenStock,
+  amount,
 }: {
   model: TodayModel
   sync: SyncState
@@ -114,6 +134,8 @@ export function Today({
   undoWindowMs?: number
   /** C11：从卡片进入个股详情 */
   onOpenStock?: (ticker: string, focus: StockFocus) => void
+  /** C12：持仓总市值（没有就不画） */
+  amount?: TodayAmount
 }) {
   const [picking, setPicking] = useState<{ card: UiCard; did: Did } | null>(null)
   const [showMore, setShowMore] = useState(false)
@@ -168,7 +190,7 @@ export function Today({
     <div data-testid="today" data-view={view.kind}>
       {stale ? <StaleBar asOf={view.asOf} expected={view.expected} reason={view.reason} /> : null}
       <OfflineBar sync={sync} localZone={localZone} />
-      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} />
+      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} amount={secure === 'ok' ? amount : undefined} />
       {offline && !stale ? <div className="px-gutter pt-2 text-caption text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
       {view.kind === 'insufficient' ? (
         <Bar tone="fix">

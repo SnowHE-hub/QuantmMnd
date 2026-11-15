@@ -31,6 +31,9 @@ export default {
       c4: v('c4'),
       c5: v('c5'),
       'bar-neutral': v('bar-neutral'),
+      // C12：只给浮动盈亏的数字用（红涨绿跌，一定带 +/− 号）
+      'pnl-up': v('pnl-up'),
+      'pnl-down': v('pnl-down'),
     },
     extend: {
       fontFamily: {

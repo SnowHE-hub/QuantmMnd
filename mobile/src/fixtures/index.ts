@@ -68,6 +68,8 @@ const SYNCED = online('2026-11-26T04:12:00+08:00')
 export const SCENARIOS: Scenario[] = [
   { id: 'ok', label: '正常', bundle: OK, now: MORNING, sync: SYNCED },
   { id: 'personal', label: '含个人持仓卡', bundle: PERSONAL, now: MORNING, sync: SYNCED },
+  // C12：带持仓金额版的场景（金额全是合成的，标"示例"）。别的场景没有金额，今日页仍可截图
+  { id: 'amounts', label: '含持仓金额', bundle: OK, now: MORNING, sync: SYNCED },
   { id: 'empty', label: '空', bundle: EMPTY, now: '2026-11-20T04:45:00+08:00', sync: online('2026-11-20T04:12:00+08:00') },
   { id: 'late', label: '产物晚到', bundle: LATE, now: '2026-11-26T09:22:00+08:00', sync: online('2026-11-26T09:21:40+08:00') },
   { id: 'after', label: '已过结果可见', bundle: OK, now: '2026-11-26T09:40:00+08:00', sync: SYNCED },

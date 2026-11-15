@@ -82,6 +82,8 @@ describe('C10 颜色令牌', () => {
   it('不用红绿：深浅两套的每个颜色，OKLab 色相都不在红区或绿区（有彩度时）', () => {
     for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
       for (const [k, h] of Object.entries(t)) {
+        // C12（裁决补充 D3'）：浮动盈亏照 A 股习惯红涨绿跌，是唯一的例外；只许 money.tsx 用，并且带 +/− 号（tests/c12.test.tsx）
+        if (k === 'pnl-up' || k === 'pnl-down') continue
         const [hue, c] = hueChroma(h)
         const red = c > 0.05 && (hue < 45 || hue > 330)
         const green = c > 0.05 && hue > 110 && hue < 180

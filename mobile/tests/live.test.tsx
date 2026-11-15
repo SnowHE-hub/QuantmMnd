@@ -46,6 +46,22 @@ async function pairThroughUi() {
   fireEvent.change(screen.getByTestId('pair-name'), { target: { value: '测试机' } })
   fireEvent.click(screen.getByTestId('pair-submit'))
   await settle(80)
+  // 整套测试一起跑、机器忙的时候 80 毫秒不一定够走完同步（C12 起同步末尾多一步金额）：
+  // 等到假网关连续 3 次查看都没有新请求，再往下
+  let last = -1
+  let still = 0
+  for (let i = 0; i < 150 && still < 3; i++) {
+    const n = gw.requests.length
+    still = n === last ? still + 1 : 0
+    last = n
+    await settle(20)
+  }
+}
+
+/** 冷启动要先读几份加密缓存；机器忙的时候慢一些：等到条件成立（最多 3 秒）再往下断言 */
+async function settleUntil(cond: () => boolean, ms = 3000) {
+  for (let t = 0; t < ms && !cond(); t += 20) await settle(20)
+  await settle(30)
 }
 
 beforeEach(async () => {
@@ -100,7 +116,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     gw.flags.down = true
     const n = gw.requests.length
     mount()
-    await settle(80)
+    await settleUntil(() => screen.queryByTestId('today') !== null)
     expect(screen.queryByTestId('pairing')).toBeNull()
     expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
     expect(screen.getByTestId('offline-bar').textContent).toContain('最后联系：本地 11-26 09:13')
@@ -115,7 +131,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     gw.flags.down = true
     now = new Date(now.getTime() + 24 * 3600 * 1000 + 1000)
     mount()
-    await settle(80)
+    await settleUntil(() => screen.queryByTestId('today') !== null)
     expect(screen.getByTestId('notice-expired').textContent).toContain('超过 24 小时')
     expect(screen.getByTestId('today').dataset.view).toBe('missing')
     expect(screen.queryAllByTestId('today-card')).toHaveLength(0)
@@ -860,7 +876,8 @@ describe('颜色：不用红绿表示好坏', () => {
   })
 
   it('颜色值里没有偏红或偏绿的颜色', () => {
-    const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8')
+    // C12（裁决补充 D3'）：浮动盈亏的红涨绿跌是唯一的例外（--pnl-up、--pnl-down），只许 money.tsx 用、并且一定带 +/− 号，见 tests/c12.test.tsx
+    const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8').replace(/--pnl-(up|down):\s*#[0-9a-f]{6};/gi, '')
     const hexes = [...css.matchAll(/#([0-9a-f]{6})\b/gi)].map((m) => m[1])
     expect(hexes.length).toBeGreaterThan(10)
     for (const h of hexes) {

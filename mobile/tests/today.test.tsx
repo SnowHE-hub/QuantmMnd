@@ -527,6 +527,7 @@ describe('今日页：各场景都不白屏，首页没有金额和盈亏数字�
     expect(got).toEqual({
       ok: 'ok',
       personal: 'ok',
+      amounts: 'ok',
       empty: 'ok',
       late: 'ok',
       after: 'ok',

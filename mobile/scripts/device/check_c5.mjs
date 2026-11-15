@@ -27,6 +27,8 @@ const serial = opt('--serial')
 const apk = opt('--apk')
 const infoPath = opt('--info')
 const ctlPath = opt('--ctl')
+// C12：这台网关有没有金额版（--amounts on：v2/app-amounts 加 QM_MOBILE_HOLDINGS_AMOUNTS=1；off：没有能力标记的旧网关）
+const amountsOn = opt('--amounts') === 'on'
 const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
@@ -231,6 +233,14 @@ try {
   pinSet = true
   await restart()
   await waitText(/合并 \d+ 条/, 30000)
+  // C12：网关有金额时，今日页显示着总市值也算个人内容，一打开就要用锁屏密码确认
+  if (amountsOn) {
+    await sleep(2500)
+    sh(`input text ${PIN}`)
+    await sleep(500)
+    sh('input keyevent 66')
+    await sleep(1500)
+  }
   await tap('账本')
   await tap('我的持仓')
   await sleep(2500)
@@ -239,11 +249,27 @@ try {
   sh('input keyevent 66')
   t = await waitText(/诊断动作/, 20000)
   check('H1 输对锁屏密码之后显示比例版：代码、名称、占比、持有天数、诊断动作', /代码/.test(t) && /占比/.test(t) && /持有天数/.test(t) && /诊断动作/.test(t) && /600000\.SH/.test(t))
-  check('H1b 页面上没有金额类的字', !/金额|市值|股数|成本|盈亏|本金/.test(t))
+  if (amountsOn) {
+    // C12：新网关打开了金额版：比例版下面多一块金额（总市值、每行市值、成本、浮动盈亏），没有股数、本金
+    t = await waitText(/总市值/, 8000)
+    check('H1b 金额版并上了：有总市值、市值、成本、浮动盈亏，没有股数和本金', /总市值/.test(t) && /浮动盈亏/.test(t) && /成本口径/.test(t) && !/股数|本金/.test(t))
+  } else {
+    // 旧网关（没有能力标记）：只显示比例，写一句没有金额；页面上没有金额数字的位置
+    check('H1b 旧网关：只显示比例，写明没有金额；没有市值、成本、盈亏', /没有金额/.test(t) && !/总市值|市值|股数|成本|盈亏|本金/.test(t))
+  }
   check('H1c 我的持仓页的窗口带 SECURE', secureFlag() === true)
   const v = vault()
   const plainHold = sh(`run-as ${PKG} sh -c 'cat files/vault/holdings.bin 2>/dev/null | grep -c -a 600000; true'`).trim()
   check('H1d vault 里多了 holdings.bin，是密文', v.includes('holdings.bin') && plainHold === '0', `${v.join(' ')}；明文命中 ${plainHold}`)
+  if (amountsOn) {
+    // C12：金额只进加密缓存：vault 里多了 amounts.bin，搜不到明文的字段名和版本号；别处（共享偏好、网页存储、缓存目录）搜不到金额版的字段名
+    const plainAmt = sh(`run-as ${PKG} sh -c 'cat files/vault/amounts.bin 2>/dev/null | grep -c -a -e market_value -e ha-1 -e total_market_value; true'`).trim()
+    check('H1e vault 里多了 amounts.bin，是密文', v.includes('amounts.bin') && plainAmt === '0', `${v.join(' ')}；明文命中 ${plainAmt}`)
+    const elsewhere = sh(`run-as ${PKG} sh -c 'grep -r -l -a -e market_value -e total_market_value shared_prefs app_webview cache files 2>/dev/null | grep -v files/vault/; true'`).trim()
+    check('H1f 金额版的字段名不在 vault 之外的任何文件里（网页存储、共享偏好、缓存）', elsewhere === '', elsewhere)
+  } else {
+    check('H1e 旧网关：vault 里没有 amounts.bin', !v.includes('amounts.bin'), v.join(' '))
+  }
 
   // 决策 › 对账（对账不是个人层，不用再输密码；这时已经解锁过了，也无所谓）
   await tap('决策')

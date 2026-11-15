@@ -6,6 +6,7 @@ import { vSyncLatest, vUsersDecisions, vUsersToday } from '../src/contract/valid
 import { GatewayError, newIdem } from '../src/data/gateway'
 import { isCodeless4xx, isRefusal } from '../src/data/recorder'
 import { holdingsView, parseHoldings } from '../src/data/holdings'
+import { hasAmountsCapability, pairAmounts, parseAmounts } from '../src/data/amounts'
 import { findViolation } from '../src/contract/privacy'
 import { stockIndex } from '../src/data/stocks'
 import { vReconcile, vScoreboard, vStockDoc, vStockIndex } from '../src/contract/validate'
@@ -369,6 +370,47 @@ d('对着本机的后端网关端到端联调', () => {
     await sleep(2500)
     const back = parseHoldings(new TextDecoder().decode((await a.request('GET', '/m/v1/me/holdings_ratio.json')).bytes))
     expect(back.ok && back.doc.status).toBe('ok')
+  })
+
+  it('C12：金额版。旧网关（没有能力标记）回 404 no_route；新网关带能力标记，金额版过得了严格白名单，和比例版配得上，三列恒等', async () => {
+    if (!info.holdings_dir) return
+    const r = await a.request('GET', '/m/v1/me/holdings_ratio.json')
+    const capable = hasAmountsCapability(r.headers['x-qm-capabilities'])
+    // QM_E2E_AMOUNTS=on：联调的是打开了金额版开关的新网关，必须有能力标记、必须是 ok（不许悄悄走早退的分支）；off：必须是旧网关
+    const expectAmounts = process.env.QM_E2E_AMOUNTS
+    if (expectAmounts === 'on' || expectAmounts === 'off') expect(capable).toBe(expectAmounts === 'on')
+    if (!capable) {
+      // 旧网关：这条路由没有
+      await expect(a.request('GET', '/m/v1/me/holdings_amounts.json')).rejects.toMatchObject({ httpStatus: 404 })
+      return
+    }
+    expect(r.headers['x-qm-capabilities']).toBe('holdings_amounts=ha-1')
+    const m = await a.request('GET', '/m/v1/me/holdings_amounts.json')
+    const text = new TextDecoder().decode(m.bytes)
+    const pa = parseAmounts(text)
+    expect(pa.ok ? '' : pa.reason).toBe('')
+    if (!pa.ok) return
+    // 开关没开时是 missing；打开时 ok，并且和比例版配得上
+    if (expectAmounts === 'on') expect(pa.doc.status).toBe('ok')
+    if (pa.doc.status !== 'ok') {
+      expect(pa.doc.data).toBeNull()
+      return
+    }
+    expect(m.headers['x-qm-sha256']).toBe(await sha256Hex(m.bytes))
+    const pr = parseHoldings(new TextDecoder().decode(r.bytes))
+    expect(pr.ok).toBe(true)
+    if (!pr.ok) return
+    const pair = pairAmounts(pr.doc, pa.doc)
+    expect(pair.ok ? '' : pair.reason).toBe('')
+    expect(pa.doc.data!.holdings.length).toBe(pr.doc.data!.page.holdings.length)
+    // 后端 0b5ef6a：定长补齐（1024 + 192 × 行数，补的是空格，哈希算在补齐后的字节上）；成本口径是认识的代号；比例版有占比的行市值不为空
+    expect(m.bytes.length).toBe(1024 + 192 * pa.doc.data!.holdings.length)
+    expect(text.endsWith(' ')).toBe(true)
+    expect(pa.doc.data!.cost_basis).toBe('moving_weighted_avg_incl_fees')
+    expect(pair.ok && pair.paired.costBasis).toBe('mwa_incl_fees')
+    pr.doc.data!.page.holdings.forEach((h, i) => {
+      if (h.weight_pct !== null) expect([h.ticker, pa.doc.data!.holdings[i].market_value === null]).toEqual([h.ticker, false])
+    })
   })
 
   it('吊销：下一个请求收到 401 revoked，密钥被清掉，上层被通知，之后不再发请求', async () => {

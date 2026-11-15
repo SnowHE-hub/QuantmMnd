@@ -8,6 +8,7 @@
 //   今日页有个人持仓卡时、我的持仓、决策日志：带 SECURE，截屏全黑；
 //   纸面账本、裁判、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
 // 后端 v1 的快照里没有个人持仓卡，所以用示例场景"含个人持仓卡"来验证今日页那一条。
+// C12：示例场景"含持仓金额"：今日页显示着总市值时禁止截图；点"眼睛"藏起来之后可以截图（藏起来之后页面上没有金额）。
 // 任何一项不符，退出码为 1。
 //
 // 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug.apk>]
@@ -75,8 +76,8 @@ function nodes() {
     const xml = sh('cat /sdcard/qm_ui.xml')
     sh('rm -f /sdcard/qm_ui.xml')
     const out = []
-    for (const m of xml.matchAll(/text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)) {
-      out.push({ text: m[1], x: (Number(m[2]) + Number(m[4])) / 2, y: (Number(m[3]) + Number(m[5])) / 2 })
+    for (const m of xml.matchAll(/text="([^"]*)"[^>]*content-desc="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)) {
+      out.push({ text: m[1], desc: m[2], x: (Number(m[3]) + Number(m[5])) / 2, y: (Number(m[4]) + Number(m[6])) / 2 })
     }
     return out
   } catch {
@@ -168,6 +169,23 @@ await tab('裁判')
 check('从含个人持仓卡的今日页切到裁判', false)
 await tab('今日')
 check('回到今日页（含个人持仓卡）', true)
+
+// C12：含持仓金额的示例场景：今日页显示着总市值，要禁止截图；点"眼睛"藏起来之后不再算个人内容
+await pickScenario('含持仓金额')
+check('今日页（含持仓金额，显示着总市值）', true)
+{
+  const eye = nodes().filter((n) => n.desc === '隐藏金额' || n.text === '隐藏金额').pop()
+  // WebView 把按钮的无障碍名（aria-label）放在 text 或 content-desc 里，版本不同位置不同，两处都看
+  if (!eye) throw new Error('屏幕上找不到"隐藏金额"按钮')
+  sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+  await sleep(1500)
+}
+check('今日页（含持仓金额，点眼睛藏起来之后）', false)
+{
+  const eye = nodes().filter((n) => n.desc === '显示金额' || n.text === '显示金额').pop()
+  if (eye) sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+  await sleep(800)
+}
 
 // 空场景：今日页没有任何卡
 await pickScenario('空')

@@ -14,13 +14,17 @@ import type { HoldingsRatioDoc, SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
 import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
 import { holdingsView, parseHoldings } from './data/holdings'
+import { pairAmounts, parseAmounts, type AmountsDoc } from './data/amounts'
+import { readHidden, writeHidden } from './components/money'
+import type { AmountsView } from './pages/Holdings'
+import type { TodayAmount } from './pages/Today'
 import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
 import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
 import { buildToday, pendingCount } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
-import { exampleHoldings } from './fixtures/b5'
+import { exampleAmounts, exampleHoldings } from './fixtures/b5'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { nativeReminders, noReminders, type Reminders } from './native/reminders'
 import { Candidates } from './pages/Candidates'
@@ -86,6 +90,11 @@ export interface HoldingsInput {
   doc: HoldingsRatioDoc | null
   note: string | null
   overAge: boolean
+  /** C12：金额版（已经过白名单核对）；没有是 null */
+  amounts?: AmountsDoc | null
+  amountsNote?: string | null
+  /** C12：金额版是不是已经过了 24 小时 */
+  amountsOverAge?: boolean
 }
 
 /**
@@ -177,10 +186,28 @@ export function Shell({
   const bundle = overAge ? EMPTY_BUNDLE : bundleIn
   const onOverAge = cacheGuard?.onOverAge
   // 持仓比例版同样在每次显示之前查期限：过了 24 小时这一次就不画，并清掉
-  const hold = holdings ? holdings() : { doc: null, note: null, overAge: false }
+  const hold: HoldingsInput = holdings ? holdings() : { doc: null, note: null, overAge: false }
   const holdDoc = hold.overAge ? null : hold.doc
+  // C12：金额版。过了 24 小时这一次不画（外面会清掉）；和比例版对不上就不显示金额，写明原因
+  const amountsDoc = hold.amountsOverAge ? null : (hold.amounts ?? null)
+  const amountsView: AmountsView = useMemo(() => {
+    if (amountsDoc === null) return { kind: 'none', note: hold.amountsNote ?? null }
+    const p = pairAmounts(holdDoc, amountsDoc)
+    return p.ok ? { kind: 'ok', paired: p.paired } : { kind: 'unpaired', reason: p.reason }
+  }, [amountsDoc, holdDoc, hold.amountsNote])
+  // C12："眼睛"：默认显示，选择记在本机，重启后保持
+  const [amountsHidden, setAmountsHidden] = useState(() => readHidden())
+  const toggleHidden = useCallback(() => {
+    setAmountsHidden((h) => {
+      writeHidden(!h)
+      return !h
+    })
+  }, [])
+  // 今日页那一处总市值：只在金额已经和比例版对上时有；显示着（没被眼睛藏起来）就算个人内容
+  const todayAmount: TodayAmount | undefined = amountsView.kind === 'ok' ? { total: amountsView.paired.total, hidden: amountsHidden, onToggle: toggleHidden } : undefined
+  const todayAmountShown = todayAmount !== undefined && !amountsHidden
   useEffect(() => {
-    if (overAge || hold.overAge) onOverAge?.()
+    if (overAge || hold.overAge || hold.amountsOverAge) onOverAge?.()
   })
   const [todaySub, setTodaySub] = useState<'todo' | 'candidates' | 'review'>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
@@ -234,7 +261,8 @@ export function Shell({
   const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
-  const sensitive = isSensitive(tab, ledgerSub, model.hasPersonal && todaySub === 'todo', decSub)
+  // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；用眼睛藏起来就不是
+  const sensitive = isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
@@ -286,7 +314,7 @@ export function Shell({
             {todaySub === 'todo' ? (
               <>
                 {gateBar}
-                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} />
+                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} amount={todayAmount} />
               </>
             ) : null}
             {todaySub === 'candidates' ? <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} /> : null}
@@ -309,7 +337,18 @@ export function Shell({
             {ledgerSub === 'paper' ? (
               <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
             ) : (
-              <Holdings secure={gate} doc={holdDoc} view={holdingsView(holdDoc, clock.phone)} note={hold.note} sync={sync} localZone={localZone} onOpenStock={(t) => openStock(t)} />
+              <Holdings
+                secure={gate}
+                doc={holdDoc}
+                view={holdingsView(holdDoc, clock.phone)}
+                note={hold.note}
+                sync={sync}
+                localZone={localZone}
+                onOpenStock={(t) => openStock(t)}
+                amounts={amountsView}
+                hidden={amountsHidden}
+                onToggleHidden={toggleHidden}
+              />
             )}
           </ErrorBoundary>
         ) : null}
@@ -440,9 +479,13 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
   // 示例的持仓比例版：编的三行，只有白名单的五个字段
   const holdings = useMemo(() => {
     const d = readLatest(sc.bundle)?.data_date
-    const p = d ? parseHoldings(exampleHoldings(d, sc.now)) : null
+    const ratioRaw = d ? exampleHoldings(d, sc.now) : null
+    const p = ratioRaw ? parseHoldings(ratioRaw) : null
     const doc = p && p.ok ? p.doc : null
-    return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false })
+    // C12：只有"含持仓金额"这个场景带金额（合成的，标"示例"）；别的场景没有金额，今日页仍可截图
+    const a = sc.id === 'amounts' && ratioRaw ? parseAmounts(exampleAmounts(ratioRaw, sc.now)) : null
+    const amounts = a && a.ok ? a.doc : null
+    return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false, amounts: revoked ? null : amounts, amountsNote: null, amountsOverAge: false })
   }, [sc, revoked])
 
   // C10.1 建议 10：示例条压成页头的一枚"示例"胶囊，点开再看全文；读屏一直读得到全文
@@ -700,7 +743,18 @@ export function LiveApp({
     return p.ok ? p.doc : null
   }, [holdRaw])
   const holdNote = state?.holdingsNote ?? null
-  const holdings = useCallback((): HoldingsInput => ({ doc: holdDoc, note: holdNote, overAge: session.holdingsOverAge() }), [holdDoc, holdNote, session])
+  // C12：金额版同样落地之前核对过，这里再解析一次拿到结构；期限每次显示时查
+  const amountsRaw = state?.amounts?.raw ?? null
+  const amountsDoc = useMemo(() => {
+    if (amountsRaw === null) return null
+    const p = parseAmounts(amountsRaw)
+    return p.ok ? p.doc : null
+  }, [amountsRaw])
+  const amountsNote = state?.amountsNote ?? null
+  const holdings = useCallback(
+    (): HoldingsInput => ({ doc: holdDoc, note: holdNote, overAge: session.holdingsOverAge(), amounts: amountsDoc, amountsNote, amountsOverAge: session.amountsOverAge() }),
+    [holdDoc, holdNote, session, amountsDoc, amountsNote],
+  )
 
   if (state === null || state.phase === 'boot') {
     return (
