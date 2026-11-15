@@ -1403,3 +1403,11 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 1. **S4-1**：`sources.day_steps` 读 `<日志目录>/<YYYYMMDD>/status` 时改用 `utf-8-sig`。文件开头如果带 BOM，原来它会粘在第一行的步骤名上（`\ufeffdaily_v2`），这一步就和别的地方对不上；去掉 BOM 之后结论与没有 BOM 的文件相同。没有 BOM 的文件结论不变。`cron.log` 的两处读取不在这一条里（复核只点了 status 文件），记为已知问题。
 2. **S4-3**：`test_package_does_not_import_holdings_or_the_api` 原来要求导出包的源码里不出现 `llm` 等子串，`fullmatch` 这类无关的词也会撞上（见 28.2 之后的 c090980）。改为两条：(a) 用语法树找出全部 `import`、`from … import`，模块名的任何一段（或前缀 `quantmind.v2.api`）都不许是持仓、接口、模型、联网相关的名字；(b) 源码文字里不许以**完整单词**（前后不是字母、数字、下划线；不分大小写）出现这些名字。`llm_quota` 这种标识符的一部分不算。导出包本身不改。
 3. S4-4（红色的中间提交 0b44267）不改写历史，由主控在合并说明里注明。S2-2、S4-2 另行安排。
+
+### 28.6 补充：`cron.log` 的两处读取同样用 `utf-8-sig`（2026-11-16，纯文档，早于对应代码）
+
+来由：主控 11-16 裁定，28.5 第 1 条记为已知问题的 `cron.log` 一起改。本条取代 28.5 第 1 条末句。
+
+1. `sources.cron_events`（整份读入后 `splitlines()`）和 `sources.cron_log_start`（逐行迭代）读 `cron.log` 时改用 `utf-8-sig`。文件开头如果带 BOM，原来它会粘在第一行前面，第一行的时刻就匹配不上：`cron_log_start` 会跳过真正的第一行，从第二行起算日志开始的日期；`cron_events` 会漏掉第一行的事件。去掉 BOM 之后结论与没有 BOM 的文件相同；没有 BOM 的文件结论不变。
+2. **行为不变的核对**：用生产上真实的 `cron.log`（只读），改动前和改动后各算一遍 `cron_log_start`、`cron_events`，结果必须逐项相同。改动前的版本取自提交 `faca39e` 的 `sources.py`，不改仓库里的任何文件。
+3. 测试计划：合成的 `cron.log` 带 BOM 和不带 BOM 两份（`\n`、`\r\n` 两种行尾），`cron_log_start`、`cron_events` 的结果逐项相同，第一行的事件不漏。
