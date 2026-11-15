@@ -121,3 +121,71 @@
 - 不读 `~/.config/qmm/tls/` 下任何文件的内容；不打开、列出或创建个人目录。
 - 不加按来源地址的未认证请求限速（第 5 节第 4 行），列为遗留。
 - 不处理 Windows 开机后 WSL 本身怎么自动起来（`instanceIdleTimeout=-1` 只管“起来之后不空闲关闭”），列为遗留。
+
+## 12. Judge GW-D7 之后的修改：预登记（2026-11-16，先于代码提交）
+
+依据《Judge GW-D7 20261116》（结论：不通过）。本节只往文件末尾加，不动上面已有的编号（P3-12）。
+
+### 12.1 第一轮变异与测试的对应（补记；P3-11 最后一条：应记在自己的文档里）
+
+| # | 杀死它的测试（`test_mobile_gw_transport.py`，除非注明） |
+|---|---|
+| M1 | T1、T2、T5、`test_t6_slots_come_back…` |
+| M2 | T2 |
+| M3 | T3 四个参数组合、`test_t6_plain_connections…` |
+| M4、M5 | T5 |
+| M6 | T1、T2、T5、T6 两条 |
+| M7 | T7 两条、T9 |
+| M8 | T7 两条 |
+| M9 | T7 |
+| M10 | `test_t8_…whole_address_not_a_prefix` |
+| M11 | `test_t8_…gives_up_after_its_limit`、`test_t8_…not_a_prefix` |
+| M12、M16 | T9 |
+| M13 | T2 |
+| M14 | T4 |
+| M15 | `test_mobile_deploy.py::test_install_script_apply_refuses_until_prerequisites_are_met` |
+
+当时每个变异只跑了 `test_mobile_gw_transport.py` 和 `test_mobile_deploy.py`，**漏跑了 `test_mobile_gateway.py`**，所以没发现 P2-1。
+
+### 12.2 逐条处理
+
+| Judge 条目 | 处理 | 测试或理由 |
+|---|---|---|
+| **P2-1** `transport.py` 的 `import socket` 让 C5 测试变红 | 去掉 `import socket`；`shutdown(socket.SHUT_WR)` 改 `shutdown(1)`，注释写明 1 就是 `SHUT_WR`、为什么不导入 socket（C5）。不给 C5 规则开例外 | `test_mobile_gateway.py` 全文件经 `heavy_run.sh` 跑 |
+| P3-1 访问规则推荐 tag 写法、提醒整份替换的副作用 | A4 的示例改成 Judge 给的 tag 写法（`tag:qm-gw`，`proto: tcp`，邮箱写占位符），手机仍用 host 别名；原“整份替换”改成“先看原文件里有没有别的段（tagOwners、nodeAttrs、autoApprovers、出口节点、子网路由），有就保留，只删全部放行”；写明怎么给机器打 tag；grants 写法作为另一种 | 文档 |
+| P3-2 存活变异 J4、J9、J10 | 补三条测试：(a) 请求在截止前一刻读完，回一个 24 MB 的响应，客户端停 3 秒才读，要完整送达；(b) 握手之后在底层 fd 上写一个坏的 TLS 记录：静默关闭、标准错误里没有 Traceback、名额归还；(c) 记录 ResourceWarning，几次请求之后不能有 `unclosed SSLSocket` | J4、J9、J10 重跑，要被杀死 |
+| P3-3 `Restart=on-failure` 没有断言（J18 存活） | T9 断言 `Restart=on-failure`、`RestartSec` 是 1 到 60 的整数 | J18 重跑 |
+| P3-4 写响应没有总时限 | **做**。`Limits` 加 `response_s`（缺省 60 秒）：一个响应从第一次写开始，到写完为止的总时限；每块的等待取“空闲 15 秒”和“到截止还剩多久”中较小的那个，过了截止就断开。保持连接时每个请求重新计时 | 新测试：响应总时限 1.5 秒，客户端每 0.5 秒读 64 KB，8 MB 的响应 4 秒内被断开、名额归还；变异“去掉写总时限”要被杀死 |
+| P3-5 `--allow-lan` 放行的不只是局域网；IPv6 的说法不准 | **做**。只支持 IPv4（服务器是 `AF_INET`，IPv6 本来就绑不上），任何 IPv6 写法（包括 `::1`、`::ffff:…`）一律拒绝并说明“只支持 IPv4”。`--allow-lan` 只放行 `10/8`、`172.16/12`、`192.168/16` 三段；`255.255.255.255`、`198.18/15`、`192.0.2/24`、`169.254/16` 有开关也拒绝。回环只认 `127.0.0.0/8`。第 4 节的表在本节后面重写一份（不改原表） | T7 加这些地址；变异“开关放行 `is_private`”“接受 IPv6”要被杀死 |
+| P3-6 按来源的并发上限 | **延后，不做** | 现在只有手机一个来源能连到 8791（访问规则），按来源的上限和全局上限效果一样，挡不住手机自己。等以后真有第二个来源（成员的手机）再做。写进 `mobile_gateway.md` 已知限制 |
+| 限速（原 nginx 的 `limit_req`，遗留第 2 条） | **按 Judge 意见延后** | 理由同上；手机丢了先吊销设备、从 tailnet 移除。写进 `mobile_gateway.md` 已知限制和 9.2 节，写明什么时候要做（有第二个来源时） |
+| P3-7 A4 加“Windows 登录时启动 WSL” | 做：A4 加一步，在 Windows 任务计划程序里建“用户登录时”运行 `wsl.exe -d Ubuntu --exec /bin/true` 的任务，写明怎么建、怎么验证 | 文档 |
+| P3-8 install.sh 的证书检查 | 做：私钥接受 `600` 或 `400`；私钥或证书是符号链接时明确说“是符号链接”而不是“权限不对”；证书、私钥要当前用户能读（`[ -r ]`，仍不读内容）；私钥属主要是当前用户 | 部署测试加 400 满足、符号链接、证书不可读、私钥属主（属主一项在测试里改不了属主，只做静态检查：脚本里有 `stat -c %u` 与 `id -u` 的比较） |
+| P3-9 等待脚本单次 `ip` 没有超时 | 做：`timeout 5 ip …` | T8 加一个卡住的假 `ip`：脚本按上限退出 1，不跟着卡住 |
+| P3-10 处理函数里的异常仍打整段回溯 | **本分支不改** | `v2/app-amounts` 的 `Server.handle_error` 已经解决（只打一行），本分支再写一份会让两个分支在同一处各写一个子类，合并时冲突更大。合并说明写进 `mobile_gateway.md` 9.5 节：合并时保留它的 `Server` 子类 |
+| P3-11 ① `test_install_prep` 的偶发失败 | **不查** | 不是本分支引入的（Judge 也这么判断），也不在本分支改动的范围；记为遗留，另开任务 |
+| P3-11 ② 证书在绑定之后才加载 | 做：先建 `SSLContext` 并 `load_cert_chain`，再绑定端口；去掉 `try/except` | 原测试改成“证书读不了时根本没有绑定” |
+| P3-11 ③ 监听队列只有 5 | 做：`attach` 里把监听队列调到 `Limits.backlog`（缺省 32），用 `listen()` 重设，不需要服务器子类 | 测试从 `ss -ltn` 读 Send-Q 是 32 |
+| P3-11 ④ README 说 `systemd-analyze` 会提示找不到 tailscaled | 改：Judge 实测 rc=0、没有提示，删掉这句 | 文档 |
+| P3-11 ⑤ 变异和测试的对应应记在自己的文档里 | 做：12.1 节 | 文档 |
+| P3-12 预登记标题改号 | 照做：本节加在末尾，不改已有编号 | |
+
+### 12.3 第二轮变异（至少 8 个；每个都跑全部相关测试文件）
+
+固定清单：`test_mobile_gateway.py` 全文件、`test_mobile_gw_transport.py`、`test_mobile_deploy.py`、`test_install_prep.py`，经 `heavy_run.sh` 跑。悉尼时间 11:15–12:35 不跑。
+
+| # | 变异 | 应该杀死它的测试 |
+|---|---|---|
+| J4 | 写之前不把超时恢复成空闲时限 | P3-2 (a) |
+| J9 | 请求中途的 `ssl.SSLError` 不吞 | P3-2 (b) |
+| J10 | `finish` 不显式关 TLS 套接字 | P3-2 (c) |
+| J18 | 服务文件 `Restart=no` | T9 |
+| N1 | 去掉写响应的总时限 | P3-4 的新测试 |
+| N2 | `--allow-lan` 退回放行所有 `is_private` | T7 |
+| N3 | 接受 IPv6 地址 | T7 |
+| N4 | 安装脚本不接受 400 的私钥 | 部署测试 |
+| N5 | 安装脚本不检查证书能不能读 | 部署测试 |
+| N6 | 等待脚本去掉 `timeout 5` | T8 卡住的假 `ip` |
+| N7 | 证书在绑定之后才加载 | 证书读不了的测试 |
+| N8 | 不调监听队列 | 监听队列测试 |
+| N9 | 重新 `import socket`（P2-1 本身） | `test_mobile_gateway.py::test_c5_…` |
