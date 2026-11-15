@@ -281,21 +281,26 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
   |---|---|---|
   | `mobile_holdings/ratio.py` 的 `check_page` | `src/data/holdings.ts` 的 `checkHoldingsPage` | 不超过 500 行；代码是 6 位数字加 .SH、.SZ 或 .BJ，且不重复；名称不超过 40 字；占比为空或 0 到 100 的一位小数；持有天数为空或 0 到 36500 的整数；动作只能是诊断动作之一 |
   | `exits/schema.py` 的 `ACTIONS` | `src/contract/types.ts` 的 `HOLD_ACTIONS` | 坚定持有、分批止盈、止损卖出、逻辑证伪清仓、弱转强加仓、换股调仓 |
-  | `decision_ledger/privacy.py`（v2/app-backend-b7 5ed1f8a，对照表 `docs/v2/privacy_gate.md`）的 `normalize`、`AMOUNT_RE`、`EXTRA_RE`、`big_numbers`、`amount_hit`、`FORBIDDEN_KEYS`、`find_violation` | `src/contract/privacy.ts` 的 `normalizeBase`、`AMOUNT_RE`、`EXTRA_RE`、`bigNumbers`、`amountHit`、`FORBIDDEN_KEYS`、`findViolation` | 逐段照抄。整页（名称、动作）、`notes`、外层的 `reason` 和 `source` 都过一遍，命中就整份拒收 |
+  | `decision_ledger/privacy.py`（integration 3fce5a1，对照表 `docs/v2/privacy_gate.md`；B8、B9、B10、号段热修复、事后改动 26、27、27.5）的 `normalize`、`AMOUNT_RE`、`EXTRA_RE`、`big_numbers`（连同 `_unit_exempt`、`_money_in_sentence`、`_money_label_before`、`eng_money`）、`amount_hit`、`is_identifier`、`find_violation`、`FORBIDDEN_KEYS`、`ENG_MONEY`、`ID_POSITIONS` | `src/contract/privacy.ts` 的 `normalizeBase`、`AMOUNT_RE`、`EXTRA_RE` 和 `EXTRA_CS`、`bigNumbers`（连同 `unitExempt`、`moneyInSentence`、`moneyLabelBefore`、`engMoney`）、`amountHit`、`isIdentifier`、`findViolation` 和同名常量 | 逐段照抄。后端 `EXTRA_RE` 里区分大小写的 `(?-i:MM)`、`(?-i:Rs)` 两段在客户端另放一个不带 `i` 的正则 `EXTRA_CS`（不依赖较新的 JS 正则修饰符语法，老一点的 WebView 也能跑） |
 
-  只同步了对照表的"总检查"这一层：货币符号（`$ ¥ ￥ ＄` 和 `€ £ ₹ ₩ ₽ ₺ ₫ ₦ ₱ ₴ ₪ ₡ ₲ ₵ ₸ ₭ ₮ ₼ ₾ ฿ ¢`）、货币代码（RMB、CNY、USD、HKD 和新增的 27 个，不分大小写）、中文货币词（港币、港幣等）、万亿和萬億、thousand、million、billion、trillion、mn、bn、`k w m kw mil shares`、逗号空格千分位、点号千分位、科学计数法、股和手、`aum`、裸大数字，以及对照表里这些写法的全部例外（代码、日期、时刻、以 0 开头、百分比、编号、小数部分、哈希）。
-  **用户文字那一层（`assert_user_text`）没有同步**：客户端没有任何让用户自由输入文字的地方（v1 的记录弹层只有按钮和四个预制的证伪短语，见"v1 有意不做：自由文字"），以后加文字框时再照抄。
+  **只同步"总检查"这一层**，覆盖对照表第 2 节（页面那一层的归一化：圈号、括号、带点的数字和键帽换成空格，NFKC，去掉 `Cf`、`Mn`、`Me` 和填充字符）和第 3 节全部写法：货币符号（数字在前、在后都算）、31 个货币代码、中文货币词、万亿和萬億、英文量级、円 yen dollar 等、`MM` 和 `Rs`、乘方写法、四种千分位、科学计数法、股和手、`aum`、裸大数字，以及裸大数字的全部例外：交易所后缀首位相符的 6 位数（`.SH` 5、6、90，`.SZ` 0 到 3，`.BJ` 4、8、92，`.CSI` 93）、号段（含 302、399、159、510 到 518、560 到 563、588、589、200、900、93x）、资金词紧挨号段形状的数照样算、以 0 开头、日期、日期加时刻、百分号、单位词三条（边界、后面不是金额单位、20 字窗口里没有资金词；指数点位和复合计数词只看分句；时长后缀）、编号里的一段（冒号或连字符前面的 ASCII 词含英文资金词时不算，英文资金词含 holding、holdings、mv、bal）。
+  **用户文字那一层（`assert_user_text`）没有同步**：客户端没有任何让用户自由输入文字的地方（v1 的记录弹层只有按钮和四个预制的证伪短语，见"v1 有意不做：自由文字"），以后加文字框时再照抄，包括那一层把圈号和键帽当数字的归一化。
 
-  **两边逐条一致**：`scripts/e2e/make_privacy_vector.py` 用后端代码（`git archive` 导出的副本）对 241 条样例算出 `amount_hit` 的结果，写进 `tests/vectors/privacy_gate_b7.json`。样例包括对照表第 3 节每一行的例子和反例、后端测试的 `B7_MUST_BLOCK` 和 `B7_MUST_PASS`、客户端补充的边界写法。`tests/privacy_gate.test.ts` 要求客户端对每一条的判定都和后端相同。后端改了规则，重新生成这份样例、照着改 `privacy.ts`，直到测试全过。
+  **客户端哪些地方经过闸**：只有持仓比例版，并且只查这几处：`data.page`（名称、动作、规则编号）、`data.notes`、外层的 `reason` 和 `source`。这几处的路径（`$.data.page...` 等）都不在后端的标识符位置表里，所以标识符豁免在这几处不起作用。比例版里的标识符（`items[].decision_item_id`、`view.digest`）**不经过闸**，改用格式校验（见下表）。快照文件不在手机上过闸（导出时后端已经过了一遍）；`isIdentifier` 和位置表照抄过来，联调测试用它对同步下来的整份文件从根上过一遍，确认零命中。
+
+  **两边逐条一致**：`scripts/e2e/make_privacy_vector.py` 用后端代码（`git archive 3fce5a1` 导出的副本）生成 `tests/vectors/privacy_gate_3fce5a1.json`。样例不手抄，直接从后端副本里取：对照表第 2 到 3.2 节里所有反引号括起来的写法（第 3 节主表每一行的例子和反例另打标签）、后端测试 `test_decision_ledger.py` 里全部模块级字符串列表（`B7_MUST_BLOCK`、`B8_MUST_PASS`、`B9_UNIT_BLOCK`、`HF_CODES`、`JUDGE_B10_LONG` 等，用 `ast` 读字面量），再加客户端补充的边界写法，一共 788 条，算出后端 `amount_hit` 的结果；另有 34 个对象样例，算出 `find_violation` 的结果，用来核对标识符按位置和形状豁免。`tests/privacy_gate.test.ts` 要求客户端对每一条、每一个对象的判定都和后端相同。后端改了规则，重新生成这份样例、照着改 `privacy.ts`，直到测试全过。
 
   **两边口径不同的几处**：
 
   | 客户端 | 后端 | 说明 |
   |---|---|---|
-  | `normalizeForCheck` 在后端的归一化（NFKC，去 `Cf`、`Mn`）之后，再把所有 Unicode 十进制数字（`\p{Nd}`：阿拉伯-印度、波斯、天城文等）换成 ASCII 0-9，`AMOUNT_RE`、`EXTRA_RE` 在换过的文字上查 | Python 的 `\d` 本来就认这些数字，不换 | 用 ASCII 数字写的文字两边完全一样（样例逐条核对）。非 ASCII 数字刚好拼出 `1e5`、`5e6` 这类字面量时客户端更严。裸大数字照后端在没换的文字上查（`\p{Nd}`），所以非 ASCII 数字拼成的代码、日期不享受例外，和后端相同 |
+  | `normalizeForCheck` 在后端的归一化之后，再把所有 Unicode 十进制数字（`\p{Nd}`：阿拉伯-印度、波斯、天城文等）换成 ASCII 0-9，`AMOUNT_RE`、`EXTRA_RE`、`EXTRA_CS` 在换过的文字上查 | Python 的 `\d` 本来就认这些数字，不换 | 用 ASCII 数字写的文字两边完全一样（样例逐条核对）。非 ASCII 数字刚好拼出 `1e5`、`5e6`、`x10^5` 这类带 ASCII 字面量的写法时客户端更严。裸大数字照后端在没换的文字上查（`\p{Nd}`），号段、年份、后缀首位都按 ASCII 字面量比，所以非 ASCII 数字拼成的代码、日期不享受例外，和后端相同 |
+  | 字数按码位算（`Array.from`） | Python 的字符串下标就是码位 | 20 字窗口和"百分号在 3 个字以内"两处和后端相同；表情这类不在基本平面的字符也只算一个字（样例里有） |
   | 键名在禁用表里：原文小写和归一化之后的小写都查 | 只查原文小写 | 全角写的 `ｍａｒｋｅｔ_ｖａｌｕｅ` 客户端也拦 |
   | `items[].decision_item_id` 只许 `pv:` 加 16 位小写十六进制、冒号、16 位小写十六进制；`view.digest` 只许 64 位小写十六进制；`view.page` 只许 `diagnosis_ratio`；编号和持仓行一一对应、次序相同，编号的前 16 位等于摘要的前 16 位；没有旁路事件时不许有编号 | 由代码生成，不过隐私闸 | 这两处不显示但会落地，不能借它们夹带文字 |
   | 原文在 `JSON.parse` 之前查重复键和极深的嵌套（`jsonShapeProblem`），按"结构不对"拒收 | `json.dumps` 产生不了重复键 | 只有被改过的内容会碰到 |
+
+  对照表第 3.1 节"已知放过"的写法（顿号千分位、形近字母、正好落在号段或日期形状里的金额、开头相符的冒充代码、全用圈号或键帽写的数等）客户端同样放过，和后端一致。
 
   持仓那一路出了任何意料之外的错，都只记一句"处理持仓比例版时出了错"，快照同步照常算成功（两条路隔开，F-3）。
 - **重复的键**（Judge C5 G-1）：`JSON.parse` 遇到重复键取后一个，前一个悄悄留在原文里。持仓比例版的原文、`page_raw`，以及快照的每个文件，解析之前先扫一遍（`src/contract/strictJson.ts`），有重复键就整份拒收或按失败显示。
