@@ -395,7 +395,7 @@ def test_deepseek_brain_writes_exactly_as_before(tmp_path, monkeypatch):
     res = brain.run(tmp_path, out, ISO, _rep())
     assert res["status"] == "ok" and type(used["llm"]).__name__ == "LLM" and used["llm"].ledger == out / "research/daily" / ISO / "ledger/_brain.jsonl"
     assert used["research"] == out / "research/daily" / ISO
-    assert json.loads((out / "brain/flags_ledger.jsonl").read_text(encoding="utf-8").splitlines()[0]).keys() == {"as_of", "ticker", "action", "reason", "evidence_ids"}
+    assert json.loads((out / "brain/flags_ledger.jsonl").read_text(encoding="utf-8").splitlines()[0]).keys() == {"as_of", "ticker", "action", "reason", "evidence_ids", "prompt_rev"}     # prompt_rev：T-056 事后改动 1
     assert "model" not in json.loads((out / "research/daily" / ISO / "brain_run.json").read_text(encoding="utf-8"))
 
 
