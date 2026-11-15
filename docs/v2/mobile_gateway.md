@@ -406,6 +406,7 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 | 12 | 用户链模式下同一个编号、不同内容的重放返回第一次的结果（`replay = true`）；退路模式下是 409（`code = idem`）。动作响应里有 **`did`**：链上第一次写入的那个取值（两种模式都给），和 `seq`（第一次写入的序号）一起用 | `replay = true` 时拿响应的 `did` 与本地这条待发送的 `did` 比：相同是正常重放，标成已发送；不同就是“同一个编号、内容不同”，服务器记下的是响应里的那个，不是这次点的，要告诉用户并让他决定要不要用新编号再记一次。409 时提示“这次点击和上次的内容不一样”，换新编号需要用户确认 |
 | 13 | `users/u01/today.json` 比客户端提议的多了 `system`、`no_action`、`empty_reasons`、`failure`、`review`、`personal_note`；`personal_cards` 永远是空数组（6.1） | 空状态的原因、不需要你做的事，直接用这几个字段，不用自己拼 |
 | 14 | `users/u01/decisions.json` 比 `UsersDecisions` 多了 `chain`（每条记录在主链还是用户链）、`incomplete_batches`、`voided_batches`、`mode`、`window`、`summary_note`；`summary` 恒为空 | `summary` 为空时显示 `summary_note` 的原文（“还没有实现，不给 0”），不要显示四个 0 |
+| 14a | （裁决 D9）`decisions.json` 的条目多了结构化的 `ticker`、`name`；`title` 写成 `名称（代码.后缀） · 动作`，例：`平安银行（000001.SZ） · 卖出`（《手机快照导出》第 13 节） | 显示股票时优先用 `name`、`ticker` 自己拼成“名称（代码.后缀）”；没有这两个字段（旧快照）时照旧显示 `title` |
 | 15 | `sync/latest` 的 `last_export` 只给站长，成员拿到的是空 | 健康页用它显示“上一次导出是什么时候” |
 | 16 | `me/chain/head` 的 `gateway_log` 里有 `incomplete_batches`；站长还有 `unreadable_lines`、`repairs`。用户链模式下 `user` 里多了 `readable`（这条链现在读不读得出来）和 `incomplete_batches` | 不为 0、或 `readable` 为假时在健康页提示。切换和退回之前这两个数都必须是 0，手机的待发送也必须是空的 |
 | 16a | 合并卡的四种记录状态（增补 W18.4）：全都没记是 `未记录`；全都有有效记录，一致取它、矛盾是 `冲突`；全都只有过了截止的记录是 `late`；其余是 `部分写入`。两条都记了、一条有效一条 late，现在是 `部分写入`，以前会显示成有效的那一条 | 不用改类型；`部分写入` 的文案不要写死成“还有 k 条没记”，`recorded_items` 可能等于 `total_items` |
