@@ -147,7 +147,8 @@ def _snap(led: Path) -> dict:
 def _env(world, **env) -> dict:
     tmp, led, remote = world
     return {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"),
-            "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp), **env}
+            "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp),
+            "QM_BACKUP_TODAY": "2026-11-20", **env}                  # 固定“今天”：测试里的日期都不晚于它（第五次复核 P3-E）
 
 
 def _argv(world, *args) -> list:
@@ -747,7 +748,7 @@ def test_judge_s10_backfill_over_a_past_backup_is_refused(world):
     before = _remote_files(remote, "2026-11-02")
     n = len(_calls(tmp))
     r = _run(world, "--date", "2026-11-02", FAKE_COPY_FAIL="1")
-    assert r.returncode == 2 and "往历史日期补跑" in r.stderr and "2026-11-03" in r.stderr
+    assert r.returncode == 2 and "往历史日期补跑" in r.stderr and "2026-11-03" in r.stderr and "早于今天 2026-11-20" in r.stderr
     assert _remote_files(remote, "2026-11-02") == before and _no_drive_writes(_calls(tmp)[n:])
     assert not _hold(tmp).exists() and _state(tmp)["exit_code"] == 2
     _set_chain(led, 11)
@@ -798,7 +799,9 @@ def test_partial_folder_whose_chain_is_not_a_prefix_is_kept_and_holds(world):
         r = _run(world, "--date", day)
         assert r.returncode == 6, (day, r.stderr)
         assert (old / "chain.jsonl").read_bytes() == _lines(60)
-    assert "残缺目录 2026-11-03 的 chain.jsonl（60 行）不是当前链（2 行）的字节前缀" in _hold(tmp).read_text(encoding="utf-8")
+    hold = _hold(tmp).read_text(encoding="utf-8")
+    assert "残缺目录 2026-11-03 的 chain.jsonl（60 行）不是当前链（2 行）的字节前缀" in hold
+    assert "也可能是一次上传损坏（sha256 对不上）留下的" in hold                                # 第五次复核 P3-G
     assert (base / "2026-11-12").exists()
 
 
@@ -911,4 +914,81 @@ def test_state_dir_not_writable_is_exit_2_without_touching_drive(world):
         sd.chmod(0o700)
     assert r.returncode == 2 and "状态目录不可写" in r.stderr
     assert _calls(tmp) == [] and not (sd / "status.json").exists()
+
+
+# ---------------------------------------------------------------------------- 第五次复核 P3：比今天还晚的目录、账本没变的重跑、上传损坏
+@pytest.mark.parametrize("later", ["empty_partial", "valid_backup"])
+def test_judge_s12_later_dated_folder_does_not_block_todays_retry(world, later):
+    """P3-E（Judge S12）：Drive 上有比今天还晚的日期目录（误用未来的 --date，或时钟快过）。当天首次运行配额满，退出码 4，当天目录留下了链；
+    同一天重试原来是退出码 2、日志写“往历史日期补跑”。现在 DAY 不早于今天就不算补跑：退出码 0，日志记一条警告。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", _lines(1))
+    _prev(remote, "2026-11-20", None if later == "empty_partial" else _lines(2), ok=later == "valid_backup")
+    r = _run(world, FAKE_QUOTA="1", QM_BACKUP_TODAY=DAY)
+    assert r.returncode == 4, r.stderr
+    assert (base / DAY / "chain.jsonl").is_file() and not (base / DAY / "OK").exists()
+    r = _run(world, QM_BACKUP_TODAY=DAY)
+    assert r.returncode == 0, r.stderr
+    assert "往历史日期补跑" not in r.stderr
+    assert f"警告：Drive 上有比 {DAY} 更晚的日期目录（2026-11-20）" in r.stderr and f"不早于今天 {DAY}，不算补跑" in r.stderr
+    assert f"警告：Drive 上有比今天 {DAY} 还晚的日期目录（2026-11-20）" in r.stderr
+    assert (base / DAY / "OK").is_file() and (base / "2026-11-20").exists() and (base / "2026-11-01").exists()
+
+
+def test_unchanged_ledger_same_day_rerun_is_a_plain_success(world):
+    """P3-F（Judge 变异 L11）：账本没变、同一天重跑。当天目录里的链和当前链一模一样，算字节前缀：退出码 0，不写 HOLD，OK 重新写过。
+    残缺目录的链和当前链一样时也照常清理。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-04", _lines(2), ok=False)                                         # 和当前链一样
+    r = _run(world)
+    assert r.returncode == 0, r.stderr
+    assert not (base / "2026-11-04").exists()
+    r = _run(world)
+    assert r.returncode == 0, r.stderr
+    assert "同一天重跑：先撤掉当天旧的 OK 记号" in r.stderr and f"当天目录 {DAY} 里已有的 chain.jsonl 是当前链的字节前缀" in r.stderr
+    assert not _hold(tmp).exists()
+    assert (base / DAY / "OK").read_text().endswith(f"chain_sha256 {hashlib.sha256(_lines(2)).hexdigest()}\n")
+
+
+def test_corrupted_upload_then_same_day_rerun_holds_and_names_the_cause(world):
+    """P3-G（Judge S16）：上传后链被改了一个字节（sha256 对不上），退出码 4，当天目录留下坏的链。同一天重跑：第一道防线写 HOLD、不上传，
+    原因里写明也可能是上传损坏。"""
+    tmp, led, remote = world
+    r = _run(world, FAKE_CORRUPT="1", FAKE_CHECK_LIES="1")
+    assert r.returncode == 4 and "sha256 对不上" in r.stderr
+    before = _remote_files(remote)
+    n = len(_calls(tmp))
+    r = _run(world)
+    assert r.returncode == 6, r.stderr
+    assert "也可能是一次上传损坏（sha256 对不上）留下的" in r.stderr and "也可能是一次上传损坏" in _state(tmp)["hold_reason"]
+    assert _remote_files(remote) == before and _no_drive_writes(_calls(tmp)[n:])
+
+
+def test_judge_s17_rollback_accepted_needs_the_days_folder_moved_away(world):
+    """P3-G（Judge S17）：站长确认了回滚、删掉 HOLD，但当天目录还是回滚前的那份：同一天重跑再写 HOLD（文档第 6 节写明要先挪走当天目录）。
+    挪走当天目录、再删 HOLD 之后，重跑退出码 0。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", _lines(40))
+    _set_chain(led, 60)
+    assert _run(world, "--date", "2026-11-03").returncode == 0
+    _set_chain(led, 45)
+    r = _run(world, "--date", "2026-11-03")
+    assert r.returncode == 6 and _hold(tmp).is_file()
+    _hold(tmp).unlink()                                                                       # 只删 HOLD，没挪当天目录
+    r = _run(world, "--date", "2026-11-03")
+    assert r.returncode == 6 and _hold(tmp).is_file() and (base / "2026-11-03/chain.jsonl").read_bytes() == _lines(60)
+    shutil.move(str(base / "2026-11-03"), str(tmp / "moved_2026-11-03"))                     # 按文档先挪走当天目录
+    _hold(tmp).unlink()
+    r = _run(world, "--date", "2026-11-03")
+    assert r.returncode == 0, r.stderr
+    assert (base / "2026-11-03/chain.jsonl").read_bytes() == _lines(45) and (base / "2026-11-03/OK").is_file()
+
+
+def test_docs_tell_the_owner_to_move_the_days_folder_before_clearing_hold():
+    doc = (REPO / "docs/v2/ledger_drive_backup.md").read_text(encoding="utf-8").split("\n## 7. ")[0]
+    clear = doc.split("**怎么清除**")[1].split("**退出码 6 的几种原因")[0]
+    assert "先把当天的目录挪走" in clear and clear.index("先把当天的目录挪走") < clear.index("rm ~/.local/state/qm-ledger-backup/HOLD")
 

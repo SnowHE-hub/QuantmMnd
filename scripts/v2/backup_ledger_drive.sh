@@ -14,7 +14,8 @@
 #      不通过：不上传，不动已有的任何备份，退出码 3，日志写明原因。
 #   3. 上传之前先读当天目录（--date 指的那个）里已有的 chain.jsonl（第四次复核 P3-A 第一道防线）：当前链不是它的字节延续
 #      （它的全部字节就是当前链开头的那些字节）：不撤 OK、不上传，写 HOLD，退出码 6；读不到：不撤 OK、不上传，退出码 4。
-#      当天目录里已有链、Drive 上又有更晚的日期目录（往历史日期补跑）：不撤 OK、不上传，退出码 2。
+#      往历史日期补跑（DAY 早于悉尼的真实今天、当天目录里已有链、Drive 上又有更晚的日期目录）：不撤 OK、不上传，退出码 2。
+#      DAY 是今天或以后时，更晚的日期目录只记一条警告（第五次复核 P3-E）。
 #      然后撤掉当天目录里旧的 OK 记号（同一天重跑时；撤不掉就不上传，退出码 4），再 rclone copy 快照到 <dest>/<日期>/。
 #   4. 核对：rclone check（Drive 用 md5）；再逐个文件比 sha256：Drive 给出的 sha256 和本地快照的 sha256 一一相同；
 #      Drive 没给 sha256 的文件，下载回来算。有一个不同：退出码 4，不做清理。
@@ -41,6 +42,7 @@ PY=${QM_PY:-/home/lenovo/miniforge3/envs/quantmind/bin/python}
 DEST=gdrive:quantmind_coldstore/decision_ledger
 KEEP=30
 DAY=$(TZ=Australia/Sydney date +%F)
+TODAY=${QM_BACKUP_TODAY:-$DAY}                 # 悉尼的真实今天，判断补跑用；QM_BACKUP_TODAY 只给测试用
 LEDGER=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger
 CODE=/home/lenovo/projects/qmv2-integration
 LOG=$HOME/logs/ledger_drive_backup.log
@@ -66,6 +68,7 @@ fail() { local rc=$1; shift; log "失败（退出码 $rc）：$*"; exit "$rc"; }
 
 valid_day() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$1" +%F 2> /dev/null)" = "$1" ]; }   # 2026-13-45 这种不算日期
 valid_day "$DAY" || fail 2 "日期要是合法的 YYYY-MM-DD：$DAY"
+valid_day "$TODAY" || fail 2 "QM_BACKUP_TODAY 要是合法的 YYYY-MM-DD：$TODAY"
 [[ $KEEP =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 1 ] || fail 2 "--keep 要是正整数：$KEEP"
 [[ $LOCK_WAIT =~ ^[0-9]+$ ]] || fail 2 "QM_BACKUP_LOCK_WAIT 要是非负整数：$LOCK_WAIT"
 [[ $DEST =~ ^[A-Za-z0-9_-]+:[^[:space:]]+$ ]] || fail 2 "--dest 要是 <remote>:<路径>：$DEST"
@@ -181,8 +184,9 @@ lines_of() { wc -l < "$1" | tr -d ' '; }
 # ---- 3. 上传。
 # 3a. 第一道防线（第四次复核 P3-A）：撤 OK 之前，先读当天目录里已有的 chain.jsonl（有没有 OK 都读：没有 OK 的残缺目录也可能是
 #     回滚前唯一的一份）。当前链不是它的字节延续：不撤 OK、不上传，当天目录原样保留，写 HOLD，退出码 6。读不到：退出码 4。
-#     当天目录里已有链、Drive 上又有更晚的日期目录：这是往历史日期补跑，不覆盖（覆盖之后那一天的快照就没了；补跑失败时 OK 被撤掉，
-#     下一次运行还会把它当残缺目录清掉）：退出码 2。
+#     往历史日期补跑（三条同时成立：DAY 早于悉尼的真实今天、当天目录里已有链、Drive 上有比 DAY 更晚的日期目录）：不覆盖
+#     （覆盖之后那一天的快照就没了；补跑失败时 OK 被撤掉，下一次运行还会把它当残缺目录清掉）：退出码 2。
+#     DAY 是今天或以后时不算补跑（第五次复核 P3-E）：更晚的日期目录只记一条警告，照常走第一道防线。
 TARGET=$DEST/$DAY
 r=0
 probe_chain "$DAY" || r=$?
@@ -191,13 +195,15 @@ if [ $r = 2 ]; then
 elif [ $r = 0 ]; then
   later=$(rc lsf --dirs-only "$DEST" 2> /dev/null) || fail 4 "列不出 $DEST 下的目录（补跑检查），不撤 OK、没有上传，当天目录没动"
   later=$(printf '%s\n' "$later" | sed 's|/$||' | only_days | awk -v d="$DAY" '$0 > d' | head -n 3 | tr '\n' ' ')
-  if [ -n "$later" ]; then
-    fail 2 "往历史日期补跑：$TARGET 里已经有 chain.jsonl，Drive 上还有更晚的日期目录（${later% }）。不覆盖历史日期的备份：不撤 OK、没有上传。补跑只能用在还没有 chain.jsonl 的日期上"
+  if [ -n "$later" ] && [[ "$DAY" < "$TODAY" ]]; then
+    fail 2 "往历史日期补跑：$DAY 早于今天 $TODAY，$TARGET 里已经有 chain.jsonl，Drive 上还有更晚的日期目录（${later% }）。不覆盖历史日期的备份：不撤 OK、没有上传。补跑只能用在还没有 chain.jsonl 的日期上"
+  elif [ -n "$later" ]; then
+    log "警告：Drive 上有比 $DAY 更晚的日期目录（${later% }），可能是用过未来的 --date，或者机器时钟快过。$DAY 不早于今天 $TODAY，不算补跑，照常继续"
   fi
   if ! is_byte_prefix "$TMP/probe_$DAY"; then
-    why="当天目录 $DAY 里已有的 chain.jsonl（$(lines_of "$TMP/probe_$DAY") 行）不是当前链（$(lines_of "$SNAP/chain.jsonl") 行）的字节前缀"
+    why="当天目录 $DAY 里已有的 chain.jsonl（$(lines_of "$TMP/probe_$DAY") 行）不是当前链（$(lines_of "$SNAP/chain.jsonl") 行）的字节前缀；它可能是回滚前唯一的一份，也可能是一次上传损坏（sha256 对不上）留下的"
     set_hold "$why"
-    fail 6 "$why：不撤 OK、没有上传，当天目录原样保留（它可能是回滚前唯一的一份）；写了 HOLD 标记 $HOLD"
+    fail 6 "$why。不撤 OK、没有上传，当天目录原样保留；写了 HOLD 标记 $HOLD"
   fi
   log "当天目录 $DAY 里已有的 chain.jsonl 是当前链的字节前缀，可以覆盖"
 fi
@@ -270,6 +276,10 @@ check_or_stop() {   # $1 = 备份目录名，$2 = 场合说明；不是延续或
 }
 listing=$(rc lsf --dirs-only "$DEST") || fail 5 "列不出 $DEST 下的备份"
 dirs=$(printf '%s\n' "$listing" | sed 's|/$||' | only_days | sort)   # 名字不是合法日期的目录：不计数，不删
+future=$(printf '%s\n' "$dirs" | awk -v t="$TODAY" '$0 > t' | head -n 3 | tr '\n' ' ')
+if [ -n "$future" ]; then
+  log "警告：Drive 上有比今天 $TODAY 还晚的日期目录（${future% }），可能是用过未来的 --date，或者机器时钟快过；请站长看一眼"
+fi
 all_files=$(rc lsf -R --files-only "$DEST") || fail 5 "列不出 $DEST 下的文件（OK 记号）"
 oks=$(printf '%s\n' "$all_files" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' | cut -d/ -f1 | sort || true)
 marked=$(printf '%s\n' "$dirs" | grep . | grep -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
@@ -332,7 +342,7 @@ for d in $partial; do
       log "残缺目录 $DEST/$d 里有 chain.jsonl，HOLD 标记在：不删（HOLD 在时只清没有链的残缺目录）"
       continue
     elif [ $r = 0 ] && ! is_byte_prefix "$TMP/probe_$d"; then
-      why="残缺目录 $d 的 chain.jsonl（$(lines_of "$TMP/probe_$d") 行）不是当前链（$(lines_of "$SNAP/chain.jsonl") 行）的字节前缀，可能是回滚前唯一的一份"
+      why="残缺目录 $d 的 chain.jsonl（$(lines_of "$TMP/probe_$d") 行）不是当前链（$(lines_of "$SNAP/chain.jsonl") 行）的字节前缀；它可能是回滚前唯一的一份，也可能是一次上传损坏（sha256 对不上）留下的"
       log "$why：不删，写 HOLD"
       set_hold "$why"
       continue
