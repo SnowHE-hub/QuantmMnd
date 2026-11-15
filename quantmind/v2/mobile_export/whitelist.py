@@ -13,8 +13,9 @@ from collections.abc import Callable
 from quantmind.v2.decision_ledger.privacy import find_violation
 
 DROP = object()                       # 校验函数返回它 = 这个值不许出去
-ALIAS_RE = re.compile(r"^paper_[a-z]$")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# 校验用的正则一律以 \Z 结尾（$ 会放过末尾的一个换行）、数字写 [0-9]（\d 会认 Unicode 数字）：事后改动 28.2、28.3
+ALIAS_RE = re.compile(r"^paper_[a-z]\Z")
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 TICKER_RE = re.compile(r"^[0-9A-Za-z]{1,8}\.(SH|SZ|BJ)\Z")    # \Z：$ 会放过末尾的一个换行（事后改动 28.2）
 SIDES = ("buy", "sell", "risk", "hold")
 

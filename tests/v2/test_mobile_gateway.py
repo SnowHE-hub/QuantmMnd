@@ -986,6 +986,42 @@ def test_d9_stock_code_agrees_with_the_privacy_tables():
     assert n == 3000 and 0 < n_yes < n
 
 
+def test_d9_every_validating_regex_matches_the_whole_string_and_ascii_digits_only():
+    """28.3：白名单和个股详情里的六个校验正则，各自的合格值收；末尾 \\n、\\r、\\r\\n，混入非 ASCII 数字，一律拦。也经过白名单的包装函数走一遍。"""
+    from quantmind.v2.mobile_export import whitelist as wl
+    ar, fu = "\u0661", "\uff11"                                        # 阿拉伯-印度数字 1、全角数字 1
+    cases = {  # 正则: (合格值, [混入非 ASCII 数字或别的字符的写法])
+        wl.ALIAS_RE: ("paper_a", ["paper_\uff41", "paper_" + ar, "paper_a" + fu]),
+        wl.DATE_RE: ("2026-11-09", ["2026-11-0" + ar, "2026-11-0" + fu, "２０２６-11-09", "2026-1\u0661-09"]),
+        wl.TICKER_RE: ("000001.SZ", ["00000" + ar + ".SZ", "00000" + fu + ".SZ"]),
+        build.FEATURE_RE: ("roe_ttm_2", ["roe_ttm_" + ar, "roe_ttm_" + fu, "Roe"]),
+        build.COVERAGE_N_RE: ("7/9", [ar + "/9", "7/" + fu, "７/9"]),
+        build.STOCK_CODE_RE: ("000001.SZ", ["00000" + ar + ".SZ", "00000" + fu + ".SZ"]),
+    }
+    for rx, (good, uni) in cases.items():
+        assert rx.match(good), (rx.pattern, good)
+        for bad in [good + "\n", good + "\r", good + "\r\n", good + "\n\n", "\n" + good] + uni:
+            assert rx.match(bad) is None, (rx.pattern, repr(bad))
+        assert rx.pattern.endswith("\\Z") and "\\d" not in rx.pattern and "$" not in rx.pattern, rx.pattern
+    # 经过白名单的包装：纸面的化名、下一个调仓日、卡片代码、驱动子项、子项数
+    cx = wl.keep({"next_rebalance": "2026-11-09\n", "tiers": ["paper_a", "paper_b\r"], "today_is_rebalance": False}, wl.CONTEXT["paper_orders"], dropped := [], "c")
+    assert cx["next_rebalance"] is None and cx["tiers"] is None and set(dropped) == {"c.next_rebalance", "c.tiers"}
+    ok = wl.keep({"next_rebalance": "2026-11-09", "tiers": ["paper_a", "paper_b"]}, wl.CONTEXT["paper_orders"], [], "c")
+    assert ok["next_rebalance"] == "2026-11-09" and ok["tiers"] == ["paper_a", "paper_b"]
+    assert wl.CONTEXT["paper_orders"]["next_rebalance"]("2026-11-0" + ar) is wl.DROP
+    det = wl.keep({"tiers": {"paper_a\n": 1.0}, "ranks": {"paper_" + ar: 3}}, wl.DETAIL["paper_orders"], [], "d")
+    assert det["tiers"] is None and det["ranks"] is None
+    assert wl.CARD["ticker"]("000001.SZ\r\n") is wl.DROP
+    assert build.DRIVER({"feature": "roe_ttm\n", "subscore": 0.5, "direction": 1, "contribution": 1.0})["feature"] is None
+    assert build.DRIVER({"feature": "roe_ttm", "subscore": 0.5, "direction": 1, "contribution": 1.0})["feature"] == "roe_ttm"
+    for bad in ("7/9\n", "7/9\r", "7/" + ar, "1234/9"):
+        assert wl.text(12, build.COVERAGE_N_RE)(bad) is wl.DROP, repr(bad)
+    src_ = (REPO / "quantmind/v2/mobile_export/whitelist.py").read_text(encoding="utf-8") + (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+    import re as _re
+    for pat in _re.findall(r're\.compile\(r"([^"]*)"\)', src_):            # 两个文件里所有编译的正则：没有 $，没有 \\d
+        assert "$" not in pat and "\\d" not in pat, pat
+
+
 def test_d9_stock_code_matches_the_whole_string_and_ascii_digits_only():
     """S2-1：末尾或开头带换行、带 \\r、混入全角数字或阿拉伯-印度数字的代码，拼文字一侧和卡片白名单都拦下。"""
     from quantmind.v2.mobile_export import whitelist as wl

@@ -458,7 +458,9 @@ NO_PRICES = "走势没有导出：导出不读行情文件"
 NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
 NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
 NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
-DRIVER = wl.record({"feature": wl.text(41, re.compile(r"^[a-z][a-z0-9_]{1,40}$")), "subscore": wl.num(0, 1), "direction": wl.integer(-1, 1),
+FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}\Z")              # 驱动子项的名字；\Z 和 [0-9] 的理由同 whitelist（事后改动 28.3）
+COVERAGE_N_RE = re.compile(r"^[0-9]{1,3}/[0-9]{1,3}\Z")          # 四维的可用子项数，例如 7/9
+DRIVER = wl.record({"feature": wl.text(41, FEATURE_RE), "subscore": wl.num(0, 1), "direction": wl.integer(-1, 1),
                     "contribution": wl.num(-100, 100)})        # 驱动子项的白名单：没有 value（原值）
 
 
@@ -591,7 +593,7 @@ def _pillar_block(rec: dict | None, fail: dict) -> tuple[dict | None, str | None
     dims, thin = {}, []
     for p, cn in PILLAR_CN.items():
         score, cov = wl.num(-1, 101)(rec.get(f"score_{p}")), wl.num(0, 1)(rec.get(f"coverage_{p}"))
-        n = wl.text(12, re.compile(r"^\d{1,3}/\d{1,3}$"))(rec.get(f"n_{p}"))
+        n = wl.text(12, COVERAGE_N_RE)(rec.get(f"n_{p}"))
         try:
             raw = json.loads(rec[f"drivers_{p}"]) if isinstance(rec.get(f"drivers_{p}"), str) else None
         except ValueError:
