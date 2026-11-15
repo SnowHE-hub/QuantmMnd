@@ -258,3 +258,28 @@ def test_formal_report_shows_the_suffixed_memo(tmp_path, monkeypatch):
     sec = md[i:md.index("\n## ", i)]
     assert "浦发银行 600000.SH 需要留意" in sec and "600000.SH · caution：浦发银行 600000.SH 留意" in sec
     ts.load_reference.cache_clear()
+
+
+# 第 7 条：名称比对两边先做 NFKC；文字本身不改，只在原文代码的位置上插入后缀
+NF_NAMES = {**NAMES, "000002.SZ": "万科Ａ", "600999.SH": "招商证券"}
+NF_WL = whitelist(["000002.SZ", "000016.SZ", "600225.SH", "600519.SH", "600999.SH"], NF_NAMES)
+
+
+@pytest.mark.parametrize("text", [
+    "万科A 000002", "万科Ａ 000002", "万科A（000002）", "万科Ａ(000002)", "000002（万科A）", "000002（万科Ａ）", "000002 万科A", "000002　万科Ａ",
+    "（000002 万科A）", "深康佳Ａ（000016）", "000016 深康佳Ａ", "ＳＴ天津 600225", "600225（＊ＳＴ天津）", "关注万科A 000002、贵州茅台 600519 两只",
+    "招商证券 600999", "万科Ａ　000002",
+])
+def test_full_and_half_width_names_both_get_the_suffix_in_place(text):
+    d = "000002" if "000002" in text else ("000016" if "000016" in text else ("600225" if "600225" in text else "600999"))
+    want = text.replace(d, NF_WL[d][0]).replace("600519 ", "600519.SH ")
+    assert add_suffix(text, NF_WL)[0] == want                          # 除了插入的后缀，全角字母、括号、空格原样保留
+
+
+@pytest.mark.parametrize("text", [
+    "Ａ股指数 000002", "A股指数（000002）", "000002（Ａ股指数）", "000002 Ａ股指数", "万科ＡＢ 000002", "万科Ａ\n000002", "000002\n万科Ａ",
+    "万科Ａ 000002 股", "万科Ａ（\n000002）", "000002（万科Ａ\n）", "万科Ａ ０００００２", "０００００２（万科Ａ）", "万科Ａ\u2003000002", "000002\u00a0万科Ａ",
+    "000002（万科Ａ\u2003）", "深康佳Ｂ（000016）", "万 科Ａ 000002",
+])
+def test_full_width_text_in_other_contexts_is_not_suffixed(text):
+    assert add_suffix(text, NF_WL) == (text, [])

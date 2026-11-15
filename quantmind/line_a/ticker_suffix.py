@@ -9,10 +9,13 @@
    `名称 代码`、`名称（代码）`、`名称(代码)`、`代码（名称）`、`代码 名称`；中间只能隔空格、制表符、全角空格或括号，**所有写法都不跨行**。
 3. 代码后面没有紧跟单位（元、块、千元、万、亿、股、手、份、%、点、个、只、家、笔、条、天、日、年、月、周、倍、人、户、次、吨、张、号、
    bp、bps、人民币、美元、港元、RMB、shares）：那是“名称 + 数量”。
+
+名称比对两边都先做 NFKC（第二次补充第 7 条）：lake 的“万科Ａ”和文字里的“万科A”算同一个名称。文字本身不改，只在原文代码的位置上插入后缀。
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -38,8 +41,19 @@ def load_reference(lake: str) -> dict[str, str]:
     return names
 
 
+def _nf(s: str) -> str:
+    """只用于比对名称的 NFKC 归一化（全角字母、数字、符号变半角）；文字本身不改。"""
+    return unicodedata.normalize("NFKC", s)
+
+
+def _name_ends(s: str, forms: tuple[str, ...]) -> list[int]:
+    """s 开头哪几段（按原文长度）归一化后正好是某个名称写法；原文位置不变，空白也不因归一化而放宽。"""
+    return [k for k in range(1, min(len(s), 40) + 1) if _nf(s[:k]) in forms]
+
+
 def _forms(name: str) -> tuple[str, ...]:
-    """名称的写法：简称本身；带 *ST、ST 前缀的，另收去掉前缀、换成另一种前缀的写法。"""
+    """名称的写法（NFKC 归一化后）：简称本身；带 *ST、ST 前缀的，另收去掉前缀、换成另一种前缀的写法。"""
+    name = _nf(name)
     base = re.sub(r"^\*?ST", "", name)
     extra = (base, "ST" + base, "*ST" + base) if base != name else ()
     return tuple(x for x in dict.fromkeys((name, *extra)) if x)
@@ -70,15 +84,15 @@ def add_suffix(text: str, wl: dict) -> tuple[str, list[tuple[str, str]]]:
         opened = bool(before) and before[-1] in _OPEN
         if opened:
             before = before[:-1].rstrip(_WS)
-        if before.endswith(forms):                                                   # 名称 代码 / 名称（代码）
+        if _nf(before).endswith(forms):                                              # 名称 代码 / 名称（代码）；先去空白再归一化
             ok = after.lstrip(_WS)[:1] in tuple(_CLOSE) if opened else not _UNIT.match(after)
         else:
             a = after.lstrip(_WS)
             if a[:1] in tuple(_OPEN):                                                 # 代码（名称）
                 rest = a[1:].lstrip(_WS)
-                ok = any(rest.startswith(f) and rest[len(f):].lstrip(_WS)[:1] in tuple(_CLOSE) for f in forms)
+                ok = any(rest[k:].lstrip(_WS)[:1] in tuple(_CLOSE) for k in _name_ends(rest, forms))
             else:                                                                     # 代码 名称
-                ok = a.startswith(forms)
+                ok = bool(_name_ends(a, forms))
         if not ok:
             return d
         changes.append((d, code))
