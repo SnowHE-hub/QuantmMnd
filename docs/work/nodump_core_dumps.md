@@ -155,3 +155,22 @@ fi
   但第三方库有一次 exec：第一次用到账本接口时导入 `quantmind.line_a.ledger`，连带导入 `numpy.testing`，它在导入时 exec 一次 `lscpu`
   （`numpy/testing/_private/utils.py` 的 `check_support_sve`）。命令行固定是 `lscpu`，不带任何数据，子进程 exec 之后的内存是 `lscpu` 自己的。
   结论不变：**8780 没有通过 exec 启动、又接触持仓的子进程**；这个 `lscpu` 子进程本身是可转储的，里面没有账户内容。
+
+## 12. 第二轮计划（Judge《Judge_8780防转储_20261116》的 R-3、R-4、R-5；2026-11-16，先于代码提交）
+
+提交本节时下面各条的代码和测试都还没有写。
+
+1. **对第 4 节入口表里 `pipeline` 一行的更正**（R-4）。表里写它“没有本金、没有账户”，不准确：`pipeline` 的周报里有容量情景，用的是 `f8_books` 里写死的规模档
+   （1e5、1e6、1e7 元），与 `formal` 的三个资金档一样是固定的情景值，**不是用户的真实规模**。准确的说法是“只有写死的容量情景规模档，没有真实规模、没有账户”。
+   不加 `harden` 的结论不变。本文只追加，表里的原文不动，以本条为准。
+2. **`/api/health` 带上转储状态**（R-3）。返回值加一项 `core_dumps`：进程现在不可转储是 `"off"`，可转储是 `"on"`（每次请求用 `PR_GET_DUMPABLE` 现查，不是启动时记下的值）。
+   误设 `QM_NODUMP=0`、prctl 失败、或者不是经 `main()` 启动（例如 `uvicorn 模块:app`）时，监控和第 10 节的重启检查都能从这里看到 `"on"`。原有的三个键不变。
+3. **`nodump` 记下入口有没有调用过 `harden`**。`quantmind/common/nodump.py` 加 `attempted()`：这个进程里没有调用过 `harden()` 返回 `None`，调用过就返回最近一次的结果。
+   Line A 这边不用它做判断；它是给 `v2/integration` 上的个人持仓路由用的（进程经入口启动、却仍可转储时拒绝服务；测试里直接导入 `app` 的情形不受影响）。
+   加在这里是为了让三条线上的 `quantmind/common/nodump.py` 保持逐字节相同，合并时不冲突。
+4. **旧启动脚本只监听本机**（R-5）。本分支里的 `start_all.sh`、`start_api.sh`、`启动QuantMind.bat`、`启动QuantMind.ps1` 把 uvicorn 的 `--host 0.0.0.0`
+   和 streamlit 的 `--server.address 0.0.0.0` 都改成 `127.0.0.1`。这四个脚本起的是旧接口（8000）和旧界面（8501），运行目录写的是主检出；
+   主检出里的同名文件不在这次范围内，不动。Windows 一侧的浏览器经 WSL 的 localhost 转发访问 `localhost:8000`、`localhost:8501`，监听 127.0.0.1 时照样能用
+   （8780 一直就是这样）；要从别的设备看，走 `tailscale serve` 或 SSH 转发，不直接监听所有地址。
+5. **测试计划**：`/api/health` 在子进程里经 `main()` 启动后是 `"off"`、`QM_NODUMP=0` 时是 `"on"`、测试进程里直接用 `app` 时是 `"on"`，原有的键还在；
+   `attempted()` 在调用前是 `None`，成功、失败、`QM_NODUMP=0` 之后分别是 `True`、`False`、`False`；四个脚本里不再有 `0.0.0.0`，每一处都换成了 `127.0.0.1`；变异。
