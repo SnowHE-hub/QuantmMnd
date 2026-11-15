@@ -144,6 +144,15 @@ def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
     subprocess.run(["git", "init", "-q", str(other_repo)], check=True)
     r = _gen(other_repo / "deep/tls", HOST)
     assert r.returncode == 2 and not (other_repo / "deep").exists()
+    wt = scratch / "wt"                                                                     # 工作树：.git 是文件
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: /nowhere\n")
+    r = _gen(wt / "tls", HOST)
+    assert r.returncode == 2 and not (wt / "tls").exists()
+    link = scratch / "link"                                                                 # 符号链接指进仓库也拦
+    link.symlink_to(REPO)
+    r = _gen(link / "x_genca_should_not_exist", HOST)
+    assert r.returncode == 2 and not (REPO / "x_genca_should_not_exist").exists()
     assert _gen(scratch / "tls", HOST, "30").returncode == 0
     before = {p.name: p.read_bytes() for p in (scratch / "tls").iterdir()}
     r = _gen(scratch / "tls", HOST, "30")

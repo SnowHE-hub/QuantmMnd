@@ -67,11 +67,8 @@ done
 mkdir_parent=$OUT
 while [ ! -e "$mkdir_parent" ]; do mkdir_parent=$(dirname "$mkdir_parent"); done
 [ -d "$mkdir_parent" ] || die "输出目录的上级不是目录：$mkdir_parent"
-if command -v git > /dev/null && git -C "$mkdir_parent" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-  die "输出目录在 git 仓库里（$(git -C "$mkdir_parent" rev-parse --show-toplevel)）。私钥和证书只能放在任何仓库之外。"
-fi
 d=$(cd "$mkdir_parent" && pwd -P)
-while :; do                                                     # 没有 git 命令时也查：往上找 .git
+while :; do                                                     # 解析符号链接之后往上找 .git（目录或文件，工作树的 .git 是文件）；不依赖 git 命令
   [ -e "$d/.git" ] && die "输出目录在 git 仓库里（$d）。私钥和证书只能放在任何仓库之外。"
   [ "$d" = / ] && break
   d=$(dirname "$d")
