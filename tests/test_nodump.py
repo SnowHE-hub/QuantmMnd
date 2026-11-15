@@ -181,6 +181,15 @@ def test_env_switch_skips_prctl(fake, monkeypatch, caplog):
 def test_pytest_process_itself_stays_dumpable():
     import ctypes
     assert ctypes.CDLL(None).prctl(3, 0, 0, 0, 0) == 1 and os.environ.get("QM_NODUMP") == "0"      # conftest 的夹具：进程内调用 main() 不会改 pytest 进程
+    assert nodump.attempted() is None                                    # 前面的测试调用过 harden，记录没有带到这里
+
+
+def test_harden_in_one_test_does_not_leak_into_the_next_a():
+    assert nodump.attempted() is None and nodump.harden("leak-probe") is False and nodump.attempted() is False      # QM_NODUMP=0：记成“调用过、没关掉”
+
+
+def test_harden_in_one_test_does_not_leak_into_the_next_b():
+    assert nodump.attempted() is None
 
 
 # ---------------------------------------------------------------------------- 模块本身

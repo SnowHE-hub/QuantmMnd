@@ -119,5 +119,10 @@ def ollama_available() -> bool:
 
 @pytest.fixture(autouse=True)
 def _keep_pytest_dumpable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """测试进程自己不变成不可转储：进程内调用入口的 main() 时，nodump.harden 不调用 prctl（真的 prctl 在 tests/test_nodump.py 的子进程里测）。"""
+    """测试进程自己不变成不可转储：进程内调用入口的 main() 时，nodump.harden 不调用 prctl（真的 prctl 在 tests/test_nodump.py 的子进程里测）。
+
+    每个测试开始时把“入口调用过 harden”的记录清掉、结束时恢复：一个测试里调用过 harden（或某个入口的 main()），不影响后面的测试
+    （V2 的个人持仓路由在“调用过而仍可转储”时回 503）。"""
+    from quantmind.common import nodump
     monkeypatch.setenv("QM_NODUMP", "0")
+    monkeypatch.setattr(nodump, "_attempted", None)
