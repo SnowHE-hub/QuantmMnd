@@ -1,0 +1,763 @@
+"""手机导出里图表用的序列数据（S1，设计见 docs/v2/prereg/S1_export_series.md）.
+
+合成数据：在 test_mobile_export 的合成环境上再加纸面账本、指数、个股行情（临时目录）。个人目录的审计钩子照挂。
+真实公开行情：只读 lake（日历、日线、复权因子、指数），要显式打开（QM_SERIES_REAL_LAKE=1），缺省不碰。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import resource
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+import yaml
+from test_mobile_export import (
+    CANARY,
+    FROZEN,
+    LATER,
+    NOW,
+    PREV,
+    D,
+    all_bytes,
+    doc,
+    make_world,
+    no_personal_dir,  # noqa: F401  个人目录的审计钩子：这个文件里的每个测试也都挂着
+    paper_control,
+)
+
+from quantmind.v2.decision_ledger.chain import Chain
+from quantmind.v2.decision_ledger.freeze import make_item
+from quantmind.v2.decision_ledger.privacy import find_violation
+from quantmind.v2.decision_ledger.timing import Calendar, iso
+from quantmind.v2.forward import paper_control as pcm
+from quantmind.v2.mobile_export import build, core, series
+from quantmind.v2.mobile_export import sources as src
+from quantmind.v2.mobile_export.__main__ import run_export
+
+LONG = [str(d.date()) for d in pd.bdate_range("2023-01-02", "2027-04-30")]          # 比 test_mobile_export 的日历长：够 60 日窗口和 600 天的账本
+LEDGER_DAYS = [d for d in LONG if "2026-10-28" <= d <= D]                           # 8 个交易日
+BASE = {"aum_1e5": 123400.0, "aum_1e6": 1234000.0, "aum_1e7": 12340000.0}           # 起始规模：只许做除数，不许出现在导出里
+FACTORS = {"aum_1e5": [1.0, 0.99874, 1.01236, 0.9954, 0.9811, 0.99, 1.0045, 0.95],
+           "aum_1e6": [1.0, 1.0, 0.98, 0.97, 0.99, 1.02, 1.01, 0.9],
+           "aum_1e7": [1.0, 1.001, 1.002, 1.003, 1.004, 1.005, 1.006, 1.007]}
+TRADES = {"aum_1e5": [("2026-10-29", "buy", 0.5), ("2026-11-04", "sell", 0.2)], "aum_1e6": [("2026-10-29", "buy", 0.8)], "aum_1e7": []}
+MONEY_CANARY = ["123400", "1234000", "12340000", "123244", "61700", "27182818"]     # 起始规模、某天的净值、成交额、没读的现金列
+WINDOW = LONG[LONG.index(D) - 59:LONG.index(D) + 1]
+SPLIT = WINDOW[30]                                                                  # 600109.SH 这一天一拆二：收盘减半，复权因子翻倍
+SUSPENDED = WINDOW[10:13]                                                           # 600000.SH 停牌三天
+
+
+def _index_frame(days: list[str]) -> pd.DataFrame:
+    close = [4000.0 + 7.0 * i + 13.0 * math.sin(i) for i in range(len(days))]
+    return pd.DataFrame({"ts_code": "000300.SH", "trade_date": [d.replace("-", "") for d in days], "open": [c - 3.0 for c in close], "close": close})
+
+
+def write_ledger(paths: src.Paths, days: list[str], factors: dict, trades: dict | None = None) -> None:
+    """合成的纸面账本、指数和与之对得上的 paper_control.json。金额金丝雀埋在净值、成交额和导出不读的现金列里。"""
+    trades = TRADES if trades is None else trades
+    idx_days = [d for d in LONG if days[0] <= d <= "2026-11-13"]                     # 指数比账本多几天：数据日之后的不许带出去
+    other = pd.DataFrame({"ts_code": "000905.SH", "trade_date": [d.replace("-", "") for d in idx_days], "open": 1.0, "close": 987654.32})
+    pd.concat([_index_frame(idx_days), other]).to_parquet(paths.lake / "index_daily.parquet")
+    idx = series.read_index(paths.lake)
+    exec_cfg = yaml.safe_load(pcm.FORMAL.read_text(encoding="utf-8"))["execution"]
+    rep = paper_control(D)
+    for key, base in BASE.items():
+        d = paths.data_root / "ledger" / f"formal_{key}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta.json").write_text(json.dumps({"aum": base, "as_of": days[-1], "account": "金丝雀账户甲"}, ensure_ascii=False), encoding="utf-8")
+        eq = [base * f for f in factors[key]]
+        pd.DataFrame({"date": pd.to_datetime(days), "equity": eq, "cash": 27182818.0, "market_value": 31415926.0}).to_parquet(d / "daily.parquet")
+        tr = pd.DataFrame([{"date": pd.Timestamp(day), "side": side, "gross": base * frac, "ticker": "688999.SH", "shares": 31415926}
+                           for day, side, frac in trades[key]], columns=["date", "side", "gross", "ticker", "shares"])
+        tr.to_parquet(d / "trades.parquet")
+        ctl = pcm.replay(pd.DatetimeIndex(pd.to_datetime(days)), base, pcm.net_flows(tr), idx, exec_cfg)
+        rep["tiers"][key] |= {"account_ret": eq[-1] / base - 1, "control_ret": float(ctl["equity"].iloc[-1] / base - 1), "start": days[0], "end": days[-1],
+                              "n_days": len(days)}
+    p = paths.data_root / "v2/paper_control" / days[-1] / "paper_control.json"
+    p.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
+
+
+def stock_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """合成的个股日线和复权因子。窗口之前、数据日之后都有行；一只不在名单上的金丝雀代码。"""
+    days = [d for d in LONG if "2026-06-01" <= d <= "2026-11-13"]
+    px, af = [], []
+    for t in ("600109.SH", "600000.SH", "000001.SZ", "688999.SH", "300001.SZ"):
+        for i, d in enumerate(days):
+            if t == "600000.SH" and d in SUSPENDED:
+                continue
+            if t == "000001.SZ" and d >= D:                       # 这只票的行情只到前一天
+                continue
+            close, factor = 10.0 + 0.03 * i + (0.5 if i % 7 == 0 else 0.0), 1.5
+            if t == "600109.SH" and d >= SPLIT:
+                close, factor = close / 2, 3.0
+            if t == "300001.SZ":
+                close = 987654.32
+            px.append({"ts_code": t, "trade_date": pd.Timestamp(d), "close": close, "amount": 31415926.0})
+            af.append({"ts_code": t, "trade_date": pd.Timestamp(d), "adj_factor": factor})
+    return pd.DataFrame(px), pd.DataFrame(af)
+
+
+def write_stocks(paths: src.Paths, row_group_size: int = 100) -> None:
+    px, af = stock_rows()
+    px.sort_values(["ts_code", "trade_date"]).to_parquet(paths.lake / "daily.parquet", row_group_size=row_group_size)       # 多个行组，按代码排，和 lake 一样
+    af.sort_values(["ts_code", "trade_date"]).to_parquet(paths.lake / "adj_factor.parquet", row_group_size=row_group_size)
+
+
+def add_history(paths: src.Paths) -> None:
+    """往链上补几条更早的冻结事件：个股走势上的标记从这里来。"""
+    cal = Calendar(LONG)
+    ch = Chain(paths.ledger_dir, clock=lambda: FROZEN)
+
+    def ev(d: str, section: str, items: list, status: str = "ok") -> dict:
+        return {"kind": "freeze", "key": f"freeze:{d}:{section}", "decision_date": d, "section": section, "status": status,
+                "next_session": cal.next_session(d), "result_visible_at": iso(cal.result_visible_at(d)), "items": items, "context": {},
+                "source": {"kind": "file"}, "shown_to_user": True, "computed_at_freeze": False}
+    ch.append(ev(PREV, "premarket", [make_item(PREV, "premarket", "600109.SH", "candidate", "buy", "none", name="国金证券", rationale="靠前")]))
+    ch.append(ev(PREV, "paper_orders", [make_item(PREV, "paper_orders", "600109.SH", "buy", "buy", "buy", name="国金证券", rationale="买入")]))
+    ch.append(ev(WINDOW[40], "veto", [make_item(WINDOW[40], "veto", "600109.SH", "veto", "sell", "none", rationale="否决命中")]))        # 否决段不算
+    ch.append(ev(WINDOW[41], "premarket", [make_item(WINDOW[41], "premarket", "600109.SH", "candidate", "buy", "none", rationale="没冻结成")],
+                 status="missing"))                                                                                                    # 不是 ok 的不算
+    ch.append(ev(WINDOW[0], "brain", [make_item(WINDOW[0], "brain", "600109.SH", "caution", "risk", "none", rationale="留意")]))          # 窗口第一天：算
+    ch.append(ev(LONG[LONG.index(D) - 60], "brain", [make_item(LONG[LONG.index(D) - 60], "brain", "600109.SH", "caution", "risk", "none",
+                                                               rationale="窗口之外")]))                                               # 窗口之外：不算
+
+
+@pytest.fixture
+def world(tmp_path):
+    paths = make_world(tmp_path)
+    write_ledger(paths, LEDGER_DAYS, FACTORS)
+    write_stocks(paths)
+    add_history(paths)
+    return paths
+
+
+def export(paths, now=NOW, **kw):
+    return run_export(paths, cal=Calendar(LONG), clock=lambda: now, **kw)
+
+
+def text_blob(root: Path) -> bytes:
+    """全部导出文件的字节，去掉哈希（16 位以上的十六进制串）：哈希是随机的，偶尔会碰巧含有金丝雀那几个数字。"""
+    return b"".join(re.sub(rb"[0-9a-f]{16,}", b"#", b) for b in all_bytes(root).values())
+
+
+def paper(paths) -> dict:
+    return doc(paths, "judge/paper_summary.json")
+
+
+def dd_pct(levels: list[float]) -> list[float]:
+    """回撤的独立算法（不用 pandas）：相对此前最高点的百分比。"""
+    out, peak = [], -math.inf
+    for x in levels:
+        peak = max(peak, x)
+        out.append(round((x / peak - 1) * 100, 2) + 0.0)
+    return out
+
+
+# ---------------------------------------------------------------------------- 纸面净值
+def test_paper_series_is_a_normalised_index_starting_at_one(world):
+    res = export(world)
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}          # 文件个数和状态与没有序列时一样
+    pp = paper(world)
+    assert pp["status"] == "ok" and pp["data"]["series_note"] == series.PAPER_NOTE
+    s = pp["data"]["series"]
+    assert s["dates"] == LEDGER_DAYS and s["start"] == "2026-10-28" and s["end"] == D
+    assert (s["base"], s["n_days"], s["n_points"], s["sampled_every"], s["max_points"]) == (1.0, 8, 8, 1, 260)
+    assert sorted(s["tiers"]) == ["paper_a", "paper_b", "paper_c"] == sorted(pp["data"]["tiers"])         # 化名，和汇总数同一套键
+    a = s["tiers"]["paper_a"]
+    assert a["account"] == [1.0, 0.9987, 1.0124, 0.9954, 0.9811, 0.99, 1.0045, 0.95]                   # 四位小数，起点 1.0000
+    assert a["account_dd_pct"] == dd_pct(FACTORS["aum_1e5"]) == [0.0, -0.13, 0.0, -1.68, -3.09, -2.21, -0.78, -6.16]
+    assert s["tiers"]["paper_b"]["account"] == [round(x, 4) for x in FACTORS["aum_1e6"]]
+    assert s["tiers"]["paper_b"]["account_dd_pct"] == dd_pct(FACTORS["aum_1e6"])
+    for t in s["tiers"].values():
+        assert t["account"][0] == 1.0 and t["control"][0] == 1.0 and t["account_dd_pct"][0] == 0.0
+        assert all(len(v) == 8 for v in t.values()) and all(x <= 0 for x in t["account_dd_pct"] + t["control_dd_pct"])
+        for v in t["account"] + t["control"]:
+            assert v == round(v, 4)
+        for v in t["account_dd_pct"] + t["control_dd_pct"]:
+            assert v == round(v, 2)
+    # 没有成交的那一档：对照账户一分钱没买，始终是 1.0000，回撤是 0
+    assert s["tiers"]["paper_c"]["control"] == [1.0] * 8 and s["tiers"]["paper_c"]["control_dd_pct"] == [0.0] * 8
+    # 最后一点和同一文件里的汇总数是同一个数
+    for name, t in s["tiers"].items():
+        summ = pp["data"]["tiers"][name]
+        assert abs(t["account"][-1] - 1 - summ["account_ret"]) < 6e-5 and abs(t["control"][-1] - 1 - summ["control_ret"]) < 6e-5
+    assert not re.search(r"-0\.0[,\]]", json.dumps(s))                                  # 不写 -0.0
+
+
+def test_paper_control_line_is_the_mirror_account_from_the_shared_code(world):
+    """对照 = forward/paper_control.replay 用同一份输入算出来的净值，除以起始规模。另外手算一档核对。"""
+    export(world)
+    s = paper(world)["data"]["series"]
+    idx = series.read_index(world.lake)
+    exec_cfg = yaml.safe_load(pcm.FORMAL.read_text(encoding="utf-8"))["execution"]
+    for key, name in (("aum_1e5", "paper_a"), ("aum_1e6", "paper_b")):
+        tr = pd.read_parquet(world.data_root / "ledger" / f"formal_{key}" / "trades.parquet")
+        ctl = pcm.replay(pd.DatetimeIndex(pd.to_datetime(LEDGER_DAYS)), BASE[key], pcm.net_flows(tr), idx, exec_cfg)
+        want = [round(float(x) / BASE[key], 4) for x in ctl["equity"]]
+        assert s["tiers"][name]["control"] == want and s["tiers"][name]["control_dd_pct"] == dd_pct([float(x) / BASE[key] for x in ctl["equity"]])
+        assert len(set(want)) > 3                                                         # 不是一条平线
+    # 手算 paper_b：10-29 开盘把 80% 的钱换成指数（扣佣金和 5 bp 滑点），之后跟着指数收盘走
+    base, rate, floor = BASE["aum_1e6"], float(exec_cfg["commission_rate"]), float(exec_cfg["min_commission"])
+    value = 0.8 * base
+    fee = max(rate * value, floor) + 5.0 / 1e4 * value
+    units, cash = value / float(idx["open"].iloc[1]), base - value - fee
+    hand = [1.0] + [round((cash + units * float(c)) / base, 4) for c in idx["close"].iloc[1:8]]
+    assert s["tiers"]["paper_b"]["control"] == hand
+
+
+def test_benchmark_is_the_full_index_normalised_to_the_first_day_and_stops_at_the_data_day(world):
+    export(world)
+    s = paper(world)["data"]["series"]
+    close = _index_frame([d for d in LONG if "2026-10-28" <= d <= "2026-11-13"])["close"].tolist()
+    assert s["benchmark"] == [round(c / close[0], 4) for c in close[:8]] and len(s["benchmark"]) == len(s["dates"])
+    assert s["benchmark_name"] == series.BENCHMARK_NAME and s["dates"][-1] == D          # 指数文件里 11-06 之后还有行，没有带出来
+
+
+def test_no_money_figure_from_the_paper_ledger_leaves_the_process(world, tmp_path):
+    export(world)
+    export(world, now=LATER)
+    # 哈希（16 位以上的十六进制串）先去掉：它们是随机的，偶尔会碰巧含有金丝雀那几个数字
+    files = {name: re.sub(rb"[0-9a-f]{16,}", b"#", b) for name, b in all_bytes(world.out_root).items()}
+    blob = b"".join(files.values())
+    assert b'"series"' in blob and b'"prices"' in blob
+    for c in MONEY_CANARY + CANARY:
+        assert c.encode() not in blob, c
+    for key in (b"aum", b"equity", b"gross", b"market_value", b'"cash"', b"formal_", b"1e5", b"index_daily", b"daily.parquet", b"000300", b"000905"):
+        for name, b in files.items():
+            if "/ops/" not in name:
+                assert key not in b, (name, key)
+    # 序列里每一个数都在比值的范围里：没有哪个数大到可能是金额
+    s = paper(world)["data"]["series"]
+    for t in s["tiers"].values():
+        assert all(0.01 <= x <= 100 for x in t["account"] + t["control"]) and all(-100 <= x <= 0 for x in t["account_dd_pct"] + t["control_dd_pct"])
+
+
+def test_range_guard_refuses_anything_that_is_not_a_ratio():
+    assert series._nums([1.0, 0.99874], series.LEVEL, 4) == [1.0, 0.9987]
+    for bad in ([123244.5], [100.01], [0.0], [float("nan")], [float("inf")], [-1.0]):
+        with pytest.raises(series.Unavailable):
+            series._nums(bad, series.LEVEL, 4)
+    for bad in ([0.01], [-100.5], [5.0]):
+        with pytest.raises(series.Unavailable):
+            series._nums(bad, series.DRAWDOWN, 2)
+    for bad in ([-100.0], [5000.1], [987654.32]):
+        with pytest.raises(series.Unavailable):
+            series._nums(bad, series.PCT, 2)
+    assert series._nums([-0.004], series.DRAWDOWN, 2) == [0.0] and str(series._nums([-0.004], series.DRAWDOWN, 2)[0]) == "0.0"
+
+
+@pytest.mark.parametrize("label", ["meta_base_wrong", "summary_account", "summary_control", "tier_dates", "ledger_older", "no_ledger", "no_index",
+                                   "index_gap", "bad_trades"])
+def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(world, label):
+    led = world.data_root / "ledger"
+    pcp = world.data_root / "v2/paper_control" / D / "paper_control.json"
+    rep = json.loads(pcp.read_text(encoding="utf-8"))
+    if label == "meta_base_wrong":                 # 起始规模写小了一千倍：比值成了一千左右，范围检查之前先和汇总数对不上
+        (led / "formal_aum_1e5/meta.json").write_text(json.dumps({"aum": 123.4, "as_of": D}), encoding="utf-8")
+    elif label == "summary_account":
+        rep["tiers"]["aum_1e6"]["account_ret"] += 0.0002
+    elif label == "summary_control":
+        rep["tiers"]["aum_1e5"]["control_ret"] -= 0.0002
+    elif label == "tier_dates":
+        df = pd.read_parquet(led / "formal_aum_1e7/daily.parquet").iloc[1:]
+        df.to_parquet(led / "formal_aum_1e7/daily.parquet")
+    elif label == "ledger_older":
+        (led / "formal_aum_1e6/meta.json").write_text(json.dumps({"aum": BASE["aum_1e6"], "as_of": PREV}), encoding="utf-8")
+    elif label == "no_ledger":
+        (led / "formal_aum_1e7/meta.json").unlink()
+    elif label == "no_index":
+        (world.lake / "index_daily.parquet").unlink()
+    elif label == "index_gap":
+        x = pd.read_parquet(world.lake / "index_daily.parquet")
+        x[x["trade_date"] != "20261103"].to_parquet(world.lake / "index_daily.parquet")
+    elif label == "bad_trades":
+        (led / "formal_aum_1e5/trades.parquet").write_bytes(b"not parquet 987654.32")
+    pcp.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
+    res = export(world)
+    pp = paper(world)
+    assert res["blocked"] == [] and pp["status"] == "ok" and sorted(pp["data"]["tiers"]) == ["paper_a", "paper_b", "paper_c"]
+    assert pp["data"]["series"] is None and pp["data"]["series_note"] and pp["data"]["series_note"] != series.PAPER_NOTE
+    assert find_violation(pp) is None
+    for bad in ("/", "parquet", "987654", "formal", "aum"):
+        assert bad not in pp["data"]["series_note"], pp["data"]["series_note"]
+    want = {"ledger_older": f"停在 {PREV}", "no_ledger": "没有纸面账本", "no_index": "没有指数行情", "tier_dates": "日期不一样",
+            "summary_account": "对不上", "summary_control": "对不上", "meta_base_wrong": "对不上", "index_gap": "ValueError", "bad_trades": "（"}
+    assert want[label] in pp["data"]["series_note"]
+
+
+def test_paper_series_when_the_snapshot_is_stale_or_the_summary_is_missing(world):
+    export(world, now=LATER)                                           # 数据日落后于应到日：文件是 stale，序列仍是数据日那天的
+    pp = paper(world)
+    assert pp["status"] == "stale" and pp["data"]["series"]["end"] == D
+    (world.data_root / "v2/paper_control" / D / "paper_control.json").unlink()
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    pp = paper(world)
+    assert pp["status"] == "missing" and pp["data"] is None            # 宿主文件没有数据时什么都不加
+
+
+def test_long_history_is_capped_at_260_points_and_drawdown_comes_from_the_full_series(tmp_path):
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - 599:LONG.index(D) + 1]
+    assert len(days) == 600
+    f = [1.0 + 0.0001 * i for i in range(600)]
+    f[598] = 1.5                                                       # 倒数第二天冲高：不在抽到的点里，但最后一天的回撤要看得见它
+    write_ledger(paths, days, dict.fromkeys(BASE, f), {k: [] for k in BASE})
+    export(paths)
+    s = paper(paths)["data"]["series"]
+    assert s["n_days"] == 600 and s["sampled_every"] == 3 and s["n_points"] == len(s["dates"]) == 201 <= s["max_points"] == 260
+    assert s["dates"][0] == days[0] and s["dates"][-1] == D and s["dates"][1:] == days[2::3]
+    a = s["tiers"]["paper_a"]
+    assert all(len(v) == 201 for v in a.values()) and len(s["benchmark"]) == 201
+    assert a["account"][0] == 1.0 and a["account"][-1] == round(f[599], 4)
+    assert a["account_dd_pct"][-1] == round((f[599] / 1.5 - 1) * 100, 2) < -29 and a["account_dd_pct"][-2] == 0.0
+
+
+@pytest.mark.parametrize("n", [1, 2, 259, 260, 261, 519, 520, 521, 777, 1000, 5000, 67601])
+def test_sample_indices_never_exceed_the_cap_and_keep_both_ends(n):
+    keep, step = series.sample_indices(n)
+    assert len(keep) <= 260 and keep[0] == 0 and keep[-1] == n - 1 and keep == sorted(set(keep))
+    assert (step == 1 and keep == list(range(n))) if n <= 260 else step > 1
+    assert all(b - a == step for a, b in zip(keep[1:], keep[2:], strict=False))
+
+
+# ---------------------------------------------------------------------------- 个股走势
+def expected_pct(t: str) -> tuple[list[str], list[float]]:
+    px, af = stock_rows()
+    m = px.merge(af, on=["ts_code", "trade_date"])
+    m = m[(m["ts_code"] == t)]
+    m = m[m["trade_date"].dt.strftime("%Y-%m-%d").isin(WINDOW)].sort_values("trade_date")
+    adj = [c * f for c, f in zip(m["close"], m["adj_factor"], strict=True)]
+    return [str(x.date()) for x in m["trade_date"]], [round((x / adj[0] - 1) * 100, 2) + 0.0 for x in adj]
+
+
+def stock(paths, t: str) -> dict:
+    return doc(paths, "research/" + build.stock_file(t))
+
+
+def test_stock_prices_are_percent_change_from_the_first_day_on_adjusted_closes(world):
+    res = export(world)
+    assert res["blocked"] == []
+    d = stock(world, "600109.SH")
+    assert d["status"] == "ok" and d["data"]["prices_note"] == series.PRICES_NOTE
+    p = d["data"]["prices"]
+    dates, pct = expected_pct("600109.SH")
+    assert p["dates"] == dates == WINDOW and p["pct"] == pct and p["pct"][0] == 0.0
+    assert (p["kind"], p["window_days"], p["n_points"], p["through"], p["complete"]) == ("pct_from_first", 60, 60, D, True)
+    i = WINDOW.index(SPLIT)
+    assert abs(p["pct"][i] - p["pct"][i - 1]) < 6 and min(p["pct"]) > -10          # 一拆二那天没有假的腰斩：用的是复权价
+    assert all(x == round(x, 2) for x in p["pct"]) and sorted(p) == ["complete", "dates", "kind", "marks", "n_points", "pct", "through", "window_days"]
+    assert "close" not in json.dumps(d) and "adj" not in json.dumps(p)              # 没有价位，没有复权因子
+
+
+def test_stock_prices_stop_at_the_data_day_and_show_suspension_and_stale_quotes(world):
+    export(world)
+    a = stock(world, "600109.SH")["data"]["prices"]
+    assert max(a["dates"]) == D                                                     # lake 里 11-09 到 11-13 还有行，没有带出来
+    b = stock(world, "600000.SH")["data"]["prices"]
+    assert b["n_points"] == 57 and not set(SUSPENDED) & set(b["dates"]) and b["complete"] is True and b["through"] == D
+    assert (b["dates"], b["pct"]) == expected_pct("600000.SH")
+    c = stock(world, "000001.SZ")["data"]["prices"]
+    assert c["through"] == PREV and c["complete"] is False and c["n_points"] == 59   # 行情只到前一天：照给，写明截至哪天
+
+
+def test_stock_marks_come_only_from_ok_freeze_events_of_the_three_sections_inside_the_window(world):
+    export(world)
+    p = stock(world, "600109.SH")["data"]["prices"]
+    assert p["marks"] == [{"date": WINDOW[0], "sections": ["brain"]}, {"date": PREV, "sections": ["premarket", "paper_orders"]},
+                          {"date": D, "sections": ["premarket"]}]
+    assert stock(world, "600000.SH")["data"]["prices"]["marks"] == [{"date": D, "sections": ["paper_orders"]}]
+    assert all(m["date"] in p["dates"] for m in p["marks"])
+
+
+def test_stock_prices_withheld_per_stock_with_a_reason(world, monkeypatch):
+    px = pd.read_parquet(world.lake / "daily.parquet")
+    px = px[~((px["ts_code"] == "000001.SZ") & (px["trade_date"] > pd.Timestamp(WINDOW[0])))]          # 只剩一天
+    px.to_parquet(world.lake / "daily.parquet")
+    af = pd.read_parquet(world.lake / "adj_factor.parquet")
+    af = af[~((af["ts_code"] == "600000.SH") & (af["trade_date"] == pd.Timestamp(WINDOW[20])))]         # 缺一天的复权因子
+    af.to_parquet(world.lake / "adj_factor.parquet")
+    res = export(world)
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60
+    for t, why in (("000001.SZ", "不足两天"), ("600000.SH", "缺复权因子")):
+        d = stock(world, t)
+        assert d["status"] == "ok" and d["data"]["prices"] is None and why in d["data"]["prices_note"] and d["data"]["on_lists"]
+
+
+def test_no_quote_file_means_no_prices_and_everything_else_is_unchanged(tmp_path):
+    paths = make_world(tmp_path)                                     # test_mobile_export 的合成环境：没有行情、没有纸面账本
+    res = export(paths)
+    assert res["statuses"] == {"ok": 17, "missing": 2} and res["blocked"] == []
+    d = stock(paths, "600109.SH")["data"]
+    assert d["prices"] is None and d["prices_note"] == "没有行情文件，走势没有导出" and d["pillars"] is not None
+    pp = paper(paths)
+    assert pp["status"] == "ok" and pp["data"]["series"] is None and "没有指数行情" in pp["data"]["series_note"]
+
+
+def test_quotes_are_read_one_row_group_at_a_time_and_only_for_listed_tickers(world, monkeypatch):
+    import pyarrow.parquet as pq
+    seen: list = []
+    real = pq.ParquetFile.read_row_group
+
+    def spy(self, i, columns=None, **kw):
+        seen.append((i, tuple(columns)))
+        return real(self, i, columns=columns, **kw)
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", spy)
+    export(world)
+    n_groups = pq.ParquetFile(world.lake / "daily.parquet").metadata.num_row_groups
+    assert n_groups >= 4 and {c for _i, c in seen} == {("ts_code", "trade_date", "close"), ("ts_code", "trade_date", "adj_factor")}
+    assert len([1 for _i, c in seen if "close" in c]) < n_groups              # 只含金丝雀代码 688999.SH 的行组被统计跳过
+    blob = text_blob(world.out_root)
+    assert b"688999" not in blob and b"300001" not in blob
+    # 没上名单的代码（300001.SZ 夹在要读的代码中间，行组跳不过去）读进来就过滤掉，不留在内存里的表里
+    ctx = SimpleNamespace(paths=world, cal=Calendar(LONG), d=D)
+    assert sorted(series.stock_frames(ctx, ["000001.SZ", "600109.SH"])) == ["000001.SZ", "600109.SH"]
+    assert sorted(series._read_rows(world.lake / "daily.parquet", ["ts_code", "trade_date", "close"], ["000001.SZ", "600109.SH"])["ts_code"].unique()) == [
+        "000001.SZ", "600109.SH"]
+
+
+# ---------------------------------------------------------------------------- 前瞻进度
+ENS20 = {"first_as_of": "2026-10-14", "h_td": 20, "segment_weeks": 4, "looks": [4, 8, 12, 16], "d_min_weeks": 26}
+ENS63 = {"first_as_of": "2026-10-14", "h_td": 63, "segment_weeks": 13, "looks": [4, 8], "d_min_weeks": 26}
+
+
+@pytest.mark.parametrize(("d", "elapsed", "matured"), [
+    ("2026-10-13", 0, 0), ("2026-10-14", 1, 0), ("2026-10-20", 1, 0), ("2026-10-21", 2, 0), ("2026-11-06", 4, 0), ("2026-11-10", 4, 0),
+    ("2026-11-11", 5, 1), ("2026-11-17", 5, 1), ("2026-11-18", 6, 2), ("2026-11-24", 6, 2), ("2026-11-25", 7, 3), ("2026-12-01", 7, 3),
+    ("2026-12-02", 8, 4)])
+def test_progress_counts_weekly_points_and_matured_labels_by_calendar_only(d, elapsed, matured):
+    """工作日日历（没有节假日）上手数：决策点 10-14、10-21、10-28、11-04……；20 个交易日后到期：11-11、11-18、11-25、12-02。"""
+    p = series.progress(Calendar(LONG), d, ENS20)
+    assert (p["elapsed"], p["matured"], p["total"], p["min_periods"], p["unit"]) == (elapsed, matured, 64, 26, "周频期")
+    assert [(m["k"], m["at"]) for m in p["looks"]] == [(4, 16), (8, 32), (12, 48), (16, 64)]
+    assert p["next_look"] == p["looks"][0]
+
+
+def test_progress_look_dates_and_the_end_of_the_calendar():
+    cal = Calendar(LONG)
+    p = series.progress(cal, D, ENS20)
+    i0 = LONG.index("2026-10-14")
+    assert p["looks"][0]["due"] == LONG[i0 + 5 * 15 + 20] and p["looks"][1]["due"] is None            # 日历够不着的到期日是空，不猜
+    q = series.progress(cal, D, ENS63)
+    assert q["total"] == 104 and [(m["k"], m["at"], m["due"]) for m in q["looks"]] == [(4, 52, None), (8, 104, None)] and q["matured"] == 0
+    late = series.progress(Calendar([str(x.date()) for x in pd.bdate_range("2026-10-01", "2029-12-31")]), "2029-12-28", ENS20)
+    assert late["matured"] > 64 and late["next_look"] is None and all(m["due"] for m in late["looks"])
+
+
+@pytest.mark.parametrize("patch", [{"first_as_of": "2026-10-17"}, {"first_as_of": 20261014}, {"h_td": "20"}, {"h_td": 0}, {"segment_weeks": 4.0},
+                                   {"looks": []}, {"looks": [8, 4]}, {"looks": [4, 4]}, {"looks": "4,8"}, {"looks": list(range(1, 18))},
+                                   {"looks": [True]}])
+def test_progress_refuses_malformed_constants(patch):
+    with pytest.raises(series.Unavailable):
+        series.progress(Calendar(LONG), D, ENS20 | patch)
+
+
+def test_scoreboard_rows_carry_progress_and_nothing_else_changes(world, tmp_path, monkeypatch):
+    export(world)
+    sb = doc(world, "judge/scoreboard.json")
+    rows = {r["object"]: r for r in sb["data"]["rows"]}
+    assert sb["status"] == "ok" and sorted(rows) == ["ENS20", "ENS63"]
+    e = rows["ENS20"]
+    assert e["progress"] == series.progress(Calendar(LONG), D, ENS20) and e["progress"]["elapsed"] == 4 and e["progress_note"] == series.PROGRESS_NOTE
+    assert rows["ENS63"]["progress"]["total"] == 104
+    assert e["tier"] is None and e["forward"] is None and e["trials"] is None and e["looks_at_segments"] == [4, 8, 12, 16]      # 原来的字段不变
+    c = json.loads(build.M1_CONSTANTS.read_text(encoding="utf-8"))
+    c["objects"]["ENS20"]["first_as_of"] = "2026-10-17"                # 星期六：不在日历上
+    c["objects"]["ENS63"]["looks"] = "x"
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps(c), encoding="utf-8")
+    monkeypatch.setattr(build, "M1_CONSTANTS", p)
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    rows = {r["object"]: r for r in doc(world, "judge/scoreboard.json")["data"]["rows"]}
+    assert rows["ENS20"]["progress"] is None and "不在交易日历上" in rows["ENS20"]["progress_note"]
+    assert rows["ENS63"]["progress"] is None and "格式不对" in rows["ENS63"]["progress_note"]
+
+
+def test_progress_is_calendar_only_no_model_outputs_are_opened(world, tmp_path):
+    """进度只是日历算术：整个导出过程没有打开过分数、标签、前瞻账本这类文件。"""
+    opened: list = []
+    import sys
+
+    def hook(ev, args):
+        if ev == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+            opened.append(os.fsdecode(args[0]))
+    sys.addaudithook(hook)
+    export(world)
+    mine = [p for p in opened if "site-packages" not in p and "/lib/python" not in p and not p.startswith(str(tmp_path))]
+    assert any(p.endswith("M1_constants.json") for p in mine)
+    for p in mine:                                 # 临时目录之外打开过的文件：仓库里的常数、配置和代码，没有分数、标签、前瞻产物
+        low = p.lower()
+        for bad in ("f3", "forward_models", "gpu_v1", "ens_", "label", "u16", "holdout", "ledger.jsonl", "/data/"):
+            assert bad not in low, p
+
+
+# ---------------------------------------------------------------------------- 隐私闸
+def test_every_fixed_note_and_the_new_blocks_pass_the_privacy_gate(world):
+    for name in ("PAPER_NOTE", "BENCHMARK_NAME", "PRICES_NOTE", "PROGRESS_NOTE", "BLOCKED", "OUT_OF_RANGE"):
+        assert find_violation({"x": getattr(series, name)}) is None, name
+    res = export(world)
+    assert res["blocked"] == []
+    for rel in ("judge/paper_summary.json", "judge/scoreboard.json", "research/stock_600109_sh.json", "research/stock_600000_sh.json"):
+        d = doc(world, rel)
+        assert d["status"] == "ok" and find_violation(d) is None, rel
+    assert series._note("规模 30万元") == "没有写出" and series._note(None) is None and series._note("没有行情文件") == "没有行情文件"
+
+
+@pytest.mark.parametrize(("label", "obj", "hit"), [
+    ("裸数字：净值指数", {"account": [1.0, 0.9987]}, False),
+    ("裸数字：回撤", {"account_dd_pct": [-3.08]}, False),
+    ("裸数字：两位小数的收盘价", {"close": [12.34, 9.8]}, False),
+    ("裸数字：四位数的收盘价", {"close": [1688.5]}, False),
+    ("裸数字：六位数（隐私闸看不见裸数字，要靠范围检查）", {"close": [123456.78]}, False),
+    ("字符串：12.34", {"close": ["12.34"]}, False),
+    ("字符串：1688.50", {"close": ["1688.50"]}, False),
+    ("字符串：五位数的整数部分", {"close": ["12345.67"]}, True),
+    ("字符串：带单位", {"close": "12.34 元"}, True),
+    ("字符串：带货币符号", {"t": "¥12.34"}, True),
+    ("字符串：千分位", {"t": "1,688.50"}, True),
+    ("字符串：收盘 12.34", {"t": "收盘 12.34"}, False),
+    ("字符串：涨跌幅", {"t": "+1.25%"}, False),
+    ("键名 nav", {"nav": [1.0]}, False),
+    ("键名 equity（禁用键名）", {"equity": [1.0]}, True),
+    ("键名 cash（禁用键名）", {"cash": [1.0]}, True),
+    ("日期", {"dates": ["2026-11-13"]}, False),
+    ("这一块（“一块”被当成金额）", {"x": "这一块没过导出前的隐私检查，没有写出"}, True),
+])
+def test_how_the_privacy_gate_treats_closes_and_index_numbers(label, obj, hit):
+    """记录隐私闸现在的行为（不改它）：裸数字一律不查；字符串形式的收盘价多数放行；带单位、货币符号、千分位、五位以上整数的拦。"""
+    assert (find_violation(obj) is not None) is hit, label
+
+
+def test_a_block_that_fails_the_gate_is_dropped_without_taking_the_host_file_down(world, monkeypatch):
+    monkeypatch.setattr(series, "BENCHMARK_NAME", "规模 30万元")
+    real = series.stock_marks
+    monkeypatch.setattr(series, "stock_marks", lambda ctx, t, days: real(ctx, t, days) + ([{"date": D, "sections": ["成本 12.5 元"]}] if t == "600109.SH" else []))
+    res = export(world)
+    assert res["blocked"] == []                                         # 宿主文件没有被隐私闸整份换掉
+    pp = paper(world)
+    assert pp["status"] == "ok" and pp["data"]["series"] is None and pp["data"]["series_note"] == series.BLOCKED and pp["data"]["tiers"]
+    d = stock(world, "600109.SH")
+    assert d["status"] == "ok" and d["data"]["prices"] is None and d["data"]["prices_note"] == series.BLOCKED
+    assert stock(world, "600000.SH")["data"]["prices"]["n_points"] == 57
+    blob = text_blob(world.out_root)
+    assert "30万".encode() not in blob and "12.5 元".encode() not in blob
+
+
+# ---------------------------------------------------------------------------- 出错不连累
+@pytest.mark.parametrize("victim", ["paper_series", "stock_frames", "stock_prices", "progress", "_paper", "_stocks", "_scoreboard"])
+def test_any_error_in_one_block_leaves_the_snapshot_and_the_other_blocks_alone(world, monkeypatch, victim):
+    def boom(*a, **k):
+        raise RuntimeError("987654.32 金丝雀账户甲 /home/x")
+    monkeypatch.setattr(series, victim, boom)
+    res = export(world)
+    assert res["published"] and res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    assert core.verify_snapshot(world.out_root / D)["ok"]
+    blob = text_blob(world.out_root)
+    assert b"987654" not in blob and "金丝雀账户甲".encode() not in blob and b"/home/x" not in blob
+    pp, st, sb = paper(world)["data"], stock(world, "600109.SH")["data"], doc(world, "judge/scoreboard.json")["data"]["rows"][0]
+    got = {"paper": pp.get("series") is not None, "stock": st["prices"] is not None, "progress": sb.get("progress") is not None}
+    broken = {"paper_series": "paper", "_paper": "paper", "stock_frames": "stock", "stock_prices": "stock", "_stocks": "stock", "progress": "progress",
+              "_scoreboard": "progress"}[victim]
+    assert got == {k: k != broken for k in got}
+    if not victim.startswith("_"):
+        note = {"paper": pp["series_note"], "stock": st["prices_note"], "progress": sb["progress_note"]}[broken]
+        assert note.endswith("（RuntimeError）")
+
+
+def test_one_bad_stock_does_not_take_the_others_down(world, monkeypatch):
+    real = series.stock_prices
+
+    def picky(ctx, t, frame):
+        if t == "600000.SH":
+            raise KeyError("987654.32")
+        return real(ctx, t, frame)
+    monkeypatch.setattr(series, "stock_prices", picky)
+    export(world)
+    assert stock(world, "600000.SH")["data"]["prices"] is None and stock(world, "600000.SH")["data"]["prices_note"] == "走势没有生成出来（KeyError）"
+    assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60 and stock(world, "000001.SZ")["data"]["prices"]["n_points"] == 59
+
+
+def test_same_clock_same_bytes_and_sources_are_not_written(world, tmp_path):
+    before = {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in (tmp_path / "prod").rglob("*") if p.is_file()}
+    export(world)
+    a = all_bytes(world.out_root / D)
+    other = src.Paths(data_root=world.data_root, claude_root=world.claude_root, log_dir=world.log_dir, lake=world.lake, out_root=tmp_path / "qm_app/again",
+                      marker=world.marker, allow_roots=(tmp_path,), gw_state=world.gw_state)
+    export(other)
+    assert all_bytes(other.out_root / D) == a
+    assert {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in (tmp_path / "prod").rglob("*") if p.is_file()} == before
+
+
+# ---------------------------------------------------------------------------- 契约：旧客户端收得下
+def obj(shape: dict):
+    """照客户端 contract/validate.ts 的 obj：缺键才报错，多出来的键照收。"""
+    def f(x, p="data"):
+        if not isinstance(x, dict):
+            return f"{p} 不是对象"
+        for k, c in shape.items():
+            if k not in x:
+                if getattr(c, "optional", False):
+                    continue
+                return f"{p}.{k} 缺失"
+            e = c(x[k], f"{p}.{k}")
+            if e:
+                return e
+        return None
+    return f
+
+
+def exact(shape: dict):
+    """照 validate.ts 的 exact：另外不许出现表外的键（客户端只在持仓比例版上用它）。"""
+    inner = obj(shape)
+
+    def f(x, p="data"):
+        return inner(x, p) or next((f"{p}.{k} 不在白名单里" for k in x if k not in shape), None)
+    return f
+
+
+def _t(*types):
+    return lambda x, p: None if isinstance(x, types) and not (isinstance(x, bool) and bool not in types) else f"{p} 类型不对"
+
+
+def nullable(c):
+    return lambda x, p: None if x is None else c(x, p)
+
+
+def arr(c):
+    return lambda x, p: f"{p} 不是列表" if not isinstance(x, list) else next((e for i, v in enumerate(x) if (e := c(v, f"{p}[{i}]"))), None)
+
+
+def dict_of(c):
+    return lambda x, p: f"{p} 不是对象" if not isinstance(x, dict) else next((e for k, v in x.items() if (e := c(v, f"{p}.{k}"))), None)
+
+
+NUM, STR, ANY = _t(int, float), _t(str), lambda x, p: None
+PAPER_TIER = {k: nullable(NUM) for k in ("account_ret", "control_ret", "account_minus_control", "account_max_dd", "control_max_dd", "avg_exposure",
+                                         "n_days", "n")} | {"start": nullable(STR), "end": nullable(STR)}
+V_PAPER = {"tiers": dict_of(obj(PAPER_TIER)), "tier_note": nullable(STR)}
+SCORE_ROW = {"object": STR, "horizon": nullable(STR), "forward_since": nullable(STR), "segment_weeks": nullable(NUM),
+             "looks_at_segments": nullable(arr(NUM)), "look_boundaries": nullable(dict_of(NUM)), "research_ic": nullable(NUM),
+             "breakeven_ic": nullable(NUM), "min_weeks_to_decide": nullable(NUM), "tier": nullable(STR), "tier_note": nullable(STR),
+             "forward": nullable(NUM), "forward_note": nullable(STR), "trials": nullable(NUM), "trials_note": nullable(STR)}
+V_SCORE = {"prereg": STR, "alpha_one_sided": nullable(NUM), "z_downgrade": nullable(NUM), "rows": arr(obj(SCORE_ROW)),
+           "not_available": arr(obj({"object": STR, "reason": STR})), "order_note": nullable(STR)}
+V_STOCK_TOP = {"ticker": STR, "name": nullable(STR), "decision_date": STR, "on_lists": arr(ANY), "on_lists_note": nullable(STR),
+               "evidence_note": nullable(STR), "pillars": ANY, "pillars_reason": nullable(STR), "pillars_source": nullable(STR), "wrong_if": ANY,
+               "prices": ANY, "prices_note": nullable(STR)}
+
+
+def test_old_client_validators_accept_the_new_fields(world):
+    """旧客户端的三个校验（vPaperSummary、vScoreboard、vStockDoc）都是 obj：多出来的键照收。要是它们是 exact，就会整份拒收。"""
+    export(world)
+    pp, sb, st = paper(world)["data"], doc(world, "judge/scoreboard.json")["data"], stock(world, "600109.SH")["data"]
+    assert pp["series"] and sb["rows"][0]["progress"] and st["prices"]
+    assert obj(V_PAPER)(pp) is None and obj(V_SCORE)(sb) is None and obj(V_STOCK_TOP)(st) is None
+    assert exact(V_PAPER)(pp) == "data.series 不在白名单里"                             # 对照：exact 会拒收，所以要去客户端代码里核实用的是哪一种
+    assert "progress" in (arr(exact(SCORE_ROW))(sb["rows"], "data.rows") or "")
+    assert exact(V_STOCK_TOP)(st) is None                                             # 个股详情没有加键：prices 原来就在，只是从空变成了有内容
+    for rel in ("judge/paper_summary.json", "judge/scoreboard.json", "research/stock_600109_sh.json"):
+        assert sorted(doc(world, rel)) == ["as_of", "data", "expected_as_of", "generated_at", "labels", "notes", "reason", "source", "status"]
+
+
+CLIENT = Path("/mnt/d/qm_mobile/mobile/src/contract/validate.ts")
+
+
+@pytest.mark.skipif(not CLIENT.is_file(), reason="这台机器上没有客户端代码")
+def test_client_source_uses_obj_not_exact_for_the_three_host_files():
+    ts = CLIENT.read_text(encoding="utf-8")
+    for name in ("vPaperSummary", "vStockDoc", "vScoreboard"):
+        assert re.search(rf"export const {name} = obj\(", ts), name
+    assert re.search(r"const paperTier = obj\(", ts) and re.search(r"rows: arr\(\s*obj\(", ts)
+    assert "prices: anyValue" in ts and "prices_note: nullable(str)" in ts
+    holdings_part = ts.index("持仓比例版：键恰好是白名单")              # exact 的每一处使用都在持仓比例版那一段里（定义本身在文件前面）
+    uses = [m.start() for m in re.finditer(r"\bexact\(", ts) if not ts[:m.start()].endswith("export function ")]
+    assert uses and all(i > holdings_part for i in uses)
+
+
+# ---------------------------------------------------------------------------- 体积
+def test_size_of_the_added_blocks(world, monkeypatch, capsys):
+    export(world)
+    with_series = {k: len(v) for k, v in all_bytes(world.out_root / D).items()}
+    monkeypatch.setattr(series, "attach", lambda ctx, raw: None)
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    without = {k: len(v) for k, v in all_bytes(world.out_root / D).items()}
+    grew = {k: with_series[k] - without[k] for k in with_series if k in without and with_series[k] != without[k] and "manifest" not in k and k != "index.json"}
+    assert sorted(grew) == ["judge/paper_summary.json", "judge/scoreboard.json", "research/stock_000001_sz.json", "research/stock_600000_sh.json",
+                            "research/stock_600109_sh.json"]                      # 只有这五个文件变大，别的一个字节不变
+    with capsys.disabled():
+        print("\n[S1 体积] 增加的字节数：", json.dumps(grew, ensure_ascii=False), "合计", sum(grew.values()))
+    assert grew["judge/paper_summary.json"] < 4096 and grew["judge/scoreboard.json"] < 2048
+    assert all(grew[k] < 4096 for k in grew if "stock_" in k)
+
+
+def test_size_at_the_cap_stays_bounded(tmp_path):
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - 259:LONG.index(D) + 1]
+    f = [1.0 + 0.3 * math.sin(i / 9.0) + 0.0001 * i for i in range(260)]
+    write_ledger(paths, days, dict.fromkeys(BASE, f), {k: [("2026-01-05", "buy", 0.5)] for k in BASE})
+    export(paths)
+    s = paper(paths)["data"]["series"]
+    assert s["n_points"] == 260 and s["sampled_every"] == 1
+    assert len(core.dumps(s)) < 64 * 1024
+
+
+# ---------------------------------------------------------------------------- 真实公开行情（只读 lake；要显式打开）
+REAL_LAKE = Path("/home/lenovo/projects/quantmind/data/lake")
+real = pytest.mark.skipif(os.environ.get("QM_SERIES_REAL_LAKE") != "1" or not (REAL_LAKE / "daily.parquet").is_file(),
+                          reason="真实 lake 的只读核对要显式打开：QM_SERIES_REAL_LAKE=1")
+
+
+@real
+def test_real_calendar_reproduces_the_preregistered_look_dates():
+    """预登记 M1 第 8 节的表：ENS20 的 K = 4、8、12 最后一个标签到期 2027-03-04、2027-06-29、2027-10-29；第一段 2026-12-02 走完。"""
+    cal = Calendar.load(REAL_LAKE)
+    c = json.loads(build.M1_CONSTANTS.read_text(encoding="utf-8"))["objects"]
+    p = series.progress(cal, "2026-11-13", c["ENS20"])
+    assert [(m["k"], m["at"], m["due"]) for m in p["looks"]][:3] == [(4, 16, "2027-03-04"), (8, 32, "2027-06-29"), (12, 48, "2027-10-29")]
+    assert p["looks"][3]["due"] is None and (p["elapsed"], p["matured"], p["total"], p["min_periods"]) == (5, 1, 64, 26)
+    assert series.progress(cal, "2026-11-25", c["ENS20"])["matured"] == 3                 # 10-14、10-21 已到期，10-28 在 11-25 收盘到期
+    assert [series.progress(cal, d, c["ENS20"])["matured"] for d in ("2026-12-01", "2026-12-02")] == [3, 4]
+    q = series.progress(cal, "2026-11-13", c["ENS63"])
+    assert (q["total"], q["matured"]) == (104, 0) and [m["at"] for m in q["looks"]] == [52, 104]
+    assert [series.progress(cal, d, c["ENS63"])["matured"] for d in ("2027-01-11", "2027-01-12")] == [0, 1]        # 63 日标签 2027-01-12 到期
+
+
+@real
+def test_real_lake_sixty_day_series_for_public_tickers(capsys):
+    cal = Calendar.load(REAL_LAKE)
+    tickers = ["000001.SZ", "300750.SZ", "600519.SH", "688981.SH", "920992.BJ"]
+    last = pd.read_parquet(REAL_LAKE / "index_daily.parquet", columns=["ts_code", "trade_date"])
+    d = str(series._dates(last[last["ts_code"] == "000300.SH"]["trade_date"]).max().date())
+    ctx = SimpleNamespace(paths=src.Paths(lake=REAL_LAKE), cal=cal, d=d, chain={"hash_ok": True, "rows": []})
+    t0, rss0 = time.perf_counter(), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    frames = series.stock_frames(ctx, tickers)
+    took, rss1 = time.perf_counter() - t0, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    window = cal.days[cal.index(d) - 59:cal.index(d) + 1]
+    sizes = {}
+    for t in tickers:
+        p = series._checked(series.stock_prices(ctx, t, frames.get(t)), "prices")
+        assert 2 <= p["n_points"] <= 60 and p["pct"][0] == 0.0 and set(p["dates"]) <= set(window) and p["dates"] == sorted(p["dates"])
+        assert all(-60 <= x <= 400 for x in p["pct"]) and p["through"] <= d and p["marks"] == []
+        sizes[t] = len(core.dumps(p))
+    # 独立核对一只：用 pandas 自己的过滤读法，按同一口径重算
+    px = pd.read_parquet(REAL_LAKE / "daily.parquet", columns=["ts_code", "trade_date", "close"], filters=[("ts_code", "==", "600519.SH")])
+    af = pd.read_parquet(REAL_LAKE / "adj_factor.parquet", columns=["ts_code", "trade_date", "adj_factor"], filters=[("ts_code", "==", "600519.SH")])
+    for x in (px, af):
+        x["date"] = series._dates(x["trade_date"]).dt.strftime("%Y-%m-%d")
+    m = px.merge(af, on="date").drop_duplicates("date", keep="last")
+    m = m[m["date"].isin(window)].sort_values("date")
+    adj = (m["close"] * m["adj_factor"]).tolist()
+    got = series.stock_prices(ctx, "600519.SH", frames["600519.SH"])
+    assert got["dates"] == m["date"].tolist() and got["pct"] == [round((x / adj[0] - 1) * 100, 2) + 0.0 for x in adj]
+    idx = series.read_index(REAL_LAKE)
+    assert all(pd.Timestamp(x) in idx.index for x in window[-13:])
+    with capsys.disabled():
+        print(f"\n[S1 真实 lake] 数据日 {d}；5 只票读行情 {took:.2f} 秒；峰值常驻内存 {rss0 / 1024:.0f} → {rss1 / 1024:.0f} MB；"
+              f"每只票 prices 的字节数 {sizes}；600519.SH 点数 {got['n_points']}，区间 {min(got['pct'])} ~ {max(got['pct'])}%")

@@ -62,12 +62,12 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 | `judge/status.json` | `cron.log` 的完成标记、交易日历 | `data_through, expected_data_date, updated, updated_at, decision_date, next_session, result_visible_at, act_deadline, arrived_after_result_visible`。原因文字不带任务名和路径 |
 | `judge/calendar.json` | 含未来的交易日历 | 数据日往前 60 个交易日到日历末尾。手机用它判断“今天应有哪个数据日” |
 | `judge/regime.json` | `v2/regime/*/regime_<D>.parquet` 最后一行 | 态势代号和中文名、原始态势、是否预热期、已持续天数、规则版本 |
-| `judge/paper_summary.json` | `v2/paper_control/<D>/paper_control.json` | 三档各自的账户收益、对照收益、差、最大回撤、平均仓位、窗口天数。没有持仓代码，没有资金规模 |
+| `judge/paper_summary.json` | `v2/paper_control/<D>/paper_control.json` | 三档各自的账户收益、对照收益、差、最大回撤、平均仓位、窗口天数。没有持仓代码，没有资金规模。另有可选的 `series`（净值指数和回撤的日序列，S1），见 `mobile_export_series.md` |
 | `research/candidates.json` | 主链 `premarket` 段的冻结事件 | 卡片数组和冻结时的上下文 |
 | `research/paper_orders.json` | 主链 `paper_orders` 段的冻结事件 | 卡片数组；`card_id = card:<D>:paper_orders`（增补 W13.2 的合并卡） |
 | `research/brain.json` | 主链 `brain` 段的冻结事件 | 卡片数组 |
 | `research/veto_summary.json` | 主链 `veto` 段的冻结事件 | 只有只数（D1 事后改动 8：否决段不逐条展示） |
-| `judge/scoreboard.json` | 仓库里的预登记常数文件 `M1_constants.json`（APP-B5） | 每个有常数的对象一行：研究期 IC、盈亏平衡 IC、前瞻起点、段长、看点和看点边界、判定所需最少周数。档位、前瞻数、试验次数一律为空并写原因。没有机器可读来源的对象列在 `not_available` 里。见第 12 节 |
+| `judge/scoreboard.json` | 仓库里的预登记常数文件 `M1_constants.json`（APP-B5） | 每个有常数的对象一行：研究期 IC、盈亏平衡 IC、前瞻起点、段长、看点和看点边界、判定所需最少周数。档位、前瞻数、试验次数一律为空并写原因。没有机器可读来源的对象列在 `not_available` 里。见第 12 节。每行另有可选的 `progress`（前瞻走到第几期、看点在第几期，只是日历算术，S1），见 `mobile_export_series.md` |
 | `judge/reconcile_system.json` | `cron.log` 的完成标记、主链的冻结事件（APP-B5） | 最近 20 个交易日每天一格：按时 / 晚到 / 补跑 / 失败 / 未运行 / 未知；各格计数；每天冻结了几段、几段是补建的。见第 12 节 |
 | `research/stocks.json` | 当日名单上的卡片（APP-B5） | 个股详情的目录：代码、名称、文件名、出现在哪几段、有没有四维拆解 |
 | `research/stock_<代码>.json` | 冻结卡片，加当日的四维评分文件（APP-B5） | 一只票一个文件，文件名是代码小写、点换成下划线。为什么在名单上（冻结版）、四维拆解（当日评分，不是冻结版）、什么能证明这是错的。见第 12 节 |
@@ -273,7 +273,7 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 | `wrong_if.system` | 系统层：“产生盘前名单的模型，前瞻判定还没有结论”；降级线和下线线是预登记写定的 | 预登记常数文件 |
 | `wrong_if.stock` | 个股层：否决规则的命中和“无法核查”项（来自当日评分文件的 `veto_rules`、`veto_unknown`，“无法核查”不算未命中）、覆盖率不足的维度、盘前候选的风险标记、大脑标记 | 评分文件和冻结卡片 |
 | `wrong_if.price`、`mine_note` | 价位层为空（只有持仓诊断才有）；我的层在“我的”那棵树的决策日志里 | |
-| `prices` | 恒为空 | 导出不读行情文件 |
+| `prices` | B5 时恒为空。S1 起是近 60 个交易日相对窗口第一天的涨跌幅（复权）和上名单的日子；给不出来时为空，`prices_note` 写原因。不给价位。见 `mobile_export_series.md` | lake 的日线和复权因子（公开行情，按代码过滤着读）、主链的冻结事件 |
 
 | 情形 | 页面拿到的 |
 |---|---|

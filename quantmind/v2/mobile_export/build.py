@@ -814,6 +814,8 @@ def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
            "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
+    from quantmind.v2.mobile_export import series         # 图表用的序列（S1）：只往已有文件里加可选字段；出错不影响宿主文件
+    series.attach(ctx, raw)
     trees: dict = {}
     blocked = []
     for t, docs in raw.items():
