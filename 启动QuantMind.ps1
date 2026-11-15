@@ -26,20 +26,20 @@ if ($hasWT) {
     Write-Host "  [1/3] 使用 Windows Terminal 启动服务..." -ForegroundColor Green
 
     # 启动 FastAPI（Tab 1）
-    $apiCmd = "wsl -e bash -c `"cd $WSL_ROOT && echo '=== QuantMind FastAPI (port $API_PORT) ===' && $PYTHON -m uvicorn app.api.server:app --host 0.0.0.0 --port $API_PORT --reload; exec bash`""
+    $apiCmd = "wsl -e bash -c `"cd $WSL_ROOT && echo '=== QuantMind FastAPI (port $API_PORT) ===' && $PYTHON -m uvicorn app.api.server:app --host 127.0.0.1 --port $API_PORT --reload; exec bash`""
     # 启动 Streamlit（Tab 2）
-    $uiCmd  = "wsl -e bash -c `"cd $WSL_ROOT && echo '=== QuantMind Streamlit (port $UI_PORT) ===' && $PYTHON -m streamlit run app/main.py --server.port $UI_PORT --server.address 0.0.0.0 --browser.gatherUsageStats false; exec bash`""
+    $uiCmd  = "wsl -e bash -c `"cd $WSL_ROOT && echo '=== QuantMind Streamlit (port $UI_PORT) ===' && $PYTHON -m streamlit run app/main.py --server.port $UI_PORT --server.address 127.0.0.1 --browser.gatherUsageStats false; exec bash`""
 
     Start-Process "wt.exe" -ArgumentList "new-tab --title `"QM-API`" cmd /k `"$apiCmd`" ; new-tab --title `"QM-UI`" cmd /k `"$uiCmd`""
 
 } else {
     Write-Host "  [1/3] 启动 FastAPI 后端 (port $API_PORT)..." -ForegroundColor Green
-    Start-Process "cmd" -ArgumentList "/k wsl -e bash -c `"cd $WSL_ROOT && $PYTHON -m uvicorn app.api.server:app --host 0.0.0.0 --port $API_PORT --reload`"" -WindowStyle Normal
+    Start-Process "cmd" -ArgumentList "/k wsl -e bash -c `"cd $WSL_ROOT && $PYTHON -m uvicorn app.api.server:app --host 127.0.0.1 --port $API_PORT --reload`"" -WindowStyle Normal
 
     Start-Sleep -Seconds 3
 
     Write-Host "  [2/3] 启动 Streamlit 前端 (port $UI_PORT)..." -ForegroundColor Green
-    Start-Process "cmd" -ArgumentList "/k wsl -e bash -c `"cd $WSL_ROOT && $PYTHON -m streamlit run app/main.py --server.port $UI_PORT --server.address 0.0.0.0 --browser.gatherUsageStats false`"" -WindowStyle Normal
+    Start-Process "cmd" -ArgumentList "/k wsl -e bash -c `"cd $WSL_ROOT && $PYTHON -m streamlit run app/main.py --server.port $UI_PORT --server.address 127.0.0.1 --browser.gatherUsageStats false`"" -WindowStyle Normal
 }
 
 # ── 等待服务就绪 ──────────────────────────────────────────────────────────────

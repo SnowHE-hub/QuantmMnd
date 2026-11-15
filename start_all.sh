@@ -27,7 +27,7 @@ done
 echo ""
 echo "▶ 启动 FastAPI 后端 (port 8000)..."
 nohup $PYTHON -m uvicorn app.api.server:app \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port 8000 \
     --log-level warning > logs/api.log 2>&1 &
 API_PID=$!
@@ -49,7 +49,7 @@ echo ""
 
 $PYTHON -m streamlit run app/main.py \
     --server.port 8501 \
-    --server.address 0.0.0.0 \
+    --server.address 127.0.0.1 \
     --browser.gatherUsageStats false
 
 # Streamlit 退出后停止 API

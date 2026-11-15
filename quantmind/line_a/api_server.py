@@ -68,7 +68,8 @@ def _json(p: Path):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "data_root": str(ROOT), "latest_run": _date("latest")}
+    return {"ok": True, "data_root": str(ROOT), "latest_run": _date("latest"),
+            "core_dumps": "off" if nodump.is_off() else "on"}     # 现查：off 表示进程不可转储（docs/work/nodump_core_dumps.md 第 12 节）
 
 
 @app.get("/api/dates")

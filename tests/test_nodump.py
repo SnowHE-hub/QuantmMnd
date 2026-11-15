@@ -16,7 +16,8 @@ import pytest
 from quantmind.common import nodump
 
 REPO = Path(__file__).resolve().parents[1]
-ENTRIES = ("api_server", "formal", "ledger", "brain", "claude_brain")
+# 加了 harden 的入口。claude_brain 只在 Line A 的分支上有；同一份测试也在 v2/integration 上跑
+ENTRIES = tuple(m for m in ("api_server", "formal", "ledger", "brain", "claude_brain") if (REPO / "quantmind/line_a" / f"{m}.py").exists())
 GET = "ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)"
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl 只在 Linux 上有")
 
@@ -188,3 +189,66 @@ def test_module_is_stdlib_only_and_silent():
     imports = [x.strip() for x in src.splitlines() if x.startswith(("import ", "from "))]
     assert imports == ["from __future__ import annotations", "import ctypes", "import logging", "import os"]
     assert "print(" not in src and (REPO / "quantmind/common/__init__.py").read_text(encoding="utf-8").count("import") == 0
+
+
+# ---------------------------------------------------------------------------- 第二轮：/api/health、attempted()、旧脚本只监听本机
+HEALTH = ("import ctypes, json, sys\nfrom quantmind.common import nodump\nfrom quantmind.line_a import api_server as m\nimport uvicorn\n"
+          "m._date = lambda *a, **k: '2026-01-02'\nbefore = nodump.attempted()\n"
+          "uvicorn.run = lambda app, **kw: print('RESULT', json.dumps(m.health(), sort_keys=True).replace(' ', ''), before, nodump.attempted(), flush=True)\n"
+          "sys.argv = ['api_server']\nm.main()\n")
+
+
+def test_health_reports_the_core_dump_state(tmp_path, monkeypatch):
+    r = run_py(HEALTH, tmp_path)
+    assert result(r) == ['{"core_dumps":"off","data_root":"/home/lenovo/projects/quantmind","latest_run":"2026-01-02","ok":true}', "None", "True"], r.stderr[-400:]
+    r = run_py(HEALTH, tmp_path, {"QM_NODUMP": "0"})                      # 误设了开关：监控从 health 看得到
+    assert result(r)[0].startswith('{"core_dumps":"on",') and result(r)[1:] == ["None", "False"]
+    r = run_py(HEALTH.replace("before = nodump.attempted()", "nodump._prctl = lambda option, arg=0: 1\nbefore = nodump.attempted()"), tmp_path)
+    assert result(r)[0].startswith('{"core_dumps":"on",') and result(r)[1:] == ["None", "False"]       # prctl 关不掉：on
+    # 进程经 main 关掉之后又被改回可转储：health 是现查的，报 on
+    r = run_py(HEALTH.replace("m.health()", "(ctypes.CDLL(None).prctl(4, 1, 0, 0, 0), m.health())[1]"), tmp_path)
+    assert result(r)[0].startswith('{"core_dumps":"on",') and result(r)[1:] == ["None", "True"]
+    # 测试进程里直接用 app（没有经过 main）：可转储，照实报 on
+    from quantmind.line_a import api_server as m
+
+    monkeypatch.setattr(m, "_date", lambda *a, **k: "2026-01-02")
+    assert m.health() == {"ok": True, "data_root": str(m.ROOT), "latest_run": "2026-01-02", "core_dumps": "on"}
+
+
+def test_attempted_remembers_the_last_harden(fake, monkeypatch):
+    monkeypatch.setattr(nodump, "_attempted", None)
+    assert nodump.attempted() is None
+    fake()
+    assert nodump.disable() is True and nodump.attempted() is None       # 只有 harden 算“入口调用过”
+    assert nodump.harden("x") is True and nodump.attempted() is True
+    fake(set_rc=-1)
+    assert nodump.harden("x") is False and nodump.attempted() is False
+    fake()
+    assert nodump.harden("x") is True and nodump.attempted() is True
+    monkeypatch.setenv("QM_NODUMP", "0")
+    assert nodump.harden("x") is False and nodump.attempted() is False
+    monkeypatch.delenv("QM_NODUMP")
+    fake(exc=RuntimeError("意外"))
+    monkeypatch.setattr(nodump, "_attempted", None)
+    assert nodump.harden("x") is False and nodump.attempted() is False
+
+
+LEGACY = (("start_all.sh", 2), ("start_api.sh", 1), ("启动QuantMind.bat", 2), ("启动QuantMind.ps1", 4))
+
+
+@pytest.mark.parametrize("name,n", LEGACY)
+def test_legacy_start_scripts_bind_to_loopback_only(name, n):
+    p = REPO / name
+    if not p.exists():
+        pytest.skip("这个分支上没有这个脚本")
+    text = p.read_bytes().decode("utf-8")
+    assert "0.0.0.0" not in text
+    binds = [ln for ln in text.splitlines() if "--host" in ln or "--server.address" in ln]
+    assert len(binds) == {"start_all.sh": 2, "start_api.sh": 1, "启动QuantMind.bat": 2, "启动QuantMind.ps1": 4}[name] == n
+    for ln in binds:
+        assert ln.count("--host 127.0.0.1") + ln.count("--server.address 127.0.0.1") == 1, ln
+
+
+def test_api_server_itself_binds_to_loopback():
+    src = (REPO / "quantmind/line_a/api_server.py").read_text(encoding="utf-8")
+    assert 'uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="info")' in src and "0.0.0.0" not in src

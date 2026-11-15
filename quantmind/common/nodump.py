@@ -20,6 +20,7 @@ import os
 PR_GET_DUMPABLE, PR_SET_DUMPABLE = 3, 4
 ENV_SWITCH = "QM_NODUMP"                              # 设成 0：不调用 prctl（排障时临时用）
 log = logging.getLogger("quantmind.nodump")
+_attempted: bool | None = None                        # 这个进程里最近一次 harden() 的结果；没有调用过是 None
 
 
 def _prctl(option: int, arg: int = 0) -> int:
@@ -44,15 +45,26 @@ def is_off() -> bool:
         return False
 
 
+def attempted() -> bool | None:
+    """这个进程的入口有没有调用过 harden()：没有调用过返回 None（被当作库导入、测试里直接用 app），调用过返回最近一次的结果。
+
+    要“经入口启动的进程必须不可转储”的地方用它和 is_off() 一起判断：attempted() 不是 None 而 is_off() 是假，就是入口想关而没关掉。
+    """
+    return _attempted
+
+
 def harden(who: str) -> bool:
     """入口的第一行调用：关掉内存转储。关掉了返回 True。
 
     关不掉（或者 QM_NODUMP=0）只记一条警告、返回 False，**绝不抛异常**：这些进程是生产服务和每天的日任务，
     不能因为一道纵深防御而起不来（docs/work/nodump_core_dumps.md 第 5 节）。警告里只有入口的名字，没有任何数据。
     """
+    global _attempted
+    _attempted = False
     skipped = os.environ.get(ENV_SWITCH) == "0"
     try:
         if not skipped and disable():
+            _attempted = True
             return True
     except Exception:  # noqa: BLE001, S110  任何意外都不许影响入口；下面照样记警告
         pass
