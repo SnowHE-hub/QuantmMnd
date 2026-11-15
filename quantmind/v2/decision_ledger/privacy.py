@@ -57,8 +57,9 @@ EXTRA_RE = re.compile(
 )
 _BIG5 = re.compile(r"(?<![A-Za-z0-9_./])\d{5,}(?:\.\d+)?(?![A-Za-z0-9_])")
 _CODE6 = re.compile(r"^(?:00[0-3]|30[012]|60[0135]|68[89]|43\d|8[378]\d|92\d"            # 沪深北 A 股代码的号段；85x、86x、89x 不是；302 见事后改动 25.1
-                    r"|399|159|51[0-8]|56[0-3]|58[89]|200|900)\d{3}$")                         # 指数、ETF、B 股（事后改动 25.3）
-_EXCHANGE = re.compile(r"\.(?:SH|SZ|BJ)(?![A-Za-z0-9])")                                       # 6 位数紧跟交易所后缀：一律是代码（事后改动 25.2）
+                    r"|399|159|51[0-8]|56[0-3]|58[89]|200|900|93\d)\d{3}$")                  # 指数、ETF、B 股（25.3）；中证指数 93x（27.5）
+_EXCHANGE = re.compile(r"\.(SH|SZ|BJ|CSI)(?![A-Za-z0-9])")                                     # 6 位数紧跟交易所后缀是代码（事后改动 25.2）
+_EXCHANGE_FIRST = {"SH": ("5", "6", "90"), "SZ": ("0", "1", "2", "3"), "BJ": ("4", "8", "92"), "CSI": ("93",)}   # 开头要和交易所对得上（27.1、27.4）
 _LABEL_GAP = re.compile(r"[\s:=]*$")
 _DATE8 = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 # 裸大数字后面跟计数或单位词：不是金额（事后改动 22.1）。元、块、万、亿、股、手、份、张不在这里
@@ -71,8 +72,8 @@ _MONEY_BEFORE = re.compile("市值|本金|资金|余额|净值|名义|账户|户
                            "|年薪|月薪|工资|存款|贷款|负债|融资|投入|本钱")
 _SENT_END = "。;!?\n"                                             # 句末（NFKC 之后；全角的；！？也是这些）。逗号不截断（事后改动 24.2）
 _MARKET = re.compile("资金面|资金流|北向资金|南向资金|主力资金|融资融券|两融余额")          # 市场用语，不算资金词（事后改动 24.3）
-# 英文资金词（事后改动 24.1、24.8）：不收 total、price、count；也不收 holding(s)（真实数据里是条目编号前缀 holding:<代码>）
-ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "mktval", "marketvalue", "exposure"])
+# 英文资金词（事后改动 24.1、26.1）：不收 total、price、count；holding(s) 在号段热修复之后放回，另加缩写 mv、bal
+ENG_MONEY = frozenset(["nav", "cash", "pnl", "cost", "costs", "balance", "equity", "capital", "value", "amount", "principal", "aum", "asset", "assets", "fund", "funds", "money", "notional", "salary", "deposit", "loan", "debt", "margin", "profit", "loss", "gain", "worth", "networth", "budget", "position", "holding", "holdings", "mv", "bal", "mktval", "marketvalue", "exposure"])
 _ASCII_WORD = re.compile(r"[A-Za-z0-9_]+")
 _WORD_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _TIME_UNITS = frozenset({"天", "日", "个交易日", "交易日", "周", "个月", "月", "年", "小时", "分钟", "秒", "期"})
@@ -84,10 +85,22 @@ def eng_money(word: str) -> bool:
     return word.lower() in ENG_MONEY or any(x.lower() in ENG_MONEY for x in _WORD_PARTS.findall(word))
 
 
-def _money_in_sentence(t: str, start: int) -> bool:
-    """数字前面同一句里有资金词（事后改动 23.2 第 3 条、24.2、24.3）：整句，不限字数，逗号不截断；市场用语先去掉。"""
+MONEY_SPAN = 20                                                  # 资金词要完整落在数字前面 20 个字以内（事后改动 26.2）
+_CLAUSE_CUT = ",、:"                                             # 分句（NFKC 之后的逗号、顿号、冒号）
+_INDEX_NAME = re.compile("指数|成指|综指|沪指|深指|创业板指|恒指|纳指|道指|标普|日经|沪深300|中证|上证50|上证180|深证100|科创50|北证50")
+
+
+def _money_in_sentence(t: str, start: int, clause_only: bool = False) -> bool:
+    """数字前面有资金词（事后改动 23.2 第 3 条、24.2、24.3、26.2）：同一句里、数字前面 MONEY_SPAN 个字以内，逗号不截断；
+    clause_only 时只看同一分句（逗号、顿号、冒号截断）。市场用语先在整句上去掉（换成等长的空白），再截窗口；窗口起点落在 ASCII 词中间时跳过这半个词。"""
     cut = max(t.rfind(c, 0, start) for c in _SENT_END) + 1
-    window = _MARKET.sub(" ", t[cut:start])
+    if clause_only:
+        cut = max(cut, max(t.rfind(c, 0, start) for c in _CLAUSE_CUT) + 1)
+    sent = _MARKET.sub(lambda x: " " * len(x.group(0)), t[cut:start])
+    w0 = max(0, len(sent) - MONEY_SPAN)
+    while 0 < w0 < len(sent) and _ASCII_WORD.match(sent[w0 - 1]) and _ASCII_WORD.match(sent[w0]):
+        w0 += 1
+    window = sent[w0:]
     return bool(_MONEY_BEFORE.search(window)) or any(eng_money(w) for w in _ASCII_WORD.findall(window))
 
 
@@ -105,7 +118,10 @@ def _unit_exempt(t: str, start: int, end: int) -> bool:
         boundary = nxt == "" or nxt.isspace() or unicodedata.category(nxt).startswith("P") or after > m.end()
         if not boundary or _MONEY_NEXT.match(t, after):
             return False
-    return not _money_in_sentence(t, start)
+    compound = t.startswith(_UNIT_COMPOUND, m.end() - len(unit))
+    clause = t[max(t.rfind(c, 0, start) for c in _SENT_END + _CLAUSE_CUT) + 1:start]
+    index_points = unit == "点" and bool(_INDEX_NAME.search(clause))
+    return not _money_in_sentence(t, start, clause_only=compound or index_points)     # “只股票”这类复合词、“指数名……点”只看同一分句（26.2）
 
 
 # 圈号、括号、带点的数字是列表编号：检查前各换成一个空格，不让 NFKC 把它们连成一个数（事后改动 22.1 第 4 条）
@@ -156,7 +172,8 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
     for m in _BIG5.finditer(t):
         d = m.group(0).split(".")[0]
         s = m.start()
-        if len(d) == 6 and m.group(0) == d and _EXCHANGE.match(t, m.end()):
+        x = _EXCHANGE.match(t, m.end()) if len(d) == 6 and m.group(0) == d else None
+        if x and d.startswith(_EXCHANGE_FIRST[x.group(1)]):
             continue                                             # 302132.SZ、399006.SZ：带交易所后缀的 6 位数是代码（事后改动 25.2）
         if len(d) == 6 and _CODE6.match(d) and _money_label_before(t, s):
             out.append((s, m.end()))                             # 市值 302132、余额：600000：资金词紧挨着的号段数照常算（事后改动 25.4）
