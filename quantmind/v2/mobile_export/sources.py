@@ -19,9 +19,10 @@ from quantmind.v2.decision_ledger.timing import Calendar, iso
 
 PROD = Path("/home/lenovo/projects/quantmind/data")
 PERSONAL = ".local/share/quantmind"          # 个人目录前缀：任何配置的路径都不许落在它下面
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_CRON_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
-_STEP_RE = re.compile(r"^(\S+) (start|exit)(?: (-?\d+))? (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: \((\w+)\))?\s*$")
+# 一律以 \Z 结尾（$ 会放过末尾的一个换行）、数字写 [0-9]（\d 会认 Unicode 数字）：事后改动 28.4
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+_CRON_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) (.*)\Z")
+_STEP_RE = re.compile(r"^(\S+) (start|exit)(?: (-?[0-9]+))? ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?: \((\w+)\))?\s*\Z")
 
 
 @dataclass(frozen=True)
@@ -203,7 +204,7 @@ def cron_log_start(paths: Paths) -> str | None:
     try:
         with open(p, encoding="utf-8", errors="replace") as f:
             for ln in f:
-                m = _CRON_RE.match(ln)
+                m = _CRON_RE.match(ln.rstrip("\n"))           # 逐行迭代时行尾带 \n；原来靠 $ 放过它，改成 \Z 之后在这里去掉（事后改动 28.4）
                 if m:
                     return m.group(1)[:10]
     except OSError:

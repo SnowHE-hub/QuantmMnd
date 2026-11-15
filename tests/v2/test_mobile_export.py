@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1470,3 +1471,72 @@ def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, 
     s = doc(world, "research/stock_600109_sh.json")
     assert s["status"] == "missing" and s["reason"] == f"这只票的个股详情没有生成出来（{exc.__name__}），别的票不受影响"
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
+
+
+# ---------------------------------------------------------------------------- 事后改动 28.4：sources.py 的三个正则整串匹配、数字只认 ASCII
+_OLD_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")                       # 改动前的写法：只在测试里拿来对照，结论要与新的一样
+_OLD_CRON = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
+_OLD_STEP = re.compile(r"^(\S+) (start|exit)(?: (-?\d+))? (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: \((\w+)\))?\s*$")
+_AR, _FU = "\u0661", "\uff11"                                           # 阿拉伯-印度数字 1、全角数字 1
+
+
+def test_28_4_sources_regexes_match_the_whole_string_and_ascii_digits_only():
+    cases = {
+        src.DATE_RE: ("2026-11-06", ["2026-11-0" + _AR, "2026-11-0" + _FU, "２０２６-11-06"]),
+        src._CRON_RE: ("2026-11-06 18:01:02 done 2026-11-06", ["2026-11-0" + _AR + " 18:01:02 done x", "2026-11-06 18:01:0" + _FU + " done x"]),
+        src._STEP_RE: ("daily_v2 exit 0 2026-11-06 18:01:02", ["daily_v2 exit " + _AR + " 2026-11-06 18:01:02", "daily_v2 exit 0 2026-11-06 18:01:0" + _FU]),
+    }
+    for rx, (good, uni) in cases.items():
+        assert rx.match(good), rx.pattern
+        bad = uni + ([good + "\n", good + "\r\n", good + "\n\n", "\n" + good] if rx is not src._STEP_RE else ["\n" + good])
+        if rx is src.DATE_RE:
+            bad += [good + "\r"]
+        for b in bad:
+            assert rx.match(b) is None, (rx.pattern, repr(b))
+        assert rx.pattern.endswith("\\Z") and "\\d" not in rx.pattern and "$" not in rx.pattern, rx.pattern
+    # _STEP_RE 的 \s* 本来就吃掉行尾空白：末尾的换行、\r 新旧都收，结论相同
+    for tail in ("\n", "\r", "\r\n", "  "):
+        line = "daily_v2 exit 0 2026-11-06 18:01:02" + tail
+        assert bool(src._STEP_RE.match(line)) == bool(_OLD_STEP.match(line)) is True, repr(tail)
+
+
+def test_28_4_cron_log_start_and_events_unchanged_on_synthetic_logs(tmp_path, monkeypatch):
+    """逐行迭代文件时行尾带 \\n：cron_log_start 去掉它再匹配，结论与改动前（$ 放过换行）相同。cron_events、day_steps 也与旧正则的结论相同。"""
+    from types import SimpleNamespace
+    lines = ["# 注释行", "2026-11-04 18:00:01 END=2026-11-04", "garbage", "2026-11-04 21:10:00 done 2026-11-04", "2026-11-05 18:00:01 END=2026-11-05",
+             "2026-11-05 22:00:00 FAILED 2026-11-05", "2026-11-06 18:00:01 END=2026-11-06", "2026-11-06 20:00:00 HELD 2026-11-06", "2026-11-0" + _AR + " 18:00:00 done x"]
+    for nl in ("\n", "\r\n"):
+        d = tmp_path / ("lf" if nl == "\n" else "crlf")
+        (d / "20261106").mkdir(parents=True)
+        (d / "cron.log").write_bytes(nl.join(lines).encode("utf-8") + nl.encode())
+        (d / "20261106/status").write_bytes(nl.join(["daily_v2 start 2026-11-06 18:01:02", "daily_v2 exit 0 2026-11-06 18:20:00",
+                                                     "brain start 2026-11-06 18:21:00", "brain exit 3 2026-11-06 18:30:00 (soft)", "junk"]).encode() + nl.encode())
+        paths = SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+        new = (src.cron_log_start(paths), src.cron_events(paths), src.day_steps(paths, "2026-11-06"))
+        assert new[0] == "2026-11-04" and len(new[1]) == 6 and [s["status"] for s in new[2]] == ["ok", "failed"]
+        monkeypatch.setattr(src, "_CRON_RE", _OLD_CRON)
+        monkeypatch.setattr(src, "_STEP_RE", _OLD_STEP)
+        monkeypatch.setattr(src, "DATE_RE", _OLD_DATE)
+        old = (src.cron_log_start(paths), src.cron_events(paths), src.day_steps(paths, "2026-11-06"))
+        monkeypatch.undo()
+        assert new == old, nl
+    (tmp_path / "only_comment").mkdir()
+    (tmp_path / "only_comment/cron.log").write_text("# 没有带时刻的行\n", encoding="utf-8")
+    assert src.cron_log_start(SimpleNamespace(log_dir=tmp_path / "only_comment")) is None
+
+
+def test_28_4_dated_names_pick_the_same_with_old_and_new_patterns(tmp_path):
+    """last_dated_dir 和四维评分文件的挑法：合成的名字里，正常的日期名新旧结论相同；只有带换行、非 ASCII 数字的名字新的不认。"""
+    normal = ["2026-11-03", "2026-11-04", "2026-11-05", "latest", "2026-11", "20261105", "2026-11-05.bak", "_tmp"]
+    odd = ["2026-11-0" + _AR, "2026-11-0" + _FU]
+    for n in normal + odd:
+        (tmp_path / "dirs" / n).mkdir(parents=True)
+        (tmp_path / "scores").mkdir(exist_ok=True)
+        (tmp_path / "scores" / f"{n}.parquet").write_bytes(b"")
+    for n in normal:
+        assert bool(src.DATE_RE.match(n)) == bool(_OLD_DATE.match(n)), n
+    for n in odd:
+        assert _OLD_DATE.match(n) and not src.DATE_RE.match(n), n   # 旧的认 Unicode 数字，新的不认
+    assert src.last_dated_dir(tmp_path / "dirs", "2026-11-06") == "2026-11-05"
+    stems = sorted(x.stem for x in (tmp_path / "scores").glob("2*.parquet") if x.stem < "2026-11-06" and src.DATE_RE.match(x.stem))
+    assert stems == ["2026-11-03", "2026-11-04", "2026-11-05"]
