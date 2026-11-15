@@ -81,13 +81,25 @@ async function waitText(re, ms = 20000) {
   return t
 }
 
+const TABS = ['今日', '账本', '决策', '裁判', '我']
+let screenH = 0
 async function tap(text, pick = 'last') {
   // C10 起有的按钮前面带图标，文字比较前先去掉首尾空白
-  const hits = screenText().filter((n) => n.text.trim() === text)
-  if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
-  const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
-  sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
-  await sleep(1200)
+  // C11.1：页面里的按钮如果落在屏幕最下面（底部标签栏挡着的那一截），先往上滑一点再点，免得点到标签栏
+  if (!screenH) screenH = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
+  for (let k = 0; ; k++) {
+    const hits = screenText().filter((n) => n.text.trim() === text)
+    if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
+    const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
+    if (!TABS.includes(text) && (n.y > screenH * 0.82 || n.y <= 0) && k < 3) {
+      sh(`input swipe 540 ${Math.round(screenH * 0.7)} 540 ${Math.round(screenH * 0.4)} 300`)
+      await sleep(800)
+      continue
+    }
+    sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
+    await sleep(1200)
+    return
+  }
 }
 
 function secureFlag() {
@@ -285,12 +297,23 @@ try {
   sh(`locksettings set-pin ${PIN}`)
   pinSet = true
   await restart()
+  // C12：网关有金额版时，今日页显示着总市值也算个人内容，一打开就会弹出确认框：先输密码（管 5 分钟），后面的决策日志就不再问
+  const promptUp = () => /BiometricPrompt/.test(sh('dumpsys window | grep mCurrentFocus; true'))
+  for (let i = 0; i < 12 && !promptUp(); i++) await sleep(1000)
+  if (promptUp()) {
+    await sleep(1000)
+    sh(`input text ${PIN}`)
+    await sleep(500)
+    sh('input keyevent 66')
+  }
   await waitText(/合并 \d+ 条/, 30000)
   await tap('决策')
   await sleep(2500)
-  sh(`input text ${PIN}`)
-  await sleep(500)
-  sh('input keyevent 66')
+  if (promptUp()) {
+    sh(`input text ${PIN}`)
+    await sleep(500)
+    sh('input keyevent 66')
+  }
   t = await waitText(/来源：/, 20000)
   check('I1 设了锁屏密码并输对之后，决策日志显示出来', /来源：主链加网关日志/.test(t), (/(\d\d-\d\d 到[^\n]*)/.exec(t) ?? [])[1] ?? t.slice(0, 80))
   check('I2 决策日志没有示例数据的标记，二乘二表写的是服务器的说明', !/示例数据/.test(t) && /不给 0/.test(t))

@@ -122,7 +122,7 @@ if os.environ.get("QM_E2E_UC_PORT"):
     info |= {"port_uc": int(os.environ["QM_E2E_UC_PORT"])}
 
 cert, key, tls_port = os.environ.get("QM_E2E_TLS_CERT"), os.environ.get("QM_E2E_TLS_KEY"), os.environ.get("QM_E2E_TLS_PORT")
-SHIFT = [0.0]                                               # 控制文件 shift <秒>：带 TLS 的那个网关的时钟拨多少（check_alarm 的 G 段把模拟器日期拨到应到日时用）
+SHIFT = [0.0]                                               # 控制文件 shift <秒>：带 TLS 的那个网关的时钟拨多少（手机日期拨动后还要联网时用；测试证书要在那一天已经生效）
 
 
 def shifted():

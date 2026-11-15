@@ -232,21 +232,28 @@ try {
   sh(`locksettings set-pin ${PIN}`)
   pinSet = true
   await restart()
-  await waitText(/合并 \d+ 条/, 30000)
-  // C12：网关有金额时，今日页显示着总市值也算个人内容，一打开就要用锁屏密码确认
+  // C12：网关有金额时，今日页显示着总市值也算个人内容，一打开就要用锁屏密码确认。
+  // 金额是读完缓存之后才知道的，所以今日页可能先画一下、确认框随后才出来：等确认框出来（最多 30 秒）再输密码
   if (amountsOn) {
-    await sleep(2500)
+    const promptUp = () => /BiometricPrompt/.test(sh('dumpsys window | grep mCurrentFocus; true'))
+    for (let i = 0; i < 30 && !promptUp(); i++) await sleep(1000)
+    check('H0 网关有金额：今日页显示着总市值，一打开就要确认是本人', promptUp())
+    await sleep(1000)
     sh(`input text ${PIN}`)
     await sleep(500)
     sh('input keyevent 66')
-    await sleep(1500)
   }
+  // 确认之后网页要重画一遍，等今日页的内容出来再点标签
+  await waitText(/合并 \d+ 条/, 30000)
   await tap('账本')
   await tap('我的持仓')
   await sleep(2500)
-  sh(`input text ${PIN}`)
-  await sleep(500)
-  sh('input keyevent 66')
+  // 金额那一步已经确认过（管 5 分钟）时不会再问；只有系统的确认框出来了才输密码
+  if (!amountsOn || /确认是你本人|锁屏密码/.test(allText())) {
+    sh(`input text ${PIN}`)
+    await sleep(500)
+    sh('input keyevent 66')
+  }
   t = await waitText(/诊断动作/, 20000)
   check('H1 输对锁屏密码之后显示比例版：代码、名称、占比、持有天数、诊断动作', /代码/.test(t) && /占比/.test(t) && /持有天数/.test(t) && /诊断动作/.test(t) && /600000\.SH/.test(t))
   if (amountsOn) {

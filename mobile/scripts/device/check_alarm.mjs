@@ -8,8 +8,9 @@
 //     到点后提醒不发（C11 起提醒只在今天有待决定时才发）
 //   C 再杀掉进程，把时间拨到死人开关时刻前一分钟：到点后出现"系统可能缺席"那一句（死人开关照发）
 //   D 同一天把时间拨回死人开关时刻之前：不会再发第二次
-//   G 今天有待决定（C11.1）：把模拟器的日期拨到这份数据应到的那天早上，联调网关的时钟跟着拨（控制文件 shift），
-//     同步之后杀掉进程，等提醒到点：通知写"今天有 N 条待决定，请打开查看"，并且是 VISIBILITY_PRIVATE、带不含条数的公开版本
+//   G 今天有待决定（C11.1，只核对原生一侧）：把"今天的数据到了、今天数出 2 条待决定"写进提醒设置，杀掉进程，等提醒到点：
+//     通知写"今天有 2 条待决定，请打开查看"，并且是 VISIBILITY_PRIVATE、带不含条数的公开版本。
+//     （不走联网：把手机日期拨回数据应到的那天，测试证书还没生效，TLS 过不去）
 //   E 重启模拟器：闹钟重新排上
 //   F 在设置页里本机清空：闹钟取消
 // 通知权限用 pm grant 直接给（模拟器上省掉点系统弹窗这一步；真机上是设置页里点"允许通知"时系统来问）。
@@ -82,12 +83,24 @@ async function waitText(re, ms = 20000) {
   }
   return t
 }
+const TABS = ['今日', '账本', '决策', '裁判', '我']
+let screenH = 0
 async function tap(text, pick = 'last') {
-  const hits = screenText().filter((n) => n.text === text)
-  if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
-  const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
-  sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
-  await sleep(1200)
+  // C11.1：页面里的按钮落在屏幕最下面（底部标签栏挡着的那一截）时，先往上滑一点再点
+  if (!screenH) screenH = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
+  for (let k = 0; ; k++) {
+    const hits = screenText().filter((n) => n.text.trim() === text)
+    if (hits.length === 0) throw new Error(`屏幕上找不到"${text}"`)
+    const n = pick === 'first' ? hits[0] : hits[hits.length - 1]
+    if (!TABS.includes(text) && (n.y > screenH * 0.82 || n.y <= 0) && k < 3) {
+      sh(`input swipe 540 ${Math.round(screenH * 0.7)} 540 ${Math.round(screenH * 0.4)} 300`)
+      await sleep(800)
+      continue
+    }
+    sh(`input tap ${Math.round(n.x)} ${Math.round(n.y)}`)
+    await sleep(1200)
+    return
+  }
 }
 /** 往下滑，直到屏幕上出现这段文字 */
 /** 往下滑，直到这段文字出现在屏幕的上面六成里（太靠下会被底部的标签栏挡住，点不到） */
@@ -251,37 +264,28 @@ try {
   check('D1 同一天把时间拨回死人开关时刻之前再等到点：不发第二次', when1 !== null && when1 === when2 && firedBefore === sh('date +%Y-%m-%d').trim(), `通知时刻 ${when1} → ${when2}，已发日期 ${firedBefore}`)
 
   // ---- G 今天有待决定：提醒写条数，锁屏只显示公开版本 ----
+  // 合成数据的数据日是几天前，测试 CA 的证书又是最近签的：把手机日期拨回数据应到的那天，TLS 就过不去（证书还没生效），
+  // 同步不成。所以这一段只核对原生一侧：把"今天的数据到了、今天数出 2 条待决定"写进提醒设置（网页一侧怎么数、怎么交给原生，
+  // 由单元测试核对：tests/c11.test.tsx、tests/live.test.tsx），杀掉进程，等提醒到点。
   {
     clearNotifications()
-    // 这份数据应到的那天（数据日的下一天，按应到规则）早上 07:30；网关的时钟跟着拨，签名的时刻才对得上
-    const due = new Date(`${info().data_date}T00:00:00Z`)
-    due.setUTCDate(due.getUTCDate() + 1)
-    const ymd = due.toISOString().slice(0, 10)
-    adb(['root'])
-    execFileSync(ADB, ['-s', serial, 'wait-for-device'])
-    sh('settings put global auto_time 0')
-    sh(`date ${ymd.slice(5, 7)}${ymd.slice(8, 10)}0730${ymd.slice(0, 4)}.00`)
-    const shift = Number(sh('date +%s').trim()) - Math.floor(Date.now() / 1000)
-    writeFileSync(ctlPath, `shift ${shift}`)
-    await sleep(2500)
-    console.log(`  模拟器时间 ${sh('date').trim()}；时区 ${sh('getprop persist.sys.timezone').trim()}；网关时钟拨 ${shift} 秒`)
-    sh(`am start -n ${ACT}`)
-    await waitText(/今日|配对这台手机/, 20000)
-    await tap('我')
-    await tap('现在同步')
-    for (let k = 0; k < 30 && /正在同步/.test(allText()); k++) await sleep(1000)
-    await sleep(4000)
-    const pendingNow = (/name="pending_n" value="(\d+)"/.exec(sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)) ?? [])[1]
-    check('G1 同步到应到日的数据之后，交给原生一侧的待决定条数大于 0', Number(pendingNow ?? 0) > 0, `条数 ${pendingNow ?? '没有'}`)
+    setLocalClock('07:36')
+    await sleep(1500)
     await killProcess()
+    const nowMs = Number(sh('date +%s').trim()) * 1000
+    const xml = sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)
+    const kept = xml
+      .replace(/\s*<(int|long) name="(pending_n|pending_ms|last_fresh_ms)" value="[^"]*" \/>/g, '')
+      .replace(/\s*<string name="fired_reminder">[^<]*<\/string>/g, '')
+    const patched = kept.replace('</map>', `    <int name="pending_n" value="2" />\n    <long name="pending_ms" value="${nowMs}" />\n    <long name="last_fresh_ms" value="${nowMs}" />\n</map>`)
+    execFileSync(ADB, ['-s', serial, 'shell', `run-as ${PKG} sh -c 'cat > shared_prefs/qm_alarm.xml'`], { input: patched, env })
+    const back = sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml'`)
+    check('G1 提醒设置里写上了"今天的数据到了、今天数出 2 条待决定"', /name="pending_n" value="2"/.test(back) && back.includes(`value="${nowMs}"`))
     setLocalClock('07:39', '20')
     const got3 = await waitPosted(REMINDER, 6 * 60 * 1000)
-    const mine = mineNotes()
-    const note = mine.find((x) => REMINDER.test(x)) ?? ''
-    check('G2 今天有待决定：到点出现"今天有 N 条待决定，请打开查看"', got3, `模拟器时间 ${sh('date +%H:%M:%S').trim()}`)
+    const note = mineNotes().find((x) => REMINDER.test(x)) ?? ''
+    check('G2 今天有待决定：到点出现"今天有 2 条待决定，请打开查看"', got3 && note.includes('今天有 2 条待决定'), `模拟器时间 ${sh('date +%H:%M:%S').trim()}`)
     check('G3 这条通知是 VISIBILITY_PRIVATE，锁屏上的公开版本只写"有待决定事项"、不带数字', /vis=PRIVATE/.test(note) && note.includes(PUBLIC), note ? '' : '没有找到这条通知')
-    writeFileSync(ctlPath, 'shift 0')
-    await sleep(1500)
   }
 
   // ---- E 重启 ----
