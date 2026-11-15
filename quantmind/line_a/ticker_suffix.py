@@ -5,8 +5,8 @@
 **包含规则**（取代原来的排除规则）：只有同时满足下面三条才补，其余一律不动。
 1. 代码在白名单里：正式计划的持仓和委托、备忘里标记和研究请求的 ticker（不含 F4 候选）；
    和指数撞号的 6 位数（lake 的指数行情表加一份常用指数的静态清单）、对应多个代码的 6 位数，都不在白名单里。
-2. 这只股票的名称（lake stock_basic 的简称，允许去掉 *ST、ST 前缀）和代码挨在一起，只有四种写法：
-   `名称 代码`、`名称（代码）`、`名称(代码)`、`代码（名称）`；中间只能隔空白或括号。
+2. 这只股票的名称（lake stock_basic 的简称，允许去掉 *ST、ST 前缀）和代码挨在一起，只有五种写法：
+   `名称 代码`、`名称（代码）`、`名称(代码)`、`代码（名称）`、`代码 名称`；中间只能隔空白或括号（`代码 名称` 只许空格、制表符，不跨行）。
 3. 代码后面没有紧跟单位（股、元、万、亿、手、份、%、美元、港元）：那是“名称 + 数量”。
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ _ANY = re.compile(r"^(\d{6})\.[A-Z]+$")
 _CODE = re.compile(r"(?<![0-9A-Za-z_.])(\d{6})(?![0-9A-Za-z_]|\.[0-9A-Za-z])")
 _UNIT = re.compile(r"\s*(?:股|元|万|亿|手|份|%|％|美元|港元)")
 _OPEN, _CLOSE = "（(", "）)"
+_GAP = re.compile(r"^[ \t　]*")
 
 
 @lru_cache(maxsize=4)
@@ -47,8 +48,10 @@ def load_reference(lake: str) -> tuple[dict[str, str], frozenset[str]]:
 
 
 def _forms(name: str) -> tuple[str, ...]:
+    """名称的写法：简称本身；带 *ST、ST 前缀的，另收去掉前缀、换成另一种前缀的写法。"""
     base = re.sub(r"^\*?ST", "", name)
-    return tuple(x for x in dict.fromkeys((name, base)) if x)
+    extra = (base, "ST" + base, "*ST" + base) if base != name else ()
+    return tuple(x for x in dict.fromkeys((name, *extra)) if x)
 
 
 def whitelist(tickers, names: dict[str, str], index: frozenset[str] | set[str] = INDEX_CODES) -> dict[str, tuple[str, tuple[str, ...]]]:
@@ -78,10 +81,13 @@ def add_suffix(text: str, wl: dict) -> tuple[str, list[tuple[str, str]]]:
             before = before[:-1].rstrip()
         if before.endswith(forms):                                                   # 名称 代码 / 名称（代码）
             ok = after.lstrip()[:1] in tuple(_CLOSE) if opened else not _UNIT.match(after)
-        else:                                                                         # 代码（名称）
+        else:
             a = after.lstrip()
-            rest = a[1:].lstrip() if a[:1] in tuple(_OPEN) else None
-            ok = rest is not None and any(rest.startswith(f) and rest[len(f):].lstrip()[:1] in tuple(_CLOSE) for f in forms)
+            if a[:1] in tuple(_OPEN):                                                 # 代码（名称）
+                rest = a[1:].lstrip()
+                ok = any(rest.startswith(f) and rest[len(f):].lstrip()[:1] in tuple(_CLOSE) for f in forms)
+            else:                                                                     # 代码 名称：中间只许空格、制表符（不跨行）
+                ok = _GAP.sub("", after, count=1).startswith(forms)
         if not ok:
             return d
         changes.append((d, code))
