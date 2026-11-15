@@ -21,6 +21,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import termios
 import threading
 import time
 from pathlib import Path
@@ -48,6 +49,22 @@ def _gen(out: Path, hosts: str, *days: str, env: dict | None = None) -> subproce
                           env=env, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
+def _wait_echo_off(fd: int, limit: float = 5.0) -> bool:
+    """像人一样，等 openssl 关掉回显再输入口令。openssl 先打印提示、再关回显，两遍提示之间还会把回显恢复一次；
+    一看到提示就写，偶尔会抢在关回显之前，伪终端把口令回显出来，“口令不出现在输出里”就偶发失败（GW-D7 P3-11 ①，约 1/15）。
+    Linux 上伪终端主端和从端共用一份 termios，从主端就能读到 ECHO 位。最多等 limit 秒；还没关就照样写，
+    那时 openssl 真的没关回显，口令会出现在输出里，测试照样抓得到，不会被这里掩盖。"""
+    end = time.time() + limit
+    while time.time() < end:
+        try:
+            if not termios.tcgetattr(fd)[3] & termios.ECHO:
+                return True
+        except termios.error:                                                   # 子进程已经退出、终端关了：不用再等
+            return False
+        time.sleep(0.01)
+    return False
+
+
 def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 40) -> tuple[int, str, int]:
     """在伪终端里运行，openssl 每问一次口令就按顺序输入 answers 里的一项。返回 (退出码, 终端上的全部输出, 被问了几次)。"""
     pid, fd = pty.fork()
@@ -70,6 +87,7 @@ def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict
                 buf += chunk
             tail = buf.split(b"pass phrase")
             if len(tail) - 1 > asked and b":" in tail[-1]:                     # 出现了一个新的口令提示
+                _wait_echo_off(fd)
                 os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
                 asked += 1
         else:
