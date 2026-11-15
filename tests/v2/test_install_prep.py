@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -136,9 +137,17 @@ def test_gen_ca_certs_load_in_the_gateway_and_only_this_ca_with_matching_san_com
 
 @needs_openssl
 def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
-    inside = REPO / "x_genca_should_not_exist"
-    r = _gen(inside, HOST)
-    assert r.returncode == 2 and "git 仓库" in r.stderr and not inside.exists()
+    inside = REPO / f"x_genca_should_not_exist_{secrets.token_hex(4)}"                    # 名字随机：清理时不会碰到已有的东西
+    assert not inside.exists()
+    try:
+        r = _gen(inside, HOST)
+        assert r.returncode == 2 and "git 仓库" in r.stderr and not inside.exists()
+        link = scratch / "link"                                                             # 符号链接指进仓库也拦
+        link.symlink_to(REPO)
+        r = _gen(link / inside.name, HOST)
+        assert r.returncode == 2 and not inside.exists()
+    finally:
+        shutil.rmtree(inside, ignore_errors=True)                                           # 脚本被改坏时也不在仓库里留下私钥
     other_repo = scratch / "repo"
     other_repo.mkdir()
     subprocess.run(["git", "init", "-q", str(other_repo)], check=True)
@@ -149,10 +158,6 @@ def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
     (wt / ".git").write_text("gitdir: /nowhere\n")
     r = _gen(wt / "tls", HOST)
     assert r.returncode == 2 and not (wt / "tls").exists()
-    link = scratch / "link"                                                                 # 符号链接指进仓库也拦
-    link.symlink_to(REPO)
-    r = _gen(link / "x_genca_should_not_exist", HOST)
-    assert r.returncode == 2 and not (REPO / "x_genca_should_not_exist").exists()
     assert _gen(scratch / "tls", HOST, "30").returncode == 0
     before = {p.name: p.read_bytes() for p in (scratch / "tls").iterdir()}
     r = _gen(scratch / "tls", HOST, "30")
