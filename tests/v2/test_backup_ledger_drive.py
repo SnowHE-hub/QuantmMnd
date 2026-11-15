@@ -227,6 +227,7 @@ def test_monotonic_check_blocks_pruning_when_the_new_chain_is_shorter_or_rewritt
     assert r.returncode == 6 and "单调性不满足" in r.stderr and why in r.stderr
     assert all(d.exists() for d in olds) and (remote / "cold/decision_ledger/2026-11-13").exists()
     assert "单调性不满足" in (tmp / "backup.log").read_text(encoding="utf-8")
+    assert _hold(tmp).is_file() and why in _hold(tmp).read_text(encoding="utf-8")
 
 
 def test_monotonic_check_passes_for_an_equal_or_longer_chain_with_the_same_prefix(world):
@@ -235,7 +236,7 @@ def test_monotonic_check_passes_for_an_equal_or_longer_chain_with_the_same_prefi
     _prev(remote, "2026-11-13", b'{"seq": 1}\n{"seq": 2}\n')                                   # 和现在一样长
     r = _run(world, "--keep", "2")
     assert r.returncode == 0, r.stderr
-    assert "单调性通过：上一份 2026-11-13 有 2 行" in r.stderr
+    assert "单调性通过：当前链是上一份 2026-11-13 的延续" in r.stderr
     assert sorted(p.name for p in (remote / "cold/decision_ledger").iterdir()) == ["2026-11-13", DAY]
 
 
@@ -292,4 +293,91 @@ def test_e2e_real_verify_on_a_production_shaped_ledger_leaves_it_byte_identical(
     assert _snap(led) == before                                                               # status.json 和全部文件：字节、mtime 都不变
     got = _remote_files(remote)
     assert got["status.json"] == (led / "status.json").read_bytes() and got["chain.jsonl"] == (led / "chain.jsonl").read_bytes()
+
+
+# ---------------------------------------------------------------------------- Judge 复核 C-B1：HOLD 一直生效、删每一份之前都查延续
+def _hold(tmp: Path) -> Path:
+    return tmp / "home/.local/state/qm-ledger-backup/HOLD"
+
+
+def _state(tmp: Path) -> dict:
+    import json
+    return json.loads((tmp / "home/.local/state/qm-ledger-backup/status.json").read_text(encoding="utf-8"))
+
+
+def _lines(n: int) -> bytes:
+    return b"".join(b'{"seq": %d}\n' % i for i in range(1, n + 1))
+
+
+def test_judge_b_mono_three_days_of_rollback_lose_no_good_backup(world):
+    """Judge 的 b_mono 第 14 项：Drive 上 5 份好备份（61–65 行），生产链被回滚到 30 行，--keep 3，连跑 3 天。
+    原来第 2 天拿“已经回滚的那份”当基准，比较通过，删掉 4 份好备份。现在 3 天都退出码 6，一份好备份都不丢，每天照常上传。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    good = {f"2026-10-0{d}": _lines(60 + d) for d in range(1, 6)}
+    for day, content in good.items():
+        _prev(remote, day, content)
+    (led / "chain.jsonl").chmod(0o644)
+    (led / "chain.jsonl").write_bytes(_lines(30))
+    for day in ("2026-11-16", "2026-11-17", "2026-11-18"):
+        r = _run(world, "--keep", "3", "--date", day)
+        assert r.returncode == 6, (day, r.stderr)
+        for g, content in good.items():
+            assert (base / g / "chain.jsonl").read_bytes() == content, (day, g)
+        assert (base / day / "chain.jsonl").read_bytes() == _lines(30)                       # 照常上传
+        st = _state(tmp)
+        assert st["exit_code"] == 6 and st["hold"] is True and st["pruned"] == [] and st["uploaded"].endswith(day)
+    assert "2026-10-05" in st["hold_reason"] and _hold(tmp).is_file()
+
+
+def test_hold_persists_until_removed_and_even_then_only_continuations_are_deleted(world):
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", _lines(5))                                                   # 好备份：比现在的链（2 行）长
+    r = _run(world, "--keep", "1", "--date", "2026-11-14")
+    assert r.returncode == 6 and _hold(tmp).is_file()
+    r = _run(world, "--keep", "1", "--date", "2026-11-15")                                  # 上一份（11-14）是延续，但 HOLD 还在
+    assert r.returncode == 6 and "HOLD 标记还在" in r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-01", "2026-11-14", "2026-11-15"]
+    _hold(tmp).unlink()                                                                       # 站长确认之后删掉标记
+    r = _run(world, "--keep", "1", "--date", "2026-11-16")
+    assert r.returncode == 6 and "不删 2026-11-01" in r.stderr and _hold(tmp).is_file()     # 11-01 不是现在这条链的前身：还是不删
+    assert (base / "2026-11-01").exists()
+    shutil.rmtree(base / "2026-11-01")                                                        # 站长把那份好备份挪走之后
+    _hold(tmp).unlink()
+    r = _run(world, "--keep", "1", "--date", "2026-11-17")
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-17"]
+    st = _state(tmp)
+    assert st["exit_code"] == 0 and st["hold"] is False and st["pruned"] == ["2026-11-14", "2026-11-15", "2026-11-16"]
+
+
+def test_empty_previous_chain_counts_as_unreadable(world):
+    """P3：上一份的链是空文件时按“读不到”处理。"""
+    tmp, led, remote = world
+    _prev(remote, "2026-11-01", _lines(1))
+    _prev(remote, "2026-11-13", b"")
+    r = _run(world, "--keep", "1")
+    assert r.returncode == 6 and "空文件" in r.stderr and (remote / "cold/decision_ledger/2026-11-01").exists()
+
+
+def test_older_backup_that_is_not_a_prefix_is_never_deleted(world):
+    """上一份是延续，但更早的某一份和现在的链对不上（例如更早被回滚过）：那一份不删，写 HOLD。"""
+    tmp, led, remote = world
+    _prev(remote, "2026-11-01", b'{"seq": 7}\n')
+    _prev(remote, "2026-11-13", _lines(1))
+    r = _run(world, "--keep", "1")
+    assert r.returncode == 6 and "不删 2026-11-01" in r.stderr
+    assert (remote / "cold/decision_ledger/2026-11-01").exists()
+
+
+def test_status_file_for_health_summary(world):
+    tmp, led, remote = world
+    r = _run(world)
+    assert r.returncode == 0
+    st = _state(tmp)
+    assert set(st) == {"run_at", "date", "dest", "exit_code", "uploaded", "pruned", "hold", "hold_since", "hold_reason"}
+    assert st["exit_code"] == 0 and st["hold"] is False and st["date"] == DAY and st["dest"] == "gdrive:cold/decision_ledger"
+    r = _run(world, QM_BACKUP_VERIFY_CMD=str(tmp / "nope"))                                 # verify 跑不起来：退出码 3，状态文件也记下
+    assert r.returncode == 3 and _state(tmp)["exit_code"] == 3 and _state(tmp)["uploaded"] == ""
 

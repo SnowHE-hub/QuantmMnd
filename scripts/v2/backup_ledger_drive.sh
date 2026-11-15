@@ -34,6 +34,7 @@ CODE=/home/lenovo/projects/qmv2-integration
 LOG=$HOME/logs/ledger_drive_backup.log
 LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}          # 等账本共享锁的秒数
 VERIFY_CMD=${QM_BACKUP_VERIFY_CMD:-}          # 只给测试用：替换 verify（参数：副本目录 main|replay）
+STATE=${QM_BACKUP_STATE_DIR:-$HOME/.local/state/qm-ledger-backup}   # HOLD 标记和给健康摘要读的 status.json
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -67,8 +68,30 @@ command -v sha256sum > /dev/null || fail 2 "找不到 sha256sum"
 
 rc() { "$RCLONE" --log-level NOTICE "$@"; }          # 不加 -v：rclone 在 DEBUG 级别才可能带出请求头
 
+mkdir -p "$STATE"
+HOLD=$STATE/HOLD
+UPLOADED=""
+PRUNED=""
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r'; }
+write_state() {   # 每次运行结束都写：给以后的健康摘要读（格式见 docs/v2/ledger_drive_backup.md 第 6 节）
+  local code=$1 hold=false since="" reason=""
+  if [ -f "$HOLD" ]; then
+    hold=true
+    since=$(sed -n 's/^since=//p' "$HOLD" | head -n 1)
+    reason=$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)
+  fi
+  printf '{"run_at": "%s", "date": "%s", "dest": "%s", "exit_code": %s, "uploaded": "%s", "pruned": [%s], "hold": %s, "hold_since": "%s", "hold_reason": "%s"}\n' \
+    "$(TZ=Australia/Sydney date -Iseconds)" "$DAY" "$(json_str "$DEST")" "$code" "$(json_str "$UPLOADED")" "$PRUNED" "$hold" "$(json_str "$since")" \
+    "$(json_str "$reason")" > "$STATE/status.json.tmp" && mv "$STATE/status.json.tmp" "$STATE/status.json"
+}
+set_hold() {      # 退出码 6 一旦出现就一直生效：站长人工确认后删掉 HOLD 才恢复清理
+  if [ ! -f "$HOLD" ]; then
+    printf 'since=%s\nreason=%s\n' "$(TZ=Australia/Sydney date -Iseconds)" "$1" > "$HOLD"
+  fi
+}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/qm_ledger_backup.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT
+on_exit() { local code=$?; write_state "$code" || true; rm -rf "$TMP"; }
+trap on_exit EXIT
 SNAP=$TMP/snap
 mkdir -p "$SNAP"
 log "开始：账本 $LEDGER → $DEST/$DAY（保留 $KEEP 份）"
@@ -119,6 +142,7 @@ done
 # ---- 3. 上传
 TARGET=$DEST/$DAY
 rc copy "$SNAP" "$TARGET" || fail 4 "rclone copy 失败"
+UPLOADED=$TARGET
 log "已上传到 $TARGET"
 
 # ---- 4. 核对
@@ -138,32 +162,49 @@ if ! diff -q "$TMP/local.sha256" "$TMP/remote.sha256" > /dev/null; then
 fi
 log "sha256 核对通过：$(wc -l < "$TMP/local.sha256") 个文件；chain.jsonl $(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")"
 
-# ---- 5. 清理之前：单调性检查。账本只追加：新备份的链不能比最近一份已有备份短，前面那些行要逐字节相同。
-#      一份“合法但更短”的链（被回滚或误替换）也能过 verify；不查的话，30 天后好的备份会全部被轮换掉。不满足：不清理，退出码 6。
+# ---- 5. 单调性和 HOLD。账本只追加：一份“合法但更短”（被回滚或误替换）的链也能过 verify。
+#      删任何一份旧备份之前，都要确认当前链是那一份的延续：行数不少，前面那些行逐字节相同。读不到、空文件都按“不是延续”处理。
+#      不满足就写 HOLD 标记（只要标记还在，以后每天照常上传，但一份旧备份都不删，退出码保持 6），站长人工确认后删掉标记才恢复清理。
+is_continuation() {   # $1 = 备份目录名；0 = 当前快照的链是它的延续
+  local f="$TMP/old_$1.jsonl" n_old n_new
+  rc cat "$DEST/$1/chain.jsonl" > "$f" 2> /dev/null || { WHY="读不到 $1 的 chain.jsonl"; return 1; }
+  [ -s "$f" ] || { WHY="$1 的 chain.jsonl 是空文件"; return 1; }
+  n_old=$(wc -l < "$f")
+  n_new=$(wc -l < "$SNAP/chain.jsonl")
+  [ "$n_new" -ge "$n_old" ] || { WHY="新链 $n_new 行，比 $1 的 $n_old 行短"; return 1; }
+  head -n "$n_old" "$SNAP/chain.jsonl" | cmp -s - "$f" || { WHY="新链的前 $n_old 行和 $1 不一致（链头前缀变了）"; return 1; }
+  WHY=""
+  return 0
+}
 listing=$(rc lsf --dirs-only "$DEST") || fail 5 "列不出 $DEST 下的备份"
 only_days() { while read -r x; do if valid_day "$x"; then echo "$x"; fi; done; }
 dirs=$(printf '%s\n' "$listing" | sed 's|/$||' | only_days | sort)   # 名字不是合法日期的目录：不计数，不删
 prev=$(printf '%s\n' "$dirs" | grep -v -x -F "$DAY" | grep . | tail -n 1 || true)
+WHY=""
 if [ -n "$prev" ]; then
-  rc cat "$DEST/$prev/chain.jsonl" > "$TMP/prev_chain.jsonl" || fail 6 "读不到上一份备份 $prev 的 chain.jsonl，没有清理"
-  n_old=$(wc -l < "$TMP/prev_chain.jsonl")
-  n_new=$(wc -l < "$SNAP/chain.jsonl")
-  if [ "$n_new" -lt "$n_old" ]; then
-    fail 6 "单调性不满足：新链 $n_new 行，比上一份备份 $prev 的 $n_old 行短，没有清理"
+  if is_continuation "$prev"; then
+    log "单调性通过：当前链是上一份 $prev 的延续"
+  else
+    set_hold "单调性不满足（$DAY 对 $prev）：$WHY"
+    fail 6 "单调性不满足：$WHY；写了 HOLD 标记 $HOLD，没有清理"
   fi
-  if ! head -n "$n_old" "$SNAP/chain.jsonl" | cmp -s - "$TMP/prev_chain.jsonl"; then
-    fail 6 "单调性不满足：新链的前 $n_old 行和上一份备份 $prev 不一致（链头前缀变了），没有清理"
-  fi
-  log "单调性通过：上一份 $prev 有 $n_old 行，新链 $n_new 行，前 $n_old 行逐字节相同"
+fi
+if [ -f "$HOLD" ]; then
+  fail 6 "HOLD 标记还在（$HOLD：$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)）：今天照常上传了，但一份旧备份都不删；站长确认后删掉标记才恢复清理"
 fi
 
-# ---- 6. 保留最近 KEEP 份（只看名字是合法日期的目录）
+# ---- 6. 保留最近 KEEP 份（只看名字是合法日期的目录）；每删一份之前都确认当前链是它的延续
 n=$(printf '%s\n' "$dirs" | grep -c . || true)
 if [ "$n" -gt "$KEEP" ]; then
-  printf '%s\n' "$dirs" | head -n $((n - KEEP)) | while read -r old; do
+  for old in $(printf '%s\n' "$dirs" | head -n $((n - KEEP))); do
     [ "$old" != "$DAY" ] || continue
-    rc purge "$DEST/$old" || exit 5
-    log "删掉旧备份 $DEST/$old"
-  done || fail 5 "删旧备份失败（新备份已经好了）"
+    if ! is_continuation "$old"; then
+      set_hold "旧备份 $old 不是当前链的前身：$WHY"
+      fail 6 "不删 $old：$WHY；写了 HOLD 标记 $HOLD，后面的旧备份也不删"
+    fi
+    rc purge "$DEST/$old" || fail 5 "删旧备份 $old 失败（新备份已经好了）"
+    PRUNED="${PRUNED:+$PRUNED, }\"$old\""
+    log "删掉旧备份 $DEST/$old（当前链是它的延续）"
+  done
 fi
 log "完成：$TARGET；现在有 $(rc lsf --dirs-only "$DEST" | sed 's|/$||' | only_days | grep -c . || true) 份"
