@@ -108,7 +108,7 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
      [--salt <文件>] [--users-dir <目录>] [--mapping <文件或目录>] [--holdings-db <文件>] [--date YYYY-MM-DD] [--log <文件>] [--deep]
 ```
 
-- 备份到 `<remote>:<dest_path>/<悉尼日期>/`，例如 `gdrivecrypt:quantmind_sensitive/2026-11-16/`。
+- 备份到 `<remote>:<dest_path>/<悉尼日期>/`，例如 `gdrivecrypt:quantmind_sensitive/2026-11-16/`。`--date` 只能是今天或以后，过去的日期退出码 2（第 9 节）。
 - 日志缺省写 `~/logs/sensitive_crypt_backup.log`，同时打到标准错误。
 - 状态目录缺省 `~/.local/state/qm-sensitive-backup/`（不是个人目录），里面是 `run.lock` 和 `status.json`。
 
@@ -178,8 +178,33 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 | `files` | 这次备份的文件个数 |
 | `pruned` | 这次删掉的旧备份目录名 |
 | `invalid` | OK 和目录对不上、没有删的目录名 |
+| `partial` | 没有 OK 的残缺目录名（一律不自动删，第 9 节） |
 
-不含任何文件内容、大小、哈希、金额。健康摘要建议：`exit_code` 不为 0，或者 `run_at` 超过 26 小时没更新，就提示。
+不含任何文件内容、大小、哈希、金额。健康摘要建议：`exit_code` 不为 0，`partial` 或 `invalid` 不为空，或者 `run_at` 超过 26 小时没更新，就提示。
+
+**残缺目录怎么处理（站长本人）**：`partial` 里的目录是某次上传没有完成留下的。如果它是“当天重跑失败”留下的，里面可能还有那天大部分完整的数据。确认不需要之后再删：`rclone purge gdrivecrypt:quantmind_sensitive/<日期>`。脚本不会自动删它们。
+
+## 8. 实现记录（随代码提交）
+
+按第 0 节和第 9 节实现。实现时定下的细节：
+
+- `rclone listremotes` 本身失败，也按“确认不了远端”处理：退出码 8，什么都不做。
+- 退出码 8 会写 status.json（这时已经拿到单实例锁）；退出码 2 和 7 不写。
+- 快照目录的位置：先看环境变量 `QM_CRYPT_TMP`（只给测试用），其次 `/dev/shm`，再其次 `$TMPDIR` 或 `/tmp`。
+- 快照里一个文件都没有（例如只配了 `users_dir`，里面还没有任何用户）：退出码 3，不上传，避免悄悄传一份空备份。
+- 持仓库快照失败时，日志里只有 Python 异常的类名（例如 `DatabaseError`、`IntegrityCheckFailed`）。
+- 每天的分类只比 OK 清单里的路径和字节数（crypt 远端拿不到远端的 sha256）。字节数不变、内容被改的情况只有 `--deep` 能发现，测试 `test_deep_check_catches_same_size_content_change` 把这一点固定了下来。
+- “今天”用悉尼日期；测试用 `QM_BACKUP_TODAY` 固定成 2026-11-01，测试里的日期就不会因为哪天跑测试而变成过去的日期。
+
+测试：`tests/v2/test_backup_sensitive_crypt.py`，全部用合成的临时目录和测试里的假 rclone。
+
+### 已知局限
+
+- 单实例锁只在同一台机器、同一个状态目录之间有效。
+- 每天的分类发现不了字节数不变的篡改，要靠每月一次 `--deep`。
+- 残缺目录不自动删，会一直占 Drive 空间，直到站长手动删（只在上传失败之后才会出现）。
+- 假 rclone 模拟了 crypt 的类型和“存的不是明文”，但没有模拟真实 crypt 的文件名加密、`cryptcheck` 的底层校验和算法、`deletefile` 和 `lsf --format sp` 的真实输出；这些要在站长建好远端后，按第 4 节手动跑一次来确认。
+- 视图链 `views/chain.jsonl` 不在 D8 的四类里，没有备份（只备份盐）。
 
 ## 9. 预登记补充（2026-11-15，先于代码提交）：残缺目录一律不自动删，过去的日期不备份
 
