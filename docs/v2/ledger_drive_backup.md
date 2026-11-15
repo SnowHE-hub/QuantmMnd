@@ -39,9 +39,14 @@
 
 1. **正常备份**：快照 7 个文件（`replay_t052/` 里有 `.lock`、结果文件）。verify 主链、回放链都通过。上传后 sha256 逐个对上，`chain.jsonl` 是 `ad455cba…cee4`。
 2. **保留份数**：先放 3 个更早的日期目录和一个 `notes/`，再用 `--keep 2` 跑。结果删掉了最旧的 3 个，留下 2 份，`notes/` 没动。
-3. **链坏了**：拿生产账本的一份副本，改一条事件的内容但不改它的哈希。verify 不通过，脚本退出码 3，没有上传，测试目录里已有的备份都没动。
+3. **链坏了**：拿生产账本的一份副本，把第一条事件 `code_version` 里的一个字符改掉，但不改它的哈希；测试目录里先放一份“已有的备份”。
+   - verify 报“第 1 行：内容与 hash 不符”（退出码 4），日志里原样记下；
+   - 脚本退出码 3，没有上传，那份已有的备份没动。
+   - 另外，第一次试跑时改坏的是日期字段，verify 直接抛异常（退出码 1）。脚本同样按“没通过”处理，退出码 3，没有上传。
 
-试跑的脚本和输出在仓库外：`~/c3_scratch/app_b5/drive_trial.sh`、`drive_trial.out`、`drive_trial.log`。单元测试 `tests/v2/test_backup_ledger_drive.py` 用一个假的 rclone 测脚本自己的逻辑：只读、校验不过不上传、sha256 对不上、Drive 不给 sha256 时下载比对、保留份数、等锁、参数检查。
+试跑的时候，公用 client_id 撞到过一次 Google 的每分钟限额（403 rateLimitExceeded），rclone 自动重试第 2 次成功了。这也是要尽快换成自己的 client_id 的原因（第 5 节）。
+
+试跑的脚本和输出在仓库外：`~/c3_scratch/app_b5/drive_trial.sh`、`drive_trial.out`、`drive_trial.log`、`drive_trial_bad.sh`、`drive_trial_bad.out`。单元测试 `tests/v2/test_backup_ledger_drive.py` 用一个假的 rclone 测脚本自己的逻辑：只读、校验不过不上传、sha256 对不上、Drive 不给 sha256 时下载比对、保留份数、等锁、参数检查。
 
 ## 3. 建议的 crontab 行（站长自己装）
 
