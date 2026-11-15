@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -598,11 +599,15 @@ def test_c12_shm_fixtures_removed_when_the_test_process_is_killed(tmp_path):
         r = subprocess.run([sys.executable, "-c", code, str(Path(__file__).parent), how], capture_output=True, text=True, cwd=tmp_path, timeout=30,
                            start_new_session=True)
         d, keep = (Path(x) for x in r.stdout.split())
-        assert r.returncode == want and str(d).startswith("/dev/shm/qm-c12-killed-") and not keep.exists(), (how, r.returncode, r.stderr[-300:])
-        deadline = time.monotonic() + 10
-        while d.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not d.exists(), how                                        # 带合成金额的夹具目录没有留下
+        try:
+            assert r.returncode == want and str(d).startswith("/dev/shm/qm-c12-killed-") and not keep.exists(), (how, r.returncode, r.stderr[-300:])
+            deadline = time.monotonic() + 10
+            while d.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert not d.exists(), how                                    # 带合成金额的夹具目录没有留下
+        finally:
+            if str(d).startswith("/dev/shm/qm-c12-killed-"):             # 这条测试自己失败时也不留东西
+                shutil.rmtree(d, ignore_errors=True)
 
 
 def test_c12_entry_points_turn_core_dumps_off(tmp_path):
