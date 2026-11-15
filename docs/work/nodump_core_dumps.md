@@ -150,3 +150,8 @@ fi
   真的 `prctl` 只在 `tests/test_nodump.py` 起的子进程里做（子进程的环境变量是测试自己给的，不带 `QM_NODUMP`）。
 - `harden()` 里“关不掉”和“记不了警告”分开兜底：`disable()` 抛任何异常都照样记一条警告；记警告本身出错也不抛。
 - 这台机器的 `prctl` 实测可用：五个入口在子进程里跑过 `main()` 之后 `PR_GET_DUMPABLE` 都是 0。
+- 对第 6 节的补充（代码提交之后用审计钩子实测，只导入模块、不读任何数据）：8780 能走到的 26 个 `quantmind` 模块的源码里没有
+  `subprocess`、`os.exec*`、`os.system`、`os.fork`、`multiprocessing`；`main()` 里的 `uvicorn.run` 不带 `reload`、`workers`。
+  但第三方库有一次 exec：第一次用到账本接口时导入 `quantmind.line_a.ledger`，连带导入 `numpy.testing`，它在导入时 exec 一次 `lscpu`
+  （`numpy/testing/_private/utils.py` 的 `check_support_sve`）。命令行固定是 `lscpu`，不带任何数据，子进程 exec 之后的内存是 `lscpu` 自己的。
+  结论不变：**8780 没有通过 exec 启动、又接触持仓的子进程**；这个 `lscpu` 子进程本身是可转储的，里面没有账户内容。
