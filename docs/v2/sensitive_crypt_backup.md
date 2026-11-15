@@ -165,8 +165,9 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 1. 下载到内存文件系统里的一个新目录：
    ```
    install -d -m 700 /dev/shm/qm_restore
-   rclone copy gdrivecrypt:quantmind_sensitive/<日期> /dev/shm/qm_restore
+   rclone copy --config ~/.config/rclone/rclone.conf --crypt-no-data-encryption=false gdrivecrypt:quantmind_sensitive/<日期> /dev/shm/qm_restore
    ```
+   `--config` 指明用站长自己的那份配置，`--crypt-no-data-encryption=false` 和脚本一样（第 13.2 节 P3-7）。在没有任何 `RCLONE_` 环境变量的终端里执行。
 2. 核对：`cd /dev/shm/qm_restore && awk 'NR > 1 && $1 ~ /^[0-9a-f]{64}$/ {print $1 "  " $3}' OK | sha256sum -c`，每行都应是 `OK`。（第 11.1 节起 OK 里还有以 `meta ` 开头的持仓库元数据行，这个 awk 只取文件行；原来的 `awk 'NR > 1 …'` 会把元数据行也交给 sha256sum。）
 3. 持仓库：先停掉用它的服务（api_server、网关），把现在的库改名留着（不删），再 `install -m 600 holdings/holdings.sqlite <配置里的 holdings_db>`，然后 `python -c "import sqlite3; print(sqlite3.connect('<路径>').execute('PRAGMA integrity_check').fetchone())"` 应为 `('ok',)`。
 4. 盐：`install -m 600 salt/views.salt <账本>/views/.salt`（只在盐丢了的时候；盐换了，旧的视图事件就验证不了）。
@@ -197,6 +198,10 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 | `reset` | 重置迹象，例如 `salt_changed`、`not_continued:users/u01/chain.jsonl`、`missing:users/u02/head.json`、`holdings_emptied`、`holdings_shrunk`（第 10.2 节） |
 | `skipped` | 没有复制的链目录：没有 `.lock` 的、符号链接的（第 10.4 节 S7） |
 | `baseline` | 站长用 `--accept-reset` 确认过的基线日期；没有是空串（第 11.3 节 b） |
+| `today` | 这次实际用的“今天”（悉尼日期；测试里可以被 `QM_BACKUP_TODAY` 换掉，第 13.2 节 P3-6） |
+| `test_hooks` | 这次生效的测试钩子名；正式运行时是空数组 |
+
+`reset` 里第 13.2 节新增的代码：`baseline_invalid`（基线文件的日期格式不对、晚于今天、早于最早一份有效备份，或者记的目的地不是这次的；这次不用它、不轮换）。
 
 `reset` 里第 11.1 节新增的两个代码：`holdings_replaced`（持仓库的出生标记变了：库被重建或换掉）、`holdings_seq_regressed`（某张表的自增水位变低：换成了旧拷贝或别的库）。`holdings_emptied` 现在只看业务表（不算 `schema_migrations`）。
 
@@ -208,6 +213,8 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 1. 在终端里（不是 cron）运行：`bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_sensitive_crypt.sh --accept-reset`（合入之后才有这个路径）。
 2. 它不上传新东西，要求今天已经有一份有效备份（就是报了退出码 9 的那份）。它下载这份备份、核对完整，再列出和以前备份比有哪些变化（只有类别和路径）。
 3. 确认是有意的，就输入 `yes`。脚本在 `~/.local/state/qm-sensitive-backup/baseline` 记下今天的日期，然后照常轮换；以后早于这个日期的备份按 keep 轮换，不再比对。输入别的，什么都不改（退出码 9）。
+   - 第 13.2 节起：提示里还会列出**输入 yes 之后马上要删掉的备份日期**（删了不能恢复）；基线文件按目的地分开，名字是 `baseline.<目的地的哈希>`，里面记 `baseline=`、`written_at=`、`dest=`、`reasons=`；基线之前的备份都轮换掉以后，脚本会删掉这个文件。
+   - 基线文件被手工改坏（日期格式不对、晚于今天、早于最早一份有效备份、目的地不对）：脚本不用它，报 `baseline_invalid`、退出码 9、不轮换。重新跑一次 `--accept-reset` 就会写一份新的。
 4. 标准输入不是终端时（cron、管道），`--accept-reset` 直接退出码 2，什么都不做，所以 cron 不会误触发它。
 5. 基线之后再出现的变化照样报退出码 9。
 
@@ -256,6 +263,15 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 - “先查完、再删”：上一份和每一份要删的旧备份去重后逐一比对，全部比完才决定删不删。
 - `--accept-reset` 的提示和 `yes` 走标准错误和标准输入（终端）；基线文件写成先写临时文件再改名。
 - 用真 rclone（v1.75.2）在完全隔离的环境里复现了 J15 没拦住的 7 个变量（`env -i`、临时 HOME、临时配置、只用本地路径）：换口令、换第二口令之后上传成功，但只用站长的配置读不回来；换底层位置后文件去了别处；关掉文件名加密后底层出现明文文件名；改类型后 `listremotes` 显示 `local`；`RCLONE_CONFIG` 在没有 `--config` 时生效，**有 `--config` 时用的是 `--config` 那一份**；`RCLONE_CONFIG_PASS` 被静默接受。同一个隔离环境里用记录调用的包装程序跑脚本：7 个变量都是退出码 8，rclone 一次都没被调用，日志里有变量名、没有值。探针和输出：`~/c3_scratch/cr4_rc_env.sh`、`cr4_rc_env.out`。
+
+### 第 13 节的实现（Judge 复核 72904ce 之后）
+
+按第 13 节实现，和预登记相比没有改动。补充的细节：
+- `gen_ca.sh` 只改了三处文字：文件头 `ca.key` 那一行注释、输出文件已存在时的提示、结尾打印的 `ca.key` 那一行。脚本逻辑没动，`tests/v2/test_install_prep.py` 里 gen_ca 的测试照常通过。
+- README 除了 Judge 指出的第 2 步和第 3 步的示例记录，还一起改了两处同样说法的地方：口令说明里“以后重新签发要用到 `ca.key`”、产物表里 `ca.key` 那一行。
+- 测试钩子的检查放在读完配置、定义好日志之后，拿锁、建快照目录、调用 rclone 之前。正式运行时（没有 `QM_BACKUP_TEST`）这几个变量一律不用；测试里 `QM_BACKUP_TEST=1`。
+- 基线“不早于最早一份有效备份”要等分类之后才查得了；日期格式、目的地、不晚于今天在一开始就查。
+- 基线用完就删：轮换之后，只要基线日期不晚于剩下最早的那一份，基线文件就没有用了，脚本把它删掉。所以 `--keep 1` 时，确认的那一次运行里基线就被用完、删掉了；status.json 的 `baseline` 仍然记着这次用的日期。
 
 ### 第 11 节之后的已知局限
 
@@ -441,8 +457,12 @@ Judge 报告末尾“复核（ada1502）”一节。本节只增不删；和前�
 `deploy/mobile/user/gen_ca.sh` 文件头和 README 里写的是“`ca.key` 生成后离线备份，再从这台电脑上删掉”。**以本节为准：不备份，直接销毁。**
 1. 跑完 `gen_ca.sh`，确认 `server.crt`、`server.key` 已经装到网关，`ca.crt` 已经装到手机，手机能连上。
 2. 销毁 CA 私钥：`shred -u <输出目录>/ca.key`（WSL 自己的 ext4 目录上，`shred` 会先覆写再删除）。不要拷到 U 盘、云盘或任何别的地方。
+   - **限定**（第 13.1 节）：在 SSD 上，以及 WSL 的虚拟磁盘（vhdx 文件，底下也是 SSD）上，`shred` 擦不干净，数据仍可能留在盘上，只能算尽力而为。好在 CA 私钥本身用口令加密，没擦干净也用不了。
 3. `ls <输出目录>` 确认只剩 `ca.crt`、`server.crt`、`server.key`。
-4. 后果：服务器证书到期或要改主机名、IP 时，不能再用这把 CA 签。要重新跑 `gen_ca.sh` 生成新的 CA，并在每台手机上重新安装新的 `ca.crt`。
+4. 后果：服务器证书到期（D14：2029-02-17）或要改主机名、IP 时，不能再用这把 CA 签。要做三步（第 13.1 节改正；`ca.crt` 是构建时用 `-PqmGwCa=` 打进 App 的，不是在手机上单独装）：
+   1. 重新跑 `gen_ca.sh`，生成一整套新的 CA 和服务器证书；
+   2. 用新的 `ca.crt` 按装机清单 B1–B3 重新构建 App；
+   3. 每台手机重装 App。
 
 ### 12.2 keystore 放到单独的 crypt 远端
 
@@ -454,7 +474,7 @@ Judge 报告末尾“复核（ada1502）”一节。本节只增不删；和前�
 
 底层用现有的 `gdrive` 远端（它在 rclone 配置里，只有 Drive 的授权，没有这个 crypt 的口令），放在一个新目录 `gdrive:quantmind_keys_crypt`。它和 `quantmind_sensitive`、`quantmind_coldstore` 都分开，两个备份脚本都不会碰它，所以不会被轮换。
 
-**口令**：另起两个口令（和 `gdrivecrypt` 那两个不同），足够长，**写在纸上和 U 盘放在一起离线保存**。下面要输入两次：上传一次，恢复演练再从纸上抄一次。
+**口令**：另起两个口令（和 `gdrivecrypt` 那两个不同），足够长，**写在纸上和 U 盘放在一起离线保存**。下面要输入两次：上传一次，恢复演练再从纸上抄一次。按 D14，两个口令还要记进一个**不属于 Google 账号体系**的密码管理器，加上这份纸质的。
 
 1. 准备要传的文件（在内存文件系统里，权限 700）：
    ```
@@ -478,6 +498,7 @@ Judge 报告末尾“复核（ada1502）”一节。本节只增不删；和前�
    unset P1 P2
    ```
    `printf` 是 shell 自带的命令，口令不会出现在任何进程的命令行里。环境变量只有你自己和 root 能读到（`/proc/<pid>/environ`）。
+   **注意（第 13.2 节 P3-5）：`rclone obscure` 不是加密**，只是混淆。同一个用户运行 `rclone reveal <那个值>` 就能还原出口令。所以：这个终端只做这一件事，不在里面跑别的程序；上传和演练一做完就**立刻关掉这个终端**，环境变量随之消失。
 3. 上传，按日期放一个目录，以后**不删、不覆盖**：
    ```
    "$R" copy --crypt-no-data-encryption=false /dev/shm/qm_keys qmkeys:keystore/2026-11-16

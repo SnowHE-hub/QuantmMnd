@@ -21,15 +21,28 @@
 #       和上一份、和每一份要删的旧备份比有没有重置迹象（先查完再删；早于站长确认的基线的不比）→ 轮换。
 # 退出码：0 成功；2 参数、配置或环境不对（不调用 rclone）；3 快照没拿到；4 上传或核对失败，或确认不了当天目录；5 删旧备份失败；
 #        6 有 OK 对不上的备份或读不到 OK；7 另一个实例正在运行；8 crypt 远端或 rclone 配置不对，或环境里有 RCLONE_ 变量；
-#        9 源头像被重置（新备份已好，不轮换）；10 当天已有带 OK 的备份（什么都没传）；11 等源的锁超时（没有上传）。
+#        9 源头像被重置或基线文件不对（新备份已好，不轮换）；10 当天已有带 OK 的备份（什么都没传）；11 等源的锁超时（没有上传）。
+# 测试钩子（QM_RCLONE、QM_PY、QM_CRYPT_BACKUP_STATE_DIR、QM_BACKUP_TODAY、QM_CRYPT_TMP）只在 QM_BACKUP_TEST=1 时生效；
+# 正式运行里设了任何一个，或 QM_BACKUP_TEST 不是 1：退出码 2（第 13.2 节 P3-6，和账本备份一致）。实际的“今天”和生效的钩子写进日志和 status.json。
 set -euo pipefail
 umask 077
 
-RCLONE=${QM_RCLONE:-/home/lenovo/miniforge3/envs/qm-tools/bin/rclone}
-PY=${QM_PY:-/home/lenovo/miniforge3/envs/quantmind/bin/python}
-LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}                                          # 等源的锁（链的 .lock、持仓库）的秒数
-STATE=${QM_CRYPT_BACKUP_STATE_DIR:-$HOME/.local/state/qm-sensitive-backup}   # run.lock、status.json、baseline
-TODAY=${QM_BACKUP_TODAY:-$(TZ=Australia/Sydney date +%F)}                    # “今天”只算这一次；QM_BACKUP_TODAY 只给测试用
+# 测试钩子：先判断是不是测试模式，再决定用不用这些变量
+TEST_SET=${QM_BACKUP_TEST+set}
+TEST_MODE=${QM_BACKUP_TEST-}
+HOOKS=""
+for v in QM_RCLONE QM_PY QM_CRYPT_BACKUP_STATE_DIR QM_BACKUP_TODAY QM_CRYPT_TMP; do
+  [ -z "${!v+x}" ] || HOOKS="${HOOKS:+$HOOKS }$v"
+done
+hook() { if [ "$TEST_MODE" = 1 ] && [ -n "${!1+x}" ]; then printf '%s' "${!1}"; else printf '%s' "$2"; fi; }
+RCLONE=$(hook QM_RCLONE /home/lenovo/miniforge3/envs/qm-tools/bin/rclone)
+PY=$(hook QM_PY /home/lenovo/miniforge3/envs/quantmind/bin/python)
+LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}                                          # 等源的锁（链的 .lock、持仓库）的秒数；正式运行也能调，不是钩子
+STATE=$(hook QM_CRYPT_BACKUP_STATE_DIR "$HOME/.local/state/qm-sensitive-backup")   # run.lock、status.json、baseline.*
+TODAY=$(hook QM_BACKUP_TODAY "$(TZ=Australia/Sydney date +%F)")               # “今天”只算这一次
+CRYPT_TMP=$(hook QM_CRYPT_TMP "")
+ACTIVE_HOOKS=""
+[ "$TEST_MODE" != 1 ] || ACTIVE_HOOKS=$HOOKS
 CONFIG=""
 DAY=""
 DEEP=0
@@ -97,6 +110,13 @@ mkdir -p "$(dirname "$LOG")"
 log() { local m; m="$(TZ=Australia/Sydney date '+%F %T') [sensitive-backup] $*"; echo "$m" >> "$LOG"; echo "$m" >&2; }
 fail() { local rc=$1; shift; log "失败（退出码 $rc）：$*"; exit "$rc"; }
 
+# 测试钩子只在测试模式生效（第 13.2 节 P3-6）。在拿锁、建快照目录、调用 rclone 之前。
+if [ -z "$TEST_SET" ]; then
+  [ -z "$HOOKS" ] || fail 2 "正式运行不认测试钩子：设了 $HOOKS，但没有 QM_BACKUP_TEST=1。这些变量只给测试用（会换掉 rclone、python、状态目录、快照目录或“今天”），请从 cron 环境里去掉；什么都没做"
+elif [ "$TEST_MODE" != 1 ]; then
+  fail 2 "QM_BACKUP_TEST 只能不设，或者设成 1：「$TEST_MODE」；什么都没做"
+fi
+
 # --accept-reset 只能在终端里交互运行：标准输入不是终端（cron、管道）就什么都不做
 [ "$ACCEPT" = 0 ] || [ -t 0 ] || fail 2 "--accept-reset 只能由站长在终端里交互运行（标准输入不是终端，cron 不会触发它）；什么都没做"
 valid_day() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$1" +%F 2> /dev/null)" = "$1" ]; }
@@ -155,17 +175,21 @@ SKIPPED=()
 NFILES=0
 COUNTS="{}"
 BASELINE=""
+BASELINE_BAD=""
+# 基线按目的地区分（第 13.2 节 P3-3）：文件名带目的地的哈希，文件里还记着 dest=，读的时候核对
+BFILE="$STATE/baseline.$(printf '%s' "$DEST" | sha256sum | cut -c1-16)"
 json_str() { printf '%s' "$1" | sed -z -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' -e 's/\n/\\n/g' | tr -d '\000-\037'; }
 json_arr() { local out="" x; for x in "$@"; do out="${out:+$out, }\"$(json_str "$x")\""; done; printf '[%s]' "$out"; }
 arr() { local -n a=$1; json_arr ${a[@]+"${a[@]}"}; }
 write_state() {   # 不含文件内容、大小、哈希、金额（格式见文档第 7 节）
-  printf '{"run_at": "%s", "date": "%s", "dest": "%s", "exit_code": %s, "uploaded": "%s", "items": %s, "files": %s, "counts": %s, "pruned": %s, "invalid": %s, "partial": %s, "reset": %s, "skipped": %s, "baseline": "%s"}\n' \
+  printf '{"run_at": "%s", "date": "%s", "dest": "%s", "exit_code": %s, "uploaded": "%s", "items": %s, "files": %s, "counts": %s, "pruned": %s, "invalid": %s, "partial": %s, "reset": %s, "skipped": %s, "baseline": "%s", "today": "%s", "test_hooks": %s}\n' \
     "$(TZ=Australia/Sydney date -Iseconds)" "$DAY" "$(json_str "$DEST")" "$1" "$(json_str "$UPLOADED")" "$(arr ITEMS)" "$NFILES" "$COUNTS" \
-    "$(arr PRUNED)" "$(arr INVALID)" "$(arr PARTIAL)" "$(arr RESET)" "$(arr SKIPPED)" "$BASELINE" > "$STATE/status.json.tmp" && mv "$STATE/status.json.tmp" "$STATE/status.json"
+    "$(arr PRUNED)" "$(arr INVALID)" "$(arr PARTIAL)" "$(arr RESET)" "$(arr SKIPPED)" "$BASELINE" "$TODAY" "$(json_arr $ACTIVE_HOOKS)" \
+    > "$STATE/status.json.tmp" && mv "$STATE/status.json.tmp" "$STATE/status.json"
 }
 
 # ---- 2. 明文快照目录：只放内存文件系统。先清掉上次被 kill -9 留下的（本脚本前缀、属于本用户、名字里的进程号已经不在）。
-if [ -n "${QM_CRYPT_TMP:-}" ]; then tbase=$QM_CRYPT_TMP
+if [ -n "$CRYPT_TMP" ]; then tbase=$CRYPT_TMP
 elif [ -d /dev/shm ] && [ -w /dev/shm ]; then tbase=/dev/shm
 else tbase=${TMPDIR:-/tmp}; fi
 for old in "$tbase"/qm_sensitive_backup.*; do
@@ -183,11 +207,17 @@ trap on_exit EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ "$ACCEPT" = 1 ]; then log "开始（--accept-reset，不上传）：类别 ${ITEMS[*]}，$DEST/$DAY"; else log "开始：类别 ${ITEMS[*]} → $DEST/$DAY（保留 $KEEP 份）"; fi
+if [ "$ACCEPT" = 1 ]; then log "开始（--accept-reset，不上传）：类别 ${ITEMS[*]}，$DEST/$DAY；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"
+else log "开始：类别 ${ITEMS[*]} → $DEST/$DAY（保留 $KEEP 份）；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"; fi
 [ ${#NOTCONF[@]} -eq 0 ] || log "没配置：${NOTCONF[*]}（这几类不备份）"
-if [ -f "$STATE/baseline" ]; then
-  b=$(sed -n 's/^baseline=//p' "$STATE/baseline" | head -n 1)
-  if valid_day "$b"; then BASELINE=$b; log "站长确认过的基线：$BASELINE（更早的备份按 keep 轮换，不再做重置比对）"; else log "基线文件 $STATE/baseline 的格式不对，忽略"; fi
+# 基线文件（第 13.2 节 P3-2、P3-3）：格式、目的地、不晚于今天在这里查；“不早于最早一份有效备份”要等分类之后查
+if [ -f "$BFILE" ]; then
+  b=$(sed -n 's/^baseline=//p' "$BFILE" | head -n 1)
+  bdest=$(sed -n 's/^dest=//p' "$BFILE" | head -n 1)
+  if ! valid_day "$b"; then BASELINE_BAD="基线文件 $BFILE 里的日期格式不对"
+  elif [ "$bdest" != "$DEST" ]; then BASELINE_BAD="基线文件 $BFILE 记的目的地不是这次的 $DEST"
+  elif [[ "$b" > "$TODAY" ]]; then BASELINE_BAD="基线日期 $b 晚于今天 $TODAY"
+  else BASELINE=$b; log "站长确认过的基线：$BASELINE（更早的备份按 keep 轮换，不再做重置比对）"; fi
 fi
 
 # ---- 3. 环境、rclone 配置和 crypt 远端。环境里有任何 RCLONE_ 变量：拒绝运行（只写变量名）。远端只看 listremotes --long。
@@ -539,6 +569,15 @@ cands=()                                                     # 要轮换掉的�
 if [ "$n" -gt "$KEEP" ]; then
   for old in "${complete[@]:0:$((n - KEEP))}"; do [ "$old" = "$DAY" ] || cands+=("$old"); done
 fi
+# 基线不能早于最早一份有效备份（第 13.2 节 P3-2）。基线不对：不用它，记迹象 baseline_invalid，这次不轮换（退出码 9）
+if [ -n "$BASELINE" ] && [ "$n" -gt 0 ] && [[ "$BASELINE" < "${complete[0]}" ]]; then
+  BASELINE_BAD="基线日期 $BASELINE 早于最早一份有效备份 ${complete[0]}"
+  BASELINE=""
+fi
+if [ -n "$BASELINE_BAD" ]; then
+  RESET+=("baseline_invalid")
+  log "基线文件不对，不用它：$BASELINE_BAD"
+fi
 # 先查完、再删（第 11.3 节 b）：上一份和每一份要删的都比一遍；早于站长确认的基线的不比
 checked=()
 for d in ${prev:+"$prev"} ${cands[@]+"${cands[@]}"}; do
@@ -561,13 +600,18 @@ if [ ${#RESET[@]} -gt 0 ]; then
     echo
     echo "和以前的有效备份比，现在的数据有下面这些变化（只列类别和路径）："
     printf '  %s\n' "${RESET[@]}"
+    if [ ${#cands[@]} -gt 0 ]; then
+      echo "输入 yes 之后会马上删掉这些备份（删了不能恢复）：${cands[*]}"
+    else
+      echo "输入 yes 之后不会删任何备份（还没到 keep 的份数）"
+    fi
     echo "这些变化是站长有意的吗？输入 yes 接受，以今天（$DAY）这份备份为新的基线；输入别的就什么都不改："
   } >&2
   ans=""
   read -r ans || true
   [ "$ans" = yes ] || fail 9 "--accept-reset：站长没有输入 yes，什么都没改"
-  printf 'baseline=%s\naccepted_at=%s\nreasons=%s\n' "$DAY" "$(TZ=Australia/Sydney date -Iseconds)" "${RESET[*]}" > "$STATE/baseline.tmp"
-  mv "$STATE/baseline.tmp" "$STATE/baseline"
+  printf 'baseline=%s\nwritten_at=%s\ndest=%s\nreasons=%s\n' "$DAY" "$(TZ=Australia/Sydney date -Iseconds)" "$DEST" "${RESET[*]}" > "$BFILE.tmp"
+  mv "$BFILE.tmp" "$BFILE"
   BASELINE=$DAY
   log "站长确认了这些变化（${RESET[*]}）：以 $DAY 这份为新的基线，更早的备份照常按 keep 轮换"
 elif [ "$ACCEPT" = 1 ]; then
@@ -580,4 +624,15 @@ for old in ${cands[@]+"${cands[@]}"}; do
   PRUNED+=("$old")
   log "删掉旧备份 $DEST/$old"
 done
+# 基线之前的备份都删光了（基线不晚于剩下最早的那份）：这份基线没用了，删掉，免得以后变成“早于最早一份”（第 13.2 节 P3-2）
+if [ -n "$BASELINE" ] && [ -f "$BFILE" ]; then
+  earliest=""
+  for d in ${complete[@]+"${complete[@]}"}; do
+    case " ${PRUNED[*]-} " in *" $d "*) ;; *) earliest=$d; break ;; esac
+  done
+  if [ -n "$earliest" ] && [[ ! "$BASELINE" > "$earliest" ]]; then
+    rm -f "$BFILE"
+    log "基线 $BASELINE 之前的备份都已经轮换掉了：基线文件没有用了，已删掉"
+  fi
+fi
 log "完成：$TARGET；现在有 $((n - ${#PRUNED[@]})) 份有效备份"

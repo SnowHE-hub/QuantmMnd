@@ -203,7 +203,16 @@ def world(tmp_path):
 def _env(tmp: Path, **env) -> dict:
     return {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_PY": sys.executable,
             "FAKE_ROOT": str(tmp / "fake"), "FAKE_CALLS": str(tmp / "calls.txt"), "QM_CRYPT_TMP": str(tmp / "shm"), "TMPDIR": str(tmp),
-            "QM_BACKUP_TODAY": DAY, **env}
+            "QM_BACKUP_TODAY": DAY, "QM_BACKUP_TEST": "1", **env}                 # 测试钩子只在 QM_BACKUP_TEST=1 时生效（第 13.2 节 P3-6）
+
+
+def _bfile(tmp: Path, dest: str = f"gdrivecrypt:{DESTP}") -> Path:
+    """基线文件按目的地区分：baseline.<sha256(dest) 前 16 位>。"""
+    return _state_dir(tmp) / f"baseline.{hashlib.sha256(dest.encode()).hexdigest()[:16]}"
+
+
+def _no_baseline(tmp: Path) -> bool:
+    return not list(_state_dir(tmp).glob("baseline*")) if _state_dir(tmp).exists() else True
 
 
 def _argv(tmp: Path, *args) -> list:
@@ -1273,9 +1282,10 @@ def test_accept_reset_makes_today_the_baseline_and_rotation_resumes(world):
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1")
     assert r.returncode == 0, r.stderr
     assert "salt_changed" in r.stderr and "输入 yes" in r.stderr and "站长确认了这些变化" in r.stderr
+    assert "输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-16" in r.stderr                    # P3-1
     assert not any(" sync " in c or " copyto " in c for c in _calls(tmp)[n:])                 # 不上传新东西
-    assert (_state_dir(tmp) / "baseline").read_text().startswith("baseline=2026-11-17\n")
     assert _days(tmp) == ["2026-11-17"] and _state(tmp)["pruned"] == ["2026-11-16"] and _state(tmp)["baseline"] == "2026-11-17"
+    assert _no_baseline(tmp) and "基线文件没有用了，已删掉" in r.stderr                             # 基线之前的都删光了：基线文件用完就删
     r = _run(tmp, "--date", "2026-11-18", "--keep", "1")                                         # 之后的 cron 照常
     assert r.returncode == 0, r.stderr
     assert _days(tmp) == ["2026-11-18"]
@@ -1286,7 +1296,7 @@ def test_accept_reset_needs_the_word_yes(world):
     _salt_reset(tmp)
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1", answer="y\n")
     assert r.returncode == 9 and "没有输入 yes" in r.stderr
-    assert not (_state_dir(tmp) / "baseline").exists() and _days(tmp) == ["2026-11-16", "2026-11-17"]
+    assert _no_baseline(tmp) and _days(tmp) == ["2026-11-16", "2026-11-17"]
 
 
 def test_accept_reset_cannot_run_without_a_terminal(world):
@@ -1297,21 +1307,21 @@ def test_accept_reset_cannot_run_without_a_terminal(world):
     r = subprocess.run(_argv(tmp, "--accept-reset", "--date", "2026-11-17"), capture_output=True, text=True, timeout=120,
                        env=_env(tmp, QM_BACKUP_TODAY="2026-11-17"), input="yes\n")
     assert r.returncode == 2 and "只能由站长在终端里交互运行" in r.stderr
-    assert _calls(tmp)[n:] == [] and not (_state_dir(tmp) / "baseline").exists()
+    assert _calls(tmp)[n:] == [] and _no_baseline(tmp)
 
 
 def test_accept_reset_needs_a_valid_backup_today(world):
     tmp = world
     _salt_reset(tmp)
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-18")
-    assert r.returncode == 2 and "还没有带 OK 的备份" in r.stderr and not (_state_dir(tmp) / "baseline").exists()
+    assert r.returncode == 2 and "还没有带 OK 的备份" in r.stderr and _no_baseline(tmp)
 
 
 def test_accept_reset_with_nothing_to_accept_changes_nothing(world):
     tmp = world
     assert _run(tmp, "--date", "2026-11-16").returncode == 0
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-16")
-    assert r.returncode == 0 and "不需要确认" in r.stderr and not (_state_dir(tmp) / "baseline").exists()
+    assert r.returncode == 0 and "不需要确认" in r.stderr and _no_baseline(tmp)
 
 
 def test_baseline_lets_a_later_cron_run_rotate_out_older_backups(world):
@@ -1322,10 +1332,15 @@ def test_baseline_lets_a_later_cron_run_rotate_out_older_backups(world):
     assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2")
     assert r.returncode == 0, r.stderr
+    assert "输入 yes 之后不会删任何备份" in r.stderr                                                # P3-1
     assert _days(tmp) == ["2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
+    lines = _bfile(tmp).read_text().splitlines()                                                # P3-2：记写入时间和目的地
+    assert lines[0] == "baseline=2026-11-17" and lines[1].startswith("written_at=2") and lines[2] == f"dest=gdrivecrypt:{DESTP}"
+    assert lines[3] == "reasons=salt_changed" and _bfile(tmp).stat().st_mode & 0o777 == 0o600
     r = _run(tmp, "--date", "2026-11-18", "--keep", "2")
     assert r.returncode == 0, r.stderr
     assert _days(tmp) == ["2026-11-17", "2026-11-18"] and _state(tmp)["pruned"] == ["2026-11-16"]
+    assert _no_baseline(tmp)                                                                    # 基线之前的都删光了：基线文件用完就删
 
 
 def test_baseline_only_covers_backups_older_than_it(world):
@@ -1337,3 +1352,101 @@ def test_baseline_only_covers_backups_older_than_it(world):
     r = _run(tmp, "--date", "2026-11-18", "--keep", "1")
     assert r.returncode == 9 and "not_continued:users/u01/chain.jsonl" in _state(tmp)["reset"]
     assert _days(tmp) == ["2026-11-17", "2026-11-18"]
+
+
+# ---------------------------------------------------------------------------- 第 13.2 节：N15、P19、基线校验、按目的地、测试钩子
+def test_normal_run_in_a_terminal_never_offers_to_accept(world):
+    """N15：普通运行（不带 --accept-reset），哪怕在终端里、哪怕输入了 yes，有重置迹象就是退出码 9：不提示、不写基线、不删。"""
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-16").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    r = _run_tty(tmp, "--date", "2026-11-17", "--keep", "1", answer="yes\n")
+    assert r.returncode == 9 and "输入 yes" not in r.stderr
+    assert _no_baseline(tmp) and _days(tmp) == ["2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
+
+
+def test_accept_reset_lists_every_sign_and_every_date_it_will_delete(world):
+    """P19：迹象分别来自上一份（链被截短）和更早的一份（盐不同、链被截短）时，提示里全部列出来；P3-1：列出要删的日期。"""
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-15", "--keep", "1").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 9
+    (tmp / "src/ledger/users/u01/chain.jsonl").write_text("")
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "1").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1", answer="no\n")
+    assert r.returncode == 9
+    prompt = r.stderr.split("现在的数据有下面这些变化", 1)[1]
+    assert "salt_changed" in prompt and "not_continued:users/u01/chain.jsonl" in prompt           # 盐的变化只有和 11-15 比才看得出来
+    assert "会马上删掉这些备份（删了不能恢复）：2026-11-15 2026-11-16" in prompt
+    assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17"] and _no_baseline(tmp)
+
+
+def _write_bfile(tmp: Path, content: str) -> None:
+    _state_dir(tmp).mkdir(parents=True, exist_ok=True)
+    _bfile(tmp).write_text(content)
+
+
+@pytest.mark.parametrize(("content", "why"), [
+    ("baseline=2026-11-30\nwritten_at=x\ndest=gdrivecrypt:quantmind_sensitive\n", "晚于今天"),
+    ("baseline=2026-13-01\nwritten_at=x\ndest=gdrivecrypt:quantmind_sensitive\n", "格式不对"),
+    ("baseline=2026-11-01\nwritten_at=x\ndest=gdrivecrypt:quantmind_sensitive\n", "早于最早一份有效备份"),
+    ("baseline=2026-11-16\nwritten_at=x\ndest=gdrivecrypt:other_trial\n", "目的地不是这次的"),
+    ("garbage\n", "格式不对")])
+def test_a_bad_baseline_file_is_refused_with_exit_9(world, content, why):
+    """P3-2（J19）：基线日期晚于今天、早于最早一份有效备份、格式不对、记的目的地不同：不用它，退出码 9，什么都不删。"""
+    tmp = world
+    _seed(tmp, "2026-11-15", "2026-11-16")
+    _write_bfile(tmp, content)
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9 and "baseline_invalid" in _state(tmp)["reset"] and why in r.stderr, r.stderr
+    assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
+
+
+def test_baselines_are_kept_per_destination(world):
+    """P3-3：对一个目的地确认的基线，不会被另一个目的地（例如试验目录）拿去用。"""
+    tmp = world
+    trial = "quantmind_trial"
+    for dp in (DESTP, trial):
+        assert _run(tmp, "--date", "2026-11-16", "--keep", "2", "--dest-path", dp).returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    for dp in (DESTP, trial):
+        assert _run(tmp, "--date", "2026-11-17", "--keep", "2", "--dest-path", dp).returncode == 9
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2").returncode == 0
+    assert [p.name for p in _state_dir(tmp).glob("baseline*")] == [_bfile(tmp).name]
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "2", "--dest-path", trial)               # 试验目录没有确认过：照样 9，原盐那份不删
+    assert r.returncode == 9 and "salt_changed" in _state(tmp)["reset"]
+    assert sorted(p.name for p in (tmp / "fake/gdrivecrypt" / trial).iterdir()) == ["2026-11-16", "2026-11-17", "2026-11-18"]
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "2")                                       # 主目录确认过：照常轮换
+    assert r.returncode == 0, r.stderr
+    assert _days(tmp) == ["2026-11-17", "2026-11-18"]
+
+
+@pytest.mark.parametrize("hook", ["QM_RCLONE", "QM_PY", "QM_CRYPT_BACKUP_STATE_DIR", "QM_BACKUP_TODAY", "QM_CRYPT_TMP"])
+def test_test_hooks_are_refused_in_production(world, hook):
+    """P3-6：没有 QM_BACKUP_TEST=1 时设了测试钩子：退出码 2，日志写变量名，什么都不做（rclone 配置故意指到不存在的文件，
+    万一走过了这一关也会在调用 rclone 之前停下）。"""
+    tmp = world
+    values = {"QM_RCLONE": str(tmp / "bin/rclone"), "QM_PY": sys.executable, "QM_CRYPT_BACKUP_STATE_DIR": str(tmp / "state2"),
+              "QM_BACKUP_TODAY": DAY, "QM_CRYPT_TMP": str(tmp / "shm")}
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "FAKE_ROOT": str(tmp / "fake"), "FAKE_CALLS": str(tmp / "calls.txt"),
+           "TMPDIR": str(tmp), hook: values[hook]}
+    r = subprocess.run(_argv(tmp, "--rclone-config", str(tmp / "nonexistent.conf")), capture_output=True, text=True, env=env, timeout=120,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and "正式运行不认测试钩子" in r.stderr and hook in r.stderr
+    assert _calls(tmp) == [] and not _base(tmp).exists() and not (_state_dir(tmp) / "status.json").exists()
+
+
+@pytest.mark.parametrize("value", ["0", "", "yes"])
+def test_qm_backup_test_must_be_exactly_1(world, value):
+    tmp = world
+    r = _run(tmp, "--rclone-config", str(tmp / "nonexistent.conf"), QM_BACKUP_TEST=value)     # 万一过了这一关，也会在调用 rclone 之前停下
+    assert r.returncode == 2 and "QM_BACKUP_TEST 只能不设，或者设成 1" in r.stderr and _calls(tmp) == []
+
+
+def test_log_and_status_record_today_and_active_hooks(world):
+    tmp = world
+    r = _run(tmp)
+    assert r.returncode == 0, r.stderr
+    st = _state(tmp)
+    assert st["today"] == DAY and st["test_hooks"] == ["QM_RCLONE", "QM_PY", "QM_BACKUP_TODAY", "QM_CRYPT_TMP"]
+    assert f"今天（悉尼）={DAY}；测试钩子：QM_RCLONE QM_PY QM_BACKUP_TODAY QM_CRYPT_TMP" in (tmp / "backup.log").read_text(encoding="utf-8")
