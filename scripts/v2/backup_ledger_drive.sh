@@ -15,7 +15,10 @@
 #   3. rclone copy 快照到 <dest>/<日期>/。
 #   4. 核对：rclone check（Drive 用 md5）；再逐个文件比 sha256：Drive 给出的 sha256 和本地快照的 sha256 一一相同；
 #      Drive 没给 sha256 的文件，下载回来算。有一个不同：退出码 4，不做清理。
-#   5. 单调性：新备份的链不能比最近一份已有备份短，前面那些行要逐字节相同；不满足就不清理，退出码 6。
+#   5. 核对通过后往当天目录放一个 OK 记号；只有带 OK 的目录才算有效备份（单调性比对、保留名额都只看它们）。
+#      没有 OK 的残缺目录不当作上一份；超过 1 天的清掉。
+#   5b. 单调性：当前链要是最近一份有效备份的延续（行数不少、前缀逐字节相同）。确认不是延续：写 HOLD，退出码 6；
+#      读不到：当天退出码 6、不清理、不写 HOLD。
 #   6. 保留最近 --keep 份：<dest> 下名字是合法日期（YYYY-MM-DD）的目录，按名字排序，只删最旧的多余几份。别的目录（包括 2026-13-45
 #      这种不合法的日期名）不计数、不删。删失败退出码 5（备份本身已经好了）。
 # 退出码：0 成功；2 参数或环境不对；3 链校验没过（没有上传）；4 上传或核对失败；5 清理旧备份失败；6 单调性不满足（新备份已上传，没有清理）。
@@ -72,7 +75,9 @@ mkdir -p "$STATE"
 HOLD=$STATE/HOLD
 UPLOADED=""
 PRUNED=""
-json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r'; }
+json_str() {   # JSON 字符串转义：反斜杠、引号、制表符、回车、换行；其余控制字符（U+0000–U+001F）删掉
+  printf '%s' "$1" | sed -z -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' -e 's/\n/\\n/g' | tr -d '\000-\037'
+}
 write_state() {   # 每次运行结束都写：给以后的健康摘要读（格式见 docs/v2/ledger_drive_backup.md 第 6 节）
   local code=$1 hold=false since="" reason=""
   if [ -f "$HOLD" ]; then
@@ -162,13 +167,21 @@ if ! diff -q "$TMP/local.sha256" "$TMP/remote.sha256" > /dev/null; then
 fi
 log "sha256 核对通过：$(wc -l < "$TMP/local.sha256") 个文件；chain.jsonl $(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")"
 
-# ---- 5. 单调性和 HOLD。账本只追加：一份“合法但更短”（被回滚或误替换）的链也能过 verify。
-#      删任何一份旧备份之前，都要确认当前链是那一份的延续：行数不少，前面那些行逐字节相同。读不到、空文件都按“不是延续”处理。
-#      不满足就写 HOLD 标记（只要标记还在，以后每天照常上传，但一份旧备份都不删，退出码保持 6），站长人工确认后删掉标记才恢复清理。
-is_continuation() {   # $1 = 备份目录名；0 = 当前快照的链是它的延续
+# ---- 5. 成功记号：sha256 核对通过之后，往当天目录放一个 OK 记号。单调性比对和清理只看带 OK 的目录；
+#      没有 OK 的是残缺目录（上传或核对没做完），不当作“上一份”、不触发 HOLD，超过 1 天的清掉。
+printf 'sha256_ok %s chain_lines %s chain_sha256 %s\n' "$(TZ=Australia/Sydney date -Iseconds)" "$(wc -l < "$SNAP/chain.jsonl")" \
+  "$(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")" > "$TMP/OK"
+rc copyto "$TMP/OK" "$TARGET/OK" || fail 4 "写 OK 记号失败（备份文件已经传上去并核对过，但没有记号，不会被当作有效备份）"
+log "已写 OK 记号：$TARGET/OK"
+
+# ---- 6. 单调性和 HOLD。账本只追加：一份“合法但更短”（被回滚或误替换）的链也能过 verify。
+#      删任何一份旧备份之前，都要确认当前链是那一份的延续：行数不少，前面那些行逐字节相同。
+#      - 拿到了完整的链、比对后确认不是延续：写 HOLD 标记（只要标记还在，以后每天照常上传，但一份旧备份都不删，退出码保持 6）；
+#      - 读不到（网络、文件缺失、空文件）：只让当天退出码 6、不清理，不写 HOLD（第二天网络好了自动恢复）。
+is_continuation() {   # $1 = 备份目录名；返回 0 = 是延续，1 = 确认不是延续，2 = 读不到
   local f="$TMP/old_$1.jsonl" n_old n_new
-  rc cat "$DEST/$1/chain.jsonl" > "$f" 2> /dev/null || { WHY="读不到 $1 的 chain.jsonl"; return 1; }
-  [ -s "$f" ] || { WHY="$1 的 chain.jsonl 是空文件"; return 1; }
+  rc cat "$DEST/$1/chain.jsonl" > "$f" 2> /dev/null || { WHY="读不到 $1 的 chain.jsonl"; return 2; }
+  [ -s "$f" ] || { WHY="$1 的 chain.jsonl 是空文件"; return 2; }
   n_old=$(wc -l < "$f")
   n_new=$(wc -l < "$SNAP/chain.jsonl")
   [ "$n_new" -ge "$n_old" ] || { WHY="新链 $n_new 行，比 $1 的 $n_old 行短"; return 1; }
@@ -176,35 +189,51 @@ is_continuation() {   # $1 = 备份目录名；0 = 当前快照的链是它的�
   WHY=""
   return 0
 }
+check_or_stop() {   # $1 = 备份目录名，$2 = 场合说明；不是延续或读不到时退出 6
+  local r=0
+  is_continuation "$1" || r=$?
+  if [ $r = 1 ]; then
+    set_hold "$2：$WHY"
+    fail 6 "$2：$WHY；写了 HOLD 标记 $HOLD，没有清理"
+  elif [ $r = 2 ]; then
+    fail 6 "$2：$WHY；这次不清理，也不写 HOLD（读不到不等于不是延续，下一次能读到就自动恢复）"
+  fi
+}
 listing=$(rc lsf --dirs-only "$DEST") || fail 5 "列不出 $DEST 下的备份"
 only_days() { while read -r x; do if valid_day "$x"; then echo "$x"; fi; done; }
 dirs=$(printf '%s\n' "$listing" | sed 's|/$||' | only_days | sort)   # 名字不是合法日期的目录：不计数，不删
-prev=$(printf '%s\n' "$dirs" | grep -v -x -F "$DAY" | grep . | tail -n 1 || true)
+oks=$(rc lsf -R --files-only "$DEST" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' | cut -d/ -f1 | sort) || fail 5 "列不出 $DEST 下的 OK 记号"
+complete=$(printf '%s\n' "$dirs" | grep -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
+partial=$(printf '%s\n' "$dirs" | grep . | grep -v -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
+cutoff=$(date -d "$DAY -1 day" +%F)
+for d in $partial; do
+  [ "$d" != "$DAY" ] || continue
+  if [[ "$d" < "$cutoff" ]]; then
+    rc purge "$DEST/$d" || fail 5 "删残缺目录 $d 失败"
+    log "删掉残缺目录 $DEST/$d（没有 OK 记号，早于 $cutoff）"
+  else
+    log "残缺目录 $DEST/$d：没有 OK 记号，不当作上一份；超过 1 天后清掉"
+  fi
+done
+prev=$(printf '%s\n' "$complete" | grep -v -x -F "$DAY" | grep . | tail -n 1 || true)
 WHY=""
 if [ -n "$prev" ]; then
-  if is_continuation "$prev"; then
-    log "单调性通过：当前链是上一份 $prev 的延续"
-  else
-    set_hold "单调性不满足（$DAY 对 $prev）：$WHY"
-    fail 6 "单调性不满足：$WHY；写了 HOLD 标记 $HOLD，没有清理"
-  fi
+  check_or_stop "$prev" "单调性不满足（$DAY 对上一份 $prev）"
+  log "单调性通过：当前链是上一份 $prev 的延续"
 fi
 if [ -f "$HOLD" ]; then
   fail 6 "HOLD 标记还在（$HOLD：$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)）：今天照常上传了，但一份旧备份都不删；站长确认后删掉标记才恢复清理"
 fi
 
-# ---- 6. 保留最近 KEEP 份（只看名字是合法日期的目录）；每删一份之前都确认当前链是它的延续
-n=$(printf '%s\n' "$dirs" | grep -c . || true)
+# ---- 7. 保留最近 KEEP 份（只数带 OK 记号的合法日期目录）；每删一份之前都确认当前链是它的延续
+n=$(printf '%s\n' "$complete" | grep -c . || true)
 if [ "$n" -gt "$KEEP" ]; then
-  for old in $(printf '%s\n' "$dirs" | head -n $((n - KEEP))); do
+  for old in $(printf '%s\n' "$complete" | grep . | head -n $((n - KEEP))); do
     [ "$old" != "$DAY" ] || continue
-    if ! is_continuation "$old"; then
-      set_hold "旧备份 $old 不是当前链的前身：$WHY"
-      fail 6 "不删 $old：$WHY；写了 HOLD 标记 $HOLD，后面的旧备份也不删"
-    fi
+    check_or_stop "$old" "旧备份 $old 不能删"
     rc purge "$DEST/$old" || fail 5 "删旧备份 $old 失败（新备份已经好了）"
     PRUNED="${PRUNED:+$PRUNED, }\"$old\""
     log "删掉旧备份 $DEST/$old（当前链是它的延续）"
   done
 fi
-log "完成：$TARGET；现在有 $(rc lsf --dirs-only "$DEST" | sed 's|/$||' | only_days | grep -c . || true) 份"
+log "完成：$TARGET；现在有 $(rc lsf -R --files-only "$DEST" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' || true) 份带 OK 记号的备份"
