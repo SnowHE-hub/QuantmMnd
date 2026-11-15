@@ -321,3 +321,10 @@ def test_gen_keystore_ps1_static_checks():
     acl = [ln for ln in code.splitlines() if re.match(r"\s*& icacls \$full ", ln)]          # Judge 的变异 I11：生成之后收紧 keystore 的权限
     assert len(acl) == 1 and "/inheritance:r" in acl[0] and "/grant:r" in acl[0] and ":(F)" in acl[0]
     assert gen < code.index(acl[0]) < code.index("-exportcert")
+    # Judge K11：检测到重定向或非控制台宿主之后要真的停下（Stop-WithError，或者非 0 的 exit），只打警告不算
+    guard = re.search(r"^if \(\[Console\]::IsOutputRedirected[^\n]*\{\n(.*?)\n\}", code, re.M | re.S)
+    assert guard and guard.start() < gen
+    stmts = [ln.strip() for ln in guard.group(1).splitlines() if ln.strip()]
+    assert stmts and all(re.match(r"(Stop-WithError\b|exit\s+[1-9]\d*\b)", x) for x in stmts), stmts
+    stop = re.search(r"^function Stop-WithError\([^)]*\) \{\n(.*?)\n\}", code, re.M | re.S)       # 而 Stop-WithError 本身以非 0 退出
+    assert stop and re.search(r"^\s*exit\s+[1-9]\d*\s*$", stop.group(1), re.M)
