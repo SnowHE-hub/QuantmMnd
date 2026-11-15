@@ -2,6 +2,9 @@
 
 顺序是定死的：先算好并检查比例版，再写旁路事件，最后才发布文件。事件写不成就不发布（W19.2 第 6 条）。
 出错时只留异常的类型，不留消息：消息里可能带账户名或持仓内容。标准输出只有状态、数据日和是否发布。
+
+金额版（C12，预登记 W23）：第三个开关打开时，在比例版之后、写事件之前算好并检查金额版，写事件前做边界断言，
+比例版发布之后再写金额版。金额版只写内存文件系统，不进账本、不进比例版、不进标准输出和 last_run.json。
 """
 from __future__ import annotations
 
@@ -17,17 +20,21 @@ from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import DuplicateKeyError
 from quantmind.v2.decision_ledger.timing import iso, utcnow
 from quantmind.v2.memfs import on_memory_fs, under_personal
-from quantmind.v2.mobile_holdings import ratio
+from quantmind.v2.mobile_holdings import amounts, ratio
 
 ENV_SWITCH = "QM_MOBILE_HOLDINGS"
 ENV_OUT = "QM_MOBILE_HOLDINGS_DIR"
 ENV_ACCOUNT = "QM_MOBILE_HOLDINGS_ACCOUNT"
+ENV_AMOUNTS = "QM_MOBILE_HOLDINGS_AMOUNTS"            # 金额版（C12，裁决补充 D3'，预登记 W23）：默认关闭
 OWNER = "u01"
 FILE = "holdings_ratio.json"
+AMOUNTS_FILE = "holdings_amounts.json"
 PAGE = "diagnosis_ratio"
 SCHEMA_VERSION = 1
 SOURCE = "站长持仓的一次性任务（比例版，字段白名单 " + ratio.WHITELIST + "）"
+AMOUNTS_SOURCE = "站长持仓的一次性任务（金额版，" + amounts.FORMAT + "）"
 NO_DB = "本机持仓库尚未创建，或里面还没有账户"
+AMOUNTS_FAILED = "金额版没有通过检查，这一版不发金额；比例版照常"
 RC_OK, RC_CONFIG, RC_FAILED = 0, 2, 3
 
 
@@ -37,6 +44,10 @@ class TaskError(RuntimeError):
 
 def enabled(env=os.environ) -> bool:
     return env.get(ENV_SWITCH) == "1"
+
+
+def amounts_enabled(env=os.environ) -> bool:
+    return env.get(ENV_AMOUNTS) == "1"
 
 
 def out_root(env=os.environ) -> Path:
@@ -93,8 +104,9 @@ def _dump(obj: dict) -> bytes:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def envelope(status: str, now: datetime, *, as_of: str | None = None, reason: str | None = None, data: dict | None = None) -> dict:
-    return {"schema_version": SCHEMA_VERSION, "status": status, "reason": reason, "as_of": as_of, "generated_at": iso(now), "source": SOURCE,
+def envelope(status: str, now: datetime, *, as_of: str | None = None, reason: str | None = None, data: dict | None = None,
+             source: str = SOURCE) -> dict:
+    return {"schema_version": SCHEMA_VERSION, "status": status, "reason": reason, "as_of": as_of, "generated_at": iso(now), "source": source,
             "data": data if status == "ok" else None}
 
 
@@ -132,25 +144,43 @@ def pick_account(store, wanted: str | None) -> str | None:
     return names[0] if names else None
 
 
-def build(page: dict, now: datetime, *, with_event: bool) -> dict:
-    """比例版页面 → 要下发的文件内容。with_event 为真时写旁路事件、给行加编号（没有持仓不记）。"""
+def build(page: dict, now: datetime, *, with_event: bool, guard: dict | None = None) -> dict:
+    """比例版页面 → 要下发的文件内容。with_event 为真时写旁路事件、给行加编号（没有持仓不记）。
+
+    guard 是这一版金额版的 data（没有就是 None）。写事件之前做边界断言（W23 第 3 条）：将要写的事件、比例版原文、
+    整份比例版里出现这一版的任何一个金额，就抛 AmountsError，事件不写、文件也不会发布。
+    """
     body = vw.page_bytes(page)
-    view, items = None, []
+    view, items, event = None, [], None
     if with_event and page["holdings"]:
         salt = vw.load_salt(create=True)
         digest = vw.page_digest(salt, body)
         items = [{"ticker": r["ticker"], "decision_item_id": vw.row_id(salt, digest, body, r["ticker"], r["action"])} for r in page["holdings"]]
-        with contextlib.suppress(DuplicateKeyError):                      # 同一版本只记第一次；批处理等锁，不跳过（W19.2 第 6 条）
-            vw.view_chain().append({"kind": "view", "key": f"view:{PAGE}:{page['as_of']}:{digest}", "page": PAGE, "decision_date": page["as_of"],
-                                    "digest": digest})
+        event = {"kind": "view", "key": f"view:{PAGE}:{page['as_of']}:{digest}", "page": PAGE, "decision_date": page["as_of"], "digest": digest}
         view = {"page": PAGE, "decision_date": page["as_of"], "digest": digest}
     notes = []
     if not page["holdings"]:
         notes.append("现在没有持仓")
     elif view is None:
         notes.append("旁路事件的开关没有打开：这一版没有事件，这些行不能记录")
-    return envelope("ok", now, as_of=page["as_of"], data={
+    doc = envelope("ok", now, as_of=page["as_of"], data={
         "page": page, "page_raw": body.decode("utf-8"), "view": view, "items": items, "recordable": view is not None, "notes": notes})
+    amounts.assert_absent(body, guard)                                    # 账本的边界：金额不进摘要和行编号的原料
+    amounts.assert_absent(json.dumps(event, ensure_ascii=False), guard)  # 金额不进事件
+    amounts.assert_absent(_dump(doc), guard)                             # 金额不进比例版（旧客户端）
+    if event is not None:
+        with contextlib.suppress(DuplicateKeyError):                      # 同一版本只记第一次；批处理等锁，不跳过（W19.2 第 6 条）
+            vw.view_chain().append(event)
+    return doc
+
+
+def build_amounts(diag: dict, page: dict, now: datetime) -> tuple[dict, str | None]:
+    """金额版的文件内容和失败时的异常类型。金额版出错不拖累比例版：这一版的金额版是 failed，比例版照常（docs 9.5）。"""
+    try:
+        data = amounts.build(diag, page, vw.page_bytes(page))
+    except Exception as e:  # noqa: BLE001  只留类型：消息里可能带金额
+        return envelope("failed", now, as_of=page["as_of"], reason=AMOUNTS_FAILED, source=AMOUNTS_SOURCE), type(e).__name__
+    return envelope("ok", now, as_of=page["as_of"], data=data, source=AMOUNTS_SOURCE), None
 
 
 def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=None, diagnose=None, account: str | None = None) -> tuple[int, dict]:
@@ -162,18 +192,38 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
     except TaskError as e:
         return RC_CONFIG, {"status": "refused", "published": False, "reason": str(e)}
     now = clock()
+    with_amounts = amounts_enabled(env)
+    if not with_amounts:
+        with contextlib.suppress(FileNotFoundError):                      # 金额版的开关关了：上一次留下的金额版先删掉（docs 9.1）
+            os.unlink(d / AMOUNTS_FILE)
     try:
         store = (open_store or _open_store)()
         acct = pick_account(store, account or env.get(ENV_ACCOUNT)) if store is not None else None
+        adoc, aerr = None, None
         if acct is None:
             doc = envelope("missing", now, reason=NO_DB)
+            if with_amounts:
+                adoc = envelope("missing", now, reason=NO_DB, source=AMOUNTS_SOURCE)
         else:
-            page = ratio.build_page((diagnose or _diagnose)(store, acct))
+            diag = (diagnose or _diagnose)(store, acct)
+            page = ratio.build_page(diag)
             ratio.check_page(page, _actions(), _rule_ids())
-            doc = build(page, now, with_event=vw.enabled())
+            if with_amounts:
+                adoc, aerr = build_amounts(diag, page, now)
+            doc = build(page, now, with_event=vw.enabled(), guard=adoc["data"] if adoc else None)
         data = _dump(doc)
         _write(d, FILE, data)
         st = {"status": doc["status"], "published": True, "as_of": doc["as_of"], "sha256": hashlib.sha256(data).hexdigest()}
+        if with_amounts:                                                  # 金额版的 sha256 不进状态：它是金额内容的指纹
+            try:
+                _write(d, AMOUNTS_FILE, _dump(adoc))
+            except OSError as e:                                          # 比例版已经发布了：金额版写不成就删掉旧的，不留下对不上的一对
+                with contextlib.suppress(OSError):
+                    os.unlink(d / AMOUNTS_FILE)
+                adoc, aerr = {"status": "failed"}, type(e).__name__
+            st["amounts"] = adoc["status"]
+            if aerr:
+                st["amounts_error"] = aerr
         rc = RC_OK
     except TaskError as e:
         st, rc = {"status": "refused", "published": False, "reason": str(e)}, RC_CONFIG

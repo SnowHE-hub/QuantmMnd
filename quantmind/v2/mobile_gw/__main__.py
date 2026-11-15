@@ -131,11 +131,17 @@ def make_handler(gw: Gateway):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """标准库缺省把整段回溯（带异常消息）打到标准错误，进系统日志。消息里可能有响应的内容（C12：金额），只留异常的类型。"""
+        print(json.dumps({"gateway_error": type(sys.exc_info()[1]).__name__}), file=sys.stderr, flush=True)
+
+
 def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
     check_host(host)
     if not ipaddress.ip_address(host).is_loopback and not (cert and key):
         raise ValueError("监听局域网地址必须带 TLS（--tls-cert 和 --tls-key）。不带 TLS 只能监听本机，由前面的 nginx 终止 TLS")
-    srv = ThreadingHTTPServer((host, port), make_handler(gw))
+    srv = Server((host, port), make_handler(gw))
     srv.daemon_threads = True
     if cert and key:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

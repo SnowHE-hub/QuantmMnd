@@ -137,6 +137,9 @@ def check_dir(name: str, d) -> None:
 
 PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")
 HOLDINGS_FILE = "holdings_ratio.json"
+AMOUNTS_FILE = "holdings_amounts.json"                   # 金额版（C12，裁决补充 D3'）：与比例版同一个目录，同样只在内存文件系统上
+CAPABILITIES = "holdings_amounts=ha-1"                   # 能力标记：这个网关有金额版路由。有没有金额看那条路由的 status
+SIZE_HIDDEN_ROUTES = frozenset({"me/holdings_amounts"})  # 审计日志里不记字节数的路由：金额版的长度随金额的位数变
 
 
 def _under_personal(p) -> bool:
@@ -244,6 +247,7 @@ class Gateway:
             ("POST", re.compile(r"^/m/v1/me/actions$"), "me/actions", self.h_action, "me"),
             ("GET", re.compile(r"^/m/v1/me/chain/head$"), "me/chain/head", self.h_head, "me"),
             ("GET", re.compile(r"^/m/v1/me/holdings_ratio\.json$"), "me/holdings_ratio", self.h_holdings, "me"),
+            ("GET", re.compile(r"^/m/v1/me/holdings_amounts\.json$"), "me/holdings_amounts", self.h_amounts, "me"),
             ("POST", re.compile(r"^/m/v1/owner/devices/(?P<device>d[0-9a-f]{12})/revoke$"), "owner/devices/revoke", self.h_revoke, "owner"),
         ]
 
@@ -258,10 +262,12 @@ class Gateway:
         except Exception as e:  # noqa: BLE001  任何没想到的错都不能变成带内容的 500；只留类型
             resp = self._json(500, {"status": "failed", "reason": "网关内部出错", "code": type(e).__name__, "data": None}, now)
         resp.headers.setdefault("Cache-Control", "no-store")
+        if who["device"] is not None:             # 能力标记只给通过了签名的请求：没配对的人认不出网关的版本（C12）
+            resp.headers["X-QM-Capabilities"] = CAPABILITIES
         with contextlib.suppress(OSError):        # 审计：只有时刻、设备、用户、路由模板、状态码、字节数。不记查询串、请求体、响应体
             self.cfg.state.append("audit.jsonl", {"at": iso(now), "device": who["device"], "uid": who["uid"], "route": resp.route,
                                                   "method": req.method if req.method in ("GET", "POST") else "?", "status": resp.status,
-                                                  "bytes": len(resp.body)})
+                                                  "bytes": None if resp.route in SIZE_HIDDEN_ROUTES else len(resp.body)})
         return resp
 
     def _handle(self, req: Request, now: datetime, who: dict) -> Response:
@@ -417,23 +423,36 @@ class Gateway:
 
         只给站长自己：是谁取自已验证的设备。没有配置、电脑重启后还没重新生成、文件属性不对，都是 200 加 missing，不是 404 或 500。
         """
+        return self._memfs_file(dev, now, HOLDINGS_FILE, "持仓比例版", "这台电脑没有配置持仓比例版",
+                                "持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成")
+
+    def h_amounts(self, req, now, dev, m) -> Response:
+        """站长持仓的金额版（C12，裁决补充 D3'）。与比例版同一个目录、同样的规矩：原样读出，不算、不改、不缓存；只给站长。
+
+        金额只在这一条路由的响应体里：审计日志不记它的字节数，所有拒绝和缺失的原因都是固定文字。
+        """
+        return self._memfs_file(dev, now, AMOUNTS_FILE, "持仓金额版", "这台电脑没有配置持仓目录",
+                                "持仓金额版还没有生成：金额版的开关没开、任务没有跑成，或电脑重启后还没有重新生成")
+
+    def _memfs_file(self, dev: dict, now: datetime, name: str, what: str, unconfigured: str, absent: str) -> Response:
+        """内存文件系统上的一个文件，原样发出。不满足任何一条规矩就是 200 加 missing，不发内容。"""
         if dev["role"] != "owner":
             raise RejectError(403, "没有权限", "forbidden")
         if self.cfg.holdings_dir is None:
-            return self._ok(None, now, "missing", "这台电脑没有配置持仓比例版")
-        p = Path(self.cfg.holdings_dir) / "users" / dev["uid"] / HOLDINGS_FILE
+            return self._ok(None, now, "missing", unconfigured)
+        p = Path(self.cfg.holdings_dir) / "users" / dev["uid"] / name
         try:
             st = os.lstat(p)
             ok = stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077 and st.st_nlink == 1 and st.st_size <= MAX_HOLDINGS_BYTES
             if not ok or not on_memory_fs(p):
-                return self._ok(None, now, "missing", "持仓比例版的文件属性不对，没有发出")
+                return self._ok(None, now, "missing", f"{what}的文件属性不对，没有发出")
             fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
             try:
                 body = os.read(fd, MAX_HOLDINGS_BYTES + 1)
             finally:
                 os.close(fd)
         except OSError:
-            return self._ok(None, now, "missing", "持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成")
+            return self._ok(None, now, "missing", absent)
         return Response(200, body, headers={"Cache-Control": "no-store", "X-QM-Sha256": hashlib.sha256(body).hexdigest()})
 
     def _raw(self, p: Path, root: Path | None = None) -> Response:

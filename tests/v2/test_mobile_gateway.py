@@ -700,7 +700,7 @@ json.dump({"rss_kb": rss, "hwm_kb": hwm, "bad": bad, "touched": touched}, open(s
             assert st == 200
         st, body = call("GET", e.g + "/judge/status.json")
         assert body == (e.world.out_root / "_gen" / D / e.latest["generation"] / "judge/status.json").read_bytes()
-        for _ in range(20):                                             # 金额接口本阶段没有（裁决 D3）：它必须是 404
+        for _ in range(20):                                             # 设想过的站长金额接口没有做：它必须是 404（C12 的金额版是 me/holdings_amounts.json）
             assert call("GET", "/m/v1/owner/holdings/amounts")[0] == 404
         ref = e.refs()["paper_orders"]
         st, body = call("POST", "/m/v1/me/actions", {"idem": secrets.token_hex(16), "item_id": CARD, "view_ref": {"ref_kind": "freeze", "ref": ref},
@@ -2013,3 +2013,179 @@ def test_b6_c4_pair_devices_revoke_refuse_a_state_dir_under_production_or_person
     assert sorted(x.name for x in prod.iterdir()) == ["line_a_v2"] and list((prod / "line_a_v2").iterdir()) == []      # 什么都没有建
     monkeypatch.setenv("QM_MOBILE_GW_STATE", str(tmp_path / "ok_state"))
     assert gwmain.main(["devices"]) == 0                                                  # 正常的目录照常
+
+
+# ============================================================================ C12：金额版路由（裁决补充 D3'；mobile_gateway.md 6.5 节）
+# 金额全部是合成的、一看就是假的；文件内容由测试现造，不经过持仓库
+C12_FAKE = ["88888888.88", "77777777.77", "11111111.11", "155555555.54"]
+C12_DIGITS = [x.split(".")[0] for x in C12_FAKE]
+C12_URL = "/m/v1/me/holdings_amounts.json"
+
+
+def _c12_leaks(blob: bytes) -> list:
+    return [x for x in C12_FAKE + C12_DIGITS if x.encode() in blob]
+
+
+def _put_amounts(root: Path, uid="u01", mode=0o600) -> tuple[Path, bytes]:
+    body = json.dumps({"schema_version": 1, "status": "ok", "reason": None, "as_of": D, "generated_at": "x", "source": "示例",
+                       "data": {"format": "ha-1", "currency": "CNY", "scale": 2, "as_of": D, "ratio_page_sha256": "0" * 64,
+                                "holdings": [{"ticker": "600000.SH", "market_value": C12_FAKE[0], "cost": C12_FAKE[1], "unrealized_pnl": C12_FAKE[2]}],
+                                "total_market_value": C12_FAKE[3]}}, ensure_ascii=False).encode()
+    d = root / "users" / uid
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "holdings_amounts.json"
+    f.write_bytes(body)
+    os.chmod(f, mode)
+    return f, body
+
+
+def test_c12_amounts_route_owner_only_raw_bytes(tmp_path, shm):
+    e = Env(tmp_path, holdings_dir=shm)
+    r = e.call("GET", C12_URL)
+    assert r.status == 200 and r.json["status"] == "missing" and r.json["data"] is None and "还没有生成" in r.json["reason"]
+    f, body = _put_amounts(shm)
+    r = e.call("GET", C12_URL)
+    assert r.status == 200 and r.body == body and r.headers["X-QM-Sha256"] == hashlib.sha256(body).hexdigest() and r.headers["Cache-Control"] == "no-store"
+    member, reader = e.add_user("u02", False), e.add_user("u03", True)
+    _put_amounts(shm, "u02")                                              # 成员目录里就算有文件，也不发
+    for dev in (member, reader):
+        r = e.call("GET", C12_URL, None, dev)
+        assert r.status == 403 and r.json["code"] == "forbidden" and _c12_leaks(r.body) == []
+    assert e.call("GET", C12_URL + "?uid=u01").status == 404 and e.call("GET", "/m/v1/me/holdings_amounts").status == 404
+    assert e.call("POST", C12_URL, {}).status == 404 and e.call("GET", C12_URL, dev=None).status == 401
+    assert e.call("GET", "/m/v1/owner/holdings/amounts").status == 404     # 旧设想的站长金额接口仍然没有
+    for g in ("me", "research", "ops", "judge"):
+        assert e.call("GET", f"{e.g}/{g}/holdings_amounts.json").status in (403, 404)
+    assert not list(e.world.out_root.rglob("holdings_amounts*"))         # 不在快照里
+    for mode in (0o644, 0o660, 0o604):
+        os.chmod(f, mode)
+        r = e.call("GET", C12_URL)
+        assert r.json["status"] == "missing" and "属性" in r.json["reason"] and _c12_leaks(r.body) == []
+    os.chmod(f, 0o600)
+    os.link(f, shm / "other")
+    assert e.call("GET", C12_URL).json["status"] == "missing"
+    (shm / "other").unlink()
+    f.unlink()
+    disk = tmp_path / "disk.json"
+    disk.write_bytes(body)
+    os.chmod(disk, 0o600)
+    f.symlink_to(disk)                                                   # 指到磁盘上的文件：不跟着走
+    r = e.call("GET", C12_URL)
+    assert r.json["status"] == "missing" and _c12_leaks(r.body) == []
+    f.unlink()
+    e2 = Env(tmp_path / "noconf")                                        # 没有配置持仓目录：有这条路由，回答 missing
+    r = e2.call("GET", C12_URL)
+    assert r.status == 200 and r.json["status"] == "missing" and "没有配置" in r.json["reason"]
+    r = e.call("GET", "/m/v1/me/holdings_ratio.json")                    # 比例版的原因文字没变
+    assert r.json["status"] == "missing" and r.json["reason"] == "持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成"
+
+
+def test_c12_capability_header(tmp_path, shm):
+    e = Env(tmp_path, holdings_dir=shm)
+    m = e.add_user("u02", False)
+    _put_ratio(shm, body=b'{"status":"ok","data":{"page_raw":"{}"}}')
+    for target, dev in (("/m/v1/sync/latest", "owner"), ("/m/v1/me/holdings_ratio.json", "owner"), (C12_URL, "owner"), (C12_URL, m),
+                        ("/m/v1/me/chain/head", m)):
+        r = e.call("GET", target, None, dev)
+        assert r.headers.get("X-QM-Capabilities") == "holdings_amounts=ha-1", (target, r.status)
+    assert e.call("GET", "/m/v1/me/holdings_ratio.json").body == b'{"status":"ok","data":{"page_raw":"{}"}}'      # 比例版的字节不变
+    for r in (e.call("GET", C12_URL, dev=None), e.call("GET", "/m/v1/nope", dev=None), e.call("GET", "/m/v1/nope"),
+              e.call("GET", "/m/v1/sync/latest?x=1"), e.gw.handle(Request("POST", "/m/v1/pair", {}, b"[]"))):
+        assert "X-QM-Capabilities" not in r.headers, r.status            # 没过签名（含验签之前就拒的 404）：不带能力标记
+
+
+def test_c12_amounts_never_in_audit_state_or_4xx(tmp_path, shm):
+    e = Env(tmp_path, holdings_dir=shm)
+    _put_amounts(shm)
+    m = e.add_user("u02", True)
+    gone = e.pair("u01")
+    ok = e.call("GET", C12_URL)
+    assert ok.status == 200 and _c12_leaks(ok.body) == C12_FAKE + C12_DIGITS
+    ts, nonce = str(int(NOW.timestamp())), secrets.token_hex(12)
+    others = [e.call("GET", C12_URL, None, m), e.call("GET", C12_URL, dev=None), e.call("GET", C12_URL + "?x=" + C12_FAKE[0]),
+              e.call("POST", C12_URL, {"x": C12_FAKE[0]}), e.call("GET", C12_URL, ts=str(int(NOW.timestamp()) - 999)),
+              e.call("GET", C12_URL, ts=ts, nonce=nonce), e.call("GET", C12_URL, ts=ts, nonce=nonce)]
+    assert e.state.revoke(gone["id"], NOW)
+    others += [e.call("GET", C12_URL, None, gone), e.action(note=f"总市值 {C12_FAKE[3]}"), e.action(falsify=f"市值 {C12_FAKE[0]}")]
+    lim = Env(tmp_path / "lim", holdings_dir=shm, read_per_min=2)
+    others += [lim.call("GET", C12_URL) for _ in range(3)]
+    codes = {(r.status, (r.json or {}).get("code")) for r in others}
+    assert {(401, "clock"), (401, "replay"), (401, "revoked"), (401, "unauthenticated"), (403, "forbidden"), (404, "no_route"), (404, "query"),
+            (422, "text"), (429, "rate")} <= codes, codes
+    for r in others:
+        if r.status >= 400:
+            assert _c12_leaks(r.body) == [], (r.status, r.body[:120])     # 4xx 的 body：固定原因和代号，不回显
+    for env_ in (e, lim):
+        blob = b"".join(p.read_bytes() for p in env_.state.root.rglob("*") if p.is_file())
+        assert _c12_leaks(blob) == []                                     # 审计日志、回执、动作日志、设备表：0 个金额
+        for a in env_.state.rows("audit.jsonl"):
+            assert set(a) == {"at", "device", "uid", "route", "method", "status", "bytes"}
+            assert (a["bytes"] is None) == (a["route"] == "me/holdings_amounts"), a      # 金额版路由不记字节数，别的照旧
+    assert _c12_leaks(b"".join(p.read_bytes() for p in e.world.ledger_dir.rglob("*") if p.is_file())) == []
+
+
+def test_c12_unexpected_error_is_500_with_type_only(tmp_path, shm, monkeypatch):
+    e = Env(tmp_path, holdings_dir=shm)
+    _put_amounts(shm)
+
+    def boom(p):
+        raise ValueError(f"读到了 {C12_FAKE[0]}")
+    monkeypatch.setattr(gwapp, "on_memory_fs", boom)
+    r = e.call("GET", C12_URL)
+    assert r.status == 500 and r.json["code"] == "ValueError" and r.json["reason"] == "网关内部出错" and _c12_leaks(r.body) == []
+    assert _c12_leaks((e.state.root / "audit.jsonl").read_bytes()) == []
+
+
+def test_c12_server_error_output_has_type_only(env, capfd, monkeypatch):
+    """HTTP 服务自己的异常输出（标准库缺省打整段回溯，带消息）只留异常的类型：系统日志里不会出现响应里的内容。"""
+    import socket
+
+    def boom(req):
+        raise RuntimeError(f"响应里有金额 {C12_FAKE[0]}")
+    srv = gwmain.serve(env.gw, "127.0.0.1", 0)
+    monkeypatch.setattr(env.gw, "handle", boom)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        capfd.readouterr()
+        with socket.create_connection(srv.server_address, timeout=5) as s:
+            s.sendall(b"GET /m/v1/me/holdings_amounts.json HTTP/1.1\r\nHost: x\r\n\r\n")
+            buf = b""
+            while True:
+                c = s.recv(65536)
+                if not c:
+                    break
+                buf += c
+        assert buf == b""                                                 # 出错的连接直接关掉，不回内容
+        _time.sleep(0.2)
+        err = capfd.readouterr().err
+        assert "RuntimeError" in err and _c12_leaks(err.encode()) == [] and "Traceback" not in err
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_c12_task_to_gateway_end_to_end(tmp_path, shm, monkeypatch):
+    """任务写、网关读：手机拿到的两个文件就是任务写下的字节；金额版指向的正是这一版比例版。"""
+    from quantmind.v2.mobile_holdings import task
+    e = Env(tmp_path, holdings_dir=shm)
+    for k, v in (("QM_MOBILE_HOLDINGS", "1"), ("QM_MOBILE_HOLDINGS_DIR", str(shm)), ("QM_DECISION_VIEW_LOG", "1"),
+                 ("QM_DECISION_LEDGER_DIR", str(e.world.ledger_dir)), ("QM_MOBILE_HOLDINGS_AMOUNTS", "1")):
+        monkeypatch.setenv(k, v)
+    diag = {"as_of": D, "holdings": [{"ticker": "600000.SH", "name": "浦发银行", "action": "坚定持有",
+                                      "position": {"market_value": 88888888.88, "shares": 1, "avg_cost": 77777777.77, "holding_days": 9}}]}
+
+    class FakeStore:
+        def list_accounts(self):
+            return [{"name": "示例账户"}]
+    rc, st = task.run(clock=lambda: e.now[0], open_store=FakeStore, diagnose=lambda s, a: diag)
+    assert rc == 0 and st["amounts"] == "ok"
+    rr, ra = e.call("GET", "/m/v1/me/holdings_ratio.json"), e.call("GET", C12_URL)
+    assert rr.body == (shm / "users/u01/holdings_ratio.json").read_bytes() and ra.body == (shm / "users/u01/holdings_amounts.json").read_bytes()
+    assert ra.headers["X-QM-Sha256"] == hashlib.sha256(ra.body).hexdigest() and ra.headers["X-QM-Capabilities"] == "holdings_amounts=ha-1"
+    ratio_doc, amt = json.loads(rr.body), json.loads(ra.body)
+    assert amt["data"]["ratio_page_sha256"] == hashlib.sha256(ratio_doc["data"]["page_raw"].encode("utf-8")).hexdigest()
+    assert amt["data"]["holdings"] == [{"ticker": "600000.SH", "market_value": "88888888.88", "cost": "77777777.77", "unrealized_pnl": "11111111.11"}]
+    assert amt["data"]["total_market_value"] == "88888888.88" and _c12_leaks(rr.body) == []
+    blob = b"".join(p.read_bytes() for root in (e.world.ledger_dir, e.world.out_root, e.state.root) for p in root.rglob("*") if p.is_file())
+    assert _c12_leaks(blob) == []                                         # 账本、快照、网关状态：0 个金额
