@@ -25,7 +25,7 @@ FAKE_RCLONE = textwrap.dedent('''\
     import filecmp, hashlib, os, shutil, sys
     from pathlib import Path
     root = Path(os.environ["FAKE_REMOTE"])
-    args = [a for a in sys.argv[1:] if a not in ("--log-level", "NOTICE", "--one-way")]
+    args = [a for a in sys.argv[1:] if a not in ("--log-level", "NOTICE", "--one-way") and not a.startswith("--config=")]
     with open(os.environ["FAKE_CALLS"], "a") as f:
         f.write(" ".join(sys.argv[1:]) + "\\n")
     def p(x):
@@ -137,6 +137,7 @@ def world(tmp_path):
     (bin_ / "verify").chmod(0o755)
     remote = tmp_path / "remote"
     remote.mkdir()
+    (tmp_path / "rclone_empty.conf").write_text("")                     # 传给脚本的 --rclone-config：万一用到了真的 rclone，也找不到 gdrive
     return tmp_path, led, remote
 
 
@@ -149,14 +150,14 @@ def _env(world, **env) -> dict:
     return {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"),
             "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp),
             "QM_BACKUP_TEST": "1",                                    # 测试钩子只在这个开关下生效（第六次复核 P3-H）
-            "RCLONE_CONFIG": str(tmp / "no_such_rclone.conf"),        # 万一用到了真的 rclone，也找不到 gdrive 这个 remote
             "PYTHONDONTWRITEBYTECODE": "1",
             "QM_BACKUP_TODAY": "2026-11-20", **env}                  # 固定“今天”：测试里的日期都不晚于它（第五次复核 P3-E）
 
 
 def _argv(world, *args) -> list:
     tmp, led, remote = world
-    return ["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--log", str(tmp / "backup.log"), *args]
+    return ["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--log", str(tmp / "backup.log"),
+            "--rclone-config", str(tmp / "rclone_empty.conf"), *args]
 
 
 def _run(world, *args, **env) -> subprocess.CompletedProcess:
@@ -261,9 +262,13 @@ def test_missing_rclone_or_ledger_exit_2(world):
 def test_script_never_shows_rclone_config_or_debug_output():
     s = SCRIPT.read_text(encoding="utf-8")
     code = "\n".join(ln for ln in s.splitlines() if not ln.lstrip().startswith("#"))
-    for bad in ("config show", "config dump", "rclone.conf", "--dump", " -vv", "--log-level DEBUG", "--log-level INFO", "set -x"):
+    for bad in ("config show", "config dump", "--dump", " -vv", "--log-level DEBUG", "--log-level INFO", "set -x", "RCLONE_CONFIG="):
         assert bad not in code, bad
-    assert '"$RCLONE" --log-level NOTICE "$@"' in code
+    conf_lines = [ln for ln in code.splitlines() if "rclone.conf" in ln]
+    assert conf_lines == ['RCONF=$HOME/.config/rclone/rclone.conf        # 传给 rclone 的 --config（rclone 在 Linux 上的缺省位置）']   # 只有缺省路径那一行
+    assert 'rc() { "$RCLONE" --config="$RCONF" --log-level NOTICE "$@"; }' in code                                         # 第七次复核 P3-K
+    uses = [ln.strip() for ln in code.splitlines() if '"$RCLONE"' in ln]                                                    # 所有调用都经过 rc()
+    assert len(uses) == 2 and uses[0].startswith('[ -x "$RCLONE" ] || fail 2') and uses[1].startswith('rc() { "$RCLONE" --config="$RCONF" ')
 
 
 # ---------------------------------------------------------------------------- Judge 复核之后（P2-1、P2-2、P3）
@@ -362,9 +367,11 @@ def test_e2e_real_verify_on_a_production_shaped_ledger_leaves_it_byte_identical(
     import sys
     e = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "QM_RCLONE": str(bin_ / "rclone"), "QM_PY": sys.executable,
          "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp_path / "calls.txt"), "TMPDIR": str(tmp_path),
-         "QM_BACKUP_TEST": "1", "RCLONE_CONFIG": str(tmp_path / "no_such_rclone.conf")}
+         "QM_BACKUP_TEST": "1"}
+    (tmp_path / "rclone_empty.conf").write_text("")
     r = subprocess.run(["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--code-dir", str(REPO),
-                        "--log", str(tmp_path / "backup.log")], capture_output=True, text=True, env=e, timeout=300)
+                        "--log", str(tmp_path / "backup.log"), "--rclone-config", str(tmp_path / "rclone_empty.conf")],
+                       capture_output=True, text=True, env=e, timeout=300)
     assert r.returncode == 0, r.stderr
     assert "verify（main）通过" in r.stderr
     assert _snap(led) == before                                                               # status.json 和全部文件：字节、mtime 都不变
@@ -1012,14 +1019,14 @@ def _sydney_today() -> str:
 @pytest.mark.parametrize("hook", HOOKS)
 def test_test_hooks_without_the_switch_are_refused(world, hook):
     """P3-H：不设 QM_BACKUP_TEST=1 时，任何一个测试钩子出现（这里给的值本身是合法的）都退出码 2，日志写明变量名，什么都不做。
-    RCLONE_CONFIG 指到不存在的文件、--code-dir 是空目录：就算开关被变异掉、用到了真的 rclone 和 verify，也碰不到真的 Drive 和别的检出。"""
+    --rclone-config 是空文件、--code-dir 是空目录：就算开关被变异掉、用到了真的 rclone 和 verify，也碰不到真的 Drive 和别的检出。"""
     tmp, led, remote = world
     code = tmp / "empty_code"
     code.mkdir()
     value = {"QM_BACKUP_TODAY": "2026-11-20", "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"), "QM_RCLONE": str(tmp / "bin/rclone"),
              "QM_PY": "/usr/bin/false", "QM_BACKUP_STATE_DIR": str(tmp / "other_state")}[hook]
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "TMPDIR": str(tmp), "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"),
-           "RCLONE_CONFIG": str(tmp / "no_such_rclone.conf"), "PYTHONDONTWRITEBYTECODE": "1", hook: value}
+           "PYTHONDONTWRITEBYTECODE": "1", hook: value}
     r = subprocess.run(_argv(world, "--code-dir", str(code)), capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 2, r.stderr
     assert "生产运行不认测试钩子" in r.stderr and hook in r.stderr and "QM_BACKUP_TEST=1" in r.stderr
@@ -1035,11 +1042,13 @@ def test_an_empty_test_hook_is_refused_too(world):
     assert r.returncode == 2 and "QM_BACKUP_VERIFY_CMD" in r.stderr and _calls(tmp) == []
 
 
-@pytest.mark.parametrize("value", ["0", "yes", "true"])
+@pytest.mark.parametrize("value", ["0", "yes", "true", "", " 1"])
 def test_test_switch_must_be_1(world, value):
+    """P3-H；第七次复核 P3-K：设了但是空值也不行，只有完全不设才是生产模式。"""
     tmp, led, remote = world
     r = _run(world, QM_BACKUP_TEST=value)
     assert r.returncode == 2 and "QM_BACKUP_TEST 只能不设，或者设成 1" in r.stderr and _calls(tmp) == []
+    assert not (tmp / "home/.local/state").exists()
 
 
 @pytest.mark.parametrize("value", ["2026-13-45", "20261102", "2026-11-1", ""])
@@ -1072,4 +1081,58 @@ def test_production_default_today_refuses_a_backfill_into_the_past(world):
     st = _state(tmp)
     assert st["exit_code"] == 2 and st["today"] == today and st["date"] == "2026-11-02"
     assert st["test_hooks"] == ["QM_BACKUP_VERIFY_CMD", "QM_RCLONE"]
+
+
+# ---------------------------------------------------------------------------- 第七次复核 P3-K：RCLONE_ 环境变量、--config
+RCLONE_VARS = ["RCLONE_CONFIG", "RCLONE_CONFIG_GDRIVE_TYPE", "RCLONE_DRIVE_USE_TRASH", "RCLONE_DRY_RUN"]
+MARK = "zzq_value_must_not_be_logged"
+
+
+@pytest.mark.parametrize("mode", ["test", "production"])
+@pytest.mark.parametrize("var", RCLONE_VARS)
+def test_rclone_environment_variables_are_refused(world, var, mode):
+    """P3-K：环境里有 RCLONE_ 开头的变量：退出码 2，日志只写变量名、不写值，不建状态目录，rclone 一次都没被调用。测试模式也一样。
+    生产模式这条：--rclone-config 是空文件、--code-dir 是空目录，就算检查被变异掉也会在 verify 失败，碰不到 Drive。"""
+    tmp, led, remote = world
+    code = tmp / "empty_code"
+    code.mkdir()
+    if mode == "test":
+        env = _env(world, **{var: MARK})
+    else:
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "TMPDIR": str(tmp), "PYTHONDONTWRITEBYTECODE": "1", var: MARK}
+    r = subprocess.run(_argv(world, "--code-dir", str(code)), capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 2, r.stderr
+    assert "环境变量里有 RCLONE_ 开头的变量" in r.stderr and var in r.stderr
+    log = (tmp / "backup.log").read_text(encoding="utf-8")
+    assert MARK not in r.stderr and MARK not in log and var in log
+    assert _calls(tmp) == [] and not (tmp / "home/.local/state").exists() and not (remote / "cold/decision_ledger").exists()
+
+
+def test_several_rclone_variables_are_all_named(world):
+    tmp, led, remote = world
+    r = _run(world, RCLONE_DRY_RUN=MARK, RCLONE_DRIVE_USE_TRASH=MARK)
+    assert r.returncode == 2 and "RCLONE_DRIVE_USE_TRASH" in r.stderr and "RCLONE_DRY_RUN" in r.stderr and MARK not in r.stderr
+
+
+def test_every_rclone_call_carries_the_config_and_the_log_names_it(world):
+    """P3-K：每一次 rclone 调用都带 --config=<--rclone-config 的路径>；“开始”那行日志写明用的是哪一份。"""
+    tmp, led, remote = world
+    _prev(remote, "2026-11-12", _lines(1))
+    _prev(remote, "2026-11-04", None, ok=False)
+    conf = str(tmp / "rclone_empty.conf")
+    r = _run(world, "--keep", "1")
+    assert r.returncode == 0, r.stderr
+    assert f"rclone 配置：{conf}" in r.stderr
+    calls = _calls(tmp)
+    assert len(calls) > 10 and all(c.startswith(f"--config={conf} --log-level NOTICE ") for c in calls)
+    assert any(" purge " in c for c in calls) and any(" copyto " in c for c in calls)
+
+
+@pytest.mark.parametrize("how", ["missing", "relative"])
+def test_rclone_config_must_exist_and_be_absolute(world, how):
+    tmp, led, remote = world
+    path = str(tmp / "no_such.conf") if how == "missing" else "rclone_empty.conf"
+    r = _run(world, "--rclone-config", path)
+    assert r.returncode == 2 and ("rclone 配置文件不存在" if how == "missing" else "--rclone-config 要是绝对路径") in r.stderr
+    assert _calls(tmp) == [] and not (tmp / "home/.local/state").exists()
 

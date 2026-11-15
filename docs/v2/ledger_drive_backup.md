@@ -52,7 +52,7 @@
 | 退出码 | 含义 |
 |---|---|
 | 0 | 成功 |
-| 2 | 参数或环境不对：包括生产里设了测试钩子、`QM_BACKUP_TEST` 不是 `1`、`QM_BACKUP_TODAY` 不是合法日期（下面“测试钩子”），状态目录建不出、不可写（打不开锁文件），和往已经有 `chain.jsonl` 的历史日期（早于今天）补跑（没有上传，什么都没动） |
+| 2 | 参数或环境不对：包括环境里有 `RCLONE_` 开头的变量、rclone 配置文件不存在或不是绝对路径（下面“rclone 配置”），生产里设了测试钩子、`QM_BACKUP_TEST` 设了但不是 `1`（空值也算）、`QM_BACKUP_TODAY` 不是合法日期（下面“测试钩子”），状态目录建不出、不可写（打不开锁文件），和往已经有 `chain.jsonl` 的历史日期（早于今天）补跑（没有上传，什么都没动） |
 | 3 | 链校验没过，没有上传 |
 | 4 | 拿不到账本的锁、撤不掉当天的 OK、读不到当天目录里已有的链、上传失败，或核对对不上 |
 | 5 | 清理旧备份失败（新备份已经好了） |
@@ -68,7 +68,7 @@
     - `QM_RCLONE`：换掉 rclone；
     - `QM_PY`：换掉跑 verify 的 Python；
     - `QM_BACKUP_STATE_DIR`：换掉 HOLD 和 status.json 所在的目录。
-  - 生产（cron）里设了其中任何一个，哪怕是空值，脚本都会退出码 2，日志写“生产运行不认测试钩子”和变量名，什么都不做，也不写 status.json。`QM_BACKUP_TEST` 设成 `1` 以外的值，同样退出码 2。
+  - 生产（cron）里设了其中任何一个，哪怕是空值，脚本都会退出码 2，日志写“生产运行不认测试钩子”和变量名，什么都不做，也不写 status.json。`QM_BACKUP_TEST` 设成 `1` 以外的值，同样退出码 2；设了但是空值也一样（第七次复核 P3-K），只有完全不设才是生产模式。
   - 理由：这几个钩子误设的后果都很重：
     - 换掉“今天”会让补跑保护失效；
     - 换掉 verify、rclone、Python，可以跳过链校验，或者根本没上传；
@@ -80,6 +80,20 @@
     - 测试用假 rclone 读的 `FAKE_*`：脚本不读，真的 rclone 也不认。
   - 每次运行，“开始”那行日志都写明实际用的“今天（悉尼）”和“测试钩子”（生产里是“无”）；status.json 里有 `today` 和 `test_hooks`（第 6 节）。
   - “今天”在解析命令行参数之前取，`--date` 改不了它。
+
+- **rclone 配置和 `RCLONE_` 环境变量**（第七次复核 P3-K，和加密备份一致）：
+  - **环境里只要有 `RCLONE_` 开头的变量，就退出码 2**：日志写“环境变量里有 RCLONE_ 开头的变量”和变量名（不写值），不碰 Drive，不建状态目录，不写 status.json。测试模式也一样。
+    - 理由：这些变量会悄悄改变 rclone 的行为，而 sha256 核对、OK 和 status.json 都看不出来。例如：
+      - `RCLONE_CONFIG_GDRIVE_TYPE=local`：`gdrive:` 指到本地磁盘，备份“成功”了，Drive 上却什么都没有；
+      - `RCLONE_CONFIG`：换成另一份配置，也就是另一个账号；
+      - `RCLONE_DRIVE_USE_TRASH=false`：purge 不进回收站；
+      - `RCLONE_DRY_RUN=true`：删除被静默跳过；
+      - `RCLONE_DUMP`：可能把请求头写进日志。
+    - cron 不需要这些变量。
+  - **用哪一份配置**：`--rclone-config <文件>`，缺省 `~/.config/rclone/rclone.conf`（rclone 在 Linux 上的缺省位置，第 5 节改的就是这一份）。
+    - 要求是绝对路径，并且文件存在，否则退出码 2。
+    - 脚本只检查它存在，不读内容。每次调用 rclone 都带 `--config=<这个路径>`。
+    - “开始”那行日志写明“rclone 配置：<路径>”。
 
 - **日志**：写到 `~/logs/ledger_drive_backup.log`，同时打到标准错误。
 - **不打印 token**：
@@ -151,6 +165,17 @@
 - 生产缺省的“今天”：不设 `QM_BACKUP_TODAY`，往过去已有链的日期补跑，退出码 2；日志和 status.json 里的“今天”是悉尼的真实日期，`test_hooks` 列出生效的钩子。
 - `QM_BACKUP_TODAY` 不合法时退出码 2。
 
+第七次复核（P3-K）之后又加了（第 11 节的计划）：
+
+- `RCLONE_CONFIG`、`RCLONE_CONFIG_GDRIVE_TYPE`、`RCLONE_DRIVE_USE_TRASH`、`RCLONE_DRY_RUN` 各设一次，测试模式、生产模式各跑一遍：
+  - 都是退出码 2；
+  - 日志有变量名、没有值；
+  - 没有建状态目录；
+  - 测试模式下假 rclone 一次都没被调用。
+- `QM_BACKUP_TEST=""`：退出码 2。
+- rclone 配置文件不存在、不是绝对路径：退出码 2，没有 rclone 调用；日志写明用的配置；每一次 rclone 调用都带 `--config=<路径>`。
+- 测试防误碰 Drive 的做法：原来设 `RCLONE_CONFIG=<不存在的文件>`，现在改成给脚本传 `--rclone-config <空文件>`。
+
 Judge 的 `b_mono.py`（14 项，去掉 120 MB 那项）指向 C-B1 那一版重跑：没有一项删掉好备份；第 14 项连续 3 天退出码 6，`deleted=[]`（`~/c3_scratch/app_b5/b_mono_mine.out`）。
 
 这些都只用假的 rclone，没有往 Drive 上传任何东西。
@@ -164,6 +189,8 @@ Judge 的 `b_mono.py`（14 项，去掉 120 MB 那项）指向 C-B1 那一版重
 - WSL 的时区是悉尼，cron 按本地时间跑。
 - 每天 13:00 跑一次：在 11:20 冻结和 12:21、12:24 两次重试之后。周末也跑：用户动作周末也可能写进链，没有新内容时就是多一份相同的备份。
 - 要合并进 `qmv2-integration` 之后才有这个脚本。
+- rclone 配置不在 `~/.config/rclone/rclone.conf` 时（`rclone config file` 能看到位置），在这一行加 `--rclone-config <路径>`。
+- cron 环境里不能有 `RCLONE_` 开头的变量，也不能有 `QM_BACKUP_TEST` 和第 1 节列出的测试钩子，否则退出码 2。
 - 装之前先手动跑一次，退出码应为 0：`bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_ledger_drive.sh; echo $?`
 
 ## 4. 恢复

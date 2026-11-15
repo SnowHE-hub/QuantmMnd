@@ -4,6 +4,7 @@
 # 用法：
 #   bash scripts/v2/backup_ledger_drive.sh [--dest gdrive:quantmind_coldstore/decision_ledger] [--keep 30] [--date YYYY-MM-DD]
 #                                          [--ledger-dir <账本目录>] [--code-dir <跑 verify 的检出>]
+#                                          [--rclone-config <rclone 配置文件，缺省 ~/.config/rclone/rclone.conf>]
 # 缺省：账本目录是生产主链 /home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger，verify 用 ~/projects/qmv2-integration
 # 的代码（和定时冻结同一份），日期是悉尼当天。
 #
@@ -28,12 +29,14 @@
 #      读不到：当天退出码 6、不清理、不写 HOLD。
 #   6. 保留最近 --keep 份：<dest> 下名字是合法日期（YYYY-MM-DD）的目录，按名字排序，只删最旧的多余几份。别的目录（包括 2026-13-45
 #      这种不合法的日期名）不计数、不删。删失败退出码 5（备份本身已经好了）。
-# 退出码：0 成功；2 参数或环境不对（包括状态目录不可写、往已有链的历史日期补跑）；3 链校验没过（没有上传）；
+# 退出码：0 成功；2 参数或环境不对（包括状态目录不可写、往已有链的历史日期补跑、环境里有 RCLONE_ 变量、rclone 配置文件不存在）；3 链校验没过（没有上传）；
 #        4 上传或核对失败（包括撤不掉当天的 OK、读不到当天目录里已有的链）；5 清理旧备份失败；
 #        6 单调性不满足、对不上或 HOLD（没有清理有效备份；当天目录已有的链不是当前链的前缀时也没有上传）；
 #        7 另一个实例正在运行（单实例锁，状态目录下的 run.lock；什么都没做）。
 # 测试钩子（QM_BACKUP_TODAY、QM_BACKUP_VERIFY_CMD、QM_RCLONE、QM_PY、QM_BACKUP_STATE_DIR）只在 QM_BACKUP_TEST=1 时生效；
 # 生产里设了任何一个都退出码 2（第六次复核 P3-H）。实际用的“今天”和生效的钩子写进日志和 status.json。
+# 环境里有任何 RCLONE_ 开头的变量：退出码 2，日志只写变量名（第七次复核 P3-K；测试模式也一样）。每次调用 rclone 都带
+# --config=<--rclone-config 指的文件>，路径写进日志；脚本只检查这个文件存在，不读内容。
 #
 # 不打印 token：不读、不显示 rclone 的配置；rclone 只用 NOTICE 级别的日志。日志写到 --log（缺省 ~/logs/ledger_drive_backup.log），同时打到标准错误。
 set -euo pipefail
@@ -49,12 +52,14 @@ TODAY=$SYD_TODAY                               # 判断补跑用的“今天”
 LEDGER=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger
 CODE=/home/lenovo/projects/qmv2-integration
 LOG=$HOME/logs/ledger_drive_backup.log
+RCONF=$HOME/.config/rclone/rclone.conf        # 传给 rclone 的 --config（rclone 在 Linux 上的缺省位置）
 LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}          # 等账本共享锁的秒数（生产可调的参数，不是测试钩子）
 VERIFY_CMD=""
 STATE=$HOME/.local/state/qm-ledger-backup     # HOLD 标记和给健康摘要读的 status.json
 # 测试钩子（第六次复核 P3-H）：只有 QM_BACKUP_TEST=1 时才生效。生产里设了任何一个都退出码 2（见下面），什么都不做。
 #   QM_BACKUP_TODAY 换掉“今天”；QM_BACKUP_VERIFY_CMD 换掉 verify（参数：副本目录 main|replay）；QM_RCLONE 换掉 rclone；
 #   QM_PY 换掉跑 verify 的 Python；QM_BACKUP_STATE_DIR 换掉 HOLD 和 status.json 所在的目录。
+TEST_SET=${QM_BACKUP_TEST+set}                # 设了（哪怕是空值）就必须是 1（第七次复核 P3-K）
 TEST_MODE=${QM_BACKUP_TEST-}
 HOOKS=""
 for v in QM_BACKUP_TODAY QM_BACKUP_VERIFY_CMD QM_RCLONE QM_PY QM_BACKUP_STATE_DIR; do
@@ -76,6 +81,7 @@ while [ $# -gt 0 ]; do
     --ledger-dir) LEDGER=$2; shift 2 ;;
     --code-dir) CODE=$2; shift 2 ;;
     --log) LOG=$2; shift 2 ;;
+    --rclone-config) RCONF=$2; shift 2 ;;
     *) echo "backup_ledger_drive.sh：不认识的参数 $1" >&2; exit 2 ;;
   esac
 done
@@ -84,11 +90,18 @@ mkdir -p "$(dirname "$LOG")" || { echo "backup_ledger_drive.sh：建不出日志
 log() { local m; m="$(TZ=Australia/Sydney date '+%F %T') [ledger-backup] $*"; echo "$m" >> "$LOG"; echo "$m" >&2; }
 fail() { local rc=$1; shift; log "失败（退出码 $rc）：$*"; exit "$rc"; }
 
-case $TEST_MODE in
-  "") [ -z "$HOOKS" ] || fail 2 "生产运行不认测试钩子：设了 $HOOKS，但没有 QM_BACKUP_TEST=1。这些变量只给测试用（会换掉 rclone、跳过链校验、改掉“今天”或 HOLD 所在的目录），请从 cron 环境里去掉；什么都没做，没有碰 Drive" ;;
-  1) ;;
-  *) fail 2 "QM_BACKUP_TEST 只能不设，或者设成 1：$TEST_MODE；什么都没做，没有碰 Drive" ;;
-esac
+# RCLONE_ 开头的环境变量能悄悄改掉 rclone 的行为（把 gdrive: 指到本地、关掉回收站、只演练不删……）：一律拒绝，测试模式也一样。
+# 只写变量名，不写值。在建状态目录、拿锁、调用 rclone 之前。
+rclone_env=""
+while IFS= read -r v; do
+  case $v in RCLONE_*) rclone_env="${rclone_env:+$rclone_env }$v" ;; esac
+done < <(compgen -e)
+[ -z "$rclone_env" ] || fail 2 "环境变量里有 RCLONE_ 开头的变量（$rclone_env）：它们能改掉 rclone 用的配置、远端类型、回收站、演练模式等，拒绝运行，什么都没做，没有碰 Drive；请从 cron 环境里去掉"
+if [ -z "$TEST_SET" ]; then
+  [ -z "$HOOKS" ] || fail 2 "生产运行不认测试钩子：设了 $HOOKS，但没有 QM_BACKUP_TEST=1。这些变量只给测试用（会换掉 rclone、跳过链校验、改掉“今天”或 HOLD 所在的目录），请从 cron 环境里去掉；什么都没做，没有碰 Drive"
+elif [ "$TEST_MODE" != 1 ]; then
+  fail 2 "QM_BACKUP_TEST 只能不设，或者设成 1：「$TEST_MODE」；什么都没做，没有碰 Drive"
+fi
 ACTIVE_HOOKS=""
 [ "$TEST_MODE" != 1 ] || ACTIVE_HOOKS=$HOOKS
 valid_day() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$1" +%F 2> /dev/null)" = "$1" ]; }   # 2026-13-45 这种不算日期
@@ -101,12 +114,14 @@ case $DEST in */) fail 2 "--dest 不要以 / 结尾：$DEST" ;; esac
 dest_path=${DEST#*:}
 case "/$dest_path/" in */./*|*/../*|//) fail 2 "--dest 的路径不能是 .、..，也不能含 . 或 .. 这一级：$DEST" ;; esac
 [ -x "$RCLONE" ] || fail 2 "找不到 rclone：$RCLONE"
+case $RCONF in /*) ;; *) fail 2 "--rclone-config 要是绝对路径：$RCONF" ;; esac
+[ -f "$RCONF" ] || fail 2 "rclone 配置文件不存在：$RCONF（用 --rclone-config 指明）；什么都没做，没有碰 Drive"
 [ -d "$LEDGER" ] && [ -f "$LEDGER/chain.jsonl" ] || fail 2 "账本目录不对（没有 chain.jsonl）：$LEDGER"
 case $(cd "$LEDGER" && pwd -P) in "$HOME"/.local/share/quantmind*) fail 2 "账本目录不能在个人目录下" ;; esac
 command -v flock > /dev/null || fail 2 "找不到 flock"
 command -v sha256sum > /dev/null || fail 2 "找不到 sha256sum"
 
-rc() { "$RCLONE" --log-level NOTICE "$@"; }          # 不加 -v：rclone 在 DEBUG 级别才可能带出请求头
+rc() { "$RCLONE" --config="$RCONF" --log-level NOTICE "$@"; }   # 不加 -v：rclone 在 DEBUG 级别才可能带出请求头。--config 写成一个参数
 
 mkdir -p "$STATE" || fail 2 "建不出状态目录 $STATE"
 # 单实例锁：在任何 rclone 调用之前拿，一直拿到脚本退出（子进程继承这个文件描述符）。两个实例同时跑时，一个的残缺目录清理
@@ -143,7 +158,7 @@ on_exit() { local code=$?; write_state "$code" || true; rm -rf "$TMP"; }
 trap on_exit EXIT
 SNAP=$TMP/snap
 mkdir -p "$SNAP"
-log "开始：账本 $LEDGER → $DEST/$DAY（保留 $KEEP 份）；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"
+log "开始：账本 $LEDGER → $DEST/$DAY（保留 $KEEP 份）；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}；rclone 配置：$RCONF"
 
 # ---- 1. 快照（共享锁，只读）
 snapshot() {
