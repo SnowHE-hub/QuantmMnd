@@ -1,16 +1,20 @@
-"""站长持仓的金额版 ha-1（C12；裁决补充 D3'；预登记 W23；docs/v2/mobile_holdings.md 第 9 节）.
+"""站长持仓的金额版 ha-1（C12；裁决补充 D3'；预登记 W23、W23.1；docs/v2/mobile_holdings.md 第 9 节）.
 
 金额全部是合成的，一看就是假的（88888888.88 这一类），只在夹具的假诊断结果里出现。持仓库是夹具现造的假库。
 产物写在 /dev/shm 下的临时目录（内存文件系统）。每个测试结束都确认没有打开、列出或创建过真实的个人目录。
+测试进程本身不调用 prctl（夹具把“关掉内存转储”换成假的）；真的调用在子进程里测。
 网关一侧的测试在 test_mobile_gateway.py 的 C12 一节。
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import random
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +26,7 @@ from test_mobile_holdings import db, shm  # noqa: F401  夹具：假持仓库、
 from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_clean
 from quantmind.v2.memfs import fs_type, on_memory_fs
+from quantmind.v2.mobile_holdings import __main__ as hmain
 from quantmind.v2.mobile_holdings import amounts, ratio, task
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,6 +54,8 @@ def no_personal_dir(monkeypatch):
     for k in ("QM_MOBILE_HOLDINGS", "QM_MOBILE_HOLDINGS_DIR", "QM_MOBILE_HOLDINGS_ACCOUNT", "QM_DECISION_VIEW_LOG", "QM_V2_HOLDINGS_DB",
               "QM_MOBILE_HOLDINGS_AMOUNTS"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(task, "_harden", lambda: True)     # 测试进程不改成不可转储；真的 prctl 在子进程里测
+    monkeypatch.setattr(hmain, "harden", lambda: True)
     _touched.clear()
     yield
     assert _touched == []
@@ -93,7 +100,11 @@ def page_and_raw(d: dict) -> tuple[dict, bytes]:
     return p, vw.page_bytes(p)
 
 
-# ---------------------------------------------------------------------------- 字段、单位、写法、和比例版对上
+def tmp_files(u: Path) -> list[str]:
+    return sorted(x.name for x in u.iterdir() if x.name.endswith(".tmp"))
+
+
+# ---------------------------------------------------------------------------- 字段、单位、写法、定长、和比例版对上
 def test_c12_amounts_file_fields_units_and_pairing(world):
     rc, st = go()
     assert rc == 0 and set(st) == {"status", "published", "as_of", "sha256", "amounts"} and st["amounts"] == "ok" and st["published"]
@@ -102,12 +113,13 @@ def test_c12_amounts_file_fields_units_and_pairing(world):
     assert all(x.stat().st_mode & 0o777 == 0o600 for x in u.iterdir()) and u.stat().st_mode & 0o777 == 0o700 and on_memory_fs(world["amounts"])
     rdoc = json.loads(world["ratio"].read_bytes())
     raw = world["amounts"].read_bytes()
+    assert len(raw) == 1024 + 192 * 3 and raw.rstrip(b" ").endswith(b"}")              # 定长：只随行数变
     doc = json.loads(raw, parse_float=no_float)                         # 文件里没有任何 JSON 小数：金额全是字符串
     assert set(doc) == ENVELOPE and (doc["status"], doc["reason"], doc["as_of"], doc["schema_version"]) == ("ok", None, AS_OF, 1)
     assert "ha-1" in doc["source"]
     d = doc["data"]
     assert set(d) == set(amounts.DATA_KEYS)                              # 文件按键排序写出；键恰好是这些
-    assert (d["format"], d["currency"], d["scale"], d["as_of"]) == ("ha-1", "CNY", 2, AS_OF)
+    assert (d["format"], d["currency"], d["scale"], d["cost_basis"], d["as_of"]) == ("ha-1", "CNY", 2, "moving_weighted_avg_incl_fees", AS_OF)
     assert d["ratio_page_sha256"] == hashlib.sha256(rdoc["data"]["page_raw"].encode("utf-8")).hexdigest()
     assert d["holdings"] == WANT and d["total_market_value"] == TOTAL
     assert [r["ticker"] for r in d["holdings"]] == [r["ticker"] for r in rdoc["data"]["page"]["holdings"]]
@@ -119,23 +131,44 @@ def test_c12_amounts_file_fields_units_and_pairing(world):
         if r["market_value"] and r["cost"]:
             assert Decimal(r["market_value"]) - Decimal(r["cost"]) == Decimal(r["unrealized_pnl"])           # 三列恒等
     assert sum(Decimal(r["market_value"]) for r in d["holdings"] if r["market_value"]) == Decimal(TOTAL)      # 各行相加恰好是总市值
-    for word in (b"shares", b"avg_cost", b"close", b"capital", b"weight", b"account"):
+    for word in (b"shares", b"avg_cost", b"close", b"capital", b'"weight', b"account"):
         assert word not in raw, word                                     # 只有规定的四列和总市值
     last = json.loads((u / "last_run.json").read_text())
     assert last == {"at": last["at"], "rc": 0, **st} and leaks(json.dumps(last).encode()) == []
+
+
+def test_c12_fixed_length_padding():
+    """长度只随行数变：同样三行，金额位数不同，文件一样长；missing、failed 按 0 行算。"""
+    sizes = set()
+    for scale in (1, 1000, 10 ** 6):
+        rows = [(t, n, a, r, None if mv is None else round(mv / scale, 2), sh, round(avg / scale, 2), hd) for t, n, a, r, mv, sh, avg, hd in ROWS]
+        d = diag_of(rows)
+        p, raw = page_and_raw(d)
+        doc = task.envelope("ok", NOW, as_of=AS_OF, data=amounts.build(d, p, raw), source=task.AMOUNTS_SOURCE)
+        sizes.add(len(amounts.pad(task._dump(doc), 3)))
+    assert sizes == {1024 + 192 * 3}
+    for status, reason in (("missing", task.NO_DB), ("failed", task.AMOUNTS_FAILED), ("failed", task.NODUMP_FAILED)):
+        assert len(amounts.pad(task._dump(task.envelope(status, NOW, as_of=AS_OF, reason=reason, source=task.AMOUNTS_SOURCE)), 0)) == 1024
+    data = _good()[0] | {"holdings": [{"ticker": "600000.SH", "market_value": "9999999999999.99", "cost": "9999999999999.99",
+                                                     "unrealized_pnl": "-9999999999999.99"}] * 60}
+    assert len(amounts.pad(task._dump(task.envelope("ok", NOW, as_of=AS_OF, data=data, source=task.AMOUNTS_SOURCE)), 60)) == 1024 + 192 * 60      # 最长的写法也放得下
+    with pytest.raises(amounts.AmountsError):
+        amounts.pad(b"x" * 1025, 0)
 
 
 def test_c12_fixed_point_is_decimal_half_up_not_float():
     assert amounts.amount(2.675) == "2.68" and round(2.675, 2) == 2.67              # 浮点的 round 会差一分
     assert amounts.amount(1.005) == "1.01" and f"{1.005:.2f}" == "1.00"
     assert amounts.amount(0.125) == "0.13" and amounts.amount(0.1 + 0.2) == "0.30" and amounts.amount(12) == "12.00"
-    assert amounts.amount(-0.004) == "0.00" and amounts.amount(-0.005) == "-0.01" and amounts.amount(0) == "0.00"
+    assert amounts.amount(-0.004) == "0.00" and amounts.amount(-0.005) == "-0.01" and amounts.amount(0) == "0.00" and amounts.amount(-2.675) == "-2.68"
     assert amounts.amount(9999999999999.99) == "9999999999999.99"
     for bad in (None, "1.00", True, float("nan"), float("inf"), [1]):
         assert amounts.amount(bad) is None
-    for big in (1e13, -1e13, 10 ** 15):
+    for big in (1e13, -1e13, 10 ** 15, 1e30):
         with pytest.raises(amounts.AmountsError):
             amounts.amount(big)
+    with pytest.raises(amounts.AmountsError):
+        amounts.to_fen(Decimal("9999999999999.995"))                    # 舍入之后才超上限的
     rows = [(f"60000{i}.SH", "示例", "坚定持有", [], 0.105, 1, 2.675, 1) for i in range(3)]
     p, raw = page_and_raw(diag_of(rows))
     data = amounts.build(diag_of(rows), p, raw)
@@ -150,6 +183,38 @@ def test_c12_fixed_point_is_decimal_half_up_not_float():
     p, raw = page_and_raw(diag_of(rows))
     data = amounts.build(diag_of(rows), p, raw)
     assert data["total_market_value"] is None and [r["market_value"] for r in data["holdings"]] == [None, None]      # 全都没有市值：总市值为空
+
+
+def test_c12_pnl_cost_and_sub_cent_rules():
+    """M17：浮动盈亏只由已经到分的两列相减；M21：均价为负时成本为空；S-6：市值大于 0 而不到半分的写 0.00，与比例版的占比一致。"""
+    rows = [("600000.SH", "示例", "坚定持有", [], 0.006, 1, 0.004, 1),       # 到分后 0.01 − 0.00 = 0.01；拿原值相减是 0.002 → 0.00
+            ("600001.SH", "示例", "坚定持有", [], 10.0, 1, -5.0, 1),          # 均价为负：成本为空，浮动盈亏为空
+            ("600002.SH", "示例", "坚定持有", [], 0.004, 1, 0.001, 1)]        # 市值不到半分：0.00，比例版有占比
+    d = diag_of(rows)
+    p, raw = page_and_raw(d)
+    data = amounts.build(d, p, raw)
+    assert data["holdings"][0] == {"ticker": "600000.SH", "market_value": "0.01", "cost": "0.00", "unrealized_pnl": "0.01"}
+    assert data["holdings"][1] == {"ticker": "600001.SH", "market_value": "10.00", "cost": None, "unrealized_pnl": None}
+    assert data["holdings"][2] == {"ticker": "600002.SH", "market_value": "0.00", "cost": "0.00", "unrealized_pnl": "0.00"}
+    assert p["holdings"][2]["weight_pct"] is not None and data["total_market_value"] == "10.01"
+    rng = random.Random(20261115)                                         # 性质：随机合成的行，三条规则恒成立
+    for _ in range(300):
+        rows = []
+        for i in range(rng.randint(1, 6)):
+            mv = rng.choice([None, 0.0, -1.0, float("nan"), rng.uniform(0, 0.01), round(rng.uniform(0, 1e7), rng.randint(0, 4)), rng.uniform(0, 1e9)])
+            avg = rng.choice([-3.5, 0.0, rng.uniform(0, 500), round(rng.uniform(0, 500), 3), float("inf")])
+            rows.append((f"6000{i:02d}.SH", "示例", "坚定持有", [], mv, rng.choice([0, 1, 100, 1.5, 12345]), avg, 1))
+        d = diag_of(rows)
+        p, raw = page_and_raw(d)
+        data = amounts.build(d, p, raw)
+        for r, pr, (_, _, _, _, mv, sh, avg, _) in zip(data["holdings"], p["holdings"], rows, strict=True):
+            assert (r["market_value"] is None) == (pr["weight_pct"] is None)                          # 比例版有占比，金额版就有市值
+            if isinstance(avg, float) and avg < 0 or sh == 0:
+                assert r["cost"] is None
+            if r["market_value"] is not None and r["cost"] is not None:
+                assert Decimal(r["unrealized_pnl"]) == Decimal(r["market_value"]) - Decimal(r["cost"])
+            else:
+                assert r["unrealized_pnl"] is None
 
 
 def _good():
@@ -167,13 +232,13 @@ def test_c12_check_refuses_malformed_amounts():
         x["holdings"][i] |= kw
         return x
     bad = [data | {"shares": "1"}, {k: v for k, v in data.items() if k != "scale"}, dict(reversed(list(data.items()))),
-           data | {"format": "ha-2"}, data | {"currency": "USD"}, data | {"scale": 3}, data | {"as_of": "2026-10-24"},
+           data | {"format": "ha-2"}, data | {"currency": "USD"}, data | {"scale": 3}, data | {"cost_basis": "diluted"}, data | {"as_of": "2026-10-24"},
            data | {"ratio_page_sha256": "0" * 64}, data | {"ratio_page_sha256": data["ratio_page_sha256"].upper()},
            data | {"total_market_value": "155555555.55"}, data | {"total_market_value": None}, data | {"total_market_value": 155555555.54},
            data | {"holdings": data["holdings"][:2]}, data | {"holdings": [data["holdings"][1], data["holdings"][0], data["holdings"][2]]},
            row(0, market_value=88888888.88), row(0, market_value="88,888,888.88"), row(0, market_value="8.888888888e7"), row(0, market_value="+88888888.88"),
            row(0, market_value="88888888.9"), row(0, market_value="88888888.880"), row(0, market_value=" 88888888.88"), row(0, market_value="088888888.88"),
-           row(0, market_value="-88888888.88"), row(0, cost="-77777777.77"), row(2, cost="-0.00"), row(0, market_value="0.00", unrealized_pnl="-77777777.77"),
+           row(0, market_value="-88888888.88"), row(0, cost="-77777777.77"), row(2, cost="-0.00"), row(0, market_value="0.00"),
            row(0, unrealized_pnl="11111111.12"), row(2, unrealized_pnl="0.00"), row(0, shares="1"), row(0, ticker="600001.SH"),
            row(0, market_value="99999999999999.00")]
     for i, b in enumerate(bad):
@@ -221,13 +286,20 @@ def test_c12_ratio_file_and_view_event_unchanged_with_amounts_on(tmp_path, shm, 
 
 def test_c12_switch_off_removes_the_amounts_file(world, monkeypatch):
     assert go()[1]["amounts"] == "ok" and world["amounts"].exists()
+    (world["u"] / ".holdings_amounts.json.4242.tmp").write_bytes(b'{"market_value":"88888888.88"}')    # 上一次被杀掉时留下的临时文件
     monkeypatch.delenv("QM_MOBILE_HOLDINGS_AMOUNTS")
     rc, st = go()
     assert rc == 0 and "amounts" not in st and not world["amounts"].exists() and world["ratio"].exists()      # 关掉之后跑一次：金额版没了
-    assert "amounts" not in json.loads((world["u"] / "last_run.json").read_text())
+    assert tmp_files(world["u"]) == [] and "amounts" not in json.loads((world["u"] / "last_run.json").read_text())
     for v in ("0", "true", "yes", ""):
         monkeypatch.setenv("QM_MOBILE_HOLDINGS_AMOUNTS", v)
         assert "amounts" not in go()[1] and not world["amounts"].exists()
+    world["amounts"].mkdir()                                             # 那个名字是一个目录：删不掉，但任务不崩，比例版照常
+    monkeypatch.delenv("QM_MOBILE_HOLDINGS_AMOUNTS")
+    rc, st = go()
+    assert rc == 0 and st["published"] and st["amounts_cleanup"] == "IsADirectoryError"
+    assert json.loads((world["u"] / "last_run.json").read_text())["amounts_cleanup"] == "IsADirectoryError"
+    world["amounts"].rmdir()
     monkeypatch.setenv("QM_MOBILE_HOLDINGS_AMOUNTS", "1")
     monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(world["db"].parent / "absent.sqlite"))      # 持仓库还没有建：金额版是 missing，与比例版同一句原因
     rc, st = go()
@@ -235,33 +307,124 @@ def test_c12_switch_off_removes_the_amounts_file(world, monkeypatch):
     assert rc == 0 and st["amounts"] == "missing" and (doc["status"], doc["data"]) == ("missing", None) and "尚未创建" in doc["reason"]
 
 
-# ---------------------------------------------------------------------------- 账本：边界断言为主，隐私闸照旧
+def test_c12_write_failure_leaves_no_temp_file(world, monkeypatch):
+    """B-2：用真的 _write，只让金额版临时文件的 fsync 报 ENOSPC。临时文件当场删掉；比例版照常；关开关之后也不留。"""
+    assert go()[1]["amounts"] == "ok"
+    real = os.fsync
+    hit = []
+
+    def fsync(fd):
+        if ".holdings_amounts.json." in os.readlink(f"/proc/self/fd/{fd}"):
+            hit.append(fd)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(fd)
+    monkeypatch.setattr(task.os, "fsync", fsync)
+    rc, st = go(diagnose=lambda s, a: diag_of(ROWS[:2]))
+    assert hit and rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "OSError")
+    assert tmp_files(world["u"]) == [] and not world["amounts"].exists()            # 临时文件、旧的金额版都没有了
+    assert len(json.loads(world["ratio"].read_bytes())["data"]["page"]["holdings"]) == 2
+    on_shm = b"".join(p.read_bytes() for p in world["out"].rglob("*") if p.is_file())
+    assert leaks(on_shm) == []                                           # 内存文件系统上 0 个金额
+    monkeypatch.delenv("QM_MOBILE_HOLDINGS_AMOUNTS")
+    assert go()[0] == 0 and tmp_files(world["u"]) == []
+    monkeypatch.setattr(task.os, "fsync", real)
+    (world["u"] / ".holdings_amounts.json.77.tmp").write_bytes(b"x")    # 开关开着时，开始运行也先清掉旧的临时文件
+    monkeypatch.setenv("QM_MOBILE_HOLDINGS_AMOUNTS", "1")
+    assert go()[1]["amounts"] == "ok" and tmp_files(world["u"]) == []
+
+
+# ---------------------------------------------------------------------------- 账本：结构断言、按数值的边界断言为主，隐私闸照旧
 def test_c12_ledger_boundary_guard(world):
     assert go()[0] == 0
     led = b"".join(p.read_bytes() for p in world["led"].rglob("*") if p.is_file() and p.name != ".salt")
     assert led and leaks(led) == []                                      # 账本目录里 0 个金额，整数部分也没有
     data, p, raw = _good()
-    amounts.assert_absent(raw, data)
-    amounts.assert_absent(json.dumps({"generated_at": "2026-11-20T22:00:00.000000+08:00", "w": 0.0, "x": 57.1}), data | {"total_market_value": "0.00"})
+    s = amounts.secrets(data, diag_of())
+    amounts.assert_absent(raw, s)
+    amounts.assert_absent({"generated_at": "2026-11-20T22:00:00.000000+08:00", "w": 0.0, "x": 57.1, "days": 11}, s)
     for blob in ('{"key":"view:diagnosis_ratio:2026-10-23:ab88888888.88"}', '{"note":"浮亏 -33333333.33"}', b'{"x": 155555555.54}'):
         with pytest.raises(amounts.AmountsError) as ei:
-            amounts.assert_absent(blob, data)
+            amounts.assert_absent(blob, s)
         assert leaks(str(ei.value).encode()) == []
     # 隐私闸放过的小额：名称里恰好带着与这一行金额相同的数。比例版本身过得了检查，边界断言拦下，什么都不写
     rows = [("600000.SH", "示例8888.88", "坚定持有", [], 8888.88, 1, 7777.77, 3)]
     d = diag_of(rows)
     assert ratio.build_page(d)["holdings"][0]["name"] == "示例8888.88"
     assert_clean({"name": "示例8888.88"})
-    shutil_rm(world["u"])
+    for x in world["u"].iterdir():
+        x.unlink()
     rc, st = go(diagnose=lambda s, a: d)
     assert rc == 3 and st == {"status": "failed", "published": False, "error": "AmountsError"}
     assert not world["ratio"].exists() and not world["amounts"].exists()
     assert len(vw.view_chain(world["led"]).read()) == 1                  # 只有上面那次正常运行的事件，这一版没有记
 
 
-def shutil_rm(d: Path) -> None:
-    for x in d.iterdir():
-        x.unlink()
+def test_c12_guard_compares_by_value():
+    """S-1：同一个金额的各种写法都按数值拦；形状固定的标识符、持有天数这类 JSON 整数、小整数不误伤。"""
+    rows = [("600000.SH", "示例", "坚定持有", [], 1234.501, 1, 1000.0, 3), ("600001.SH", "示例", "坚定持有", [], 12.3, 1, 5.0, 3)]
+    d = diag_of(rows)
+    p, raw = page_and_raw(d)
+    data = amounts.build(d, p, raw)
+    assert data["holdings"][0]["market_value"] == "1234.50"
+    s = amounts.secrets(data, d)
+    hits = ['{"x":"1234.5"}', '{"x":1234.5}', '{"x":"1234.501"}', '{"x":1234.501}', '{"n":"约 1234 元"}', '{"n":"约 1235 元"}', '{"n":"１２３４．５０"}',
+            '{"n":"1.2345e3"}', '{"n":"0.12345万"}', '{"n":"1,234.50"}', '{"n":"1 234.5"}', '{"n":"-1234.50"}', '{"x":"1234.0"}', '{"x":"234.50"}',
+            '{"page_raw":"{\\"name\\":\\"1234.5\\"}"}', "合计 1234.5 元", '{"x":"12.3"}', '{"x":"7.30"}', '{"x":234.5}']
+    for h in hits:
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent(h, s)
+    big = amounts.secrets({"holdings": [{"market_value": "88888888.88", "cost": None, "unrealized_pnl": None}], "total_market_value": "88888888.88"})
+    with pytest.raises(amounts.AmountsError):
+        amounts.assert_absent({"days": 88888888}, big)                  # 大于 36500 的 JSON 整数照样比
+    with pytest.raises(amounts.AmountsError):
+        amounts.assert_absent({"x": "0.8888888888亿"}, big)
+    quiet = ['{"d":"2026-10-23","t":"2026-11-20T22:00:00.000000+08:00"}', '{"digest":"' + "1234" * 16 + '"}', '{"id":"pv:1234123412341234:abcdabcdabcd1234"}',
+             '{"holding_days":1234}', '{"note":"持有 12 天"}', '{"x":"1234.6"}', '{"x":"123.45"}', '{"w":57.1}', '{"src":"白名单 hr-2"}',
+             '{"weight_pct":12.3}', '{"weight_pct":7.3}']                  # JSON 小数只在大于 100 时比：占比不会误伤小额（W23.2）
+    for q in quiet:
+        amounts.assert_absent(q, s)
+    code = amounts.secrets({"holdings": [{"market_value": "600015.00", "cost": None, "unrealized_pnl": None}], "total_market_value": "600015.00"})
+    amounts.assert_absent({"ticker": "600015.SH", "page_raw": '{"ticker":"600015.SH"}'}, code)     # 股票代码是标识符，不扫（W23.2）
+    with pytest.raises(amounts.AmountsError):
+        amounts.assert_absent({"name": "示例600015"}, code)
+
+
+def test_c12_guard_false_positive_rate_on_synthetic_portfolios():
+    """W23.1 第 7 条、W23.2：合成组合（代码按真实号段生成）上，边界断言不误伤比例版。完整的 5 万组仿真在仓库外做。"""
+    rng = random.Random(2026)
+    names = ["浦发银行", "平安银行", "万科A", "贵州茅台", "宁德时代", "中芯国际", "招商银行", "比亚迪"]
+    hits = 0
+    for _ in range(300):
+        rows, used = [], set()
+        for i in range(rng.randint(1, 20)):
+            t = rng.choice([f"{rng.randint(1, 3999):06d}.SZ", f"{rng.randint(300001, 301999):06d}.SZ", f"{rng.randint(600000, 605999):06d}.SH"])
+            if t in used:
+                continue
+            used.add(t)
+            price, shares = round(rng.uniform(2, 300), 2), rng.randint(1, 500) * 100
+            rows.append((t, rng.choice(names), "坚定持有", [], round(price * shares, 2), shares, price / (1 + rng.gauss(0.05, 0.3)) + 0.01, rng.randint(1, 2500)))
+        d = diag_of(rows)
+        p = ratio.build_page(d)
+        s = amounts.secrets(amounts.build(d, p, vw.page_bytes(p)), d)
+        try:
+            task.build(p, NOW, with_event=False, guard=s)
+        except amounts.AmountsError:
+            hits += 1
+    assert hits == 0
+
+
+def test_c12_event_shape_is_asserted(world, monkeypatch):
+    good = {"kind": "view", "key": f"view:diagnosis_ratio:{AS_OF}:" + "a" * 64, "page": "diagnosis_ratio", "decision_date": AS_OF, "digest": "a" * 64}
+    task.check_event(good)
+    task.check_event(None)
+    for bad in (good | {"total": "1.00"}, {k: v for k, v in good.items() if k != "page"}, good | {"kind": "seen"}, good | {"page": "diagnosis"},
+                good | {"digest": "A" * 64}, good | {"digest": "a" * 63}, good | {"decision_date": "20261023"},
+                good | {"key": good["key"] + ":88888888.88"}, dict(reversed(list(good.items())))):
+        with pytest.raises(amounts.AmountsError):
+            task.check_event(bad)
+    monkeypatch.setattr(task.vw, "page_digest", lambda salt, body: "Z" * 64)          # 事件形状不对：整次不写
+    rc, st = go()
+    assert rc == 3 and st["error"] == "AmountsError" and not world["ratio"].exists() and not (world["led"] / "views/chain.jsonl").exists()
 
 
 def test_c12_privacy_gate_still_blocks_large_amounts(tmp_path):
@@ -274,34 +437,58 @@ def test_c12_privacy_gate_still_blocks_large_amounts(tmp_path):
     assert not c.path.exists() or c.read() == []
     assert_clean({"x": "8888.88"})                                       # 已知放过：小额。所以账本这一侧以边界断言为主
     with pytest.raises(amounts.AmountsError):
-        amounts.assert_absent('{"x":"8888.88"}', {"holdings": [{"market_value": "8888.88"}], "total_market_value": "8888.88"})
+        amounts.assert_absent('{"x":"8888.88"}', amounts.secrets({"holdings": [], "total_market_value": "8888.88"}))
 
 
-# ---------------------------------------------------------------------------- 失败、输出、异常
-def test_c12_amounts_failure_keeps_the_ratio_view(world, monkeypatch):
+# ---------------------------------------------------------------------------- 失败、输出、异常、转储
+def test_c12_amounts_failure_keeps_the_ratio_view(world):
     rows = [("600000.SH", "浦发银行", "坚定持有", [], 1e14, 1, 5.0, 3)]     # 超上限：金额版 failed，比例版照常
     rc, st = go(diagnose=lambda s, a: diag_of(rows))
-    doc = json.loads(world["amounts"].read_bytes())
-    assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "AmountsError")
+    raw = world["amounts"].read_bytes()
+    doc = json.loads(raw)
+    assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "AmountsError") and len(raw) == 1024
     assert (doc["status"], doc["data"], doc["reason"]) == ("failed", None, task.AMOUNTS_FAILED)
     assert json.loads(world["ratio"].read_bytes())["data"]["page"]["holdings"][0]["weight_pct"] == 100.0
-    assert b"100000000000000" not in world["amounts"].read_bytes() + (world["u"] / "last_run.json").read_bytes()
+    assert b"100000000000000" not in raw + (world["u"] / "last_run.json").read_bytes()
     assert go()[1]["amounts"] == "ok"
-    real = task._write
 
-    def full(d, name, data):
-        if name == task.AMOUNTS_FILE:
-            raise OSError(28, "No space left on device")
-        return real(d, name, data)
-    monkeypatch.setattr(task, "_write", full)                            # 金额版写不成：旧的也删掉，不留下对不上的一对
-    rc, st = go(diagnose=lambda s, a: diag_of(ROWS[:2]))
-    assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "OSError") and not world["amounts"].exists()
-    assert len(json.loads(world["ratio"].read_bytes())["data"]["page"]["holdings"]) == 2
+
+def test_c12_task_refuses_amounts_when_dumpable(world, monkeypatch):
+    """B-1：进程没能关掉内存转储，就不产出金额；比例版照常。"""
+    assert go()[1]["amounts"] == "ok"
+    monkeypatch.setattr(task, "_harden", lambda: False)
+    rc, st = go()
+    raw = world["amounts"].read_bytes()
+    doc = json.loads(raw)
+    assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "CoreDumpable")
+    assert (doc["status"], doc["data"], doc["reason"]) == ("failed", None, task.NODUMP_FAILED) and leaks(raw) == []
+
+
+def test_c12_entry_points_turn_core_dumps_off(tmp_path):
+    """B-1：两个命令行入口真的调用了 prctl。子进程里跑入口，之后 PR_GET_DUMPABLE 是 0，/proc/self/status 的属主变成 root。
+
+    /proc/self/status 里没有“dumpable”这一项（只有 CoreDumping），所以用 prctl(PR_GET_DUMPABLE) 和属主来确认。
+    不在测试里让进程真的崩溃：那会往 Windows 的 %TEMP%\\wsl-crashes 写文件。
+    """
+    (tmp_path / "home").mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
+           "QM_MOBILE_GW_STATE": str(tmp_path / "gwstate")}
+    probe = ("import ctypes, os, sys\nfrom quantmind.v2.{mod} import __main__ as m\nrc = m.main({argv})\n"
+             "print('RESULT', rc, ctypes.CDLL(None).prctl(3, 0, 0, 0, 0), os.stat('/proc/self/status').st_uid, flush=True)\n")
+    before = ("import ctypes, os\nprint('RESULT', ctypes.CDLL(None).prctl(3, 0, 0, 0, 0), os.stat('/proc/self/status').st_uid)\n")
+    r = subprocess.run([sys.executable, "-c", before], env=env, capture_output=True, text=True, cwd=tmp_path)
+    assert r.stdout.split()[1:] == ["1", str(os.getuid())]               # 对照：普通进程可转储
+    for mod, argv in (("mobile_holdings", ["run"]), ("mobile_gw", ["devices"])):
+        r = subprocess.run([sys.executable, "-c", probe.format(mod=mod, argv=argv)], env=env, capture_output=True, text=True, cwd=tmp_path)
+        line = next(x for x in r.stdout.splitlines() if x.startswith("RESULT"))
+        assert line.split()[1:] == ["0", "0", "0"], (mod, r.stdout, r.stderr[-300:])
+    from quantmind.v2 import nodump
+    r = subprocess.run([sys.executable, "-c", "from quantmind.v2 import nodump\nprint(nodump.is_off(), nodump.disable(), nodump.is_off())"],
+                       env=env, capture_output=True, text=True, cwd=tmp_path)
+    assert r.stdout.split() == ["False", "True", "True"] and nodump.PR_SET_DUMPABLE == 4
 
 
 def test_c12_task_output_and_errors_carry_no_amounts(world, capsys, monkeypatch):
-    from quantmind.v2.mobile_holdings import __main__ as hmain
-
     class FakeStore:
         def list_accounts(self):
             return [{"name": "示例账户"}]
@@ -354,7 +541,7 @@ NET = ("urllib", "http.client", "requests", "httpx", "socket", "smtplib", "ntfy"
 
 def test_c12_push_and_heartbeat_carry_no_amounts():
     for rel in ("quantmind/v2/mobile_holdings", "quantmind/v2/mobile_gw"):
-        for p in (REPO / rel).glob("*.py"):
+        for p in list((REPO / rel).glob("*.py")) + [REPO / "quantmind/v2/nodump.py"]:
             imports = [x for x in p.read_text(encoding="utf-8").splitlines() if x.lstrip().startswith(("import ", "from "))]
             assert not [x for x in imports if any(n in x for n in NET)], p.name          # 不联网：没有能把金额推出去的东西
     import inspect

@@ -2022,6 +2022,14 @@ C12_DIGITS = [x.split(".")[0] for x in C12_FAKE]
 C12_URL = "/m/v1/me/holdings_amounts.json"
 
 
+@pytest.fixture(autouse=True)
+def c12_no_prctl_in_the_test_process(monkeypatch):
+    """本文件里不让测试进程自己变成不可转储：命令行入口的 prctl 换成假的；金额路由的核对当作“已经关掉”。真的调用在子进程里测
+    （test_mobile_amounts.py 的 test_c12_entry_points_turn_core_dumps_off、本文件的 test_c12_real_serve_process_is_not_dumpable）。"""
+    monkeypatch.setattr(gwmain, "harden", lambda: True)
+    monkeypatch.setattr(gwapp, "core_dumps_off", lambda: True)
+
+
 def _c12_leaks(blob: bytes) -> list:
     return [x for x in C12_FAKE + C12_DIGITS if x.encode() in blob]
 
@@ -2134,10 +2142,18 @@ def test_c12_unexpected_error_is_500_with_type_only(tmp_path, shm, monkeypatch):
     r = e.call("GET", C12_URL)
     assert r.status == 500 and r.json["code"] == "ValueError" and r.json["reason"] == "网关内部出错" and _c12_leaks(r.body) == []
     assert _c12_leaks((e.state.root / "audit.jsonl").read_bytes()) == []
+    last = e.state.rows("audit.jsonl")[-1]
+    assert (last["route"], last["status"], last["bytes"]) == ("me/holdings_amounts", 500, None)      # 500 的审计行记下匹配到的路由（S-3）
+    _put_ratio(shm)
+    monkeypatch.setattr(gwapp, "on_memory_fs", lambda p: (_ for _ in ()).throw(KeyError("x")))
+    e.call("GET", "/m/v1/me/holdings_ratio.json")
+    last = e.state.rows("audit.jsonl")[-1]
+    assert (last["route"], last["status"]) == ("me/holdings_ratio", 500) and isinstance(last["bytes"], int)
 
 
 def test_c12_server_error_output_has_type_only(env, capfd, monkeypatch):
-    """HTTP 服务自己的异常输出（标准库缺省打整段回溯，带消息）只留异常的类型：系统日志里不会出现响应里的内容。"""
+    """HTTP 服务自己的异常输出（标准库缺省打整段回溯，带消息）只留类型、errno 和最后 3 帧的位置：系统日志里不会出现响应里的内容。"""
+    import re
     import socket
 
     def boom(req):
@@ -2159,15 +2175,22 @@ def test_c12_server_error_output_has_type_only(env, capfd, monkeypatch):
         assert buf == b""                                                 # 出错的连接直接关掉，不回内容
         _time.sleep(0.2)
         err = capfd.readouterr().err
-        assert "RuntimeError" in err and _c12_leaks(err.encode()) == [] and "Traceback" not in err
+        assert "RuntimeError" in err and _c12_leaks(err.encode()) == [] and "Traceback" not in err and "响应里有金额" not in err
+        line = json.loads(next(x for x in err.splitlines() if "gateway_error" in x))
+        assert set(line) == {"gateway_error", "errno", "where"} and line["gateway_error"] == "RuntimeError" and line["errno"] is None
+        assert 1 <= len(line["where"]) <= 3 and all(re.fullmatch(r"[^:/]+\.py:\d+:\w+", w) for w in line["where"])     # 排障用的位置（S-3）
+        assert line["where"][-1].endswith(":boom")
     finally:
         srv.shutdown()
         srv.server_close()
+    e = OSError(32, f"Broken pipe {C12_FAKE[0]}")
+    assert gwmain.error_line(e) == {"gateway_error": "BrokenPipeError", "errno": 32, "where": []} and _c12_leaks(json.dumps(gwmain.error_line(e)).encode()) == []
 
 
 def test_c12_task_to_gateway_end_to_end(tmp_path, shm, monkeypatch):
     """任务写、网关读：手机拿到的两个文件就是任务写下的字节；金额版指向的正是这一版比例版。"""
     from quantmind.v2.mobile_holdings import task
+    monkeypatch.setattr(task, "_harden", lambda: True)                    # 测试进程不改成不可转储
     e = Env(tmp_path, holdings_dir=shm)
     for k, v in (("QM_MOBILE_HOLDINGS", "1"), ("QM_MOBILE_HOLDINGS_DIR", str(shm)), ("QM_DECISION_VIEW_LOG", "1"),
                  ("QM_DECISION_LEDGER_DIR", str(e.world.ledger_dir)), ("QM_MOBILE_HOLDINGS_AMOUNTS", "1")):
@@ -2187,5 +2210,68 @@ def test_c12_task_to_gateway_end_to_end(tmp_path, shm, monkeypatch):
     assert amt["data"]["ratio_page_sha256"] == hashlib.sha256(ratio_doc["data"]["page_raw"].encode("utf-8")).hexdigest()
     assert amt["data"]["holdings"] == [{"ticker": "600000.SH", "market_value": "88888888.88", "cost": "77777777.77", "unrealized_pnl": "11111111.11"}]
     assert amt["data"]["total_market_value"] == "88888888.88" and _c12_leaks(rr.body) == []
+    assert amt["data"]["cost_basis"] == "moving_weighted_avg_incl_fees" and len(ra.body) == 1024 + 192      # 定长：只随行数变
     blob = b"".join(p.read_bytes() for root in (e.world.ledger_dir, e.world.out_root, e.state.root) for p in root.rglob("*") if p.is_file())
     assert _c12_leaks(blob) == []                                         # 账本、快照、网关状态：0 个金额
+
+
+def test_c12_gateway_never_follows_a_symlink_on_the_path(tmp_path, shm):
+    """M09、S-4：持仓目录下的 users、users/u01、文件本身，任何一段是符号链接（即使指向另一个内存文件系统上的合格文件）都不发。"""
+    e = Env(tmp_path, holdings_dir=shm / "h")
+    other = Path(tempfile.mkdtemp(prefix="qm-c12-other-", dir="/dev/shm"))
+    try:
+        f, body = _put_amounts(other)                                     # 另一个内存文件系统目录里的合格文件
+        _put_ratio(other)
+        assert e.call("GET", C12_URL).json["status"] == "missing"
+        (shm / "h").mkdir()
+        (shm / "h/users").symlink_to(other / "users")                     # 中间一段是链接
+        for url in (C12_URL, "/m/v1/me/holdings_ratio.json"):
+            r = e.call("GET", url)
+            assert r.json["status"] == "missing" and "属性" in r.json["reason"] and _c12_leaks(r.body) == [], url
+        (shm / "h/users").unlink()
+        (shm / "h/users").mkdir()
+        (shm / "h/users/u01").symlink_to(other / "users/u01")             # 最后一层目录是链接
+        assert e.call("GET", C12_URL).json["status"] == "missing" and e.call("GET", "/m/v1/me/holdings_ratio.json").json["status"] == "missing"
+        (shm / "h/users/u01").unlink()
+        (shm / "h/users/u01").mkdir()
+        (shm / "h/users/u01/holdings_amounts.json").symlink_to(f)         # 文件本身是链接，指向内存文件系统上的合格文件
+        r = e.call("GET", C12_URL)
+        assert r.json["status"] == "missing" and _c12_leaks(r.body) == []
+        (shm / "h/users/u01/holdings_amounts.json").unlink()
+        g, body = _put_amounts(shm / "h")                                 # 对照：路径上没有链接时照常发出
+        assert e.call("GET", C12_URL).body == body
+        os.mkfifo(shm / "h/users/u01/holdings_ratio.json", 0o600)         # FIFO：不阻塞，回答 missing
+        assert e.call("GET", "/m/v1/me/holdings_ratio.json").json["status"] == "missing"
+    finally:
+        shutil.rmtree(other, ignore_errors=True)
+
+
+def test_c12_gateway_refuses_amounts_when_dumpable(tmp_path, shm, monkeypatch):
+    """B-1：网关进程可转储（没能关掉内存转储）时，金额路由回答 missing，不发金额；比例版照常。"""
+    e = Env(tmp_path, holdings_dir=shm)
+    _put_amounts(shm)
+    _put_ratio(shm)
+    monkeypatch.setattr(gwapp, "core_dumps_off", lambda: False)
+    r = e.call("GET", C12_URL)
+    assert r.status == 200 and r.json["status"] == "missing" and "内存转储" in r.json["reason"] and _c12_leaks(r.body) == []
+    assert e.call("GET", "/m/v1/me/holdings_ratio.json").json["status"] == "ok"
+    from quantmind.v2 import nodump
+    assert gwapp.nodump is nodump
+
+
+def test_c12_real_serve_process_is_not_dumpable(tmp_path):
+    """B-1：真的起 `python -m quantmind.v2.mobile_gw serve`：启动行写着 core_dumps=off，/proc/<pid>/status 的属主变成 root。"""
+    e = Env(tmp_path)
+    (tmp_path / "home").mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
+           "QM_MOBILE_EXPORT_ROOT": str(e.world.out_root), "QM_DECISION_LEDGER_DIR": str(e.world.ledger_dir), "QM_MOBILE_GW_STATE": str(e.state.root)}
+    p = subprocess.Popen([sys.executable, "-m", "quantmind.v2.mobile_gw", "serve", "--port", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=env, cwd=tmp_path)
+    try:
+        line = json.loads(p.stdout.readline())
+        assert line["core_dumps"] == "off", line
+        assert os.stat(f"/proc/{p.pid}/status").st_uid == 0               # 不可转储的进程，/proc 下的文件属主是 root
+        assert "VmHWM" in Path(f"/proc/{p.pid}/status").read_text()       # 照样读得到内存（契约测试 13 的量法不受影响）
+    finally:
+        p.terminate()
+        p.wait(timeout=30)
