@@ -32,6 +32,11 @@ function show(
 const text = () => screen.getByTestId('today').textContent ?? ''
 const view = () => screen.getByTestId('today').dataset.view
 const cards = () => screen.getAllByTestId('today-card')
+// C11：记录入口的样子（record 记录 ›、late 记为 late ›、blocked 暂时不能记录，置灰）
+const entryOf = (card: HTMLElement) => {
+  const r = within(card).getByTestId('card-record') as HTMLButtonElement
+  return { kind: r.dataset.entry, text: r.textContent, disabled: r.disabled }
+}
 // C10.1：卡片默认折叠，先点开（openCard 点开后会核对三个按钮都在），再取三个按钮
 const actionButtons = (card: HTMLElement) => {
   openCard(card)
@@ -66,7 +71,7 @@ describe('今日页：正常', () => {
       expect(c.textContent).toContain('你实际做了什么')
     }
     expect(cards()[1].textContent).toContain('大脑标记')
-    expect(cards()[1].textContent).toContain('示例41 001941.SZ · 提示')
+    expect(cards()[1].textContent).toContain('示例41（001941.SZ） · 提示')
   })
 
   it('合并卡用后端给的 card_id，不当普通条目：写明点一次记几条，不逐条列出', () => {
@@ -101,7 +106,7 @@ describe('今日页：正常', () => {
   it('rationale 和 action 为空的卡照常显示，不出现 null 字样', () => {
     show(makeBundle({ D: P, ...GEN, paper: 'none', brain: 'unfrozen', personal: [EXAMPLE.BING] }))
     const c = screen.getByTestId('today-card')
-    expect(c.textContent).toContain('示例丙 688593.SH · 没有写明动作')
+    expect(c.textContent).toContain('示例丙（688593.SH） · 没有写明动作')
     expect(c.textContent).not.toContain('null')
   })
 
@@ -127,7 +132,9 @@ describe('今日页：正常', () => {
   it('用户树还没有同步时，合并卡显示但不能记，写明原因；大脑标记只给条数', () => {
     show(withFile(EXAMPLE.OK, `${P}/me/today.json`, null))
     expect(cards()).toHaveLength(1)
-    expect(actionButtons(cards()[0]).every((b) => b.disabled)).toBe(true)
+    // C11：个人层没有这一项的状态：入口置灰写原因，点不开，也不给"记为 late"
+    expect(entryOf(cards()[0])).toEqual({ kind: 'blocked', text: '暂时不能记录', disabled: true })
+    expect(actionButtons(cards()[0])).toHaveLength(0)
     expect(cards()[0].textContent).toContain('个人层还没有这一项的记录状态')
     expect(text()).toContain('个人层：缺失')
     expect(text()).toContain('大脑标记 2 条')
@@ -138,11 +145,12 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
   it('显示出来，但没有任何记录入口：网关现在不收个人持仓行', () => {
     show(EXAMPLE.PERSONAL)
     const c = cards().find((x) => x.textContent!.includes('示例甲'))!
-    expect(c.textContent).toContain('示例甲 605168.SH · 建议卖出 50%')
+    expect(c.textContent).toContain('示例甲（605168.SH） · 建议卖出 50%')
     expect(c.textContent).toContain('证据 3')
     expect(within(c).getByTestId('no-record').textContent).toBe('个人持仓的行本阶段还不能在手机上记录')
     expect(actionButtons(c)).toHaveLength(0)
-    expect(within(c).queryByText('仍要记为 late ›')).toBeNull()
+    expect(within(c).queryByTestId('card-record')).toBeNull()
+    expect(within(c).queryByText(/记为 late/)).toBeNull()
     expect(modelOf(EXAMPLE.PERSONAL, NOW_OK).hasPersonal).toBe(true)
   })
 
@@ -156,7 +164,7 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
 
   it('确认打开之后才画', () => {
     show(EXAMPLE.PERSONAL, { secure: 'ok' })
-    expect(text()).toContain('示例甲 605168.SH')
+    expect(text()).toContain('示例甲（605168.SH）')
     expect(screen.queryByTestId('secure-hidden')).toBeNull()
   })
 })
@@ -216,9 +224,11 @@ describe('今日页：收盘之后、应到时刻之前', () => {
     const c = cards()[0]
     expect(JSON.parse(EXAMPLE.OK.files[`${P}/me/today.json`]).data.items['card:2026-11-25:paper_orders'].recordable.can).toBe(true)
     expect(within(c).getByTestId('blocked-reason').textContent).toBe('已过记录截止（11-26 北京 15:00）。现在记录会标为 late，不进主指标。')
-    expect(actionButtons(c).every((b) => b.disabled)).toBe(true)
-    fireEvent.click(within(c).getByText('仍要记为 late ›'))
-    expect(actionButtons(c).every((b) => !b.disabled)).toBe(true)
+    // C11：入口直接写"记为 late ›"；点开就是三个能用的按钮
+    expect(entryOf(c)).toEqual({ kind: 'late', text: '记为 late ›', disabled: false })
+    const b = actionButtons(c)
+    expect(b).toHaveLength(3)
+    expect(b.every((x) => !x.disabled)).toBe(true)
   })
 
   it('后端 B3：快照里合并卡的 recorded_items、total_items 带到卡片上，显示成部分写入：已记 x/y 条', () => {
@@ -293,7 +303,8 @@ describe('今日页：陈旧', () => {
     show(EXAMPLE.OK, { now: '2026-12-01T10:00:00+08:00' })
     expect(view()).toBe('stale')
     expect(screen.getByTestId('stale-bar').textContent).toContain('以下是 11-25 的内容，不是今天的。今天应该看到 11-30。')
-    for (const c of cards()) expect(actionButtons(c).every((b) => b.disabled)).toBe(true)
+    // 卡片都已过截止：入口写"记为 late ›"，不是普通的"记录 ›"
+    for (const c of cards()) expect(entryOf(c)).toEqual({ kind: 'late', text: '记为 late ›', disabled: false })
   })
 
   it('同一份快照在当天早上是正常的：差别只来自手机时钟', () => {
@@ -311,17 +322,25 @@ describe('今日页：陈旧', () => {
     expect(view()).toBe('stale')
     const c = cards()[0]
     expect(within(c).getByTestId('blocked-reason').textContent).toBe('数据未更新，等更新后再记')
-    expect(within(c).queryByText('仍要记为 late ›')).toBeNull()
-    expect(actionButtons(c).every((b) => b.disabled)).toBe(true)
+    // C11：入口置灰写"暂时不能记录"，点不开（原来点开是三个灰按钮，走不下去）
+    expect(entryOf(c)).toEqual({ kind: 'blocked', text: '暂时不能记录', disabled: true })
+    fireEvent.click(within(c).getByTestId('card-record'))
+    expect(actionButtons(c)).toHaveLength(0)
+    expect(within(c).queryByText(/记为 late/)).toBeNull()
   })
 
   it('主控裁决：已过截止的卡（can=false）可以点仍要记为 late，点了之后按钮才能用', () => {
     show(EXAMPLE.STALE, { now: '2026-11-24T05:30:00+08:00' })
     const c = cards()[0]
     expect(c.textContent).toContain('已经不是最新的决策日。现在记录会标为 late，不进主指标。')
-    expect(actionButtons(c).every((b) => b.disabled)).toBe(true)
-    fireEvent.click(within(c).getByText('仍要记为 late ›'))
-    expect(actionButtons(c).every((b) => !b.disabled)).toBe(true)
+    expect(entryOf(c)).toEqual({ kind: 'late', text: '记为 late ›', disabled: false })
+    expect(within(c).queryAllByRole('button').filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? ''))).toHaveLength(0)
+    fireEvent.click(within(c).getByText('记为 late ›'))
+    const b = within(c)
+      .queryAllByRole('button')
+      .filter((x) => ['照做', '不照做', '部分照做'].includes(x.textContent ?? '')) as HTMLButtonElement[]
+    expect(b).toHaveLength(3)
+    expect(b.every((x) => !x.disabled)).toBe(true)
     expect(c.textContent).toContain('记录前会先对你现在看到的这一版发一条显示回执')
   })
 
@@ -435,7 +454,8 @@ describe('今日页：失败、缺失、未知', () => {
     show(b)
     expect(view()).toBe('ok')
     expect(cards()).toHaveLength(1)
-    expect(actionButtons(cards()[0]).every((x) => x.disabled)).toBe(true)
+    expect(entryOf(cards()[0])).toEqual({ kind: 'blocked', text: '暂时不能记录', disabled: true })
+    expect(actionButtons(cards()[0])).toHaveLength(0)
     expect(text()).toContain('个人层：失败')
   })
 
@@ -537,7 +557,7 @@ describe('记录弹层', () => {
     openCard(cards()[1])
     fireEvent.click(within(cards()[1]).getByText('不照做'))
     expect(screen.getByRole('dialog').textContent).toContain('不照做')
-    expect(screen.getByRole('dialog').textContent).toContain('示例41 001941.SZ · 提示 · 你实际做了什么？')
+    expect(screen.getByRole('dialog').textContent).toContain('示例41（001941.SZ） · 提示 · 你实际做了什么？')
     act(() => void vi.advanceTimersByTime(4800))
     expect(onCommit).not.toHaveBeenCalled()
     act(() => void vi.advanceTimersByTime(400))

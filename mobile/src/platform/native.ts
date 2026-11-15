@@ -17,7 +17,9 @@ interface QmVaultPlugin {
 }
 
 interface QmNetPlugin {
-  info(): Promise<{ configured: boolean; base: string }>
+  info(): Promise<{ configured: boolean; base: string; bases?: string[] }>
+  probe(o: { index: number }): Promise<{ status: number; headers: Record<string, string>; body: string }>
+  vpnStatus(): Promise<{ vpn: boolean | null }>
   request(o: { method: string; path: string; headers: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>
 }
 
@@ -84,6 +86,24 @@ export const nativePlatform: Platform = {
   key,
   unlocker,
   transport,
+  async probe(index: number) {
+    let r: { status: number; headers: Record<string, string>; body: string }
+    try {
+      r = await QmNet.probe({ index })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      throw new TransportError(msg.includes('tls') ? 'tls' : msg.includes('unconfigured') ? 'unconfigured' : 'network')
+    }
+    return { status: r.status, headers: r.headers, body: b64decode(r.body) }
+  },
+  async vpnActive() {
+    try {
+      const r = await QmNet.vpnStatus()
+      return typeof r.vpn === 'boolean' ? r.vpn : null
+    } catch {
+      return null
+    }
+  },
   async wipe() {
     await QmVault.wipe()
   },
@@ -104,6 +124,17 @@ export async function gatewayBase(): Promise<string | null> {
     return i.configured && i.base ? i.base : null
   } catch {
     return null
+  }
+}
+
+/** C11：按次序排好的全部网关地址（先局域网，再 Tailscale）；没有配是空 */
+export async function gatewayBases(): Promise<string[]> {
+  try {
+    const i = await QmNet.info()
+    if (!i.configured || !i.base) return []
+    return Array.isArray(i.bases) && i.bases.length > 0 ? i.bases.filter((b) => typeof b === 'string') : [i.base]
+  } catch {
+    return []
   }
 }
 

@@ -68,6 +68,24 @@ public class QmAlarmPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * C11：应用在本地数出来的今天待决定条数（同步到当天的数据之后、以及在手机上记下一条之后）。
+     * 只存一个整数和数它的时刻，不存任何卡片内容。
+     */
+    @PluginMethod
+    public void notePending(PluginCall call) {
+        Integer n = call.getInt("n");
+        if (n == null || n < 0 || n > 999) {
+            call.reject("n 要是 0 到 999 的整数");
+            return;
+        }
+        QmAlarmReceiver.prefs(getContext()).edit()
+                .putInt(QmAlarmReceiver.K_PENDING, n)
+                .putLong(QmAlarmReceiver.K_PENDING_AT, System.currentTimeMillis())
+                .apply();
+        call.resolve();
+    }
+
     @PluginMethod
     public void status(PluginCall call) {
         call.resolve(statusObject());
@@ -104,6 +122,8 @@ public class QmAlarmPlugin extends Plugin {
         o.put("deadmanMinute", sp.getInt("minute_" + QmAlarmLogic.KIND_DEADMAN, -1));
         o.put("notificationsAllowed", QmAlarmReceiver.notificationsAllowed(getContext()));
         o.put("lastFreshMs", sp.getLong(QmAlarmReceiver.K_LAST_FRESH, 0L));
+        o.put("pending", sp.getInt(QmAlarmReceiver.K_PENDING, -1));
+        o.put("pendingMs", sp.getLong(QmAlarmReceiver.K_PENDING_AT, 0L));
         o.put("firedReminder", sp.getString("fired_" + QmAlarmLogic.KIND_REMINDER, ""));
         o.put("firedDeadman", sp.getString("fired_" + QmAlarmLogic.KIND_DEADMAN, ""));
         o.put("nDates", sp.getString(QmAlarmReceiver.K_DATES, "").isEmpty() ? 0 : sp.getString(QmAlarmReceiver.K_DATES, "").split(",").length);

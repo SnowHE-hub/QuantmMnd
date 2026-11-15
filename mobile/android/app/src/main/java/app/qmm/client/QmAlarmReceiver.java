@@ -15,8 +15,8 @@ import java.util.TimeZone;
 
 /**
  * 本地提醒的闹钟接收器。进程被杀掉之后，系统到点仍会把它叫起来。
- * 它不联网，不读快照、密钥或任何个人内容；只读 qm_alarm 这份设置（两个钟点、一份日期名单、一个时刻），
- * 发的通知是固定文案。判断规则在 QmAlarmLogic 里。
+ * 它不联网，不读快照、密钥或任何个人内容；只读 qm_alarm 这份设置（两个钟点、一份日期名单、同步时刻、今天的待决定条数），
+ * 提醒的通知写条数，死人开关是固定文案。判断规则在 QmAlarmLogic 里。
  *
  * 用的是不精确闹钟（setAndAllowWhileIdle）：不需要"精确闹钟"权限，代价是系统省电时可能晚几分钟到十几分钟。
  */
@@ -28,6 +28,9 @@ public class QmAlarmReceiver extends BroadcastReceiver {
     static final String K_ENABLED = "enabled";
     static final String K_DATES = "dates";
     static final String K_LAST_FRESH = "last_fresh_ms";
+    /** C11：今天的待决定条数和数它的时刻 */
+    static final String K_PENDING = "pending_n";
+    static final String K_PENDING_AT = "pending_ms";
 
     static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -66,8 +69,8 @@ public class QmAlarmReceiver extends BroadcastReceiver {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.N || nm.areNotificationsEnabled();
     }
 
-    /** 发一条固定文案的通知。点它只是打开应用。返回有没有发出去。 */
-    static boolean post(Context ctx, String kind) {
+    /** 发一条通知（提醒写条数，死人开关是固定的一句）。点它只是打开应用。返回有没有发出去。 */
+    static boolean post(Context ctx, String kind, int pending) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null || !notificationsAllowed(ctx)) return false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,7 +81,7 @@ public class QmAlarmReceiver extends BroadcastReceiver {
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
         b.setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(QmAlarmLogic.TITLE)
-                .setContentText(QmAlarmLogic.textFor(kind))
+                .setContentText(QmAlarmLogic.textFor(kind, pending))
                 .setContentIntent(tap)
                 .setAutoCancel(true);
         try {
@@ -98,9 +101,15 @@ public class QmAlarmReceiver extends BroadcastReceiver {
                 SharedPreferences sp = prefs(ctx);
                 long now = System.currentTimeMillis();
                 TimeZone tz = TimeZone.getDefault();
-                boolean fire = QmAlarmLogic.shouldNotify(sp.getBoolean(K_ENABLED, false), now, tz, sp.getString(K_DATES, ""),
-                        sp.getLong(K_LAST_FRESH, 0L), sp.getString("fired_" + kind, ""));
-                if (fire && post(ctx, kind)) {
+                boolean on = sp.getBoolean(K_ENABLED, false);
+                String dates = sp.getString(K_DATES, "");
+                long fresh = sp.getLong(K_LAST_FRESH, 0L);
+                String fired = sp.getString("fired_" + kind, "");
+                int pending = sp.getInt(K_PENDING, -1);
+                boolean fire = QmAlarmLogic.KIND_REMINDER.equals(kind)
+                        ? QmAlarmLogic.shouldRemind(on, now, tz, dates, fresh, fired, pending, sp.getLong(K_PENDING_AT, 0L))
+                        : QmAlarmLogic.shouldNotify(on, now, tz, dates, fresh, fired);
+                if (fire && post(ctx, kind, pending)) {
                     sp.edit().putString("fired_" + kind, QmAlarmLogic.localDate(now, tz)).apply();
                 }
             }

@@ -75,7 +75,8 @@ export function findAmounts(text: string): string[] {
  */
 export function openCard(card: HTMLElement): void {
   const r = within(card).queryByTestId('card-record')
-  if (!r) return
+  // 入口置灰（不能记）时点不开，也就没有三个按钮
+  if (!r || (r as HTMLButtonElement).disabled) return
   fireEvent.click(r)
   const n = within(card)
     .queryAllByRole('button')

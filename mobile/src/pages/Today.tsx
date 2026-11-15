@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { Did, SyncState } from '../contract/types'
 import type { Draft } from '../components/RecordSheet'
 import { RecordSheet } from '../components/RecordSheet'
-import { TodayCard } from '../components/TodayCard'
+import { TodayCard, type StockFocus } from '../components/TodayCard'
 import { Bar, Dot, EmptyState, ErrorState, OfflineBar, SectionStateRow, StaleBar, StatusPill, StatusTag } from '../components/status'
 import { Group, SourceFoot } from '../components/layout'
 import { IconAlert, IconCheck, IconChevronRight, IconClock } from '../components/icons'
@@ -100,6 +100,7 @@ export function Today({
   onCommit,
   onSeen,
   undoWindowMs,
+  onOpenStock,
 }: {
   model: TodayModel
   sync: SyncState
@@ -111,6 +112,8 @@ export function Today({
   onCommit: (card: UiCard, draft: Draft) => void
   onSeen?: (card: UiCard) => void
   undoWindowMs?: number
+  /** C11：从卡片进入个股详情 */
+  onOpenStock?: (ticker: string, focus: StockFocus) => void
 }) {
   const [picking, setPicking] = useState<{ card: UiCard; did: Did } | null>(null)
   const [showMore, setShowMore] = useState(false)
@@ -210,6 +213,7 @@ export function Today({
               entries={records[c.item_id] ?? []}
               onPick={(card, did) => setPicking({ card, did })}
               onSeen={stale || c.docStale ? undefined : onSeen}
+              onOpenStock={onOpenStock}
             />
           ))}
           {cards.length > MAX_CARDS && !showMore ? (

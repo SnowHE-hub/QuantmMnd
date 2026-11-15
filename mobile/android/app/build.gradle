@@ -19,10 +19,36 @@ def probeGenRes = layout.buildDirectory.dir('generated/qmProbe/res')
 //   -PqmGwHost=<网关主机名或地址> -PqmGwPort=<端口，默认 443> -PqmGwCa=<私有 CA 公钥证书的路径，必须在仓库之外>
 // 不给这三项时，应用里没有网关地址，只能看示例数据。
 def gwHost = (project.findProperty('qmGwHost') ?: '').toString()
+// C11（主控裁决 D7）：第二个主机地址，走 Tailscale（100.64.0.0/10 或 *.ts.net）。可以不给。
+// 给了之后应用先试 qmGwHost（局域网），连不上再试这一个；两个主机用同一个端口、同一张 CA，证书的 SAN 要同时写两个。
+def gwHostTs = (project.findProperty('qmGwHostTs') ?: '').toString()
 def gwPort = (project.findProperty('qmGwPort') ?: '443').toString()
 def gwCa = project.findProperty('qmGwCa')
 def gwBase = gwHost ? "https://${gwHost}${gwPort == '443' ? '' : ':' + gwPort}" : ''
+def gwBaseTs = (gwHost && gwHostTs) ? "https://${gwHostTs}${gwPort == '443' ? '' : ':' + gwPort}" : ''
 def gwGenRes = layout.buildDirectory.dir('generated/qmGw/res')
+
+// 网关主机名的规则，和 src/net/gwHost.ts 的 classifyHost 是同一套（C11，tests/c11.test.tsx 核对两边一致）：
+//   IPv4 字面地址只收局域网（10/8、172.16/12、192.168/16）和 Tailscale（100.64.0.0/10）；
+//   主机名每段 1 到 63 个字母、数字、连字符，不以连字符开头结尾，总长不超过 253；*.ts.net 是 Tailscale 的 MagicDNS 名字。
+//   不收的返回 null。
+def qmGwHostKind = { String host ->
+    def h = host.toLowerCase(Locale.ROOT)
+    if (h ==~ /\d{1,3}(\.\d{1,3}){3}/) {
+        def parts = h.split('\\.')
+        if (parts.any { it.length() > 1 && it.startsWith('0') }) return null
+        def o = parts.collect { it as int }
+        if (o.any { it > 255 }) return null
+        if (o[0] == 100 && o[1] >= 64 && o[1] <= 127) return 'tailscale-ip'
+        if (o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168)) return 'lan-ip'
+        return null
+    }
+    if (h.isEmpty() || h.length() > 253) return null
+    def labels = h.split('\\.', -1)
+    if (labels.any { !(it ==~ /[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/) }) return null
+    if (labels.every { it ==~ /\d+/ }) return null
+    return (h.endsWith('.ts.net') && labels.size() >= 3) ? 'tailscale-name' : 'name'
+}
 def gwCaFpFile = layout.buildDirectory.file('outputs/qm/gw_ca_sha256.txt')
 // 这次构建没有给网关地址：包里没有 CA，旧的指纹文件删掉，免得把上一次的指纹当成这一次的
 if (!gwHost) {
@@ -57,6 +83,7 @@ android {
         versionCode 1
         versionName "0.1.0"
         buildConfigField 'String', 'GW_BASE', "\"${gwBase}\""
+        buildConfigField 'String', 'GW_BASE_TS', "\"${gwBaseTs}\""
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -170,9 +197,12 @@ tasks.register('qmGenerateProbeRes') {
 }
 
 // 为正式应用生成网络安全配置：私有 CA 只对配置的那一个主机生效，其余只信任系统证书；不允许明文。
+// 走 Tailscale 时主机就是 100.x 地址或 *.ts.net 名字，配置的写法不变：仍只对这一个主机（不含子域名）信任私有 CA，
+// 证书的 SAN 里要有这个地址或名字（电脑那边签证书时加上）。
 tasks.register('qmGenerateGwRes') {
     def outDir = gwGenRes.get().asFile
     inputs.property('host', gwHost)
+    inputs.property('hostTs', gwHostTs)
     inputs.property('ca', gwCa ?: '')
     inputs.property('caSha256', qmSha256Of(gwCa))
     // 输入按文件内容算，不只按路径：CA 轮换之后路径没变，也必须重新生成，不然包里还是旧 CA（Judge C3）
@@ -201,9 +231,19 @@ tasks.register('qmGenerateGwRes') {
         if (!pem.contains('BEGIN CERTIFICATE')) {
             throw new GradleException('给的文件不是 PEM 证书。')
         }
-        if (!(gwHost ==~ /[A-Za-z0-9.-]+/) || !(gwPort ==~ /[0-9]{1,5}/)) {
-            throw new GradleException("网关地址不合法：${gwHost}:${gwPort}")
+        def hostKind = qmGwHostKind(gwHost)
+        if (hostKind == null || !(gwPort ==~ /[0-9]{1,5}/)) {
+            throw new GradleException("网关地址不合法：${gwHost}:${gwPort}。只收局域网地址、Tailscale 地址（100.64.0.0/10）或主机名（含 *.ts.net）。")
         }
+        logger.lifecycle("网关主机：${gwHost}（${hostKind}）")
+        def hostTsKind = gwHostTs ? qmGwHostKind(gwHostTs) : null
+        if (gwHostTs && !(hostTsKind in ['tailscale-ip', 'tailscale-name'])) {
+            throw new GradleException("第二个网关地址必须是 Tailscale 的地址（100.64.0.0/10）或 *.ts.net 名字：${gwHostTs}")
+        }
+        if (gwHostTs == gwHost) {
+            throw new GradleException('两个网关地址不能相同。')
+        }
+        if (gwHostTs) logger.lifecycle("第二个网关主机（局域网连不上时再试）：${gwHostTs}（${hostTsKind}）")
         new File(outDir, 'raw').mkdirs()
         new File(outDir, 'xml').mkdirs()
         new File(outDir, 'raw/qm_gw_ca.pem').setText(pem, 'US-ASCII')
@@ -217,7 +257,7 @@ tasks.register('qmGenerateGwRes') {
         def fp = java.security.MessageDigest.getInstance('SHA-256').digest(der).collect { String.format('%02X', it) }.join(':')
         def fpFile = gwCaFpFile.get().asFile
         fpFile.parentFile.mkdirs()
-        fpFile.setText("sha256 Fingerprint=${fp}\nhost=${gwHost}:${gwPort}\n", 'US-ASCII')
+        fpFile.setText("sha256 Fingerprint=${fp}\nhost=${gwHost}:${gwPort}\n" + (gwHostTs ? "host_ts=${gwHostTs}:${gwPort}\n" : ''), 'US-ASCII')
         logger.lifecycle("网关 CA 的 SHA-256 指纹：${fp}（已写到 ${fpFile}）")
         new File(outDir, 'xml/network_security_config.xml').setText("""<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -227,7 +267,7 @@ tasks.register('qmGenerateGwRes') {
         </trust-anchors>
     </base-config>
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">${gwHost}</domain>
+        <domain includeSubdomains="false">${gwHost}</domain>${gwHostTs ? "\n        <domain includeSubdomains=\"false\">${gwHostTs}</domain>" : ''}
         <trust-anchors>
             <certificates src="@raw/qm_gw_ca" />
         </trust-anchors>

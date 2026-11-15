@@ -112,13 +112,16 @@ describe('设置页：本地提醒和死人开关', () => {
     expect(msg.textContent).toBe('没有保存成功')
   })
 
-  it('页面上写出通知的两句固定文案，并说明里面没有条数、代码、价格、金额', async () => {
+  it('C11：页面上写清规则：提醒只在有待决定时发、0 条不发、写条数、本地数不经服务器；死人开关保留', async () => {
     show({ reminders: memoryReminders() })
     await settle()
     const t = screen.getByTestId('reminders-explain').textContent!
-    expect(t).toContain('"QuantMind：请打开查看今日状态"')
+    expect(t).toContain('提醒只在今天有待决定的项时才发')
+    expect(t).toContain('0 条到点就不提醒')
+    expect(t).toContain('"QuantMind：今天有 3 条待决定，请打开查看"')
+    expect(t).toContain('本地通知不经过任何服务器')
+    expect(t).toContain('没有代码、价格、金额')
     expect(t).toContain('"QuantMind：到现在还没有同步到今天的数据，系统可能缺席。请打开查看"')
-    expect(t).toContain('没有条数、代码、价格、金额')
     expect(t).toContain('不精确闹钟')
   })
 })

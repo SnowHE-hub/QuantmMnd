@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_REMINDERS, dueLocalDates, hasTodaysData, minutesToHm, settingsError, validHm } from '../src/app/reminders'
-import { DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT } from '../src/copy/words'
+import { DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT, reminderText } from '../src/copy/words'
 import { EMPTY_BUNDLE } from '../src/data/snapshot'
 import { EXAMPLE } from '../src/fixtures'
 import { patchFile, withFile } from '../src/fixtures/build'
@@ -108,7 +108,7 @@ describe('本地提醒：今天的数据到了没有', () => {
   })
 })
 
-describe('本地提醒：固定文案（主控裁决 D2）', () => {
+describe('本地提醒：文案（主控裁决 D2；C11 起提醒写条数）', () => {
   const texts = [NOTIFY_TITLE, REMINDER_TEXT, DEADMAN_TEXT]
 
   it('原生一侧的三句与网页一侧逐字相同', () => {
@@ -119,19 +119,22 @@ describe('本地提醒：固定文案（主控裁决 D2）', () => {
     expect(get('TEXT_DEADMAN')).toBe(DEADMAN_TEXT)
   })
 
-  it('文案里没有数字、百分号、货币符号、股票代码的样子，也没有禁用词', () => {
-    for (const t of texts) {
-      expect(t).not.toMatch(/[0-9０-９%％¥￥$]/)
-      expect(findForbidden(t)).toEqual([])
-    }
-    expect(REMINDER_TEXT).toBe('请打开查看今日状态')
+  it('标题和死人开关没有数字；提醒只有一处条数（%d），别的没有数字、百分号、货币符号；都没有禁用词', () => {
+    for (const t of [NOTIFY_TITLE, DEADMAN_TEXT]) expect(t).not.toMatch(/[0-9０-９%％¥￥$]/)
+    expect(REMINDER_TEXT.split('%d')).toHaveLength(2)
+    expect(REMINDER_TEXT.replace('%d', '')).not.toMatch(/[0-9０-９%％¥￥$]/)
+    for (const t of texts) expect(findForbidden(t)).toEqual([])
+    expect(reminderText(3)).toBe('今天有 3 条待决定，请打开查看')
     expect(DEADMAN_TEXT).toContain('系统可能缺席')
   })
 
-  it('原生接收器发通知时只用这三个常量，不拼接任何别的内容', () => {
+  it('原生接收器发通知时只用这几个常量，正文只填条数，不拼接任何别的内容', () => {
     const src = java('QmAlarmReceiver.java')
     expect(src).toContain('.setContentTitle(QmAlarmLogic.TITLE)')
-    expect(src).toContain('.setContentText(QmAlarmLogic.textFor(kind))')
+    expect(src).toContain('.setContentText(QmAlarmLogic.textFor(kind, pending))')
+    // 提醒走 shouldRemind（要有今天数的待决定条数），死人开关仍走 shouldNotify
+    expect(src).toMatch(/KIND_REMINDER\.equals\(kind\)\s*\?\s*QmAlarmLogic\.shouldRemind\(/)
+    expect(java('QmAlarmLogic.java')).toContain('String.format(java.util.Locale.ROOT, TEXT_REMINDER, pending)')
     expect(src.match(/setContentTitle\(/g)).toHaveLength(1)
     expect(src.match(/setContentText\(/g)).toHaveLength(1)
     for (const banned of ['setSubText', 'setStyle', 'setTicker', 'setNumber', 'BigTextStyle', 'InboxStyle', 'QmVault', 'QmNet', 'HttpsURLConnection', 'files/vault']) {
@@ -144,8 +147,8 @@ describe('本地提醒：权限尽量少', () => {
   const manifest = readFileSync(join(ANDROID, 'AndroidManifest.xml'), 'utf8')
   const perms = [...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((m) => m[1]).sort()
 
-  it('一共四项权限；没有精确闹钟、前台服务、忽略电池优化', () => {
-    expect(perms).toEqual(['android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS', 'android.permission.RECEIVE_BOOT_COMPLETED', 'android.permission.USE_BIOMETRIC'])
+  it('一共五项权限（C11 加了看网络状态，连通自检判断 VPN 开没开用）；没有精确闹钟、前台服务、忽略电池优化', () => {
+    expect(perms).toEqual(['android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS', 'android.permission.RECEIVE_BOOT_COMPLETED', 'android.permission.USE_BIOMETRIC'])
     const code = manifest.replace(/<!--[\s\S]*?-->/g, '')
     for (const banned of ['EXACT_ALARM', 'FOREGROUND_SERVICE', 'IGNORE_BATTERY', 'WAKE_LOCK']) expect(code).not.toContain(banned)
   })

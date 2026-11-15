@@ -336,6 +336,33 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(rem.calls).toEqual([])
   })
 
+  it('C11：同步到今天的数据之后，把本地数出的待决定条数交给原生一侧；在手机上记下一条之后条数跟着减', async () => {
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(rem.calls.filter((c) => c.op === 'notePending').length).toBeGreaterThan(0), { timeout: 5000 })
+    const last = () => rem.calls.filter((c) => c.op === 'notePending').pop()!.arg
+    const n0 = screen.getAllByTestId('today-card').length
+    expect(n0).toBe(3)
+    expect(last()).toBe(3)
+    tab('今日')
+    const card = screen.getAllByTestId('today-card')[0]
+    openCard(card)
+    fireEvent.click(within(card).getByText('照做'))
+    fireEvent.click(screen.getByText('现在提交'))
+    await waitFor(() => expect(last()).toBe(2), { timeout: 5000 })
+  })
+
+  it('C11：数据落后于应到日：不告诉原生一侧条数（不知道今天有几条，提醒不发）', async () => {
+    now = new Date('2026-11-27T06:00:00+08:00')
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('configure'), { timeout: 5000 })
+    await settle(80)
+    expect(ops()).not.toContain('notePending')
+  })
+
   it('同步失败：不动提醒', async () => {
     mountC4()
     await settle()

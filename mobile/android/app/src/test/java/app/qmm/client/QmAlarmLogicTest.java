@@ -86,12 +86,38 @@ public class QmAlarmLogicTest {
     }
 
     @Test
-    public void fixedTextsCarryNoNumbers() {
-        for (String s : new String[] {QmAlarmLogic.TITLE, QmAlarmLogic.TEXT_REMINDER, QmAlarmLogic.TEXT_DEADMAN}) {
+    public void textsOnlyTheReminderCarriesTheCount() {
+        // 标题和死人开关的文案没有数字；提醒的文案只有一处 %d（条数），别的没有数字、货币、百分号
+        for (String s : new String[] {QmAlarmLogic.TITLE, QmAlarmLogic.TEXT_DEADMAN}) {
             assertFalse(s, s.matches(".*[0-9¥￥%].*"));
         }
-        assertEquals(QmAlarmLogic.TEXT_DEADMAN, QmAlarmLogic.textFor("deadman"));
-        assertEquals(QmAlarmLogic.TEXT_REMINDER, QmAlarmLogic.textFor("reminder"));
-        assertEquals(QmAlarmLogic.TEXT_REMINDER, QmAlarmLogic.textFor("别的"));
+        assertFalse(QmAlarmLogic.TEXT_REMINDER.replace("%d", "").matches(".*[0-9¥￥%].*"));
+        assertEquals(1, QmAlarmLogic.TEXT_REMINDER.split("%d", -1).length - 1);
+        assertEquals(QmAlarmLogic.TEXT_DEADMAN, QmAlarmLogic.textFor("deadman", 3));
+        assertEquals("今天有 3 条待决定，请打开查看", QmAlarmLogic.textFor("reminder", 3));
+        assertEquals("今天有 12 条待决定，请打开查看", QmAlarmLogic.textFor("别的", 12));
+    }
+
+    @Test
+    public void remindOnlyWhenTodayHasPendingItems() {
+        long now = at(2026, 11, 18, 7, 40);
+        long fresh = at(2026, 11, 18, 7, 35);
+        long counted = at(2026, 11, 18, 7, 36);
+        assertTrue("今天同步到了、今天数的 3 条", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, fresh, "", 3, counted));
+        assertFalse("0 条：不打扰", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, fresh, "", 0, counted));
+        assertFalse("没数过", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, fresh, "", -1, 0L));
+        assertFalse("今天的数据还没到：不知道几条，不发（由死人开关管）", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, at(2026, 11, 17, 23, 59), "", 3, counted));
+        assertFalse("条数是昨天数的", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, fresh, "", 3, at(2026, 11, 17, 22, 0)));
+        assertFalse("开关关着", QmAlarmLogic.shouldRemind(false, now, SYD, DATES, fresh, "", 3, counted));
+        assertFalse("今天已经发过", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, fresh, "2026-11-18", 3, counted));
+        assertFalse("不是应有数据的日子", QmAlarmLogic.shouldRemind(true, at(2026, 11, 22, 7, 40), SYD, DATES, at(2026, 11, 22, 7, 35), "", 3, at(2026, 11, 22, 7, 36)));
+        assertTrue("零点整同步和数的也算今天", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, at(2026, 11, 18, 0, 0), "", 1, at(2026, 11, 18, 0, 0)));
+    }
+
+    @Test
+    public void deadmanIsUnchanged() {
+        long now = at(2026, 11, 18, 9, 0);
+        assertTrue("今天还没同步到当天的数据", QmAlarmLogic.shouldNotify(true, now, SYD, DATES, 0L, ""));
+        assertFalse("今天同步到了", QmAlarmLogic.shouldNotify(true, now, SYD, DATES, at(2026, 11, 18, 7, 35), ""));
     }
 }

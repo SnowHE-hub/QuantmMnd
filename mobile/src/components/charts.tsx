@@ -22,13 +22,13 @@ const FILL: Record<string, string> = { 'bg-c1': 'fill-c1', 'bg-c2': 'fill-c2', '
 const f = (x: number) => `${x}%`
 
 /** 横向条形：长度 = value / max。一条轨道（muted）加一条实心（accent） */
-export function HBar({ value, max, label, testId = 'hbar', thin = false }: { value: number; max: number; label: string; testId?: string; thin?: boolean }) {
+export function HBar({ value, max, label, testId = 'hbar', thin = false, tone = 'accent' }: { value: number; max: number; label: string; testId?: string; thin?: boolean; tone?: 'accent' | 'neutral' }) {
   const h = thin ? 6 : 8
   const pct = barPct(value, max)
   return (
     <svg role="img" aria-label={label} data-testid={testId} data-value={value} data-max={max} width="100%" height={h} className="block">
       <rect x="0" y="0" width="100%" height={h} rx={h / 2} className="fill-muted" />
-      <rect data-bar x="0" y="0" width={f(pct)} height={h} rx={h / 2} className="fill-accent" />
+      <rect data-bar x="0" y="0" width={f(pct)} height={h} rx={h / 2} className={tone === 'neutral' ? 'fill-bar-neutral' : 'fill-accent'} />
     </svg>
   )
 }

@@ -19,6 +19,7 @@ export function Holdings({
   note,
   sync,
   localZone,
+  onOpenStock,
 }: {
   secure: SecureState
   /** 手机上这一份（已经过白名单核对）；没有是 null */
@@ -28,6 +29,8 @@ export function Holdings({
   note?: string | null
   sync?: SyncState
   localZone?: string
+  /** C11：点持仓行的名称进入个股详情 */
+  onOpenStock?: (ticker: string) => void
 }) {
   if (secure !== 'ok') {
     return (
@@ -101,7 +104,13 @@ export function Holdings({
                       <td className="py-2.5 pr-1">
                         <span className="inline-flex items-center gap-1.5">
                           {r.weight_pct === null ? <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed border-faint" /> : <Swatch cls={colorOf.get(r.ticker) ?? SERIES_REST} />}
-                          <span className="whitespace-nowrap text-body font-semibold text-ink">{r.name || '—'}</span>
+                          {onOpenStock ? (
+                            <button type="button" data-testid="holding-open" onClick={() => onOpenStock(r.ticker)} className="min-h-11 whitespace-nowrap text-left text-body font-semibold text-accent">
+                              {r.name || '—'}
+                            </button>
+                          ) : (
+                            <span className="whitespace-nowrap text-body font-semibold text-ink">{r.name || '—'}</span>
+                          )}
                         </span>
                       </td>
                       <td className="py-2.5 pr-1 text-sub">

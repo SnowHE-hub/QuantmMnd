@@ -4,6 +4,7 @@ import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from '
 import { dueLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
+import { runSelfCheckAll } from './app/selfCheck'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Group, PageHead, Row, SecTitle } from './components/layout'
 import { ExampleMode } from './components/stock'
@@ -17,7 +18,7 @@ import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
 import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
-import { buildToday } from './data/today'
+import { buildToday, pendingCount } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
 import { exampleHoldings } from './fixtures/b5'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
@@ -35,8 +36,9 @@ import { StockDetail } from './pages/StockDetail'
 import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
+import type { StockFocus } from './components/TodayCard'
 import { alwaysUnlocked } from './platform/memory'
-import { gatewayBase, liveConfigured, nativePlatform } from './platform/native'
+import { gatewayBase, gatewayBases, liveConfigured, nativePlatform } from './platform/native'
 import type { Platform, Unlocker } from './platform/types'
 import { beijingMdhm, mdhm, parseTs } from './util/time'
 
@@ -138,6 +140,7 @@ export function Shell({
   initialTab = 'today',
   localZone,
   holdings,
+  onPending,
 }: {
   bundle: Bundle
   /**
@@ -165,6 +168,8 @@ export function Shell({
   localZone?: string
   /** 持仓比例版（每次显示时取一次，期限照样查）。不给就是没有 */
   holdings?: () => HoldingsInput
+  /** C11：今天还要决定几条（不知道是 null）。条数变了就告诉外面，联网模式拿它去设本地提醒 */
+  onPending?: (n: number | null) => void
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   // 每次显示（任何一次重新渲染：换标签、点按钮、定时刷新）之前查缓存期限
@@ -181,6 +186,12 @@ export function Shell({
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
   /** 打开着的个股详情（代码）；从候选进入 */
   const [stock, setStock] = useState<string | null>(null)
+  // C11：从今日卡片的"证据""反方"进来时落到哪一节
+  const [stockFocus, setStockFocus] = useState<StockFocus | undefined>(undefined)
+  const openStock = (t: string, f?: StockFocus) => {
+    setStockFocus(f)
+    setStock(t)
+  }
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
@@ -211,6 +222,14 @@ export function Shell({
       ) : null}
     </>
   )
+  // C11：今天还要决定几条。这次打开之后在手机上记下的（正在发、待发、已记录）不算；被拒、需处理的仍算
+  const pending = useMemo(
+    () => pendingCount(model, (id) => (records[id] ?? []).some((e) => e.state === 'sending' || e.state === 'queued' || e.state === 'sent')),
+    [model, records],
+  )
+  useEffect(() => {
+    onPending?.(pending)
+  }, [pending, onPending])
   // 使用计数：只记打开次数和停留时间，只在本机
   const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
@@ -248,7 +267,7 @@ export function Shell({
           <ErrorBoundary name="个股详情">
             {banner}
             {recordBars}
-            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} onBack={() => setStock(null)} />
+            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} />
           </ErrorBoundary>
         ) : null}
         {shown === 'today' ? (
@@ -267,10 +286,10 @@ export function Shell({
             {todaySub === 'todo' ? (
               <>
                 {gateBar}
-                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} />
+                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} />
               </>
             ) : null}
-            {todaySub === 'candidates' ? <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={setStock} /> : null}
+            {todaySub === 'candidates' ? <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} /> : null}
             {todaySub === 'review' ? <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
           </ErrorBoundary>
         ) : null}
@@ -290,7 +309,7 @@ export function Shell({
             {ledgerSub === 'paper' ? (
               <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
             ) : (
-              <Holdings secure={gate} doc={holdDoc} view={holdingsView(holdDoc, clock.phone)} note={hold.note} sync={sync} localZone={localZone} />
+              <Holdings secure={gate} doc={holdDoc} view={holdingsView(holdDoc, clock.phone)} note={hold.note} sync={sync} localZone={localZone} onOpenStock={(t) => openStock(t)} />
             )}
           </ErrorBoundary>
         ) : null}
@@ -577,6 +596,7 @@ export function LiveApp({
   tickMs = 15000,
   reminders = noReminders,
   gatewayLabel = null,
+  gatewayList = [],
 }: {
   platform: Platform
   base?: string
@@ -590,6 +610,8 @@ export function LiveApp({
   reminders?: Reminders
   /** 设置页里显示的网关地址 */
   gatewayLabel?: string | null
+  /** C11：全部网关地址（先局域网，再 Tailscale） */
+  gatewayList?: string[]
 }) {
   const [state, setState] = useState<SessionState | null>(null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -645,6 +667,17 @@ export function LiveApp({
     // 只在同步成功的次数变了的时候做
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nSynced, phase, reminders])
+
+  // C11：今天的待决定条数。只有手上是今天应到的数据时才告诉原生一侧；0 条到点就不提醒
+  const [pending, setPending] = useState<number | null>(null)
+  useEffect(() => {
+    // 和 noteFresh 同一个口径：这次打开之后至少同步成功过一次，手上是今天应到的数据
+    if (!reminders.available || state === null || phase !== 'ready' || pending === null || nSynced === 0) return
+    if (!hasTodaysData(state.bundle, clock ? clock() : new Date())) return
+    void reminders.notePending(pending).catch(() => undefined)
+    // 条数变了、或者又同步成功一次时告诉原生一侧
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, nSynced, phase, reminders])
 
   // 被吊销或本机清空之后：闹钟取消，提醒设置清掉。
   const [wiped, setWiped] = useState<'repair' | 'wipe' | null>(null)
@@ -706,6 +739,7 @@ export function LiveApp({
   return (
     <Shell
       key={state.deviceId}
+      onPending={setPending}
       bundle={state.bundle}
       cacheGuard={cacheGuard}
       holdings={holdings}
@@ -718,7 +752,29 @@ export function LiveApp({
       usageStore={session.usage}
       usageClock={clock}
       settings={({ queued, usage, dates, unfinished }) => (
-        <Settings reminders={reminders} dates={dates} usage={usage} now={now} live deviceId={state.deviceId} queued={queued} unfinished={unfinished} onForget={forget} build={BUILD} gatewayBase={gatewayLabel} keyHardware={platform.keyHardware} />
+        <Settings
+          reminders={reminders}
+          dates={dates}
+          usage={usage}
+          now={now}
+          live
+          deviceId={state.deviceId}
+          queued={queued}
+          unfinished={unfinished}
+          onForget={forget}
+          build={BUILD}
+          gatewayBase={gatewayLabel}
+          keyHardware={platform.keyHardware}
+          gatewayBases={gatewayList}
+          selfCheck={() =>
+            runSelfCheckAll({
+              bases: gatewayList.length > 0 ? gatewayList : gatewayLabel ? [gatewayLabel] : [],
+              // 原生一侧有 probe（只试那一个地址）；测试里的传输层只有一个地址，直接发
+              probe: (i) => (platform.probe ? platform.probe(i) : platform.transport({ method: 'GET', url: `${base}/m/v1/ping`, headers: {} })),
+              vpnActive: platform.vpnActive ?? (async () => null),
+            })
+          }
+        />
       )}
       banner={<NoticeBar notice={state.notice} />}
       mePanel={({ queued }) => (
@@ -764,16 +820,20 @@ export default function App() {
     }
   }, [])
   const [gwLabel, setGwLabel] = useState<string | null>(null)
+  const [gwList, setGwList] = useState<string[]>([])
   useEffect(() => {
     if (mode !== 'live') return
     let alive = true
     void gatewayBase().then((b) => {
       if (alive) setGwLabel(b)
     })
+    void gatewayBases().then((l) => {
+      if (alive) setGwList(l)
+    })
     return () => {
       alive = false
     }
   }, [mode])
   if (mode === 'checking') return <div data-testid="boot" />
-  return mode === 'live' ? <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} /> : <FixtureApp hasProbe={hasProbe} />
+  return mode === 'live' ? <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} gatewayList={gwList} /> : <FixtureApp hasProbe={hasProbe} />
 }

@@ -7,11 +7,13 @@ import java.util.TimeZone;
  * 本地提醒的判断规则。只有纯计算，不碰安卓的任何接口，所以能在电脑上直接跑单元测试
  * （android/app/src/test/java/app/qmm/client/QmAlarmLogicTest.java）。
  *
- * 两类提醒，文案都是固定的，不带条数、代码、价格、金额（主控裁决 D2）：
- *   reminder  到点提醒打开应用；
- *   deadman   到点时今天还没有同步到当天的数据：系统可能缺席。
- * 到点时进程可能早就被系统杀掉了，网页那一层不在，所以这里只凭三样东西判断：
- *   今天是不是"应有数据的日子"、今天有没有同步到当天的数据、今天这一类是不是已经发过。
+ * 两类提醒：
+ *   reminder  只在今天有待决定的项时才发（C11，用户原话"推送只推需要行动的事"）。条数是应用同步到当天数据之后、
+ *             在手机本地按今日内容数出来的（已经在手机上记下的不算），存在 qm_alarm 里；文案里写条数，
+ *             本地通知不经过任何服务器。0 条、今天还没同步到当天的数据、或者条数不是今天数的，都不发。
+ *   deadman   到点时今天还没有同步到当天的数据：系统可能缺席。不变，文案固定，不带数字。
+ * 到点时进程可能早就被系统杀掉了，网页那一层不在，所以这里只凭这几样判断：
+ *   今天是不是"应有数据的日子"、今天有没有同步到当天的数据、今天数出来的待决定条数、今天这一类是不是已经发过。
  * 实际情况等用户打开应用之后再核实。
  */
 final class QmAlarmLogic {
@@ -19,15 +21,16 @@ final class QmAlarmLogic {
     static final String KIND_REMINDER = "reminder";
     static final String KIND_DEADMAN = "deadman";
 
-    /** 通知的固定文案。与 src/copy/words.ts 里的两句逐字相同（tests/reminders.test.ts 会核对）。 */
+    /** 通知的文案。与 src/copy/words.ts 里的逐字相同（tests/reminders.test.ts 会核对）。提醒的文案里只有一处 %d：待决定的条数 */
     static final String TITLE = "QuantMind";
-    static final String TEXT_REMINDER = "请打开查看今日状态";
+    static final String TEXT_REMINDER = "今天有 %d 条待决定，请打开查看";
     static final String TEXT_DEADMAN = "到现在还没有同步到今天的数据，系统可能缺席。请打开查看";
 
     private QmAlarmLogic() {}
 
-    static String textFor(String kind) {
-        return KIND_DEADMAN.equals(kind) ? TEXT_DEADMAN : TEXT_REMINDER;
+    /** 通知的正文。提醒写条数；死人开关是固定的一句 */
+    static String textFor(String kind, int pending) {
+        return KIND_DEADMAN.equals(kind) ? TEXT_DEADMAN : String.format(java.util.Locale.ROOT, TEXT_REMINDER, pending);
     }
 
     /** "07:40" 转成一天里的第几分钟；写法不对返回 -1（表示不设）。 */
@@ -100,5 +103,24 @@ final class QmAlarmLogic {
         if (today.equals(lastFired)) return false;                    // 同一件事一天只发一次
         if (!isDue(today, datesCsv)) return false;
         return lastFreshMs < startOfLocalDay(nowMs, tz);              // 今天已经同步到当天的数据：不打扰
+    }
+
+    /**
+     * 提醒（C11）：到点了，要不要发"今天有 N 条待决定"。
+     * 只有这几样都成立才发：开着、今天没发过、今天是应有数据的日子、今天已经同步到当天的数据、
+     * 待决定的条数是今天数的、并且大于 0。还没同步到当天的数据时不发提醒，由死人开关管。
+     *
+     * @param pending   应用最近一次数出来的待决定条数；没有数过是 -1
+     * @param pendingMs 那次数的时刻（手机的钟）；从来没有是 0
+     */
+    static boolean shouldRemind(boolean enabled, long nowMs, TimeZone tz, String datesCsv, long lastFreshMs, String lastFired, int pending, long pendingMs) {
+        if (!enabled) return false;
+        String today = localDate(nowMs, tz);
+        if (today.equals(lastFired)) return false;
+        if (!isDue(today, datesCsv)) return false;
+        long start = startOfLocalDay(nowMs, tz);
+        if (lastFreshMs < start) return false;                        // 今天的数据还没到：不知道有几条，不发
+        if (pendingMs < start) return false;                          // 条数不是今天数的
+        return pending > 0;                                           // 没有待决定：不打扰
     }
 }

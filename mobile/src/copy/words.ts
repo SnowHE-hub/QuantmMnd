@@ -4,10 +4,14 @@ export const FIXED_STATEMENT =
 
 export const APP_VERSION = '0.1.0'
 
-// 本地提醒的固定文案（主控裁决 D2：不带条数、代码、价格、金额）。到点时由原生的闹钟接收器发出，
-// 那边的三句写在 QmAlarmLogic.java 里，必须与这里逐字相同（tests/reminders.test.ts 会核对）。
+// 本地提醒的文案。到点时由原生的闹钟接收器发出，那边的三句写在 QmAlarmLogic.java 里，必须与这里逐字相同
+// （tests/reminders.test.ts 会核对）。不带代码、价格、金额。
+// C11（用户原话"推送只推需要行动的事"）：提醒只在今天有待决定的项时发，文案里写条数（%d）；本地通知不经过任何服务器。
+// 死人开关仍是固定的一句，不带数字。
 export const NOTIFY_TITLE = 'QuantMind'
-export const REMINDER_TEXT = '请打开查看今日状态'
+export const REMINDER_TEXT = '今天有 %d 条待决定，请打开查看'
+/** 提醒通知的正文：把条数填进去 */
+export const reminderText = (n: number) => REMINDER_TEXT.replace('%d', String(n))
 export const DEADMAN_TEXT = '到现在还没有同步到今天的数据，系统可能缺席。请打开查看'
 
 // 设置页"关于和声明"里的固定说明。

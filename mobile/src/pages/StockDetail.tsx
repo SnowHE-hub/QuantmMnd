@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { PillarDim, StockDoc, StockOnList, SyncState } from '../contract/types'
 import { vStockDoc } from '../contract/validate'
 import { DivergingBar, EmptyTrack, HBar, NumbersTable } from '../components/charts'
@@ -72,7 +73,7 @@ export function contributionScale(dims: PillarDim[]): number {
 }
 
 /** 一维：名称、分数条（0 到 100）、覆盖；子项的贡献画成正负条（整页同一刻度 maxC） */
-function Dim({ d, maxC }: { d: PillarDim; maxC: number }) {
+function Dim({ d, maxC, signed }: { d: PillarDim; maxC: number; signed: boolean }) {
   const cover = `覆盖 ${d.n_available ?? '—'}${d.coverage !== null ? `（${Math.round(d.coverage * 100)}%）` : ''}`
   return (
     <div data-testid="pillar" className="border-b border-line py-3 last:border-b-0">
@@ -91,7 +92,12 @@ function Dim({ d, maxC }: { d: PillarDim; maxC: number }) {
           {d.drivers.map((x) => (
             <div key={x.feature} className="num grid grid-cols-[52px_1fr_auto] items-center gap-2 text-caption">
               <span className="truncate text-sub">{x.feature}</span>
-              <DivergingBar value={x.contribution} maxAbs={maxC} tone="neutral" label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
+              {signed ? (
+                <DivergingBar value={x.contribution} maxAbs={maxC} tone="neutral" label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
+              ) : (
+                // C11（Judge C10.1 第 11 节 4）：整页没有负贡献时，从零开始的单向条，刻度不变（整页最大值满格）
+                <HBar value={x.contribution} max={maxC} tone="neutral" thin label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
+              )}
               <span className="text-right text-ink">贡献 {x.contribution.toFixed(1)}</span>
             </div>
           ))}
@@ -122,6 +128,8 @@ function Body({ d }: { d: StockDoc }) {
   const s = d.wrong_if.stock
   const dims = p ? [...PILLAR_ORDER.filter((k) => k in p.dims), ...Object.keys(p.dims).filter((k) => !PILLAR_ORDER.includes(k))].map((k) => p.dims[k]) : []
   const maxC = contributionScale(dims)
+  // 整页有没有负贡献：有才画正负条（零在中间），没有就从零画单向条
+  const signed = dims.some((x) => x.drivers.some((y) => y.contribution < 0))
   return (
     <>
       <div className="flex flex-wrap gap-1.5 px-gutter pt-1 text-caption text-sub" data-testid="stock-head">
@@ -130,7 +138,9 @@ function Body({ d }: { d: StockDoc }) {
         <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-card">决策日 {d.decision_date}</span>
       </div>
 
-      <SecTitle>一、为什么在名单上</SecTitle>
+      <div data-testid="sec-why" className="scroll-mt-2">
+        <SecTitle>一、为什么在名单上</SecTitle>
+      </div>
       {d.on_lists_note ? <Note>{d.on_lists_note}</Note> : null}
       {d.on_lists.length === 0 ? <Bar tone="amber">这只票今天不在任何一段名单上，电脑没有写原因。</Bar> : d.on_lists.map((x) => <OnList key={x.item_id} x={x} />)}
       {d.evidence_note ? <Note>{d.evidence_note}</Note> : null}
@@ -159,12 +169,12 @@ function Body({ d }: { d: StockDoc }) {
             {p.composite_note && !sameAsEqw(p.composite_note) ? <p className="mb-1 mt-1 text-caption text-sub">{p.composite_note}</p> : null}
             <div className="mt-1">
               {dims.map((x) => (
-                <Dim key={x.name} d={x} maxC={maxC} />
+                <Dim key={x.name} d={x} maxC={maxC} signed={signed} />
               ))}
             </div>
             {maxC > 0 ? (
               <p className="mb-0 mt-2 text-micro text-sub" data-testid="driver-note">
-                子项贡献整页同一刻度：条形朝右是正贡献，朝左是负贡献。特征的常规方向不画在条上，见各维的"查看数字"。
+                {signed ? '子项贡献整页同一刻度，零在中间：条形朝右是正贡献，朝左是负贡献。' : '子项贡献整页同一刻度，都从零开始（这一页没有负贡献）。'}特征的常规方向不画在条上，见各维的"查看数字"。
               </p>
             ) : null}
             <NumbersTable
@@ -178,7 +188,9 @@ function Body({ d }: { d: StockDoc }) {
         </div>
       )}
 
-      <SecTitle>三、什么能证明这是错的</SecTitle>
+      <div data-testid="sec-wrong" className="scroll-mt-2">
+        <SecTitle>三、什么能证明这是错的</SecTitle>
+      </div>
       <Layer title="系统层" testId="layer-system">
         {d.wrong_if.system.length === 0 ? <p className="m-0 text-amber">系统层没有给出内容，电脑没有写原因。</p> : d.wrong_if.system.map((t) => <p key={t} className="m-0">{t}</p>)}
       </Layer>
@@ -208,11 +220,34 @@ function Body({ d }: { d: StockDoc }) {
 }
 
 /** 个股详情页。ticker 来自名单；文件名照后端的规则拼 */
-export function StockDetail({ bundle, clock, sync, localZone, ticker, onBack }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string; ticker: string; onBack: () => void }) {
+export function StockDetail({
+  bundle,
+  clock,
+  sync,
+  localZone,
+  ticker,
+  onBack,
+  focus,
+}: {
+  bundle: Bundle
+  clock: Clock
+  sync: SyncState
+  localZone?: string
+  ticker: string
+  onBack: () => void
+  /** C11：从今日卡片的"证据"进来落到"为什么在名单上"，从"反方"进来落到"什么能证明这是错的" */
+  focus?: 'why' | 'wrong'
+}) {
   const doc = load<StockDoc>(bundle, clock, 'research', stockFileOf(ticker), vStockDoc)
+  const root = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!focus) return
+    const el = root.current?.querySelector(`[data-testid="sec-${focus}"]`) as HTMLElement | null
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' })
+  }, [focus, ticker])
   const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
   return (
-    <div data-testid="stock-detail" data-view={doc.view.kind}>
+    <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''}>
       <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 mt-2 inline-flex min-h-11 min-w-11 items-center gap-0.5 rounded-full px-2.5 text-body font-medium text-accent">
         <IconChevronLeft size={18} /> 返回
       </button>

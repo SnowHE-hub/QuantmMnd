@@ -186,8 +186,10 @@ describe('C10 图形和数字一致', () => {
     expect(rows.map((r) => r.children[1].textContent)).toEqual(
       ['fundamental', 'price', 'flow', 'events'].filter((k) => k in doc.pillars!.dims).map((k) => (doc.pillars!.dims[k].score === null ? '不给分' : doc.pillars!.dims[k].score!.toFixed(1))),
     )
-    // 子项贡献（C10.1 的 C-1）：整页同一个刻度 = 所有维度里贡献绝对值的最大值；正负条，半边按这个刻度
+    // 子项贡献（C10.1 的 C-1）：整页同一个刻度 = 所有维度里贡献绝对值的最大值。
+    // 示例里没有负贡献（C11）：从零开始的单向条，长度 = 贡献 / 刻度
     const all = dims.flatMap((x) => x.drivers.map((y) => y.contribution))
+    expect(all.every((v) => v >= 0)).toBe(true)
     const m = Math.max(...all.map(Math.abs))
     const ds = screen.getAllByTestId('driver-bar')
     expect(ds).toHaveLength(all.length)
@@ -195,8 +197,8 @@ describe('C10 图形和数字一致', () => {
       const v = Number(x.getAttribute('data-value'))
       expect(Number(x.getAttribute('data-max'))).toBe(m)
       const bar = x.querySelector('[data-bar]')!
-      expect(near(widthOf(bar), (Math.abs(v) / m) * 50)).toBe(true)
-      expect(near(v >= 0 ? xOf(bar) : xOf(bar) + widthOf(bar), 50)).toBe(true)
+      expect(near(widthOf(bar), (v / m) * 100)).toBe(true)
+      expect(xOf(bar)).toBe(0)
     }
   })
 
@@ -280,14 +282,14 @@ describe('C10 股票：名称 + 带交易所后缀的代码，名称在前', () 
     const names = screen.getAllByTestId('stock-name')
     expect(names.length).toBeGreaterThan(0)
     // 示例模式下代码后面跟一枚"示例"标签（C10.1）
-    for (const n of names) expect(n.textContent).toMatch(/^示例\S*\s?\d{6}\.(SH|SZ|BJ)示例$/)
-    for (const c of modelOf(EXAMPLE.OK, NOW_OK).cards.filter((x) => x.show.kind === 'stock')) expect(c.title).toMatch(/^示例\S* \d{6}\.(SH|SZ|BJ) · /)
+    for (const n of names) expect(n.textContent).toMatch(/^示例\S*（\d{6}\.(SH|SZ|BJ)）示例$/)
+    for (const c of modelOf(EXAMPLE.OK, NOW_OK).cards.filter((x) => x.show.kind === 'stock')) expect(c.title).toMatch(/^示例\S*（\d{6}\.(SH|SZ|BJ)） · /)
   })
 
   it('个股详情的标题：名称为主，代码为辅', () => {
     render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(52)} onBack={() => undefined} />)
     const h = screen.getByRole('heading')
-    expect(h.textContent).toBe(`示例52${exCode(52)}`)
+    expect(h.textContent).toBe(`示例52（${exCode(52)}）`)
   })
 
   it('我的持仓：名称列在代码列前面', () => {

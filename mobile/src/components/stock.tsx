@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 
-// 股票的写法（C10，站长要求）：只要页面上出现股票，一律"名称 + 带交易所后缀的代码"一起显示，名称是主，代码是辅。
+// 股票的写法（C10，站长要求；C11 按主控裁决 D9 定成"名称（代码.后缀）"，例如"贵州茅台（600519.SH）"）：
+// 只要页面上出现股票，名称在前、代码带交易所后缀放在全角括号里，名称是主，代码是辅。
 // 代码照原样显示，不省略后缀，也不由页面补后缀（补错了比不补更糟）。
 // C10.1（Judge C-4）：示例模式下，每个代码旁边都有一枚"示例"标签，免得截图只截到代码时被当成真实持仓或真实建议。
 // 示例模式由外壳用 ExampleMode 声明；联网模式不声明，就没有这枚标签。
@@ -29,9 +30,9 @@ export function WithExample({ text }: { text: string }) {
   )
 }
 
-/** 纯文字的写法：名称在前，代码在后 */
+/** 纯文字的写法：名称（代码.后缀） */
 export function stockLabel(name: string | null | undefined, ticker: string | null | undefined): string {
-  return [name || '名称缺', ticker || '代码缺'].join(' ')
+  return `${name || '名称缺'}（${ticker || '代码缺'}）`
 }
 
 /** 单独一个代码（表格里的代码列）。示例标签放在代码下面一行，表格不至于挤 */
@@ -46,11 +47,10 @@ export function StockCode({ ticker }: { ticker: string }) {
 
 export function StockName({ name, ticker, big = false }: { name: string | null | undefined; ticker: string | null | undefined; big?: boolean }) {
   return (
-    <span data-testid="stock-name" className="inline-flex flex-wrap items-baseline gap-x-1.5">
+    <span data-testid="stock-name" className="inline-flex flex-wrap items-baseline">
       <span className={`font-semibold text-ink ${big ? 'text-title' : 'text-section'}`}>{name || '名称缺'}</span>
       <span className={`num text-sub ${big ? 'text-body' : 'text-caption'}`}>
-        {ticker || '代码缺'}
-        {ticker ? <ExampleTag /> : null}
+        （{ticker || '代码缺'}）{ticker ? <ExampleTag /> : null}
       </span>
     </span>
   )

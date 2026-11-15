@@ -314,13 +314,15 @@ describe('C10.1 审美建议（Judge 第 8 节）', () => {
 
 // ---------------------------------------------------------------------------- 设备脚本（G-1）
 describe('C10.1 设备脚本跟上改版（Judge G-1）', () => {
-  it('check_c5 点"返回"（去掉首尾空白再比），不再找"‹ 返回"；check_live 先点"记录"展开卡片', () => {
+  it('check_c5 点"返回"（去掉首尾空白再比），不再找"‹ 返回"；check_live 先点"记为 late"展开卡片', () => {
     const s = readFileSync(join(root, 'scripts', 'device', 'check_c5.mjs'), 'utf8')
     expect(s).not.toContain('‹ 返回')
     expect(s).toContain("await tap('返回')")
     expect(s).toContain('n.text.trim() === text')
+    // C11：已过截止的卡入口直接是"记为 late ›"，check_live 点它展开
     const l = readFileSync(join(root, 'scripts', 'device', 'check_live.mjs'), 'utf8')
-    expect(l.indexOf("await tap('记录 ›', 'first')")).toBeGreaterThan(-1)
-    expect(l.indexOf("await tap('记录 ›', 'first')")).toBeLessThan(l.indexOf("await tap('仍要记为 late ›', 'first')"))
+    expect(l.indexOf("await tap('记为 late ›', 'first')")).toBeGreaterThan(-1)
+    expect(l.indexOf("await tap('记为 late ›', 'first')")).toBeLessThan(l.indexOf("await tap('照做', 'first')"))
+    expect(l).not.toContain('仍要记为 late')
   })
 })

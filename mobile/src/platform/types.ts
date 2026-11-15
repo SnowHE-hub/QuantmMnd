@@ -38,6 +38,10 @@ export interface Platform {
   wipe(): Promise<void>
   /** 签名密钥在不在安全硬件里。没有密钥、或者查不到时是 null。只用于在设置页里给人核对 */
   keyHardware?: () => Promise<boolean | null>
+  /** C11：手机上有没有开着的 VPN（连通自检用）。查不到时是 null */
+  vpnActive?: () => Promise<boolean | null>
+  /** C11：连通自检，只试第 index 个网关地址（0 局域网，1 Tailscale），不换地址、不带签名 */
+  probe?: (index: number) => Promise<import('../net/client').HttpResponse>
 }
 
 /** 传输层报的错：连不上，或者证书不被信任 */

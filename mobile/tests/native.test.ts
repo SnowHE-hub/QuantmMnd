@@ -29,7 +29,7 @@ vi.mock('@capacitor/core', () => ({
 
 import { nativeReminders } from '../src/native/reminders'
 import { b64 } from '../src/net/sign'
-import { gatewayBase, liveConfigured, nativePlatform } from '../src/platform/native'
+import { gatewayBase, gatewayBases, liveConfigured, nativePlatform } from '../src/platform/native'
 import { TransportError } from '../src/platform/types'
 
 const last = () => h.calls[h.calls.length - 1]
@@ -183,6 +183,43 @@ describe('是不是联网模式、网关地址', () => {
   })
 })
 
+describe('C11：两个网关地址、连通自检、VPN 状态', () => {
+  it('原生一侧报两个地址时按次序照收（先局域网，再 Tailscale）；旧的只报一个 base 时就用它', async () => {
+    h.impl.QmNet.info = () => ({ configured: true, base: 'https://192.168.1.20:8443', bases: ['https://192.168.1.20:8443', 'https://100.101.102.103:8443'] })
+    expect(await gatewayBases()).toEqual(['https://192.168.1.20:8443', 'https://100.101.102.103:8443'])
+    h.impl.QmNet.info = () => ({ configured: true, base: 'https://192.168.1.20:8443' })
+    expect(await gatewayBases()).toEqual(['https://192.168.1.20:8443'])
+    h.impl.QmNet.info = () => ({ configured: false, base: '' })
+    expect(await gatewayBases()).toEqual([])
+  })
+
+  it('probe 只交地址的序号；证书错、连不上、没配置各自换成传输层的错误', async () => {
+    h.impl.QmNet.probe = () => ({ status: 401, headers: {}, body: '' })
+    expect((await nativePlatform.probe!(1)).status).toBe(401)
+    expect(last()).toEqual({ plugin: 'QmNet', method: 'probe', arg: { index: 1 } })
+    for (const [msg, kind] of [['tls', 'tls'], ['network', 'network'], ['unconfigured', 'unconfigured']] as const) {
+      h.impl.QmNet.probe = () => {
+        throw new Error(msg)
+      }
+      await expect(nativePlatform.probe!(0)).rejects.toMatchObject({ kind })
+      await expect(nativePlatform.probe!(0)).rejects.toBeInstanceOf(TransportError)
+    }
+  })
+
+  it('VPN 状态：照原生一侧说的给；查不到或调用失败是 null', async () => {
+    h.impl.QmNet.vpnStatus = () => ({ vpn: true })
+    expect(await nativePlatform.vpnActive!()).toBe(true)
+    h.impl.QmNet.vpnStatus = () => ({ vpn: false })
+    expect(await nativePlatform.vpnActive!()).toBe(false)
+    h.impl.QmNet.vpnStatus = () => ({ vpn: null })
+    expect(await nativePlatform.vpnActive!()).toBeNull()
+    h.impl.QmNet.vpnStatus = () => {
+      throw new Error('x')
+    }
+    expect(await nativePlatform.vpnActive!()).toBeNull()
+  })
+})
+
 describe('本地提醒的原生薄层', () => {
   const raw = { enabled: true, reminderMinute: 460, deadmanMinute: 540, notificationsAllowed: true, lastFreshMs: 99 }
 
@@ -212,6 +249,12 @@ describe('本地提醒的原生薄层', () => {
     await nativeReminders.requestPermission()
     await nativeReminders.clear()
     expect(h.calls.map((c) => c.method)).toEqual(['noteFresh', 'requestPermission', 'clear'])
+  })
+
+  it('C11：今天的待决定条数交过去，只交一个整数', async () => {
+    h.impl.QmAlarm.notePending = () => undefined
+    await nativeReminders.notePending(4)
+    expect(last()).toEqual({ plugin: 'QmAlarm', method: 'notePending', arg: { n: 4 } })
   })
 })
 

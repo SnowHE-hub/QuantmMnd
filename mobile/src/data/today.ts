@@ -18,6 +18,7 @@ import { vHealth, vJudgeStatus, vRegime, vSectionDoc, vUsersToday, vVetoSummary 
 import type { ViewState } from '../contract/viewState'
 import { beijingMdhm, md, parseTs } from '../util/time'
 import { load, type Bundle, type Clock, type Loaded } from './snapshot'
+import { counterFor, hasStockDetail, type Counter } from './counter'
 
 // 今日页的内容由手机从快照的几个文件拼出来：
 //   judge/status.json          决策日、下一交易日、结果可见时刻、截止时刻、产物几点到齐
@@ -58,12 +59,29 @@ export interface UiCard {
   noRecord: string | null
   /** 只给显示用（C10）：单只票的名称、代码和动作；合并卡的买卖条数。title 仍是完整的一句 */
   show: CardShow
+  /** C11：反方理由的条数（从个股详情推出来；推不出来写原因）。合并卡是系统层的汇总 */
+  counter: Counter
+  /** C11：这只票有没有个股详情文件（没有也能进去，进去之后写明缺失） */
+  detail: boolean
+  /** C11：个人层有没有这一项的记录状态。没有时（还没同步到）不给"记为 late"的入口，只置灰写原因 */
+  stateKnown: boolean
 }
 
 /** 卡片上分开排版用的几样。名称是主，代码（带交易所后缀）是辅 */
 export type CardShow =
   | { kind: 'stock'; name: string | null; ticker: string | null; act: string }
-  | { kind: 'merged'; buy: number; sell: number; other: number }
+  | { kind: 'merged'; buy: number; sell: number; other: number; members: MergedMember[] }
+
+/** 合并卡里的每一只：可以逐只进入个股详情 */
+export interface MergedMember {
+  ticker: string | null
+  name: string | null
+  action: string | null
+  detail: boolean
+}
+
+/** 合并卡的系统层汇总反方：后端还没有为纸面调仓导出（C11 报告里列为待补），写"未提供" */
+export const MERGED_COUNTER: Counter = { kind: 'none', reason: '纸面调仓的系统层反方，后端还没有导出，未提供' }
 
 export interface SectionRow {
   name: string
@@ -116,7 +134,7 @@ function viewReason(v: ViewState): string | null {
   return 'reason' in v ? v.reason : null
 }
 
-function mergedSplit(doc: SectionDoc): { kind: 'merged'; buy: number; sell: number; other: number } {
+function mergedSplit(doc: SectionDoc, bundle?: Bundle): { kind: 'merged'; buy: number; sell: number; other: number; members: MergedMember[] } {
   let buy = 0
   let sell = 0
   let other = 0
@@ -125,7 +143,8 @@ function mergedSplit(doc: SectionDoc): { kind: 'merged'; buy: number; sell: numb
     else if (c.side_class === 'sell') sell += 1
     else other += 1
   }
-  return { kind: 'merged', buy, sell, other }
+  const members = doc.cards.map((c) => ({ ticker: c.ticker, name: c.name, action: c.action, detail: bundle ? hasStockDetail(bundle, c.ticker) : false }))
+  return { kind: 'merged', buy, sell, other, members }
 }
 
 function mergedTitle(doc: SectionDoc): string {
@@ -135,15 +154,26 @@ function mergedTitle(doc: SectionDoc): string {
   return `合并 ${doc.n_items} 条：${parts.join('、')}`
 }
 
-/** 股票一律"名称 + 带交易所后缀的代码"，名称在前 */
+/** 股票一律"名称（代码.后缀）"（主控裁决 D9），名称在前 */
 function itemTitle(c: ResearchCard): string {
-  const who = [c.name, c.ticker].filter(Boolean).join(' ')
+  const who = c.name && c.ticker ? `${c.name}（${c.ticker}）` : (c.name ?? c.ticker ?? '')
   const act = c.action ?? '没有写明动作'
   return who ? `${who} · ${act}` : act
 }
 
 function stockShow(c: ResearchCard): CardShow {
   return { kind: 'stock', name: c.name, ticker: c.ticker, act: c.action ?? '没有写明动作' }
+}
+
+/**
+ * C11：今天还要你决定几条（本地提醒用）。只算这几样都成立的卡：页面不陈旧、能在手机上记、还没有记录、
+ * 服务器说现在能记（没过截止）、这次打开之后也没在手机上记下（recorded 由调用方给）。
+ * 整页失败、缺失、未知或陈旧时不知道，返回 null（不告诉原生一侧，提醒不发）。
+ */
+export function pendingCount(model: TodayModel, recorded: (itemId: string) => boolean = () => false): number | null {
+  const k = model.view.kind
+  if (model.frame === null || (k !== 'ok' && k !== 'insufficient')) return null
+  return model.cards.filter((c) => !c.docStale && c.noRecord === null && c.my_status === '未记录' && c.recordable.can && !recorded(c.item_id)).length
 }
 
 export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
@@ -272,7 +302,10 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       recordable: u?.recordable ?? NOT_SYNCED,
       docStale: paper.view.kind === 'stale',
       noRecord: null,
-      show: mergedSplit(paperD),
+      show: mergedSplit(paperD, bundle),
+      counter: MERGED_COUNTER,
+      detail: false,
+      stateKnown: u !== undefined,
     })
   }
 
@@ -302,6 +335,9 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       docStale: brain.view.kind === 'stale',
       noRecord: null,
       show: stockShow(c),
+      counter: counterFor(bundle, c.ticker),
+      detail: hasStockDetail(bundle, c.ticker),
+      stateKnown: true,
     })
   }
 
@@ -330,6 +366,9 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       docStale: users.view.kind === 'stale',
       noRecord: '个人持仓的行本阶段还不能在手机上记录',
       show: stockShow(c),
+      counter: counterFor(bundle, c.ticker),
+      detail: hasStockDetail(bundle, c.ticker),
+      stateKnown: false,
     })
   }
   base.hasPersonal = base.cards.some((c) => c.section === 'personal_diagnosis')

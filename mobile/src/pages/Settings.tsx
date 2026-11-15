@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
+import { selfCheckText, type SelfCheckResult } from '../app/selfCheck'
 import { DEFAULT_REMINDERS, settingsError, type ReminderSettings } from '../app/reminders'
 import { beijingDate, summarize, type UsageLog } from '../app/usage'
 import { FixedStatement } from '../components/FixedStatement'
 import { PageHead, Row, SecTitle } from '../components/layout'
 import { Bar } from '../components/status'
-import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT } from '../copy/words'
+import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, reminderText } from '../copy/words'
 import type { ReminderStatus, Reminders } from '../native/reminders'
 
 // 设置页（"我"标签下）。五块：本地提醒和死人开关、使用镜、这台手机（重新配对、本机清空）、版本和构建、关于和声明。
@@ -43,9 +44,12 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
 
   if (!reminders.available) {
     return (
-      <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-unavailable">
-        这个环境里没有本地提醒（只有装在手机里的应用才有）。
-      </p>
+      <>
+        <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-unavailable">
+          这个环境里没有本地提醒（只有装在手机里的应用才有）。
+        </p>
+        <ReminderRules />
+      </>
     )
   }
 
@@ -118,18 +122,24 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
           </button>
         </Bar>
       ) : null}
-      <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
-        到点时应用多半不在运行，所以通知只有固定的两句话，里面没有条数、代码、价格、金额：
+      <ReminderRules />
+    </div>
+  )
+}
+
+/** C11：提醒的规则（有没有原生薄层都写出来，让人看得懂什么时候会收到通知） */
+function ReminderRules() {
+  return (
+    <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
+        <b className="text-ink">提醒只在今天有待决定的项时才发。</b>
+        手机同步到今天的数据之后，在本地数出还要你决定几条（已经在手机上记下的不算），0 条到点就不提醒；有待决定才发，通知里写条数，例如"{NOTIFY_TITLE}：{reminderText(3)}"。条数只在这台手机上数，本地通知不经过任何服务器，里面没有代码、价格、金额。
         <br />
-        提醒时刻："{NOTIFY_TITLE}：{REMINDER_TEXT}"
+        到提醒时刻还没同步到今天的数据，不知道有几条，提醒不发，由死人开关管：到死人开关时刻今天还没有同步到当天的数据，发"{NOTIFY_TITLE}：{DEADMAN_TEXT}"。同步到了，死人开关就不发。
         <br />
-        死人开关时刻，今天还没有同步到当天的数据："{NOTIFY_TITLE}：{DEADMAN_TEXT}"
-        <br />
-        今天已经打开并同步到当天的数据，这两条都不发。周末和节假日之后的早上没有新数据，也不发。实际情况以打开之后今日页和系统健康页显示的为准。
+        周末和节假日之后的早上没有新数据，两条都不发。实际情况以打开之后今日页和系统健康页显示的为准。
         <br />
         用的是不精确闹钟，系统省电时可能晚到几分钟到十几分钟。有的手机系统还要在系统设置里允许这个应用自启动和后台运行，否则可能收不到。
-      </p>
-    </div>
+    </p>
   )
 }
 
@@ -171,6 +181,54 @@ export interface Unfinished {
   stuck: number
   /** 被电脑拒绝 */
   rejected: number
+}
+
+/**
+ * C11：连通自检。点一下，告诉用户是网关不在线、证书不对，还是 VPN（Tailscale）没开。
+ * 只发一个不带签名、不带内容的请求，不算同步，也不改任何东西。
+ */
+function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState<SelfCheckResult[] | null>(null)
+  if (!run) {
+    return (
+      <p className="px-gutter py-2 text-caption text-sub" data-testid="selfcheck-none">
+        示例模式没有网关地址，没有可以自检的连接。
+      </p>
+    )
+  }
+  const go = async () => {
+    setBusy(true)
+    setRes(null)
+    try {
+      setRes(await run())
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div data-testid="selfcheck">
+      <div className="px-gutter py-2">
+        <button type="button" data-testid="selfcheck-run" disabled={busy} onClick={() => void go()} className="min-h-11 w-full rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink disabled:opacity-45">
+          {busy ? '正在自检' : '开始自检'}
+        </button>
+      </div>
+      {res
+        ? res.map((r, i) => {
+            const t = selfCheckText(r)
+            return (
+              <Bar key={i} tone={t.tone} testId="selfcheck-result" title={`${r.label ?? '网关'}：${t.title}`}>
+                <span data-kind={r.kind}>{t.text}</span>
+                {r.base ? <span className="num mt-0.5 block text-micro">{r.base}</span> : null}
+              </Bar>
+            )
+          })
+        : null}
+      <p className="m-0 px-gutter py-1 text-caption text-sub">
+        有两个地址时先试局域网、再试 Tailscale，各报一条。分三种情况：网关不在线（电脑关机或网关没运行）、证书不对（连上了但证书没有通过校验）、VPN 没开（地址走 Tailscale 而手机上没开 VPN）。只发一个不带内容的请求，不算同步。
+      </p>
+    </div>
+  )
 }
 
 function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | null; unfinished: Unfinished; onForget: (why: 'repair' | 'wipe') => Promise<void> }) {
@@ -237,6 +295,8 @@ export function Settings({
   build,
   gatewayBase,
   keyHardware,
+  selfCheck,
+  gatewayBases,
 }: {
   reminders: Reminders
   /** 给原生薄层的"应有数据的日子"，保存设置时一并带上 */
@@ -254,6 +314,10 @@ export function Settings({
   gatewayBase: string | null
   /** 签名密钥在不在安全硬件里（装机前清单 D4）。示例模式不给 */
   keyHardware?: () => Promise<boolean | null>
+  /** C11：连通自检，每个网关地址一条结果。示例模式不给 */
+  selfCheck?: () => Promise<SelfCheckResult[]>
+  /** C11：全部网关地址（先局域网，再 Tailscale）。不给就只显示 gatewayBase */
+  gatewayBases?: string[]
 }) {
   const [hw, setHw] = useState<boolean | null | 'checking'>('checking')
   useEffect(() => {
@@ -287,12 +351,19 @@ export function Settings({
         </p>
       )}
 
+      <SecTitle>连通自检</SecTitle>
+      <SelfCheckBlock run={selfCheck} />
+
       <SecTitle>版本和构建</SecTitle>
       <div data-testid="build-info" className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
         <Row left="版本" right={<span className="num">{APP_VERSION}</span>} />
         <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
         <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
-        <Row left="网关地址" right={<span className="num">{gatewayBase ?? '这个安装包里没有'}</span>} />
+        {gatewayBases && gatewayBases.length > 1 ? (
+          gatewayBases.map((b, i) => <Row key={b} left={i === 0 ? '网关地址（先试）' : '网关地址（再试）'} right={<span className="num">{b}</span>} />)
+        ) : (
+          <Row left="网关地址" right={<span className="num">{gatewayBase ?? '这个安装包里没有'}</span>} />
+        )}
         {live && keyHardware ? (
           <Row
             left="签名密钥"

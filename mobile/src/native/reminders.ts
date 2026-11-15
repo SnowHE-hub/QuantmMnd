@@ -16,6 +16,8 @@ export interface Reminders {
   /** dates 不给就保留原生一侧已有的名单 */
   configure(s: ReminderSettings, dates?: string[]): Promise<ReminderStatus>
   noteFresh(): Promise<void>
+  /** C11：今天在本地数出来的待决定条数。0 条到点就不提醒 */
+  notePending(n: number): Promise<void>
   status(): Promise<ReminderStatus>
   requestPermission(): Promise<ReminderStatus>
   /** 取消闹钟并清掉设置 */
@@ -33,6 +35,7 @@ interface Raw {
 interface QmAlarmPlugin {
   configure(o: { enabled: boolean; reminder: string | null; deadman: string | null; dates?: string[] }): Promise<Raw>
   noteFresh(): Promise<void>
+  notePending(o: { n: number }): Promise<void>
   status(): Promise<Raw>
   requestPermission(): Promise<Raw>
   clear(): Promise<void>
@@ -48,6 +51,7 @@ export const nativeReminders: Reminders = {
   available: Capacitor.isNativePlatform(),
   configure: async (s, dates) => fromRaw(await QmAlarm.configure({ enabled: s.enabled, reminder: s.reminder, deadman: s.deadman, ...(dates ? { dates } : {}) })),
   noteFresh: () => QmAlarm.noteFresh(),
+  notePending: (k) => QmAlarm.notePending({ n: k }),
   status: async () => fromRaw(await QmAlarm.status()),
   requestPermission: async () => fromRaw(await QmAlarm.requestPermission()),
   clear: () => QmAlarm.clear(),
@@ -60,6 +64,7 @@ export const noReminders: Reminders = {
   available: false,
   configure: async () => OFF,
   noteFresh: async () => undefined,
+  notePending: async () => undefined,
   status: async () => OFF,
   requestPermission: async () => OFF,
   clear: async () => undefined,
@@ -86,6 +91,9 @@ export function memoryReminders(now: () => number = () => Date.now(), allowed = 
     noteFresh: async () => {
       calls.push({ op: 'noteFresh' })
       st = { ...st, lastFreshMs: now() }
+    },
+    notePending: async (k) => {
+      calls.push({ op: 'notePending', arg: k })
     },
     status: async () => st,
     requestPermission: async () => {
