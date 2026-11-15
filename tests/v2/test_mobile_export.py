@@ -1573,3 +1573,21 @@ def test_28_4_dated_names_pick_the_same_with_old_and_new_patterns(tmp_path):
     assert src.last_dated_dir(tmp_path / "dirs", "2026-11-06") == "2026-11-05"
     stems = sorted(x.stem for x in (tmp_path / "scores").glob("2*.parquet") if x.stem < "2026-11-06" and src.DATE_RE.match(x.stem))
     assert stems == ["2026-11-03", "2026-11-04", "2026-11-05"]
+
+
+def test_28_6_cron_log_with_a_bom_reads_the_same(tmp_path):
+    """cron.log 开头带 BOM：cron_log_start、cron_events 的结果与没有 BOM 的文件逐项相同，第一行的事件不漏（事后改动 28.6）。"""
+    from types import SimpleNamespace
+    lines = ["2026-11-04 18:00:01 END=2026-11-04", "2026-11-04 21:10:00 done 2026-11-04", "2026-11-05 18:00:01 END=2026-11-05",
+             "2026-11-05 22:00:00 FAILED 2026-11-05"]
+    for nl in ("\n", "\r\n"):
+        got = {}
+        for tag, bom in (("plain", b""), ("bom", b"\xef\xbb\xbf")):
+            d = tmp_path / f"{tag}_{len(nl)}"
+            d.mkdir()
+            (d / "cron.log").write_bytes(bom + nl.join(lines).encode("utf-8") + nl.encode())
+            paths = SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+            got[tag] = (src.cron_log_start(paths), src.cron_events(paths))
+        assert got["bom"] == got["plain"], nl
+        start, events = got["bom"]
+        assert start == "2026-11-04" and len(events) == 4 and events[0]["date"] == "2026-11-04"      # 第一行没有被 BOM 挡住

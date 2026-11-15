@@ -170,7 +170,7 @@ def cron_events(paths: Paths) -> list[dict] | None:
     """cron.log → 事件列表。文件不存在返回 None。"""
     p = paths.log_dir / "cron.log"
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()      # utf-8-sig：开头的 BOM 不挡住第一行（事后改动 28.6）
     except OSError:
         return None
     out = []
@@ -202,7 +202,7 @@ def cron_log_start(paths: Paths) -> str | None:
     """
     p = paths.log_dir / "cron.log"
     try:
-        with open(p, encoding="utf-8", errors="replace") as f:
+        with open(p, encoding="utf-8-sig", errors="replace") as f:      # 同上（事后改动 28.6）
             for ln in f:
                 m = _CRON_RE.match(ln.rstrip("\n"))           # 逐行迭代时行尾带 \n；原来靠 $ 放过它，改成 \Z 之后在这里去掉（事后改动 28.4）
                 if m:
