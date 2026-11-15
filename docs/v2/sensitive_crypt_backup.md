@@ -427,3 +427,88 @@ Judge 报告末尾“复核（ada1502）”一节。本节只增不删；和前�
 ### 11.5 变异
 
 至少新增 10 个，全部要被测试抓住：行数把 `schema_migrations` 算进去、不比出生标记、不比水位、元数据不写进 OK、`--deep` 不过滤元数据行、环境变量检查只拦原来那几种、不带 `--config`、配置文件不存在也照跑、`--accept-reset` 不要求终端、输入不是 `yes` 也接受、基线不起作用、覆盖前不再 cat 一次、视图链先复制、旧格式 OK 不下载回退。之前各轮的变异也重跑。
+
+## 12. 一次性密钥备份（站长本人手工做，脚本不管）
+
+主控 11-16 对外部评审建议的裁定：
+- **CA 私钥不备份**：签完服务器证书就销毁。
+- **App 签名 keystore**：除了 D8 说的两份离线 U 盘，再在一个**单独的** crypt 远端上放一份。这个远端的口令**不写进 rclone 配置**，上传时手工输入；这个目录**不参与任何轮换**；上传后马上做一次恢复演练。
+
+这些都是一次性的手工操作，`backup_sensitive_crypt.sh` 不支持、也不碰它们。下面的命令都在 WSL 里执行；`R=/home/lenovo/miniforge3/envs/qm-tools/bin/rclone`。
+
+### 12.1 CA 私钥：签完就销毁
+
+`deploy/mobile/user/gen_ca.sh` 文件头和 README 里写的是“`ca.key` 生成后离线备份，再从这台电脑上删掉”。**以本节为准：不备份，直接销毁。**
+1. 跑完 `gen_ca.sh`，确认 `server.crt`、`server.key` 已经装到网关，`ca.crt` 已经装到手机，手机能连上。
+2. 销毁 CA 私钥：`shred -u <输出目录>/ca.key`（WSL 自己的 ext4 目录上，`shred` 会先覆写再删除）。不要拷到 U 盘、云盘或任何别的地方。
+3. `ls <输出目录>` 确认只剩 `ca.crt`、`server.crt`、`server.key`。
+4. 后果：服务器证书到期或要改主机名、IP 时，不能再用这把 CA 签。要重新跑 `gen_ca.sh` 生成新的 CA，并在每台手机上重新安装新的 `ca.crt`。
+
+### 12.2 keystore 放到单独的 crypt 远端
+
+**为什么用“临时配置”而不用 `--crypt-password`**：`--crypt-password` 的值写在命令行上，同一台机器上谁都能在 `ps` 或 `/proc/<pid>/cmdline` 里看到，敲进去还会进 shell 历史。下面的写法里，这个 crypt 远端只以环境变量的形式存在于**一个终端**里：
+- 口令用 `read -rs` 读（不回显、不在命令行上）；
+- 再通过管道交给 `rclone obscure -`（从标准输入读口令），不出现在任何命令行里；
+- 不写进任何文件，终端一关就没了；
+- 这个终端先关掉历史记录。
+
+底层用现有的 `gdrive` 远端（它在 rclone 配置里，只有 Drive 的授权，没有这个 crypt 的口令），放在一个新目录 `gdrive:quantmind_keys_crypt`。它和 `quantmind_sensitive`、`quantmind_coldstore` 都分开，两个备份脚本都不会碰它，所以不会被轮换。
+
+**口令**：另起两个口令（和 `gdrivecrypt` 那两个不同），足够长，**写在纸上和 U 盘放在一起离线保存**。下面要输入两次：上传一次，恢复演练再从纸上抄一次。
+
+1. 准备要传的文件（在内存文件系统里，权限 700）：
+   ```
+   install -d -m 700 /dev/shm/qm_keys
+   cp /mnt/d/qm_keys/qmm-release.p12 /mnt/d/qm_keys/qmm-release.p12.cert.pem /dev/shm/qm_keys/   # 换成你实际的 keystore 路径
+   (cd /dev/shm/qm_keys && sha256sum * > SHA256SUMS && cat SHA256SUMS)                               # 把这几行 sha256 也抄在纸上
+   ```
+2. 开一个**新的**终端，只做这件事：
+   ```
+   set +o history
+   umask 077
+   R=/home/lenovo/miniforge3/envs/qm-tools/bin/rclone
+   read -rsp '密钥备份口令一：' P1; echo
+   read -rsp '密钥备份口令二：' P2; echo
+   export RCLONE_CONFIG_QMKEYS_TYPE=crypt
+   export RCLONE_CONFIG_QMKEYS_REMOTE=gdrive:quantmind_keys_crypt
+   export RCLONE_CONFIG_QMKEYS_FILENAME_ENCRYPTION=standard
+   export RCLONE_CONFIG_QMKEYS_DIRECTORY_NAME_ENCRYPTION=true
+   export RCLONE_CONFIG_QMKEYS_PASSWORD="$(printf '%s' "$P1" | "$R" obscure -)"
+   export RCLONE_CONFIG_QMKEYS_PASSWORD2="$(printf '%s' "$P2" | "$R" obscure -)"
+   unset P1 P2
+   ```
+   `printf` 是 shell 自带的命令，口令不会出现在任何进程的命令行里。环境变量只有你自己和 root 能读到（`/proc/<pid>/environ`）。
+3. 上传，按日期放一个目录，以后**不删、不覆盖**：
+   ```
+   "$R" copy --crypt-no-data-encryption=false /dev/shm/qm_keys qmkeys:keystore/2026-11-16
+   "$R" cryptcheck --crypt-no-data-encryption=false /dev/shm/qm_keys qmkeys:keystore/2026-11-16 --one-way
+   ```
+   `cryptcheck` 应报全部一致。`--crypt-no-data-encryption=false` 保证内容一定加密（第 10.3 节）。
+4. 看一眼底层：`"$R" lsf -R gdrive:quantmind_keys_crypt` 应当全是乱码名字。乱码名字只说明文件名加密了；内容加密由第 3 步的参数保证。
+5. 关掉这个终端（环境变量随之消失）。
+
+### 12.3 恢复演练（上传后马上做一次）
+
+目的是证明**纸上抄的两个口令**能把它解开，所以要在一个新终端里重新输入，而不是沿用上传时的那个终端。
+
+1. 开一个**新的**终端，重复 12.2 第 2 步，这次照着纸上的口令输入。
+2. 下载到另一个内存目录并核对：
+   ```
+   install -d -m 700 /dev/shm/qm_keys_restore
+   "$R" copy --crypt-no-data-encryption=false qmkeys:keystore/2026-11-16 /dev/shm/qm_keys_restore
+   cd /dev/shm/qm_keys_restore && sha256sum -c SHA256SUMS                         # 每行都是 OK，并且和纸上抄的 sha256 一致
+   cmp /dev/shm/qm_keys_restore/qmm-release.p12 /mnt/d/qm_keys/qmm-release.p12 && echo 和原件逐字节相同
+   ```
+3. 确认 keystore 口令还能打开它，证书指纹和原来的一样：
+   ```
+   openssl pkcs12 -in /dev/shm/qm_keys_restore/qmm-release.p12 -nokeys -clcerts | openssl x509 -noout -fingerprint -sha256
+   openssl x509 -in /dev/shm/qm_keys_restore/qmm-release.p12.cert.pem -noout -fingerprint -sha256
+   ```
+   第一条会提示输入 **keystore 口令**（这是 keystore 自己的口令，不是 crypt 的口令；只在提示时输入，不写在命令行上）。两行指纹要相同，也要和 `gen_keystore.ps1` 当时打印的 SHA-256 指纹相同。
+4. 清理：`rm -rf /dev/shm/qm_keys /dev/shm/qm_keys_restore`，关掉终端。
+5. 在纸上记下：上传日期、远端目录 `qmkeys:keystore/<日期>`、底层位置 `gdrive:quantmind_keys_crypt`、`SHA256SUMS` 的内容、演练通过的日期。
+
+**注意**：
+- 这个 crypt 远端只存在于那一个终端里。`backup_sensitive_crypt.sh` 发现环境里有 `RCLONE_` 变量会拒绝运行（第 11.2 节）。所以不要在那个终端里跑备份脚本；cron 也不会继承这些变量。
+- 不要把 `RCLONE_CONFIG_QMKEYS_*` 写进 `~/.bashrc`、任何脚本或 rclone 配置。
+- 换 keystore（一般不会）时，按日期新建一个目录再传一份，旧的不删。
