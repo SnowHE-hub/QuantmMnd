@@ -12,16 +12,18 @@
 #   1. 拿账本的共享锁（flock -s .lock，最多等 60 秒）复制一份快照到临时目录；写入方这时会等，复制只要几毫秒。不改生产的任何文件。
 #   2. 在快照的另一份副本上跑 verify（主链和回放链）。verify 会写它所在目录的 status.json，所以不在快照本身、更不在生产目录上跑。
 #      不通过：不上传，不动已有的任何备份，退出码 3，日志写明原因。
-#   3. rclone copy 快照到 <dest>/<日期>/。
+#   3. 先撤掉当天目录里旧的 OK 记号（同一天重跑时；撤不掉就不上传，退出码 4），再 rclone copy 快照到 <dest>/<日期>/。
 #   4. 核对：rclone check（Drive 用 md5）；再逐个文件比 sha256：Drive 给出的 sha256 和本地快照的 sha256 一一相同；
 #      Drive 没给 sha256 的文件，下载回来算。有一个不同：退出码 4，不做清理。
-#   5. 核对通过后往当天目录放一个 OK 记号；只有带 OK 的目录才算有效备份（单调性比对、保留名额都只看它们）。
-#      没有 OK 的残缺目录不当作上一份；超过 1 天的清掉。
+#   5. 核对通过后往当天目录放一个 OK 记号（记着链的 sha256）；只有带 OK、并且 OK 记的 sha256 和目录里的 chain.jsonl 相同的目录
+#      才算有效备份（单调性比对、保留名额都只看它们）。没有 OK 的残缺目录不当作上一份；超过 1 天的清掉。
+#      带 OK 却对不上的（链被删、被换，OK 里没有 sha256）：不是有效备份，也不删，写 HOLD，退出码 6。
 #   5b. 单调性：当前链要是最近一份有效备份的延续（行数不少、前缀逐字节相同）。确认不是延续：写 HOLD，退出码 6；
 #      读不到：当天退出码 6、不清理、不写 HOLD。
 #   6. 保留最近 --keep 份：<dest> 下名字是合法日期（YYYY-MM-DD）的目录，按名字排序，只删最旧的多余几份。别的目录（包括 2026-13-45
 #      这种不合法的日期名）不计数、不删。删失败退出码 5（备份本身已经好了）。
-# 退出码：0 成功；2 参数或环境不对；3 链校验没过（没有上传）；4 上传或核对失败；5 清理旧备份失败；6 单调性不满足（新备份已上传，没有清理）。
+# 退出码：0 成功；2 参数或环境不对；3 链校验没过（没有上传）；4 上传或核对失败；5 清理旧备份失败；6 单调性不满足（新备份已上传，没有清理）；
+#        7 另一个实例正在运行（单实例锁，状态目录下的 run.lock；什么都没做）。
 #
 # 不打印 token：不读、不显示 rclone 的配置；rclone 只用 NOTICE 级别的日志。日志写到 --log（缺省 ~/logs/ledger_drive_backup.log），同时打到标准错误。
 set -euo pipefail
@@ -72,6 +74,10 @@ command -v sha256sum > /dev/null || fail 2 "找不到 sha256sum"
 rc() { "$RCLONE" --log-level NOTICE "$@"; }          # 不加 -v：rclone 在 DEBUG 级别才可能带出请求头
 
 mkdir -p "$STATE"
+# 单实例锁：在任何 rclone 调用之前拿，一直拿到脚本退出（子进程继承这个文件描述符）。两个实例同时跑时，一个的残缺目录清理
+# 可能删掉另一个正在上传、还没写 OK 的目录。拿不到锁：退出码 7，不碰 Drive，也不写 status.json（不覆盖正在跑的那个的状态）。
+exec 8>> "$STATE/run.lock"
+flock -n 8 || fail 7 "另一个备份实例正在运行（锁 $STATE/run.lock），这次什么都没做，没有碰 Drive"
 HOLD=$STATE/HOLD
 UPLOADED=""
 PRUNED=""
@@ -144,8 +150,18 @@ for which in main replay; do
   log "verify（$which）通过"
 done
 
-# ---- 3. 上传
+# ---- 3. 上传。先撤掉当天旧的 OK：同一天重跑、这次又中途失败时，目录里不能留着上一次的 OK（那样一个拼起来的目录会被当作有效备份）。
+#      放在校验之后：校验没过时什么都不传，当天先前那份好备份照样有效。
 TARGET=$DEST/$DAY
+set +e
+rc deletefile "$TARGET/OK" 2> "$TMP/deletefile.err"
+r=$?
+set -e
+case $r in
+  0) log "同一天重跑：先撤掉当天旧的 OK 记号 $TARGET/OK" ;;
+  3|4) ;;                                                    # rclone：目录或文件不存在，本来就没有 OK
+  *) fail 4 "撤不掉当天旧的 OK 记号（rclone 退出码 $r：$(head -c 300 "$TMP/deletefile.err" | tr '\n' ' ')），没有上传，当天已有的备份没动" ;;
+esac
 rc copy "$SNAP" "$TARGET" || fail 4 "rclone copy 失败"
 UPLOADED=$TARGET
 log "已上传到 $TARGET"
@@ -167,8 +183,9 @@ if ! diff -q "$TMP/local.sha256" "$TMP/remote.sha256" > /dev/null; then
 fi
 log "sha256 核对通过：$(wc -l < "$TMP/local.sha256") 个文件；chain.jsonl $(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")"
 
-# ---- 5. 成功记号：sha256 核对通过之后，往当天目录放一个 OK 记号。单调性比对和清理只看带 OK 的目录；
-#      没有 OK 的是残缺目录（上传或核对没做完），不当作“上一份”、不触发 HOLD，超过 1 天的清掉。
+# ---- 5. 成功记号：sha256 核对通过之后，往当天目录放一个 OK 记号（记着链的行数和 sha256）。单调性比对和清理只看有效备份：
+#      带 OK、并且 OK 记的 sha256 和目录里的 chain.jsonl 相同。没有 OK 的是残缺目录（上传或核对没做完），不当作“上一份”、
+#      不触发 HOLD，超过 1 天的清掉。带 OK 却对不上的：不是有效备份，不删，写 HOLD（见下面的 ok_matches）。
 printf 'sha256_ok %s chain_lines %s chain_sha256 %s\n' "$(TZ=Australia/Sydney date -Iseconds)" "$(wc -l < "$SNAP/chain.jsonl")" \
   "$(awk '$2=="chain.jsonl"{print $1}' "$TMP/local.sha256")" > "$TMP/OK"
 rc copyto "$TMP/OK" "$TARGET/OK" || fail 4 "写 OK 记号失败（备份文件已经传上去并核对过，但没有记号，不会被当作有效备份）"
@@ -176,7 +193,8 @@ log "已写 OK 记号：$TARGET/OK"
 
 # ---- 6. 单调性和 HOLD。账本只追加：一份“合法但更短”（被回滚或误替换）的链也能过 verify。
 #      删任何一份旧备份之前，都要确认当前链是那一份的延续：行数不少，前面那些行逐字节相同。
-#      - 拿到了完整的链、比对后确认不是延续：写 HOLD 标记（只要标记还在，以后每天照常上传，但一份旧备份都不删，退出码保持 6）；
+#      - 拿到了完整的链、比对后确认不是延续：写 HOLD 标记（只要标记还在，以后每天照常上传，但一份有效备份都不删（残缺目录照常清理），
+#        退出码保持 6）；
 #      - 读不到（网络、文件缺失、空文件）：只让当天退出码 6、不清理，不写 HOLD（第二天网络好了自动恢复）。
 is_continuation() {   # $1 = 备份目录名；返回 0 = 是延续，1 = 确认不是延续，2 = 读不到
   local f="$TMP/old_$1.jsonl" n_old n_new
@@ -202,9 +220,43 @@ check_or_stop() {   # $1 = 备份目录名，$2 = 场合说明；不是延续或
 listing=$(rc lsf --dirs-only "$DEST") || fail 5 "列不出 $DEST 下的备份"
 only_days() { while read -r x; do if valid_day "$x"; then echo "$x"; fi; done; }
 dirs=$(printf '%s\n' "$listing" | sed 's|/$||' | only_days | sort)   # 名字不是合法日期的目录：不计数，不删
-oks=$(rc lsf -R --files-only "$DEST" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' | cut -d/ -f1 | sort) || fail 5 "列不出 $DEST 下的 OK 记号"
-complete=$(printf '%s\n' "$dirs" | grep -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
+all_files=$(rc lsf -R --files-only "$DEST") || fail 5 "列不出 $DEST 下的文件（OK 记号）"
+oks=$(printf '%s\n' "$all_files" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' | cut -d/ -f1 | sort || true)
+marked=$(printf '%s\n' "$dirs" | grep . | grep -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
 partial=$(printf '%s\n' "$dirs" | grep . | grep -v -x -F -f <(printf '%s\n' "$oks" | grep . || echo "__none__") || true)
+
+# 带 OK 的目录：OK 里记的 chain_sha256 要和目录里实际的 chain.jsonl 相同，才算有效备份（第三次复核 P3-1）。
+# Drive 给的 sha256 一次列出来；没给的就下载回来算。hashsum 失败不要紧，全部走下载。
+hashes=$(rc hashsum sha256 "$DEST" 2> /dev/null || true)
+ok_matches() {   # $1 = 目录名；返回 0 = 对得上，1 = 确认对不上，2 = 读不到
+  local d=$1 want got
+  rc cat "$DEST/$d/OK" > "$TMP/ok_$d" 2> /dev/null || { WHY="读不到 $d 的 OK 记号"; return 2; }
+  want=$(sed -n 's/.*chain_sha256 \([0-9a-f]\{64\}\)$/\1/p' "$TMP/ok_$d" | head -n 1)
+  [ -n "$want" ] || { WHY="$d 的 OK 记号里没有 chain_sha256"; return 1; }
+  printf '%s\n' "$all_files" | grep -q -x -F "$d/chain.jsonl" || { WHY="$d 有 OK 记号，但目录里没有 chain.jsonl"; return 1; }
+  got=$(printf '%s\n' "$hashes" | awk -v p="$d/chain.jsonl" 'NF >= 2 && $NF == p && $1 ~ /^[0-9a-f]{64}$/ {print $1; exit}')
+  if [ -z "$got" ]; then
+    rc cat "$DEST/$d/chain.jsonl" > "$TMP/okchain_$d" 2> /dev/null || { WHY="读不到 $d 的 chain.jsonl（核对 OK 记号时）"; return 2; }
+    got=$(sha256sum < "$TMP/okchain_$d" | cut -d' ' -f1)
+  fi
+  [ "$got" = "$want" ] || { WHY="$d 的 OK 记号记的 chain.jsonl sha256 是 $want，目录里实际是 $got"; return 1; }
+  WHY=""
+  return 0
+}
+complete=""
+for d in $marked; do
+  r=0
+  ok_matches "$d" || r=$?
+  if [ $r = 0 ]; then
+    complete="$complete$d"$'\n'
+  elif [ $r = 1 ]; then
+    log "OK 记号和目录里的 chain.jsonl 对不上：$WHY。$DEST/$d 不是有效备份：不当作上一份、不占名额，也不删（等站长看）"
+    set_hold "OK 记号和目录里的 chain.jsonl 对不上：$WHY"
+  else
+    fail 6 "$WHY；这次不清理，也不写 HOLD（读不到不等于对不上，下一次能读到就自动恢复）"
+  fi
+done
+complete=$(printf '%s' "$complete" | grep . || true)
 cutoff=$(date -d "$DAY -1 day" +%F)
 for d in $partial; do
   [ "$d" != "$DAY" ] || continue
@@ -222,18 +274,20 @@ if [ -n "$prev" ]; then
   log "单调性通过：当前链是上一份 $prev 的延续"
 fi
 if [ -f "$HOLD" ]; then
-  fail 6 "HOLD 标记还在（$HOLD：$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)）：今天照常上传了，但一份旧备份都不删；站长确认后删掉标记才恢复清理"
+  fail 6 "HOLD 标记还在（$HOLD：$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)）：今天照常上传了，但一份有效备份都不删（残缺目录照常清理）；站长确认后删掉标记才恢复清理"
 fi
 
-# ---- 7. 保留最近 KEEP 份（只数带 OK 记号的合法日期目录）；每删一份之前都确认当前链是它的延续
+# ---- 7. 保留最近 KEEP 份（只数有效备份：合法日期目录、带 OK、OK 和链对得上）；每删一份之前都确认当前链是它的延续
 n=$(printf '%s\n' "$complete" | grep -c . || true)
+npruned=0
 if [ "$n" -gt "$KEEP" ]; then
   for old in $(printf '%s\n' "$complete" | grep . | head -n $((n - KEEP))); do
     [ "$old" != "$DAY" ] || continue
     check_or_stop "$old" "旧备份 $old 不能删"
     rc purge "$DEST/$old" || fail 5 "删旧备份 $old 失败（新备份已经好了）"
     PRUNED="${PRUNED:+$PRUNED, }\"$old\""
+    npruned=$((npruned + 1))
     log "删掉旧备份 $DEST/$old（当前链是它的延续）"
   done
 fi
-log "完成：$TARGET；现在有 $(rc lsf -R --files-only "$DEST" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}/OK$' || true) 份带 OK 记号的备份"
+log "完成：$TARGET；现在有 $((n - npruned)) 份有效备份"

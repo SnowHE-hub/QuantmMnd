@@ -35,10 +35,19 @@ FAKE_RCLONE = textwrap.dedent('''\
     cmd = args[0]
     if cmd == "copy":
         src, dst = p(args[1]), p(args[2])
+        to_remote = str(dst).startswith(str(root))
         if os.environ.get("FAKE_COPY_FAIL"):
             sys.exit(1)
-        for r in files(src):
+        for i, r in enumerate(files(src)):
+            if to_remote and i >= 1 and os.environ.get("FAKE_QUOTA"):          # 传了第一个文件之后配额满（Judge B3）
+                print("storageQuotaExceeded", file=sys.stderr)
+                sys.exit(7)
+            if to_remote and i == 1 and os.environ.get("FAKE_COPY_SLEEP"):    # 传到一半停一会儿：给并发测试用
+                import time
+                time.sleep(float(os.environ["FAKE_COPY_SLEEP"]))
             (dst / r).parent.mkdir(parents=True, exist_ok=True)
+            if (dst / r).exists():
+                (dst / r).chmod(0o644)
             shutil.copy2(src / r, dst / r)
             if os.environ.get("FAKE_CORRUPT") and r == "chain.jsonl" and str(dst).startswith(str(root)):
                 (dst / r).chmod(0o644)
@@ -74,6 +83,13 @@ FAKE_RCLONE = textwrap.dedent('''\
         sys.stdout.buffer.write(f.read_bytes())
     elif cmd == "purge":
         shutil.rmtree(p(args[1]))
+    elif cmd == "deletefile":                                                   # 真的 rclone：文件不存在是退出码 4
+        f = p(args[1])
+        if os.environ.get("FAKE_DELETEFILE_FAIL"):
+            sys.exit(1)
+        if not f.is_file():
+            sys.exit(4)
+        f.unlink()
     else:
         sys.exit(9)
 ''')
@@ -110,12 +126,19 @@ def _snap(led: Path) -> dict:
     return {str(p.relative_to(led)): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(led.rglob("*")) if p.is_file()}
 
 
-def _run(world, *args, **env) -> subprocess.CompletedProcess:
+def _env(world, **env) -> dict:
     tmp, led, remote = world
-    e = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"),
-         "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp), **env}
-    return subprocess.run(["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger",
-                           "--log", str(tmp / "backup.log"), *args], capture_output=True, text=True, env=e, timeout=120)
+    return {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"),
+            "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp), **env}
+
+
+def _argv(world, *args) -> list:
+    tmp, led, remote = world
+    return ["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--log", str(tmp / "backup.log"), *args]
+
+
+def _run(world, *args, **env) -> subprocess.CompletedProcess:
+    return subprocess.run(_argv(world, *args), capture_output=True, text=True, env=_env(world, **env), timeout=120)
 
 
 def _remote_files(remote: Path, day: str = DAY) -> dict:
@@ -179,7 +202,7 @@ def test_keeps_only_the_newest_dated_backups(world):
     for d in ("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"):
         (base / d).mkdir(parents=True)
         (base / d / "chain.jsonl").write_text('{"seq": 1}\n')                                  # 更早的备份：链是现在的前缀
-        (base / d / "OK").write_text("ok")
+        (base / d / "OK").write_text(_ok_text(b'{"seq": 1}\n'))
     (base / "notes").mkdir()
     (base / "2026-13-45").mkdir()                                                            # 名字不是合法日期：不计数、不删
     (base / "2026-13-45" / "x").write_text("x")
@@ -222,14 +245,20 @@ def test_script_never_shows_rclone_config_or_debug_output():
 
 
 # ---------------------------------------------------------------------------- Judge 复核之后（P2-1、P2-2、P3）
+def _ok_text(content: bytes) -> str:
+    """和脚本写的 OK 记号同一个格式：记着链的行数和 sha256。"""
+    n = content.count(b"\n")
+    return f"sha256_ok 2026-11-01T13:00:00+11:00 chain_lines {n} chain_sha256 {hashlib.sha256(content).hexdigest()}\n"
+
+
 def _prev(remote: Path, day: str, content: bytes | None, ok: bool = True) -> Path:
-    """一份已有备份；ok=False 是没有 OK 记号的残缺目录。content=None 时没有 chain.jsonl。"""
+    """一份已有备份；ok=False 是没有 OK 记号的残缺目录。content=None 时没有 chain.jsonl（带 OK 时 OK 记的是空链的 sha256）。"""
     d = remote / "cold/decision_ledger" / day
     d.mkdir(parents=True)
     if content is not None:
         (d / "chain.jsonl").write_bytes(content)
     if ok:
-        (d / "OK").write_text("sha256_ok")
+        (d / "OK").write_text(_ok_text(content or b""))
     return d
 
 
@@ -256,12 +285,13 @@ def test_monotonic_check_passes_for_an_equal_or_longer_chain_with_the_same_prefi
     assert sorted(p.name for p in (remote / "cold/decision_ledger").iterdir()) == ["2026-11-13", DAY]
 
 
-@pytest.mark.parametrize("how", ["network", "missing", "empty"])
+@pytest.mark.parametrize("how", ["network", "empty"])
 def test_unreadable_previous_chain_is_exit_6_without_hold_and_recovers(world, how):
-    """P2 (a)：读不到（网络、文件缺失、空文件）只让当天退出码 6、不清理，不写 HOLD；读得到之后自动恢复。"""
+    """P2 (a)：读不到（网络、空文件）只让当天退出码 6、不清理，不写 HOLD；读得到之后自动恢复。
+    带 OK 但链被删了的目录（原来的 "missing"）第三次复核后改成写 HOLD，见 test_ok_that_does_not_match_its_chain_*。"""
     tmp, led, remote = world
     _prev(remote, "2026-11-01", b'{"seq": 1}\n')
-    _prev(remote, "2026-11-13", None if how == "missing" else (b"" if how == "empty" else b'{"seq": 1}\n'))
+    _prev(remote, "2026-11-13", b"" if how == "empty" else b'{"seq": 1}\n')
     r = _run(world, "--keep", "1", **({"FAKE_CAT_FAIL": "1"} if how == "network" else {}))
     assert r.returncode == 6 and "也不写 HOLD" in r.stderr and not _hold(tmp).exists()
     assert (remote / "cold/decision_ledger/2026-11-01").exists()
@@ -459,4 +489,192 @@ def test_status_json_escapes_control_characters(world):
     assert r.returncode == 6
     st = _state(tmp)
     assert st["hold"] is True and st["hold_reason"] == 'a\tb "c" \\ de'
+
+
+# ---------------------------------------------------------------------------- 第三次复核 P3：OK 记号绕过、单实例锁、文档措辞
+def _set_chain(led: Path, n: int) -> None:
+    (led / "chain.jsonl").chmod(0o644)
+    (led / "chain.jsonl").write_bytes(_lines(n))
+
+
+def _calls(tmp: Path) -> list:
+    p = tmp / "calls.txt"
+    return p.read_text().splitlines() if p.exists() else []
+
+
+def _state_dir(tmp: Path) -> Path:
+    return tmp / "home/.local/state/qm-ledger-backup"
+
+
+def test_judge_b3_same_day_rerun_failing_midway_leaves_no_ok_marker(world):
+    """P3-1：同一天重跑，第二次传了 chain.jsonl 之后配额满。原来目录里还留着第一次的 OK（链是新的、head.json 是旧的）；
+    现在上传前先撤掉当天的 OK，这个拼起来的目录没有 OK：第二天不当作上一份，第三天清掉。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-10", _lines(1))
+    r = _run(world)
+    assert r.returncode == 0, r.stderr
+    assert (base / DAY / "OK").is_file() and "同一天重跑" not in r.stderr                    # 第一次：没有旧 OK，deletefile 报“不存在”
+    _set_chain(led, 5)
+    (led / "head.json").write_text('{"seq": 5}')
+    n_calls = len(_calls(tmp))
+    r = _run(world, FAKE_QUOTA="1")
+    assert r.returncode == 4, r.stderr
+    assert "同一天重跑：先撤掉当天旧的 OK 记号" in r.stderr
+    d = base / DAY
+    assert not (d / "OK").exists()
+    assert (d / "chain.jsonl").read_bytes() == _lines(5) and (d / "head.json").read_text() == '{"seq": 2}'   # 拼起来的目录：没有 OK
+    calls = _calls(tmp)[n_calls:]
+    i_del = next(i for i, c in enumerate(calls) if " deletefile " in c)
+    i_copy = next(i for i, c in enumerate(calls) if " copy " in c)
+    assert i_del < i_copy and calls[i_del].endswith(f"gdrive:cold/decision_ledger/{DAY}/OK")
+    _set_chain(led, 6)
+    r = _run(world, "--date", "2026-11-17")
+    assert r.returncode == 0, r.stderr
+    assert "单调性通过：当前链是上一份 2026-11-10 的延续" in r.stderr and not _hold(tmp).exists()
+    assert f"残缺目录 gdrive:cold/decision_ledger/{DAY}：没有 OK 记号" in r.stderr and d.exists()
+    _set_chain(led, 7)
+    r = _run(world, "--date", "2026-11-18")
+    assert r.returncode == 0, r.stderr
+    assert f"删掉残缺目录 gdrive:cold/decision_ledger/{DAY}" in r.stderr and not d.exists()
+    assert "单调性通过：当前链是上一份 2026-11-17 的延续" in r.stderr
+
+
+def test_same_day_rerun_that_succeeds_rewrites_the_ok_marker(world):
+    tmp, led, remote = world
+    assert _run(world).returncode == 0
+    _set_chain(led, 3)
+    r = _run(world)
+    assert r.returncode == 0, r.stderr
+    assert "同一天重跑：先撤掉当天旧的 OK 记号" in r.stderr
+    ok = (remote / "cold/decision_ledger" / DAY / "OK").read_text()
+    assert ok.endswith(f"chain_sha256 {hashlib.sha256(_lines(3)).hexdigest()}\n") and "chain_lines 3" in ok
+
+
+def test_ok_marker_that_cannot_be_withdrawn_means_no_upload(world):
+    tmp, led, remote = world
+    assert _run(world).returncode == 0
+    before = _remote_files(remote)
+    _set_chain(led, 3)
+    n_calls = len(_calls(tmp))
+    r = _run(world, FAKE_DELETEFILE_FAIL="1")
+    assert r.returncode == 4 and "撤不掉当天旧的 OK 记号" in r.stderr and "没有上传" in r.stderr
+    assert _remote_files(remote) == before                                                    # 当天那份旧备份和它的 OK 原样
+    assert not any(" copy " in c or " copyto " in c for c in _calls(tmp)[n_calls:])
+
+
+def test_verify_failure_keeps_the_days_earlier_ok_marker(world):
+    """撤 OK 放在校验之后：校验没过时什么都不传、什么都不撤，当天先前那份好备份照样有效。"""
+    tmp, led, remote = world
+    assert _run(world).returncode == 0
+    before = _remote_files(remote)
+    n_calls = len(_calls(tmp))
+    r = _run(world, FAKE_VERIFY_FAIL="main")
+    assert r.returncode == 3
+    assert _remote_files(remote) == before and not _calls(tmp)[n_calls:]
+
+
+@pytest.mark.parametrize("nosha", [False, True], ids=["drive_sha", "download"])
+@pytest.mark.parametrize("how", ["sha_differs", "chain_deleted", "no_sha_in_ok"])
+def test_ok_that_does_not_match_its_chain_is_not_a_backup_and_holds(world, how, nosha):
+    """P3-1：OK 记的 chain_sha256 和目录里实际的链对不上（链被换、被删（Judge B1）、OK 里没有 sha256）：不是有效备份，
+    不当作上一份、不占名额、不删；写 HOLD，退出码 6，连跑几天结果一样。HOLD 在时有效备份一份都不删，残缺目录照常清理。
+    站长挪走那个目录、删掉 HOLD 之后照常清理。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", _lines(1))                                                  # 有效，最旧
+    _prev(remote, "2026-11-05", None, ok=False)                                              # 很旧的残缺目录
+    bad = _prev(remote, "2026-11-13", _lines(2))                                             # 本来会是“上一份”
+    if how == "sha_differs":
+        (bad / "chain.jsonl").write_bytes(_lines(1))
+    elif how == "chain_deleted":
+        (bad / "chain.jsonl").unlink()
+    else:
+        (bad / "OK").write_text("sha256_ok\n")
+    want = {"sha_differs": "目录里实际是", "chain_deleted": "目录里没有 chain.jsonl", "no_sha_in_ok": "没有 chain_sha256"}[how]
+    extra = {"FAKE_NO_SHA": "1"} if nosha else {}
+    for i, day in enumerate(("2026-11-16", "2026-11-17", "2026-11-18")):
+        r = _run(world, "--keep", "1", "--date", day, **extra)
+        assert r.returncode == 6, (day, r.stderr)
+        assert "OK 记号和目录里的 chain.jsonl 对不上" in r.stderr and want in r.stderr and "2026-11-13 不是有效备份" in r.stderr
+        assert "上一份 2026-11-13" not in r.stderr
+        assert "单调性通过：当前链是上一份 " + ("2026-11-01" if i == 0 else f"2026-11-{15 + i}") in r.stderr
+        assert (base / "2026-11-01").exists() and bad.exists()                               # 有效备份、对不上的目录都不删
+        assert "HOLD 标记还在" in r.stderr
+        st = _state(tmp)
+        assert st["exit_code"] == 6 and st["hold"] is True and st["pruned"] == [] and "2026-11-13" in st["hold_reason"] and want in st["hold_reason"]
+        assert not (base / "2026-11-05").exists()                                            # 残缺目录照常清理
+    assert "删掉残缺目录 gdrive:cold/decision_ledger/2026-11-05" in (tmp / "backup.log").read_text(encoding="utf-8")
+    shutil.rmtree(bad)                                                                        # 站长看过、挪走之后
+    _hold(tmp).unlink()
+    r = _run(world, "--keep", "1", "--date", "2026-11-19", **extra)
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-19"]
+    assert "现在有 1 份有效备份" in r.stderr
+
+
+def test_ok_markers_are_checked_by_downloading_when_drive_gives_no_sha256(world):
+    tmp, led, remote = world
+    for d, n in (("2026-11-12", 1), ("2026-11-13", 2)):
+        _prev(remote, d, _lines(n))
+    r = _run(world, "--keep", "1", FAKE_NO_SHA="1")
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in (remote / "cold/decision_ledger").iterdir()) == [DAY]
+    calls = _calls(tmp)
+    assert any(c.endswith("cat gdrive:cold/decision_ledger/2026-11-12/OK") for c in calls)
+    assert any(c.endswith("cat gdrive:cold/decision_ledger/2026-11-12/chain.jsonl") for c in calls)
+
+
+def test_second_instance_exits_7_without_touching_drive(world):
+    """P3-2：单实例锁。别人拿着锁：退出码 7、日志写明，没有任何 rclone 调用，Drive 上什么都没变，status.json 不写。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", None, ok=False)                                              # 很旧的残缺目录：动了 Drive 就会被删
+    sd = _state_dir(tmp)
+    sd.mkdir(parents=True)
+    with open(sd / "run.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        r = _run(world)
+    assert r.returncode == 7 and "另一个备份实例正在运行" in r.stderr
+    assert "另一个备份实例正在运行" in (tmp / "backup.log").read_text(encoding="utf-8")
+    assert _calls(tmp) == [] and sorted(p.name for p in base.iterdir()) == ["2026-11-01"]
+    assert not (sd / "status.json").exists()
+    r = _run(world)                                                                           # 锁放掉之后照常
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in base.iterdir()) == [DAY]
+
+
+def test_judge_c2_two_instances_at_once_the_later_one_exits_7_and_deletes_nothing(world):
+    """Judge C2：一个实例正在上传 2026-11-15（还没写 OK），另一个 --date 2026-11-17 的实例启动。原来后者把前者的目录当残缺目录删掉；
+    现在后者拿不到锁，退出码 7，前者正常完成。"""
+    import time
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-10", _lines(1))
+    a = subprocess.Popen(_argv(world, "--date", "2026-11-15"), env=_env(world, FAKE_COPY_SLEEP="4"),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.time() + 60
+        while not (base / "2026-11-15/chain.jsonl").exists():
+            assert a.poll() is None and time.time() < deadline, "第一个实例没有开始上传"
+            time.sleep(0.05)
+        assert not (base / "2026-11-15/OK").exists()                                         # 正在上传
+        r = _run(world, "--date", "2026-11-17")
+        assert r.returncode == 7 and "另一个备份实例正在运行" in r.stderr
+        assert (base / "2026-11-15").exists() and not (base / "2026-11-17").exists()
+        out, err = a.communicate(timeout=120)
+    finally:
+        if a.poll() is None:
+            a.kill()
+    assert a.returncode == 0, err
+    assert (base / "2026-11-15/OK").is_file()
+
+
+def test_docs_and_script_say_valid_backups_are_kept_under_hold():
+    """P3-3：HOLD 在时一份有效备份都不删（残缺目录照常清理）。"""
+    doc = (REPO / "docs/v2/ledger_drive_backup.md").read_text(encoding="utf-8").split("\n## 7. ")[0]   # 第 7 节是预登记，引用了旧措辞
+    s = SCRIPT.read_text(encoding="utf-8")
+    for text in (doc, s):
+        assert "一份旧备份都不删" not in text
+        assert "一份有效备份都不删（残缺目录照常清理）" in text
 
