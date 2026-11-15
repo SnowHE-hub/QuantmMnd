@@ -27,7 +27,9 @@ import { NOW_OK, ONLINE, P, ZONE, clockOf, modelOf, phoneAt } from './helpers'
 const root = join(__dirname, '..')
 const props = (b: Bundle, now = NOW_OK) => ({ bundle: b, clock: clockOf(b, now), sync: ONLINE, localZone: ZONE })
 const data = <T,>(b: Bundle, tree: string, name: string) => (JSON.parse(b.files[`${P}/${tree}/${name}`]) as { data: T }).data
-const widthOf = (el: Element) => parseFloat((el as HTMLElement).style.width)
+// 图形是内联 SVG：长度是 rect 的 width（百分比），位置是 x
+const widthOf = (el: Element) => parseFloat(el.getAttribute('width') ?? 'NaN')
+const xOf = (el: Element) => parseFloat(el.getAttribute('x') ?? 'NaN')
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
 
 beforeEach(() => cleanup())
@@ -146,10 +148,11 @@ describe('C10 图形和数字一致', () => {
     bars.forEach((b, i) => {
       const v = vals[i]
       expect(Number(b.getAttribute('data-value'))).toBe(v)
-      const fill = b.querySelector('[data-bar]') as HTMLElement
+      expect(b.tagName.toLowerCase()).toBe('svg')
+      const fill = b.querySelector('[data-bar]')!
       expect(near(widthOf(fill), (Math.abs(v) / maxAbs) * 50)).toBe(true)
-      // 正的往右长、负的往左长
-      expect(v >= 0 ? fill.style.left : fill.style.right).toBe('50%')
+      // 正的从中线往右长，负的往左长到中线为止
+      expect(near(v >= 0 ? xOf(fill) : xOf(fill) + widthOf(fill), 50)).toBe(true)
       expect(b.getAttribute('aria-label')).toContain(pct(v))
       expect(b.parentElement!.textContent).toContain(pct(v))
       expect(b.parentElement!.textContent).toContain(v > 0 ? '▲' : '▼')
@@ -196,11 +199,17 @@ describe('C10 图形和数字一致', () => {
     render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
     const rows = doc!.data!.page.holdings.filter((r) => r.weight_pct !== null)
     const sum = rows.reduce((a, r) => a + (r.weight_pct as number), 0)
+    expect(screen.getByTestId('holdings-stack').tagName.toLowerCase()).toBe('svg')
     const segs = Array.from(screen.getByTestId('holdings-stack').querySelectorAll('[data-bar]'))
     expect(segs.map((s) => s.getAttribute('data-key'))).toEqual(rows.map((r) => r.ticker))
+    let x = 0
     segs.forEach((s, i) => {
       expect(Number(s.getAttribute('data-value'))).toBe(rows[i].weight_pct)
-      expect(near(widthOf(s), ((rows[i].weight_pct as number) / Math.max(100, sum)) * 100)).toBe(true)
+      const w = ((rows[i].weight_pct as number) / Math.max(100, sum)) * 100
+      expect(near(widthOf(s), w)).toBe(true)
+      // 各段首尾相接
+      expect(near(xOf(s), x)).toBe(true)
+      x += w
     })
     const label = screen.getByTestId('holdings-stack').getAttribute('aria-label')!
     for (const r of rows) expect(label).toContain(`${(r.weight_pct as number).toFixed(1)}%`)
@@ -211,6 +220,7 @@ describe('C10 图形和数字一致', () => {
     const items = Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `示例${i}`, value: 10 + i }))
     const parts = stackParts(items)
     expect(parts.map((p) => p.cls)).toEqual(['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5', 'bg-c6'])
+    expect(parts.map((p) => p.fill)).toEqual(['fill-c1', 'fill-c2', 'fill-c3', 'fill-c4', 'fill-c5', 'fill-c6'])
     expect(parts[5]).toMatchObject({ key: '__rest', label: '其余 3 只', value: 15 + 16 + 17 })
   })
 
@@ -224,6 +234,7 @@ describe('C10 图形和数字一致', () => {
       expect(within(el).getByTestId('day-progress-text').textContent).toBe(`${x.before_visible}/${x.recorded}`)
       if (x.recorded > 0) {
         const bar = within(el).getByTestId('day-progress')
+        expect(bar.tagName.toLowerCase()).toBe('svg')
         expect([Number(bar.getAttribute('data-value')), Number(bar.getAttribute('data-max'))]).toEqual([x.before_visible, x.recorded])
         expect(near(widthOf(bar.querySelector('[data-bar]')!), (x.before_visible / x.recorded) * 100)).toBe(true)
         expect(bar.getAttribute('aria-label')).toBe(`结果可见前已记 ${x.before_visible}/${x.recorded}`)
@@ -238,6 +249,8 @@ describe('C10 图形和数字一致', () => {
       const imgs = screen.getAllByRole('img')
       expect(imgs.length).toBeGreaterThan(2)
       for (const x of imgs) expect((x.getAttribute('aria-label') ?? '').length).toBeGreaterThan(2)
+      // 图形都是手写的内联 SVG
+      for (const x of imgs) expect(x.tagName.toLowerCase()).toBe('svg')
     }
   })
 })

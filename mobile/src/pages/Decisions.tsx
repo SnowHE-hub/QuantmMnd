@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { DecisionDay, DecisionItem, SyncState, UsersDecisions } from '../contract/types'
 import { vUsersDecisions } from '../contract/validate'
-import { Progress } from '../components/charts'
+import { EmptyTrack, Progress } from '../components/charts'
 import { IconChevronDown, IconChevronRight } from '../components/icons'
 import { DocView, Note, PageHead, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
@@ -103,7 +103,7 @@ function DayRow({ day }: { day: DecisionDay }) {
           {day.recorded > 0 ? (
             <Progress done={day.before_visible} total={day.recorded} label={`结果可见前已记 ${day.before_visible}/${day.recorded}`} testId="day-progress" />
           ) : (
-            <span className="block h-1.5 w-full rounded-full border border-dashed border-line" role="img" aria-label="还没有记录" />
+            <EmptyTrack label="还没有记录" />
           )}
         </span>
         <span aria-hidden className="num mt-2.5 flex flex-wrap gap-1.5 text-micro">
