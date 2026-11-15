@@ -59,9 +59,9 @@ Remove-Variable s
 
 **先定主机名或 IP。** 手机访问网关用哪个地址，构建时的 `-PqmGwHost` 就填哪个，证书的 SAN 里也必须有它，三处要一致：
 
-- 推荐用一个固定的局域网地址：在路由器上给电脑做 DHCP 保留，或者用一个局域网主机名；
+- **D7 起只走 Tailscale**：地址就是这台电脑（WSL）的 tailnet 地址 `100.76.31.31`。2026-11-15 已按这个地址生成（SAN 是 `IP:100.76.31.31`，见《装机记录》），构建用 `-PqmGwHost=100.76.31.31 -PqmGwPort=8791`；
 - `-PqmGwHost` 只接受字母、数字、点、连字符，所以 IPv6 不行；
-- 可以给多个，用逗号分开，例如 `qm-gw.lan,192.168.1.20`。
+- 可以给多个，用逗号分开。下面例子里的 `qm-gw.lan,192.168.1.20` 是 D7 之前的写法；现在不用局域网地址（WSL 是 NAT 网络，局域网直连不可用），重新生成时写 `100.76.31.31`。
 
 **在 WSL 里**运行（`<仓库>` 是任意一个检出，脚本只读不写仓库）。终端要是交互式的，不要重定向输出：
 
@@ -88,8 +88,8 @@ bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1
 | `server.key` | 600 | 网关服务器私钥，**不加口令** |
 
 - 密钥类型：ECDSA P-256，签名 SHA-256。
-  - 网关自己带证书（`--tls-cert`、`--tls-key`）和 nginx 都只开 TLS 1.3；TLS 1.3 不限制证书的密钥类型，P-256 在 Python、nginx、Android 上都能用。
-  - 服务器私钥不加口令，因为网关和 nginx 启动时要直接读它；靠 600 权限和放在仓库外保护。
+  - 网关自己带证书（`--tls-cert`、`--tls-key`），只开 TLS 1.3；TLS 1.3 不限制证书的密钥类型，P-256 在 Python、Android 上都能用。
+  - 服务器私钥不加口令，因为网关启动时要直接读它；靠 600 权限和放在仓库外保护。
 - 输出目录要放在 **WSL 自己的文件系统**里，例如 `~/.config/qmm/tls`。
   - 脚本在生成任何私钥之前，先在输出目录里放一个空的探测文件，试着设成 600。
   - 设不成（例如 `/mnt/c` 这类 Windows 盘）就停下，**一个私钥都不生成**，明文私钥不会落到 NTFS 上。
@@ -107,40 +107,24 @@ bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1
    - `shred` 在 SSD 上擦不干净，在 WSL 的虚拟磁盘（vhdx 文件，底下也是 SSD）上同样擦不干净，删掉之后数据仍可能留在盘上，只能算尽力而为。
    - 这正是 CA 私钥要加口令的原因：就算没擦干净，没有口令也用不了。
    - 所以也不要让 `ca.key` 长期留在电脑上，备份完就删。
-3. `server.crt`、`server.key` 留在原地，给 nginx 或网关用（见下一节）。不要放进任何仓库，也不要复制到手机上。手机上只有打包进 App 的 `ca.crt`。
+3. `server.crt`、`server.key` 留在原地，给网关用（见下一节）。不要放进任何仓库，也不要复制到手机上。手机上只有打包进 App 的 `ca.crt`。
 
 **证书到期。** 服务器证书到期之前，要重新生成一整套，换到新目录里生成，再按 B1 到 B3 重新构建、装包，因为新的 CA 要打进 App。所以有效期宁可长一些。Android 对私有 CA 签的证书没有 398 天的上限，最长可以给 3650 天。
 
-### 网关怎么用这张证书（属于 A4，主控按 Judge 通过的版本部署；这里写清楚路径）
+### 网关怎么用这张证书
 
-**方式一：nginx 终止 TLS。** 这是 `deploy/mobile/README.md` 的默认方式，网关只听 `127.0.0.1:8791`。`gateway.env` 里不用加任何东西，证书写在 nginx 的 server 块里：
+**D7（2026-11-15）起只有一种方式：网关直连，自己终止 TLS 1.3，不经过 nginx。** 网关直接监听 tailnet 地址 `100.76.31.31:8791`，命令行带 `--tls-cert`、`--tls-key`。服务文件 `deploy/mobile/qmm-gateway.service` 里已经写好了这两个路径：
 
-```nginx
-listen 192.168.1.20:443 ssl;
-ssl_certificate     /home/lenovo/.config/qmm/tls/server.crt;
-ssl_certificate_key /home/lenovo/.config/qmm/tls/server.key;
-ssl_protocols       TLSv1.3;
-location /m/v1/ { proxy_pass http://127.0.0.1:8791; proxy_cache off; }
+```
+--host 100.76.31.31 --port 8791 --tls-cert /home/lenovo/.config/qmm/tls/server.crt --tls-key /home/lenovo/.config/qmm/tls/server.key
 ```
 
-`docs/v2/mobile_gateway.md` 第 9.2 节的 7 条一条都不能少：`limit_req`、门禁头、关访问日志、不改写路径等。这里只写了证书的部分。
+- `gateway.env` 里**不用**加证书路径，也**不用** `systemctl --user edit` 加覆盖（D7 之前的“方式二”要这样做，现在服务文件自己带了）。
+- 证书或私钥换了位置，就要改服务文件的这一行；只换内容（重新签发，同名放回原处）不用改。
+- 构建用 `-PqmGwHost=100.76.31.31 -PqmGwPort=8791`。
+- 部署步骤见下面第 4 步（A4）。
 
-**方式二：局域网直连网关，不经过 nginx。** 网关自己带证书，只收 TLS 1.3。网关程序**不读**环境变量里的证书路径，只认命令行的 `--tls-cert`、`--tls-key`，所以要分两处写：
-
-1. 在 `~/.config/qmm/gateway.env`（权限 600）里加三行：
-   ```
-   QM_MOBILE_GW_LISTEN=192.168.1.20
-   QM_MOBILE_GW_TLS_CERT=/home/lenovo/.config/qmm/tls/server.crt
-   QM_MOBILE_GW_TLS_KEY=/home/lenovo/.config/qmm/tls/server.key
-   ```
-2. 用 `systemctl --user edit qmm-gateway` 加一个覆盖，由 systemd 把这三个变量展开进命令行：
-   ```ini
-   [Service]
-   ExecStart=
-   ExecStart=/home/lenovo/miniforge3/envs/quantmind/bin/python -u -m quantmind.v2.mobile_gw serve --host ${QM_MOBILE_GW_LISTEN} --port 8791 --tls-cert ${QM_MOBILE_GW_TLS_CERT} --tls-key ${QM_MOBILE_GW_TLS_KEY} --production-ledger
-   ```
-
-这种方式下，构建要用 `-PqmGwPort=8791`。注意 WSL2 缺省是 NAT 网络，手机连不到 WSL 里的地址，要用 mirrored 网络模式或端口转发，这也属于 A4。
+**方式一（nginx 终止 TLS）不采用。** 那是 D7 之前的缺省做法：网关只听 `127.0.0.1:8791`，nginx 在前面终止 TLS、限速、查门禁头。仓库里从来没有 nginx 的配置。它原来负责的 7 条现在各自落在哪里，见 `docs/v2/mobile_gateway_d7.md` 第 5 节。
 
 ---
 
@@ -149,6 +133,132 @@ location /m/v1/ { proxy_pass http://127.0.0.1:8791; proxy_cache off; }
 写**一行**记录，放在你自己的密码管理器或纸上，**不进任何仓库，不贴进任何对话**。例如：
 
 > keystore 在 D:\qm_keys\qmm-release.p12，离线备份在 U 盘甲；CA 私钥（已加口令）只在 U 盘甲和加密盘乙上，电脑上已删；keystore 口令和 CA 口令是两个，都只在我的密码管理器里；只有我能读。
+
+---
+
+## 第 4 步（A4）：部署网关（D7：只走 Tailscale，网关直连 TLS）
+
+**什么时候做**：Judge 通过、主控同意之后，由站长本人做。主控和任何代理都不启动、不 enable 网关，不改 Tailscale 管理台。每一步都写了回滚。设计依据见 `docs/v2/mobile_gateway_d7.md`。
+
+### 4.1 先核对（只看，不改）
+
+在 WSL 里：
+
+```bash
+systemctl is-active tailscaled                     # active
+ip -4 addr show dev tailscale0                      # 有一行 inet 100.76.31.31/32
+loginctl show-user "$USER" -p Linger                # Linger=yes：用户级服务不用登录也在跑
+ls -l ~/.config/qmm/tls/server.crt ~/.config/qmm/tls/server.key     # server.key 是 -rw-------。只看权限，不要 cat
+grep -n instanceIdleTimeout /mnt/c/Users/lenovo/.wslconfig            # instanceIdleTimeout=-1：WSL 不会空闲关闭
+ss -ltn | grep -v -e '127\.0\.0\.' -e '\[::1\]'     # 列出所有不在回环地址上的监听，逐个确认都是自己知道的
+```
+
+`instanceIdleTimeout=-1` 只管“WSL 起来之后不空闲关闭”。**Windows 重启之后 WSL 不会自己起来**，要打开一次 WSL 终端（或者另外做一个登录时运行的计划任务），网关和定时任务才会跑。
+
+### 4.2 Tailscale 访问规则：只放行手机到这台电脑的 8791
+
+Tailscale 缺省让 tailnet 里的任何设备访问任何设备的任何端口。网关有设备签名，但这台电脑上以后可能还有别的服务监听在 tailnet 地址上（比如 8780），所以要在管理台把其余的全部关掉。
+
+1. **查手机的 tailnet 地址**：浏览器登录 Tailscale 管理台 <https://login.tailscale.com/admin/machines>（“Machines”页），手机那一行的 `100.x.y.z`；手机上的 Tailscale App 里也能看到。
+2. **打开策略文件**：管理台顶部的 **Access controls**（访问控制），地址 <https://login.tailscale.com/admin/acls/file>，选 JSON 编辑（“JSON editor”/“Edit file”）。
+3. **先把原来的全文复制下来**，存成电脑上的一个文本文件（例如 `D:\qm_keys\tailscale_policy_before.hujson`）。回滚时原样贴回去。
+4. **整个替换**成下面这段，把 `100.x.y.z` 换成第 1 步查到的手机地址，点 **Save**：
+
+```jsonc
+{
+  // QuantMind 手机网关（D7）：只放行“手机 → 这台电脑的 8791”。没有写的一律拒绝。
+  "hosts": {
+    "qm-pc":    "100.76.31.31",   // 这台电脑（WSL 里的 tailscaled）
+    "qm-phone": "100.x.y.z",      // 换成手机的 tailnet 地址
+  },
+  "acls": [
+    {"action": "accept", "src": ["qm-phone"], "dst": ["qm-pc:8791"]},
+  ],
+  "ssh": [],
+  // 保存时 Tailscale 会跑一遍下面的检查，不通过就不让保存
+  "tests": [
+    {"src": "qm-phone", "accept": ["qm-pc:8791"], "deny": ["qm-pc:22", "qm-pc:443", "qm-pc:5432", "qm-pc:8780", "qm-pc:8799"]},
+  ],
+}
+```
+
+要点：
+
+- **缺省的“全部放行”必须删掉。** 老的策略文件里是 `acls` 里的 `{"action": "accept", "src": ["*"], "dst": ["*:*"]}`；新建的 tailnet 可能写在 `grants` 里（`{"src": ["*"], "dst": ["*"], "ip": ["*"]}`）。上面是整个替换，两种都不会留下。
+- 规则只按方向放行：电脑回给手机的应答自动允许，不用另写。
+- 这样写之后，tailnet 里别的设备（比如以后加进来的笔记本）连不到这台电脑的任何端口，这台电脑也连不到它们；`ssh` 留空即关掉 Tailscale SSH。要加别的访问，再写一条明确的规则。
+- 手机重新登录 Tailscale 后地址可能变，要回来改 `qm-phone`。
+- 保存时如果提示 `tests` 的写法不对（管理台版本不同），把 `tests` 整段删掉再保存，用下面 4.3 的手工检查代替。
+
+### 4.3 验证访问规则生效
+
+1. **管理台预览**：Access controls 页的 **Preview rules**（预览）里选手机，只应看到 `100.76.31.31:8791` 一条。
+2. **手机上做反例**（最可靠，能证明“别的端口被挡”）：在 WSL 里临时开一个无害的监听，放在 tailnet 地址的另一个端口，目录是空的：
+   ```bash
+   d=$(mktemp -d); python3 -m http.server 8799 --bind 100.76.31.31 --directory "$d"
+   ```
+   手机连着 Tailscale（最好关掉 Wi-Fi 用流量），浏览器打开 `http://100.76.31.31:8799/`：
+   - **应该一直转圈，最后超时**（包被规则丢掉了）。
+   - 如果看到一个空的 “Directory listing” 页，说明规则没生效，回到 4.2 检查。
+   - 想确认这个检查本身有效，可以在第 4.2 步保存规则**之前**先做一次：那时应该能看到空目录页。
+   - 看完在 WSL 里按 Ctrl+C 停掉，再 `rmdir "$d"`。
+3. **正例**要等网关起来之后（4.5 第 5 条）。
+
+### 4.4 安装单元文件
+
+```bash
+cd ~/projects/qmv2-integration
+bash deploy/mobile/install.sh             # 只打印：前置条件里应该有“server.crt 存在”“server.key 存在，权限 600”
+bash deploy/mobile/install.sh --apply     # 复制两个单元文件，daemon-reload。不启动任何东西
+systemd-analyze --user verify ~/.config/systemd/user/qmm-gateway.service    # 可选：检查写法。提示找不到 tailscaled.service 是预期的（见下）
+```
+
+服务文件里的 `After=`/`Wants=tailscaled.service` 在用户单元里不起作用（用户的 systemd 看不到系统级的 tailscaled），写着是为以后改成系统单元准备的。真正保证顺序的是 `ExecStartPre`：每秒看一次 `tailscale0` 上有没有 `100.76.31.31`，最多等 120 秒；等不到这次启动算失败，10 秒后自动再来。
+
+### 4.5 启动和自检
+
+1. 启动：
+   ```bash
+   systemctl --user enable --now qmm-gateway.service
+   journalctl --user -u qmm-gateway -n 20 --no-pager
+   ```
+   应该看到 `wait_tailnet：100.76.31.31 已在 tailscale0 上`，和一行 `{"listening": "100.76.31.31:8791", "tls": true}`。
+2. 只监听了 tailnet 地址：
+   ```bash
+   ss -ltn | grep 8791                    # 只有 100.76.31.31:8791 一行；不能有 0.0.0.0:8791 或 *:8791
+   ```
+3. TLS 1.3，证书对：
+   ```bash
+   openssl s_client -connect 100.76.31.31:8791 -verify_ip 100.76.31.31 -CAfile ~/.config/qmm/tls/ca.crt -tls1_3 -verify_return_error -brief < /dev/null
+   ```
+   应该看到 `Protocol version: TLSv1.3` 和 `Verification: OK`。`ca.crt` 是公钥，可以用。
+4. 请求能到网关（没有签名，应该是 401）：
+   ```bash
+   curl -sS --cacert ~/.config/qmm/tls/ca.crt https://100.76.31.31:8791/m/v1/sync/latest; echo
+   ```
+   回一行 JSON，里面有 `"code": "unauthenticated"`。
+5. **一个不说话的连接不会挡住别人**（评审第 5 节第 6 条，可选）：
+   ```bash
+   (exec 3<>/dev/tcp/100.76.31.31/8791; sleep 15) &          # 连上就不动
+   time curl -sS -m 5 --cacert ~/.config/qmm/tls/ca.crt https://100.76.31.31:8791/m/v1/sync/latest; echo
+   ```
+   curl 应该马上回 401，不是等满 5 秒。那个不动的连接 10 秒后被网关断开。
+6. 手机：在自己的终端里 `pair` 生成配对码（输出不要贴进任何对话），App 配对、同步；App 的连通自检通过。手机浏览器打开 `https://100.76.31.31:8791/m/v1/sync/latest` 会提示证书不受信任（浏览器不认这张私有 CA），能看到这个提示就说明 8791 连得上。
+7. 再做一次 4.3 第 2 条的反例，确认 8791 以外仍然连不上。
+
+### 4.6 重启之后还在不在（建议上线当天做）
+
+- 只重启网关：`systemctl --user restart qmm-gateway`，再做 4.5 第 4 条。
+- 重启 tailscaled：`sudo systemctl restart tailscaled`，等 `tailscale status` 正常后再做 4.5 第 4 条。**这一项没有实测过**：理论上地址回来之后网关照常收连接；如果连不上，执行 `systemctl --user restart qmm-gateway`，并告诉主控，把它写进上线手册。
+- 整个 WSL 重启（`wsl --shutdown` 会停掉 WSL 里所有东西，包括定时任务，**只在没有任务在跑的时候做**）：重新打开 WSL 终端，一两分钟后 `systemctl --user status qmm-gateway` 应该是 active。
+
+### 4.7 回滚
+
+| 要撤的东西 | 怎么撤 |
+|---|---|
+| 网关 | `systemctl --user disable --now qmm-gateway.service` |
+| 访问规则 | 把 4.2 第 3 步存下的原文整个贴回 Access controls，Save |
+| 单元文件 | 删掉 `~/.config/systemd/user/qmm-*.service`，`systemctl --user daemon-reload` |
 
 ---
 
@@ -189,14 +299,16 @@ B2 其余各项（网络安全配置里只有一个 domain、包里没有 `PRIVA
 | keytool 问口令时，输入的字符显示在屏幕上；或者导出公钥证书失败 | 输出被重定向了，或者在 ISE、编辑器终端、transcript 里运行。关掉这个窗口，在普通 PowerShell 控制台里重跑；如果口令已经显示过，换一个口令重新生成 |
 | `只收 IPv4 地址和主机名` | SAN 不收通配符（`*.lan`）、IPv6、下划线 |
 | 手机提示“证书没有通过校验” | 手机用的地址不在 SAN 里；或者 App 是用另一张 CA 构建的；或者网关用的不是这次生成的 `server.crt`。先比对 B2 的指纹，再看 `openssl x509 -in server.crt -noout -ext subjectAltName` |
-| 手机提示“连不上” | 网络问题，不是证书问题：地址、端口、防火墙不对，或者 WSL2 的 NAT 挡住了（见方式二） |
-| 网关起不来，报 `监听局域网地址必须带 TLS` | 方式二少了 `--tls-cert` 或 `--tls-key`。检查 systemd 覆盖里的变量名，和 `gateway.env` 里的三行是否对得上 |
-| `openssl s_client` 报 `alert protocol version` | 客户端只开了 TLS 1.2。网关和 nginx 都只收 TLS 1.3 |
+| 手机提示“连不上” | 网络问题，不是证书问题：手机的 Tailscale 没开或没登录；访问规则里 `qm-phone` 的地址不对（4.2）；网关没起来（`journalctl --user -u qmm-gateway`）。WSL 是 NAT 网络，局域网地址本来就连不上，只能走 `100.76.31.31` |
+| 网关起不来，报 `不是本机地址就必须带 TLS` | 服务文件的 `ExecStart` 少了 `--tls-cert` 或 `--tls-key`（D7 之前的“方式二”要靠覆盖加，现在服务文件自己带；有旧的覆盖要删掉：`systemctl --user revert qmm-gateway`） |
+| 网关起不来，报 `这是局域网地址…加 --allow-lan` | `--host` 写成了局域网地址。D7 只用 `100.76.31.31` |
+| 网关起不来，日志里是 `wait_tailnet：等了 120 秒，tailscale0 上还没有 100.76.31.31` | tailscaled 没起来或没登录：`systemctl status tailscaled`、`tailscale status`。好了之后网关 10 秒内自己再试 |
+| `openssl s_client` 报 `alert protocol version` | 客户端只开了 TLS 1.2。网关只收 TLS 1.3 |
 
-自己核对网关握手：只信任这张 CA，并且主机名要对：
+自己核对网关握手：只信任这张 CA，并且地址要在 SAN 里：
 
 ```bash
-openssl s_client -connect 192.168.1.20:443 -servername qm-gw.lan -verify_hostname qm-gw.lan -CAfile ~/.config/qmm/tls/ca.crt -tls1_3 -verify_return_error -brief < /dev/null
+openssl s_client -connect 100.76.31.31:8791 -verify_ip 100.76.31.31 -CAfile ~/.config/qmm/tls/ca.crt -tls1_3 -verify_return_error -brief < /dev/null
 ```
 
 应该看到 `Protocol version: TLSv1.3` 和 `Verification: OK`。
