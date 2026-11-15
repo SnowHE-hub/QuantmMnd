@@ -48,7 +48,7 @@ FAKE_RCLONE = textwrap.dedent('''\
     argv = sys.argv[1:]
     with open(os.environ["FAKE_CALLS"], "a") as f:
         f.write(" ".join(argv) + "\\n")
-    VALUE = {"--log-level", "--format", "--separator"}
+    VALUE = {"--log-level", "--format", "--separator", "--config"}
     pos, flags, i = [], {}, 0
     while i < len(argv):
         a = argv[i]
@@ -195,7 +195,8 @@ def world(tmp_path):
     (bin_ / "rclone").chmod(0o755)
     (tmp_path / "fake").mkdir()
     (tmp_path / "shm").mkdir()
-    (tmp_path / "home").mkdir()
+    (tmp_path / "home/.config/rclone").mkdir(parents=True)
+    (tmp_path / "home/.config/rclone/rclone.conf").write_text("")                         # 站长的 rclone 配置在缺省位置（假的，空的）
     return tmp_path
 
 
@@ -214,7 +215,23 @@ def _run(tmp: Path, *args, **env) -> subprocess.CompletedProcess:
     args = list(args)
     if "--date" in args and "QM_BACKUP_TODAY" not in env:
         env["QM_BACKUP_TODAY"] = args[args.index("--date") + 1]
-    return subprocess.run(_argv(tmp, *args), capture_output=True, text=True, env=_env(tmp, **env), timeout=120)
+    return subprocess.run(_argv(tmp, *args), capture_output=True, text=True, env=_env(tmp, **env), timeout=120, stdin=subprocess.DEVNULL)
+
+
+def _run_tty(tmp: Path, *args, answer: str = "yes\n", **env) -> subprocess.CompletedProcess:
+    """在伪终端里跑（标准输入是终端），给 --accept-reset 的提示输入 answer。"""
+    args = list(args)
+    if "--date" in args and "QM_BACKUP_TODAY" not in env:
+        env["QM_BACKUP_TODAY"] = args[args.index("--date") + 1]
+    m, s = os.openpty()
+    p = subprocess.Popen(_argv(tmp, *args), stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_env(tmp, **env))
+    os.close(s)
+    try:
+        os.write(m, answer.encode())
+        out, err = p.communicate(timeout=120)
+    finally:
+        os.close(m)
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
 
 def _base(tmp: Path, remote: str = "gdrivecrypt") -> Path:
@@ -256,10 +273,15 @@ def _no_leak(tmp: Path, r: subprocess.CompletedProcess) -> None:
         if p.exists():
             texts[p.name] = p.read_text(encoding="utf-8")
     blobs = [p.read_bytes() for p in (tmp / "src").rglob("*") if p.is_file()]
+    needles = [*MARKS, (b"SALTMARK" + bytes(range(24))).hex()]
     if _base(tmp).exists():
         for d in _base(tmp).iterdir():
-            blobs += [b for k, b in _plain(tmp, d.name).items() if k != "OK"]
-    needles = [*MARKS, (b"SALTMARK" + bytes(range(24))).hex()]
+            got = _plain(tmp, d.name)
+            blobs += [b for k, b in got.items() if k != "OK"]
+            for line in got.get("OK", b"").decode(errors="replace").splitlines():   # 持仓库的出生标记只能在加密的 OK 里
+                parts = line.split()
+                if parts[:2] == ["meta", "holdings_birth"] and parts[2] != "none":
+                    needles += [parts[2], parts[2][:16]]
     sizes = set()
     for b in blobs:
         h = hashlib.sha256(b).hexdigest()
@@ -320,10 +342,12 @@ def test_backs_up_all_kinds_encrypted_and_leaves_sources_untouched(world):
     for m in MARKS:
         assert m.encode() not in raw
     ok = got["OK"].decode().splitlines()
-    assert ok[0].startswith("sha256_ok ") and len(ok) == len(ALL)
-    for line in ok[1:]:
+    files = [x for x in ok[1:] if not x.startswith("meta ")]
+    assert ok[0].startswith("sha256_ok ") and len(files) == len(ALL) - 1
+    for line in files:
         h, size, path = line.split(" ")
         assert hashlib.sha256(got[path]).hexdigest() == h and int(size) == len(got[path])
+    assert [x for x in ok if x.startswith("meta ")] == ["meta holdings_rows 1", "meta holdings_birth none"]   # 合成库没有迁移表和自增
     assert _tree(tmp / "src") == before                                                      # 源一个字节、一个时间戳都没变，也没多出文件
     assert not list((tmp / "shm").iterdir())                                                  # 明文快照删掉了
     st = _state(tmp)
@@ -333,6 +357,8 @@ def test_backs_up_all_kinds_encrypted_and_leaves_sources_untouched(world):
     _no_leak(tmp, r)
     calls = _calls(tmp)
     assert calls and all(FORCE in c for c in calls)                                          # B3：每一次调用都强制加密内容
+    assert all(c.startswith(f"--config {tmp}/home/.config/rclone/rclone.conf ") for c in calls)   # R2：明确用哪一份 rclone 配置
+    assert f"rclone 配置文件：{tmp}/home/.config/rclone/rclone.conf" in r.stderr
     assert any(" cryptcheck " in c for c in calls) and not any(" config" in c or " deletefile " in c for c in calls)
     assert not (tmp / "fake/gdrive").exists()
 
@@ -436,7 +462,9 @@ def test_restore_drill_with_real_chains_passes_verify_user(world):
         {"kind": "user_action", "item_id": f"pv:{digest[:16]}:{'0' * 16}", "decision_date": "2026-11-13", "did": "照做", "falsify": None,
          "fraction": None, "note": None, "act_deadline": "2026-11-14T07:00:00Z"})
     assert us.verify_user(root, "u01", None, main_rows=[], view_rows=Chain(root / "views").read())["ok"]
-    (tmp / "backup.conf").write_text(f"salt={root}/views/.salt\nusers_dir={root}/users\nviews_dir={root}/views\n")
+    db = tmp / "h2/holdings.sqlite"
+    _real_store(db, 3)
+    (tmp / "backup.conf").write_text(f"salt={root}/views/.salt\nusers_dir={root}/users\nviews_dir={root}/views\nholdings_db={db}\n")
     r = _run(tmp)
     assert r.returncode == 0, r.stderr
     R = tmp / "restore"
@@ -444,8 +472,18 @@ def test_restore_drill_with_real_chains_passes_verify_user(world):
     env = _env(tmp)
     dl = subprocess.run([env["QM_RCLONE"], FORCE, "copy", f"gdrivecrypt:{DESTP}/{DAY}", str(R)], env=env, capture_output=True, text=True)
     assert dl.returncode == 0, dl.stderr
-    chk = subprocess.run(["bash", "-c", "cd \"$1\" && awk 'NR > 1 {print $1 \"  \" $3}' OK | sha256sum -c", "_", str(R)], capture_output=True, text=True)
-    assert chk.returncode == 0, chk.stdout + chk.stderr
+    assert any(x.startswith("meta holdings_seq ") for x in (R / "OK").read_text().splitlines())   # OK 里有持仓库的元数据行
+    chk = subprocess.run(["bash", "-c", "cd \"$1\" && awk 'NR > 1 && $1 ~ /^[0-9a-f]{64}$/ {print $1 \"  \" $3}' OK | sha256sum -c", "_", str(R)],
+                         capture_output=True, text=True)                                        # 文档第 6 节第 2 步（第 11.1 节改过）
+    assert chk.returncode == 0 and chk.stdout.count(": OK") == 6, chk.stdout + chk.stderr
+    old = subprocess.run(["bash", "-c", "cd \"$1\" && awk 'NR > 1 {print $1 \"  \" $3}' OK | sha256sum -c --strict", "_", str(R)],
+                         capture_output=True, text=True)
+    assert old.returncode != 0                                                                  # 原来的 awk 会把 meta 行当成文件行
+    rdb = tmp / "restored.sqlite"
+    subprocess.run(["install", "-m", "600", str(R / "holdings/holdings.sqlite"), str(rdb)], check=True)
+    con = sqlite3.connect(rdb)
+    assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",) and con.execute("SELECT count(*) FROM lots").fetchone() == (3,)
+    con.close()
     rest = tmp / "restored_root"
     for sub in ("views", "users/u01"):
         (rest / sub).mkdir(parents=True)
@@ -575,13 +613,41 @@ def test_missing_or_non_crypt_remote_is_exit_8_and_does_nothing(world, remotes):
     assert _state(tmp)["exit_code"] == 8 and _state(tmp)["uploaded"] == ""
 
 
-@pytest.mark.parametrize("var", ["RCLONE_CRYPT_NO_DATA_ENCRYPTION", "RCLONE_CRYPT_FILENAME_ENCRYPTION", "RCLONE_CONFIG_GDRIVECRYPT_NO_DATA_ENCRYPTION",
-                                 "RCLONE_NO_DATA_ENCRYPTION"])
-def test_env_vars_that_weaken_crypt_are_refused(world, var):
+@pytest.mark.parametrize("var", ["RCLONE_CRYPT_NO_DATA_ENCRYPTION", "RCLONE_CRYPT_FILENAME_ENCRYPTION", "RCLONE_CRYPT_PASSWORD",
+                                 "RCLONE_NO_DATA_ENCRYPTION", "RCLONE_CONFIG_GDRIVECRYPT_NO_DATA_ENCRYPTION",
+                                 # Judge J15 里原来没拦住的 7 个
+                                 "RCLONE_CONFIG_GDRIVECRYPT_PASSWORD", "RCLONE_CONFIG_GDRIVECRYPT_PASSWORD2", "RCLONE_CONFIG_GDRIVECRYPT_REMOTE",
+                                 "RCLONE_CONFIG_GDRIVECRYPT_FILENAME_ENCRYPTION", "RCLONE_CONFIG_GDRIVECRYPT_TYPE", "RCLONE_CONFIG", "RCLONE_CONFIG_PASS",
+                                 # 别的 RCLONE_ 变量也一样
+                                 "RCLONE_TRANSFERS"])
+def test_every_rclone_env_var_is_refused_without_showing_its_value(world, var):
+    """R2：环境里有任何 RCLONE_ 开头的变量都拒绝运行，退出码 8，不调用 rclone；日志只写变量名，不写值。"""
     tmp = world
-    r = _run(tmp, **{var: "true"})
+    value = "SECRETVALUE-" + secrets.token_hex(6)
+    r = _run(tmp, **{var: value})
     assert r.returncode == 8 and var in r.stderr and "拒绝运行" in r.stderr
     assert _calls(tmp) == [] and not any((tmp / "fake").rglob("*"))
+    assert value not in r.stderr + r.stdout + (tmp / "backup.log").read_text(encoding="utf-8") + (_state_dir(tmp) / "status.json").read_text()
+
+
+def test_missing_rclone_config_is_exit_8_without_any_call(world):
+    tmp = world
+    (tmp / "home/.config/rclone/rclone.conf").unlink()
+    r = _run(tmp)
+    assert r.returncode == 8 and f"rclone 配置文件不存在：{tmp}/home/.config/rclone/rclone.conf" in r.stderr
+    assert _calls(tmp) == []
+
+
+def test_rclone_config_can_be_named_explicitly_and_is_logged(world):
+    tmp = world
+    other = tmp / "owner_rclone.conf"
+    other.write_text("")
+    (tmp / "backup.conf").write_text((tmp / "backup.conf").read_text() + f"rclone_config={other}\n")
+    r = _run(tmp, XDG_CONFIG_HOME=str(tmp / "elsewhere"))
+    assert r.returncode == 0, r.stderr
+    assert f"rclone 配置文件：{other}" in (tmp / "backup.log").read_text(encoding="utf-8")
+    assert all(c.startswith(f"--config {other} ") for c in _calls(tmp))
+    assert _run(tmp, "--rclone-config", "relative.conf").returncode == 2
 
 
 def test_crypt_remote_configured_without_data_encryption_still_gets_ciphertext(world):
@@ -599,10 +665,14 @@ def test_crypt_remote_configured_without_data_encryption_still_gets_ciphertext(w
 def test_script_never_touches_passwords_or_rclone_config():
     s = SCRIPT.read_text(encoding="utf-8")
     code = "\n".join(ln for ln in s.splitlines() if not ln.lstrip().startswith("#"))
-    for bad in ('"$RCLONE" config', "rc config", "config show", "config dump", "rclone.conf", "obscure", "RCLONE_CONFIG", "password", "--dump", " -vv",
+    for bad in ('"$RCLONE" config', "rc config", "config show", "config dump", "obscure", "RCLONE_CONFIG", "password", "--dump", " -vv",
                 "--log-level DEBUG", "--log-level INFO", "set -x", ".local/share/quantmind", "immutable=1"):
         assert bad not in code, bad
-    assert f'"$RCLONE" --log-level NOTICE {FORCE} "$@"' in code
+    assert f'"$RCLONE" --config "$RCONF" --log-level NOTICE {FORCE} "$@"' in code
+    # rclone 配置文件只检查存在、只传给 rclone、只写路径进日志，从不读内容
+    uses = sorted({m.group(0) for m in re.finditer(r'.{0,12}\$RCONF.{0,3}', code)})
+    for u in uses:
+        assert not re.search(r"(cat|grep|sed|awk|source|head|tail|<)\s+\"?\$RCONF", u), u
     assert len(re.findall(r'"\$RCLONE" (?!\])', code)) == 1                                   # 只有 rc() 一个调用入口（另一处是 [ -x ] 检查）
 
 
@@ -783,7 +853,7 @@ def test_partial_folders_are_never_deleted(world):
     assert _days(tmp) == ["2026-10-01", "2026-11-14", DAY]
     assert f"残缺目录 gdrivecrypt:{DESTP}/2026-10-01：没有 OK 记号，不当作有效备份，不自动删" in r.stderr
     assert _state(tmp)["partial"] == ["2026-10-01", "2026-11-14"] and _state(tmp)["pruned"] == ["2026-11-12"]
-    assert [c for c in _calls(tmp) if " purge " in c] == [f"--log-level NOTICE {FORCE} purge gdrivecrypt:{DESTP}/2026-11-12"]
+    assert [c.split(f"{FORCE} ", 1)[1] for c in _calls(tmp) if " purge " in c] == [f"purge gdrivecrypt:{DESTP}/2026-11-12"]
 
 
 def test_a_newer_valid_backup_never_gets_todays_backup_rotated_out(world):
@@ -827,6 +897,8 @@ def test_ok_that_does_not_match_its_folder_is_kept_and_blocks_pruning(world, how
 def test_deep_check_catches_same_size_content_change(world):
     tmp = world
     _seed(tmp, "2026-11-13")
+    r = _run(tmp, "--keep", "5", "--deep", "--date", "2026-11-14")                           # 没被动过：--deep 也通过（OK 里的 meta 行不算文件）
+    assert r.returncode == 0, r.stderr
     p = _base(tmp) / "2026-11-13/mapping/mapping.jsonl"
     b = bytearray(p.read_bytes())
     b[-2] ^= 0x01                                                                               # 字节数不变、内容变了
@@ -887,7 +959,7 @@ def test_judge_j1_replaced_salt_never_rotates_out_the_original(world):
     assert r.returncode == 9 and "盐和 2026-11-16 那份的不一样" in r.stderr and _state(tmp)["reset"] == ["salt_changed"]
     for day in ("2026-11-18", "2026-11-19"):
         r = _run(tmp, "--keep", "2", "--date", day)
-        assert r.returncode == 9 and "旧备份 2026-11-16" in r.stderr, r.stderr
+        assert r.returncode == 9 and "重置迹象（和 2026-11-16 那份比）" in r.stderr, r.stderr
         assert "2026-11-16" in _days(tmp) and _state(tmp)["pruned"] == []
     _no_leak(tmp, r)
     shutil.rmtree(_base(tmp) / "2026-11-16")                                                   # 站长确认之后手动挪走
@@ -928,7 +1000,7 @@ def test_judge_j3_holdings_replaced_by_an_empty_db(world):
     con.commit()
     con.close()
     r = _run(tmp, "--keep", "1")
-    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_emptied"] and "持仓库变空了" in r.stderr
+    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_emptied"] and "持仓库的业务表变空了" in r.stderr
     assert _days(tmp) == ["2026-11-15", DAY]
     _no_leak(tmp, r)
 
@@ -1005,3 +1077,263 @@ def test_no_leak_on_failure_paths(world):
     bad = _prev(tmp, "2026-11-13", {"salt/views.salt": b"SALTMARK"})
     (bad / "salt/views.salt").unlink()
     _no_leak(tmp, _run(tmp))
+
+
+# ---------------------------------------------------------------------------- R1 持仓库被真实路径重建或替换（第 11.1 节）
+def _real_store(db: Path, n_txn: int, start: int = 0) -> None:
+    """用真的 HoldingsStore 建库（或打开已有的），再写 1 个账户和 n_txn 组 lots、transactions（金额是合成的）。"""
+    from quantmind.v2.holdings.store import HoldingsStore
+    db.parent.mkdir(parents=True, exist_ok=True)
+    HoldingsStore(db)
+    c = sqlite3.connect(db)
+    now = "2026-11-10T10:00:00"
+    if start == 0:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(accounts)")}
+        if "boards" in cols:
+            c.execute("INSERT INTO accounts(name, style_preference, capital, boards, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                      ("示例账户", "稳健", float(AMOUNT), "MAIN", None, now, now))
+        else:
+            c.execute("INSERT INTO accounts(name, style_preference, capital, note, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                      ("示例账户", "稳健", float(AMOUNT), None, now, now))
+    for i in range(start, start + n_txn):
+        cur = c.execute("INSERT INTO lots(account_id, ticker, buy_date, shares, price, fees, origin, rationale, tags, note, created_at, updated_at) "
+                        "VALUES (1, '600519.SH', '2026-11-10', 100, 1500.5, 5, 'buy', NULL, '[]', '示例', ?, ?)", (now, now))
+        c.execute("INSERT INTO transactions(account_id, ticker, type, trade_date, price, shares, fees, lot_id, note, created_at) "
+                  "VALUES (1, '600519.SH', 'buy', '2026-11-10', 1500.5, 100, 5, ?, '示例', ?)", (cur.lastrowid, now))
+    c.commit()
+    c.close()
+
+
+def _holdings_only(tmp: Path, db: Path) -> None:
+    (tmp / "backup.conf").write_text(f"holdings_db={db}\n")
+
+
+def _set_birth(db: Path, when: str) -> None:
+    c = sqlite3.connect(db)
+    c.execute("UPDATE schema_migrations SET applied_at = ?", (when,))
+    c.commit()
+    c.close()
+
+
+@pytest.mark.parametrize("n_txn", [3, 40])
+def test_judge_j3b_holdingsstore_recreates_an_empty_db(world, n_txn):
+    """J3b：删掉库，HoldingsStore 发现库不在就新建一个（只有 schema_migrations 有行，大小和原来一样）：退出码 9，好备份保留。"""
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, n_txn)
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    db.unlink()
+    from quantmind.v2.holdings.store import HoldingsStore
+    HoldingsStore(db)
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9, r.stderr
+    assert {"holdings_emptied", "holdings_seq_regressed"} <= set(_state(tmp)["reset"])
+    assert _days(tmp) == ["2026-11-16", "2026-11-17"]
+    _no_leak(tmp, r)
+
+
+def test_judge_j3c_replaced_by_another_nonempty_db_of_similar_size(world):
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, 10)
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    db.unlink()
+    _real_store(db, 8)
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9 and "holdings_seq_regressed" in _state(tmp)["reset"] and "holdings_emptied" not in _state(tmp)["reset"]
+    assert _days(tmp) == ["2026-11-16", "2026-11-17"]
+
+
+def test_all_business_rows_deleted_in_place_is_emptied(world):
+    """只有“业务表变空”能发现：同一个库（出生标记、水位都没变），行被删光。schema_migrations 不算业务表。"""
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, 5)
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    c = sqlite3.connect(db)
+    for t in ("transactions", "lots", "accounts"):
+        c.execute(f"DELETE FROM {t}")
+    c.commit()
+    c.close()
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_emptied"]
+
+
+def test_replaced_by_a_bigger_other_db_is_caught_by_the_birth_marker(world):
+    """只有出生标记能发现：换成另一个库，行更多、水位更高、更大，但第一次迁移的时刻不同。"""
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, 5)
+    _set_birth(db, "2026-01-01T09:00:00")
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    db.unlink()
+    _real_store(db, 20)
+    _set_birth(db, "2026-11-17T09:00:00")
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_replaced"] and "出生标记" in r.stderr
+    assert _days(tmp) == ["2026-11-16", "2026-11-17"]
+    for text in (r.stderr, (tmp / "backup.log").read_text(encoding="utf-8"), json.dumps(_state(tmp))):
+        assert "2026-01-01T09:00:00" not in text and hashlib.sha256(b"2026-01-01T09:00:00").hexdigest()[:16] not in text
+    ok = _plain(tmp, "2026-11-16")["OK"].decode()
+    assert f"meta holdings_birth {hashlib.sha256(b'2026-01-01T09:00:00').hexdigest()}" in ok   # 只在加密的 OK 里，而且是哈希
+
+
+def test_old_copy_of_the_same_db_is_caught_by_the_watermark(world):
+    """只有水位能发现：换回同一个库的旧拷贝（出生标记相同、不是空的、大小相同），自增水位回退了。"""
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, 5)
+    shutil.copy(db, tmp / "old_copy.sqlite")
+    _real_store(db, 5, start=5)
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    shutil.copy(tmp / "old_copy.sqlite", db)
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_seq_regressed"] and "lots 表的自增水位" in r.stderr
+
+
+def test_legacy_ok_without_meta_falls_back_to_counting_the_old_db(world):
+    """旧格式的 OK（没有 meta 行）：这次 0 行时，下载那份库来数业务表的行数。"""
+    tmp = world
+    old = tmp / "old.sqlite"
+    _mkdb(old).close()
+    _prev(tmp, "2026-11-15", {"holdings/holdings.sqlite": old.read_bytes()})                   # _ok_text 不写 meta 行
+    db = tmp / "src/holdings.sqlite"
+    db.unlink()
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE positions (ticker TEXT, amount REAL, memo TEXT)")
+    c.commit()
+    c.close()
+    _holdings_only(tmp, db)
+    r = _run(tmp, "--keep", "1")
+    assert r.returncode == 9 and _state(tmp)["reset"] == ["holdings_emptied"]
+    assert any(c.endswith(f"cat gdrivecrypt:{DESTP}/2026-11-15/holdings/holdings.sqlite") for c in _calls(tmp))
+
+
+def test_normal_holdings_growth_with_the_real_store_is_not_a_reset(world):
+    tmp = world
+    db = tmp / "h/holdings.sqlite"
+    _real_store(db, 5)
+    _holdings_only(tmp, db)
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "1").returncode == 0
+    _real_store(db, 3, start=5)
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM transactions WHERE id = 1")                                          # 删一条也不算：水位不回退、不是空的
+    c.commit()
+    c.execute("VACUUM")
+    c.close()
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 0, r.stderr
+    assert _days(tmp) == ["2026-11-17"]
+
+
+# ---------------------------------------------------------------------------- P3-a、P3-c
+def test_todays_ok_missing_from_the_listing_is_confirmed_by_cat(world):
+    """P3-a：当天目录的列表漏了 OK，覆盖之前再 cat 一次，读到了 → 退出码 10，什么都不传。"""
+    tmp = world
+    assert _run(tmp).returncode == 0
+    before = _plain(tmp)
+    n = len(_calls(tmp))
+    r = _run(tmp, FAKE_LSF_DROP="OK")
+    assert r.returncode == 10 and "单独再读一次读到了" in r.stderr
+    assert _plain(tmp) == before and not any(" sync " in c or " copyto " in c for c in _calls(tmp)[n:])
+
+
+def test_user_chains_are_copied_before_the_views_chain(world):
+    """P3-c：先用户链、后视图链（第 10.1 节）。用垫片记下 cp 的顺序。"""
+    tmp = world
+    shim = tmp / "shim"
+    shim.mkdir()
+    (shim / "cp").write_text('#!/bin/bash\necho "$*" >> "$CP_LOG"\nexec /bin/cp "$@"\n')
+    (shim / "cp").chmod(0o755)
+    env = _env(tmp, CP_LOG=str(tmp / "cp.log"))
+    env["PATH"] = f"{shim}:{env['PATH']}"
+    r = subprocess.run(_argv(tmp), env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    order = ["views" if "/views/chain.jsonl" in ln else "users" for ln in (tmp / "cp.log").read_text().splitlines() if "chain.jsonl" in ln]
+    assert order == ["users", "users", "views"]
+
+
+# ---------------------------------------------------------------------------- P3-b --accept-reset（第 11.3 节）
+def _salt_reset(tmp: Path) -> None:
+    """J1 的开头：11-16 正常备份；换掉盐；11-17 报退出码 9。"""
+    assert _run(tmp, "--date", "2026-11-16").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "1").returncode == 9
+
+
+def test_accept_reset_makes_today_the_baseline_and_rotation_resumes(world):
+    tmp = world
+    _salt_reset(tmp)
+    n = len(_calls(tmp))
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 0, r.stderr
+    assert "salt_changed" in r.stderr and "输入 yes" in r.stderr and "站长确认了这些变化" in r.stderr
+    assert not any(" sync " in c or " copyto " in c for c in _calls(tmp)[n:])                 # 不上传新东西
+    assert (_state_dir(tmp) / "baseline").read_text().startswith("baseline=2026-11-17\n")
+    assert _days(tmp) == ["2026-11-17"] and _state(tmp)["pruned"] == ["2026-11-16"] and _state(tmp)["baseline"] == "2026-11-17"
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "1")                                         # 之后的 cron 照常
+    assert r.returncode == 0, r.stderr
+    assert _days(tmp) == ["2026-11-18"]
+
+
+def test_accept_reset_needs_the_word_yes(world):
+    tmp = world
+    _salt_reset(tmp)
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1", answer="y\n")
+    assert r.returncode == 9 and "没有输入 yes" in r.stderr
+    assert not (_state_dir(tmp) / "baseline").exists() and _days(tmp) == ["2026-11-16", "2026-11-17"]
+
+
+def test_accept_reset_cannot_run_without_a_terminal(world):
+    """cron 和管道的标准输入不是终端：退出码 2，一次 rclone 都不调用。"""
+    tmp = world
+    _salt_reset(tmp)
+    n = len(_calls(tmp))
+    r = subprocess.run(_argv(tmp, "--accept-reset", "--date", "2026-11-17"), capture_output=True, text=True, timeout=120,
+                       env=_env(tmp, QM_BACKUP_TODAY="2026-11-17"), input="yes\n")
+    assert r.returncode == 2 and "只能由站长在终端里交互运行" in r.stderr
+    assert _calls(tmp)[n:] == [] and not (_state_dir(tmp) / "baseline").exists()
+
+
+def test_accept_reset_needs_a_valid_backup_today(world):
+    tmp = world
+    _salt_reset(tmp)
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-18")
+    assert r.returncode == 2 and "还没有带 OK 的备份" in r.stderr and not (_state_dir(tmp) / "baseline").exists()
+
+
+def test_accept_reset_with_nothing_to_accept_changes_nothing(world):
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-16").returncode == 0
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-16")
+    assert r.returncode == 0 and "不需要确认" in r.stderr and not (_state_dir(tmp) / "baseline").exists()
+
+
+def test_baseline_lets_a_later_cron_run_rotate_out_older_backups(world):
+    """--keep 2：确认那天还不用轮换；第二天 cron 轮换到基线之前的那份（原盐）时不再比对，照常删掉。没有基线就会一直退出码 9。"""
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "2").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2")
+    assert r.returncode == 0, r.stderr
+    assert _days(tmp) == ["2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "2")
+    assert r.returncode == 0, r.stderr
+    assert _days(tmp) == ["2026-11-17", "2026-11-18"] and _state(tmp)["pruned"] == ["2026-11-16"]
+
+
+def test_baseline_only_covers_backups_older_than_it(world):
+    """基线之后再出现的重置迹象照样报 9：基线只让更早的备份不再比对。"""
+    tmp = world
+    _salt_reset(tmp)
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1").returncode == 0
+    (tmp / "src/ledger/users/u01/chain.jsonl").write_text("")
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "1")
+    assert r.returncode == 9 and "not_continued:users/u01/chain.jsonl" in _state(tmp)["reset"]
+    assert _days(tmp) == ["2026-11-17", "2026-11-18"]

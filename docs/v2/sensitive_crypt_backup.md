@@ -97,17 +97,23 @@ users_dir=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger/user
 views_dir=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger/views
 # mapping=      （W7 个人映射还没实现；实现后填它的路径）
 holdings_db=/home/lenovo/.local/share/quantmind/personal/holdings.sqlite
+# rclone_config=/home/lenovo/.config/rclone/rclone.conf   （缺省就是这一份；脚本只检查它存在、把路径写进日志，不读内容）
 ```
 
 - 只配置**已经存在**的类别：配置了但不存在会退出码 2。例如用户链的开关还没打开时 `users/` 不存在，就先不写 `users_dir`；盐在第一次有人看过视图之后才有。
 - 配置文件权限设成 600：`chmod 600 ~/.config/qm-sensitive-backup.conf`。
+- **W7 个人映射**（第 11.3 节 d）：`mapping` 配成单个 `.jsonl` 文件时，脚本按“只追加”检查它是不是上一份的延续。W7 如果实现成**每次整个重写**这个文件，每次都会报 `not_continued:mapping/<文件名>`、退出码 9。处理办法：W7 实现成一条链（`mapping` 配成链目录，只追加）；或者每次确认是正常重写之后，用 `--accept-reset` 接受（第 7 节）。
+- 跑 cron 的环境里不要设任何 `RCLONE_` 开头的环境变量：有就退出码 8（第 11.2 节）。
 
 ## 2. 用法
 
 ```
 bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecrypt] [--dest-path quantmind_sensitive] [--keep 30]
      [--salt <文件>] [--users-dir <目录>] [--views-dir <目录>] [--mapping <文件或目录>] [--holdings-db <文件>] [--date YYYY-MM-DD] [--log <文件>] [--deep]
+     [--rclone-config <文件>] [--accept-reset]
 ```
+
+- `--accept-reset` 只能在终端里交互运行，见第 7 节“退出码 9 怎么处理”。
 
 - 备份到 `<remote>:<dest_path>/<悉尼日期>/`，例如 `gdrivecrypt:quantmind_sensitive/2026-11-16/`。`--date` 只能是今天或以后，过去的日期退出码 2（第 9 节）。**第 10 节起改成只能是今天**（缺省就是今天），将来的日期也是退出码 2。
 - 当天已经有一份带 OK 的备份时退出码 10，什么都不传；要重做，先手动把那份挪走（第 10.4 节 S5）。
@@ -161,7 +167,7 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
    install -d -m 700 /dev/shm/qm_restore
    rclone copy gdrivecrypt:quantmind_sensitive/<日期> /dev/shm/qm_restore
    ```
-2. 核对：`cd /dev/shm/qm_restore && awk 'NR > 1 {print $1 "  " $3}' OK | sha256sum -c`，每行都应是 `OK`。
+2. 核对：`cd /dev/shm/qm_restore && awk 'NR > 1 && $1 ~ /^[0-9a-f]{64}$/ {print $1 "  " $3}' OK | sha256sum -c`，每行都应是 `OK`。（第 11.1 节起 OK 里还有以 `meta ` 开头的持仓库元数据行，这个 awk 只取文件行；原来的 `awk 'NR > 1 …'` 会把元数据行也交给 sha256sum。）
 3. 持仓库：先停掉用它的服务（api_server、网关），把现在的库改名留着（不删），再 `install -m 600 holdings/holdings.sqlite <配置里的 holdings_db>`，然后 `python -c "import sqlite3; print(sqlite3.connect('<路径>').execute('PRAGMA integrity_check').fetchone())"` 应为 `('ok',)`。
 4. 盐：`install -m 600 salt/views.salt <账本>/views/.salt`（只在盐丢了的时候；盐换了，旧的视图事件就验证不了）。
 5. 用户链：只在 `users/<uid>/` 丢了或坏了的时候，把现在的目录改名留着，再把 `chain.jsonl`、`head.json` 拷回去，权限 600；然后在一个副本上跑账本的 `verify`。`index/` 不用拷，会重建。
@@ -180,7 +186,7 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 | `run_at` | 结束的悉尼时间 |
 | `date` | 备份日期（目录名） |
 | `dest` | 例如 `gdrivecrypt:quantmind_sensitive` |
-| `exit_code` | 退出码（0.4） |
+| `exit_code` | 退出码（第 10.5 节，第 11.4 节补充） |
 | `uploaded` | 这次上传到的目录；没上传是空串 |
 | `items` | 这次备份的类别名，例如 `["salt", "users", "holdings"]` |
 | `files` | 这次备份的文件个数 |
@@ -190,10 +196,20 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 | `counts` | 每一类的文件个数，例如 `{"salt": 1, "users": 4, "views": 2, "holdings": 1}`（第 10.2 节） |
 | `reset` | 重置迹象，例如 `salt_changed`、`not_continued:users/u01/chain.jsonl`、`missing:users/u02/head.json`、`holdings_emptied`、`holdings_shrunk`（第 10.2 节） |
 | `skipped` | 没有复制的链目录：没有 `.lock` 的、符号链接的（第 10.4 节 S7） |
+| `baseline` | 站长用 `--accept-reset` 确认过的基线日期；没有是空串（第 11.3 节 b） |
+
+`reset` 里第 11.1 节新增的两个代码：`holdings_replaced`（持仓库的出生标记变了：库被重建或换掉）、`holdings_seq_regressed`（某张表的自增水位变低：换成了旧拷贝或别的库）。`holdings_emptied` 现在只看业务表（不算 `schema_migrations`）。
 
 不含任何文件内容、大小、哈希、金额。健康摘要建议：`exit_code` 不为 0，`partial`、`invalid`、`reset`、`skipped` 不为空，`counts` 里某一类是 0，或者 `run_at` 超过 26 小时没更新，就提示。
 
 **退出码 9 怎么处理（站长本人）**：`reset` 列出的是这次的数据和以前某份备份对不上的地方（盐换了、链被改写或截短、文件不见了、持仓库变空或变小一半）。先弄清楚源为什么变了；必要时按第 6 节从那份旧备份恢复。确认现在的数据是对的之后，把那些旧备份手动挪走或删掉（`rclone purge gdrivecrypt:quantmind_sensitive/<日期>`），轮换才会继续。脚本删每一份旧备份之前都会再比一次，所以就算“上一份”已经是变了之后的那份，变之前的备份也不会被自动删掉。
+
+第 11.3 节 b 起，不用逐份手动删，也可以**确认基线**：
+1. 在终端里（不是 cron）运行：`bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_sensitive_crypt.sh --accept-reset`（合入之后才有这个路径）。
+2. 它不上传新东西，要求今天已经有一份有效备份（就是报了退出码 9 的那份）。它下载这份备份、核对完整，再列出和以前备份比有哪些变化（只有类别和路径）。
+3. 确认是有意的，就输入 `yes`。脚本在 `~/.local/state/qm-sensitive-backup/baseline` 记下今天的日期，然后照常轮换；以后早于这个日期的备份按 keep 轮换，不再比对。输入别的，什么都不改（退出码 9）。
+4. 标准输入不是终端时（cron、管道），`--accept-reset` 直接退出码 2，什么都不做，所以 cron 不会误触发它。
+5. 基线之后再出现的变化照样报退出码 9。
 
 **残缺目录怎么处理（站长本人）**：`partial` 里的目录是某次上传没有完成留下的。如果它是“当天重跑失败”留下的，里面可能还有那天大部分完整的数据。确认不需要之后再删：`rclone purge gdrivecrypt:quantmind_sensitive/<日期>`。脚本不会自动删它们。
 
@@ -231,6 +247,22 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 - 当天目录的检查用 `lsf -R --files-only`：残缺目录的文件可能都在子目录里。
 - “持仓库变空”只在这次快照 0 行时才去下载那份旧的持仓库数行数，下载到快照目录里，数完就删。
 - 测试里的“今天”：`QM_BACKUP_TODAY` 缺省是测试的 `DAY`，给了 `--date` 时就用那一天。
+
+### 第 11 节的实现（Judge 复核 ada1502 之后）
+
+按第 11 节实现，和预登记相比没有改动。补充的细节：
+
+- 持仓库元数据由快照那一步的同一段 Python 算（快照库上算，不碰源库），写进临时文件，再拼到 OK 末尾；日志、status.json 里没有它们的值。`--accept-reset` 时对下载回来的今天那份库重新算一遍。
+- “先查完、再删”：上一份和每一份要删的旧备份去重后逐一比对，全部比完才决定删不删。
+- `--accept-reset` 的提示和 `yes` 走标准错误和标准输入（终端）；基线文件写成先写临时文件再改名。
+- 用真 rclone（v1.75.2）在完全隔离的环境里复现了 J15 没拦住的 7 个变量（`env -i`、临时 HOME、临时配置、只用本地路径）：换口令、换第二口令之后上传成功，但只用站长的配置读不回来；换底层位置后文件去了别处；关掉文件名加密后底层出现明文文件名；改类型后 `listremotes` 显示 `local`；`RCLONE_CONFIG` 在没有 `--config` 时生效，**有 `--config` 时用的是 `--config` 那一份**；`RCLONE_CONFIG_PASS` 被静默接受。同一个隔离环境里用记录调用的包装程序跑脚本：7 个变量都是退出码 8，rclone 一次都没被调用，日志里有变量名、没有值。探针和输出：`~/c3_scratch/cr4_rc_env.sh`、`cr4_rc_env.out`。
+
+### 第 11 节之后的已知局限
+
+- “换成同一个库的旧拷贝，而且旧拷贝的自增水位不低于上一份”这种情况发现不了（Judge 也认为可以不管）。
+- 没有 `schema_migrations` 的库（不是 `HoldingsStore` 建的）出生标记是 `none`，只靠行数、大小、水位。
+- 旧格式（第 11 节之前）的 OK 没有元数据行：和它们比时，出生标记和水位比不了，行数在需要时下载那份库来数。
+- 基线文件在本机状态目录里；换电脑后要重新确认一次。
 - 快照目录名是 `qm_sensitive_backup.<进程号>.<随机>`；拿到单实例锁之后，删掉进程号已经不在、属于本用户的旧目录。
 
 ## 9. 预登记补充（2026-11-15，先于代码提交）：残缺目录一律不自动删，过去的日期不备份
