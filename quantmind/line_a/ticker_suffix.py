@@ -11,6 +11,7 @@
    bp、bps、人民币、美元、港元、RMB、shares）：那是“名称 + 数量”。
 
 名称比对两边都先做 NFKC（第二次补充第 7 条）：lake 的“万科Ａ”和文字里的“万科A”算同一个名称。文字本身不改，只在原文代码的位置上插入后缀。
+全角字母和数字在别的语境里不误补：代码边界把全角字母、数字和半角的一样看待，单位也按 NFKC 后比对（“ＲＭＢ”算单位）。
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ from functools import lru_cache
 from pathlib import Path
 
 _STOCK = re.compile(r"^(\d{6})\.(SH|SZ|BJ)$")
-_CODE = re.compile(r"(?<![0-9A-Za-z_.])(\d{6})(?![0-9A-Za-z_]|\.[0-9A-Za-z])")
+# 代码边界：全角字母、数字、下划线、句点和半角的一样看待；全角数字写的不算代码（第 7 条）
+_CODE = re.compile(r"(?<![0-9A-Za-z_.０-９Ａ-Ｚａ-ｚ＿．])([0-9]{6})(?![0-9A-Za-z_０-９Ａ-Ｚａ-ｚ＿]|[.．][0-9A-Za-z０-９Ａ-Ｚａ-ｚ])")
 _WS = " \t\u3000"                                   # 空格、制表符、全角空格；不含换行
 _UNIT = re.compile(r"[ \t\u3000]*(?:千元|人民币|美元|港元|元|块|万|亿|股|手|份|%|％|点|个|只|家|笔|条|天|日|年|月|周|倍|人|户|次|吨|张|号"
                    r"|(?i:bps|bp|rmb|shares?)(?![A-Za-z]))")
@@ -85,7 +87,7 @@ def add_suffix(text: str, wl: dict) -> tuple[str, list[tuple[str, str]]]:
         if opened:
             before = before[:-1].rstrip(_WS)
         if _nf(before).endswith(forms):                                              # 名称 代码 / 名称（代码）；先去空白再归一化
-            ok = after.lstrip(_WS)[:1] in tuple(_CLOSE) if opened else not _UNIT.match(after)
+            ok = after.lstrip(_WS)[:1] in tuple(_CLOSE) if opened else not _UNIT.match(_nf(after[:20]))
         else:
             a = after.lstrip(_WS)
             if a[:1] in tuple(_OPEN):                                                 # 代码（名称）

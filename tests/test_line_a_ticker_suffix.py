@@ -283,3 +283,17 @@ def test_full_and_half_width_names_both_get_the_suffix_in_place(text):
 ])
 def test_full_width_text_in_other_contexts_is_not_suffixed(text):
     assert add_suffix(text, NF_WL) == (text, [])
+
+
+# 第 7 条：原来就有的全角误补，一并收紧（只往少补的一侧）
+@pytest.mark.parametrize("text", [
+    "贵州茅台 600519５", "１600519 贵州茅台", "贵州茅台 600519Ａ股", "贵州茅台 600519．SH", "贵州茅台 600519 ＲＭＢ", "贵州茅台 600519ｓｈａｒｅｓ",
+    "贵州茅台 600519 ％", "贵州茅台 ６００５１９", "贵州茅台 600519　ｂｐ", "Ａ600519 贵州茅台", "贵州茅台 600519＿1", "贵州茅台（600519ａ）",
+])
+def test_full_width_letters_and_digits_next_to_a_code_are_not_suffixed(text):
+    assert add_suffix(text, WORST) == (text, [])
+
+
+def test_full_width_punctuation_still_separates():
+    assert add_suffix("贵州茅台 600519，宁德时代（300750）。", WORST)[0] == "贵州茅台 600519.SH，宁德时代（300750.SZ）。"
+    assert add_suffix("贵州茅台 600519.SH．", WORST) == ("贵州茅台 600519.SH．", [])
