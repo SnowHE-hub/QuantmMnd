@@ -249,6 +249,24 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/app_b5/replay/{s2.sh,s2.log,p27.sh,p27.log}`、`~/c3_scratch/app_b5/gate/{run_s2.sh,measure_s2.out,run_p27.sh,measure_p27.out}`、`~/c3_scratch/app_b5/{chk_p27.py,chk_p27.out}`、变异 `~/c3_scratch/app_b5/{mut_s2.py,mut_p27.py}`（输出 `mut_s2b.out`、`mut_p27.out`）。
 
+### 2.12 事后改动 29：带后缀的代码前后是金额的写法时照常拦（生产影响的核对）
+
+规则见预登记事后改动 29 和《隐私闸对照表》第 3 节。来由是 Judge D9 的建议项 S-2：`金额 600519.SH`、`市值：600519.SH`、`600519.SH 元`、`cash 600519.SH`、`市值 853492.BJ` 这类写法在 `df2ff1b` 上过闸。
+
+**verify 会重查旧事件。** `chain.py` 的 `_verify` 对链上每一条事件重新调用 `assert_clean`（除 `hash`、`prev_hash` 外的全部字段），用的是**当前**的规则。所以隐私闸每次收紧，写入时合规的旧事件只要被新规则多拦一条，主链 verify 就会失败（退出码 4，`status.json` 记 `verify_ok` 假）。测试 `test_p29_verify_rechecks_old_events_with_the_current_rules` 锁住这个行为；这次的核对结果是旧事件一条都不受影响：
+
+- **生产主链的副本**（只读复制到临时目录，2026-11-16 00:16；06:20 在 `0ffa684` 上又核一遍，相同）：主链 39 条、回放链 `replay_t052/` 33 条，新规则下 `verify` 都是 ok，errors 空；逐条过总检查，`df2ff1b` 拒绝 0、新规则拒绝 0。账本目录下没有别的链（用户链、views 链还没有建）。
+- **冻结逐日重放**（同 2.7 到 2.11 节的只读沙盒和 13 个决策日，10-22 到 11-13，是现在有真实冻结来源的全部交易日）：integration `df2ff1b` 对分支 `67678ca`（规则的代码），加了公开函数 `is_listed_code` 之后的 `0ffa684` 又重放一遍，两次结果相同；时钟钉在 2026-11-15T00:00Z，代码版本 `3127911`、`df2ff1b` 各一遍。两遍都是：退出码逐日相同（12 天 3，11-13 是 0），标准输出、标准错误逐日相同，两份账本目录 46 个文件 `diff -r` **逐字节相同**（65 条记录，1861619 字节，2996 个条目，42 处“〔已隐去〕”；`chain.jsonl` 的 sha256 前 16 位两边都是 `6b110fc7c4c09421`、`6179dc38c6ce8f40`）。没有任何一处改变，所以没有要逐条解释的。重放只写临时目录，生产账本 `chain.jsonl` 的修改时间前后都是 11-13 11:20。
+- `measure_all`、lake 全部代码、误伤率、Line A `5fbf987` 的抽查见《隐私闸对照表》第 5 节。
+- 回归：`tests/v2` 全量（`-m 'not integration'`，经 `heavy_run.sh` 限 4G），`df2ff1b` 对分支 `0ffa684`，junit 逐条比对：`df2ff1b` 3753 条（3720 过、26 败、7 跳过），分支 4176 条（4143 过、26 败、7 跳过）；**新增失败 0、消失的失败 0**，两边的 26 条失败是同一批。只在分支上有的 426 条是 424 条 `p29` 测试加 `test_hotfix_exchange_suffix_makes_any_six_digits_a_code` 的 2 个新参数；只在 `df2ff1b` 上有的 3 条是这条测试挪走的 3 个旧参数。那 26 条失败不是代码的问题，是这次回归的跑法造成的：两边都是在 `git archive` 解出来的目录里跑的，没有 `.git`，`tests/v2/test_decision_users.py` 的 25 条要 `git show 6851bf3:…` 取旧实现来比对（退出码 128），`tests/v2/test_install_prep.py::test_gen_ca_refuses_repo_paths_existing_files_and_bad_names` 要认出“仓库里的路径”。在真正的 git 检出里重跑这两个文件：`df2ff1b` 214 条全过，分支 `0ffa684` 214 条全过。任务书说的基线失败（2 个缺 fitz、1 个 t030_gpu）不在 `tests/v2` 里，这次没有跑到，也没有出现。
+
+**两条要记住的后果**：
+
+1. 号段表里没有的新号段，带后缀也会让那一段冻结记 missing（事后改动 29.3 的代价，测试 `test_p29_ticker_outside_the_range_table_makes_the_section_missing`）。交易所开新号段时先补表，再跑一遍“lake 全部代码带后缀 0 拒绝”的核对。
+2. 生成文字时代码前面不要紧挨金额、市值、资金、成本这类词，后面不要紧跟元、万、亿；股票写成“名称（代码.后缀）”。冻结时理由和备忘走 `scrub`，这种写法会被遮成“〔已隐去〕”（不会让整段失败）；`ticker`、`item_id`、导出文件里没有经过 `scrub` 的字段命中时是整条拒绝。
+
+脚本和输出在仓库外：`~/c3_scratch/pg29_replay.sh`（输出在 `~/c3_scratch/pg29w/replay/out`）、`~/c3_scratch/pg29_chk.py`（`pg29w/chk.out`）、`~/c3_scratch/pg29_probe.py`、`~/c3_scratch/pg29_batch.sh`（`pg29w/batch.log`、`pg29w/reg/junit_{base,head}.xml`、`pg29w/measure_p29.out`）、变异 `~/c3_scratch/pg29_mut.py`（`pg29w/mut.out`）。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
