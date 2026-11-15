@@ -3,7 +3,8 @@
 顺序是定死的：先算好并检查比例版，再写旁路事件，最后才发布文件。事件写不成就不发布（W19.2 第 6 条）。
 出错时只留异常的类型，不留消息：消息里可能带账户名或持仓内容。标准输出只有状态、数据日和是否发布。
 
-金额版（C12，预登记 W23、W23.1）：第三个开关打开时，先确认本进程不可转储，在比例版之后、写事件之前算好并检查金额版，
+金额版（C12，预登记 W23、W23.1、W23.3）：第三个开关打开时，在打开持仓库之前先确认本进程不可转储（不行就定为这一次不产出金额），
+在比例版之后、写事件之前算好并检查金额版，
 写事件前做事件的结构断言和按数值的边界断言，比例版发布之后再写金额版（补齐到定长）。金额版只写内存文件系统，
 不进账本、不进比例版、不进标准输出和 last_run.json；写失败、开关关掉时连临时文件一起删。
 """
@@ -246,24 +247,28 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
     now = clock()
     with_amounts = amounts_enabled(env)
     cleanup_err = _clean_amounts(d, keep_file=with_amounts)              # 临时文件每次都清；开关关了连金额版一起删（docs 9.1）
+    # 是否产出金额在打开持仓库之前就定下（W23.3 第 4 条）：进程不可转储才产出（W23.1 第 1 条）。定为不产出之后，金额版一律 failed
+    produce = with_amounts and _harden()
     try:
         store = (open_store or _open_store)()
         acct = pick_account(store, account or env.get(ENV_ACCOUNT)) if store is not None else None
         adoc, aerr, guard = None, None, None
         if acct is None:
             doc = envelope("missing", now, reason=NO_DB)
-            if with_amounts:
+            if produce:
                 adoc = envelope("missing", now, reason=NO_DB, source=AMOUNTS_SOURCE)
+            elif with_amounts:
+                adoc, aerr = envelope("failed", now, reason=NODUMP_FAILED, source=AMOUNTS_SOURCE), "CoreDumpable"
         else:
             diag = (diagnose or _diagnose)(store, acct)
             page = ratio.build_page(diag)
             ratio.check_page(page, _actions(), _rule_ids())
             if with_amounts:
-                if _harden():                                             # 进程不可转储才产出金额（W23.1 第 1 条）
+                if produce:
                     adoc, aerr = build_amounts(diag, page, now)
                 else:
                     adoc, aerr = envelope("failed", now, as_of=page["as_of"], reason=NODUMP_FAILED, source=AMOUNTS_SOURCE), "CoreDumpable"
-                guard = amounts.secrets(adoc["data"], diag)
+                guard = amounts.secrets(adoc["data"], diag)              # 金额版没有产出时，诊断结果里的原值照样要守
             doc = build(page, now, with_event=vw.enabled(), guard=guard)
         data = _dump(doc)
         _write(d, FILE, data)

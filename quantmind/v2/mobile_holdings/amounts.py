@@ -158,8 +158,17 @@ def pad(raw: bytes, rows: int) -> bytes:
 
 # ---------------------------------------------------------------------------- 边界断言：按数值比（W23.1 第 3 条）
 COARSE_MIN = Decimal(1000)                            # 绝对值不小于它的金额，另加整数部分、按元、按角舍入的值
-JSON_INT_MIN = 36500                                  # JSON 整数只在大于它时比：比例版里的整数只有持有天数，check_page 限定不超过 36500
-JSON_FLOAT_MIN = 100                                  # JSON 小数只在大于它时比：比例版里的小数只有占比，check_page 限定 0–100（W23.1 补充）
+# 按路径豁免（W23.3 第 2、3 条）：只有下面这几条路径上、不超过上限的数不比；其他路径上的 JSON 数不论大小一律与全部值比。
+# 路径里数组下标记作 "*"；看起来是 JSON 的字符串（page_raw）解析之后路径接着往下走。路径要整条相等。
+_PAGE_AT = ((), ("data", "page"), ("data", "page_raw"))  # 页面只在这三个位置：被检查的就是页面原文、比例版文件的 data.page、data.page_raw
+_ROW = ("holdings", "*")
+WEIGHT_MAX = 100                                      # 占比：check_page 限定 0–100
+DAYS_MAX = 36500                                      # 持有天数：check_page 限定不超过 36500
+VERSION_MAX = 1                                       # 外层的 schema_version：常数 1
+_WEIGHT_PATHS = frozenset(p + _ROW + ("weight_pct",) for p in _PAGE_AT)
+_DAYS_PATHS = frozenset(p + _ROW + ("holding_days",) for p in _PAGE_AT)
+_NAME_PATHS = frozenset(p + _ROW + ("name",) for p in _PAGE_AT)     # 名称里的文字整数不比（中证1000ETF）；带小数点的照样比
+_VERSION_PATHS = frozenset({("schema_version",)})
 _IDENT = re.compile(r"^(?:[0-9a-f]{16,64}|pv:[0-9a-f]{16}:[0-9a-f]{16}|view:[a-z_]+:\d{4}-\d{2}-\d{2}:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}|\d{6}\.(?:SH|SZ|BJ)"
                     r"|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[+-]\d{2}:\d{2}|Z)?)$")
 _SEP = re.compile(r"(?<=\d)[,_'    ](?=\d{3}(?!\d))")
@@ -218,22 +227,25 @@ def _text_numbers(s: str):
         yield v, not (unit or "." in body or "e" in body.lower())
 
 
-def _numbers(x):
-    """(值, 种类)：dec 文字里带小数点（或指数、万、亿）的数；int_str 文字里的整数；float_json JSON 小数；int_json JSON 整数。形状固定的标识符不扫。"""
+def _numbers(x, path: tuple = ()):
+    """(值, 种类, 路径)：dec 文字里带小数点（或指数、万、亿）的数；int_str 文字里的整数；float_json JSON 小数；int_json JSON 整数。形状固定的标识符不扫。
+
+    路径是从最外层到这个数的键（数组下标记作 "*"）；对象的键本身算在它所在对象的路径上；JSON 字符串解析之后路径接着往下走。
+    """
     if isinstance(x, bool) or x is None:
         return
     if isinstance(x, dict):
         for k, v in x.items():
-            yield from _numbers(k)
-            yield from _numbers(v)
+            yield from _numbers(k, path)
+            yield from _numbers(v, path + (k,))
     elif isinstance(x, (list, tuple)):
         for v in x:
-            yield from _numbers(v)
+            yield from _numbers(v, path + ("*",))
     elif isinstance(x, int):
-        yield Decimal(x), "int_json"
+        yield Decimal(x), "int_json", path
     elif isinstance(x, float):
         if x == x and x not in (float("inf"), float("-inf")):
-            yield Decimal(repr(x)), "float_json"
+            yield Decimal(repr(x)), "float_json", path
     elif isinstance(x, str):
         if _IDENT.match(x):
             return
@@ -243,10 +255,21 @@ def _numbers(x):
             except ValueError:
                 inner = None
             if isinstance(inner, (dict, list)):
-                yield from _numbers(inner)
+                yield from _numbers(inner, path)
                 return
         for v, is_int in _text_numbers(x):
-            yield v, "int_str" if is_int else "dec"
+            yield v, "int_str" if is_int else "dec", path
+
+
+def _exempt(a: Decimal, kind: str, path: tuple) -> bool:
+    """这个数在不在白名单路径上、而且没超过那条路径的上限（W23.3 第 2、3 条）。不在白名单上的一律要比。"""
+    if kind == "int_str":
+        return path in _NAME_PATHS
+    if kind == "int_json":
+        return (path in _DAYS_PATHS and a <= DAYS_MAX) or (path in _WEIGHT_PATHS and a <= WEIGHT_MAX) or (path in _VERSION_PATHS and a <= VERSION_MAX)
+    if kind == "float_json":
+        return path in _WEIGHT_PATHS and a <= WEIGHT_MAX
+    return False
 
 
 def assert_absent(obj, s: Secrets) -> None:
@@ -260,10 +283,9 @@ def assert_absent(obj, s: Secrets) -> None:
             obj = json.loads(obj)
         except ValueError:
             pass
-    for v, kind in _numbers(obj):
+    for v, kind, path in _numbers(obj):
         a = abs(v)
-        every = a in s.exact or a in s.whole or a in s.jiao
-        hit = (every if kind == "dec" else a in s.whole if kind == "int_str" else a > JSON_FLOAT_MIN and every if kind == "float_json"
-               else a > JSON_INT_MIN and (a in s.exact or a in s.whole))
-        if hit:
+        if _exempt(a, kind, path):
+            continue
+        if a in s.whole if kind == "int_str" else a in s.exact or a in s.whole or a in s.jiao:
             raise AmountsError("金额出现在不该出现的地方（账本事件或比例版），整次不写")

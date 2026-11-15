@@ -370,7 +370,8 @@ def test_c12_guard_compares_by_value():
     hits = ['{"x":"1234.5"}', '{"x":1234.5}', '{"x":"1234.501"}', '{"x":1234.501}', '{"n":"约 1234 元"}', '{"n":"约 1235 元"}', '{"n":"１２３４．５０"}',
             '{"n":"1.2345e3"}', '{"n":"0.12345万"}', '{"n":"1,234.50"}', '{"n":"1 234.5"}', '{"n":"-1234.50"}', '{"x":"1234.0"}', '{"x":"234.50"}',
             '{"page_raw":"{\\"name\\":\\"1234.5\\"}"}', "合计 1234.5 元", '{"x":"12.3"}', '{"x":"7.30"}', '{"x":234.5}',
-            '{"n":"浮盈２３４．５"}', '{"n":"浮盈７．３０"}']        # 小额的全角写法：没有整数部分可比，要靠 NFKC 把全角小数点并进来
+            '{"n":"浮盈２３４．５"}', '{"n":"浮盈７．３０"}',        # 小额的全角写法：没有整数部分可比，要靠 NFKC 把全角小数点并进来
+            '{"holding_days":1234}', '{"weight_pct":12.3}', '{"weight_pct":7.3}', '{"x":12.3}', '{"x":1234}']     # 不在白名单路径上的 JSON 数不论大小都比（W23.3）
     for h in hits:
         with pytest.raises(amounts.AmountsError):
             amounts.assert_absent(h, s)
@@ -380,8 +381,8 @@ def test_c12_guard_compares_by_value():
     with pytest.raises(amounts.AmountsError):
         amounts.assert_absent({"x": "0.8888888888亿"}, big)
     quiet = ['{"d":"2026-10-23","t":"2026-11-20T22:00:00.000000+08:00"}', '{"digest":"' + "1234" * 16 + '"}', '{"id":"pv:1234123412341234:abcdabcdabcd1234"}',
-             '{"holding_days":1234}', '{"note":"持有 12 天"}', '{"x":"1234.6"}', '{"x":"123.45"}', '{"w":57.1}', '{"src":"白名单 hr-2"}',
-             '{"weight_pct":12.3}', '{"weight_pct":7.3}']                  # JSON 小数只在大于 100 时比：占比不会误伤小额（W23.2）
+             '{"holdings":[{"holding_days":1234}]}', '{"note":"持有 12 天"}', '{"x":"1234.6"}', '{"x":"123.45"}', '{"w":57.1}', '{"src":"白名单 hr-2"}',
+             '{"holdings":[{"weight_pct":12.3}]}', '{"data":{"page":{"holdings":[{"weight_pct":7.3}]}}}']      # 占比、持有天数只在页面的那两条路径上豁免（W23.3）
     for q in quiet:
         amounts.assert_absent(q, s)
     code = amounts.secrets({"holdings": [{"market_value": "600015.00", "cost": None, "unrealized_pnl": None}], "total_market_value": "600015.00"})
@@ -390,10 +391,79 @@ def test_c12_guard_compares_by_value():
         amounts.assert_absent({"name": "示例600015"}, code)
 
 
+def _secrets_of(*vals: str) -> amounts.Secrets:
+    return amounts.secrets({"holdings": [{"market_value": v, "cost": None, "unrealized_pnl": None} for v in vals], "total_market_value": None})
+
+
+def test_c12_guard_exempts_only_whitelisted_paths():
+    """S2-1、S2-2（W23.3 第 2、3 条）：占比、持有天数、schema_version、名称里的整数只在各自那一条路径上豁免；同一个数换到别的路径就拦。"""
+    s = _secrets_of("88.80", "20000.00", "5000.00", "777.00", "36600.00", "1.00")
+    row = '{"weight_pct":88.8,"holding_days":20000,"name":"示例20000ETF"}'
+    quiet = ['{"holdings":[' + row + ']}',                                               # 被检查的就是页面原文
+             '{"schema_version":1,"data":{"page":{"holdings":[' + row + ',{"weight_pct":1.0,"holding_days":777,"name":"中证5000"}]}}}',
+             json.dumps({"data": {"page_raw": '{"holdings":[' + row + ',{"weight_pct":1,"holding_days":5000,"name":"1 号"}]}'}}),
+             '{"holdings":[{"name":"示例 20,000 ETF 5000 777"}]}']
+    for q in quiet:
+        amounts.assert_absent(q, s)
+    hits = ['{"x":88.8}', '{"data":{"notes":[88.8]}}', '{"data":{"items":[{"n":5000}]}}', '{"days":20000}', '{"n":1}', '{"holding_days":777}',
+            json.dumps({"data": {"page_raw": '{"extra":88.8}'}}), json.dumps({"data": {"page_raw": '{"holdings":[{"extra":20000}]}'}}),
+            '{"data":{"page":{"holdings":[{"weight":88.8}]}}}', '{"data":{"page":{"weight_pct":88.8}}}', '{"holdings":{"weight_pct":88.8}}',
+            '{"holdings":[[{"weight_pct":88.8}]]}', '{"data":{"view":{"holdings":[{"weight_pct":88.8,"holding_days":777}]}}}',
+            '{"data":{"holdings":[{"weight_pct":88.8}]}}', '{"page":{"holdings":[{"holding_days":777}]}}',
+            '{"holdings":[{"holding_days":36600}]}', '{"holdings":[{"weight_pct":36600.0}]}', '{"holdings":[{"weight_pct":777}]}',      # 白名单路径上超过上限照样比
+            '{"holdings":[{"holding_days":88.8}]}', '{"holdings":[{"holding_days":"777.0"}]}',                                   # 持有天数的位置只豁免 JSON 整数
+            '{"schema_version":5000}', '{"data":{"schema_version":1}}', '{"schema_version":1.0}',
+            json.dumps({"data": {"notes": ['{"holdings":[{"weight_pct":88.8}]}']}}), json.dumps({"x": '{"schema_version":1}'}),      # JSON 字符串里的路径接着外面往下算
+            json.dumps({"data": {"page_raw": '{"data":{"page":{"holdings":[{"holding_days":777}]}}}'}}),
+            '{"name":"示例20000"}', '{"data":{"notes":["示例20000"]}}', '{"holdings":[{"action":"示例20000"}]}', '{"holdings":[{"rules":["示例5000"]}]}',
+            '{"holdings":[{"name":["示例20000"]}]}', '{"data":{"items":[{"name":"示例20000"}]}}',                              # 名称以外的字符串里的整数照旧比
+            '{"holdings":[{"name":"示例88.8"}]}', '{"holdings":[{"name":"约2万"}]}', '{"holdings":[{"name":"示例20000.0"}]}',     # 名称里带小数点、万的照旧比
+            '{"holdings":[{"示例20000":"x"}]}']                                                                                 # 行里的键不是名称
+    for h in hits:
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent(h, s)
+    # 整条路走一遍：名称里的整数、占比、持有天数、schema_version 都和某个金额数值相同，比例版照常发
+    rows = [("510300.SH", "中证1000ETF", "坚定持有", [], 1000.0, 1000, 2.0, 2000), ("159001.SZ", "国证2000ETF", "坚定持有", [], 1000.0, 1, 1.0, 50)]
+    d = diag_of(rows)
+    p = ratio.build_page(d)
+    data = amounts.build(d, p, vw.page_bytes(p))
+    assert [r["weight_pct"] for r in p["holdings"]] == [50.0, 50.0] and data["total_market_value"] == "2000.00"
+    assert [r["cost"] for r in data["holdings"]] == ["2000.00", "1.00"] and data["holdings"][1]["unrealized_pnl"] == "999.00"
+    s = amounts.secrets(data, d)
+    doc = task.build(p, NOW, with_event=False, guard=s)
+    assert doc["schema_version"] == 1 and doc["data"]["page"]["holdings"][0]["holding_days"] == 2000
+    for bad in (dict(d, holdings=[dict(d["holdings"][0], name="中证1000.0ETF"), d["holdings"][1]]),      # 同一个数带上小数点：拦
+                dict(d, holdings=[dict(d["holdings"][0], action="持有1000"), d["holdings"][1]])):       # 同一个整数出现在名称以外：拦
+        with pytest.raises(amounts.AmountsError):
+            task.build(ratio.build_page(bad), NOW, with_event=False, guard=s)
+
+
+def test_c12_guard_strips_thousands_separators():
+    """S2-4（存活变异 N14）：带千分位的写法按数值拦。用例拆开之后的每一段都不等于任何要守的值，所以只有去掉千分位才拦得住。"""
+    rows = [("600000.SH", "示例", "坚定持有", [], 4321.07, 1, 1000.0, 3)]
+    d = diag_of(rows)
+    p, raw = page_and_raw(d)
+    data = amounts.build(d, p, raw)
+    assert data["holdings"][0] == {"ticker": "600000.SH", "market_value": "4321.07", "cost": "1000.00", "unrealized_pnl": "3321.07"}
+    s = amounts.secrets(data, d)
+    for piece in ("4", "3", "321.07", "321", "321.1", "07", "4 元 321.07", "4,3,21.07", "4,32107", "43,21.07"):
+        amounts.assert_absent({"n": piece}, s)                            # 拆开的每一段、位置不对的分隔符都不是金额
+    for h in ("4,321.07", "4 321.07", "4_321.07", "4'321.07", "4 321.07", "４，３２１．０７", "-4,321.07", "市值4,321.07元", "3,321.07",
+              "4,321", "4,321.1", "约 3,321 元"):
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent({"n": h}, s)
+    big = _secrets_of("1234567.89")
+    amounts.assert_absent({"n": "1 元 234 567.89"}, big)
+    for h in ("1,234,567.89", "1 234 567.89", "1,234,568", "１，２３４，５６７．８９"):
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent({"n": h}, big)
+
+
 def test_c12_guard_false_positive_rate_on_synthetic_portfolios():
     """W23.1 第 7 条、W23.2：合成组合（代码按真实号段生成）上，边界断言不误伤比例版。完整的 5 万组仿真在仓库外做。"""
     rng = random.Random(2026)
-    names = ["浦发银行", "平安银行", "万科A", "贵州茅台", "宁德时代", "中芯国际", "招商银行", "比亚迪"]
+    names = ["浦发银行", "平安银行", "万科A", "贵州茅台", "宁德时代", "中芯国际", "招商银行", "比亚迪",
+             "沪深300ETF", "中证500ETF", "中证1000ETF", "国证2000ETF", "科创50ETF", "红利100", "中证A500ETF", "创业板50ETF"]     # 真实 ETF、指数名称的写法（S2-2）
     hits = 0
     for _ in range(300):
         rows, used = [], set()
@@ -463,6 +533,76 @@ def test_c12_task_refuses_amounts_when_dumpable(world, monkeypatch):
     doc = json.loads(raw)
     assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "CoreDumpable")
     assert (doc["status"], doc["data"], doc["reason"]) == ("failed", None, task.NODUMP_FAILED) and leaks(raw) == []
+
+
+def test_c12_raw_values_are_guarded_when_amounts_failed(world, monkeypatch):
+    """S2-4（存活变异 N27）：金额版因为进程可转储而 failed 时，诊断结果里的原值照样要守。名称里带着市值原值：整次失败，不写事件、不发布。"""
+    monkeypatch.setattr(task, "_harden", lambda: False)
+    rows = [("600000.SH", "示例8888.88", "坚定持有", [], 8888.88, 1, 7777.77, 3)]
+    assert ratio.build_page(diag_of(rows))["holdings"][0]["name"] == "示例8888.88"       # 比例版自己的检查放过它
+    rc, st = go(diagnose=lambda s, a: diag_of(rows))
+    assert rc == 3 and st == {"status": "failed", "published": False, "error": "AmountsError"}
+    assert not world["ratio"].exists() and not world["amounts"].exists() and not (world["led"] / "views/chain.jsonl").exists()
+    rows = [("600000.SH", "示例7777.77", "坚定持有", [], 8888.88, 1, 7777.77, 3)]          # 成本原值（均价 × 股数）同样守
+    assert go(diagnose=lambda s, a: diag_of(rows))[0] == 3 and not world["ratio"].exists()
+    rows = [("600000.SH", "示例", "坚定持有", [], 8888.88, 1, 7777.77, 3)]                 # 对照：名称里没有金额，比例版照常，金额版 failed
+    rc, st = go(diagnose=lambda s, a: diag_of(rows))
+    assert rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "CoreDumpable") and world["ratio"].exists()
+    assert json.loads(world["amounts"].read_bytes())["data"] is None
+
+
+def test_c12_amounts_decided_before_the_store_is_opened(world, monkeypatch):
+    """S2-5（W23.3 第 4 条）：要不要产出金额，在打开持仓库之前就定下。定为不产出之后，不论持仓库在不在，金额版都是 failed。"""
+    order = []
+    real_open = task._open_store
+
+    def opener():
+        order.append("open")
+        return real_open()
+    monkeypatch.setattr(task, "_harden", lambda: order.append("harden") or False)
+    rc, st = go(open_store=opener)
+    assert order == ["harden", "open"] and rc == 0 and st["published"] and (st["amounts"], st["amounts_error"]) == ("failed", "CoreDumpable")
+    monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(world["db"].parent / "absent.sqlite"))      # 持仓库不在：比例版 missing，金额版仍然是 failed
+    order.clear()
+    rc, st = go(open_store=opener)
+    raw = world["amounts"].read_bytes()
+    doc = json.loads(raw)
+    assert order == ["harden", "open"] and rc == 0 and (st["status"], st["amounts"], st["amounts_error"]) == ("missing", "failed", "CoreDumpable")
+    assert (doc["status"], doc["data"], doc["reason"], doc["as_of"]) == ("failed", None, task.NODUMP_FAILED, None) and len(raw) == 1024
+    monkeypatch.setattr(task, "_harden", lambda: order.append("harden") or True)             # 对照：关掉了转储，持仓库不在时是 missing
+    order.clear()
+    rc, st = go(open_store=opener)
+    assert order == ["harden", "open"] and (st["status"], st["amounts"]) == ("missing", "missing") and "amounts_error" not in st
+    monkeypatch.delenv("QM_MOBILE_HOLDINGS_AMOUNTS")                                         # 金额开关没开：不调用 prctl
+    order.clear()
+    assert go(open_store=opener)[0] == 0 and order == ["open"]
+
+
+def test_c12_shm_fixtures_removed_when_the_test_process_is_killed(tmp_path):
+    """S2-6：测试进程被强杀（SIGKILL，或 pytest 超时用的 os._exit）时，/dev/shm 上登记过的夹具目录由看守进程删掉；正常收尾的也不留。"""
+    import signal
+    import time
+    code = ("import os, signal, sys\nsys.path.insert(0, sys.argv[1])\nimport shm_guard\n"
+            "d = shm_guard.mkdtemp('qm-c12-killed-')\n(d / 'sub').mkdir()\n(d / 'sub/holdings_amounts.json').write_text('88888888.88')\n"
+            "keep = shm_guard.mkdtemp('qm-c12-released-')\nshm_guard.release(keep)\n"
+            "print(d, keep, flush=True)\n"
+            "if sys.argv[2] == 'kill':\n    os.kill(os.getpid(), signal.SIGKILL)\n"
+            "if sys.argv[2] == 'exit':\n    os._exit(1)\n"                                    # pytest 超时（thread 方式）就是这样退出的
+            "if sys.argv[2] == 'group':\n    os.killpg(0, signal.SIGKILL)\n"                  # 整个进程组一起杀：看守进程在自己的会话里，不在组里
+            "if sys.argv[2] == 'sig':\n"                                                      # 看守进程自己先收到 TERM、INT、HUP：它不理会
+            "    import time\n    time.sleep(1)\n"                                              # 等看守进程起来（它启动后第一件事是忽略这些信号）
+            "    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):\n        os.kill(shm_guard._state['proc'].pid, s)\n"
+            "    time.sleep(0.5)\n    os.kill(os.getpid(), signal.SIGKILL)\n"
+            "raise SystemExit(0)\n")
+    for how, want in (("kill", -signal.SIGKILL), ("exit", 1), ("group", -signal.SIGKILL), ("sig", -signal.SIGKILL), ("normal", 0)):
+        r = subprocess.run([sys.executable, "-c", code, str(Path(__file__).parent), how], capture_output=True, text=True, cwd=tmp_path, timeout=30,
+                           start_new_session=True)
+        d, keep = (Path(x) for x in r.stdout.split())
+        assert r.returncode == want and str(d).startswith("/dev/shm/qm-c12-killed-") and not keep.exists(), (how, r.returncode, r.stderr[-300:])
+        deadline = time.monotonic() + 10
+        while d.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not d.exists(), how                                        # 带合成金额的夹具目录没有留下
 
 
 def test_c12_entry_points_turn_core_dumps_off(tmp_path):

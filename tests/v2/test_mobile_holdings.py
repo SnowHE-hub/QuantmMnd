@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import shm_guard
 from test_mobile_export import _touched
 
 from quantmind.v2.decision_ledger import views as vw
@@ -51,9 +52,9 @@ def no_personal_dir(monkeypatch):
 @pytest.fixture
 def shm():
     assert fs_type(Path("/dev/shm")) == "tmpfs"
-    d = Path(tempfile.mkdtemp(prefix="qm-b5-test-", dir="/dev/shm"))
+    d = shm_guard.mkdtemp("qm-b5-test-")                                # 测试进程被强杀也会删掉（S2-6）
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    shm_guard.release(d)
 
 
 @pytest.fixture

@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import shm_guard
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -1721,9 +1722,9 @@ def test_b5_snapshot_and_state_dirs_must_be_outside_production_and_personal_root
 # ---------------------------------------------------------------------------- 站长持仓的比例版：网关只原样读内存文件系统上的文件
 @pytest.fixture
 def shm():
-    d = Path(tempfile.mkdtemp(prefix="qm-b5-gw-", dir="/dev/shm"))
+    d = shm_guard.mkdtemp("qm-b5-gw-")                                  # 测试进程被强杀也会删掉（S2-6）
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    shm_guard.release(d)
 
 
 def _put_ratio(root: Path, uid="u01", body=b'{"status":"ok","data":{"page_raw":"{}"}}', mode=0o600) -> Path:
@@ -2218,7 +2219,7 @@ def test_c12_task_to_gateway_end_to_end(tmp_path, shm, monkeypatch):
 def test_c12_gateway_never_follows_a_symlink_on_the_path(tmp_path, shm):
     """M09、S-4：持仓目录下的 users、users/u01、文件本身，任何一段是符号链接（即使指向另一个内存文件系统上的合格文件）都不发。"""
     e = Env(tmp_path, holdings_dir=shm / "h")
-    other = Path(tempfile.mkdtemp(prefix="qm-c12-other-", dir="/dev/shm"))
+    other = shm_guard.mkdtemp("qm-c12-other-")
     try:
         f, body = _put_amounts(other)                                     # 另一个内存文件系统目录里的合格文件
         _put_ratio(other)
@@ -2240,10 +2241,19 @@ def test_c12_gateway_never_follows_a_symlink_on_the_path(tmp_path, shm):
         (shm / "h/users/u01/holdings_amounts.json").unlink()
         g, body = _put_amounts(shm / "h")                                 # 对照：路径上没有链接时照常发出
         assert e.call("GET", C12_URL).body == body
-        os.mkfifo(shm / "h/users/u01/holdings_ratio.json", 0o600)         # FIFO：不阻塞，回答 missing
-        assert e.call("GET", "/m/v1/me/holdings_ratio.json").json["status"] == "missing"
+        fifo = shm / "h/users/u01/holdings_ratio.json"
+        os.mkfifo(fifo, 0o600)                                            # FIFO：不阻塞，回答 missing
+        got = []
+        t = threading.Thread(target=lambda: got.append(e.call("GET", "/m/v1/me/holdings_ratio.json")), daemon=True)
+        t.start()
+        t.join(10)
+        if t.is_alive():                                                  # 卡在 open 上：接上写端把它放开，算失败，不等到整个测试超时（S2-6）
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            t.join(10)
+            raise AssertionError("网关打开 FIFO 时卡住了")
+        assert got[0].json["status"] == "missing"
     finally:
-        shutil.rmtree(other, ignore_errors=True)
+        shm_guard.release(other)
 
 
 def test_c12_gateway_refuses_amounts_when_dumpable(tmp_path, shm, monkeypatch):
