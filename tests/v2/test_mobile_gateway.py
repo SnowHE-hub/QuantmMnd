@@ -960,8 +960,45 @@ def test_d9_stock_code_check():
     for bad in D9_JUDGE_BAD + ["123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH ", "6005190.SH", "60051.SH", "600519.sh", "６００５１９.SH",
                                "600519.CSI", "932000.CSI", "432000.SH", "900901.SZ", "920002.SZ", "430047.SH", "", None, 600519]:
         assert build.stock_code(bad) is None, bad
-    assert build.pv is pv and build.pv._EXCHANGE_FIRST["SH"] == ("5", "6", "90")                           # 复用隐私闸的表，没有另抄一份
+    assert build.pv is pv                                                                                   # 复用隐私闸的表，没有另抄一份
     assert "_EXCHANGE_FIRST = " not in (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+    assert "_CODE6 = " not in (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+
+
+def _privacy_says_listed(code: str) -> bool:
+    """隐私闸那两张表对一个“6 位 ASCII 数字 + 后缀”给出的结论：开头与交易所相符，并且在号段表里。
+    不写死表的内容（S2-2）；隐私闸提供公开函数之后，这里和 stock_code 都改为调用它。"""
+    from quantmind.v2.decision_ledger import privacy as pv
+    digits, _, ex = code.partition(".")
+    return digits.startswith(pv._EXCHANGE_FIRST[ex]) and pv._CODE6.match(digits) is not None
+
+
+def test_d9_stock_code_agrees_with_the_privacy_tables():
+    """所有交易所 × 一批开头（每个三位前缀取一个代表）：stock_code 收不收，与隐私闸的两张表给出的结论一致。"""
+    n_yes = n = 0
+    for ex in ("SH", "SZ", "BJ"):
+        for head in range(1000):
+            code = f"{head:03d}{(head * 7) % 1000:03d}.{ex}"
+            want = _privacy_says_listed(code)
+            assert (build.stock_code(code) == code) is want and (build.stock_code(code) is None) is (not want), code
+            n_yes += want
+            n += 1
+    assert n == 3000 and 0 < n_yes < n
+
+
+def test_d9_stock_code_matches_the_whole_string_and_ascii_digits_only():
+    """S2-1：末尾或开头带换行、带 \\r、混入全角数字或阿拉伯-印度数字的代码，拼文字一侧和卡片白名单都拦下。"""
+    from quantmind.v2.mobile_export import whitelist as wl
+    bad = ["000001.SZ\n", "000001.SZ\r", "000001.SZ\r\n", "\n000001.SZ", "000001.SZ\n\n", "000001\n.SZ", "43\uff10\uff10\uff14\uff17.BJ",
+           "43\u0660\u0660\u0664\u0667.BJ", "6005\u0661\u0669.SH", "\uff16\uff10\uff10\uff15\uff11\uff19.SH", "600519\u200b.SH", "600519.S\uff28"]
+    for b in bad:
+        assert build.stock_code(b) is None, repr(b)
+        pub = wl.keep({"ticker": b, "name": "示例", "action": "buy"}, wl.CARD, [], "x")
+        code = build.stock_code(pub["ticker"])
+        assert code is None and build.decision_title(pub["name"], code, pub["action"]) == "示例 · 买入", repr(b)
+    for b in ("000001.SZ\n", "000001.SZ\r", "43\uff10\uff10\uff14\uff17.BJ", "43\u0660\u0660\u0664\u0667.BJ"):
+        assert wl.CARD["ticker"](b) is wl.DROP, repr(b)                    # 卡片白名单自己也拦（TICKER_RE 以 \\Z 结尾、字符类只收 ASCII）
+    assert wl.CARD["ticker"]("000001.SZ") == "000001.SZ" and build.stock_code("000001.SZ") == "000001.SZ"
 
 
 def test_d9_bad_codes_never_reach_the_title():
