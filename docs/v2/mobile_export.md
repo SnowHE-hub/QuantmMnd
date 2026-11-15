@@ -374,6 +374,8 @@ bash scripts/v2/mobile_export.sh [--date ...] [--dry-run]      # 放进上限 1G
 - 代码先过卡片白名单 `whitelist.CARD["ticker"]`（只查形状 `^[0-9A-Za-z]{1,8}\.(SH|SZ|BJ)\Z`，整串匹配，和隐私闸；隐私闸对号段表里的 6 位数不看后缀）。拼文字之前再过一道 `build.stock_code`（事后改动 28.1）：恰好 6 位数字加 `.SH`、`.SZ`、`.BJ`；开头和交易所对得上（`.SH` 是 5、6、90，`.SZ` 是 0–3，`.BJ` 是 4、8、92）；6 位数在号段表里。两张表都直接用隐私闸的 `privacy._EXCHANGE_FIRST`、`privacy._CODE6`。过不了的当作没有代码：标题里不写，条目的 `ticker` 键为空。例：`600519.SZ`、`000001.SH`、`932000.SH`、`853492.BJ`、`ABC.SH`、`1234.SZ` 都不进标题。`stock_code` 整串匹配（`^[0-9]{6}\.(SH|SZ|BJ)\Z`，效果与 `fullmatch` 相同；导出包的源码里不许出现 `llm` 这个子串，`fullmatch` 恰好含它，所以不用），数字只认 ASCII 的 `[0-9]`：末尾带换行或 `\r`、混入全角或别的 Unicode 数字的代码同样不进标题（事后改动 28.2）。
 - 名称用过了卡片白名单的值（超过 40 字或过不了隐私闸的为空）。
 
+- 白名单和个股详情里所有做校验的正则（`ALIAS_RE`、`DATE_RE`、`TICKER_RE`、`FEATURE_RE`、`COVERAGE_N_RE`、`STOCK_CODE_RE`）都以 `\Z` 结尾、数字写 `[0-9]`：末尾带换行或 `\r`、混入非 ASCII 数字的值一律丢掉（事后改动 28.3）。
+
 ### 13.3 契约：不升版本号
 
 - `decisions.json` 的条目只是**多了两个键**（`ticker`、`name`），`title` 仍是字符串，只是写法变了。
