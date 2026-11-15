@@ -55,14 +55,25 @@ for f in heartbeat_nightly.url heartbeat_export.url; do
     say "  [提示] 没有 $CFG_DIR/$f：这一路心跳不会发。要用的话由站长本人建"
   fi
 done
-# D7：网关自己终止 TLS，单元文件写死了这两个路径。证书由站长生成（user/README.md 第 2 步）；这里只看在不在、私钥的权限，不读内容
+# D7：网关自己终止 TLS，单元文件写死了这两个路径。证书由站长生成（user/README.md 第 2 步）。
+# 只看：是不是普通文件、不是符号链接、当前用户能不能读、私钥的权限（600 或 400）和属主。不读内容（Judge GW-D7 P3-8）
 TLS_DIR=$CFG_DIR/tls
-[ -f "$TLS_DIR/server.crt" ] && ok "$TLS_DIR/server.crt 存在" || bad "没有 $TLS_DIR/server.crt（由站长本人运行 deploy/mobile/user/gen_ca.sh 生成）"
-if [ -f "$TLS_DIR/server.key" ]; then
-  [ "$(stat -c %a "$TLS_DIR/server.key")" = 600 ] && ok "server.key 存在，权限 600（内容不看）" || bad "server.key 的权限不是 600"
-else
-  bad "没有 $TLS_DIR/server.key"
-fi
+tls_file() {   # tls_file <文件名> <1 = 私钥>
+  local f=$TLS_DIR/$1 m
+  if [ -L "$f" ]; then bad "$1 是符号链接：证书和私钥要放真文件（gen_ca.sh 生成的就是），链接的权限看不出目标文件的权限"; return; fi
+  if [ ! -f "$f" ]; then bad "没有 $f（由站长本人运行 deploy/mobile/user/gen_ca.sh 生成）"; return; fi
+  if [ ! -r "$f" ]; then bad "$1 当前用户读不了：网关以当前用户运行，会起不来"; return; fi
+  if [ "$2" = 1 ]; then
+    m=$(stat -c %a "$f")
+    case "$m" in 600|400) ;; *) bad "$1 的权限是 $m，要是 600 或 400"; return;; esac
+    [ "$(stat -c %u "$f")" = "$(id -u)" ] || { bad "$1 的属主不是当前用户"; return; }
+    ok "$1 存在，权限 $m，属主是当前用户（内容不看）"
+  else
+    ok "$1 存在，当前用户能读（内容不看）"
+  fi
+}
+tls_file server.crt 0
+tls_file server.key 1
 [ -f "$REPO/quantmind/v2/mobile_gw/__main__.py" ] && [ -f "$REPO/quantmind/v2/mobile_export/__main__.py" ] && ok "代码已合入这个检出" || bad "这个检出里没有网关或导出的代码"
 
 if [ "$FAIL" = 1 ]; then

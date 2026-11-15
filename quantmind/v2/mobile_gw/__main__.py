@@ -84,16 +84,23 @@ def tune_malloc() -> None:
 
 
 TAILNET = ipaddress.ip_network("100.64.0.0/10")      # Tailscale 给节点的 IPv4 地址都在这一段（CGNAT）。Python 不把它算作 is_private
+LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
+LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))     # --allow-lan 只放行这三段（RFC 1918）
 
 
 def check_host(host: str, allow_lan: bool = False) -> None:
-    """缺省只许本机（回环）和 tailnet。局域网私有地址要显式 allow_lan。0.0.0.0、:: 和公网地址什么开关都不放行（D7）。"""
+    """只支持 IPv4（监听套接字是 IPv4 的）。缺省只许回环 127.0.0.0/8 和 tailnet 100.64.0.0/10；allow_lan 另外放行 RFC 1918 三段。
+
+    0.0.0.0、广播、链路本地、文档段、基准测试段、公网地址，什么开关都不放行（D7；Judge GW-D7 P3-5）。
+    """
     ip = ipaddress.ip_address(host)
+    if ip.version != 4:
+        raise ValueError("只支持 IPv4 地址：网关的监听套接字是 IPv4 的。只能监听本机或 tailnet 地址")
     if ip.is_unspecified:
-        raise ValueError("不能监听 0.0.0.0 或 ::。只能监听本机或 tailnet 地址")
-    if ip.is_loopback or (ip.version == 4 and ip in TAILNET):
+        raise ValueError("不能监听 0.0.0.0。只能监听本机或 tailnet 地址")
+    if ip in LOOPBACK or ip in TAILNET:
         return
-    if ip.is_private:
+    if any(ip in n for n in LAN):
         if allow_lan:
             return
         raise ValueError("这是局域网地址。D7 只走 Tailscale，缺省只能监听本机或 tailnet（100.64.0.0/10）地址；确实要监听局域网地址，加 --allow-lan")
@@ -149,19 +156,15 @@ def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str |
     check_host(host, allow_lan)
     if not ipaddress.ip_address(host).is_loopback and not (cert and key):
         raise ValueError("不是本机地址就必须带 TLS（--tls-cert 和 --tls-key），网关自己终止 TLS（D7，不经 nginx）。不带 TLS 只能监听本机")
+    ctx = None
+    if cert and key:                             # 先读证书再绑定端口：证书读不了时根本不绑定（Judge GW-D7 P3-11）
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.load_cert_chain(cert, key)
     srv = ThreadingHTTPServer((host, port), make_handler(gw))
     srv.daemon_threads = True
-    try:
-        ctx = None
-        if cert and key:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-            ctx.load_cert_chain(cert, key)
-        # 监听套接字不再包 TLS：主线程只 accept，握手在工作线程里、有总时限；连接数有上限（transport.py，评审第 5 节第 6 条）
-        return ConnectionGuard(ctx, limits).attach(srv)
-    except BaseException:
-        srv.server_close()                       # 证书读不了：不留下一个已经绑定的端口
-        raise
+    # 监听套接字不包 TLS：主线程只 accept，握手在工作线程里、有总时限；连接数有上限（transport.py，评审第 5 节第 6 条）
+    return ConnectionGuard(ctx, limits).attach(srv)
 
 
 def main(argv=None) -> int:
@@ -173,7 +176,7 @@ def main(argv=None) -> int:
     s.add_argument("--tls-cert")
     s.add_argument("--tls-key")
     s.add_argument("--production-ledger", action="store_true", help="账本目录指向生产数据目录时必须显式给。联调和测试不要给")
-    s.add_argument("--allow-lan", action="store_true", help="允许监听局域网私有地址（D7 只走 Tailscale，缺省不许）。0.0.0.0 和公网地址仍然拒绝")
+    s.add_argument("--allow-lan", action="store_true", help="允许监听局域网地址（只限 10/8、172.16/12、192.168/16；D7 只走 Tailscale，缺省不许）。0.0.0.0、IPv6 和公网地址仍然拒绝")
     p = sub.add_parser("pair")
     p.add_argument("--uid", default="u01")
     sub.add_parser("devices")

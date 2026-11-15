@@ -606,13 +606,13 @@ def test_c2_canary_and_audit_log_contents(tmp_path):
 def test_state_dir_and_listen_address_rules(tmp_path):
     with pytest.raises(StateError):
         State(tmp_path / ".local/share/quantmind/gw")
-    for ok in ("127.0.0.1", "100.76.31.31", "::1"):                     # D7：本机和 tailnet 缺省允许
+    for ok in ("127.0.0.1", "100.76.31.31"):                            # D7：本机和 tailnet 缺省允许
         check_host(ok)
     for lan in ("192.168.1.20", "10.0.0.5"):                              # 局域网要显式 --allow-lan（完整的表在 test_mobile_gw_transport.py）
         with pytest.raises(ValueError):
             check_host(lan)
         check_host(lan, True)
-    for bad in ("0.0.0.0", "8.8.8.8", "::", "1.1.1.1"):
+    for bad in ("0.0.0.0", "8.8.8.8", "::", "::1", "1.1.1.1"):          # 只支持 IPv4：::1 也拒绝（Judge GW-D7 P3-5）
         with pytest.raises(ValueError):
             check_host(bad, True)
     with pytest.raises(ValueError):

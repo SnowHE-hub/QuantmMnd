@@ -86,7 +86,7 @@ def test_install_script_apply_refuses_until_prerequisites_are_met(tmp_path):
     (tls / "server.key").write_text("SYNTHETIC-KEY-NOT-READ")
     (tls / "server.key").chmod(0o640)
     r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))
-    assert r.returncode == 3 and "server.key 的权限不是 600" in r.stdout                  # 私钥不是 600
+    assert r.returncode == 3 and "server.key 的权限是 640，要是 600 或 400" in r.stdout    # 私钥不是 600 或 400
     (tls / "server.key").chmod(0o600)
     before_repo = {p: (REPO / p).read_bytes() for p in IN_REPO.values()}
     r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))
@@ -109,6 +109,43 @@ def test_install_script_apply_refuses_until_prerequisites_are_met(tmp_path):
     assert {p: (REPO / p).read_bytes() for p in IN_REPO.values()} == before_repo        # 没有 --with-patches：不打补丁
     assert not (tmp_path / "home").exists()                                             # 不建开关文件，不碰 HOME
     assert "由站长本人做" in r.stdout and "crontab 只有站长能改" in r.stdout
+
+
+def test_gw_d7_install_checks_certificate_files_precisely(tmp_path):
+    """Judge GW-D7 P3-8：私钥 600 或 400 都行；符号链接明确说是符号链接；证书读不了不算满足。只看不读。"""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(mode=0o700)
+    (cfg / "JUDGE_PASSED").write_text("")
+    (cfg / "gateway.env").write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
+    (cfg / "gateway.env").chmod(0o600)
+    synthetic_tls(cfg)
+    key, crt = cfg / "tls/server.key", cfg / "tls/server.crt"
+
+    def go():
+        r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))
+        assert "SYNTHETIC" not in r.stdout + r.stderr
+        return r
+    key.chmod(0o400)
+    r = go()
+    assert r.returncode == 0 and "server.key 存在，权限 400，属主是当前用户" in r.stdout          # 400 比 600 还严，接受
+    key.chmod(0o600)
+    real = tmp_path / "real.key"
+    key.rename(real)
+    key.symlink_to(real)
+    r = go()
+    assert r.returncode == 3 and "server.key 是符号链接" in r.stdout and "server.key 的权限是" not in r.stdout
+    key.unlink()
+    real.rename(key)
+    crt.chmod(0o000)
+    r = go()
+    assert r.returncode == 3 and "server.crt 当前用户读不了" in r.stdout
+    crt.chmod(0o644)
+    assert go().returncode == 0
+    text = INSTALL.read_text(encoding="utf-8")
+    body = text[text.index("tls_file() {"):text.index("tls_file server.crt 0")]
+    assert 'stat -c %u "$f")" = "$(id -u)"' in body                                     # 属主是当前用户（测试里改不了属主，只查写法）
+    for bad in ("cat ", "openssl", "head ", "tail ", "less ", "grep ", "cp ", "sed ", "awk ", '< "$f"', '<"$f"'):
+        assert bad not in body, bad                                                      # 不读证书和私钥的内容
 
 
 def test_install_script_never_touches_crontab_or_starts_units():

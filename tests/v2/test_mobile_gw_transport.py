@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import gc
 import http.client
 import ipaddress
 import os
@@ -17,6 +18,7 @@ import ssl
 import subprocess
 import threading
 import time
+import warnings
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -39,12 +41,12 @@ TAILNET_ADDR = "100.76.31.31"
 class FakeGW:
     """只回 200 的网关：测的是连接层，不是路由。记下被调用了几次。"""
 
-    def __init__(self):
-        self.calls = 0
+    def __init__(self, body: bytes = b'{"ok": true}'):
+        self.calls, self.body = 0, body
 
     def handle(self, req):
         self.calls += 1
-        return Response(200, b'{"ok": true}')
+        return Response(200, self.body)
 
     def reject(self, status, reason, code):
         return Response(status, b'{"code": "%s"}' % code.encode())
@@ -90,8 +92,8 @@ class Running:
 def start(certs):
     made: list[Running] = []
 
-    def go(tls: bool = True, **limits) -> Running:
-        gw = FakeGW()
+    def go(tls: bool = True, body: bytes | None = None, **limits) -> Running:
+        gw = FakeGW() if body is None else FakeGW(body)
         cert, key = certs if tls else (None, None)
         r = Running(gwmain.serve(gw, "127.0.0.1", 0, cert, key, limits=Limits(**limits)), gw)
         made.append(r)
@@ -303,21 +305,115 @@ def test_t6_plain_connections_are_capped_and_released_too(start, certs):
     assert get(r, certs, tls=False)[0] == 200
 
 
+# ---------------------------------------------------------------------------- Judge GW-D7：存活变异 J4、J9、J10 和写的总时限
+def test_gw_d7_j4_a_response_after_a_late_request_gets_the_full_write_time(start, certs):
+    """请求在读取截止前一刻才读完，接着回一个比套接字缓冲大得多的响应，客户端停 3 秒才读：要完整送达。
+    写的时限是空闲时限（15 秒）和响应总时限，不是读请求剩下的那一点（变异 J4）。"""
+    size = 24 * 1024 * 1024
+    r = start(body=b"z" * size, request_s=2.0)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n")
+    time.sleep(1.8)
+    t.sendall(b"\r\n")
+    time.sleep(3)
+    t.settimeout(10)
+    got = 0
+    while got < size:
+        try:
+            d = t.recv(1 << 20)
+        except (TimeoutError, OSError):
+            break
+        if not d:
+            break
+        got += len(d)
+    assert got >= size, got
+
+
+def test_gw_d7_j9_a_bad_tls_record_mid_request_closes_quietly(start, certs, capsys):
+    """握手之后，在底层套接字上直接写一个坏的 TLS 记录：服务端静默关闭、不打回溯、名额归还（变异 J9）。"""
+    r = start()
+    for _ in range(3):
+        t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+        r.socks.append(t)
+        t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n")
+        os.write(t.fileno(), b"\x17\x03\x03\x00\x05garbage-not-a-record")          # 绕过 TLS 层
+        assert closed_within(t, 3) is not None
+    assert wait_until(lambda: r.srv.guard.active == 0)
+    assert get(r, certs)[0] == 200 and r.gw.calls == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "SSLError" not in err, err
+
+
+def test_gw_d7_j10_tls_sockets_are_closed_explicitly(start, certs):
+    """TLS 连接结束后由 finish 显式关掉：几次请求之后没有 unclosed SSLSocket 的 ResourceWarning（变异 J10）。"""
+    r = start()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always", ResourceWarning)
+        for _ in range(5):
+            assert get(r, certs)[0] == 200
+        assert wait_until(lambda: r.srv.guard.active == 0)
+        gc.collect()
+        time.sleep(0.2)
+        leaked = [x for x in w if issubclass(x.category, ResourceWarning) and "SSLSocket" in str(x.message)]
+    assert leaked == [], [str(x.message) for x in leaked]
+
+
+def test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline(start, certs):
+    """响应有总时限（Judge GW-D7 P3-4）：客户端每 0.2 秒只读 16 KB，32 MB 的响应读不完；
+    响应时限 1.5 秒，服务端到点断开、归还名额。没有总时限时，每块都在 15 秒内有进展，名额会一直占着。"""
+    size = 32 * 1024 * 1024
+    r = start(body=b"z" * size, response_s=1.5)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+    stop = threading.Event()
+
+    def trickle():
+        t.settimeout(1)
+        while not stop.is_set():
+            try:
+                if not t.recv(16 * 1024):
+                    return
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            time.sleep(0.2)
+    th = threading.Thread(target=trickle, daemon=True)
+    th.start()
+    try:
+        assert wait_until(lambda: r.srv.guard.active == 1, 1)
+        t0 = time.monotonic()
+        assert wait_until(lambda: r.srv.guard.active == 0, 5), "响应写了 5 秒还占着名额"
+        assert time.monotonic() - t0 < 4
+    finally:
+        stop.set()
+        th.join(3)
+    assert get(r, certs)[0] == 200
+
+
 # ---------------------------------------------------------------------------- T7：监听地址
 def test_t7_listen_address_rules():
-    for ok in ("127.0.0.1", "127.0.0.2", "::1", TAILNET_ADDR, "100.64.0.1", "100.127.255.254"):
+    for ok in ("127.0.0.1", "127.0.0.2", TAILNET_ADDR, "100.64.0.1", "100.127.255.254"):
         gwmain.check_host(ok)
         gwmain.check_host(ok, True)
-    for lan in ("192.168.1.20", "10.0.0.5", "172.16.0.1", "fd7a:115c:a1e0::1", "169.254.1.1"):
+    for lan in ("192.168.1.20", "10.0.0.5", "172.16.0.1", "172.31.255.254"):          # --allow-lan 只放行 RFC 1918 三段
         with pytest.raises(ValueError, match="--allow-lan"):
             gwmain.check_host(lan)                         # 缺省拒绝局域网
         gwmain.check_host(lan, True)                       # 显式放行
-    for bad in ("0.0.0.0", "::", "8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1", "100.0.0.1", "2001:4860::8888"):
+    for bad in ("0.0.0.0", "8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1", "100.0.0.1", "172.32.0.1",
+                "255.255.255.255", "198.18.0.1", "192.0.2.1", "169.254.1.1", "224.0.0.1"):    # 广播、基准测试段、文档段、链路本地、组播（Judge GW-D7 P3-5）
         for allow in (False, True):
             with pytest.raises(ValueError):
-                gwmain.check_host(bad, allow)              # 0.0.0.0、:: 和公网地址（包括 tailnet 段外面的 100.x）什么开关都不放行
-    with pytest.raises(ValueError):
-        gwmain.check_host("example.com")
+                gwmain.check_host(bad, allow)              # 什么开关都不放行
+    for v6 in ("::1", "::", "::ffff:127.0.0.1", "::ffff:100.76.31.31", "::ffff:192.168.1.20", "fd7a:115c:a1e0::1", "fe80::1", "2001:4860::8888"):
+        for allow in (False, True):
+            with pytest.raises(ValueError, match="只支持 IPv4"):
+                gwmain.check_host(v6, allow)               # 监听套接字是 IPv4 的：任何 IPv6 写法都拒绝
+    for junk in ("example.com", " 100.76.31.31", "100.76.31.31/32", "100.76.31.031", ""):
+        with pytest.raises(ValueError):
+            gwmain.check_host(junk, True)
 
 
 def test_t7_non_loopback_needs_tls_and_lan_needs_the_switch_before_any_bind(certs, monkeypatch):
@@ -364,7 +460,17 @@ def test_t7_bad_certificate_leaves_no_bound_port(tmp_path, monkeypatch):
     monkeypatch.setattr(socketserver.TCPServer, "server_activate", rec)
     with pytest.raises(ssl.SSLError):
         gwmain.serve(FakeGW(), "127.0.0.1", 0, str(tmp_path / "c.pem"), str(tmp_path / "k.pem"))
-    assert len(made) == 1 and made[0].socket.fileno() == -1          # 证书读不了：已经绑定的端口随即关掉
+    with pytest.raises(FileNotFoundError):
+        gwmain.serve(FakeGW(), "127.0.0.1", 0, str(tmp_path / "none.pem"), str(tmp_path / "k.pem"))
+    assert made == []                                      # 先读证书再绑定：证书读不了时根本没有绑定端口（Judge GW-D7 P3-11）
+
+
+def test_gw_d7_listen_backlog_is_raised(start):
+    """socketserver 缺省的监听队列只有 5；attach 把它调到 Limits.backlog（Judge GW-D7 P3-11）。从 ss 的 Send-Q 读。"""
+    r = start(tls=False, backlog=29)
+    out = subprocess.run(["ss", "-ltnH", f"sport = :{r.port}"], capture_output=True, text=True, check=True).stdout.split()
+    assert out[0] == "LISTEN" and out[2] == "29", out
+    assert Limits().backlog == 32
 
 
 # ---------------------------------------------------------------------------- T8：等待 tailnet 地址的脚本
@@ -422,6 +528,20 @@ def test_t8_wait_script_waits_until_the_address_appears(tmp_path):
     assert p.returncode == 0 and len(calls) == 3 and 1.5 < took < 6, (took, calls)
 
 
+def test_gw_d7_wait_script_does_not_hang_on_a_stuck_ip(tmp_path):
+    """Judge GW-D7 P3-9：ip 卡住时，单次调用最多 5 秒，脚本照样按上限退出 1，不跟着卡住（以前只能靠 TimeoutStartSec 兜底）。"""
+    b = tmp_path / "bin"
+    b.mkdir()
+    (b / "ip").write_text(f"#!/bin/bash\necho x >> {tmp_path}/calls\nexec sleep 60\n")
+    (b / "ip").chmod(0o755)
+    t0 = time.monotonic()
+    p = subprocess.run(["bash", str(WAIT), TAILNET_ADDR, "tailscale0", "1"], capture_output=True, text=True,
+                       env={"PATH": f"{b}:/usr/bin:/bin", "HOME": str(tmp_path)}, timeout=20, check=False)
+    took = time.monotonic() - t0
+    assert p.returncode == 1 and 4 < took < 9, (p.returncode, took)
+    assert (tmp_path / "calls").read_text().split() == ["x"]
+
+
 @pytest.mark.parametrize("args", [["100.76.31", "tailscale0", "5"], ["100.76.31.256", "tailscale0", "5"], [TAILNET_ADDR, "bad iface", "5"],
                                   [TAILNET_ADDR, "tailscale0", "0"], [TAILNET_ADDR, "tailscale0", "x"], [TAILNET_ADDR, "tailscale0"],
                                   ["100.76.31.31; true", "tailscale0", "5"]])
@@ -454,6 +574,7 @@ def test_t9_gateway_unit_listens_on_the_tailnet_address_with_its_own_tls_and_wai
     assert p[:2] == ["/bin/bash", "/home/lenovo/projects/qmv2-integration/deploy/mobile/wait_tailnet.sh"]
     assert p[2] == args[args.index("--host") + 1] and p[3] == "tailscale0"                # 等的地址就是要监听的地址
     assert int(kv["TimeoutStartSec"][0]) > int(p[4]) + 10                                  # 启动时限要比等待上限长
+    assert kv["Restart"] == ["on-failure"] and 1 <= int(kv["RestartSec"][0]) <= 60       # 等不到地址时“过一会儿再来”全靠它（Judge GW-D7 P3-3）
     code = "\n".join(lines)
     for bad in ("nginx", "0.0.0.0", "127.0.0.1", "--allow-lan"):
         assert bad not in code, bad
@@ -462,7 +583,8 @@ def test_t9_gateway_unit_listens_on_the_tailnet_address_with_its_own_tls_and_wai
 
 def test_t9_wait_script_is_read_only():
     code = "\n".join(x for x in WAIT.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#"))
-    assert [x.strip() for x in code.splitlines() if x.strip().startswith("ip ")] == ['ip -o -4 addr show dev "$IFACE" 2>/dev/null | awk -v a="$ADDR" \'']
+    assert ([x.strip() for x in code.splitlines() if x.strip().startswith(("ip ", "timeout "))]
+            == ['timeout 5 ip -o -4 addr show dev "$IFACE" 2>/dev/null | awk -v a="$ADDR" \''])
     cmds = "\n".join(x for x in code.splitlines() if "echo " not in x)               # 提示文字里可以写给人看的命令
     for bad in ("tailscale", "sudo", "systemctl", "ip addr add", "ip link", "sysctl", " rm ", ">"):
         assert bad not in cmds.replace("2>/dev/null", "").replace(">&2", ""), bad
