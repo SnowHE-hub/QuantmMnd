@@ -382,10 +382,15 @@ def test_c12_guard_compares_by_value():
     with pytest.raises(amounts.AmountsError):
         amounts.assert_absent({"x": "0.8888888888亿"}, big)
     quiet = ['{"d":"2026-10-23","t":"2026-11-20T22:00:00.000000+08:00"}', '{"digest":"' + "1234" * 16 + '"}', '{"id":"pv:1234123412341234:abcdabcdabcd1234"}',
-             '{"holdings":[{"holding_days":1234}]}', '{"note":"持有 12 天"}', '{"x":"1234.6"}', '{"x":"123.45"}', '{"w":57.1}', '{"src":"白名单 hr-2"}',
-             '{"holdings":[{"weight_pct":12.3}]}', '{"data":{"page":{"holdings":[{"weight_pct":7.3}]}}}']      # 占比、持有天数只在页面的那两条路径上豁免（W23.3）
+             '{"note":"持有 12 天"}', '{"x":"1234.6"}', '{"x":"123.45"}', '{"w":57.1}', '{"src":"白名单 hr-2"}']
     for q in quiet:
         amounts.assert_absent(q, s)
+    # 占比、持有天数只在页面的那两条路径上豁免（W23.3），而且要调用方说明形状（W23.4）
+    amounts.assert_absent('{"holdings":[{"holding_days":1234,"weight_pct":12.3}]}', s, shape=amounts.SHAPE_PAGE)
+    amounts.assert_absent('{"data":{"page":{"holdings":[{"weight_pct":7.3}]}}}', s, shape=amounts.SHAPE_FILE)
+    for h in ('{"holdings":[{"holding_days":1234}]}', '{"holdings":[{"weight_pct":12.3}]}', '{"data":{"page":{"holdings":[{"weight_pct":7.3}]}}}'):
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent(h, s)                                   # 不说明形状：没有任何豁免
     code = amounts.secrets({"holdings": [{"market_value": "600015.00", "cost": None, "unrealized_pnl": None}], "total_market_value": "600015.00"})
     amounts.assert_absent({"ticker": "600015.SH", "page_raw": '{"ticker":"600015.SH"}'}, code)     # 股票代码是标识符，不扫（W23.2）
     with pytest.raises(amounts.AmountsError):
@@ -397,32 +402,62 @@ def _secrets_of(*vals: str) -> amounts.Secrets:
 
 
 def test_c12_guard_exempts_only_whitelisted_paths():
-    """S2-1、S2-2（W23.3 第 2、3 条）：占比、持有天数、schema_version、名称里的整数只在各自那一条路径上豁免；同一个数换到别的路径就拦。"""
+    """S2-1、S2-2、S3-1、S3-2（W23.3 第 2、3 条，W23.4 第 1、2 条）：占比、持有天数、schema_version、名称里的整数只在各自那一条路径上豁免，
+    而且“页面在哪里”要调用方说明；同一个数换到别的路径、或者换一种形状说明，就拦。"""
     s = _secrets_of("88.80", "20000.00", "5000.00", "777.00", "36600.00", "1.00")
+    pg, fl, ot = amounts.SHAPE_PAGE, amounts.SHAPE_FILE, amounts.SHAPE_OTHER
     row = '{"weight_pct":88.8,"holding_days":20000,"name":"示例20000ETF"}'
-    quiet = ['{"holdings":[' + row + ']}',                                               # 被检查的就是页面原文
-             '{"schema_version":1,"data":{"page":{"holdings":[' + row + ',{"weight_pct":1.0,"holding_days":777,"name":"中证5000"}]}}}',
-             json.dumps({"data": {"page_raw": '{"holdings":[' + row + ',{"weight_pct":1,"holding_days":5000,"name":"1 号"}]}'}}),
-             '{"holdings":[{"name":"示例 20,000 ETF 5000 777"}]}']
-    for q in quiet:
-        amounts.assert_absent(q, s)
+    page = '{"holdings":[' + row + ',{"weight_pct":1,"holding_days":5000,"name":"示例 20,000 ETF 5000 777"}]}'
+    file_ = ('{"schema_version":1,"data":{"page":{"holdings":[' + row + ',{"weight_pct":1.0,"holding_days":777,"name":"中证5000"}]},"page_raw":'
+             + json.dumps(page) + '}}')
+    amounts.assert_absent(page, s, shape=pg)                               # 页面原文：页面在根上
+    amounts.assert_absent(file_, s, shape=fl, schema_version=1)            # 比例版文件：页面在 data.page、data.page_raw，根上的 schema_version 等于 1
+    for obj, kw in ((page, {}), (page, {"shape": ot}), (page, {"shape": fl, "schema_version": 1}),          # 同一个对象，换一种形状说明就拦
+                    (file_, {}), (file_, {"shape": pg}), (file_, {"shape": ot, "schema_version": 1}),
+                    (file_, {"shape": fl}), (file_, {"shape": fl, "schema_version": 2}), (file_, {"shape": fl, "schema_version": 0}),   # 版本号要恰好等于
+                    ('{"data":{"page":{"holdings":[{"weight_pct":88.8}]}}}', {"shape": pg}),               # 页面原文里没有 data.page 这一层
+                    ('{"data":{"page_raw":"{\\"holdings\\":[{\\"holding_days\\":777}]}"}}', {"shape": pg}),
+                    ('{"holdings":[{"weight_pct":88.8}]}', {"shape": fl, "schema_version": 1}),            # 比例版文件的根上没有 holdings
+                    ('{"kind":"view","holdings":[' + row + ']}', {})):                                     # 事件里出现页面形状的数：拦
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent(obj, s, **kw)
+    with pytest.raises(ValueError, match="shape"):
+        amounts.assert_absent(page, s, shape="ratio")
+    for v, ver in (("1", 1), ("2", 2)):                                   # schema_version：只有“比例版文件 + 根上 + JSON 整数 + 等于”这一种不比
+        sv = _secrets_of("1.00", "2.00")
+        amounts.assert_absent('{"schema_version":' + v + '}', sv, shape=fl, schema_version=ver)
+    sv = _secrets_of("1.00", "2.00")
+    for obj, kw in (('{"schema_version":1}', {"shape": fl, "schema_version": 2}), ('{"schema_version":2}', {"shape": fl, "schema_version": 1}),
+                    ('{"schema_version":-1}', {"shape": fl, "schema_version": 1}), ('{"schema_version":1.0}', {"shape": fl, "schema_version": 1}),
+                    ('{"schema_version":"1.0"}', {"shape": fl, "schema_version": 1}), ('{"data":{"schema_version":1}}', {"shape": fl, "schema_version": 1}),
+                    ('{"schema_version":[1]}', {"shape": fl, "schema_version": 1}), ('{"schema_version":1}', {"shape": pg, "schema_version": 1}),
+                    ('{"schema_version":1}', {"schema_version": 1}), ('{"schema_version":1}', {"shape": fl}),
+                    (json.dumps({"x": '{"schema_version":1}'}), {"shape": fl, "schema_version": 1}), ('{"schema_version":true,"n":1}', {"shape": fl, "schema_version": 1})):
+        with pytest.raises(amounts.AmountsError):
+            amounts.assert_absent(obj, sv, **kw)
+    # 下面每一条在“页面原文”和“比例版文件”两种说明下都拦：路径不在白名单上，或者超过了上限
     hits = ['{"x":88.8}', '{"data":{"notes":[88.8]}}', '{"data":{"items":[{"n":5000}]}}', '{"days":20000}', '{"n":1}', '{"holding_days":777}',
             json.dumps({"data": {"page_raw": '{"extra":88.8}'}}), json.dumps({"data": {"page_raw": '{"holdings":[{"extra":20000}]}'}}),
             '{"data":{"page":{"holdings":[{"weight":88.8}]}}}', '{"data":{"page":{"weight_pct":88.8}}}', '{"holdings":{"weight_pct":88.8}}',
             '{"holdings":[[{"weight_pct":88.8}]]}', '{"data":{"view":{"holdings":[{"weight_pct":88.8,"holding_days":777}]}}}',
             '{"data":{"holdings":[{"weight_pct":88.8}]}}', '{"page":{"holdings":[{"holding_days":777}]}}',
             '{"holdings":[{"holding_days":36600}]}', '{"holdings":[{"weight_pct":36600.0}]}', '{"holdings":[{"weight_pct":777}]}',      # 白名单路径上超过上限照样比
+            '{"data":{"page":{"holdings":[{"holding_days":36600}]}}}', '{"data":{"page":{"holdings":[{"weight_pct":777.0}]}}}',
             '{"holdings":[{"holding_days":88.8}]}', '{"holdings":[{"holding_days":"777.0"}]}',                                   # 持有天数的位置只豁免 JSON 整数
+            '{"data":{"page":{"holdings":[{"holding_days":88.8}]}}}',
             '{"schema_version":5000}', '{"data":{"schema_version":1}}', '{"schema_version":1.0}',
             json.dumps({"data": {"notes": ['{"holdings":[{"weight_pct":88.8}]}']}}), json.dumps({"x": '{"schema_version":1}'}),      # JSON 字符串里的路径接着外面往下算
             json.dumps({"data": {"page_raw": '{"data":{"page":{"holdings":[{"holding_days":777}]}}}'}}),
             '{"name":"示例20000"}', '{"data":{"notes":["示例20000"]}}', '{"holdings":[{"action":"示例20000"}]}', '{"holdings":[{"rules":["示例5000"]}]}',
             '{"holdings":[{"name":["示例20000"]}]}', '{"data":{"items":[{"name":"示例20000"}]}}',                              # 名称以外的字符串里的整数照旧比
+            '{"data":{"page":{"holdings":[{"action":"示例20000"}]}}}',
             '{"holdings":[{"name":"示例88.8"}]}', '{"holdings":[{"name":"约2万"}]}', '{"holdings":[{"name":"示例20000.0"}]}',     # 名称里带小数点、万的照旧比
+            '{"data":{"page":{"holdings":[{"name":"示例88.8"}]}}}',
             '{"holdings":[{"示例20000":"x"}]}']                                                                                 # 行里的键不是名称
     for h in hits:
-        with pytest.raises(amounts.AmountsError):
-            amounts.assert_absent(h, s)
+        for kw in ({"shape": pg}, {"shape": fl, "schema_version": 1}, {}):
+            with pytest.raises(amounts.AmountsError):
+                amounts.assert_absent(h, s, **kw)
     # 整条路走一遍：名称里的整数、占比、持有天数、schema_version 都和某个金额数值相同，比例版照常发
     rows = [("510300.SH", "中证1000ETF", "坚定持有", [], 1000.0, 1000, 2.0, 2000), ("159001.SZ", "国证2000ETF", "坚定持有", [], 1000.0, 1, 1.0, 50)]
     d = diag_of(rows)
@@ -437,6 +472,33 @@ def test_c12_guard_exempts_only_whitelisted_paths():
                 dict(d, holdings=[dict(d["holdings"][0], action="持有1000"), d["holdings"][1]])):       # 同一个整数出现在名称以外：拦
         with pytest.raises(amounts.AmountsError):
             task.build(ratio.build_page(bad), NOW, with_event=False, guard=s)
+
+
+def test_c12_task_states_the_shape_of_each_checked_object(monkeypatch):
+    """S3-1（W23.4 第 1 条）：任务里的三次调用各说各的形状——页面原文、事件（不说明）、比例版文件（带版本号）。"""
+    seen = []
+    real = amounts.assert_absent
+
+    def spy(obj, s, **kw):
+        seen.append((type(obj).__name__, kw))
+        return real(obj, s, **kw)
+    monkeypatch.setattr(amounts, "assert_absent", spy)
+    monkeypatch.setattr(task.vw, "load_salt", lambda create=False: b"\x07" * 32)
+    monkeypatch.setattr(task.vw, "view_chain", lambda: type("C", (), {"append": lambda self, e: None})())
+    d = diag_of()
+    p = ratio.build_page(d)
+    s = amounts.secrets(amounts.build(d, p, vw.page_bytes(p)), d)
+    task.build(p, NOW, with_event=True, guard=s)
+    assert seen == [("bytes", {"shape": amounts.SHAPE_PAGE}), ("dict", {}),
+                    ("bytes", {"shape": amounts.SHAPE_FILE, "schema_version": task.SCHEMA_VERSION})] and task.SCHEMA_VERSION == 1
+    # 页面形状的数混进事件：事件那一次没有任何豁免，整次失败（结构断言换成放行的，单看边界断言）
+    rows = [("510300.SH", "示例", "坚定持有", [], 1000.0, 1000, 2.0, 12)]
+    d = diag_of(rows)
+    p = ratio.build_page(d)
+    s = amounts.secrets(amounts.build(d, p, vw.page_bytes(p)), d)
+    monkeypatch.setattr(task, "check_event", lambda e: e.update(holdings=[{"weight_pct": 100.0, "holding_days": 2000, "name": "示例2000"}]))
+    with pytest.raises(amounts.AmountsError):
+        task.build(p, NOW, with_event=True, guard=s)
 
 
 def test_c12_guard_strips_thousands_separators():
@@ -608,6 +670,68 @@ def test_c12_shm_fixtures_removed_when_the_test_process_is_killed(tmp_path):
         finally:
             if str(d).startswith("/dev/shm/qm-c12-killed-"):             # 这条测试自己失败时也不留东西
                 shutil.rmtree(d, ignore_errors=True)
+
+
+def test_c12_shm_fixtures_are_swept_at_session_start(tmp_path):
+    """S3-4（W23.4 第 4 条）：名字里的进程已经不在的夹具目录，在测试会话开始时删掉；进程还活着的、名字不符合格式的不动。"""
+    import shm_guard
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    root = tmp_path / "shm"
+    root.mkdir()
+    names = {"dead": f"qm-b5-gw-p{gone.pid}-abc_1234", "dead2": f"qm-c12-other-p{gone.pid}-zz9", "alive": f"qm-b5-test-p{os.getpid()}-abc_1234",
+             "init": "qm-b5-test-p1-abcd", "nopid": "qm-b5-gw-abcd1234", "other": f"xx-b5-p{gone.pid}-abcd", "upper": f"qm-b5-P{gone.pid}-abcd",
+             "tail": f"qm-b5-p{gone.pid}-", "file": f"qm-b5-gw-p{gone.pid}-afile"}
+    for k, n in names.items():
+        if k == "file":
+            (root / n).write_text("x")
+        else:
+            (root / n / "users/u01").mkdir(parents=True)
+            (root / n / "users/u01/holdings_amounts.json").write_text("88888888.88")
+    assert shm_guard.sweep(str(root)) == sorted([names["dead"], names["dead2"]])
+    assert sorted(x.name for x in root.iterdir()) == sorted(n for k, n in names.items() if k not in ("dead", "dead2"))
+    assert shm_guard.sweep(str(root)) == [] and shm_guard.sweep(str(tmp_path / "absent")) == []
+    d = shm_guard.mkdtemp("qm-c12-named-")                                 # 夹具建出来的名字带着本进程的进程号，符合清扫认的格式
+    try:
+        m = shm_guard.NAME.match(d.name)
+        assert m and int(m.group(1)) == os.getpid() and d.name.startswith(f"qm-c12-named-p{os.getpid()}-")
+        assert shm_guard.sweep() == [] or d.exists()                       # 自己的进程还活着：不删
+        assert d.exists()
+    finally:
+        shm_guard.release(d)
+    # 真的会话开始：/dev/shm 上留一个“上次被强杀”的目录，起一次 pytest（只收集），它被清掉
+    stale = Path(f"/dev/shm/qm-c12-stale-p{gone.pid}-t1")
+    live = Path(f"/dev/shm/qm-c12-stale-p{os.getpid()}-t2")
+    try:
+        for x in (stale, live):
+            x.mkdir()
+            (x / "f").write_text("88888888.88")
+        r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "--no-cov", "tests/v2/test_mobile_deploy.py"],
+                           cwd=REPO, capture_output=True, text=True, timeout=50, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+        assert r.returncode == 0 and not stale.exists() and live.exists(), (r.stdout[-300:], r.stderr[-300:])
+        stale.mkdir()                                                      # 看守进程起来时（第一次建夹具）也清扫一次：不经过 conftest 的用法
+        r = subprocess.run([sys.executable, "-c", "import sys\nsys.path.insert(0, sys.argv[1])\nimport shm_guard\n"
+                            "shm_guard.release(shm_guard.mkdtemp('qm-c12-first-'))\n", str(Path(__file__).parent)], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0 and not stale.exists() and live.exists(), r.stderr[-300:]
+    finally:
+        for x in (stale, live):
+            shutil.rmtree(x, ignore_errors=True)
+
+
+def test_c12_nodump_is_one_implementation():
+    """R-1（W23.4 第 5 条）：quantmind/v2/nodump.py 只是转发；网关和任务用的就是 quantmind/common/nodump.py 里的那两个函数。"""
+    from quantmind.common import nodump as common
+    from quantmind.v2 import nodump as v2
+    from quantmind.v2.mobile_gw import __main__ as gmain
+    from quantmind.v2.mobile_gw import app as gwapp
+    assert v2.disable is common.disable and v2.is_off is common.is_off and (v2.PR_GET_DUMPABLE, v2.PR_SET_DUMPABLE) == (3, 4)
+    src = (REPO / "quantmind/v2/nodump.py").read_text(encoding="utf-8")
+    assert "def " not in src and "ctypes" not in src and "harden" not in [x.strip() for x in v2.__all__]
+    assert gwapp.core_dumps_off is common.is_off                         # 网关的金额路由每次核对的就是这一个
+    assert "nodump.disable" in (REPO / "quantmind/v2/mobile_gw/__main__.py").read_text(encoding="utf-8") and callable(gmain.harden)
+    assert "_harden = nodump.disable" in (REPO / "quantmind/v2/mobile_holdings/task.py").read_text(encoding="utf-8")
+    csrc = (REPO / "quantmind/common/nodump.py").read_text(encoding="utf-8")
+    assert [x for x in csrc.splitlines() if x.startswith(("import ", "from "))] == ["from __future__ import annotations", "import ctypes", "import logging", "import os"]
 
 
 def test_c12_entry_points_turn_core_dumps_off(tmp_path):

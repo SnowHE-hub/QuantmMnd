@@ -218,9 +218,9 @@ def build(page: dict, now: datetime, *, with_event: bool, guard: amounts.Secrets
         "page": page, "page_raw": body.decode("utf-8"), "view": view, "items": items, "recordable": view is not None, "notes": notes})
     check_event(event)                                                    # 事件的结构：没有能放金额的地方
     if guard:
-        amounts.assert_absent(body, guard)                                # 账本的边界：金额不进摘要和行编号的原料
-        amounts.assert_absent(event, guard)                               # 金额不进事件
-        amounts.assert_absent(_dump(doc), guard)                          # 金额不进比例版（旧客户端）
+        amounts.assert_absent(body, guard, shape=amounts.SHAPE_PAGE)      # 账本的边界：金额不进摘要和行编号的原料
+        amounts.assert_absent(event, guard)                               # 金额不进事件（不说明形状：没有任何豁免）
+        amounts.assert_absent(_dump(doc), guard, shape=amounts.SHAPE_FILE, schema_version=SCHEMA_VERSION)      # 金额不进比例版（旧客户端）
     if event is not None:
         with contextlib.suppress(DuplicateKeyError):                      # 同一版本只记第一次；批处理等锁，不跳过（W19.2 第 6 条）
             vw.view_chain().append(event)

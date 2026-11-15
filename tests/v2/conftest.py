@@ -27,6 +27,12 @@ def _make_ref(dividends: pd.DataFrame | None = None) -> RefData:
     return RefData(stocks=stocks, trading_days=days, today=REF_TODAY, dividends=dividends)
 
 
+def pytest_sessionstart(session):
+    """测试会话开始时清扫一次 /dev/shm 上被强杀的测试留下的夹具目录（S3-4，预登记 W23.4 第 4 条）。"""
+    import shm_guard
+    shm_guard.sweep()
+
+
 @pytest.fixture
 def make_ref():
     """返回构造函数（测试里可以传 dividends 造除权事件）。"""

@@ -158,17 +158,23 @@ def pad(raw: bytes, rows: int) -> bytes:
 
 # ---------------------------------------------------------------------------- 边界断言：按数值比（W23.1 第 3 条）
 COARSE_MIN = Decimal(1000)                            # 绝对值不小于它的金额，另加整数部分、按元、按角舍入的值
-# 按路径豁免（W23.3 第 2、3 条）：只有下面这几条路径上、不超过上限的数不比；其他路径上的 JSON 数不论大小一律与全部值比。
+# 按路径豁免（W23.3 第 2、3 条；W23.4 第 1、2 条）：只有白名单路径上、不超过上限的数不比；其他路径上的 JSON 数不论大小一律与全部值比。
 # 路径里数组下标记作 "*"；看起来是 JSON 的字符串（page_raw）解析之后路径接着往下走。路径要整条相等。
-_PAGE_AT = ((), ("data", "page"), ("data", "page_raw"))  # 页面只在这三个位置：被检查的就是页面原文、比例版文件的 data.page、data.page_raw
+# “页面在哪里”由调用方用 shape 说明，不靠根路径默认：页面原文（页面在根上）、比例版文件（页面在 data.page、data.page_raw）、其他（没有任何豁免）。
+SHAPE_PAGE, SHAPE_FILE, SHAPE_OTHER = "page", "file", "other"
+_PAGE_AT = {SHAPE_PAGE: ((),), SHAPE_FILE: (("data", "page"), ("data", "page_raw")), SHAPE_OTHER: ()}
 _ROW = ("holdings", "*")
 WEIGHT_MAX = 100                                      # 占比：check_page 限定 0–100
 DAYS_MAX = 36500                                      # 持有天数：check_page 限定不超过 36500
-VERSION_MAX = 1                                       # 外层的 schema_version：常数 1
-_WEIGHT_PATHS = frozenset(p + _ROW + ("weight_pct",) for p in _PAGE_AT)
-_DAYS_PATHS = frozenset(p + _ROW + ("holding_days",) for p in _PAGE_AT)
-_NAME_PATHS = frozenset(p + _ROW + ("name",) for p in _PAGE_AT)     # 名称里的文字整数不比（中证1000ETF）；带小数点的照样比
-_VERSION_PATHS = frozenset({("schema_version",)})
+
+
+def _leaf(name: str) -> dict:
+    return {shape: frozenset(p + _ROW + (name,) for p in roots) for shape, roots in _PAGE_AT.items()}
+
+
+_WEIGHT_PATHS, _DAYS_PATHS = _leaf("weight_pct"), _leaf("holding_days")
+_NAME_PATHS = _leaf("name")                           # 名称里的文字整数不比（中证1000ETF）；带小数点的照样比
+_VERSION_PATH = ("schema_version",)                   # 只在比例版文件的根上，只在恰好等于调用方给的版本号时不比（W23.4 第 2 条）
 _IDENT = re.compile(r"^(?:[0-9a-f]{16,64}|pv:[0-9a-f]{16}:[0-9a-f]{16}|view:[a-z_]+:\d{4}-\d{2}-\d{2}:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}|\d{6}\.(?:SH|SZ|BJ)"
                     r"|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[+-]\d{2}:\d{2}|Z)?)$")
 _SEP = re.compile(r"(?<=\d)[,_'    ](?=\d{3}(?!\d))")
@@ -261,19 +267,27 @@ def _numbers(x, path: tuple = ()):
             yield v, "int_str" if is_int else "dec", path
 
 
-def _exempt(a: Decimal, kind: str, path: tuple) -> bool:
-    """这个数在不在白名单路径上、而且没超过那条路径的上限（W23.3 第 2、3 条）。不在白名单上的一律要比。"""
+def _exempt(v: Decimal, kind: str, path: tuple, shape: str, version: int | None) -> bool:
+    """这个数在不在这种形状的白名单路径上、而且没超过那条路径的上限（W23.3 第 2、3 条，W23.4 第 1、2 条）。不在白名单上的一律要比。"""
+    a = abs(v)
     if kind == "int_str":
-        return path in _NAME_PATHS
+        return path in _NAME_PATHS[shape]
     if kind == "int_json":
-        return (path in _DAYS_PATHS and a <= DAYS_MAX) or (path in _WEIGHT_PATHS and a <= WEIGHT_MAX) or (path in _VERSION_PATHS and a <= VERSION_MAX)
+        return ((path in _DAYS_PATHS[shape] and a <= DAYS_MAX) or (path in _WEIGHT_PATHS[shape] and a <= WEIGHT_MAX)
+                or (shape == SHAPE_FILE and version is not None and path == _VERSION_PATH and v == version))
     if kind == "float_json":
-        return path in _WEIGHT_PATHS and a <= WEIGHT_MAX
+        return path in _WEIGHT_PATHS[shape] and a <= WEIGHT_MAX
     return False
 
 
-def assert_absent(obj, s: Secrets) -> None:
-    """边界断言：obj（JSON 对象，或 JSON / 文字的字节、字符串）里的数，按数值一个都不许是这一版的金额。碰上就抛 AmountsError（消息里没有金额）。"""
+def assert_absent(obj, s: Secrets, *, shape: str = SHAPE_OTHER, schema_version: int | None = None) -> None:
+    """边界断言：obj（JSON 对象，或 JSON / 文字的字节、字符串）里的数，按数值一个都不许是这一版的金额。碰上就抛 AmountsError（消息里没有金额）。
+
+    shape 由调用方说明 obj 是什么：SHAPE_PAGE 页面原文，SHAPE_FILE 比例版文件，默认 SHAPE_OTHER（事件等）没有任何豁免。
+    schema_version 只在 SHAPE_FILE 时有用：根上的 schema_version 恰好等于它时不比。
+    """
+    if shape not in _PAGE_AT:
+        raise ValueError("shape 不是规定的那几种")
     if not s:
         return
     if isinstance(obj, (bytes, bytearray)):
@@ -285,7 +299,7 @@ def assert_absent(obj, s: Secrets) -> None:
             pass
     for v, kind, path in _numbers(obj):
         a = abs(v)
-        if _exempt(a, kind, path):
+        if _exempt(v, kind, path, shape, schema_version):
             continue
         if a in s.whole if kind == "int_str" else a in s.exact or a in s.whole or a in s.jiao:
             raise AmountsError("金额出现在不该出现的地方（账本事件或比例版），整次不写")
