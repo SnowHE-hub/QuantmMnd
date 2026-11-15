@@ -911,7 +911,8 @@ def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_pat
     ch = Chain(w.ledger_dir, clock=lambda: datetime(2026, 11, 6, 17, 0, tzinfo=UTC))
     items = [make_item(D, "paper_orders", "300059.SZ", "buy", "buy", "buy", name="资金示例"),
              make_item(D, "paper_orders", "920002.BJ", "sell", "sell", "sell"),
-             make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="市值示例", suffix="b")]
+             make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="市值示例", suffix="b"),
+             make_item(D, "paper_orders", "600001", "sell", "sell", "sell", name="缺后缀示例")]             # 不带后缀：过不了卡片白名单，当没有代码
     ch.append(freeze_event(cal, "paper_orders", items))
     e = Env(tmp_path / "gw", world=w)
     for it in items:
@@ -921,7 +922,8 @@ def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_pat
     got = {x["item_id"]: (x["title"], x["ticker"], x["name"]) for x in dec["data"]["days"][0]["items"]}
     assert got == {items[0]["item_id"]: ("资金示例（300059.SZ） · 买入", "300059.SZ", "资金示例"),
                    items[1]["item_id"]: ("920002.BJ · 卖出", "920002.BJ", None),
-                   items[2]["item_id"]: ("市值示例（600000.SH） · 买入", "600000.SH", "市值示例")}
+                   items[2]["item_id"]: ("市值示例（600000.SH） · 买入", "600000.SH", "市值示例"),
+                   items[3]["item_id"]: ("缺后缀示例 · 卖出", None, "缺后缀示例")}
     for x in dec["data"]["days"][0]["items"]:
         assert D9_OLD_ITEM_KEYS <= set(x) and set(x) - D9_OLD_ITEM_KEYS == {"ticker", "name"}     # 旧客户端的键都在，只多了两个（它用 obj，不用 exact）
         assert isinstance(x["title"], str)
