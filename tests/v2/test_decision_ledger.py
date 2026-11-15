@@ -2822,3 +2822,15 @@ def test_p27_bare_codes_after_a_money_word_are_still_refused(text):
     """事后改动 27.2：25.4 的误伤保留；生成的文字里股票代码一律带交易所后缀（带后缀的见上一条测试）。"""
     _blocks(text)
 
+
+@pytest.mark.parametrize("code", ["932000", "930050", "939999"])
+def test_p275_bare_csi_index_codes_pass(code):
+    """事后改动 27.5：中证指数 93xxxx 不带后缀也放行（lake 里的 932000.CSI）。"""
+    _passes(code)
+    _passes(f"中证2000 {code} 走强")
+
+
+@pytest.mark.parametrize("text", ["市值 932000", "市值：930050", "cash 932000"])
+def test_p275_money_word_next_to_a_csi_code_is_still_money(text):
+    _blocks(text)
+
