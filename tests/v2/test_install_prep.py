@@ -43,12 +43,12 @@ needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None or shutil.whi
 
 
 def _gen(out: Path, hosts: str, *days: str, env: dict | None = None) -> subprocess.CompletedProcess:
-    """没有终端：走不到问口令那一步的情形（参数、路径被拒）。"""
-    return subprocess.run(["bash", str(GEN_CA), str(out), hosts, *days], capture_output=True, text=True, timeout=120,
-                          env=env, stdin=subprocess.DEVNULL)
+    """没有终端：走不到问口令那一步的情形（参数、路径被拒）。新会话、没有控制终端：万一走到了问口令，openssl 读不到口令马上失败，不会卡住。"""
+    return subprocess.run(["bash", str(GEN_CA), str(out), hosts, *days], capture_output=True, text=True, timeout=50,
+                          env=env, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
-def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 120) -> tuple[int, str, int]:
+def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 40) -> tuple[int, str, int]:
     """在伪终端里运行，openssl 每问一次口令就按顺序输入 answers 里的一项。返回 (退出码, 终端上的全部输出, 被问了几次)。"""
     pid, fd = pty.fork()
     if pid == 0:                                                                # 子进程：伪终端就是它的控制终端，openssl 从 /dev/tty 读口令
