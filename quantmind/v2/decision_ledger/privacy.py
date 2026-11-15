@@ -89,6 +89,78 @@ MONEY_SPAN = 20                                                  # 资金词要�
 _CLAUSE_CUT = ",、:"                                             # 分句（NFKC 之后的逗号、顿号、冒号）
 _INDEX_NAME = re.compile("指数|成指|综指|沪指|深指|创业板指|恒指|纳指|道指|标普|日经|沪深300|中证|上证50|上证180|深证100|科创50|北证50")
 
+# ---------------------------------------------------------------------------- 事后改动 29：带后缀的代码前后是金额的写法时照常拦
+# 持仓、仓位、position、holding(s) 后面本来就该接代码（“持仓 600519.SH 贵州茅台”、holding:300131.SZ:2026-11-13），不算金额标签（29.1）
+_POSITION_CN = ("持仓", "仓位")
+_POSITION_EN = frozenset({"position", "holding", "holdings"})
+_AMOUNT_LABEL_CN = tuple(w for w in _MONEY_BEFORE.pattern.split("|") if w not in _POSITION_CN)
+_AMOUNT_LABEL_EN = ENG_MONEY - _POSITION_EN
+_MARKET_TAIL = re.compile(f"(?:{_MARKET.pattern})$")                 # 北向资金、主力资金、两融余额：市场用语，后面接代码是正常写法
+_CUR_SYMBOLS = tuple("$¥" + _SYM)
+_CUR_WORDS = frozenset(("rmb|cny|usd|hkd|" + _CODES.lower()).split("|"))
+# 29.2：代码后面的货币单位。中文单位后面要是边界（结尾、空白、标点，或“左右、以上”这类），不然“000002.SZ 万科A”“元祖股份”会被误伤
+_CODE_UNIT = re.compile(rf"\s*(?:(?P<sym>[$¥{_SYM}])|(?P<cn>万元|亿元|千元|百万|千万|个亿|人民币|美元|{_CNCUR}|[元块圆円万亿萬億])"
+                        rf"|(?P<code>(?i:RMB|CNY|USD|HKD)|{_CODES})(?![A-Za-z0-9_]))")
+_UNIT_TAIL = ("左右", "上下", "以上", "以下", "以内", "整", "多", "钱")
+
+
+def _eng_amount_label(word: str) -> bool:
+    """ASCII 词是金额标签：货币代码，或含英文资金词（切法同 eng_money），position、holding(s) 除外。"""
+    return (word.lower() in _CUR_WORDS or word.lower() in _AMOUNT_LABEL_EN
+            or any(x.lower() in _AMOUNT_LABEL_EN for x in _WORD_PARTS.findall(word)))
+
+
+def _amount_label_before_code(t: str, s: int, e: int) -> bool:
+    """带后缀的代码 t[s:e] 前面只隔空白、冒号、等号就是金额标签（事后改动 29.1）。
+
+    冒号串起来的编号里的一段不算：`tushare:margin:002079.SZ:2026-10-26`、`margin:002079.SZ:2026-10-26`
+    （英文标签和代码之间正好是一个冒号，并且标签前面是“ASCII 字母数字 + 冒号”，或者代码后面紧跟冒号再接别的字）。
+    """
+    head = t[:s]
+    head = head[:_LABEL_GAP.search(head).start()]
+    if head.endswith(_CUR_SYMBOLS):
+        return True
+    if head.endswith(_AMOUNT_LABEL_CN):
+        return not _MARKET_TAIL.search(head)
+    w = re.search(r"[A-Za-z0-9_]+$", head)
+    if not w or not _eng_amount_label(w.group(0)):
+        return False
+    if t[len(head):s] == ":":
+        ws = w.start()
+        chained_before = ws >= 2 and head[ws - 1] == ":" and head[ws - 2].isascii() and (head[ws - 2].isalnum() or head[ws - 2] == "_")
+        chained_after = t.startswith(":", e) and e + 1 < len(t) and not t[e + 1].isspace()
+        if chained_before or chained_after:
+            return False
+    return True
+
+
+def _currency_unit_after_code(t: str, e: int) -> bool:
+    """带后缀的代码后面（中间只隔空白）是货币单位：元、万元、块、CNY、RMB 这类（事后改动 29.2）。"""
+    m = _CODE_UNIT.match(t, e)
+    if not m:
+        return False
+    if m.group("cn") is None:
+        return True
+    rest = t[m.end():]
+    return not rest or rest[0].isspace() or unicodedata.category(rest[0]).startswith("P") or rest.startswith(_UNIT_TAIL)
+
+
+def _suffixed_code_end(t: str, m: re.Match) -> int | None:
+    """m 是 _BIG5 的一次匹配。6 位整数紧跟交易所后缀、开头相符（27.1、27.4）、并且在号段表里（29.3）：返回后缀结束的位置，否则 None。"""
+    d = m.group(0)
+    x = _EXCHANGE.match(t, m.end()) if len(d) == 6 and d.isdigit() else None
+    return x.end() if x and d.startswith(_EXCHANGE_FIRST[x.group(1)]) and _CODE6.match(d) else None
+
+
+def suffixed_amounts(t: str) -> list[tuple[int, int]]:
+    """带后缀的代码里前后是金额写法的（事后改动 29.1、29.2），位置连后缀一起算。"""
+    out = []
+    for m in _BIG5.finditer(t):
+        e = _suffixed_code_end(t, m)
+        if e is not None and (_amount_label_before_code(t, m.start(), e) or _currency_unit_after_code(t, e)):
+            out.append((m.start(), e))
+    return out
+
 
 def _money_in_sentence(t: str, start: int, clause_only: bool = False) -> bool:
     """数字前面有资金词（事后改动 23.2 第 3 条、24.2、24.3、26.2）：同一句里、数字前面 MONEY_SPAN 个字以内，逗号不截断；
@@ -172,9 +244,11 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
     for m in _BIG5.finditer(t):
         d = m.group(0).split(".")[0]
         s = m.start()
-        x = _EXCHANGE.match(t, m.end()) if len(d) == 6 and m.group(0) == d else None
-        if x and d.startswith(_EXCHANGE_FIRST[x.group(1)]):
-            continue                                             # 302132.SZ、399006.SZ：带交易所后缀的 6 位数是代码（事后改动 25.2）
+        e = _suffixed_code_end(t, m)
+        if e is not None:                                        # 302132.SZ、399006.SZ：带交易所后缀、在号段表里的 6 位数是代码（事后改动 25.2、29.3）
+            if _amount_label_before_code(t, s, e) or _currency_unit_after_code(t, e):
+                out.append((s, e))                               # 金额 600519.SH、600519.SH 元：前后是金额的写法，照常算（29.1、29.2）
+            continue
         if len(d) == 6 and _CODE6.match(d) and _money_label_before(t, s):
             out.append((s, m.end()))                             # 市值 302132、余额：600000：资金词紧挨着的号段数照常算（事后改动 25.4）
             continue
@@ -267,6 +341,8 @@ def scrub(text):
     if not isinstance(text, str) or not amount_hit(text):
         return text
     t = _drop_invisible_next_to_digits(text)
+    for s, e in reversed(suffixed_amounts(t)):                   # 先遮带后缀的金额（29）：不然“600519.SH 万元”只遮掉“万元”，数字留下
+        t = t[:s] + MASK + t[e:]
     t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, t))
     for s, e in reversed(big_numbers(t)):
         t = t[:s] + MASK + t[e:]
