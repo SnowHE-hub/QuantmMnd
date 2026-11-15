@@ -33,6 +33,10 @@ FAKE_RCLONE = textwrap.dedent('''\
     def files(d):
         return sorted(str(q.relative_to(d)) for q in d.rglob("*") if q.is_file())
     cmd = args[0]
+    if os.environ.get("FAKE_SLEEP_ON") == " ".join(args):                       # 在某一步停住：给锁的测试用（Judge K10）
+        import time
+        Path(os.environ["FAKE_SLEEP_FLAG"]).write_text("1")
+        time.sleep(float(os.environ["FAKE_SLEEP_SECS"]))
     if cmd == "copy":
         src, dst = p(args[1]), p(args[2])
         to_remote = str(dst).startswith(str(root))
@@ -61,13 +65,24 @@ FAKE_RCLONE = textwrap.dedent('''\
         if not os.environ.get("FAKE_NO_SHA"):
             for r in files(d):
                 print(hashlib.sha256((d / r).read_bytes()).hexdigest() + "  " + r)
-    elif cmd == "lsf":
+    elif cmd == "lsf":                                                          # 真的 rclone：目录不存在是退出码 3
+        import re
         d = p(args[-1])
+        if not d.is_dir():
+            sys.exit(3)
         if "-R" in args:
-            for r in files(d) if d.is_dir() else []:
-                print(r)
+            rx = os.environ.get("FAKE_LSF_DROP_RE")                             # 全量列表偶尔漏掉一个文件（Judge S4）
+            for r in files(d):
+                if not (rx and re.search(rx, r)):
+                    print(r)
+        elif "--files-only" in args:                                            # 不带 -R：只列这一层的文件
+            if os.environ.get("FAKE_LSF_FAIL_RE") and re.search(os.environ["FAKE_LSF_FAIL_RE"], args[-1]):
+                sys.exit(1)                                                     # 单独列这个目录失败（网络）
+            for q in sorted(d.iterdir()):
+                if q.is_file():
+                    print(q.name)
         else:
-            for q in sorted(d.iterdir()) if d.is_dir() else []:
+            for q in sorted(d.iterdir()):
                 if q.is_dir():
                     print(q.name + "/")
     elif cmd == "copyto":
@@ -77,7 +92,10 @@ FAKE_RCLONE = textwrap.dedent('''\
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p(args[1]), dst)
     elif cmd == "cat":
+        import re
         f = p(args[1])
+        if os.environ.get("FAKE_CAT_FAIL_RE") and re.search(os.environ["FAKE_CAT_FAIL_RE"], args[1]):   # 只有这个路径读不到（网络）
+            sys.exit(1)
         if not f.is_file() or os.environ.get("FAKE_CAT_FAIL"):
             sys.exit(3)
         sys.stdout.buffer.write(f.read_bytes())
@@ -456,7 +474,7 @@ def test_partial_dirs_are_not_the_previous_backup_and_are_purged_after_a_day(wor
     tmp, led, remote = world
     base = remote / "cold/decision_ledger"
     _prev(remote, "2026-11-12", b'{"seq": 1}\n')                                              # 有效的上一份
-    _prev(remote, "2026-11-13", b'{"seq": 9}\n', ok=False)                                   # 只传了一半：链也对不上
+    _prev(remote, "2026-11-13", b'{"seq": 1}\n{"se', ok=False)                               # 只传了一半、截在行中间：仍是当前链的字节前缀
     _prev(remote, "2026-11-14", None, ok=False)                                               # 目录建了、文件没传
     _prev(remote, "2026-11-15", b'{"seq": 1}', ok=False)                                     # 昨天的残缺目录：留着
     r = _run(world, "--keep", "5")
@@ -671,10 +689,226 @@ def test_judge_c2_two_instances_at_once_the_later_one_exits_7_and_deletes_nothin
 
 
 def test_docs_and_script_say_valid_backups_are_kept_under_hold():
-    """P3-3：HOLD 在时一份有效备份都不删（残缺目录照常清理）。"""
-    doc = (REPO / "docs/v2/ledger_drive_backup.md").read_text(encoding="utf-8").split("\n## 7. ")[0]   # 第 7 节是预登记，引用了旧措辞
+    """P3-3，第四次复核 P3-A、P3-C：HOLD 在时一份有效备份都不删，带 chain.jsonl 的残缺目录也不删（只清没有链的）；
+    “文件缺失不写 HOLD”的旧说法改掉；退出码 4 那一行写明撤不掉 OK。"""
+    doc = (REPO / "docs/v2/ledger_drive_backup.md").read_text(encoding="utf-8").split("\n## 7. ")[0]   # 第 7、8 节是预登记，引用了旧措辞
+    sec1 = doc.split("\n## 1.1 ")[0]
+    sec6 = doc.split("\n## 6. ")[1]
     s = SCRIPT.read_text(encoding="utf-8")
     for text in (doc, s):
         assert "一份旧备份都不删" not in text
-        assert "一份有效备份都不删（残缺目录照常清理）" in text
+        assert "一份有效备份都不删，带 chain.jsonl 的残缺目录也不删（只清没有链的）" in text
+        assert "文件缺失" not in text
+    for text in (sec1, sec6, s):                                                               # 第 2 节的历史记录里还提到第三次复核时的措辞
+        assert "残缺目录照常清理" not in text
+    row4 = next(ln for ln in doc.splitlines() if ln.startswith("| 4 |"))
+    assert "撤不掉当天的 OK" in row4
+
+
+# ---------------------------------------------------------------------------- 第四次复核 P3：撤 OK 后上传失败、列表漏文件、锁、状态目录
+def _no_drive_writes(calls: list) -> bool:
+    return not any(f" {w} " in c for c in calls for w in ("deletefile", "copy", "copyto", "purge"))
+
+
+def test_judge_s9_rollback_then_same_day_rerun_keeps_the_pre_rollback_backup(world):
+    """P3-A（Judge S9）：11-03 先传 60 行、带 OK；生产链回滚到 45 行；同一天重跑，copy 会失败。原来 OK 先被撤掉，11-03 变成残缺目录，
+    第三天在 HOLD 下被清掉，回滚前唯一的一份没了。现在撤 OK 之前就发现 45 行不是 60 行的延续：不撤 OK、不上传，写 HOLD，退出码 6。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-01", _lines(40))
+    _prev(remote, "2026-11-02", _lines(50))
+    _set_chain(led, 60)
+    assert _run(world, "--date", "2026-11-03").returncode == 0
+    d = base / "2026-11-03"
+    before = _remote_files(remote, "2026-11-03")
+    _set_chain(led, 45)
+    n = len(_calls(tmp))
+    r = _run(world, "--date", "2026-11-03", FAKE_COPY_FAIL="1")
+    assert r.returncode == 6, r.stderr
+    assert "当天目录 2026-11-03 里已有的 chain.jsonl（60 行）不是当前链（45 行）的字节前缀" in r.stderr and "不撤 OK、没有上传" in r.stderr
+    assert _hold(tmp).is_file() and "2026-11-03" in _state(tmp)["hold_reason"] and _state(tmp)["uploaded"] == ""
+    assert _remote_files(remote, "2026-11-03") == before and _no_drive_writes(_calls(tmp)[n:])
+    for day, lines in (("2026-11-04", 46), ("2026-11-05", 47), ("2026-11-06", 48)):
+        _set_chain(led, lines)
+        r = _run(world, "--date", day)
+        assert r.returncode == 6, (day, r.stderr)
+        assert (d / "chain.jsonl").read_bytes() == _lines(60) and (d / "OK").is_file(), day      # 回滚前的那份一直在，OK 也在
+        assert (base / "2026-11-01").exists() and (base / "2026-11-02").exists()
+
+
+def test_judge_s10_backfill_over_a_past_backup_is_refused(world):
+    """P3-A（Judge S10）：往一个已经有备份的历史日期补跑（--date），这次上传失败。原来那一天的 OK 被撤掉，下一次运行它被当作残缺目录删掉。
+    现在当天目录里已有链、Drive 上又有更晚的日期目录：不撤 OK、不上传，退出码 2。没有链的历史日期照样可以补跑。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    for i in range(1, 6):
+        _prev(remote, f"2026-11-0{i}", _lines(i))
+    _set_chain(led, 10)
+    before = _remote_files(remote, "2026-11-02")
+    n = len(_calls(tmp))
+    r = _run(world, "--date", "2026-11-02", FAKE_COPY_FAIL="1")
+    assert r.returncode == 2 and "往历史日期补跑" in r.stderr and "2026-11-03" in r.stderr
+    assert _remote_files(remote, "2026-11-02") == before and _no_drive_writes(_calls(tmp)[n:])
+    assert not _hold(tmp).exists() and _state(tmp)["exit_code"] == 2
+    _set_chain(led, 11)
+    r = _run(world, "--date", "2026-11-06")
+    assert r.returncode == 0, r.stderr
+    assert _remote_files(remote, "2026-11-02") == before                                     # 下一次运行：那份历史备份还在，OK 也在
+    r = _run(world, "--date", "2026-10-30")                                                   # 没有链的历史日期：可以补跑
+    assert r.returncode == 0, r.stderr
+    assert (base / "2026-10-30/OK").is_file()
+
+
+def test_unreadable_chain_in_the_days_folder_means_no_upload(world):
+    """第一道防线：当天目录里的链读不到（单独列目录时它在）：不撤 OK、不上传，退出码 4，不写 HOLD。"""
+    tmp, led, remote = world
+    assert _run(world).returncode == 0
+    before = _remote_files(remote)
+    _set_chain(led, 3)
+    n = len(_calls(tmp))
+    r = _run(world, FAKE_CAT_FAIL_RE=rf"{DAY}/chain\.jsonl$")
+    assert r.returncode == 4 and "单独列目录时它在" in r.stderr and "没有上传" in r.stderr
+    assert _remote_files(remote) == before and _no_drive_writes(_calls(tmp)[n:]) and not _hold(tmp).exists()
+    r = _run(world, FAKE_CAT_FAIL_RE=rf"{DAY}/chain\.jsonl$", FAKE_LSF_FAIL_RE=rf"/{DAY}$")    # 单独列目录也失败：同样算读不到
+    assert r.returncode == 4 and "单独列这个目录也失败" in r.stderr
+    assert _remote_files(remote) == before and not _hold(tmp).exists()
+
+
+def test_partial_folders_without_a_chain_or_with_a_prefix_chain_are_purged(world):
+    """第二道防线（放行的一边）：比昨天还早的残缺目录，没有链的、链是当前链字节前缀的（包括截在行中间的）照常删，不写 HOLD。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-12", _lines(1))
+    _prev(remote, "2026-11-04", _lines(2)[:-4], ok=False)
+    _prev(remote, "2026-11-05", None, ok=False)
+    r = _run(world)
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-12", DAY] and not _hold(tmp).exists()
+    assert "删掉残缺目录 gdrive:cold/decision_ledger/2026-11-04（没有 OK 记号，早于 2026-11-15，链是当前链的字节前缀）" in r.stderr
+    assert "删掉残缺目录 gdrive:cold/decision_ledger/2026-11-05（没有 OK 记号，早于 2026-11-15，没有 chain.jsonl）" in r.stderr
+
+
+def test_partial_folder_whose_chain_is_not_a_prefix_is_kept_and_holds(world):
+    """第二道防线：残缺目录里的链不是当前链的字节前缀（例如回滚前那份的 OK 被撤掉了）：不删，写 HOLD，以后每天都不删。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-12", _lines(1))
+    old = _prev(remote, "2026-11-03", _lines(60), ok=False)
+    for day in (DAY, "2026-11-17"):
+        r = _run(world, "--date", day)
+        assert r.returncode == 6, (day, r.stderr)
+        assert (old / "chain.jsonl").read_bytes() == _lines(60)
+    assert "残缺目录 2026-11-03 的 chain.jsonl（60 行）不是当前链（2 行）的字节前缀" in _hold(tmp).read_text(encoding="utf-8")
+    assert (base / "2026-11-12").exists()
+
+
+def test_partial_folder_whose_chain_cannot_be_read_is_kept_without_hold(world):
+    """第二道防线：残缺目录的链读不到（单独列目录时它在）：这次不删、退出码 6、不写 HOLD；下一次能读到就照常处理。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-12", _lines(1))
+    old = _prev(remote, "2026-11-04", _lines(1), ok=False)
+    r = _run(world, FAKE_CAT_FAIL_RE=r"2026-11-04/chain\.jsonl$")
+    assert r.returncode == 6 and "残缺目录 2026-11-04：读不到 2026-11-04 的 chain.jsonl" in r.stderr
+    assert old.exists() and not _hold(tmp).exists()
+    r = _run(world, "--date", "2026-11-17")
+    assert r.returncode == 0, r.stderr
+    assert not old.exists() and (base / "2026-11-12").exists()
+
+
+def test_under_hold_partial_folders_with_a_chain_are_kept(world):
+    """第三道防线：HOLD 在时，带链的残缺目录一律不删（哪怕链是当前链的前缀），只删确认没有链的。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    sd = _state_dir(tmp)
+    sd.mkdir(parents=True)
+    (sd / "HOLD").write_text("since=x\nreason=站长还没看\n")
+    _prev(remote, "2026-11-12", _lines(1))
+    _prev(remote, "2026-11-04", _lines(1), ok=False)
+    _prev(remote, "2026-11-05", None, ok=False)
+    r = _run(world)
+    assert r.returncode == 6, r.stderr
+    assert "残缺目录 gdrive:cold/decision_ledger/2026-11-04 里有 chain.jsonl，HOLD 标记在：不删" in r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-04", "2026-11-12", DAY]
+
+
+@pytest.mark.parametrize("cat_ok", [True, False], ids=["cat_ok", "cat_fails"])
+def test_judge_s4_listing_that_omits_a_chain_once_does_not_hold(world, cat_ok):
+    """P3-B（Judge S4）：全量列表漏掉一次带 OK 目录的 chain.jsonl。原来直接写 HOLD，要站长手动解除。现在先单独 cat、再单独列一次那个目录：
+    读到了就照常核对；读不到但单独列目录时它在：按读不到处理，退出码 6，不写 HOLD，第二天自动恢复。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-12", _lines(1))
+    _prev(remote, "2026-11-13", _lines(2))
+    extra = {"FAKE_LSF_DROP_RE": r"^2026-11-13/chain\.jsonl$"}
+    if not cat_ok:
+        extra["FAKE_CAT_FAIL_RE"] = r"2026-11-13/chain\.jsonl$"
+    r = _run(world, "--keep", "1", **extra)
+    assert not _hold(tmp).exists()
+    if cat_ok:
+        assert r.returncode == 0, r.stderr
+        assert "全量列表里没有 2026-11-13/chain.jsonl，单独读到了" in r.stderr
+        assert sorted(p.name for p in base.iterdir()) == [DAY]
+    else:
+        assert r.returncode == 6 and "单独列目录时它在" in r.stderr and "也不写 HOLD" in r.stderr
+        assert sorted(p.name for p in base.iterdir()) == ["2026-11-12", "2026-11-13", DAY]
+        r = _run(world, "--keep", "1", "--date", "2026-11-17")
+        assert r.returncode == 0, r.stderr
+        assert sorted(p.name for p in base.iterdir()) == ["2026-11-17"] and not _hold(tmp).exists()
+
+
+def test_unreadable_ok_marker_is_exit_6_without_hold_and_recovers(world):
+    """P3-C：读 OK 失败（只有一个目录的 OK 读不到）：退出码 6、不写 HOLD、什么都不删；第二天能读到就照常清理。"""
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-12", _lines(1))
+    _prev(remote, "2026-11-13", _lines(2))
+    r = _run(world, "--keep", "1", FAKE_CAT_FAIL_RE=r"2026-11-12/OK$")
+    assert r.returncode == 6 and "读不到 2026-11-12 的 OK 记号" in r.stderr and "也不写 HOLD" in r.stderr
+    assert not _hold(tmp).exists() and _state(tmp)["hold"] is False and _state(tmp)["pruned"] == []
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-12", "2026-11-13", DAY]
+    r = _run(world, "--keep", "1", "--date", "2026-11-17")
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in base.iterdir()) == ["2026-11-17"]
+
+
+def test_cleanup_phase_also_runs_under_the_lock(world):
+    """P3-C（Judge 变异 K10）：写完 OK 之后的清理阶段也在锁里。一个实例在清理阶段（列 Drive 上的 sha256）停住，另一个这时启动：退出码 7。"""
+    import time
+    tmp, led, remote = world
+    base = remote / "cold/decision_ledger"
+    _prev(remote, "2026-11-10", _lines(1))
+    flag = tmp / "sleeping"
+    a = subprocess.Popen(_argv(world, "--date", "2026-11-15"),
+                         env=_env(world, FAKE_SLEEP_ON="hashsum sha256 gdrive:cold/decision_ledger", FAKE_SLEEP_SECS="4", FAKE_SLEEP_FLAG=str(flag)),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.time() + 60
+        while not flag.exists():
+            assert a.poll() is None and time.time() < deadline, "第一个实例没有走到清理阶段"
+            time.sleep(0.05)
+        assert (base / "2026-11-15/OK").is_file()                                            # 已经写了 OK，正在清理
+        n = len(_calls(tmp))
+        r = _run(world, "--date", "2026-11-17")
+        assert r.returncode == 7 and "另一个备份实例正在运行" in r.stderr
+        assert not (base / "2026-11-17").exists() and _no_drive_writes(_calls(tmp)[n:])
+        out, err = a.communicate(timeout=120)
+    finally:
+        if a.poll() is None:
+            a.kill()
+    assert a.returncode == 0, err
+
+
+def test_state_dir_not_writable_is_exit_2_without_touching_drive(world):
+    """P3-D：状态目录不可写（锁文件打不开）：退出码 2（原来是表里没有的 1），没有任何 rclone 调用。"""
+    tmp, led, remote = world
+    sd = tmp / "rostate"
+    sd.mkdir()
+    sd.chmod(0o500)
+    try:
+        r = _run(world, QM_BACKUP_STATE_DIR=str(sd))
+    finally:
+        sd.chmod(0o700)
+    assert r.returncode == 2 and "状态目录不可写" in r.stderr
+    assert _calls(tmp) == [] and not (sd / "status.json").exists()
 
