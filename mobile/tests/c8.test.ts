@@ -48,3 +48,18 @@ describe('持仓比例版的白名单 hr-2（后端 B7）', () => {
     expect(reason(hr2((rows) => (rows[0].rules = 'R1_atr_stop')))).toContain('不是列表')
   })
 })
+
+describe('持仓比例版外层的来源字段（Judge G-9）', () => {
+  const withSource = (v: unknown, drop = false) => {
+    const doc = JSON.parse(hr2())
+    if (drop) delete doc.source
+    else doc.source = v
+    return JSON.stringify(doc)
+  }
+  it('只许字符串或 null（或者不给）；数字、布尔、列表、对象都整份拒收', () => {
+    expect(parseHoldings(withSource('站长持仓的一次性任务')).ok).toBe(true)
+    expect(parseHoldings(withSource(null)).ok).toBe(true)
+    expect(parseHoldings(withSource(undefined, true)).ok).toBe(true)
+    for (const v of [5, 0, true, false, ['站长持仓'], { name: '站长持仓' }, []]) expect(reason(withSource(v))).toContain('来源字段不对')
+  })
+})

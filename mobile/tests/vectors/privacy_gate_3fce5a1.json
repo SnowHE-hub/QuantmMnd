@@ -3407,6 +3407,26 @@
    "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
   },
   {
+   "text": "902345.SH",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "912345.SH",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "922345.BJ",
+   "hit": false,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
+   "text": "902345.SZ",
+   "hit": true,
+   "tag": "\u5ba2\u6237\u7aef\u8865\u5145"
+  },
+  {
    "text": "312345.5.SZ",
    "hit": true,
    "tag": "\u5ba2\u6237\u7aef\u8865\u5145"

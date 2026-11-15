@@ -73,6 +73,7 @@ export function parseHoldings(raw: string): { ok: true; doc: HoldingsRatioDoc } 
   for (const k of Object.keys(o)) if (!TOP_KEYS.has(k)) return { ok: false, reason: `持仓比例版的外层有白名单之外的字段（${k}），整份没有保存` }
   if (typeof o.status !== 'string' || !(STATUSES as readonly string[]).includes(o.status)) return { ok: false, reason: '持仓比例版没有合规的状态字段，没有保存' }
   if (!(o.reason === null || o.reason === undefined || typeof o.reason === 'string')) return { ok: false, reason: '持仓比例版的原因字段不对，没有保存' }
+  if (!(o.source === null || o.source === undefined || typeof o.source === 'string')) return { ok: false, reason: '持仓比例版的来源字段不对，没有保存' }
   // 外层的文字（原因、来源）同样不许有金额样式
   const outer = findViolation({ reason: o.reason ?? null, source: o.source ?? null })
   if (outer) return { ok: false, reason: `持仓比例版的外层有金额样式的内容（${outer}），整份没有保存` }

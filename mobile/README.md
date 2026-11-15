@@ -288,7 +288,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 
   **客户端哪些地方经过闸**：只有持仓比例版，并且只查这几处：`data.page`（名称、动作、规则编号）、`data.notes`、外层的 `reason` 和 `source`。这几处的路径（`$.data.page...` 等）都不在后端的标识符位置表里，所以标识符豁免在这几处不起作用。比例版里的标识符（`items[].decision_item_id`、`view.digest`）**不经过闸**，改用格式校验（见下表）。快照文件不在手机上过闸（导出时后端已经过了一遍）；`isIdentifier` 和位置表照抄过来，联调测试用它对同步下来的整份文件从根上过一遍，确认零命中。
 
-  **两边逐条一致**：`scripts/e2e/make_privacy_vector.py` 用后端代码（`git archive 3fce5a1` 导出的副本）生成 `tests/vectors/privacy_gate_3fce5a1.json`。样例不手抄，直接从后端副本里取：对照表第 2 到 3.2 节里所有反引号括起来的写法（第 3 节主表每一行的例子和反例另打标签）、后端测试 `test_decision_ledger.py` 里全部模块级字符串列表（`B7_MUST_BLOCK`、`B8_MUST_PASS`、`B9_UNIT_BLOCK`、`HF_CODES`、`JUDGE_B10_LONG` 等，用 `ast` 读字面量），再加客户端补充的边界写法，一共 797 条，算出后端 `amount_hit` 的结果；另有 34 个对象样例，算出 `find_violation` 的结果，用来核对标识符按位置和形状豁免。`tests/privacy_gate.test.ts` 要求客户端对每一条、每一个对象的判定都和后端相同。后端改了规则，重新生成这份样例、照着改 `privacy.ts`，直到测试全过。
+  **两边逐条一致**：`scripts/e2e/make_privacy_vector.py` 用后端代码（`git archive 3fce5a1` 导出的副本）生成 `tests/vectors/privacy_gate_3fce5a1.json`。样例不手抄，直接从后端副本里取：对照表第 2 到 3.2 节里所有反引号括起来的写法（第 3 节主表每一行的例子和反例另打标签）、后端测试 `test_decision_ledger.py` 里全部模块级字符串列表（`B7_MUST_BLOCK`、`B8_MUST_PASS`、`B9_UNIT_BLOCK`、`HF_CODES`、`JUDGE_B10_LONG` 等，用 `ast` 读字面量），再加客户端补充的边界写法，一共 801 条，算出后端 `amount_hit` 的结果；另有 34 个对象样例，算出 `find_violation` 的结果，用来核对标识符按位置和形状豁免。`tests/privacy_gate.test.ts` 要求客户端对每一条、每一个对象的判定都和后端相同。后端改了规则，重新生成这份样例、照着改 `privacy.ts`，直到测试全过。
 
   **两边口径不同的几处**：
 
