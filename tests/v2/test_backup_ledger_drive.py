@@ -148,6 +148,9 @@ def _env(world, **env) -> dict:
     tmp, led, remote = world
     return {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "QM_RCLONE": str(tmp / "bin/rclone"), "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"),
             "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"), "TMPDIR": str(tmp),
+            "QM_BACKUP_TEST": "1",                                    # 测试钩子只在这个开关下生效（第六次复核 P3-H）
+            "RCLONE_CONFIG": str(tmp / "no_such_rclone.conf"),        # 万一用到了真的 rclone，也找不到 gdrive 这个 remote
+            "PYTHONDONTWRITEBYTECODE": "1",
             "QM_BACKUP_TODAY": "2026-11-20", **env}                  # 固定“今天”：测试里的日期都不晚于它（第五次复核 P3-E）
 
 
@@ -358,7 +361,8 @@ def test_e2e_real_verify_on_a_production_shaped_ledger_leaves_it_byte_identical(
     (bin_ / "rclone").chmod(0o755)
     import sys
     e = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), "QM_RCLONE": str(bin_ / "rclone"), "QM_PY": sys.executable,
-         "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp_path / "calls.txt"), "TMPDIR": str(tmp_path)}
+         "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp_path / "calls.txt"), "TMPDIR": str(tmp_path),
+         "QM_BACKUP_TEST": "1", "RCLONE_CONFIG": str(tmp_path / "no_such_rclone.conf")}
     r = subprocess.run(["bash", str(SCRIPT), "--ledger-dir", str(led), "--date", DAY, "--dest", "gdrive:cold/decision_ledger", "--code-dir", str(REPO),
                         "--log", str(tmp_path / "backup.log")], capture_output=True, text=True, env=e, timeout=300)
     assert r.returncode == 0, r.stderr
@@ -449,8 +453,9 @@ def test_status_file_for_health_summary(world):
     r = _run(world)
     assert r.returncode == 0
     st = _state(tmp)
-    assert set(st) == {"run_at", "date", "dest", "exit_code", "uploaded", "pruned", "hold", "hold_since", "hold_reason"}
+    assert set(st) == {"run_at", "date", "today", "dest", "exit_code", "uploaded", "pruned", "hold", "hold_since", "hold_reason", "test_hooks"}
     assert st["exit_code"] == 0 and st["hold"] is False and st["date"] == DAY and st["dest"] == "gdrive:cold/decision_ledger"
+    assert st["today"] == "2026-11-20" and st["test_hooks"] == ["QM_BACKUP_TODAY", "QM_BACKUP_VERIFY_CMD", "QM_RCLONE"]
     r = _run(world, QM_BACKUP_VERIFY_CMD=str(tmp / "nope"))                                 # verify 跑不起来：退出码 3，状态文件也记下
     assert r.returncode == 3 and _state(tmp)["exit_code"] == 3 and _state(tmp)["uploaded"] == ""
 
@@ -991,4 +996,80 @@ def test_docs_tell_the_owner_to_move_the_days_folder_before_clearing_hold():
     doc = (REPO / "docs/v2/ledger_drive_backup.md").read_text(encoding="utf-8").split("\n## 7. ")[0]
     clear = doc.split("**怎么清除**")[1].split("**退出码 6 的几种原因")[0]
     assert "先把当天的目录挪走" in clear and clear.index("先把当天的目录挪走") < clear.index("rm ~/.local/state/qm-ledger-backup/HOLD")
+    assert "见第 4 条" in clear and "见第 3 条" not in clear                                   # 第六次复核 P3-J
+
+
+# ---------------------------------------------------------------------------- 第六次复核 P3：测试钩子收起来、生产缺省的“今天”
+HOOKS = ["QM_BACKUP_TODAY", "QM_BACKUP_VERIFY_CMD", "QM_RCLONE", "QM_PY", "QM_BACKUP_STATE_DIR"]
+
+
+def _sydney_today() -> str:
+    import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.now(ZoneInfo("Australia/Sydney")).date().isoformat()
+
+
+@pytest.mark.parametrize("hook", HOOKS)
+def test_test_hooks_without_the_switch_are_refused(world, hook):
+    """P3-H：不设 QM_BACKUP_TEST=1 时，任何一个测试钩子出现（这里给的值本身是合法的）都退出码 2，日志写明变量名，什么都不做。
+    RCLONE_CONFIG 指到不存在的文件、--code-dir 是空目录：就算开关被变异掉、用到了真的 rclone 和 verify，也碰不到真的 Drive 和别的检出。"""
+    tmp, led, remote = world
+    code = tmp / "empty_code"
+    code.mkdir()
+    value = {"QM_BACKUP_TODAY": "2026-11-20", "QM_BACKUP_VERIFY_CMD": str(tmp / "bin/verify"), "QM_RCLONE": str(tmp / "bin/rclone"),
+             "QM_PY": "/usr/bin/false", "QM_BACKUP_STATE_DIR": str(tmp / "other_state")}[hook]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"), "TMPDIR": str(tmp), "FAKE_REMOTE": str(remote), "FAKE_CALLS": str(tmp / "calls.txt"),
+           "RCLONE_CONFIG": str(tmp / "no_such_rclone.conf"), "PYTHONDONTWRITEBYTECODE": "1", hook: value}
+    r = subprocess.run(_argv(world, "--code-dir", str(code)), capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 2, r.stderr
+    assert "生产运行不认测试钩子" in r.stderr and hook in r.stderr and "QM_BACKUP_TEST=1" in r.stderr
+    assert _calls(tmp) == [] and not (remote / "cold/decision_ledger").exists()
+    assert not (tmp / "home/.local/state").exists() and not (tmp / "other_state").exists()     # 状态目录都没建，status.json 没写
+
+
+def test_an_empty_test_hook_is_refused_too(world):
+    tmp, led, remote = world
+    env = _env(world, QM_BACKUP_VERIFY_CMD="")
+    del env["QM_BACKUP_TEST"]
+    r = subprocess.run(_argv(world), capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 2 and "QM_BACKUP_VERIFY_CMD" in r.stderr and _calls(tmp) == []
+
+
+@pytest.mark.parametrize("value", ["0", "yes", "true"])
+def test_test_switch_must_be_1(world, value):
+    tmp, led, remote = world
+    r = _run(world, QM_BACKUP_TEST=value)
+    assert r.returncode == 2 and "QM_BACKUP_TEST 只能不设，或者设成 1" in r.stderr and _calls(tmp) == []
+
+
+@pytest.mark.parametrize("value", ["2026-13-45", "20261102", "2026-11-1", ""])
+def test_invalid_today_is_exit_2(world, value):
+    """P3-I（变异 M8）：QM_BACKUP_TODAY 不合法：退出码 2，没有任何 rclone 调用。空值按没设处理，走悉尼的真实日期。"""
+    tmp, led, remote = world
+    r = _run(world, QM_BACKUP_TODAY=value)
+    if value == "":
+        assert r.returncode == 0, r.stderr
+        assert f"今天（悉尼）={_sydney_today()}" in r.stderr
+    else:
+        assert r.returncode == 2 and "QM_BACKUP_TODAY 要是合法的 YYYY-MM-DD" in r.stderr and _calls(tmp) == []
+
+
+def test_production_default_today_refuses_a_backfill_into_the_past(world):
+    """P3-I（变异 M7）：不设 QM_BACKUP_TODAY，“今天”走生产的缺省值：悉尼的真实日期，在解析参数之前取。往过去一个已有链、后面还有更晚目录的
+    日期补跑：退出码 2，什么都不动。日志和 status.json 里的“今天”是真实日期，test_hooks 列出这次生效的钩子（没有 QM_BACKUP_TODAY）。"""
+    tmp, led, remote = world
+    for i in range(1, 6):
+        _prev(remote, f"2026-11-0{i}", _lines(i))
+    _set_chain(led, 10)
+    before = _remote_files(remote, "2026-11-02")
+    env = _env(world, FAKE_COPY_FAIL="1")
+    del env["QM_BACKUP_TODAY"]
+    today = _sydney_today()
+    r = subprocess.run(_argv(world, "--date", "2026-11-02"), capture_output=True, text=True, env=env, timeout=120)
+    assert r.returncode == 2, r.stderr
+    assert f"早于今天 {today}" in r.stderr and f"今天（悉尼）={today}；测试钩子：QM_BACKUP_VERIFY_CMD QM_RCLONE" in r.stderr
+    assert _remote_files(remote, "2026-11-02") == before and _no_drive_writes(_calls(tmp))
+    st = _state(tmp)
+    assert st["exit_code"] == 2 and st["today"] == today and st["date"] == "2026-11-02"
+    assert st["test_hooks"] == ["QM_BACKUP_VERIFY_CMD", "QM_RCLONE"]
 

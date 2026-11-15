@@ -32,23 +32,41 @@
 #        4 上传或核对失败（包括撤不掉当天的 OK、读不到当天目录里已有的链）；5 清理旧备份失败；
 #        6 单调性不满足、对不上或 HOLD（没有清理有效备份；当天目录已有的链不是当前链的前缀时也没有上传）；
 #        7 另一个实例正在运行（单实例锁，状态目录下的 run.lock；什么都没做）。
+# 测试钩子（QM_BACKUP_TODAY、QM_BACKUP_VERIFY_CMD、QM_RCLONE、QM_PY、QM_BACKUP_STATE_DIR）只在 QM_BACKUP_TEST=1 时生效；
+# 生产里设了任何一个都退出码 2（第六次复核 P3-H）。实际用的“今天”和生效的钩子写进日志和 status.json。
 #
 # 不打印 token：不读、不显示 rclone 的配置；rclone 只用 NOTICE 级别的日志。日志写到 --log（缺省 ~/logs/ledger_drive_backup.log），同时打到标准错误。
 set -euo pipefail
 umask 077
 
-RCLONE=${QM_RCLONE:-/home/lenovo/miniforge3/envs/qm-tools/bin/rclone}
-PY=${QM_PY:-/home/lenovo/miniforge3/envs/quantmind/bin/python}
+SYD_TODAY=$(TZ=Australia/Sydney date +%F)     # 悉尼的真实今天：在解析参数之前取，不会被 --date 带偏
+RCLONE=/home/lenovo/miniforge3/envs/qm-tools/bin/rclone
+PY=/home/lenovo/miniforge3/envs/quantmind/bin/python
 DEST=gdrive:quantmind_coldstore/decision_ledger
 KEEP=30
-DAY=$(TZ=Australia/Sydney date +%F)
-TODAY=${QM_BACKUP_TODAY:-$DAY}                 # 悉尼的真实今天，判断补跑用；QM_BACKUP_TODAY 只给测试用
+DAY=$SYD_TODAY
+TODAY=$SYD_TODAY                               # 判断补跑用的“今天”
 LEDGER=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger
 CODE=/home/lenovo/projects/qmv2-integration
 LOG=$HOME/logs/ledger_drive_backup.log
-LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}          # 等账本共享锁的秒数
-VERIFY_CMD=${QM_BACKUP_VERIFY_CMD:-}          # 只给测试用：替换 verify（参数：副本目录 main|replay）
-STATE=${QM_BACKUP_STATE_DIR:-$HOME/.local/state/qm-ledger-backup}   # HOLD 标记和给健康摘要读的 status.json
+LOCK_WAIT=${QM_BACKUP_LOCK_WAIT:-60}          # 等账本共享锁的秒数（生产可调的参数，不是测试钩子）
+VERIFY_CMD=""
+STATE=$HOME/.local/state/qm-ledger-backup     # HOLD 标记和给健康摘要读的 status.json
+# 测试钩子（第六次复核 P3-H）：只有 QM_BACKUP_TEST=1 时才生效。生产里设了任何一个都退出码 2（见下面），什么都不做。
+#   QM_BACKUP_TODAY 换掉“今天”；QM_BACKUP_VERIFY_CMD 换掉 verify（参数：副本目录 main|replay）；QM_RCLONE 换掉 rclone；
+#   QM_PY 换掉跑 verify 的 Python；QM_BACKUP_STATE_DIR 换掉 HOLD 和 status.json 所在的目录。
+TEST_MODE=${QM_BACKUP_TEST-}
+HOOKS=""
+for v in QM_BACKUP_TODAY QM_BACKUP_VERIFY_CMD QM_RCLONE QM_PY QM_BACKUP_STATE_DIR; do
+  if [ -n "${!v+x}" ]; then HOOKS="${HOOKS:+$HOOKS }$v"; fi
+done
+if [ "$TEST_MODE" = 1 ]; then
+  RCLONE=${QM_RCLONE:-$RCLONE}
+  PY=${QM_PY:-$PY}
+  TODAY=${QM_BACKUP_TODAY:-$TODAY}
+  VERIFY_CMD=${QM_BACKUP_VERIFY_CMD:-}
+  STATE=${QM_BACKUP_STATE_DIR:-$STATE}
+fi
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -66,6 +84,13 @@ mkdir -p "$(dirname "$LOG")" || { echo "backup_ledger_drive.sh：建不出日志
 log() { local m; m="$(TZ=Australia/Sydney date '+%F %T') [ledger-backup] $*"; echo "$m" >> "$LOG"; echo "$m" >&2; }
 fail() { local rc=$1; shift; log "失败（退出码 $rc）：$*"; exit "$rc"; }
 
+case $TEST_MODE in
+  "") [ -z "$HOOKS" ] || fail 2 "生产运行不认测试钩子：设了 $HOOKS，但没有 QM_BACKUP_TEST=1。这些变量只给测试用（会换掉 rclone、跳过链校验、改掉“今天”或 HOLD 所在的目录），请从 cron 环境里去掉；什么都没做，没有碰 Drive" ;;
+  1) ;;
+  *) fail 2 "QM_BACKUP_TEST 只能不设，或者设成 1：$TEST_MODE；什么都没做，没有碰 Drive" ;;
+esac
+ACTIVE_HOOKS=""
+[ "$TEST_MODE" != 1 ] || ACTIVE_HOOKS=$HOOKS
 valid_day() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$1" +%F 2> /dev/null)" = "$1" ]; }   # 2026-13-45 这种不算日期
 valid_day "$DAY" || fail 2 "日期要是合法的 YYYY-MM-DD：$DAY"
 valid_day "$TODAY" || fail 2 "QM_BACKUP_TODAY 要是合法的 YYYY-MM-DD：$TODAY"
@@ -102,9 +127,11 @@ write_state() {   # 每次运行结束都写：给以后的健康摘要读（格
     since=$(sed -n 's/^since=//p' "$HOLD" | head -n 1)
     reason=$(sed -n 's/^reason=//p' "$HOLD" | head -n 1)
   fi
-  printf '{"run_at": "%s", "date": "%s", "dest": "%s", "exit_code": %s, "uploaded": "%s", "pruned": [%s], "hold": %s, "hold_since": "%s", "hold_reason": "%s"}\n' \
-    "$(TZ=Australia/Sydney date -Iseconds)" "$DAY" "$(json_str "$DEST")" "$code" "$(json_str "$UPLOADED")" "$PRUNED" "$hold" "$(json_str "$since")" \
-    "$(json_str "$reason")" > "$STATE/status.json.tmp" && mv "$STATE/status.json.tmp" "$STATE/status.json"
+  local hooks_json="" h
+  for h in $ACTIVE_HOOKS; do hooks_json="${hooks_json:+$hooks_json, }\"$h\""; done
+  printf '{"run_at": "%s", "date": "%s", "today": "%s", "dest": "%s", "exit_code": %s, "uploaded": "%s", "pruned": [%s], "hold": %s, "hold_since": "%s", "hold_reason": "%s", "test_hooks": [%s]}\n' \
+    "$(TZ=Australia/Sydney date -Iseconds)" "$DAY" "$TODAY" "$(json_str "$DEST")" "$code" "$(json_str "$UPLOADED")" "$PRUNED" "$hold" "$(json_str "$since")" \
+    "$(json_str "$reason")" "$hooks_json" > "$STATE/status.json.tmp" && mv "$STATE/status.json.tmp" "$STATE/status.json"
 }
 set_hold() {      # 退出码 6 一旦出现就一直生效：站长人工确认后删掉 HOLD 才恢复清理
   if [ ! -f "$HOLD" ]; then
@@ -116,7 +143,7 @@ on_exit() { local code=$?; write_state "$code" || true; rm -rf "$TMP"; }
 trap on_exit EXIT
 SNAP=$TMP/snap
 mkdir -p "$SNAP"
-log "开始：账本 $LEDGER → $DEST/$DAY（保留 $KEEP 份）"
+log "开始：账本 $LEDGER → $DEST/$DAY（保留 $KEEP 份）；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"
 
 # ---- 1. 快照（共享锁，只读）
 snapshot() {
