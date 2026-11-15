@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
+from quantmind.common import nodump
+
 ROOT = Path("/home/lenovo/projects/quantmind")
 OUT = ROOT / "data/line_a_v2"
 REPO = Path(__file__).resolve().parents[2]
@@ -416,6 +418,7 @@ def rules_execution() -> dict:
 
 
 def main() -> None:
+    nodump.harden("api_server")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8780)
     a = ap.parse_args()

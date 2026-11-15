@@ -141,3 +141,12 @@ fi
 ```
 
 通过的样子：`health=200`，属主是 `root`，日志里没有新的“没能关掉内存转储”。
+
+## 11. 实现记录（随代码提交追加）
+
+- 第 8 节写的“冻结文件与 `5fbf987` 逐字节相同”没有做成测试（把提交号写死在测试里，换一个分支或浅克隆就不成立），改为提交前用
+  `git diff --stat 5fbf987 -- quantmind/execution/nav_engine.py quantmind/backtest/wf_costs.py quantmind/line_a/sim_account.py docs/work/evidence/T-030` 核对，输出为空。
+- `tests/conftest.py` 加了一个自动夹具，给测试进程设 `QM_NODUMP=0`：别的测试在进程内调用入口的 `main()`（例如 `claude_brain.main(argv)`）时，pytest 进程自己不会被改成不可转储。
+  真的 `prctl` 只在 `tests/test_nodump.py` 起的子进程里做（子进程的环境变量是测试自己给的，不带 `QM_NODUMP`）。
+- `harden()` 里“关不掉”和“记不了警告”分开兜底：`disable()` 抛任何异常都照样记一条警告；记警告本身出错也不抛。
+- 这台机器的 `prctl` 实测可用：五个入口在子进程里跑过 `main()` 之后 `PR_GET_DUMPABLE` 都是 0。

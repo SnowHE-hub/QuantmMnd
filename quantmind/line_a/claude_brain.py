@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from quantmind.common import nodump
 from quantmind.line_a import claude_research as cr
 from quantmind.line_a.atomic import atomic_write_json
 from quantmind.line_a.harness.claude_llm import BUCKET, ClaudeBudget, ClaudeLLM, RunGate
@@ -116,6 +117,7 @@ def run(data_root: Path, as_of: str, *, marker: Path = cr.MARKER, budget_yaml: P
 
 
 def main(argv: list[str] | None = None) -> int:
+    nodump.harden("claude_brain")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("--as-of", required=True)
     ap.add_argument("--data-root", type=Path, required=True)

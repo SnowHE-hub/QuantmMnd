@@ -19,6 +19,7 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, Field
 
+from quantmind.common import nodump
 from quantmind.line_a.harness.llm import LLM, canonical
 from quantmind.line_a.harness.loop import RoleSpec, Tool, run_role
 
@@ -263,6 +264,7 @@ def latest_requests(out_root: Path, as_of: str) -> list[str]:
 
 
 def main() -> None:
+    nodump.harden("brain")  # 最先做：关掉内存转储；失败只警告，照常运行（docs/work/nodump_core_dumps.md）
     ap = argparse.ArgumentParser()
     ap.add_argument("--as-of", required=True)
     ap.add_argument("--data-root", type=Path, required=True)

@@ -115,3 +115,9 @@ def ollama_available() -> bool:
         return httpx.get("http://localhost:11434/api/tags", timeout=1.5).status_code == 200
     except Exception:
         return False
+
+
+@pytest.fixture(autouse=True)
+def _keep_pytest_dumpable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """测试进程自己不变成不可转储：进程内调用入口的 main() 时，nodump.harden 不调用 prctl（真的 prctl 在 tests/test_nodump.py 的子进程里测）。"""
+    monkeypatch.setenv("QM_NODUMP", "0")
