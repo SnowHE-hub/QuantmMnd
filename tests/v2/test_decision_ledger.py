@@ -3100,3 +3100,44 @@ def test_p29_verify_rechecks_old_events_with_the_current_rules(chain, cal, monke
     monkeypatch.undo()
     res = chain.verify(cal)
     assert not res["ok"] and any("金额样式" in e for e in res["errors"]), res
+
+
+# ---------------------------------------------------------------------------- 公开接口 is_listed_code（供导出调用）
+P29_LISTED = [("600519", "SH"), ("601318", "SH"), ("603288", "SH"), ("605499", "SH"), ("688981", "SH"), ("689009", "SH"), ("510300", "SH"),
+              ("518880", "SH"), ("560050", "SH"), ("588000", "SH"), ("589000", "SH"), ("900901", "SH"), ("000001", "SZ"), ("001389", "SZ"),
+              ("002594", "SZ"), ("003816", "SZ"), ("300750", "SZ"), ("301269", "SZ"), ("302132", "SZ"), ("399006", "SZ"), ("159915", "SZ"),
+              ("200002", "SZ"), ("430047", "BJ"), ("830799", "BJ"), ("872808", "BJ"), ("880001", "BJ"), ("920002", "BJ"), ("932000", "CSI")]
+P29_NOT_LISTED = [("600519", "SZ"), ("300750", "SH"), ("000001", "SH"), ("000300", "CSI"), ("000001", "BJ"), ("430047", "SZ"), ("932000", "SH"),
+                  ("920002", "SH"), ("900901", "BJ"), ("600519", "CSI"), ("853492", "BJ"), ("312345", "SZ"), ("440000", "BJ"), ("500000", "SH"),
+                  ("610000", "SH"), ("100000", "SZ"), ("940000", "CSI"), ("999999", "SH"), ("123456", "SH"), ("60051", "SH"), ("6005190", "SH"),
+                  ("", "SH"), ("600519", ""), ("600519", "sh"), ("600519", ".SH"), ("600519", "HK"), ("600519", "SSE"), ("600519\n", "SH"),
+                  (" 600519", "SH"), ("60051a", "SH"), ("６００５１９", "SH"), ("٦٠٠٥١٩", "SH"), ("600519.SH", "SH"), (600519, "SH"),
+                  ("600519", None), (None, "SH"), (b"600519", "SH")]
+
+
+@pytest.mark.parametrize("digits,exchange", P29_LISTED)
+def test_p29_is_listed_code_accepts_every_family_in_the_range_table(digits, exchange):
+    assert pv.is_listed_code(digits, exchange) is True
+    _passes(f"{digits}.{exchange}")                                                           # 和总检查一致：返回真的代码带后缀一定过闸
+    assert pv.find_violation({"ticker": f"{digits}.{exchange}", "title": f"示例（{digits}.{exchange}） · 关注"}) is None
+
+
+@pytest.mark.parametrize("digits,exchange", P29_NOT_LISTED)
+def test_p29_is_listed_code_refuses_everything_else(digits, exchange):
+    assert pv.is_listed_code(digits, exchange) is False
+
+
+@pytest.mark.parametrize("digits,exchange", [("853492", "BJ"), ("312345", "SZ"), ("440000", "BJ"), ("500000", "SH"), ("610000", "SH"), ("100000", "SZ"),
+                                             ("940000", "CSI"), ("999999", "SH"), ("123456", "SH"), ("853492", "SZ")])
+def test_p29_is_listed_code_false_means_the_gate_refuses_the_suffixed_form(digits, exchange):
+    """不以 0 开头、又不在号段表里的：is_listed_code 假，带后缀写出来总检查也拦。导出先问这个函数，就不会把这种代码写进文件。"""
+    assert pv.is_listed_code(digits, exchange) is False
+    assert pv.find_violation({"ticker": f"{digits}.{exchange}"}) is not None
+
+
+def test_p29_tables_used_by_the_export_keep_their_names_and_shape():
+    """分支 v2/export-d9 的 build.py 直接引用了 _EXCHANGE_FIRST 和 _CODE6：名字和结构不改（主控 11-16）。"""
+    assert set(pv._EXCHANGE_FIRST) == {"SH", "SZ", "BJ", "CSI"}
+    assert all(isinstance(v, tuple) and all(isinstance(x, str) for x in v) for v in pv._EXCHANGE_FIRST.values())
+    assert "600519".startswith(pv._EXCHANGE_FIRST["SH"]) and not "000001".startswith(pv._EXCHANGE_FIRST["SH"])
+    assert pv._CODE6.match("600519") and not pv._CODE6.match("853492") and not pv._CODE6.match("6005190")

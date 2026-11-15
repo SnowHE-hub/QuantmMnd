@@ -152,6 +152,17 @@ def _suffixed_code_end(t: str, m: re.Match) -> int | None:
     return x.end() if x and d.startswith(_EXCHANGE_FIRST[x.group(1)]) and _CODE6.match(d) else None
 
 
+def is_listed_code(digits: str, exchange: str) -> bool:
+    """公开接口，供导出（mobile_export）调用：digits 是 6 位 ASCII 数字，开头和交易所对得上（27.1、27.4），并且在号段表里（25.1、25.3、27.5）。
+
+    exchange 是不带点的大写后缀：SH、SZ、BJ、CSI。和总检查里“带后缀的代码”的判断是同一套表（_EXCHANGE_FIRST、_CODE6），
+    所以这里返回真的代码，写成 `<digits>.<exchange>` 放在 ticker 字段里一定过闸。以 0 开头的上证、中证指数（000001.SH、000300.CSI）
+    开头和交易所对不上，返回假（它们在总检查里靠“以 0 开头”放过，不是靠后缀）。
+    """
+    return (isinstance(digits, str) and isinstance(exchange, str) and len(digits) == 6 and digits.isascii() and digits.isdigit()
+            and exchange in _EXCHANGE_FIRST and digits.startswith(_EXCHANGE_FIRST[exchange]) and bool(_CODE6.match(digits)))
+
+
 def suffixed_amounts(t: str) -> list[tuple[int, int]]:
     """带后缀的代码里前后是金额写法的（事后改动 29.1、29.2），位置连后缀一起算。"""
     out = []
