@@ -17,6 +17,7 @@ from pathlib import Path
 
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.freeze import tier_alias
+from quantmind.v2.decision_ledger import privacy as pv
 from quantmind.v2.decision_ledger.privacy import scrub
 from quantmind.v2.decision_ledger.report import did_valid, merged_did
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts
@@ -41,10 +42,27 @@ DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整�
 ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
 
 
+STOCK_CODE_RE = re.compile(r"^(\d{6})\.(SH|SZ|BJ)$")
+
+
+def stock_code(ticker) -> str | None:
+    """拼文字之前对代码的检查（事后改动 28.1）。卡片白名单只查形状和隐私闸，这里另外要求：恰好 6 位数字加 .SH/.SZ/.BJ；
+    开头和交易所对得上；6 位数在号段表里。两张表都用隐私闸自己的（privacy._EXCHANGE_FIRST、privacy._CODE6），不另抄。
+    过不了返回 None：当作没有代码。
+    """
+    m = STOCK_CODE_RE.match(ticker) if isinstance(ticker, str) else None
+    if m is None:
+        return None
+    digits, ex = m.groups()
+    if not digits.startswith(pv._EXCHANGE_FIRST[ex]) or not pv._CODE6.match(digits):
+        return None
+    return ticker
+
+
 def stock_label(name: str | None, ticker: str | None) -> str:
     """导出拼文字时股票的写法（裁决 D9，预登记事后改动 28）：名称（代码.后缀），全角括号；缺哪样就只写另一样，两样都没有是空。
 
-    调用方传进来的必须是已经过了卡片白名单的值：代码带交易所后缀、过了隐私闸，名称过了隐私闸。
+    调用方传进来的必须是过了卡片白名单的名称，和过了 stock_code 的代码（事后改动 28.1）。
     """
     if name and ticker:
         return f"{name}（{ticker}）"
@@ -808,8 +826,9 @@ def users_decisions(ctx: Ctx) -> dict:
                 has_seen = extra.get("seen_seq") is not None or extra.get("seen_rid") is not None or (vref, it["item_id"]) in seen_w
                 seen = "没有看到回执" if not has_seen else "看到了当前冻结版" if vref == ref else "看到的是旧版"
                 pub = wl.keep({k: it.get(k) for k in wl.CARD}, wl.CARD, [], "x")
-                title = decision_title(pub["name"], pub["ticker"], pub["action"])          # 名称（代码.后缀） · 动作（裁决 D9）
-                row["items"].append({"item_id": it["item_id"], "title": title, "ticker": pub["ticker"], "name": pub["name"],
+                code = stock_code(pub["ticker"])                                            # 过不了代码检查的当作没有代码（事后改动 28.1）
+                title = decision_title(pub["name"], code, pub["action"])                    # 名称（代码.后缀） · 动作（裁决 D9）
+                row["items"].append({"item_id": it["item_id"], "title": title, "ticker": code, "name": pub["name"],
                                      "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
                                      "timing": _timing(ctx, r), "seen": seen, "falsify_code": extra.get("falsify_code"),
                                      "confidence": extra.get("confidence"), "seq": r["seq"], "hash": r["hash"][:10], "scorable": True,

@@ -904,15 +904,21 @@ def test_decisions_window_and_states(tmp_path):
 D9_OLD_ITEM_KEYS = {"item_id", "title", "section", "did", "fraction", "timing", "seen", "falsify_code", "confidence", "seq", "hash", "scorable", "chain"}
 
 
+# Judge D9 的 D-1 反例：卡片白名单收、但不是合格代码的写法（后缀与开头不符、不在号段表、不是 6 位数字）
+D9_JUDGE_BAD = ["600519.SZ", "000001.SH", "932000.SH", "853492.BJ", "ABC.SH", "1234.SZ", "a1.SZ"]
+
+
 def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_path):
-    """合成的名称和代码：带“资金”“市值”字样的名称、北交所 92 开头、后缀与首位不符的代码、没有名称的行。"""
+    """合成的名称和代码：带“资金”“市值”字样的名称、北交所 92 开头、没有名称的行、没有后缀的代码、Judge 的反例、过不了白名单的名称。"""
     w = make_world(tmp_path, freeze=False)
     cal = Calendar(DAYS)
     ch = Chain(w.ledger_dir, clock=lambda: datetime(2026, 11, 6, 17, 0, tzinfo=UTC))
     items = [make_item(D, "paper_orders", "300059.SZ", "buy", "buy", "buy", name="资金示例"),
              make_item(D, "paper_orders", "920002.BJ", "sell", "sell", "sell"),
              make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="市值示例", suffix="b"),
-             make_item(D, "paper_orders", "600001", "sell", "sell", "sell", name="缺后缀示例")]             # 不带后缀：过不了卡片白名单，当没有代码
+             make_item(D, "paper_orders", "600001", "sell", "sell", "sell", name="缺后缀示例"),             # 不带后缀：过不了卡片白名单，当没有代码
+             make_item(D, "paper_orders", "600002.SH", "buy", "buy", "buy", name="长" * 41)]               # 名称超过 40 字：过不了白名单，name 为空（S-3）
+    items += [make_item(D, "paper_orders", c, "sell", "sell", "sell", name=f"反例{i}") for i, c in enumerate(D9_JUDGE_BAD)]
     ch.append(freeze_event(cal, "paper_orders", items))
     e = Env(tmp_path / "gw", world=w)
     for it in items:
@@ -920,13 +926,18 @@ def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_pat
     _today, dec = reexport(e, datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
     assert dec["status"] == "ok"                                          # 新写法没有让隐私闸拦下整份文件
     got = {x["item_id"]: (x["title"], x["ticker"], x["name"]) for x in dec["data"]["days"][0]["items"]}
-    assert got == {items[0]["item_id"]: ("资金示例（300059.SZ） · 买入", "300059.SZ", "资金示例"),
-                   items[1]["item_id"]: ("920002.BJ · 卖出", "920002.BJ", None),
-                   items[2]["item_id"]: ("市值示例（600000.SH） · 买入", "600000.SH", "市值示例"),
-                   items[3]["item_id"]: ("缺后缀示例 · 卖出", None, "缺后缀示例")}
+    want = {items[0]["item_id"]: ("资金示例（300059.SZ） · 买入", "300059.SZ", "资金示例"),
+            items[1]["item_id"]: ("920002.BJ · 卖出", "920002.BJ", None),
+            items[2]["item_id"]: ("市值示例（600000.SH） · 买入", "600000.SH", "市值示例"),
+            items[3]["item_id"]: ("缺后缀示例 · 卖出", None, "缺后缀示例"),
+            items[4]["item_id"]: ("600002.SH · 买入", "600002.SH", None)}
+    want |= {items[5 + i]["item_id"]: (f"反例{i} · 卖出", None, f"反例{i}") for i in range(len(D9_JUDGE_BAD))}      # D-1：不合格的代码当没有代码
+    assert got == want
     for x in dec["data"]["days"][0]["items"]:
         assert D9_OLD_ITEM_KEYS <= set(x) and set(x) - D9_OLD_ITEM_KEYS == {"ticker", "name"}     # 旧客户端的键都在，只多了两个（它用 obj，不用 exact）
         assert isinstance(x["title"], str)
+    cards = json.loads((w.out_root / D / "research/paper_orders.json").read_bytes())["data"]["cards"]
+    assert {c["ticker"] for c in cards} >= {"600519.SZ", "ABC.SH"}         # 卡片白名单本身没有改（检查只加在拼文字这一侧）
 
 
 def test_d9_label_and_title_rules():
@@ -941,37 +952,52 @@ def test_d9_label_and_title_rules():
     assert "（" in build.stock_label("a", "000001.SZ") and "(" not in build.stock_label("a", "000001.SZ")    # 全角括号
 
 
+def test_d9_stock_code_check():
+    """D-1：恰好 6 位数字加 .SH/.SZ/.BJ；开头与交易所对得上；在号段表里。两张表用隐私闸自己的。"""
+    from quantmind.v2.decision_ledger import privacy as pv
+    for c in D9_CODES:
+        assert build.stock_code(c) == c, c
+    for bad in D9_JUDGE_BAD + ["123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH ", "6005190.SH", "60051.SH", "600519.sh", "６００５１９.SH",
+                               "600519.CSI", "932000.CSI", "432000.SH", "900901.SZ", "920002.SZ", "430047.SH", "", None, 600519]:
+        assert build.stock_code(bad) is None, bad
+    assert build.pv is pv and build.pv._EXCHANGE_FIRST["SH"] == ("5", "6", "90")                           # 复用隐私闸的表，没有另抄一份
+    assert "_EXCHANGE_FIRST = " not in (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+
+
 def test_d9_bad_codes_never_reach_the_title():
-    """代码要先过卡片白名单（带后缀、过隐私闸，后缀与首位相符）：过不了的当没有代码。"""
+    """代码先过卡片白名单，再过 stock_code：两道里哪道过不了都当没有代码。"""
     from quantmind.v2.mobile_export import whitelist as wl
-    for bad in ("123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH "):
+    for bad in ["123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH "] + D9_JUDGE_BAD:
         pub = wl.keep({"ticker": bad, "name": "示例", "action": "buy"}, wl.CARD, [], "x")
-        assert pub["ticker"] is None and build.decision_title(pub["name"], pub["ticker"], pub["action"]) == "示例 · 买入", bad
+        code = build.stock_code(pub["ticker"])
+        assert code is None and build.decision_title(pub["name"], code, pub["action"]) == "示例 · 买入", bad
 
 
 D9_CODES = ["000001.SZ", "002594.SZ", "003816.SZ", "300750.SZ", "301269.SZ", "302132.SZ", "200596.SZ", "600519.SH", "601318.SH", "603288.SH",
             "605499.SH", "688981.SH", "689009.SH", "900901.SH", "430047.BJ", "830799.BJ", "872808.BJ", "920002.BJ"]
-D9_NAMES = ["平安银行", "东方财富", "国金证券", "中国人寿", "比亚迪", "资金示例", "市值示例", "现金示例", "金额示例", "万科A", "*ST示例"]
+D9_NAMES = ["平安银行", "东方财富", "国金证券", "中国人寿", "招商银行", "比亚迪", "贵州茅台", "资金示例", "市值示例", "万科A", "*ST示例", "现金示例", "金额示例"]
 
 
 def test_d9_new_wording_passes_the_privacy_gate_for_every_code_range():
+    """说明文件 13.4 节的核对：18 个代码 × 13 个名称 × 6 个动作 × 3 种写法 = 4212 条，全部过隐私闸。"""
     from quantmind.v2.decision_ledger.privacy import assert_clean, find_violation
     from quantmind.v2.mobile_export import whitelist as wl
     n = 0
     for c in D9_CODES:
-        assert wl.CARD["ticker"](c) == c, c                               # 卡片白名单收这些代码
+        assert wl.CARD["ticker"](c) == c and build.stock_code(c) == c, c  # 卡片白名单和代码检查都收这些代码
         for nm in D9_NAMES:
             assert wl.CARD["name"](nm) == nm, nm
             for a in build.ACTION_CN:
                 t = build.decision_title(nm, c, a)
-                assert find_violation({"title": t}) is None, t
-                assert_clean({"title": t, "label": build.stock_label(nm, c)})
-                n += 1
-    assert n == len(D9_CODES) * len(D9_NAMES) * len(build.ACTION_CN)
+                for form in (build.stock_label(nm, c), t, f"决策日志里记着：{t}，已经照做。"):
+                    assert find_violation({"text": form}) is None, form
+                    assert_clean({"text": form})
+                    n += 1
+    assert (len(D9_CODES), len(D9_NAMES), len(build.ACTION_CN)) == (18, 13, 6) and n == 4212
 
 
 def test_d9_no_code_first_wording_left_in_the_export():
-    """导出的源码里不再有“代码在前、名称在后”的拼法；股票文字只经过 stock_label。"""
+    """导出的源码里不再有“代码在前、名称在后”的拼法；股票文字只经过 stock_label，代码只用过了 stock_code 的。"""
     import re
     for p in (REPO / "quantmind/v2/mobile_export").glob("*.py"):
         src_ = p.read_text(encoding="utf-8")
@@ -979,7 +1005,8 @@ def test_d9_no_code_first_wording_left_in_the_export():
         assert not re.search(r"\(\s*pub\[\"ticker\"\]\s*,\s*pub\[\"name\"\]\s*\)", src_), p.name       # (ticker, name) 再拼起来
         assert '" ".join(x for x in (pub["ticker"], pub["name"])' not in src_, p.name
     body = (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
-    assert body.count("decision_title(") >= 2 and 'title = decision_title(pub["name"], pub["ticker"], pub["action"])' in body
+    assert body.count("decision_title(") >= 2 and 'title = decision_title(pub["name"], code, pub["action"])' in body
+    assert 'code = stock_code(pub["ticker"])' in body
 
 
 # ============================================================================ Judge B2 的条件
