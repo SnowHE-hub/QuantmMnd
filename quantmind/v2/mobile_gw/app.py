@@ -81,7 +81,7 @@ class Config:
     ledger_dir: Path
     state: State
     clock: Callable[[], datetime] = utcnow
-    gate: str | None = None          # 门禁头的值；None = 不查（nginx 那一层已经查过）
+    gate: str | None = None          # 门禁头的值；None = 不查。D7 起前面没有 nginx，要查就设 QM_MOBILE_GW_GATE_FILE
     read_per_min: int = READ_PER_MIN
     write_per_min: int = WRITE_PER_MIN
     pair_per_hour: int = PAIR_PER_HOUR

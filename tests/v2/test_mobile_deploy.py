@@ -32,6 +32,14 @@ def run(tmp_path: Path, *args: str, **env_extra: str) -> subprocess.CompletedPro
     return subprocess.run(["bash", str(INSTALL), *args], capture_output=True, text=True, env=env, check=False)
 
 
+def synthetic_tls(cfg: Path) -> None:
+    """D7：网关的证书和私钥是安装的前置条件。这里是合成的占位文件，安装脚本只看在不在和权限，不读内容。"""
+    (cfg / "tls").mkdir(mode=0o700)
+    for f in ("server.crt", "server.key"):
+        (cfg / "tls" / f).write_text("SYNTHETIC-NOT-READ")
+        (cfg / "tls" / f).chmod(0o600)
+
+
 def snapshot(root: Path) -> dict:
     return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else None) for p in sorted(root.rglob("*"))}
 
@@ -71,8 +79,18 @@ def test_install_script_apply_refuses_until_prerequisites_are_met(tmp_path):
     env.write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
     (cfg / "heartbeat_nightly.url").write_text("https://example.invalid/SECRET-PING-ID")
     (cfg / "heartbeat_nightly.url").chmod(0o600)
+    assert run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO)).returncode == 3           # D7：没有网关的证书和私钥
+    tls = cfg / "tls"
+    tls.mkdir(mode=0o700)
+    (tls / "server.crt").write_text("SYNTHETIC-CERT-NOT-READ")
+    (tls / "server.key").write_text("SYNTHETIC-KEY-NOT-READ")
+    (tls / "server.key").chmod(0o640)
+    r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))
+    assert r.returncode == 3 and "server.key 的权限不是 600" in r.stdout                  # 私钥不是 600
+    (tls / "server.key").chmod(0o600)
     before_repo = {p: (REPO / p).read_bytes() for p in IN_REPO.values()}
     r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))
+    assert "SYNTHETIC" not in r.stdout + r.stderr                                       # 证书和私钥只看在不在、权限，不读内容
     assert r.returncode == 0, r.stdout[-600:]
     assert "SECRET-PING-ID" not in r.stdout + r.stderr                                  # 心跳地址不看、不打印
     (tmp_path / "systemctl.log").unlink()
@@ -138,6 +156,7 @@ def test_c5_patch_refuses_fuzz(tmp_path):
     (cfg / "JUDGE_PASSED").write_text("")
     (cfg / "gateway.env").write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
     (cfg / "gateway.env").chmod(0o600)
+    synthetic_tls(cfg)
     r = run(tmp_path, "--with-patches")
     assert "[打不上] qm-t035_cron_daily_shadow.patch" in r.stdout and "[能干净打上]" not in r.stdout
     r = run(tmp_path, "--apply", "--with-patches", QMM_EXPECT_REPO=str(REPO))
@@ -232,7 +251,7 @@ def test_nightly_patch_shape_and_applies_if_the_production_script_is_readable(tm
 def test_unit_files():
     gw = (DEPLOY / "qmm-gateway.service").read_text(encoding="utf-8")
     ex = (DEPLOY / "qmm-export.service").read_text(encoding="utf-8")
-    for must in ("WorkingDirectory=/home/lenovo/projects/qmv2-integration", "--host 127.0.0.1", "--production-ledger", "MemoryHigh=120M", "MemoryMax=160M",
+    for must in ("WorkingDirectory=/home/lenovo/projects/qmv2-integration", "--host 100.76.31.31 --port 8791", "--production-ledger", "MemoryHigh=120M", "MemoryMax=160M",
                  "MemorySwapMax=0", "EnvironmentFile=%h/.config/qmm/gateway.env", "-m quantmind.v2.mobile_gw serve"):
         assert must in gw, must
     for must in ("Type=oneshot", "MemoryMax=1G", "-m quantmind.v2.mobile_export run", "SuccessExitStatus=3 5", "WorkingDirectory=/home/lenovo/projects/qmv2-integration"):
@@ -253,6 +272,7 @@ def test_b7_install_checks_every_patch_before_installing_any_unit(tmp_path):
     (cfg / "JUDGE_PASSED").write_text("")
     (cfg / "gateway.env").write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
     (cfg / "gateway.env").chmod(0o600)
+    synthetic_tls(cfg)
     r = run(tmp_path, "--apply", "--with-patches", QMM_EXPECT_REPO=str(REPO))           # 夜间脚本不在：补丁打不上
     assert r.returncode == 4 and "单元文件也没有装" in r.stdout
     assert not (tmp_path / "units").exists() and not (tmp_path / "systemctl.log").exists()

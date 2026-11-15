@@ -1,6 +1,6 @@
 """手机网关命令行. 说明见 docs/v2/mobile_gateway.md。
 
-  python -m quantmind.v2.mobile_gw serve [--host 127.0.0.1] [--port 8791] [--tls-cert F --tls-key F]
+  python -m quantmind.v2.mobile_gw serve [--host 127.0.0.1] [--port 8791] [--tls-cert F --tls-key F] [--allow-lan]
   python -m quantmind.v2.mobile_gw pair [--uid u01]          生成一次性配对码（10 分钟有效）。只由站长本人在自己的终端里运行
   python -m quantmind.v2.mobile_gw devices                   列出设备（不打印公钥）
   python -m quantmind.v2.mobile_gw revoke --device d…        吊销一台设备，立即生效
@@ -9,7 +9,8 @@
 三个都必须显式设，没有缺省值。账本目录指向生产数据目录时，serve 还要加 --production-ledger 才肯起来、QM_MOBILE_GW_GATE_FILE（门禁头的值所在的文件，可选）、
 QM_MOBILE_GW_READ_PER_MIN / QM_MOBILE_GW_WRITE_PER_MIN（每设备限速，缺省 120 和 10）、
 QM_DECISION_USER_CHAIN=1（增补 W15.1：回执和动作写进按用户的链；缺省不设，走退路）。
-只监听本机或局域网地址；0.0.0.0 和公网地址直接拒绝。监听局域网地址必须带 TLS。TLS 证书和私钥放在仓库外。
+缺省只许监听本机和 tailnet（100.64.0.0/10）；局域网地址要加 --allow-lan；0.0.0.0 和公网地址什么开关都不放行。
+不是本机就必须带 TLS，网关自己终止（D7，不经 nginx）。TLS 证书和私钥放在仓库外。连接层（握手、时限、连接数上限）见 transport.py。
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from quantmind.v2.mobile_gw.app import (
     check_dir,
 )
 from quantmind.v2.mobile_gw.state import State, StateError
+from quantmind.v2.mobile_gw.transport import ConnectionGuard, Limits
 
 REQUIRED = ("QM_MOBILE_EXPORT_ROOT", "QM_DECISION_LEDGER_DIR", "QM_MOBILE_GW_STATE")
 
@@ -81,10 +83,21 @@ def tune_malloc() -> None:
         pass
 
 
-def check_host(host: str) -> None:
+TAILNET = ipaddress.ip_network("100.64.0.0/10")      # Tailscale 给节点的 IPv4 地址都在这一段（CGNAT）。Python 不把它算作 is_private
+
+
+def check_host(host: str, allow_lan: bool = False) -> None:
+    """缺省只许本机（回环）和 tailnet。局域网私有地址要显式 allow_lan。0.0.0.0、:: 和公网地址什么开关都不放行（D7）。"""
     ip = ipaddress.ip_address(host)
-    if ip.is_unspecified or not (ip.is_loopback or ip.is_private):
-        raise ValueError("只能监听本机或局域网地址")
+    if ip.is_unspecified:
+        raise ValueError("不能监听 0.0.0.0 或 ::。只能监听本机或 tailnet 地址")
+    if ip.is_loopback or (ip.version == 4 and ip in TAILNET):
+        return
+    if ip.is_private:
+        if allow_lan:
+            return
+        raise ValueError("这是局域网地址。D7 只走 Tailscale，缺省只能监听本机或 tailnet（100.64.0.0/10）地址；确实要监听局域网地址，加 --allow-lan")
+    raise ValueError("只能监听本机或 tailnet 地址（局域网地址要加 --allow-lan）；公网地址一律拒绝")
 
 
 def make_handler(gw: Gateway):
@@ -131,18 +144,24 @@ def make_handler(gw: Gateway):
     return Handler
 
 
-def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
-    check_host(host)
+def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None, *, allow_lan: bool = False,
+          limits: Limits | None = None) -> ThreadingHTTPServer:
+    check_host(host, allow_lan)
     if not ipaddress.ip_address(host).is_loopback and not (cert and key):
-        raise ValueError("监听局域网地址必须带 TLS（--tls-cert 和 --tls-key）。不带 TLS 只能监听本机，由前面的 nginx 终止 TLS")
+        raise ValueError("不是本机地址就必须带 TLS（--tls-cert 和 --tls-key），网关自己终止 TLS（D7，不经 nginx）。不带 TLS 只能监听本机")
     srv = ThreadingHTTPServer((host, port), make_handler(gw))
     srv.daemon_threads = True
-    if cert and key:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-        ctx.load_cert_chain(cert, key)
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    return srv
+    try:
+        ctx = None
+        if cert and key:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            ctx.load_cert_chain(cert, key)
+        # 监听套接字不再包 TLS：主线程只 accept，握手在工作线程里、有总时限；连接数有上限（transport.py，评审第 5 节第 6 条）
+        return ConnectionGuard(ctx, limits).attach(srv)
+    except BaseException:
+        srv.server_close()                       # 证书读不了：不留下一个已经绑定的端口
+        raise
 
 
 def main(argv=None) -> int:
@@ -154,6 +173,7 @@ def main(argv=None) -> int:
     s.add_argument("--tls-cert")
     s.add_argument("--tls-key")
     s.add_argument("--production-ledger", action="store_true", help="账本目录指向生产数据目录时必须显式给。联调和测试不要给")
+    s.add_argument("--allow-lan", action="store_true", help="允许监听局域网私有地址（D7 只走 Tailscale，缺省不许）。0.0.0.0 和公网地址仍然拒绝")
     p = sub.add_parser("pair")
     p.add_argument("--uid", default="u01")
     sub.add_parser("devices")
@@ -185,7 +205,7 @@ def main(argv=None) -> int:
         return 0 if ok else 2
     tune_malloc()
     try:
-        srv = serve(Gateway(cfg), a.host, a.port, a.tls_cert, a.tls_key)
+        srv = serve(Gateway(cfg), a.host, a.port, a.tls_cert, a.tls_key, allow_lan=a.allow_lan)
     except (ValueError, OSError) as e:
         print(f"起不来：{e}", file=sys.stderr)
         return 2
