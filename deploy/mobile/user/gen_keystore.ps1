@@ -6,6 +6,9 @@
   调本机 JDK 17 的 keytool，交互式生成 PKCS12 keystore（RSA 4096，SHA256withRSA），别名默认 qmm，
   与客户端构建（android/app/build.gradle：QM_KEYSTORE、QM_KEY_ALIAS 缺省 qmm、KeyStore.getDefaultType() 即 PKCS12）对齐。
 
+  在普通的 PowerShell 控制台窗口里运行：不要用 ISE，不要重定向输出，不要开 Start-Transcript（否则口令会显示在屏幕上，导出证书也会失败）。
+  脚本发现输出或输入被重定向、或者不是控制台宿主时，拒绝生成。
+
   口令：由 keytool 自己在控制台交互读取。本脚本不接收、不打印、不保存任何口令，也不把口令传给 keytool 的命令行参数。
   PKCS12 的密钥口令和 keystore 口令是同一个，keytool 只问 keystore 口令（输两遍）。导出公钥证书时还会再问一遍。
 
@@ -112,6 +115,12 @@ Write-Host "keytool：$keytool（JDK $($Matches[1])）"
 if ($CheckOnly) {
     Write-Host '检查通过（-CheckOnly：没有生成任何东西）。' -ForegroundColor Green
     exit 0
+}
+
+# 只在普通控制台里生成：输出或输入被重定向时，Java 拿不到控制台，keytool 改从标准输入读口令，输入会显示在屏幕上（Judge 安装脚本复核）。
+# ISE、编辑器的内嵌终端不是 ConsoleHost。Start-Transcript 查不出来，README 里写明不要开
+if ([Console]::IsOutputRedirected -or [Console]::IsInputRedirected -or [Console]::IsErrorRedirected -or $Host.Name -ne 'ConsoleHost') {
+    Stop-WithError '请在普通的 PowerShell 控制台窗口里运行：不要用 ISE 或编辑器终端，不要重定向输出（> 、| Tee-Object），不要开 Start-Transcript。没有生成任何东西。'
 }
 
 # ---- 生成。口令由 keytool 自己问（输两遍），不经过本脚本

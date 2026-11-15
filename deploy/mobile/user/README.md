@@ -5,7 +5,7 @@
 | 文件 | 在哪里跑 | 生成什么 | 对应清单 |
 |---|---|---|---|
 | `gen_keystore.ps1` | 构建 App 的那台 Windows（JDK 17） | 发布签名用的 keystore，和它的公钥证书 | A1、B3 |
-| `gen_ca.sh` | 跑网关的 WSL（Git Bash 也能跑） | 私有 CA，和网关的服务器证书 | A2、B2 |
+| `gen_ca.sh` | 跑网关的 WSL（**只支持 WSL**：在 Git Bash、MSYS、Cygwin 里直接拒绝运行，因为那里私钥的权限由 Windows 决定，设不成 600） | 私有 CA，和网关的服务器证书 | A2、B2 |
 
 所有产物都放在**任何 git 仓库之外**，两个脚本都会拒绝仓库里的路径，也不覆盖已有的文件。
 
@@ -13,7 +13,13 @@
 
 ## 第 1 步（A1）：生成发布 keystore
 
-**在 Windows 上**，用 PowerShell：
+**在 Windows 上**，打开一个**普通的 PowerShell 控制台窗口**来运行：
+
+- 不要用 PowerShell ISE，也不要在 VS Code 这类编辑器的内嵌终端里跑；
+- 不要重定向输出：不加 `> log`、`| Tee-Object`、`| Out-File`；
+- 不要开 `Start-Transcript`。
+
+原因：输出被重定向时，Java 拿不到控制台，keytool 会改从标准输入读口令。这时你输入的口令会**显示在屏幕上**，transcript 也会把它记下来；而且导出公钥证书那一步会失败。
 
 1. 建一个不在任何仓库里、不被云盘同步的目录，例如 `D:\qm_keys`。
 2. 先只做检查，不生成：
@@ -57,26 +63,36 @@ Remove-Variable s
 - `-PqmGwHost` 只接受字母、数字、点、连字符，所以 IPv6 不行；
 - 可以给多个，用逗号分开，例如 `qm-gw.lan,192.168.1.20`。
 
-**在 WSL 里**运行（`<仓库>` 是任意一个检出，脚本只读不写仓库）：
+**在 WSL 里**运行（`<仓库>` 是任意一个检出，脚本只读不写仓库）。终端要是交互式的，不要重定向输出：
 
 ```bash
 bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1.20 825
 ```
 
-- 参数依次是：输出目录（必须在仓库外；目录已有证书就拒绝，不覆盖）、主机名或 IP 列表、服务器证书有效天数（缺省 825）。第 4 个参数可选，是 CA 有效天数，缺省 3650。
+- 参数依次是：
+  1. 输出目录：必须在仓库外；目录里已有证书就拒绝，不覆盖；
+  2. 主机名或 IP 列表；
+  3. 服务器证书有效天数，缺省 825；
+  4. 可选：CA 有效天数，缺省 3650。
+- **CA 私钥加口令。** 口令由 openssl 自己在终端里问，一共问四次：生成 CA 私钥时两遍，CA 自签一遍，签发服务器证书时再一遍。脚本不接收、不打印、不保存这个口令。
+  - CA 口令和 keystore 口令一样，**另外保管**：记在你自己的密码管理器或纸上，不写进任何文件、仓库、对话。
+  - 以后重新签发服务器证书时，要用到 `ca.key` 和这个口令。
+- 中途任何一步失败，例如 CA 口令输错，这一次生成的文件会全部删掉，直接重新运行即可。
 - 生成的四个文件：
 
 | 文件 | 权限 | 是什么 |
 |---|---|---|
 | `ca.crt` | 644 | CA 证书（公钥），构建时 `-PqmGwCa=` 指向它 |
-| `ca.key` | 600 | CA 私钥，只在重新签发服务器证书时用 |
+| `ca.key` | 600 | CA 私钥，**用口令加密**（`ENCRYPTED PRIVATE KEY`），只在重新签发服务器证书时用 |
 | `server.crt` | 644 | 网关服务器证书 |
-| `server.key` | 600 | 网关服务器私钥 |
+| `server.key` | 600 | 网关服务器私钥，**不加口令** |
 
 - 密钥类型：ECDSA P-256，签名 SHA-256。
   - 网关自己带证书（`--tls-cert`、`--tls-key`）和 nginx 都只开 TLS 1.3；TLS 1.3 不限制证书的密钥类型，P-256 在 Python、nginx、Android 上都能用。
   - 服务器私钥不加口令，因为网关和 nginx 启动时要直接读它；靠 600 权限和放在仓库外保护。
-- 输出目录要放在 **WSL 自己的文件系统**里，例如 `~/.config/qmm/tls`。放在 `/mnt/c` 这类 Windows 盘上设不成 600，脚本会停下，并删掉刚生成的私钥。
+- 输出目录要放在 **WSL 自己的文件系统**里，例如 `~/.config/qmm/tls`。
+  - 脚本在生成任何私钥之前，先在输出目录里放一个空的探测文件，试着设成 600。
+  - 设不成（例如 `/mnt/c` 这类 Windows 盘）就停下，**一个私钥都不生成**，明文私钥不会落到 NTFS 上。
 
 **记下**：脚本打印的“CA 证书的 SHA-256 指纹”，格式是 `sha256 Fingerprint=AB:CD:…`。这就是 A2 要记的值，B2 的三处都要等于它。
 
@@ -87,7 +103,10 @@ bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1
    cp ~/.config/qmm/tls/ca.crt /mnt/d/qm_keys/qm_gw_ca.crt
    ```
    B1 用 `-PqmGwCa=D:\qm_keys\qm_gw_ca.crt`。
-2. **把 `ca.key` 离线备份，然后从这台电脑上挪走**：备份到 U 盘或加密盘之后，用 `shred -u ~/.config/qmm/tls/ca.key` 删掉。它只在重新签发服务器证书时才要用。
+2. **把 `ca.key` 离线备份，然后从这台电脑上删掉。** 先备份到 U 盘或加密盘，再删：`shred -u ~/.config/qmm/tls/ca.key`。它只在重新签发服务器证书时才要用。
+   - `shred` 在 SSD 上擦不干净，在 WSL 的虚拟磁盘（vhdx 文件，底下也是 SSD）上同样擦不干净，删掉之后数据仍可能留在盘上，只能算尽力而为。
+   - 这正是 CA 私钥要加口令的原因：就算没擦干净，没有口令也用不了。
+   - 所以也不要让 `ca.key` 长期留在电脑上，备份完就删。
 3. `server.crt`、`server.key` 留在原地，给 nginx 或网关用（见下一节）。不要放进任何仓库，也不要复制到手机上。手机上只有打包进 App 的 `ca.crt`。
 
 **证书到期。** 服务器证书到期之前，要重新生成一整套，换到新目录里生成，再按 B1 到 B3 重新构建、装包，因为新的 CA 要打进 App。所以有效期宁可长一些。Android 对私有 CA 签的证书没有 398 天的上限，最长可以给 3650 天。
@@ -129,7 +148,7 @@ location /m/v1/ { proxy_pass http://127.0.0.1:8791; proxy_cache off; }
 
 写**一行**记录，放在你自己的密码管理器或纸上，**不进任何仓库，不贴进任何对话**。例如：
 
-> keystore 在 D:\qm_keys\qmm-release.p12，离线备份在 U 盘甲；CA 私钥只在 U 盘甲和加密盘乙上，电脑上已删；口令只在我的密码管理器里；只有我能读。
+> keystore 在 D:\qm_keys\qmm-release.p12，离线备份在 U 盘甲；CA 私钥（已加口令）只在 U 盘甲和加密盘乙上，电脑上已删；keystore 口令和 CA 口令是两个，都只在我的密码管理器里；只有我能读。
 
 ---
 
@@ -164,7 +183,10 @@ B2 其余各项（网络安全配置里只有一个 domain、包里没有 `PRIVA
 | `找不到 keytool` 或 `JDK 版本是 11` | 装 JDK 17，设 `JAVA_HOME`，或者加 `-JavaHome "C:\Program Files\Java\jdk-17"` |
 | 构建报 `keystore 里没有别名 qmm 的密钥` | 生成时改过 `-Alias`。构建时要设同样的 `QM_KEY_ALIAS` |
 | 构建报 `给的是私钥，不是证书` | `-PqmGwCa` 指向了 `ca.key`，应该指向 `ca.crt` |
-| `gen_ca.sh：…权限设不成 600` | 输出目录在 `/mnt/c` 这类 Windows 盘上。换到 WSL 自己的目录 |
+| `gen_ca.sh：…设不成 600（探测文件是 777）…没有生成任何私钥` | 输出目录在 `/mnt/c` 这类 Windows 盘上。换到 WSL 自己的目录 |
+| `gen_ca.sh：只支持在 WSL 里运行` | 在 Git Bash、MSYS 或 Cygwin 里运行了。打开 WSL 再运行 |
+| `CA 自签失败` 或 `签发服务器证书失败（CA 口令不对？）` | CA 口令输错了。这一次生成的文件已全部删掉，重新运行即可 |
+| keytool 问口令时，输入的字符显示在屏幕上；或者导出公钥证书失败 | 输出被重定向了，或者在 ISE、编辑器终端、transcript 里运行。关掉这个窗口，在普通 PowerShell 控制台里重跑；如果口令已经显示过，换一个口令重新生成 |
 | `只收 IPv4 地址和主机名` | SAN 不收通配符（`*.lan`）、IPv6、下划线 |
 | 手机提示“证书没有通过校验” | 手机用的地址不在 SAN 里；或者 App 是用另一张 CA 构建的；或者网关用的不是这次生成的 `server.crt`。先比对 B2 的指纹，再看 `openssl x509 -in server.crt -noout -ext subjectAltName` |
 | 手机提示“连不上” | 网络问题，不是证书问题：地址、端口、防火墙不对，或者 WSL2 的 NAT 挡住了（见方式二） |
@@ -186,8 +208,12 @@ openssl s_client -connect 192.168.1.20:443 -servername qm-gw.lan -verify_hostnam
 `tests/v2/test_install_prep.py`：
 
 - 在仓库外的临时目录里真的跑一遍 `gen_ca.sh`，测试结束删掉临时产物；
+- CA 口令由测试开的伪终端在 openssl 提示时输入（脚本拿不到口令），口令不出现在输出里，问了四次，`ca.key` 加密、没有口令打不开；
 - 生成的证书由网关自己的 `serve()` 加载；
 - 只信任这张 CA 的 Python ssl 和 `openssl s_client` 都能完成 TLS 1.3 握手，网关回 401（请求没有签名）；
 - SAN 不匹配、换一张 CA、用系统根证书、只开 TLS 1.2，都握不上；
+- CA 口令输错时，这一次生成的文件全部删掉，原来就有的文件不动；
+- 探测文件设不成 600 时一个私钥都不生成；私钥本身设不成 600 时刚生成的私钥删掉；真的写到 `/mnt/c` 时没有任何 `.key` 落盘；
+- Git Bash、MSYS（`uname`、`MSYSTEM`）下拒绝运行；
 - 拒绝仓库路径、不覆盖已有文件、拒绝不合法的主机名和天数；
-- `gen_keystore.ps1` 只做静态检查：拒绝仓库路径的检查在调用 keytool 之前；脚本里没有任何口令变量，也不读口令、不传口令。
+- `gen_keystore.ps1` 只做静态检查：拒绝仓库路径的检查在调用 keytool 之前；脚本里没有任何口令变量，也不读口令、不传口令；生成之后用 `icacls` 收紧 keystore 的权限。

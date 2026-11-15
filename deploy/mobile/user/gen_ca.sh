@@ -1,29 +1,36 @@
 #!/usr/bin/env bash
-# 生成手机网关用的私有 CA 和网关服务器证书（装机清单 A2）。由站长本人运行，产物放在仓库外。
+# 生成手机网关用的私有 CA 和网关服务器证书（装机清单 A2）。由站长本人在 WSL 里运行，产物放在仓库外。
 #
-# 用法：
+# 用法（只在 WSL 里跑；Git Bash、MSYS、Cygwin 直接拒绝）：
 #   bash gen_ca.sh <输出目录> <主机名或 IP，逗号分隔> [服务器证书有效天数，默认 825] [CA 有效天数，默认 3650]
 # 例子：
 #   bash gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1.20 825
 #
+# 口令：CA 私钥用 AES-256 加密，口令由 openssl 自己在终端里问，一共四次：生成时两遍，CA 自签一遍，签发服务器证书再一遍。
+# 本脚本不接收、不打印、不保存口令。服务器私钥不加口令（网关、nginx 启动时直接读）。
+#
 # 产物（输出目录 700，私钥 600）：
 #   ca.crt      CA 证书（公钥）。构建时 -PqmGwCa= 指向它；装机清单 B2 的第 ③ 处指纹就是它
-#   ca.key      CA 私钥。只在重新签发服务器证书时用；生成后离线备份，并从这台电脑上挪走（见 README）
+#   ca.key      CA 私钥（加密）。只在重新签发服务器证书时用；生成后离线备份，再从这台电脑上删掉（见 README）
 #   server.crt  网关服务器证书（叶子证书，由 ca.key 签发，SAN 是给的主机名和 IP）
-#   server.key  网关服务器私钥。nginx 的 ssl_certificate_key，或网关自己的 --tls-key
+#   server.key  网关服务器私钥（不加密）。nginx 的 ssl_certificate_key，或网关自己的 --tls-key
 #
 # 和网关对齐（quantmind/v2/mobile_gw/__main__.py、docs/v2/mobile_gateway.md 第 9 节）：
 #   - 网关和 nginx 都只开 TLS 1.3。TLS 1.3 不限制证书的密钥类型，这里用 ECDSA P-256 + SHA-256：
 #     Python ssl（网关 --tls-cert/--tls-key）、nginx、Android 都支持，签名短、握手快。
-#   - 服务器私钥不加口令：网关和 nginx 启动时直接读，不会问口令。保护靠 600 权限和放在仓库外。
 #   - 证书都是 PEM。ca.crt 里只有证书，没有私钥（客户端构建会拒绝含 PRIVATE KEY 的文件）。
 #   - SAN 只收 IPv4 地址和主机名 [A-Za-z0-9.-]（与客户端构建对 -PqmGwHost 的要求一致），不收通配符。
 #
+# 在生成任何私钥之前，先在输出目录里用一个空的探测文件试 chmod 600：设不成（例如 /mnt/c 这类 Windows 盘）就停下，
+# 私钥一个字节都不落盘。中途任何一步失败，这一次生成的文件全部删掉（这些文件在运行前都不存在）。
 # 这个脚本不读、不打印任何私钥内容；只打印 CA 证书和服务器证书的 SHA-256 指纹、SAN 和到期时间。
 set -euo pipefail
 umask 077
 
 die() { echo "gen_ca.sh：$*" >&2; exit 2; }
+
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) die "只支持在 WSL 里运行（这里是 $(uname -s)）。Git Bash、MSYS、Cygwin 下私钥的权限由 Windows 决定，设不成 600。请在 WSL 里运行。" ;; esac
+[ -z "${MSYSTEM:-}" ] || die "只支持在 WSL 里运行（检测到 MSYSTEM=$MSYSTEM）。请在 WSL 里运行。"
 
 [ $# -ge 2 ] && [ $# -le 4 ] || die "用法：bash gen_ca.sh <输出目录> <主机名或 IP，逗号分隔> [服务器证书天数，默认 825] [CA 天数，默认 3650]"
 OUT=$1
@@ -31,10 +38,10 @@ HOSTS=$2
 DAYS=${3:-825}
 CA_DAYS=${4:-3650}
 
-command -v openssl > /dev/null || die "找不到 openssl。WSL 里装 openssl；Git Bash 自带。"
+command -v openssl > /dev/null || die "找不到 openssl。在 WSL 里装：sudo apt install openssl"
 ver=$(openssl version | awk '{print $2}')
 case $ver in
-  0.*|1.0.*|1.1.0*) die "openssl 版本太旧（$ver），至少要 1.1.1（要用 -addext）。" ;;
+  0.*|1.0.*|1.1.0*) die "openssl 版本太旧（$ver），至少要 1.1.1。" ;;
 esac
 
 case $DAYS in ''|*[!0-9]*) die "服务器证书天数要是正整数：$DAYS" ;; esac
@@ -76,35 +83,48 @@ done
 for f in ca.key ca.crt server.key server.crt; do
   [ ! -e "$OUT/$f" ] || die "$OUT/$f 已经存在。不覆盖：换一个空目录，或先把旧的离线备份后自己挪走。"
 done
+created_dir=0
+[ -d "$OUT" ] || created_dir=1
 mkdir -p "$OUT"
 chmod 700 "$OUT"
 OUT=$(cd "$OUT" && pwd -P)
 
-windows=0
-case $(uname -s) in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
+# ---- 失败时清理：这一次生成的文件全部删掉（运行前都不存在）；目录是这次建的、又空了，也删掉
+done_ok=0
+TMP=""
+cleanup() {
+  [ -z "$TMP" ] || rm -rf "$TMP"
+  if [ $done_ok != 1 ]; then
+    rm -f "$OUT/ca.key" "$OUT/ca.crt" "$OUT/server.key" "$OUT/server.crt" "$OUT/.perm_probe"
+    [ $created_dir != 1 ] || rmdir "$OUT" 2> /dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+mode_of() { stat -c %a "$1" 2> /dev/null || echo "?"; }
+
+# ---- 探测：先确认这个目录里的文件能设成 600，再生成私钥
+: > "$OUT/.perm_probe"
+chmod 600 "$OUT/.perm_probe"
+m=$(mode_of "$OUT/.perm_probe")
+rm -f "$OUT/.perm_probe"
+[ "$m" = 600 ] || die "$OUT 里的文件设不成 600（探测文件是 $m），可能是在 /mnt/c 这类 Windows 盘上。没有生成任何私钥；换到 WSL 自己的目录（例如 ~/.config/qmm/tls）再跑。"
 
 check_600() {
   local f=$1 m
   chmod 600 "$f"
-  m=$(stat -c %a "$f" 2> /dev/null || echo "?")
-  if [ "$m" != 600 ]; then
-    if [ $windows = 1 ]; then
-      echo "注意：Windows 文件系统上 chmod 不起作用（$f 现在是 $m）。用 icacls 只给自己读写：" >&2
-      echo "  icacls \"$(cygpath -w "$f" 2> /dev/null || echo "$f")\" /inheritance:r /grant:r \"%USERNAME%:F\"" >&2
-    else
-      rm -f "$OUT/ca.key" "$OUT/server.key"
-      die "$f 的权限设不成 600（现在是 $m），可能是在 /mnt/c 这类 Windows 盘上。已删掉生成的私钥；换到 WSL 自己的目录（例如 ~/.config/qmm/tls）再跑。"
-    fi
-  fi
+  m=$(mode_of "$f")
+  [ "$m" = 600 ] || die "$f 的权限设不成 600（现在是 $m）。这一次生成的文件已全部删掉；换到 WSL 自己的目录再跑。"
 }
 
 TMP=$(mktemp -d "$OUT/.gen.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT
 
-# ---- CA
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$OUT/ca.key" 2> /dev/null
+# ---- CA：私钥加密，口令由 openssl 在终端里问（两遍）
+echo "接下来 openssl 会问 CA 私钥的口令：生成时两遍，CA 自签一遍，签发服务器证书再一遍。口令只有你知道，和 keystore 口令一样另外保管。" >&2
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes256 -out "$OUT/ca.key"
 check_600 "$OUT/ca.key"
-# 扩展全部写在自己的配置文件里，不用系统 openssl.cnf 的缺省段（各版本、Git Bash 自带的那份都不一样）
+head -n 1 "$OUT/ca.key" | grep -qx -- '-----BEGIN ENCRYPTED PRIVATE KEY-----' || die "CA 私钥没有加密（不应发生）"
+# 扩展全部写在自己的配置文件里，不用系统 openssl.cnf 的缺省段
 cat > "$TMP/ca.cnf" << EOF
 [req]
 distinguished_name = dn
@@ -117,11 +137,11 @@ basicConstraints = critical,CA:TRUE,pathlen:0
 keyUsage = critical,keyCertSign,cRLSign
 subjectKeyIdentifier = hash
 EOF
-openssl req -x509 -new -key "$OUT/ca.key" -sha256 -days "$CA_DAYS" -config "$TMP/ca.cnf" -out "$OUT/ca.crt"
+openssl req -x509 -new -key "$OUT/ca.key" -sha256 -days "$CA_DAYS" -config "$TMP/ca.cnf" -out "$OUT/ca.crt" || die "CA 自签失败（口令不对？）。这一次生成的文件已全部删掉，重新运行即可"
 chmod 644 "$OUT/ca.crt"
 
-# ---- 服务器证书
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$OUT/server.key" 2> /dev/null
+# ---- 服务器证书：私钥不加密
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$OUT/server.key"
 check_600 "$OUT/server.key"
 cat > "$TMP/csr.cnf" << EOF
 [req]
@@ -140,20 +160,21 @@ subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid
 EOF
 openssl x509 -req -in "$TMP/server.csr" -CA "$OUT/ca.crt" -CAkey "$OUT/ca.key" -set_serial "0x$(openssl rand -hex 16)" \
-  -days "$DAYS" -sha256 -extfile "$TMP/ext.cnf" -out "$OUT/server.crt" 2> "$TMP/x509.log" || { cat "$TMP/x509.log" >&2; die "签发服务器证书失败"; }
+  -days "$DAYS" -sha256 -extfile "$TMP/ext.cnf" -out "$OUT/server.crt" || die "签发服务器证书失败（CA 口令不对？）。这一次生成的文件已全部删掉，重新运行即可"
 chmod 644 "$OUT/server.crt"
 
-# ---- 自查：链能验过；私钥和证书配对；ca.crt 里没有私钥
+# ---- 自查：链能验过；私钥和证书配对；证书文件里没有私钥
 openssl verify -CAfile "$OUT/ca.crt" "$OUT/server.crt" > /dev/null || die "服务器证书没有通过 CA 校验（不应发生）"
 [ "$(openssl x509 -in "$OUT/server.crt" -noout -pubkey | openssl sha256)" = "$(openssl pkey -in "$OUT/server.key" -pubout | openssl sha256)" ] \
   || die "服务器私钥和证书对不上（不应发生）"
 ! grep -q 'PRIVATE KEY' "$OUT/ca.crt" "$OUT/server.crt" || die "证书文件里出现了私钥（不应发生）"
+done_ok=1
 
 echo "生成好了：$OUT"
 echo "  ca.crt      CA 证书（公钥）。构建时用 -PqmGwCa=$OUT/ca.crt"
-echo "  ca.key      CA 私钥（600）。现在就离线备份，然后从这台电脑上挪走"
+echo "  ca.key      CA 私钥（加密，600）。现在就离线备份，然后从这台电脑上删掉"
 echo "  server.crt  网关服务器证书，SAN：$SAN，有效 $DAYS 天"
-echo "  server.key  网关服务器私钥（600）"
+echo "  server.key  网关服务器私钥（600，不加密，网关或 nginx 启动时读）"
 echo
 echo "CA 证书的 SHA-256 指纹（装机清单 A2 要记下的值；B2 的三处都要等于它）："
 openssl x509 -in "$OUT/ca.crt" -noout -fingerprint -sha256

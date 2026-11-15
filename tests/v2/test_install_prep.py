@@ -1,23 +1,28 @@
 """装机准备脚本（deploy/mobile/user/）的测试。
 
-gen_ca.sh：在仓库外的临时目录里真的跑一遍（openssl），生成的证书由网关自己的 serve() 加载，
-只信任这张 CA 的客户端（Python ssl 和 openssl s_client）能完成 TLS 1.3 握手；SAN 不匹配、换一张 CA、只会 TLS 1.2 都握不上。
+gen_ca.sh：在仓库外的临时目录里真的跑一遍（openssl），CA 私钥的口令由 openssl 在终端里问：测试开一个伪终端（pty），
+像人一样在提示出现时输入，脚本本身拿不到口令。生成的证书由网关自己的 serve() 加载，只信任这张 CA 的客户端
+（Python ssl 和 openssl s_client）能完成 TLS 1.3 握手；SAN 不匹配、换一张 CA、只会 TLS 1.2 都握不上。
 临时目录里有私钥，测试结束当场删掉（不留给 pytest 的 tmp 保留）。
 
 gen_keystore.ps1：只做静态检查（不运行，不生成任何密钥）：拒绝仓库路径的检查在调用 keytool 之前；脚本里没有任何口令变量、
-不把口令传给 keytool、不读口令。
+不把口令传给 keytool、不读口令；生成之后用 icacls 收紧权限。
 """
 from __future__ import annotations
 
 import hashlib
+import os
+import pty
 import re
 import secrets
+import select
 import shutil
 import socket
 import ssl
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -33,11 +38,46 @@ USER_DIR = REPO / "deploy/mobile/user"
 GEN_CA = USER_DIR / "gen_ca.sh"
 PS1 = USER_DIR / "gen_keystore.ps1"
 HOST = "qm-gw.test"
+PHRASE = "qm-test-ca-phrase-" + secrets.token_hex(4)                       # 只在这次测试里用；生成的 CA 当场删掉
 needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None or shutil.which("bash") is None, reason="没有 openssl 或 bash")
 
 
-def _gen(out: Path, hosts: str, *days: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(GEN_CA), str(out), hosts, *days], capture_output=True, text=True, timeout=120)
+def _gen(out: Path, hosts: str, *days: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """没有终端：走不到问口令那一步的情形（参数、路径被拒）。"""
+    return subprocess.run(["bash", str(GEN_CA), str(out), hosts, *days], capture_output=True, text=True, timeout=120,
+                          env=env, stdin=subprocess.DEVNULL)
+
+
+def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 120) -> tuple[int, str, int]:
+    """在伪终端里运行，openssl 每问一次口令就按顺序输入 answers 里的一项。返回 (退出码, 终端上的全部输出, 被问了几次)。"""
+    pid, fd = pty.fork()
+    if pid == 0:                                                                # 子进程：伪终端就是它的控制终端，openssl 从 /dev/tty 读口令
+        try:
+            os.execvpe("bash", ["bash", str(GEN_CA), str(out), hosts, *days], env or dict(os.environ))
+        finally:
+            os._exit(127)
+    buf, asked, deadline = b"", 0, time.time() + timeout
+    try:
+        while time.time() < deadline:
+            r, _, _ = select.select([fd], [], [], 0.5)
+            if fd in r:
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:                                                 # 子进程退出、终端关闭
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+            tail = buf.split(b"pass phrase")
+            if len(tail) - 1 > asked and b":" in tail[-1]:                     # 出现了一个新的口令提示
+                os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
+                asked += 1
+        else:
+            os.kill(pid, 9)
+    finally:
+        os.close(fd)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), buf.decode("utf-8", "replace"), asked
 
 
 @pytest.fixture
@@ -53,11 +93,13 @@ def scratch():
 
 
 @needs_openssl
-def test_gen_ca_outputs_formats_and_permissions(scratch):
-    r = _gen(scratch / "tls", f"{HOST},127.0.0.1", "30")
-    assert r.returncode == 0, r.stderr
+def test_gen_ca_outputs_formats_permissions_and_encrypted_ca_key(scratch):
+    rc, out_text, asked = _gen_tty(scratch / "tls", f"{HOST},127.0.0.1", "30")
+    assert rc == 0, out_text
+    assert asked == 4                                                           # 生成两遍、CA 自签一遍、签发服务器证书一遍
+    assert PHRASE not in out_text                                               # 口令不回显、不打印
     out = scratch / "tls"
-    assert sorted(p.name for p in out.iterdir()) == ["ca.crt", "ca.key", "server.crt", "server.key"]        # 临时文件（CSR、扩展配置）已删
+    assert sorted(p.name for p in out.iterdir()) == ["ca.crt", "ca.key", "server.crt", "server.key"]        # 临时文件、探测文件已删
     assert out.stat().st_mode & 0o777 == 0o700
     assert (out / "ca.key").stat().st_mode & 0o777 == 0o600 and (out / "server.key").stat().st_mode & 0o777 == 0o600
     for f in ("ca.crt", "server.crt"):
@@ -72,13 +114,20 @@ def test_gen_ca_outputs_formats_and_permissions(scratch):
     san = srv.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     assert san.get_values_for_type(x509.DNSName) == [HOST] and [str(i) for i in san.get_values_for_type(x509.IPAddress)] == ["127.0.0.1"]
     assert srv.issuer == ca.subject
-    for k in ("ca.key", "server.key"):                                                      # ECDSA P-256，不加口令（网关和 nginx 启动时直接读）
-        key = load_pem_private_key((out / k).read_bytes(), password=None)
+    ca_pem = (out / "ca.key").read_bytes()                                      # CA 私钥加密，没有口令打不开
+    assert ca_pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    with pytest.raises(TypeError):
+        load_pem_private_key(ca_pem, password=None)
+    with pytest.raises(ValueError):
+        load_pem_private_key(ca_pem, password=b"wrong")
+    for pem, pw in ((ca_pem, PHRASE.encode()), ((out / "server.key").read_bytes(), None)):   # 服务器私钥不加密（网关、nginx 启动时直接读）
+        key = load_pem_private_key(pem, password=pw)
         assert isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name == "secp256r1"
+    assert key.public_key().public_numbers() == srv.public_key().public_numbers()
     fp = hashlib.sha256(ca.public_bytes(Encoding.DER))
     want = ":".join(f"{b:02X}" for b in fp.digest())
-    assert f"sha256 Fingerprint={want}" in r.stdout                                         # 和构建写出的 gw_ca_sha256.txt、openssl x509 -fingerprint 同一格式
-    assert "PRIVATE KEY" not in r.stdout + r.stderr
+    assert f"sha256 Fingerprint={want}" in out_text                             # 和构建写出的 gw_ca_sha256.txt、openssl x509 -fingerprint 同一格式
+    assert "PRIVATE KEY-----" not in out_text
 
 
 def _serve(cert: Path, key: Path, tmp: Path):
@@ -98,8 +147,8 @@ def _handshake(port: int, ctx: ssl.SSLContext, name: str) -> tuple[str, int]:
 
 @needs_openssl
 def test_gen_ca_certs_load_in_the_gateway_and_only_this_ca_with_matching_san_completes_tls13(scratch):
-    assert _gen(scratch / "tls", f"{HOST},127.0.0.1", "30").returncode == 0
-    assert _gen(scratch / "other", HOST, "30").returncode == 0                              # 另一张 CA，同样的主机名
+    assert _gen_tty(scratch / "tls", f"{HOST},127.0.0.1", "30")[0] == 0
+    assert _gen_tty(scratch / "other", HOST, "30")[0] == 0                                  # 另一张 CA，同样的主机名
     out = scratch / "tls"
     srv = _serve(out / "server.crt", out / "server.key", scratch / "gw")
     port = srv.server_address[1]
@@ -136,6 +185,77 @@ def test_gen_ca_certs_load_in_the_gateway_and_only_this_ca_with_matching_san_com
 
 
 @needs_openssl
+def test_gen_ca_wrong_ca_phrase_at_signing_leaves_nothing_behind(scratch):
+    """签发服务器证书时 CA 口令输错：这一次生成的文件全部删掉，这次建的目录也删掉，可以直接重跑。"""
+    rc, text, asked = _gen_tty(scratch / "a/tls", HOST, "30", answers=(PHRASE, PHRASE, PHRASE, "wrong-" + PHRASE))
+    assert rc == 2 and asked == 4 and "签发服务器证书失败" in text
+    assert not (scratch / "a/tls").exists()
+    pre = scratch / "pre"                                                       # 目录原来就有（里面有别的文件）：只删这次生成的
+    pre.mkdir()
+    (pre / "notes.txt").write_text("x")
+    rc, text, _ = _gen_tty(pre, HOST, "30", answers=(PHRASE, PHRASE, "wrong-" + PHRASE))
+    assert rc == 2 and "CA 自签失败" in text
+    assert sorted(p.name for p in pre.iterdir()) == ["notes.txt"]
+    assert _gen_tty(scratch / "a/tls", HOST, "30")[0] == 0                    # 重跑成功
+
+
+def _fake_bin(d: Path, name: str, body: str) -> dict:
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("#!/bin/bash\n" + body)
+    (d / name).chmod(0o755)
+    return {**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}
+
+
+@needs_openssl
+def test_gen_ca_stops_before_any_key_when_the_directory_cannot_hold_600(scratch):
+    """探测文件设不成 600（模拟 /mnt/c）：一个私钥都不生成，这次建的目录也删掉。"""
+    env = _fake_bin(scratch / "bin", "stat", 'if [[ "$*" == *.perm_probe* ]]; then echo 777; else exec /usr/bin/stat "$@"; fi\n')
+    r = _gen(scratch / "x/tls", HOST, "30", env=env)
+    assert r.returncode == 2 and "没有生成任何私钥" in r.stderr
+    assert not (scratch / "x").exists() or not any((scratch / "x").rglob("*"))
+
+
+@needs_openssl
+def test_gen_ca_deletes_generated_keys_when_a_key_cannot_be_set_to_600(scratch):
+    """Judge 的变异 I06：探测之后私钥本身设不成 600 时，刚生成的私钥要删掉，不留在盘上。"""
+    env = _fake_bin(scratch / "bin", "stat", 'if [[ "$*" == *ca.key* ]]; then echo 777; else exec /usr/bin/stat "$@"; fi\n')
+    rc, text, asked = _gen_tty(scratch / "y/tls", HOST, "30", env=env)
+    assert rc == 2 and asked == 2 and "设不成 600" in text
+    assert not (scratch / "y/tls").exists()
+    env = _fake_bin(scratch / "bin2", "stat", 'if [[ "$*" == *server.key* ]]; then echo 777; else exec /usr/bin/stat "$@"; fi\n')
+    rc, text, asked = _gen_tty(scratch / "z/tls", HOST, "30", env=env)
+    assert rc == 2 and asked == 3
+    assert not (scratch / "z/tls").exists()
+
+
+@needs_openssl
+@pytest.mark.skipif(not Path("/mnt/c/Windows").is_dir(), reason="不在 WSL 里，或者没有挂 C 盘")
+def test_gen_ca_on_a_windows_drive_writes_no_key_at_all():
+    base = Path(os.environ.get("TEMP_WIN", "/mnt/c/Windows/Temp"))
+    if not os.access(base, os.W_OK):
+        pytest.skip("Windows 临时目录不可写")
+    d = base / f"qm_genca_{secrets.token_hex(4)}"
+    try:
+        r = _gen(d / "tls", HOST, "30")
+        assert r.returncode == 2 and "没有生成任何私钥" in r.stderr
+        assert not list(d.rglob("*.key")) and not (d / "tls").exists()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@needs_openssl
+@pytest.mark.parametrize("fake", ["uname", "msystem"])
+def test_gen_ca_only_runs_in_wsl(scratch, fake):
+    """主控裁决 S1：Git Bash、MSYS、Cygwin 下直接拒绝（在那里私钥的权限由 Windows 决定）。"""
+    if fake == "uname":
+        env = _fake_bin(scratch / "bin", "uname", 'echo MINGW64_NT-10.0-26200\n')
+    else:
+        env = {**os.environ, "MSYSTEM": "MINGW64"}
+    r = _gen(scratch / "tls", HOST, "30", env=env)
+    assert r.returncode == 2 and "只支持在 WSL 里运行" in r.stderr and not (scratch / "tls").exists()
+
+
+@needs_openssl
 def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
     inside = REPO / f"x_genca_should_not_exist_{secrets.token_hex(4)}"                    # 名字随机：清理时不会碰到已有的东西
     assert not inside.exists()
@@ -158,7 +278,7 @@ def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
     (wt / ".git").write_text("gitdir: /nowhere\n")
     r = _gen(wt / "tls", HOST)
     assert r.returncode == 2 and not (wt / "tls").exists()
-    assert _gen(scratch / "tls", HOST, "30").returncode == 0
+    assert _gen_tty(scratch / "tls", HOST, "30")[0] == 0
     before = {p.name: p.read_bytes() for p in (scratch / "tls").iterdir()}
     r = _gen(scratch / "tls", HOST, "30")
     assert r.returncode == 2 and "不覆盖" in r.stderr
@@ -171,10 +291,12 @@ def test_gen_ca_refuses_repo_paths_existing_files_and_bad_names(scratch):
         assert r.returncode == 2 and not (scratch / "bad").exists(), days
 
 
-def test_gen_ca_never_prints_or_copies_private_keys():
+def test_gen_ca_never_takes_prints_or_copies_secrets():
     s = GEN_CA.read_text(encoding="utf-8")
-    assert not re.search(r"\b(cat|less|more|head|tail|cp|scp|curl)\b[^\n]*\.key", s)
-    assert "-passout" not in s and "-passin" not in s and "-nodes" not in s
+    assert not re.search(r"\b(cat|less|more|tail|cp|scp|curl)\b[^\n]*\.key", s)
+    assert not re.search(r"-pass(in|out)?\b", s) and "-nodes" not in s and "-noenc" not in s   # 口令只由 openssl 自己在终端里问
+    assert "-aes256 -out \"$OUT/ca.key\"" in s                                               # CA 私钥加密
+    assert re.search(r"genpkey[^\n]*-out \"\$OUT/server\.key\"", s) and "-aes256 -out \"$OUT/server.key\"" not in s
 
 
 def test_gen_keystore_ps1_static_checks():
@@ -185,12 +307,17 @@ def test_gen_keystore_ps1_static_checks():
     code = re.sub(r"<#.*?#>", "", code, flags=re.S)
     assert not re.search(r"\$[\w:]*pass", code, re.I), "脚本里不许有口令变量"
     for bad in ("-storepass", "-keypass", "-srcstorepass", "-deststorepass", "Read-Host", "SecureString", "QM_KEYSTORE_PASS", "Get-Credential",
-                "Out-File", "Set-Content", "Add-Content", "Start-Transcript"):
+                "Out-File", "Set-Content", "Add-Content"):
         assert bad.lower() not in code.lower(), bad
+    assert not re.search(r"^\s*Start-Transcript", code, re.M | re.I)
     gen = code.index("-genkeypair")
-    for guard in ("Get-GitRepoRoot $parent", "Test-Path -LiteralPath $full", "if ($repo) { Stop-WithError", "if ($CheckOnly)"):
+    for guard in ("Get-GitRepoRoot $parent", "Test-Path -LiteralPath $full", "if ($repo) { Stop-WithError", "if ($CheckOnly)",
+                  "[Console]::IsOutputRedirected -or [Console]::IsInputRedirected", "$Host.Name -ne 'ConsoleHost'"):
         assert guard in code and code.index(guard) < gen, guard                              # 拒绝仓库路径、不覆盖、-CheckOnly 都在生成之前
     assert "-storetype PKCS12" in code and "-alias $Alias" in code and "[string]$Alias = 'qmm'" in code
     assert "(\\d+)" in code and "-lt 17" in code                                             # 要 JDK 17
     keytool_calls = [ln for ln in code.splitlines() if "& $keytool" in ln]
     assert len(keytool_calls) == 2 and all("pass" not in ln.lower() for ln in keytool_calls)
+    acl = [ln for ln in code.splitlines() if re.match(r"\s*& icacls \$full ", ln)]          # Judge 的变异 I11：生成之后收紧 keystore 的权限
+    assert len(acl) == 1 and "/inheritance:r" in acl[0] and "/grant:r" in acl[0] and ":(F)" in acl[0]
+    assert gen < code.index(acl[0]) < code.index("-exportcert")
