@@ -195,27 +195,33 @@ def check(memo: dict, evidence: dict, formal: dict, day_tickers: set[str]) -> tu
     return memo | {"flags": kept, "research_requests": reqs}, dropped
 
 
-def _postprocess(memo: dict, evidence: dict, formal: dict, day_tickers: set[str]) -> tuple[dict, list[dict], str | None]:
-    """核对之后、落盘之前（T-056 事后改动 1 及其补充）。核对用的是模型的原文，保留哪些标记不受这里影响。
+def _postprocess(memo: dict, evidence: dict, formal: dict, lake: Path) -> tuple[dict, list[dict], str | None]:
+    """核对之后、落盘之前（T-056 事后改动 1 及两次补充）。核对用的是模型的原文，保留哪些标记不受这里影响。
     1. 每条保留的标记加对照字段 would_drop_pre_rev：把理由里带后缀的代码也当成数，按改动前的口径重算 70% 规则，会不会被剔除；
-    2. 给人看的文字里不带后缀的代码补上后缀，只补当天结构化 ticker 字段里出现过的代码（正式计划、F4 候选、备忘的标记和研究请求）。
-    任何一步出异常都用没补的备忘照常落盘，返回异常类型：模型的钱已经花了，不能让大脑在这里失败。"""
+    2. 给人看的文字里补后缀，按包含规则（见 ticker_suffix）：白名单是正式计划加备忘的标记和研究请求，名称要和代码挨在一起。
+    两步各自包一层 try：出异常就跳过那一步、照常落盘，返回异常类型。模型的钱已经花了，不能让大脑在这里失败。"""
     if not memo:
         return memo, [], None
+    errors = []
     try:
         flags = []
         for f in memo.get("flags", []):
             recs = [evidence[e] for e in f.get("evidence_ids", []) if e in evidence]
             flags.append(f | {"would_drop_pre_rev": _sourced_share(f.get("reason", ""), recs, strip_codes=False) < 0.7})
-        memo2 = memo | {"flags": flags}
-        from quantmind.line_a.ticker_suffix import suffix_memo, whitelist
+        memo = memo | {"flags": flags}
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"would_drop_pre_rev: {type(e).__name__}")
+    try:
+        from quantmind.line_a import ticker_suffix as ts
+        names, index = ts.load_reference(str(lake))
         plan = {h["ticker"] for t in formal.get("tiers", {}).values() for h in t.get("holdings", [])} | \
             {o["ticker"] for t in formal.get("tiers", {}).values() for o in t.get("orders_next_open", [])}
-        named = {x.get("ticker") for k in ("flags", "research_requests") for x in memo2.get(k, []) if isinstance(x, dict)}
-        out, suffixed = suffix_memo(memo2, whitelist(plan | set(day_tickers) | named))
-        return out, suffixed, None
+        named = {x.get("ticker") for k in ("flags", "research_requests") for x in memo.get(k, []) if isinstance(x, dict)}
+        out, suffixed = ts.suffix_memo(memo, ts.whitelist(plan | named, names, index))
+        return out, suffixed, ("; ".join(errors) or None)
     except Exception as e:  # noqa: BLE001
-        return memo, [], type(e).__name__
+        errors.append(f"suffix: {type(e).__name__}")
+        return memo, [], "; ".join(errors)
 
 
 def run(data_root: Path, out_root: Path, as_of: str, formal: dict, *, budget_rmb: float = 2.0, llm=None, input_root: Path | None = None,
@@ -233,7 +239,7 @@ def run(data_root: Path, out_root: Path, as_of: str, formal: dict, *, budget_rmb
     if "f4" in bt.day:
         day_tickers = set(pd.read_parquet(bt.day["f4"])["ticker"])
     memo, dropped = (check(rec.output, rec.evidence, formal, day_tickers) if rec.output else ({}, []))
-    memo, suffixed, suffix_error = _postprocess(memo, rec.evidence, formal, day_tickers)
+    memo, suffixed, suffix_error = _postprocess(memo, rec.evidence, formal, data_root / "data/lake")
     res = {"as_of": as_of, "status": rec.status, "cost_rmb": rec.cost_rmb, "memo": memo, "dropped_flags": dropped,
            "n_tool_calls": sum(len(s.get("tool_calls", [])) for s in rec.steps), "errors": rec.errors[:3],
            "prompt_rev": PROMPT_REV, "suffixed": suffixed} | ({"suffix_error": suffix_error} if suffix_error else {})

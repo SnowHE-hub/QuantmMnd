@@ -1,81 +1,105 @@
-"""quantmind.line_a.ticker_suffix — 给模型写的文字里不带后缀的股票代码补上交易所后缀（T-056 事后改动 1 及其补充，2026-11-15）.
+"""quantmind.line_a.ticker_suffix — 给模型写的文字里不带后缀的股票代码补上交易所后缀（T-056 事后改动 1 的第二次补充，2026-11-15）.
 
-站长要求：股票一律写成“名称 + 带交易所后缀的代码”。大脑的提示里写了这条规则，但不能只靠提示：
-备忘落盘之前，用这里的确定性后处理补后缀。
+站长要求：股票写成“名称 + 带交易所后缀的代码”，特别是名称。大脑的提示里写了这条规则；落盘之前再用这里的确定性后处理补后缀。
 
-**只补白名单里的代码**（Judge C-A1）：白名单来自当天大脑输入里的结构化 ticker 字段（正式计划的持仓和委托、F4 候选、
-备忘里标记和研究请求的 ticker），不用 lake 的全量代码表。全量表里常见的上交所、中证指数代码和深市股票撞号，
-“科创50 000688”会被补成国城矿业的 000688.SZ。白名单里同一个 6 位数对应多个代码的，不补。
-
-即使在白名单里，下面这些写法也不补（都是经验规则，不保证覆盖所有非代码的 6 位数）：
-- 已有后缀（大小写都算）、别的后缀写法（600519.SS、600519.XSHG、“600519 SH”）、区间（600519-600520）；
-- 前后紧挨字母数字或 . , : / - _ # @ $ ¥（编号、路径、小数、千分位）；
-- 后面跟单位或“号”（元、万、股、%、点、只、家、号……）；
-- 前面是金额、数量类的词（市值、成本、约、超、达、为、合计、量、流入、流出……）、指数名（上证50、中证A500……）、电话或区号、“第”。
-日期（8 位）、更长的数字不会匹配。只改文字，不加名称、不改别的字。
+**包含规则**（取代原来的排除规则）：只有同时满足下面三条才补，其余一律不动。
+1. 代码在白名单里：正式计划的持仓和委托、备忘里标记和研究请求的 ticker（不含 F4 候选）；
+   和指数撞号的 6 位数（lake 的指数行情表加一份常用指数的静态清单）、对应多个代码的 6 位数，都不在白名单里。
+2. 这只股票的名称（lake stock_basic 的简称，允许去掉 *ST、ST 前缀）和代码挨在一起，只有四种写法：
+   `名称 代码`、`名称（代码）`、`名称(代码)`、`代码（名称）`；中间只能隔空白或括号。
+3. 代码后面没有紧跟单位（股、元、万、亿、手、份、%、美元、港元）：那是“名称 + 数量”。
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from functools import lru_cache
+from pathlib import Path
 
-_FULL = re.compile(r"^(\d{6})\.(SH|SZ|BJ|CSI)$")
-_UNITS = ("元", "块", "万", "亿", "股", "手", "份", "%", "％", "点", "个", "只", "家", "笔", "条", "天", "日", "年", "月", "周", "倍", "人", "户", "次",
-          "吨", "张", "号", "bp", "BP", "bps")
-# 前面是这些词（只隔空白、冒号、等号）时不补：可能是金额、数量、编号、电话
-_BEFORE = ("市值", "成本", "金额", "本金", "资金", "余额", "净值", "现金", "资产", "盈亏", "价格", "市价", "股价", "收入", "营收", "利润", "规模", "估值",
-           "总额", "价", "额", "约", "超", "达", "为", "逾", "近", "合计", "共计", "总计", "量", "流入", "流出", "不足", "超过", "高达", "第",
-           "电话", "手机", "传真", "热线")
-_INDEX_BEFORE = re.compile(r"(?:指数|成指|综指|指|50|100|180|300|380|500|800|1000|2000|A500|红利|全指|国债|企债)[\s:：=]*$")
-_PHONE_BEFORE = re.compile(r"\(\d{3,4}\)\s*$|（\d{3,4}）\s*$")
-_BARE = re.compile(r"(?<![0-9A-Za-z_.,:/#@$¥￥\-])(\d{6})(?![0-9A-Za-z_])(?!\.\d)(?!\.[A-Za-z])(?!-\d)(?!\s+(?i:sh|sz|bj|csi)\b)")
-_LABEL_GAP = re.compile(r"[\s:：=]*$")
-_LOOKBACK = 16                                   # 只看前面 16 个字：判断前缀用不着整段文字
+# 常用的上交所、深交所、中证指数代码（6 位数）：和股票撞号的一律不补。lake 的指数行情表里出现过的也算
+INDEX_CODES = frozenset({
+    "000001", "000002", "000003", "000009", "000010", "000012", "000013", "000015", "000016", "000300", "000510", "000688", "000698", "000852",
+    "000903", "000904", "000905", "000906", "000922", "000985", "399001", "399005", "399006", "399106", "399300", "399303", "399330", "399673",
+    "930050", "932000"})
+_STOCK = re.compile(r"^(\d{6})\.(SH|SZ|BJ)$")
+_ANY = re.compile(r"^(\d{6})\.[A-Z]+$")
+_CODE = re.compile(r"(?<![0-9A-Za-z_.])(\d{6})(?![0-9A-Za-z_]|\.[0-9A-Za-z])")
+_UNIT = re.compile(r"\s*(?:股|元|万|亿|手|份|%|％|美元|港元)")
+_OPEN, _CLOSE = "（(", "）)"
 
 
-def whitelist(tickers: Iterable) -> dict[str, str]:
-    """6 位数 → 唯一的带后缀代码。只收形如 600519.SH 的结构化 ticker；同一个 6 位数对应多个代码的不收。"""
+@lru_cache(maxsize=4)
+def load_reference(lake: str) -> tuple[dict[str, str], frozenset[str]]:
+    """(股票代码 → 简称, 指数的 6 位数)。只读 lake；读不到的表跳过。"""
+    import pyarrow.parquet as pq
+    root = Path(lake)
+    names: dict[str, str] = {}
+    for f in ("stock_basic_full.parquet", "stock_basic.parquet"):
+        p = root / f
+        if p.is_file():
+            t = pq.read_table(p, columns=["ts_code", "name"]).to_pydict()
+            names.update({str(c): str(n).strip() for c, n in zip(t["ts_code"], t["name"], strict=True) if c and n})
+    index = set(INDEX_CODES)
+    for f in ("index_daily.parquet", "index_daily_extra.parquet"):
+        p = root / f
+        if p.is_file():
+            index |= {m.group(1) for c in set(pq.read_table(p, columns=["ts_code"]).column("ts_code").to_pylist()) if (m := _ANY.match(str(c)))}
+    return names, frozenset(index)
+
+
+def _forms(name: str) -> tuple[str, ...]:
+    base = re.sub(r"^\*?ST", "", name)
+    return tuple(x for x in dict.fromkeys((name, base)) if x)
+
+
+def whitelist(tickers, names: dict[str, str], index: frozenset[str] | set[str] = INDEX_CODES) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """6 位数 → (带后缀的代码, 名称的写法)。只收有名称的股票代码；和指数撞号的、对应多个代码的不收。"""
     seen: dict[str, set[str]] = {}
     for t in tickers or ():
-        m = _FULL.match(str(t))
-        if m:
+        m = _STOCK.match(str(t))
+        if m and str(t) in names:
             seen.setdefault(m.group(1), set()).add(str(t))
-    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    return {k: (next(iter(v)), _forms(names[next(iter(v))])) for k, v in seen.items() if len(v) == 1 and k not in index}
 
 
-def add_suffix(text: str, codes: dict[str, str]) -> tuple[str, list[tuple[str, str]]]:
-    """返回 (改过的文字, [(原来的 6 位数, 补成的代码), ...])。codes 是 whitelist() 的结果。"""
-    if not isinstance(text, str) or not text or not codes:
+def add_suffix(text: str, wl: dict) -> tuple[str, list[tuple[str, str]]]:
+    """返回 (改过的文字, [(原来的 6 位数, 补成的代码), ...])。wl 是 whitelist() 的结果。"""
+    if not isinstance(text, str) or not text or not wl:
         return text, []
     changes: list[tuple[str, str]] = []
 
     def fix(m: re.Match) -> str:
         d = m.group(1)
-        full = codes.get(d)
-        if full is None:
+        if d not in wl:
             return d
-        if text[m.end():m.end() + 8].lstrip().startswith(_UNITS):
+        code, forms = wl[d]
+        before, after = text[max(0, m.start() - 40):m.start()].rstrip(), text[m.end():]
+        opened = bool(before) and before[-1] in _OPEN
+        if opened:
+            before = before[:-1].rstrip()
+        if before.endswith(forms):                                                   # 名称 代码 / 名称（代码）
+            ok = after.lstrip()[:1] in tuple(_CLOSE) if opened else not _UNIT.match(after)
+        else:                                                                         # 代码（名称）
+            a = after.lstrip()
+            rest = a[1:].lstrip() if a[:1] in tuple(_OPEN) else None
+            ok = rest is not None and any(rest.startswith(f) and rest[len(f):].lstrip()[:1] in tuple(_CLOSE) for f in forms)
+        if not ok:
             return d
-        near = text[max(0, m.start() - _LOOKBACK):m.start()]
-        head = near[:_LABEL_GAP.search(near).start()]
-        if head.endswith(_BEFORE) or _INDEX_BEFORE.search(near) or _PHONE_BEFORE.search(near):
-            return d
-        changes.append((d, full))
-        return full
-    return _BARE.sub(fix, text), changes
+        changes.append((d, code))
+        return code
+    return _CODE.sub(fix, text), changes
 
 
 MEMO_TEXT_FIELDS = ("summary", "market_view")
 
 
-def suffix_memo(memo: dict, codes: dict[str, str]) -> tuple[dict, list[dict]]:
+def suffix_memo(memo: dict, wl: dict) -> tuple[dict, list[dict]]:
     """大脑备忘里给人看的文字字段：summary、market_view、questions_for_user，标记和研究请求的 reason。结构化字段（ticker、evidence_ids、action）不动。"""
     if not memo:
         return memo, []
     out, log = dict(memo), []
 
     def one(where: str, s):
-        new, ch = add_suffix(s, codes)
+        new, ch = add_suffix(s, wl)
         log.extend({"field": where, "from": a, "to": b} for a, b in ch)
         return new
     for k in MEMO_TEXT_FIELDS:
