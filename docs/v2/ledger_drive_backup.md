@@ -1,0 +1,94 @@
+# 决策账本每天备份到 Google Drive
+
+2026-11-15，站长定。脚本是 `scripts/v2/backup_ledger_drive.sh`，**没有装进 crontab**，由站长自己装（见第 3 节）。
+
+## 1. 做什么
+
+- **备份哪些**：生产账本目录 `/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger` 里的四样：
+  - `chain.jsonl`、`head.json`、`status.json`；
+  - `replay_t052/` 整个目录。
+- **不备份**：`index/` 和 `index.json`（只是缓存：账本代码发现索引和链对不上、包括索引不存在时，会从链上整个重建）、`reports/`（可以再生成）、`.lock`。
+- **备份到哪**：`gdrive:quantmind_coldstore/decision_ledger/<悉尼日期>/`。只保留最近 30 份：按目录名（`YYYY-MM-DD`）排序，删掉最旧的多余几份。名字不是日期的目录一个都不动。
+- **步骤**：
+  1. **快照**：拿账本 `.lock` 的共享锁，最多等 60 秒，把四样复制到临时目录。写入方这时会等一下，复制只要几毫秒。生产目录的任何文件都不改。
+  2. **校验链**：在快照的另一份副本上，用 `~/projects/qmv2-integration` 的代码跑 `verify`，主链和回放链各一次。因为 verify 会写它所在目录的 `status.json`，所以不在生产目录、也不在快照本身上跑。**不通过就不上传，已有的备份一个都不动**，日志写明是哪条链、退出码和 verify 的输出。
+  3. **上传**：`rclone copy`。
+  4. **核对**：
+     - 先跑 `rclone check`，Drive 上用的是 md5；
+     - 再逐个文件比 sha256：Drive 自己算的 sha256 必须和本地快照一一相同。Drive 没给 sha256 的文件，就下载回来再算。
+     - 有一个不同就失败，并且不做第 5 步的清理。
+  5. **清理旧备份**：只保留最近 30 份。
+- **退出码**：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 2 | 参数或环境不对 |
+| 3 | 链校验没过，没有上传 |
+| 4 | 拿不到锁、上传失败，或核对对不上 |
+| 5 | 清理旧备份失败（新备份已经好了） |
+
+- **日志**：写到 `~/logs/ledger_drive_backup.log`，同时打到标准错误。
+- **不打印 token**：
+  - 脚本不读、不显示 rclone 的配置；
+  - rclone 只开 NOTICE 级别，不用 `-v`、`--dump`，这两个在 DEBUG 级别可能带出请求头。
+
+## 2. 试跑（2026-11-15，只读）
+
+备份到 `gdrive:quantmind_coldstore/decision_ledger_test/`，用的是真的 rclone 和真的 verify，验证完已经把这个测试目录删掉。前后比对过生产账本所有文件的大小、时间戳和 sha256，没有变化。三项结果：
+
+1. **正常备份**：快照 7 个文件（`replay_t052/` 里有 `.lock`、结果文件）。verify 主链、回放链都通过。上传后 sha256 逐个对上，`chain.jsonl` 是 `ad455cba…cee4`。
+2. **保留份数**：先放 3 个更早的日期目录和一个 `notes/`，再用 `--keep 2` 跑。结果删掉了最旧的 3 个，留下 2 份，`notes/` 没动。
+3. **链坏了**：拿生产账本的一份副本，改一条事件的内容但不改它的哈希。verify 不通过，脚本退出码 3，没有上传，测试目录里已有的备份都没动。
+
+试跑的脚本和输出在仓库外：`~/c3_scratch/app_b5/drive_trial.sh`、`drive_trial.out`、`drive_trial.log`。单元测试 `tests/v2/test_backup_ledger_drive.py` 用一个假的 rclone 测脚本自己的逻辑：只读、校验不过不上传、sha256 对不上、Drive 不给 sha256 时下载比对、保留份数、等锁、参数检查。
+
+## 3. 建议的 crontab 行（站长自己装）
+
+```
+0 13 * * * bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_ledger_drive.sh >> /home/lenovo/t030_scratch/logs/daily/ledger_drive_backup.cron.log 2>&1
+```
+
+- WSL 的时区是悉尼，cron 按本地时间跑。
+- 每天 13:00 跑一次：在 11:20 冻结和 12:21、12:24 两次重试之后。周末也跑：用户动作周末也可能写进链，没有新内容时就是多一份相同的备份。
+- 要合并进 `qmv2-integration` 之后才有这个脚本。
+- 装之前先手动跑一次，退出码应为 0：`bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_ledger_drive.sh; echo $?`
+
+## 4. 恢复
+
+1. 下载到一个临时目录：`rclone copy gdrive:quantmind_coldstore/decision_ledger/<日期> /tmp/ledger_restore`。
+2. 在那里校验：`QM_DECISION_LEDGER_DIR=/tmp/ledger_restore python -m quantmind.v2.decision_ledger verify`。
+3. 校验通过后，由站长本人决定是否替换生产账本。替换前先把生产目录整个复制一份，只隔离不删除。`index/` 不用拷，账本代码发现索引不存在时会从链上整个重建。
+
+## 5. rclone 的共享 client_id 要停用：换成自己的
+
+现在 `gdrive` 这个 remote 用的是 rclone 公用的 Google client_id，rclone 每次都会提示它会在 2026 年内停用。停用之后备份会失败，退出码 4。请站长本人按下面的步骤换成自己的 client_id。**client secret 和 token 不要贴进任何对话、文件或仓库。**
+
+**A. 在 Google Cloud 里建自己的 OAuth 客户端**（用拥有这个 Drive 的 Google 账号登录）
+
+1. 打开 <https://console.cloud.google.com/>，左上角“选择项目”→“新建项目”，名字随意，例如 `qm-rclone`，然后创建。
+2. 左侧菜单“API 和服务”→“库”，搜 **Google Drive API**，点“启用”。
+3. “API 和服务”→“OAuth 同意屏幕”（新版界面叫“Google Auth Platform”）：
+   - 用户类型选 **外部**（External）；应用名称随意；用户支持邮箱和开发者联系邮箱填你自己的。
+   - “数据访问”（Scopes）里加 `https://www.googleapis.com/auth/drive`。这和现在 `gdrive` 的权限范围相同，`quantmind_coldstore` 是用这个权限建的，换小了会看不到它。
+   - “目标对象”（Audience）里把自己的 Gmail 加为测试用户。
+   - **最后点“发布应用”（Publish app），把状态从“测试”改成“正式”**。停在“测试”状态时，refresh token 7 天就失效，备份会每周断一次。只给自己用不需要 Google 审核；授权时会看到一次“Google 未验证此应用”，点“高级”→“继续”。
+4. “API 和服务”→“凭据”→“创建凭据”→“OAuth 客户端 ID”，应用类型选 **桌面应用**（Desktop app），创建。记下 **客户端 ID** 和 **客户端密钥**，只抄在你自己的密码管理器里。
+
+**B. 在 WSL 里改 rclone 的 `gdrive`**（交互式，密钥不进命令历史）
+
+1. 运行 `/home/lenovo/miniforge3/envs/qm-tools/bin/rclone config`。
+2. 选 `e`（Edit existing remote），再选 `gdrive`。
+3. 问到 `client_id` 时填 A 第 4 步的客户端 ID，问到 `client_secret` 时填客户端密钥；`scope` 保持 `drive`。其余问题直接回车，保持原样。
+4. 问 “Already have a token - refresh?” 时选 `y`；问 “Use web browser to automatically authenticate” 时选 `y`。
+   - WSL2 会把 `127.0.0.1:53682` 转到 Windows。如果浏览器没有自动打开，就把终端里打印的那个 `http://127.0.0.1:53682/auth?...` 地址复制到 Windows 的浏览器里打开；
+   - 用同一个 Google 账号登录并允许。
+5. 保存退出（`y`，然后 `q`）。
+
+**C. 核对**
+
+1. `/home/lenovo/miniforge3/envs/qm-tools/bin/rclone lsf --dirs-only gdrive:quantmind_coldstore` 应当能列出目录，并且**不再出现** “shared Google Drive client_id … retired” 那行提示。
+2. 手动跑一次备份脚本，退出码 0。
+3. `rclone config file` 显示配置文件的位置；确认这个文件的权限是 600：`chmod 600 <那个路径>`。
+
+以后 token 失效或换了 Google 账号，用 `rclone config reconnect gdrive:` 重新授权，按 B 第 4 步操作。
