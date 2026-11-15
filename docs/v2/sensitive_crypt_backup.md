@@ -94,6 +94,7 @@ dest_path=quantmind_sensitive
 keep=30
 salt=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger/views/.salt
 users_dir=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger/users
+views_dir=/home/lenovo/projects/quantmind/data/line_a_v2/v2/decision_ledger/views
 # mapping=      （W7 个人映射还没实现；实现后填它的路径）
 holdings_db=/home/lenovo/.local/share/quantmind/personal/holdings.sqlite
 ```
@@ -105,10 +106,11 @@ holdings_db=/home/lenovo/.local/share/quantmind/personal/holdings.sqlite
 
 ```
 bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecrypt] [--dest-path quantmind_sensitive] [--keep 30]
-     [--salt <文件>] [--users-dir <目录>] [--mapping <文件或目录>] [--holdings-db <文件>] [--date YYYY-MM-DD] [--log <文件>] [--deep]
+     [--salt <文件>] [--users-dir <目录>] [--views-dir <目录>] [--mapping <文件或目录>] [--holdings-db <文件>] [--date YYYY-MM-DD] [--log <文件>] [--deep]
 ```
 
-- 备份到 `<remote>:<dest_path>/<悉尼日期>/`，例如 `gdrivecrypt:quantmind_sensitive/2026-11-16/`。`--date` 只能是今天或以后，过去的日期退出码 2（第 9 节）。
+- 备份到 `<remote>:<dest_path>/<悉尼日期>/`，例如 `gdrivecrypt:quantmind_sensitive/2026-11-16/`。`--date` 只能是今天或以后，过去的日期退出码 2（第 9 节）。**第 10 节起改成只能是今天**（缺省就是今天），将来的日期也是退出码 2。
+- 当天已经有一份带 OK 的备份时退出码 10，什么都不传；要重做，先手动把那份挪走（第 10.4 节 S5）。
 - 日志缺省写 `~/logs/sensitive_crypt_backup.log`，同时打到标准错误。
 - 状态目录缺省 `~/.local/state/qm-sensitive-backup/`（不是个人目录），里面是 `run.lock` 和 `status.json`。
 
@@ -128,11 +130,14 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
    - `rclone listremotes --long` 里有一行 `gdrivecrypt:` 类型是 `crypt`；
    - `rclone mkdir gdrivecrypt:quantmind_sensitive`，再 `rclone lsf gdrivecrypt:` 能列出 `quantmind_sensitive/`；
    - `rclone lsf gdrive:quantmind_crypt` 看到的是一串乱码名字（说明确实加密了）。
+   - 注意：乱码名字只说明**文件名**加密了，证明不了**内容**加密了（crypt 有 `no_data_encryption` 这个选项）。脚本每次调用 rclone 都带 `--crypt-no-data-encryption=false`，命令行参数优先于配置和环境变量，所以脚本传上去的内容一定加密；环境变量里有 `RCLONE_CRYPT_*` 或名字含 `NO_DATA_ENCRYPTION` 的变量时脚本拒绝运行（退出码 8）。建远端时 `no_data_encryption` 保持缺省（false）。
 10. rclone.conf 里存的是混淆过的口令（不是加密），所以这个文件要保持 600：`rclone config file` 显示路径，`chmod 600 <那个路径>`。不建议给 rclone.conf 设配置密码：那样 crontab 每次运行都要提供它，等于把它写进另一个文件。
 
 换电脑或 rclone.conf 丢了：按上面步骤重建一个**同名、同底层位置**的 crypt 远端，两个口令都**输入原来那两个**（选 `y`，不要选 `g`）。
 
 ## 4. 站长本人：手动跑一次验证
+
+**第 4、5 节里的路径 `/home/lenovo/projects/qmv2-integration/scripts/v2/backup_sensitive_crypt.sh` 要等这个分支合入 `qmv2-integration` 之后才有**（S10）。合入之前不要照着跑。
 
 1. 写好配置文件（第 1 节），`chmod 600`。
 2. `bash /home/lenovo/projects/qmv2-integration/scripts/v2/backup_sensitive_crypt.sh; echo $?`，应为 0。
@@ -160,8 +165,11 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 3. 持仓库：先停掉用它的服务（api_server、网关），把现在的库改名留着（不删），再 `install -m 600 holdings/holdings.sqlite <配置里的 holdings_db>`，然后 `python -c "import sqlite3; print(sqlite3.connect('<路径>').execute('PRAGMA integrity_check').fetchone())"` 应为 `('ok',)`。
 4. 盐：`install -m 600 salt/views.salt <账本>/views/.salt`（只在盐丢了的时候；盐换了，旧的视图事件就验证不了）。
 5. 用户链：只在 `users/<uid>/` 丢了或坏了的时候，把现在的目录改名留着，再把 `chain.jsonl`、`head.json` 拷回去，权限 600；然后在一个副本上跑账本的 `verify`。`index/` 不用拷，会重建。
-6. 个人映射：同用户链。
-7. 用完 `rm -rf /dev/shm/qm_restore`。
+6. 视图链：同用户链，放回 `<账本>/views/chain.jsonl`、`views/head.json`（盐也在这个目录里，见第 4 步）。**用户链的 verify 要用视图链**：只恢复用户链、不恢复视图链，开关打开前记在视图链里的个人动作就找不到，verify 会报“用户动作指向账本里没有的决策”。测试 `test_restore_drill_with_real_chains_passes_verify_user` 按这一节走了一遍。
+7. 个人映射：同用户链。
+8. 用完 `rm -rf /dev/shm/qm_restore`。
+
+**不在备份里、也不需要备份的**（第 10.1 节核对过）：用户链和视图链的 `index/`、`index.json`（会重建）；`torn/`（verify 只计数）；网关的设备绑定 `~/.local/state/qm-mobile/devices.json`（丢了重新配对）；`~/qm_app/export.enabled`（开关文件，重建）；rclone.conf（用离线保存的两个口令按第 3 节重建）。
 
 ## 7. status.json
 
@@ -179,8 +187,13 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 | `pruned` | 这次删掉的旧备份目录名 |
 | `invalid` | OK 和目录对不上、没有删的目录名 |
 | `partial` | 没有 OK 的残缺目录名（一律不自动删，第 9 节） |
+| `counts` | 每一类的文件个数，例如 `{"salt": 1, "users": 4, "views": 2, "holdings": 1}`（第 10.2 节） |
+| `reset` | 重置迹象，例如 `salt_changed`、`not_continued:users/u01/chain.jsonl`、`missing:users/u02/head.json`、`holdings_emptied`、`holdings_shrunk`（第 10.2 节） |
+| `skipped` | 没有复制的链目录：没有 `.lock` 的、符号链接的（第 10.4 节 S7） |
 
-不含任何文件内容、大小、哈希、金额。健康摘要建议：`exit_code` 不为 0，`partial` 或 `invalid` 不为空，或者 `run_at` 超过 26 小时没更新，就提示。
+不含任何文件内容、大小、哈希、金额。健康摘要建议：`exit_code` 不为 0，`partial`、`invalid`、`reset`、`skipped` 不为空，`counts` 里某一类是 0，或者 `run_at` 超过 26 小时没更新，就提示。
+
+**退出码 9 怎么处理（站长本人）**：`reset` 列出的是这次的数据和以前某份备份对不上的地方（盐换了、链被改写或截短、文件不见了、持仓库变空或变小一半）。先弄清楚源为什么变了；必要时按第 6 节从那份旧备份恢复。确认现在的数据是对的之后，把那些旧备份手动挪走或删掉（`rclone purge gdrivecrypt:quantmind_sensitive/<日期>`），轮换才会继续。脚本删每一份旧备份之前都会再比一次，所以就算“上一份”已经是变了之后的那份，变之前的备份也不会被自动删掉。
 
 **残缺目录怎么处理（站长本人）**：`partial` 里的目录是某次上传没有完成留下的。如果它是“当天重跑失败”留下的，里面可能还有那天大部分完整的数据。确认不需要之后再删：`rclone purge gdrivecrypt:quantmind_sensitive/<日期>`。脚本不会自动删它们。
 
@@ -204,7 +217,21 @@ bash scripts/v2/backup_sensitive_crypt.sh [--config <文件>] [--remote gdrivecr
 - 每天的分类发现不了字节数不变的篡改，要靠每月一次 `--deep`。
 - 残缺目录不自动删，会一直占 Drive 空间，直到站长手动删（只在上传失败之后才会出现）。
 - 假 rclone 模拟了 crypt 的类型和“存的不是明文”，但没有模拟真实 crypt 的文件名加密、`cryptcheck` 的底层校验和算法、`deletefile` 和 `lsf --format sp` 的真实输出；这些要在站长建好远端后，按第 4 节手动跑一次来确认。
-- 视图链 `views/chain.jsonl` 不在 D8 的四类里，没有备份（只备份盐）。
+- 视图链 `views/chain.jsonl` 不在 D8 的四类里，没有备份（只备份盐）。（第 10.1 节起由主控裁定为“用户链”一类，已经备份，这一条作废。）
+
+### 第 10 节的实现（Judge D8 复核之后）
+
+按第 10 节实现，和预登记相比没有改动。补充的细节：
+
+- 用真 rclone（v1.75.2）在完全隔离的环境里核实过选项行为（`env -i`、临时 HOME、临时 `RCLONE_CONFIG`、两个指向本地目录的 crypt 远端，其中一个配置了 `no_data_encryption = true`；不联网，不读真实配置，不跑备份脚本本身）：
+  - 脚本用到的 listremotes、lsf、sync、cryptcheck、copyto、copy、cat、purge 都接受 `--crypt-no-data-encryption=false`；
+  - 带着这个参数，配置了 `no_data_encryption = true` 的远端、或者环境里有 `RCLONE_CRYPT_NO_DATA_ENCRYPTION=true`、`RCLONE_CONFIG_<远端>_NO_DATA_ENCRYPTION=true`，底层都是密文（明文文件 0 个）；不带参数时明文 2 个；
+  - `lsf` 一个不存在的目录：退出码 3；`lsf -R --files-only --format sp` 输出 `字节数;路径`，字节数是解密后的大小。
+  - 探针脚本和输出在仓库外：`~/c3_scratch/cr3_rc_verify.sh`、`cr3_rc_verify.out`。
+- 当天目录的检查用 `lsf -R --files-only`：残缺目录的文件可能都在子目录里。
+- “持仓库变空”只在这次快照 0 行时才去下载那份旧的持仓库数行数，下载到快照目录里，数完就删。
+- 测试里的“今天”：`QM_BACKUP_TODAY` 缺省是测试的 `DAY`，给了 `--date` 时就用那一天。
+- 快照目录名是 `qm_sensitive_backup.<进程号>.<随机>`；拿到单实例锁之后，删掉进程号已经不在、属于本用户的旧目录。
 
 ## 9. 预登记补充（2026-11-15，先于代码提交）：残缺目录一律不自动删，过去的日期不备份
 
