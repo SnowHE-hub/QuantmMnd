@@ -20,7 +20,7 @@ describe('hr-2 的持仓页仍只有五列，不显示规则编号', () => {
     const d = p.ok ? p.doc : null
     render(<Holdings secure="ok" doc={d} view={holdingsView(d, phoneAt(NOW_OK))} />)
     const heads = Array.from(screen.getByTestId('holdings-table').querySelectorAll('th')).map((x) => x.textContent)
-    expect(heads).toEqual(['代码', '名称', '占比', '持有天数', '诊断动作'])
+    expect(heads).toEqual(['名称', '代码', '占比', '持有天数', '诊断动作'])
     const t = screen.getByTestId('holdings').textContent!
     expect(t).not.toMatch(/R\d/)
     for (const id of ['R1_atr_stop', 'R2_ma_break', 'R3b_tp_ladder', 'atr', 'ladder']) expect(t).not.toContain(id)

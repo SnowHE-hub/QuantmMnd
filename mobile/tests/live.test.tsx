@@ -885,7 +885,7 @@ describe('C5：联网模式下的新页面', () => {
     await ready()
     fireEvent.click(screen.getByTestId('sub-candidates'))
     fireEvent.click(screen.getAllByTestId('candidate')[0])
-    expect(screen.getByTestId('stock-detail').textContent).toContain('EX50')
+    expect(screen.getByTestId('stock-detail').textContent).toContain('000950.SZ')
     expect(screen.getByTestId('fixed-statement')).toBeTruthy()
     fireEvent.click(screen.getByTestId('stock-back'))
     expect(screen.queryByTestId('stock-detail')).toBeNull()

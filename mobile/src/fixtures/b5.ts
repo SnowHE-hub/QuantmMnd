@@ -1,4 +1,5 @@
 // 示例快照里后端 B5 的几份文件：个股详情目录和个股文件、记分牌、系统承诺对账、复盘。全部是编的。
+import { exCode } from './codes'
 // 形状照 docs/v2/mobile_export.md 第 12 节，以及 v2/app-backend-b5 用它自己的合成数据导出的文件。
 // 另有一份示例的持仓比例版（mobile_gateway.md 6.4），只有白名单 hr-1 的五个字段，代码和名称都是编的。
 
@@ -41,13 +42,13 @@ interface Pick {
 
 export function addB5(put: (tree: string, name: string, doc: J) => void, D: string, E: string, gen: string, pillarsFile: boolean): void {
   const e = (status: string, data: J, reason: string | null = null, labels: string[] = [], notes: string[] = []) => env(status, D, E, gen, data, reason, labels, notes)
-  // 名单上的票：候选 EX50 到 EX59，大脑 EX41、EX42。
-  // EX50 有一个否决"无法核查"项和一维覆盖不足；EX51 不在研究池；EX41、EX42 有大脑标记。
+  // 名单上的票：候选 exCode(50) 到 exCode(59)（示例50 到示例59），大脑 exCode(41)、exCode(42)。
+  // 示例50 有一个否决"无法核查"项和一维覆盖不足；示例51 不在研究池；示例41、示例42 有大脑标记。
   const picks: Pick[] = []
   for (let k = 0; k < 10; k++)
-    picks.push({ t: `EX5${k}`, name: `示例5${k}`, section: 'premarket', title: '盘前候选', ref: 'c3d4e5f607182930', action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, detail: candidateDetail(k), inPool: k !== 1, thin: k === 0 })
+    picks.push({ t: exCode(50 + k), name: `示例5${k}`, section: 'premarket', title: '盘前候选', ref: 'c3d4e5f607182930', action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, detail: candidateDetail(k), inPool: k !== 1, thin: k === 0 })
   for (const i of [1, 2])
-    picks.push({ t: `EX4${i}`, name: `示例4${i}`, section: 'brain', title: '大脑标记', ref: 'b2c3d4e5f6071829', action: '提示', side: 'risk', rationale: null, evidence: 1, detail: {}, inPool: true, thin: false })
+    picks.push({ t: exCode(40 + i), name: `示例4${i}`, section: 'brain', title: '大脑标记', ref: 'b2c3d4e5f6071829', action: '提示', side: 'risk', rationale: null, evidence: 1, detail: {}, inPool: true, thin: false })
   const noFile = `${D} 没有四维评分文件。最近一份是 2026-11-20，不拿它顶替`
   const index: J[] = []
   for (const s of picks) {

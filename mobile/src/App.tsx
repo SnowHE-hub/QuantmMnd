@@ -5,7 +5,8 @@ import { dueLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { PageHead, Row, SecTitle } from './components/layout'
+import { Group, PageHead, Row, SecTitle } from './components/layout'
+import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
 import { Bar } from './components/status'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
 import { APP_VERSION } from './copy/words'
@@ -40,6 +41,15 @@ import { beijingMdhm, mdhm, parseTs } from './util/time'
 
 type Tab = 'today' | 'ledger' | 'decisions' | 'judge' | 'me' | 'probe'
 
+const TAB_ICON: Record<Tab, (p: { size?: number; strokeWidth?: number }) => ReactNode> = {
+  today: IconToday,
+  ledger: IconLedger,
+  decisions: IconDecisions,
+  judge: IconJudge,
+  me: IconMe,
+  probe: IconProbe,
+}
+
 const TABS: { id: Tab; text: string }[] = [
   { id: 'today', text: '今日' },
   { id: 'ledger', text: '账本' },
@@ -49,17 +59,17 @@ const TABS: { id: Tab; text: string }[] = [
 ]
 
 /** 一个标签里的几页之间切换的那一排按钮 */
-function SubTabs<T extends string>({ items, value, onChange }: { items: [T, string][]; value: T; onChange: (v: T) => void }) {
+function SubTabs<T extends string>({ items, value, onChange, prefix = 'sub' }: { items: [T, string][]; value: T; onChange: (v: T) => void; prefix?: string }) {
   return (
-    <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
+    <div className="mx-gutter mt-3 flex gap-1 rounded-btn bg-grey-soft p-1">
       {items.map(([id, text]) => (
         <button
           key={id}
           type="button"
           aria-pressed={value === id}
-          data-testid={`sub-${id}`}
+          data-testid={`${prefix}-${id}`}
           onClick={() => onChange(id)}
-          className={'flex-1 py-1.5 text-center text-[12.5px] ' + (value === id ? 'bg-accent-soft font-semibold text-accent' : 'text-sub')}
+          className={'flex-1 rounded-[9px] py-1.5 text-center text-[13px] transition-colors ' + (value === id ? 'bg-seg font-semibold text-ink shadow-card' : 'text-sub')}
         >
           {text}
         </button>
@@ -231,8 +241,8 @@ export function Shell({
   // 个股详情不是标签，是叠在当前标签上的一页；点任何标签都回到标签本身
   const shown: Tab | 'stock' = stock !== null ? 'stock' : tab
   return (
-    <div className="mx-auto flex h-full max-w-[480px] flex-col bg-paper">
-      <main className="flex-1 overflow-y-auto pb-2.5 pt-[env(safe-area-inset-top)]">
+    <div className="mx-auto flex h-full max-w-[480px] flex-col bg-bg">
+      <main className="flex-1 overflow-y-auto pb-4 pt-[env(safe-area-inset-top)]">
         {stock !== null ? (
           <ErrorBoundary name="个股详情">
             {banner}
@@ -267,24 +277,14 @@ export function Shell({
           <ErrorBoundary name="账本">
             {banner}
             {recordBars}
-            <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
-              {(
-                [
-                  ['paper', '纸面'],
-                  ['holdings', '我的持仓'],
-                ] as ['paper' | 'holdings', string][]
-              ).map(([id, text]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={ledgerSub === id}
-                  onClick={() => setLedgerSub(id)}
-                  className={'flex-1 py-1.5 text-center text-[12.5px] ' + (ledgerSub === id ? 'bg-accent-soft font-semibold text-accent' : 'text-sub')}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
+            <SubTabs
+              items={[
+                ['paper', '纸面'],
+                ['holdings', '我的持仓'],
+              ]}
+              value={ledgerSub}
+              onChange={setLedgerSub}
+            />
             {gateBar}
             {ledgerSub === 'paper' ? (
               <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
@@ -335,25 +335,15 @@ export function Shell({
           <ErrorBoundary name="我">
             {banner}
             {recordBars}
-            <div className="mx-3 mt-2.5 flex overflow-hidden rounded-lg border border-line">
-              {(
-                [
-                  ['health', '系统健康'],
-                  ['settings', '设置'],
-                ] as ['health' | 'settings', string][]
-              ).map(([id, text]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={meSub === id}
-                  data-testid={`me-${id}`}
-                  onClick={() => setMeSub(id)}
-                  className={'flex-1 py-1.5 text-center text-[12.5px] ' + (meSub === id ? 'bg-accent-soft font-semibold text-accent' : 'text-sub')}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
+            <SubTabs
+              prefix="me"
+              items={[
+                ['health', '系统健康'],
+                ['settings', '设置'],
+              ]}
+              value={meSub}
+              onChange={setMeSub}
+            />
             {meSub === 'health' ? (
               <>
                 <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
@@ -370,21 +360,29 @@ export function Shell({
           </ErrorBoundary>
         ) : null}
       </main>
-      <nav className="flex border-t border-line bg-paper pb-[env(safe-area-inset-bottom)]">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            aria-current={t.id === tab ? 'page' : undefined}
-            onClick={() => {
-              setStock(null)
-              setTab(t.id)
-            }}
-            className={'flex-1 pb-2.5 pt-[9px] text-center text-xs ' + (t.id === tab ? 'font-semibold text-accent' : 'text-sub')}
-          >
-            {t.text}
-          </button>
-        ))}
+      <nav className="flex border-t border-line bg-surface px-1 pb-[env(safe-area-inset-bottom)] shadow-float">
+        {tabs.map((t) => {
+          const on = t.id === tab
+          const Icon = TAB_ICON[t.id]
+          return (
+            <button
+              key={t.id}
+              type="button"
+              aria-current={on ? 'page' : undefined}
+              data-tab={t.id}
+              onClick={() => {
+                setStock(null)
+                setTab(t.id)
+              }}
+              className={'flex flex-1 flex-col items-center gap-0.5 pb-2 pt-1.5 text-micro ' + (on ? 'font-semibold text-accent' : 'text-faint')}
+            >
+              <span aria-hidden className={'flex h-7 w-12 items-center justify-center rounded-full transition-colors ' + (on ? 'bg-accent-soft' : '')}>
+                <Icon size={21} strokeWidth={on ? 2.1 : 1.7} />
+              </span>
+              {t.text}
+            </button>
+          )
+        })}
       </nav>
     </div>
   )
@@ -428,11 +426,11 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
 
   const banner = (
     <>
-      <Bar tone="fix" testId="fixture-bar">
+      <Bar tone="fix" testId="fixture-bar" title="示例数据">
         示例数据，不是系统输出，也不是任何人的持仓。场景：{sc.label} · 示例时钟 北京 {beijingMdhm(now)}
       </Bar>
       {revoked ? (
-        <Bar tone="strong" testId="revoked-bar">
+        <Bar tone="strong" testId="revoked-bar" title="设备已被吊销">
           这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
         </Bar>
       ) : null}
@@ -456,22 +454,22 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       )}
       mePanel={({ queued }) => (
         <>
-          <div className="px-[14px] pb-1 pt-4 text-xs tracking-wider text-sub">示例场景（只用于开发时看各种状态）</div>
-          <div className="flex flex-wrap gap-1.5 px-[14px] py-1">
+          <SecTitle>示例场景（只用于开发时看各种状态）</SecTitle>
+          <div className="flex flex-wrap gap-1.5 px-gutter py-1">
             {SCENARIOS.map((s) => (
               <button
                 key={s.id}
                 type="button"
                 aria-pressed={s.id === scenarioId}
                 onClick={() => onScenario(s.id)}
-                className={'rounded-md border px-[9px] py-1 text-xs ' + (s.id === scenarioId ? 'border-accent bg-accent text-white' : 'border-line bg-paper')}
+                className={'rounded-full border px-3 py-1 text-caption ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 px-[14px] py-2 text-xs text-sub">
-            <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-md border border-line px-[9px] py-1" data-testid="toggle-online">
+          <div className="flex flex-wrap items-center gap-2 px-gutter py-2 text-caption text-sub">
+            <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-full border border-line bg-surface px-3 py-1 text-ink" data-testid="toggle-online">
               {sync.online ? '示例：断开联网' : '示例：恢复联网'}
             </button>
             <button
@@ -479,14 +477,14 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
               onClick={() => {
                 gateway.revoked = true
               }}
-              className="rounded-md border border-line px-[9px] py-1"
+              className="rounded-full border border-line bg-surface px-3 py-1 text-ink"
               data-testid="simulate-revoke"
             >
               示例：吊销这台设备
             </button>
             <span data-testid="queue-count">待发 {queued} 条</span>
           </div>
-          <p className="px-[14px] py-2 text-xs text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
+          <p className="px-gutter py-2 text-caption text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
         </>
       )}
     />
@@ -700,21 +698,23 @@ export function LiveApp({
       mePanel={({ queued }) => (
         <>
           <SecTitle>这台手机</SecTitle>
-          <Row left="设备编号" right={<span className="num">{state.deviceId}</span>} />
-          <Row left="上次同步" right={last ? `本地 ${mdhm(last, localZone)}` : '还没有同步成功过'} />
-          <Row left="待发的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
-          <div className="px-[14px] py-2">
+          <Group>
+            <Row left="设备编号" right={<span className="num">{state.deviceId}</span>} />
+            <Row left="上次同步" right={last ? `本地 ${mdhm(last, localZone)}` : '还没有同步成功过'} />
+            <Row left="待发的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
+          </Group>
+          <div className="px-gutter py-2">
             <button
               type="button"
               data-testid="sync-now"
               disabled={state.syncing}
               onClick={() => void session.syncNow()}
-              className="rounded-md border border-line px-[9px] py-1 text-xs disabled:opacity-45"
+              className="w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent disabled:opacity-45"
             >
               {state.syncing ? '正在同步' : '现在同步'}
             </button>
           </div>
-          <p className="px-[14px] py-2 text-xs text-sub">
+          <p className="px-gutter py-2 text-caption text-sub">
             版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。提醒、使用镜、重新配对在"设置"里。
           </p>
         </>

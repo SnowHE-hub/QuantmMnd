@@ -1,14 +1,18 @@
 import type { PillarDim, StockDoc, StockOnList, SyncState } from '../contract/types'
 import { vStockDoc } from '../contract/validate'
+import { DivergingBar, EmptyTrack, HBar, NumbersTable } from '../components/charts'
 import { FixedStatement } from '../components/FixedStatement'
-import { DocView, PageHead, Row, SecTitle } from '../components/layout'
+import { IconChevronLeft } from '../components/icons'
+import { Card, DocView, Note, PageHead, SecTitle } from '../components/layout'
 import { Bar, StatusPill } from '../components/status'
+import { StockName } from '../components/stock'
 import { load, type Bundle, type Clock } from '../data/snapshot'
-import { stockFileOf } from '../data/stocks'
+import { stockFileOf, stockIndex } from '../data/stocks'
 
 // 个股详情（产品方案 5.2；后端 B5 的 research/stock_<代码>.json）。
 // 顺序：页头和固定声明 → 一、为什么在名单上（冻结时的版本）→ 二、四维拆解（当日评分，不是冻结版）→ 三、什么能证明这是错的（三层）。
 // 四维合成分旁边固定标"等权占位，未经验证"。没有数据的层写明原因，不留空白。没有走势、没有价位、没有任何金额。
+// C10：四维拆解画成横向条形（0 到 100 分，一个数轴），子项贡献也画成条形；每张图都有"查看数字"。
 
 const PILLAR_ORDER = ['fundamental', 'price', 'flow', 'events']
 
@@ -30,58 +34,74 @@ function OnList({ x }: { x: StockOnList }) {
   const composite = typeof d.composite === 'number' ? d.composite : null
   const rows = DETAIL_LABELS.map(([k, label, f]) => [label, f(d[k])] as const).filter(([, v]) => v !== null)
   return (
-    <div data-testid="on-list" className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5 text-[12.5px]">
-      <div className="flex justify-between">
-        <span className="font-semibold">{x.title}</span>
-        <span className="text-xs text-sub">
+    <Card testId="on-list" className="text-body">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-section text-ink">{x.title}</span>
+        <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-caption text-sub">
           {x.action ?? '—'} · {x.freeze_state}
         </span>
       </div>
-      <p className="mt-1">{x.rationale ?? '冻结卡片上没有写理由'}</p>
-      <p className="num mt-1 text-xs text-sub">
+      <p className="mb-0 mt-1.5 text-ink">{x.rationale ?? '冻结卡片上没有写理由'}</p>
+      <p className="num mb-0 mt-1.5 text-caption text-sub">
         {rows.map(([l, v]) => `${l} ${v}`).join(' · ')}
         {rows.length > 0 ? ' · ' : ''}证据 {x.evidence_count} 条
       </p>
       {composite !== null ? (
-        <p className="num mt-1 text-xs" data-testid="list-composite">
-          合成分 {num(composite)} <StatusPill text="等权占位，未经验证" tone="grey" />
+        <p className="num mb-0 mt-2 flex items-center gap-1 text-caption text-ink" data-testid="list-composite">
+          合成分 <b className="text-section">{num(composite)}</b> <StatusPill text="等权占位，未经验证" tone="grey" />
         </p>
       ) : null}
-    </div>
+    </Card>
   )
 }
 
+const dirText = (x: number) => (x > 0 ? '正' : x < 0 ? '负' : '中性')
+const dirMark = (x: number) => (x > 0 ? '↑' : x < 0 ? '↓' : '·')
+
+/** 一维：名称、分数条（0 到 100）、覆盖；子项的贡献画成条形 */
 function Dim({ d }: { d: PillarDim }) {
+  const maxC = Math.max(0, ...d.drivers.map((x) => Math.abs(x.contribution)))
+  const signed = d.drivers.some((x) => x.contribution < 0)
+  const cover = `覆盖 ${d.n_available ?? '—'}${d.coverage !== null ? `（${Math.round(d.coverage * 100)}%）` : ''}`
   return (
-    <div data-testid="pillar" className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2 text-[12.5px]">
-      <div className="flex justify-between">
-        <span className="font-semibold">{d.name}</span>
-        <span className="num text-sub">
-          {d.score === null ? '不给分' : `${num(d.score)} 分`} · 覆盖 {d.n_available ?? '—'}
-          {d.coverage !== null ? `（${Math.round(d.coverage * 100)}%）` : ''}
+    <div data-testid="pillar" className="border-b border-line py-3 last:border-b-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-body font-semibold text-ink">{d.name}</span>
+        <span className="num text-caption text-sub">
+          <b className="mr-1 text-section text-ink">{d.score === null ? '不给分' : `${num(d.score)} 分`}</b>· {cover}
         </span>
       </div>
-      {d.score !== null ? (
-        <div className="mt-1 h-1.5 rounded bg-grey-soft">
-          <div className="h-1.5 rounded bg-accent" style={{ width: `${Math.max(0, Math.min(100, d.score))}%` }} />
-        </div>
-      ) : null}
-      {d.score === null ? <p className="mt-1 text-xs text-amber">{d.reason ?? '这一维没有分，电脑没有写原因'}</p> : null}
+      <div className="mt-1.5">
+        {d.score !== null ? <HBar value={d.score} max={100} label={`${d.name} ${num(d.score)} 分（满分 100）`} testId="pillar-bar" /> : <EmptyTrack label={`${d.name} 不给分`} />}
+      </div>
+      {d.score === null ? <p className="mb-0 mt-1.5 text-caption text-amber">{d.reason ?? '这一维没有分，电脑没有写原因'}</p> : null}
       {d.drivers.length > 0 ? (
-        <table className="num mt-1 w-full text-xs">
-          <tbody>
-            {d.drivers.map((x) => (
-              <tr key={x.feature}>
-                <td className="py-0.5 text-sub">{x.feature}</td>
-                <td className="py-0.5 text-right">子项分 {x.subscore.toFixed(2)}</td>
-                <td className="py-0.5 text-right">方向 {x.direction > 0 ? '正' : x.direction < 0 ? '负' : '中性'}</td>
-                <td className="py-0.5 text-right">贡献 {x.contribution.toFixed(1)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="mt-2.5 space-y-1.5" data-testid="drivers">
+          {d.drivers.map((x) => (
+            <div key={x.feature} className="num grid grid-cols-[52px_1fr_auto] items-center gap-2 text-caption">
+              <span className="truncate text-sub">{x.feature}</span>
+              {signed ? (
+                <DivergingBar value={x.contribution} maxAbs={maxC} label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
+              ) : (
+                <HBar value={x.contribution} max={maxC} label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" thin />
+              )}
+              <span className="text-right text-ink">
+                贡献 {x.contribution.toFixed(1)}
+                <span className="ml-1 text-faint">
+                  {dirMark(x.direction)}
+                  <span className="sr-only">方向 {dirText(x.direction)}</span>
+                </span>
+              </span>
+            </div>
+          ))}
+          <NumbersTable
+            testId="driver-numbers"
+            head={['子项', '子项分', '方向', '贡献']}
+            rows={d.drivers.map((x) => [x.feature, `子项分 ${x.subscore.toFixed(2)}`, `方向 ${dirText(x.direction)}`, `贡献 ${x.contribution.toFixed(1)}`])}
+          />
+        </div>
       ) : d.score !== null ? (
-        <p className="mt-1 text-xs text-sub">没有驱动子项</p>
+        <p className="mb-0 mt-1.5 text-caption text-sub">没有驱动子项</p>
       ) : null}
     </div>
   )
@@ -89,10 +109,10 @@ function Dim({ d }: { d: PillarDim }) {
 
 function Layer({ title, testId, children }: { title: string; testId: string; children: React.ReactNode }) {
   return (
-    <div data-testid={testId} className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2 text-[12.5px]">
-      <div className="font-semibold">{title}</div>
-      <div className="mt-1 space-y-1">{children}</div>
-    </div>
+    <Card testId={testId} className="text-body">
+      <div className="text-section text-ink">{title}</div>
+      <div className="mt-1.5 space-y-1 text-ink">{children}</div>
+    </Card>
   )
 }
 
@@ -102,65 +122,81 @@ function Body({ d }: { d: StockDoc }) {
   const dims = p ? [...PILLAR_ORDER.filter((k) => k in p.dims), ...Object.keys(p.dims).filter((k) => !PILLAR_ORDER.includes(k))].map((k) => p.dims[k]) : []
   return (
     <>
-      <div className="px-[14px] pt-1 text-xs text-sub" data-testid="stock-head">
-        {d.ticker} · {d.name ?? '名称缺'} · {p?.industry_sw_l1 ?? '行业：没有四维数据'} · {p ? '在研究池' : '研究池：见下方原因'} · 决策日 {d.decision_date}
+      <div className="flex flex-wrap gap-1.5 px-gutter pt-1 text-caption text-sub" data-testid="stock-head">
+        <span className="sr-only">{d.ticker} · {d.name ?? '名称缺'} · </span>
+        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p?.industry_sw_l1 ?? '行业：没有四维数据'}</span>
+        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p ? '在研究池' : '研究池：见下方原因'}</span>
+        <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-card">决策日 {d.decision_date}</span>
       </div>
 
       <SecTitle>一、为什么在名单上</SecTitle>
-      {d.on_lists_note ? <p className="px-[14px] text-xs text-sub">{d.on_lists_note}</p> : null}
+      {d.on_lists_note ? <Note>{d.on_lists_note}</Note> : null}
       {d.on_lists.length === 0 ? <Bar tone="amber">这只票今天不在任何一段名单上，电脑没有写原因。</Bar> : d.on_lists.map((x) => <OnList key={x.item_id} x={x} />)}
-      {d.evidence_note ? <p className="px-[14px] text-xs text-sub">{d.evidence_note}</p> : null}
+      {d.evidence_note ? <Note>{d.evidence_note}</Note> : null}
 
       <SecTitle>二、四维拆解</SecTitle>
-      {d.pillars_source ? <p className="px-[14px] text-xs text-sub">来源：{d.pillars_source}</p> : null}
+      {d.pillars_source ? <Note>来源：{d.pillars_source}</Note> : null}
       {p === null ? (
         <Bar tone="amber" testId="pillars-missing">
           没有四维拆解：{d.pillars_reason ?? '电脑没有写原因'}
         </Bar>
       ) : (
         <div data-testid="pillars">
-          <Row
-            left="四维合成分"
-            right={
-              <span className="num" data-testid="composite">
-                {num(p.composite_eqw)} <StatusPill text="等权占位，未经验证" tone="grey" />
-              </span>
-            }
-          />
-          <p className="px-[14px] text-xs text-sub">{p.composite_note}</p>
-          {dims.map((x) => (
-            <Dim key={x.name} d={x} />
-          ))}
-          {p.direction_note ? <p className="px-[14px] text-xs text-sub">{p.direction_note}</p> : null}
-          {p.raw_value_note ? <p className="px-[14px] text-xs text-sub">{p.raw_value_note}</p> : null}
+          <Card>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <div className="text-caption text-sub">四维合成分</div>
+                <div className="num text-display text-ink" data-testid="composite">
+                  {num(p.composite_eqw)}
+                  <span className="ml-2 align-middle">
+                    <StatusPill text="等权占位，未经验证" tone="grey" />
+                  </span>
+                </div>
+              </div>
+              <span className="pb-1.5 text-micro text-faint">满分 100</span>
+            </div>
+            <p className="mb-1 mt-1 text-caption text-sub">{p.composite_note}</p>
+            <div className="mt-1">
+              {dims.map((x) => (
+                <Dim key={x.name} d={x} />
+              ))}
+            </div>
+            <NumbersTable
+              testId="pillar-numbers"
+              head={['维度', '分数', '覆盖']}
+              rows={dims.map((x) => [x.name, x.score === null ? '不给分' : num(x.score), `${x.n_available ?? '—'}${x.coverage !== null ? `（${Math.round(x.coverage * 100)}%）` : ''}`])}
+            />
+          </Card>
+          {p.direction_note ? <Note>{p.direction_note}</Note> : null}
+          {p.raw_value_note ? <Note>{p.raw_value_note}</Note> : null}
         </div>
       )}
 
       <SecTitle>三、什么能证明这是错的</SecTitle>
       <Layer title="系统层" testId="layer-system">
-        {d.wrong_if.system.length === 0 ? <p className="text-amber">系统层没有给出内容，电脑没有写原因。</p> : d.wrong_if.system.map((t) => <p key={t}>{t}</p>)}
+        {d.wrong_if.system.length === 0 ? <p className="m-0 text-amber">系统层没有给出内容，电脑没有写原因。</p> : d.wrong_if.system.map((t) => <p key={t} className="m-0">{t}</p>)}
       </Layer>
       <Layer title="个股层" testId="layer-stock">
         {s.veto === null ? (
-          <p className="text-amber">否决规则：{s.veto_note ?? '给不出，电脑没有写原因'}</p>
+          <p className="m-0 text-amber">否决规则：{s.veto_note ?? '给不出，电脑没有写原因'}</p>
         ) : (
           <>
-            <p>否决规则命中：{s.veto.hits.length === 0 ? '无' : s.veto.hits.map((h) => h.name).join('、')}</p>
-            <p data-testid="veto-unknown">无法核查：{s.veto.unknown.length === 0 ? '无' : s.veto.unknown.map((h) => h.name).join('、')}</p>
-            {s.veto.note ? <p className="text-xs text-sub">{s.veto.note}</p> : null}
+            <p className="m-0">否决规则命中：{s.veto.hits.length === 0 ? '无' : s.veto.hits.map((h) => h.name).join('、')}</p>
+            <p className="m-0" data-testid="veto-unknown">无法核查：{s.veto.unknown.length === 0 ? '无' : s.veto.unknown.map((h) => h.name).join('、')}</p>
+            {s.veto.note ? <p className="m-0 text-caption text-sub">{s.veto.note}</p> : null}
           </>
         )}
-        <p>覆盖率不足的维度：{s.thin_pillars.length === 0 ? (p === null ? '没有四维拆解，给不出' : '无') : s.thin_pillars.join('、')}</p>
-        <p>风险标记：{s.risk_flags.length === 0 ? '无' : s.risk_flags.map((f) => f.text).join('、')}</p>
-        <p>大脑标记：{s.brain.length === 0 ? '无' : s.brain.map((b) => [b.action, b.rationale].filter(Boolean).join('：')).join('；')}</p>
+        <p className="m-0">覆盖率不足的维度：{s.thin_pillars.length === 0 ? (p === null ? '没有四维拆解，给不出' : '无') : s.thin_pillars.join('、')}</p>
+        <p className="m-0">风险标记：{s.risk_flags.length === 0 ? '无' : s.risk_flags.map((f) => f.text).join('、')}</p>
+        <p className="m-0">大脑标记：{s.brain.length === 0 ? '无' : s.brain.map((b) => [b.action, b.rationale].filter(Boolean).join('：')).join('；')}</p>
       </Layer>
       <Layer title="价位层" testId="layer-price">
-        {d.wrong_if.price === null || d.wrong_if.price === undefined ? <p className="text-amber">{d.wrong_if.price_note ?? '没有价位层，电脑没有写原因'}</p> : <p>价位层有内容，但这一版手机不显示价位。</p>}
+        {d.wrong_if.price === null || d.wrong_if.price === undefined ? <p className="m-0 text-amber">{d.wrong_if.price_note ?? '没有价位层，电脑没有写原因'}</p> : <p className="m-0">价位层有内容，但这一版手机不显示价位。</p>}
       </Layer>
-      {d.wrong_if.mine_note ? <p className="px-[14px] text-xs text-sub">我的层：{d.wrong_if.mine_note}</p> : null}
+      {d.wrong_if.mine_note ? <Note>我的层：{d.wrong_if.mine_note}</Note> : null}
 
       <SecTitle>走势</SecTitle>
-      <p className="px-[14px] text-xs text-sub">{d.prices_note ?? '没有走势'}</p>
+      <Note>{d.prices_note ?? '没有走势'}</Note>
     </>
   )
 }
@@ -168,12 +204,13 @@ function Body({ d }: { d: StockDoc }) {
 /** 个股详情页。ticker 来自名单；文件名照后端的规则拼 */
 export function StockDetail({ bundle, clock, sync, localZone, ticker, onBack }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string; ticker: string; onBack: () => void }) {
   const doc = load<StockDoc>(bundle, clock, 'research', stockFileOf(ticker), vStockDoc)
+  const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
   return (
     <div data-testid="stock-detail" data-view={doc.view.kind}>
-      <button type="button" onClick={onBack} data-testid="stock-back" className="px-[14px] pt-3 text-xs text-accent">
-        ‹ 返回
+      <button type="button" onClick={onBack} data-testid="stock-back" className="ml-2 mt-3 inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-body font-medium text-accent">
+        <IconChevronLeft size={18} /> 返回
       </button>
-      <PageHead title={`个股详情 ${ticker}`} sub="只读 · 不是买卖建议" />
+      <PageHead eyebrow="个股详情" title={<StockName name={name} ticker={ticker} big />} sub="只读 · 不是买卖建议" />
       <FixedStatement />
       <DocView doc={doc} sync={sync} localZone={localZone}>
         {(d) => <Body d={d} />}

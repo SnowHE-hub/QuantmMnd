@@ -10,6 +10,7 @@
 
 import type { Bundle } from '../data/snapshot'
 import { addB5, candidateDetail } from './b5'
+import { exCode } from './codes'
 
 type J = null | boolean | number | string | J[] | { [k: string]: J }
 
@@ -238,7 +239,7 @@ export function makeBundle(o: Opts): Bundle {
     const cards: J[] = []
     for (let i = 1; i <= n; i++) {
       const buy = i <= 16
-      const t = `EX${String(i).padStart(2, '0')}`
+      const t = exCode(i)
       cards.push(
         card({
           item_id: `${D}:paper_orders:${t}:${buy ? '买入' : '卖出'}`,
@@ -264,7 +265,7 @@ export function makeBundle(o: Opts): Bundle {
       'brain.json',
       'b2c3d4e5f6071829',
       [1, 2].map((i) =>
-        card({ item_id: `${D}:brain:EX4${i}:提示`, section: 'brain', ref: 'b2c3d4e5f6071829', ticker: `EX4${i}`, name: `示例4${i}`, action: '提示', side: 'risk', rationale: null, evidence: 1, visible, deadline }),
+        card({ item_id: `${D}:brain:${exCode(40 + i)}:提示`, section: 'brain', ref: 'b2c3d4e5f6071829', ticker: exCode(40 + i), name: `示例4${i}`, action: '提示', side: 'risk', rationale: null, evidence: 1, visible, deadline }),
       ),
       {},
       false,
@@ -275,7 +276,7 @@ export function makeBundle(o: Opts): Bundle {
     'c3d4e5f607182930',
     Array.from({ length: 10 }, (_, k) =>
       ({
-        ...(card({ item_id: `${D}:premarket:EX5${k}:候选`, section: 'premarket', ref: 'c3d4e5f607182930', ticker: `EX5${k}`, name: `示例5${k}`, action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, visible, deadline, labels: [] }) as { [k: string]: J }),
+        ...(card({ item_id: `${D}:premarket:${exCode(50 + k)}:候选`, section: 'premarket', ref: 'c3d4e5f607182930', ticker: exCode(50 + k), name: `示例5${k}`, action: '候选', side: 'buy', rationale: '四维合成分靠前（由字段拼出）', evidence: 2, visible, deadline, labels: [] }) as { [k: string]: J }),
         detail: candidateDetail(k),
       }) as J,
     ),
@@ -352,7 +353,7 @@ export function makeBundle(o: Opts): Bundle {
     // 纸面调仓：逐条和合并卡都在 items 里；空的合并卡不在。
     if (paper === 'rebalance') {
       for (let i = 1; i <= 30; i++) {
-        const t = `EX${String(i).padStart(2, '0')}`
+        const t = exCode(i)
         items[`${D}:paper_orders:${t}:${i <= 16 ? '买入' : '卖出'}`] = { my_status: o.paperStatus ?? '未记录', recordable: rec }
       }
       // 合并卡带条数（后端 B3）。示例里要么都没记，要么都记了
@@ -363,7 +364,7 @@ export function makeBundle(o: Opts): Bundle {
       empty.push('纸面调仓：这一段还没有冻结')
     }
     if (brainMissing) empty.push('大脑标记：这一段还没有冻结')
-    else for (const i of [1, 2]) items[`${D}:brain:EX4${i}:提示`] = { my_status: '未记录', recordable: rec }
+    else for (const i of [1, 2]) items[`${D}:brain:${exCode(40 + i)}:提示`] = { my_status: '未记录', recordable: rec }
     // 盘前候选不是待决定项：不进 items，只在这里有一行。
     noAction.push({ text: '盘前候选 10 只，不需要逐条决定', hint: '在研究页查看' })
     noAction.push({ text: '否决命中 216 条，已排除在候选之外', hint: null })
@@ -420,8 +421,8 @@ export function makeBundle(o: Opts): Bundle {
             before_visible: 2,
             late: 0,
             items: [
-              { item_id: '2026-11-24:brain:300xxx.SZ', title: '300xxx 示例乙 · 关注', section: 'brain', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: true, chain: '主链' },
-              { item_id: '2026-11-24:paper_orders:002xxx.SZ', title: '002xxx 示例丙 · 卖出', section: 'paper_orders', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: true, chain: '主链' },
+              { item_id: '2026-11-24:brain:300750.SZ', title: '示例乙 300750.SZ · 关注', section: 'brain', did: '不照做', fraction: null, timing: '结果可见前', seen: '看到了当前冻结版', falsify_code: 'below_ma20', confidence: '中', seq: 143, hash: '7f2a91c0aa', scorable: true, chain: '主链' },
+              { item_id: '2026-11-24:paper_orders:688981.SH', title: '示例丙 688981.SH · 卖出', section: 'paper_orders', did: '部分照做', fraction: 0.5, timing: '结果可见前', seen: '没有看到回执', falsify_code: null, confidence: null, seq: 144, hash: '19ab03ffee', scorable: true, chain: '主链' },
             ],
           },
           { decision_date: '2026-11-23', pending: 0, recorded: 0, before_visible: 0, late: 0, items: [] },

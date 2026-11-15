@@ -309,11 +309,26 @@ describe('示例快照', () => {
     for (const [id, path, raw] of all) expect([id, path, findAmounts(raw)]).toEqual([id, path, []])
   })
 
-  it('代码都是占位写法，没有 6 位数字的真实代码', () => {
+  // C10（站长要求）：示例代码改成合法形状（6 位数字加交易所后缀），名称一律是"示例××"，页面顶上的示例条写明是示例。
+  // 不许出现不带后缀的 6 位数字代码；带后缀的代码所在的卡片或行，名称都以"示例"开头。
+  it('代码都是带交易所后缀的示例写法，名称都是示例', () => {
+    let n = 0
     for (const [id, path, raw] of all) {
       if (path.endsWith('calendar.json')) continue
-      expect([id, path, /(?<![0-9a-f])[0-9]{6}(?![0-9a-f])/.test(raw)]).toEqual([id, path, false])
+      expect([id, path, /(?<![0-9a-f])[0-9]{6}(?![0-9a-f])(?!(\.(SH|SZ|BJ)|_(sh|sz|bj))\b)/.test(raw)]).toEqual([id, path, false])
+      const walk = (x: unknown): void => {
+        if (Array.isArray(x)) return x.forEach(walk)
+        if (x === null || typeof x !== 'object') return
+        const o = x as Record<string, unknown>
+        if (typeof o.ticker === 'string' && /^\d{6}\.(SH|SZ|BJ)$/.test(o.ticker)) {
+          n += 1
+          expect([id, path, o.ticker, typeof o.name === 'string' && o.name.startsWith('示例')]).toEqual([id, path, o.ticker, true])
+        }
+        Object.values(o).forEach(walk)
+      }
+      walk(JSON.parse(raw))
     }
+    expect(n).toBeGreaterThan(20)
   })
 
   it('没有禁用词', () => {

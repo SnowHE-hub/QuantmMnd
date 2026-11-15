@@ -4,6 +4,8 @@ import type { Draft } from '../components/RecordSheet'
 import { RecordSheet } from '../components/RecordSheet'
 import { TodayCard } from '../components/TodayCard'
 import { Bar, Dot, EmptyState, ErrorState, OfflineBar, SectionStateRow, StaleBar, StatusPill, StatusTag } from '../components/status'
+import { Group, SourceFoot } from '../components/layout'
+import { IconAlert, IconCheck, IconChevronRight, IconClock } from '../components/icons'
 import type { Records } from '../data/recorder'
 import type { TodayModel, UiCard } from '../data/today'
 import type { SecureState } from '../native/privacyScreen'
@@ -12,11 +14,11 @@ import { dualHm, hm, md, mdhm, parseTs, remainText, weekday } from '../util/time
 const MAX_CARDS = 5
 
 function Row({ children }: { children: ReactNode }) {
-  return <div className="flex justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-[13px]">{children}</div>
+  return <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">{children}</div>
 }
 
 function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="px-[14px] pb-1 pt-3 text-xs tracking-wider text-sub">{children}</div>
+  return <div className="px-gutter pb-1 pt-5 text-section text-ink">{children}</div>
 }
 
 function lastContact(sync: SyncState, localZone?: string): string {
@@ -24,7 +26,11 @@ function lastContact(sync: SyncState, localZone?: string): string {
   return at ? `本地 ${mdhm(at, localZone)}` : '没有记录'
 }
 
-function Top({ model, now, sync, stale, localZone }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string }) {
+/**
+ * 顶部"今天"概览卡（C10）：决策日、距结果可见的倒计时、产物是否到齐、待决定几条。
+ * 关键数字放大；文字和 C9 以前的顶栏逐字相同（测试按原句查）。
+ */
+function Top({ model, now, sync, stale, localZone, pending }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string; pending: number }) {
   const f = model.frame!
   const visibleAt = parseTs(f.result_visible_at)
   const readyAt = parseTs(f.updated_at)
@@ -36,34 +42,47 @@ function Top({ model, now, sync, stale, localZone }: { model: TodayModel; now: D
   const tight = visibleAt !== null && readyAt !== null && visibleAt.getTime() - readyAt.getTime() < 3600000
   const fz = model.freeze
 
+  const arrivedOk = !late && readyAt !== null
   return (
-    <div className="border-b border-line px-[14px] pb-2.5 pt-[14px]" data-testid="today-top">
-      <h3 className="m-0 text-base font-semibold">
+    <div className="mx-gutter mt-3 rounded-card bg-surface p-4 shadow-card" data-testid="today-top">
+      <div className="text-caption font-medium text-sub">今天</div>
+      <h3 className="m-0 mt-0.5 text-title text-ink">
         决策日 {md(f.decision_date)}（{weekday(f.decision_date)}）
       </h3>
       {stale ? (
-        <div className="mt-0.5 text-[12.5px] text-sub">
+        <div className="mt-2 flex items-center rounded-inner bg-amber-soft px-3 py-2 text-caption text-ink">
           <Dot tone="amber" />
           机器最后联系：{lastContact(sync, localZone)}
         </div>
       ) : (
         <>
-          <div className="mt-0.5 text-[12.5px] text-sub">
+          <div className="mt-1 text-caption text-sub">
             下一交易日 {md(f.next_session)}
-            {visibleAt ? (remain ? ` · 距结果可见 ${remain}` : ' · 结果已经可见') : ''}
-            {visibleAt ? (
-              <>
-                <br />
-                {dualHm(visibleAt, localZone)}
-              </>
-            ) : null}
+            {visibleAt && !remain ? ' · 结果已经可见' : ''}
           </div>
-          <div className="mt-0.5 text-[12.5px] text-sub">
-            <Dot tone={late || readyAt === null ? 'amber' : 'normal'} />
-            {readyAt === null
-              ? '产物到齐的时刻读不出来'
-              : `产物 ${hm(readyAt, localZone)} 到齐${!readyGap ? '（到齐时结果已经可见）' : tight ? `（到齐时距结果可见 ${readyGap}）` : ''}`}
-            {fz ? ` · 冻结 ${fz.frozen}/${fz.total} 段 · ${fz.state}` : ''}
+          <div className="mt-3 grid grid-cols-[1fr_auto] gap-2.5">
+            <div className="rounded-inner bg-raised px-3.5 py-3" data-testid="today-countdown">
+              <div className="flex items-center gap-1 text-caption text-sub">
+                <IconClock size={14} />
+                {visibleAt && remain ? <span>{'距结果可见 '}</span> : <span>结果可见</span>}
+              </div>
+              <div className="num mt-0.5 text-[24px] font-bold leading-8 text-ink">{visibleAt ? (remain ?? '已经可见') : '—'}</div>
+              {visibleAt ? <div className="num mt-0.5 text-micro text-sub">{dualHm(visibleAt, localZone)}</div> : null}
+            </div>
+            <div className="min-w-[88px] rounded-inner bg-muted px-3.5 py-3 text-center" data-testid="today-pending">
+              <div className="text-caption text-sub">待决定</div>
+              <div className="num mt-0.5 text-[24px] font-bold leading-8 text-ink">{pending}</div>
+              <div className="text-micro text-sub">条</div>
+            </div>
+          </div>
+          <div className="mt-3 flex items-start gap-1.5 text-caption text-sub">
+            <span className={`mt-px shrink-0 ${arrivedOk ? 'text-accent' : 'text-amber-mark'}`}>{arrivedOk ? <IconCheck size={15} strokeWidth={2.4} /> : <IconAlert size={15} />}</span>
+            <span>
+              {readyAt === null
+                ? '产物到齐的时刻读不出来'
+                : `产物 ${hm(readyAt, localZone)} 到齐${!readyGap ? '（到齐时结果已经可见）' : tight ? `（到齐时距结果可见 ${readyGap}）` : ''}`}
+              {fz ? ` · 冻结 ${fz.frozen}/${fz.total} 段 · ${fz.state}` : ''}
+            </span>
           </div>
         </>
       )}
@@ -105,22 +124,25 @@ export function Today({
     return (
       <div data-testid="today" data-view={kind}>
         <OfflineBar sync={sync} localZone={localZone} />
-        <div className="border-b border-line px-[14px] pb-2.5 pt-[14px]">
-          <h3 className="m-0 text-base font-semibold">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
-          <div className="mt-0.5 text-[12.5px] text-sub">
+        <div className="px-gutter pb-1 pt-4">
+          <div className="text-caption font-medium text-sub">今天</div>
+          <h3 className="m-0 mt-0.5 text-title text-ink">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
+          <div className="mt-1 flex items-center text-caption text-sub">
             <Dot tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'grey'} />
             {reason}
           </div>
         </div>
         <ErrorState kind={kind} reason={reason} barText="今天没有可记录项。不显示旧内容。" detail={failure?.raw ? `机器上的原话：${failure.raw}` : null}>
-          {failure?.expectedDay ? <p className="my-0.5 text-xs text-sub">应到的那一天 {failure.expectedDay}</p> : null}
-          {failure?.lastSuccess ? <p className="my-0.5 text-xs text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
-          <p className="my-0.5 text-xs text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
+          {failure?.expectedDay ? <p className="my-0.5 text-caption text-sub">应到的那一天 {failure.expectedDay}</p> : null}
+          {failure?.lastSuccess ? <p className="my-0.5 text-caption text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
+          <p className="my-0.5 text-caption text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
         </ErrorState>
-        <Row>
-          <span>手机上次同步</span>
-          <span className="shrink-0 text-right text-sub">{lastContact(sync, localZone)}</span>
-        </Row>
+        <Group>
+          <Row>
+            <span>手机上次同步</span>
+            <span className="shrink-0 text-right text-sub">{lastContact(sync, localZone)}</span>
+          </Row>
+        </Group>
         {model.notes.map((n) => (
           <Bar key={n} tone="fix">
             {n}
@@ -143,8 +165,8 @@ export function Today({
     <div data-testid="today" data-view={view.kind}>
       {stale ? <StaleBar asOf={view.asOf} expected={view.expected} reason={view.reason} /> : null}
       <OfflineBar sync={sync} localZone={localZone} />
-      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} />
-      {offline && !stale ? <div className="px-[14px] pt-1 text-[12.5px] text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
+      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} />
+      {offline && !stale ? <div className="px-gutter pt-2 text-caption text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
       {view.kind === 'insufficient' ? (
         <Bar tone="fix">
           <StatusTag status="insufficient" /> {view.reason}
@@ -155,14 +177,14 @@ export function Today({
           {md(view.pending.expected)} 的数据还没到，应在 本地 {mdhm(view.pending.dueAt, localZone)} 前到齐。以下是 {md(model.asOf)} 的内容。
         </Bar>
       ) : null}
-      {model.late ? <Bar tone="amber">产物在结果可见之后才到。现在的记录都会标为结果可见后，1 日结果要打折。</Bar> : null}
+      {model.late ? <Bar tone="amber" title="产物晚到">产物在结果可见之后才到。现在的记录都会标为结果可见后，1 日结果要打折。</Bar> : null}
       {model.notes.map((n) => (
         <Bar key={n} tone="fix">
           {n}
         </Bar>
       ))}
       {hidden > 0 ? (
-        <Bar tone="amber" testId="secure-hidden">
+        <Bar tone="amber" testId="secure-hidden" title="个人内容已隐藏">
           {secure === 'pending' ? '正在确认可以显示个人内容，' : ''}
           {hidden} 张个人持仓卡没有显示。
         </Bar>
@@ -191,7 +213,7 @@ export function Today({
             />
           ))}
           {cards.length > MAX_CARDS && !showMore ? (
-            <button type="button" className="mx-[14px] my-1 text-[12.5px] text-accent" onClick={() => setShowMore(true)}>
+            <button type="button" className="mx-gutter my-1 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-body font-medium text-accent shadow-card" onClick={() => setShowMore(true)}>
               更多 {cards.length - MAX_CARDS} 项 ›
             </button>
           ) : null}
@@ -205,40 +227,48 @@ export function Today({
       {model.noAction.length > 0 ? (
         <>
           <SecTitle>不需要你做的</SecTitle>
-          {model.noAction.map((r) => (
-            <Row key={r.text}>
-              <span>
-                {r.text}
-                {r.hint ? <span className="text-xs text-sub">（{r.hint}）</span> : null}
-              </span>
-              <span className="shrink-0 text-sub">›</span>
-            </Row>
-          ))}
+          <Group>
+            {model.noAction.map((r) => (
+              <Row key={r.text}>
+                <span>
+                  {r.text}
+                  {r.hint ? <span className="text-caption text-sub">（{r.hint}）</span> : null}
+                </span>
+                <span className="shrink-0 text-faint" aria-hidden>
+                  <IconChevronRight size={16} />
+                </span>
+              </Row>
+            ))}
+          </Group>
         </>
       ) : null}
 
       {model.regime ? (
         <>
           <SecTitle>其他</SecTitle>
-          <Row>
-            <span>
-              态势：{model.regime.text}{' '}
-              {model.regime.labels.map((l) => (
-                <StatusPill key={l} text={l} />
-              ))}
-              <StatusTag status={model.regime.status} asOf={model.regime.asOf ? md(model.regime.asOf) : null} reason={model.regime.reason} />
-            </span>
-            <span className="shrink-0 text-sub">›</span>
-          </Row>
+          <Group>
+            <Row>
+              <span>
+                态势：{model.regime.text}{' '}
+                {model.regime.labels.map((l) => (
+                  <StatusPill key={l} text={l} />
+                ))}
+                <StatusTag status={model.regime.status} asOf={model.regime.asOf ? md(model.regime.asOf) : null} reason={model.regime.reason} />
+              </span>
+              <span className="shrink-0 text-faint" aria-hidden>
+                <IconChevronRight size={16} />
+              </span>
+            </Row>
+          </Group>
         </>
       ) : null}
 
-      <Bar tone="fix">
+      <SourceFoot>
         {stale ? '这是旧内容。等家里的电脑完成下一次生产后才会更新。' : '今天的内容到此为止。下次更新在下一个交易日早上。'}
-        <span className="block text-[11px]">
+        <span className="block">
           数据日 {md(model.asOf)} · 来源：{model.source ?? '没有写明'}
         </span>
-      </Bar>
+      </SourceFoot>
 
       {picking ? (
         <RecordSheet

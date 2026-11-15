@@ -63,7 +63,7 @@ describe('今日页：正常', () => {
       expect(c.textContent).toContain('你实际做了什么')
     }
     expect(cards()[1].textContent).toContain('大脑标记')
-    expect(cards()[1].textContent).toContain('EX41 示例41 · 提示')
+    expect(cards()[1].textContent).toContain('示例41 000941.SZ · 提示')
   })
 
   it('合并卡用后端给的 card_id，不当普通条目：写明点一次记几条，不逐条列出', () => {
@@ -74,7 +74,7 @@ describe('今日页：正常', () => {
     expect(merged.textContent).toContain('纸面调仓')
     expect(merged.textContent).toContain('合并 30 条：买 16、卖 14')
     expect(merged.textContent).toContain('点一次，对这 30 条各记一条同样的决定')
-    expect(merged.textContent).not.toContain('EX01')
+    expect(merged.textContent).not.toContain('600801.SH')
     expect(cards()[1].dataset.merged).toBe('0')
   })
 
@@ -83,7 +83,7 @@ describe('今日页：正常', () => {
     expect(text()).toContain('盘前候选 10 只，不需要逐条决定')
     expect(text()).toContain('在研究页查看')
     expect(text()).toContain('否决命中 216 条，已排除在候选之外')
-    expect(text()).not.toContain('EX50')
+    expect(text()).not.toContain('000950.SZ')
     expect(text()).toContain('态势：震荡轮动 · 第 7 天')
     expect(screen.queryByTestId('stale-bar')).toBeNull()
     expect(screen.queryByTestId('offline-bar')).toBeNull()
@@ -98,7 +98,7 @@ describe('今日页：正常', () => {
   it('rationale 和 action 为空的卡照常显示，不出现 null 字样', () => {
     show(makeBundle({ D: P, ...GEN, paper: 'none', brain: 'unfrozen', personal: [EXAMPLE.BING] }))
     const c = screen.getByTestId('today-card')
-    expect(c.textContent).toContain('002xxx 示例丙 · 没有写明动作')
+    expect(c.textContent).toContain('示例丙 688981.SH · 没有写明动作')
     expect(c.textContent).not.toContain('null')
   })
 
@@ -135,7 +135,7 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
   it('显示出来，但没有任何记录入口：网关现在不收个人持仓行', () => {
     show(EXAMPLE.PERSONAL)
     const c = cards().find((x) => x.textContent!.includes('示例甲'))!
-    expect(c.textContent).toContain('600xxx 示例甲 · 建议卖出 50%')
+    expect(c.textContent).toContain('示例甲 600000.SH · 建议卖出 50%')
     expect(c.textContent).toContain('证据 3')
     expect(within(c).getByTestId('no-record').textContent).toBe('个人持仓的行本阶段还不能在手机上记录')
     expect(actionButtons(c)).toHaveLength(0)
@@ -146,14 +146,14 @@ describe('今日页：个人持仓卡（后端本阶段没有，代码路径留�
   it.each(['pending', 'failed'] as const)('禁止截图是 %s 时不画个人卡，写明有几张没显示；公开卡照常', (secure) => {
     show(EXAMPLE.PERSONAL, { secure })
     expect(text()).not.toContain('示例甲')
-    expect(text()).not.toContain('600xxx')
+    expect(text()).not.toContain('600000.SH')
     expect(cards()).toHaveLength(3)
     expect(screen.getByTestId('secure-hidden').textContent).toContain('1 张个人持仓卡没有显示')
   })
 
   it('确认打开之后才画', () => {
     show(EXAMPLE.PERSONAL, { secure: 'ok' })
-    expect(text()).toContain('600xxx 示例甲')
+    expect(text()).toContain('示例甲 600000.SH')
     expect(screen.queryByTestId('secure-hidden')).toBeNull()
   })
 })
@@ -533,12 +533,12 @@ describe('记录弹层', () => {
     show(EXAMPLE.OK, { onCommit })
     fireEvent.click(within(cards()[1]).getByText('不照做'))
     expect(screen.getByRole('dialog').textContent).toContain('不照做')
-    expect(screen.getByRole('dialog').textContent).toContain('EX41 示例41 · 提示 · 你实际做了什么？')
+    expect(screen.getByRole('dialog').textContent).toContain('示例41 000941.SZ · 提示 · 你实际做了什么？')
     act(() => void vi.advanceTimersByTime(4800))
     expect(onCommit).not.toHaveBeenCalled()
     act(() => void vi.advanceTimersByTime(400))
     expect(onCommit).toHaveBeenCalledTimes(1)
-    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:EX41:提示')
+    expect(onCommit.mock.calls[0][0].item_id).toBe('2026-11-25:brain:000941.SZ:提示')
     expect(onCommit.mock.calls[0][1]).toEqual({ did: '不照做', fraction: undefined, falsify_code: undefined, confidence: undefined })
     expect(screen.queryByRole('dialog')).toBeNull()
   })

@@ -18,11 +18,11 @@ export class ErrorBoundary extends Component<{ name: string; children: ReactNode
     if (this.state.failed) {
       return (
         <div data-testid="page-crashed">
-          <div className="border-b border-line px-[14px] pb-2.5 pt-[14px]">
-            <h3 className="m-0 text-base font-semibold">{this.props.name}</h3>
+          <div className="px-gutter pb-2 pt-4">
+            <h3 className="m-0 text-title text-ink">{this.props.name}</h3>
           </div>
           <ErrorState kind="failed" reason="这一页的内容出了错，没有显示">
-            <p className="my-0.5 text-xs text-sub">不是你的操作造成的。其他页面不受影响；重新打开应用后再看。</p>
+            <p className="my-0.5 text-caption text-sub">不是你的操作造成的。其他页面不受影响；重新打开应用后再看。</p>
           </ErrorState>
         </div>
       )

@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import type { Status, SyncState } from '../contract/types'
 import { statusLabel } from '../contract/viewState'
 import { md, mdhm, parseTs } from '../util/time'
+import { IconAlert, IconCross, IconInbox, IconInfo, IconOffline } from './icons'
 
 // 通用状态组件。覆盖契约第 3 节的六种 status，加上手机自己的离线状态。
-// 小标签只用灰色和琥珀色（产品方案 4.2 节）。
+// 小标签只用灰色和琥珀色（产品方案 4.2 节）。提示条（C10）：图标、标题、说明三段，不用红绿。
 
 const AMBER_LABELS = ['待验证', '晚到', '补建', '重算版', '未冻结', '只计数']
 
@@ -22,7 +23,7 @@ export function StatusPill({ text, tone }: { text: string; tone?: 'grey' | 'ambe
       data-testid="pill"
       data-tone={t}
       className={
-        'mr-1 inline-block whitespace-nowrap rounded-full px-[7px] py-px text-[11px] ' +
+        'mr-1 inline-flex items-center whitespace-nowrap rounded-full px-2 py-px align-[1px] text-micro font-medium ' +
         (t === 'amber' ? 'bg-amber-soft text-amber' : 'bg-grey-soft text-sub')
       }
     >
@@ -37,22 +38,26 @@ export function StatusTag({ status, asOf, reason }: { status: Status; asOf?: str
   return text ? <StatusPill text={text} /> : null
 }
 
-/** fix 是普通说明；amber 是要留意；strong 是出了问题。都不用红绿，strong 用深色底加叉号 */
+/** fix 是普通说明；amber 是要留意；strong 是出了问题。都不用红绿，strong 用深色块加叉号 */
 type BarTone = 'amber' | 'strong' | 'fix'
 
-const BAR_ICON: Record<BarTone, string | null> = { fix: null, amber: '▲', strong: '✕' }
+const BAR_STYLE: Record<BarTone, { box: string; icon: string; title: string }> = {
+  fix: { box: 'bg-grey-soft text-sub', icon: 'text-faint', title: 'text-ink' },
+  amber: { box: 'bg-amber-soft text-ink', icon: 'text-amber', title: 'text-amber' },
+  strong: { box: 'bg-strong text-on-strong', icon: 'text-on-strong', title: 'text-on-strong' },
+}
 
-export function Bar({ tone, children, testId }: { tone: BarTone; children: ReactNode; testId?: string }) {
-  const cls =
-    tone === 'amber' ? 'bg-amber-soft text-amber' : tone === 'strong' ? 'bg-ink text-paper' : 'bg-grey-soft text-sub'
+/** 提示条：图标、标题（可省）、说明。离线、陈旧、失败、空态都用它 */
+export function Bar({ tone, children, testId, title, icon }: { tone: BarTone; children: ReactNode; testId?: string; title?: string; icon?: ReactNode }) {
+  const s = BAR_STYLE[tone]
+  const glyph = icon ?? (tone === 'strong' ? <IconCross size={18} /> : tone === 'amber' ? <IconAlert size={18} /> : <IconInfo size={18} />)
   return (
-    <div role="status" data-testid={testId} data-tone={tone} className={`px-[14px] py-2 text-[12.5px] ${cls}`}>
-      {BAR_ICON[tone] ? (
-        <span aria-hidden className="mr-1.5">
-          {BAR_ICON[tone]}
-        </span>
-      ) : null}
-      {children}
+    <div role="status" data-testid={testId} data-tone={tone} className={`mx-gutter my-2 flex gap-2.5 rounded-btn px-3.5 py-3 text-caption ${s.box}`}>
+      <span className={`mt-px shrink-0 ${s.icon}`}>{glyph}</span>
+      <div className="min-w-0 flex-1">
+        {title ? <div className={`mb-0.5 text-[13px] font-semibold leading-5 ${s.title}`}>{title}</div> : null}
+        <div>{children}</div>
+      </div>
     </div>
   )
 }
@@ -60,7 +65,7 @@ export function Bar({ tone, children, testId }: { tone: BarTone; children: React
 /** 陈旧条：写明这是哪天的内容、今天本该看到哪天。 */
 export function StaleBar({ asOf, expected, reason }: { asOf: string | null; expected: string | null; reason?: string | null }) {
   return (
-    <Bar tone="amber" testId="stale-bar">
+    <Bar tone="amber" testId="stale-bar" title="不是今天的内容">
       以下是 {md(asOf)} 的内容，不是今天的。
       {expected ? `今天应该看到 ${md(expected)}。` : ''}
       {reason ? ` 原因：${reason}。` : ''}
@@ -73,7 +78,7 @@ export function OfflineBar({ sync, localZone }: { sync: SyncState; localZone?: s
   if (sync.online) return null
   const at = parseTs(sync.last_sync_at)
   return (
-    <Bar tone="amber" testId="offline-bar">
+    <Bar tone="amber" testId="offline-bar" title="离线" icon={<IconOffline size={18} />}>
       联系不上家里的电脑。{at ? `最后联系：本地 ${mdhm(at, localZone)}。` : '还没有成功联系过。'}
     </Bar>
   )
@@ -82,19 +87,27 @@ export function OfflineBar({ sync, localZone }: { sync: SyncState; localZone?: s
 /** 空状态：必须写出为什么没有，以及系统是否正常。 */
 export function EmptyState({ title, lead, reasons }: { title: string; lead?: string; reasons: string[] }) {
   return (
-    <div data-testid="empty-state" className="px-[18px] py-[26px] text-center">
-      <b className="mb-1.5 block text-[15px]">{title}</b>
-      {lead ? <span className="text-sub">{lead}</span> : null}
+    <div data-testid="empty-state" className="mx-gutter my-3 rounded-card bg-surface px-5 py-6 text-center shadow-card">
+      <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent">
+        <IconInbox size={24} />
+      </span>
+      <b className="mb-1 block text-section">{title}</b>
+      {lead ? <span className="text-caption text-sub">{lead}</span> : null}
       {reasons.length > 0 ? (
-        <ul className="mx-auto mt-2 max-w-[270px] list-disc pl-[18px] text-left text-[12.5px] text-sub">
+        <ul className="mx-auto mt-3 max-w-[290px] space-y-1.5 text-left text-caption text-sub">
           {reasons.map((r) => (
-            <li key={r}>{r}</li>
+            <li key={r} className="flex gap-2">
+              <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
+              <span>{r}</span>
+            </li>
           ))}
         </ul>
       ) : null}
     </div>
   )
 }
+
+const ERROR_HEAD: Record<'failed' | 'missing' | 'unknown', string> = { failed: '生成失败', missing: '内容缺失', unknown: '状态未知' }
 
 const ERROR_TITLE: Record<'failed' | 'missing' | 'unknown', string> = {
   failed: '失败',
@@ -118,18 +131,22 @@ export function ErrorState({
   barText?: string
   children?: ReactNode
 }) {
+  const icon = kind === 'failed' ? <IconCross size={22} /> : kind === 'missing' ? <IconAlert size={22} /> : <IconInfo size={22} />
   return (
     <div data-testid="error-state" data-kind={kind}>
-      <Bar tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'fix'}>
+      <Bar tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'fix'} title={ERROR_HEAD[kind]}>
         {barText ?? '这部分内容没有显示。不拿旧内容顶替。'}
       </Bar>
-      <div className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5">
-        <div className="my-0.5 font-semibold">
-          <StatusPill text={ERROR_TITLE[kind]} />
-          {reason}
+      <div className="mx-gutter my-2 rounded-card bg-surface px-4 py-3.5 shadow-card">
+        <div className="flex items-start gap-2.5">
+          <span className={`mt-0.5 shrink-0 ${kind === 'failed' ? 'text-ink' : kind === 'missing' ? 'text-amber' : 'text-faint'}`}>{icon}</span>
+          <div className="min-w-0 flex-1 text-body font-semibold">
+            <StatusPill text={ERROR_TITLE[kind]} />
+            {reason}
+          </div>
         </div>
-        {detail ? <p className="my-0.5 break-all text-xs text-sub">{detail}</p> : null}
-        {children}
+        {detail ? <p className="mb-0 mt-2 break-all text-caption text-sub">{detail}</p> : null}
+        {children ? <div className="mt-1.5">{children}</div> : null}
       </div>
     </div>
   )
@@ -150,10 +167,15 @@ export function SectionStateRow({
 }) {
   if (status === 'ok') return null
   return (
-    <div data-testid="section-state" className="border-b border-line px-[14px] py-[9px] text-[13px] text-sub">
-      {name}：{unfrozen ? <StatusPill text="未冻结" /> : null}
-      {statusLabel(status, null, reason)}
-      {(status === 'failed' || status === 'unknown') && reason ? `（${reason}）` : null}
+    <div data-testid="section-state" className="mx-gutter my-1.5 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-caption text-sub">
+      <span className="mt-px shrink-0 text-amber">
+        <IconAlert size={16} />
+      </span>
+      <span>
+        {name}：{unfrozen ? <StatusPill text="未冻结" /> : null}
+        {statusLabel(status, null, reason)}
+        {(status === 'failed' || status === 'unknown') && reason ? `（${reason}）` : null}
+      </span>
     </div>
   )
 }
@@ -161,9 +183,9 @@ export function SectionStateRow({
 /** 状态小图标：形状和颜色一起区分，不靠红绿。正常是实心圆，留意是三角，出问题是叉，未知是空心圆 */
 export function Dot({ tone }: { tone: 'normal' | 'amber' | 'strong' | 'grey' }) {
   const glyph = tone === 'normal' ? '●' : tone === 'amber' ? '▲' : tone === 'strong' ? '✕' : '○'
-  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-amber' : tone === 'strong' ? 'font-bold text-ink' : 'text-sub'
+  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-amber-mark' : tone === 'strong' ? 'font-bold text-ink' : 'text-faint'
   return (
-    <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-[5px] text-[10px] ${cls}`}>
+    <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-1.5 inline-block w-3 text-center text-[10px] ${cls}`}>
       {glyph}
     </span>
   )

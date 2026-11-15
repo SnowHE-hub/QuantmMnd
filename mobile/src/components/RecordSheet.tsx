@@ -38,8 +38,8 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
       aria-pressed={on}
       onClick={onClick}
       className={
-        'rounded-full border px-[9px] py-[3px] text-xs ' +
-        (on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper')
+        'rounded-full border px-3 py-1.5 text-caption font-medium ' +
+        (on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink')
       }
     >
       {children}
@@ -110,37 +110,38 @@ export function RecordSheet({
   const title = card.title
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-end bg-black/30" data-testid="record-sheet">
+    <div className="fixed inset-0 z-20 flex flex-col justify-end bg-scrim" data-testid="record-sheet">
       <div
         role="dialog"
         aria-label="记录一条决定"
-        className="rounded-t-2xl border-t border-line bg-paper px-[14px] pb-[calc(14px+env(safe-area-inset-bottom))] pt-3 shadow-[0_-6px_20px_rgba(0,0,0,0.12)]"
+        className="rounded-t-[20px] bg-surface px-gutter pb-[calc(16px+env(safe-area-inset-bottom))] pt-2 shadow-float"
       >
-        <div className="text-xs text-sub">{title} · 你实际做了什么？</div>
+        <div aria-hidden className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-line" />
+        <div className="text-caption text-sub">{title} · 你实际做了什么？</div>
         {card.merged ? (
-          <div className="mt-0.5 text-xs text-sub">这是合并卡：点一次，对其中 {card.n_items} 条各记一条同样的决定。</div>
+          <div className="mt-0.5 text-caption text-sub">这是合并卡：点一次，对其中 {card.n_items} 条各记一条同样的决定。</div>
         ) : null}
-        <div className="mt-1 font-semibold">
+        <div className="mt-1.5 text-section text-ink">
           {did}
           {armed ? (
-            <span className="text-xs font-normal text-sub" data-testid="undo-left">
+            <span className="text-caption font-normal text-sub" data-testid="undo-left">
               {' '}
               · {left} 秒内可撤回，这段时间还没有发出
             </span>
           ) : (
-            <span className="text-xs font-normal text-sub"> · 先选比例</span>
+            <span className="text-caption font-normal text-sub"> · 先选比例</span>
           )}
         </div>
-        <div className="my-1 h-2 overflow-hidden rounded bg-grey-soft">
+        <div className="my-2 h-1.5 overflow-hidden rounded-full bg-muted">
           <i
-            className="block h-full bg-accent"
+            className="block h-full rounded-full bg-accent"
             style={{ width: `${armed ? Math.round((elapsed / windowMs) * 100) : 0}%` }}
           />
         </div>
 
         {needsFraction ? (
           <>
-            <div className="mt-2 text-xs text-sub">照做了多少</div>
+            <div className="mt-2 text-caption text-sub">照做了多少</div>
             <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
               {FRACTIONS.map((f) => (
                 <Chip
@@ -158,7 +159,7 @@ export function RecordSheet({
           </>
         ) : null}
 
-        <div className="mt-2 text-xs text-sub">什么情况说明我错了（可跳过）</div>
+        <div className="mt-2 text-caption text-sub">什么情况说明我错了（可跳过）</div>
         <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
           {FALSIFY_OPTIONS.map((o) => (
             <Chip
@@ -174,7 +175,7 @@ export function RecordSheet({
           ))}
         </div>
 
-        <div className="text-xs text-sub">信心（可跳过）</div>
+        <div className="text-caption text-sub">信心（可跳过）</div>
         <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
           {CONFIDENCES.map((c) => (
             <Chip
@@ -191,20 +192,20 @@ export function RecordSheet({
         </div>
 
         {offline ? (
-          <p className="my-1 text-xs text-amber">
+          <p className="my-1 text-caption text-amber">
             现在联系不上家里的电脑。提交后先放在待发队列里，尚未写入账本；写入时刻以电脑收到为准，可能成为 late。待发的记录会用同一个编号自动重发，直到电脑确认收到。
           </p>
         ) : null}
 
         <div className="mt-2 flex gap-1.5">
-          <button type="button" onClick={cancel} className="flex-1 rounded-lg border border-line bg-soft py-2 text-[13px]">
+          <button type="button" onClick={cancel} className="flex-1 rounded-btn border border-line bg-muted py-3 text-body font-medium text-ink">
             撤回
           </button>
           <button
             type="button"
             onClick={commit}
             disabled={!armed}
-            className="flex-1 rounded-lg border border-accent bg-accent py-2 text-[13px] text-white disabled:opacity-45"
+            className="flex-1 rounded-btn bg-accent py-3 text-body font-semibold text-on-accent disabled:opacity-45"
           >
             现在提交
           </button>

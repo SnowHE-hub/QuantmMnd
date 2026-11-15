@@ -56,7 +56,14 @@ export interface UiCard {
   docStale: boolean
   /** 不为空：这张卡在手机上不能记，写的是原因；没有任何记录入口 */
   noRecord: string | null
+  /** 只给显示用（C10）：单只票的名称、代码和动作；合并卡的买卖条数。title 仍是完整的一句 */
+  show: CardShow
 }
+
+/** 卡片上分开排版用的几样。名称是主，代码（带交易所后缀）是辅 */
+export type CardShow =
+  | { kind: 'stock'; name: string | null; ticker: string | null; act: string }
+  | { kind: 'merged'; buy: number; sell: number; other: number }
 
 export interface SectionRow {
   name: string
@@ -109,7 +116,7 @@ function viewReason(v: ViewState): string | null {
   return 'reason' in v ? v.reason : null
 }
 
-function mergedTitle(doc: SectionDoc): string {
+function mergedSplit(doc: SectionDoc): { kind: 'merged'; buy: number; sell: number; other: number } {
   let buy = 0
   let sell = 0
   let other = 0
@@ -118,15 +125,25 @@ function mergedTitle(doc: SectionDoc): string {
     else if (c.side_class === 'sell') sell += 1
     else other += 1
   }
+  return { kind: 'merged', buy, sell, other }
+}
+
+function mergedTitle(doc: SectionDoc): string {
+  const { buy, sell, other } = mergedSplit(doc)
   const parts = [`买 ${buy}`, `卖 ${sell}`]
   if (other > 0) parts.push(`其他 ${other}`)
   return `合并 ${doc.n_items} 条：${parts.join('、')}`
 }
 
+/** 股票一律"名称 + 带交易所后缀的代码"，名称在前 */
 function itemTitle(c: ResearchCard): string {
-  const who = [c.ticker, c.name].filter(Boolean).join(' ')
+  const who = [c.name, c.ticker].filter(Boolean).join(' ')
   const act = c.action ?? '没有写明动作'
   return who ? `${who} · ${act}` : act
+}
+
+function stockShow(c: ResearchCard): CardShow {
+  return { kind: 'stock', name: c.name, ticker: c.ticker, act: c.action ?? '没有写明动作' }
 }
 
 export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
@@ -255,6 +272,7 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       recordable: u?.recordable ?? NOT_SYNCED,
       docStale: paper.view.kind === 'stale',
       noRecord: null,
+      show: mergedSplit(paperD),
     })
   }
 
@@ -283,6 +301,7 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       recordable: u.recordable,
       docStale: brain.view.kind === 'stale',
       noRecord: null,
+      show: stockShow(c),
     })
   }
 
@@ -310,6 +329,7 @@ export function buildToday(bundle: Bundle, clock: Clock): TodayModel {
       recordable: { can: false, reason: null },
       docStale: users.view.kind === 'stale',
       noRecord: '个人持仓的行本阶段还不能在手机上记录',
+      show: stockShow(c),
     })
   }
   base.hasPersonal = base.cards.some((c) => c.section === 'personal_diagnosis')

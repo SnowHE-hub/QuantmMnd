@@ -46,7 +46,7 @@ describe('结构校验：后端 B5 的文件', () => {
   })
 
   it('个股文件：子项分、方向、合成分越界，缺"什么能证明这是错的"，都不过', () => {
-    const d = parse(OK, 'research', 'stock_ex50.json').data as Record<string, any>
+    const d = parse(OK, 'research', 'stock_000950_sz.json').data as Record<string, any>
     const bad = (f: (x: any) => void) => {
       const c = JSON.parse(JSON.stringify(d))
       f(c)
@@ -69,7 +69,7 @@ describe('结构校验：后端 B5 的文件', () => {
 
   it('个股文件名照后端的规则；拼不出合规文件名的给空串', () => {
     expect(stockFileOf('600109.SH')).toBe('stock_600109_sh.json')
-    expect(stockFileOf('EX50')).toBe('stock_ex50.json')
+    expect(stockFileOf('000950.SZ')).toBe('stock_000950_sz.json')
     expect(stockFileOf('../x')).toBe('')
   })
 })
@@ -133,18 +133,18 @@ describe('候选页', () => {
     const cands = screen.getAllByTestId('candidate')
     expect(cands).toHaveLength(10)
     expect(before(screen.getByTestId('fixed-statement'), cands[0])).toBe(true)
-    expect(cands[0].textContent).toContain('1. EX50')
+    expect(cands[0].textContent).toContain('1. 示例50')
     expect(cands[0].textContent).toContain('等权占位，未经验证')
     // 冻结卡片上的理由原样显示
     expect(cands[0].textContent).toContain('四维合成分靠前（由字段拼出）')
     fireEvent.click(cands[2])
-    expect(opened).toEqual(['EX52'])
+    expect(opened).toEqual(['600852.SH'])
   })
 
   it('目录里没有这只的详情文件：不能点，写明没有', () => {
     const b = patchFile(OK, `${P}/research/stocks.json`, (d) => {
       const x = d.data as { stocks: { ticker: string }[] }
-      x.stocks = x.stocks.filter((s) => s.ticker !== 'EX53')
+      x.stocks = x.stocks.filter((s) => s.ticker !== '000953.SZ')
     })
     render(<Candidates {...props(b)} onOpen={() => undefined} />)
     const c = screen.getAllByTestId('candidate')[3]
@@ -165,7 +165,7 @@ describe('个股详情', () => {
   const show = (b: Bundle, t: string) => render(<StockDetail {...props(b)} ticker={t} onBack={() => undefined} />)
 
   it('顺序：固定声明 → 为什么在名单上 → 四维拆解 → 什么能证明这是错的；合成分标"等权占位，未经验证"', () => {
-    show(OK, 'EX50')
+    show(OK, '000950.SZ')
     const text = screen.getByTestId('stock-detail').textContent!
     expect(before(screen.getByTestId('fixed-statement'), screen.getByTestId('on-list'))).toBe(true)
     expect(text.indexOf('一、为什么在名单上')).toBeGreaterThan(-1)
@@ -177,7 +177,7 @@ describe('个股详情', () => {
   })
 
   it('覆盖率不足的一维不给分并写原因；否决"无法核查"单列，不算未命中', () => {
-    show(OK, 'EX50')
+    show(OK, '000950.SZ')
     const thin = screen.getAllByTestId('pillar').find((x) => x.textContent!.includes('消息事件'))!
     expect(thin.textContent).toContain('不给分')
     expect(thin.textContent).toContain('可用子项不足一半')
@@ -186,7 +186,7 @@ describe('个股详情', () => {
   })
 
   it('三层都有字：系统层两句、个股层逐项写"无"或内容、价位层为空时写原因', () => {
-    show(OK, 'EX52')
+    show(OK, '600852.SH')
     expect(screen.getByTestId('layer-system').textContent).toContain('前瞻判定还没有结论')
     const stock = screen.getByTestId('layer-stock').textContent!
     expect(stock).toContain('否决规则命中：无')
@@ -196,7 +196,7 @@ describe('个股详情', () => {
   })
 
   it('不在研究池：没有四维，写原因；个股层的否决写"给不出"', () => {
-    show(OK, 'EX51')
+    show(OK, '300751.SZ')
     expect(screen.getByTestId('pillars-missing').textContent).toContain('这只票不在今天的研究池，四维评分不计算')
     expect(screen.getByTestId('layer-stock').textContent).toContain('没有当日评分，否决命中和无法核查项给不出')
     expect(screen.getByTestId('layer-stock').textContent).toContain('没有四维拆解，给不出')
@@ -204,12 +204,12 @@ describe('个股详情', () => {
 
   it('那天没有评分文件：写明最近一份是哪天、不拿它顶替', () => {
     const b = makeBundle({ D: P, gen: '2026-11-26T03:31:40+08:00', updatedAt: '2026-11-26T02:12:00+08:00', pillarsFile: false })
-    show(b, 'EX50')
+    show(b, '000950.SZ')
     expect(screen.getByTestId('pillars-missing').textContent).toContain('没有四维评分文件。最近一份是 2026-11-20，不拿它顶替')
   })
 
   it('大脑标记的票：个股层列出大脑的备注', () => {
-    show(OK, 'EX41')
+    show(OK, '000941.SZ')
     expect(screen.getByTestId('layer-stock').textContent).toContain('大脑标记：提示：示例大脑备注')
   })
 
@@ -217,16 +217,16 @@ describe('个股详情', () => {
     show(OK, 'EX99')
     expect(screen.getByTestId('stock-detail').dataset.view).toBe('missing')
     cleanup()
-    const b = patchFile(OK, `${P}/research/stock_ex52.json`, (d) => {
+    const b = patchFile(OK, `${P}/research/stock_600852_sh.json`, (d) => {
       ;(d.data as any).pillars.dims.price.drivers[0].subscore = 7
     })
-    show(b, 'EX52')
+    show(b, '600852.SH')
     expect(screen.getByTestId('stock-detail').dataset.view).toBe('failed')
     expect(screen.getByTestId('error-state').textContent).toContain('subscore')
   })
 
   it('没有禁用词，没有金额', () => {
-    for (const t of ['EX50', 'EX51', 'EX41']) {
+    for (const t of ['000950.SZ', '300751.SZ', '000941.SZ']) {
       cleanup()
       show(OK, t)
       const text = screen.getByTestId('stock-detail').textContent!
@@ -322,10 +322,10 @@ describe('我的持仓（比例版）页', () => {
     return r.ok ? r.doc : null
   })()
 
-  it('只有五列：代码、名称、占比、持有天数、诊断动作；没有任何金额，也没有给金额留的位置', () => {
+  it('只有五列：名称、代码、占比、持有天数、诊断动作；没有任何金额，也没有给金额留的位置', () => {
     render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
     const heads = Array.from(screen.getByTestId('holdings-table').querySelectorAll('th')).map((x) => x.textContent)
-    expect(heads).toEqual(['代码', '名称', '占比', '持有天数', '诊断动作'])
+    expect(heads).toEqual(['名称', '代码', '占比', '持有天数', '诊断动作'])
     expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
     const t = screen.getByTestId('holdings').textContent!
     expect(findAmounts(t)).toEqual([])

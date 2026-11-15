@@ -2,30 +2,97 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 颜色里没有红和绿。A 股是红涨绿跌，用红绿表示好坏容易看反。
-   状态靠三样一起表达：中性的状态色（蓝灰、琥珀、深色）、图标、文字。 */
+/* 设计令牌（C10）。组件里只用这些令牌（经 tailwind.config.js 映射成类名），不写死颜色。
+   颜色里没有红和绿：A 股是红涨绿跌，用红绿表示好坏容易看反。
+   状态靠三样一起表达：中性的状态色（蓝、琥珀、灰、深色块）、图标或形状、文字。
+   深浅两套色值分开设计，不是反色：深色的底偏冷，层级靠明度拉开；强调色提亮、降饱和；"出了问题"的深色块在深色模式里换成浅色块。
+   tests/c10.test.tsx 读这个文件：逐个检查色相不在红、绿区间；分类色板在三种色盲模拟下相邻两色的 OKLab 距离不小于 8。 */
 
 :root {
-  --bg: #f3f4f6; --ink: #16181d; --sub: #5b6270; --line: #e2e5ea; --paper: #ffffff; --soft: #f6f7f9;
-  --accent: #2457c5; --accent-soft: #e8eefb; --amber: #8a5a00; --amber-soft: #fdf3d9;
-  --grey-soft: #eceef2;
+  color-scheme: light;
+  /* 三层背景：页面底色、卡片、强调块 */
+  --bg: #f2f3f7;
+  --surface: #ffffff;
+  --raised: #ebf0fc;
+  /* 卡片里再分一层的浅底（按钮、格子、轨道） */
+  --muted: #f3f4f7;
+  --ink: #12151b;
+  --sub: #5b6271;
+  --faint: #6a707c;
+  --line: #e4e7ed;
+  --accent: #2f5bd3;
+  --accent-strong: #1f46b3;
+  --accent-soft: #e6edfc;
+  --on-accent: #ffffff;
+  --amber: #8a5600;
+  --amber-mark: #c9931c;
+  --amber-soft: #fcf1da;
+  --grey-soft: #eceef3;
+  /* 分段控件选中的那一格 */
+  --seg: #ffffff;
+  --strong: #1d2128;
+  --on-strong: #ffffff;
+  --scrim: rgba(12, 15, 20, 0.36);
+  /* 分类色板：只用于图形，文字一律用文字色 */
+  --c1: #2f5bd3;
+  --c2: #c9931c;
+  --c3: #7c5cd6;
+  --c4: #2b9bc7;
+  --c5: #5b6b82;
+  --c6: #b9c1ce;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 18px rgba(16, 24, 40, 0.05);
+  --shadow-float: 0 -1px 0 rgba(16, 24, 40, 0.04), 0 -8px 24px rgba(16, 24, 40, 0.08);
 }
+
+/* DARK-BEGIN（深色：跟随系统。测试按这两个标记取深色的值） */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101216; --ink: #e9ebef; --sub: #9aa2b1; --line: #2a2e37; --paper: #191c22; --soft: #20242c;
-    --accent: #7fa6f5; --accent-soft: #1d2a47; --amber: #e3b55a; --amber-soft: #3a2f14;
-    --grey-soft: #262a33;
+    color-scheme: dark;
+    --bg: #0d0f13;
+    --surface: #171a20;
+    --raised: #1c2538;
+    --muted: #20242c;
+    --ink: #eceef2;
+    --sub: #a3aab6;
+    --faint: #858c98;
+    --line: #2a2f38;
+    --accent: #85a7ff;
+    --accent-strong: #a9c1ff;
+    --accent-soft: #1d2945;
+    --on-accent: #0d0f13;
+    --amber: #f0bb5c;
+    --amber-mark: #e3ab45;
+    --amber-soft: #352a14;
+    --grey-soft: #252a33;
+    --seg: #3a404c;
+    --strong: #eceef2;
+    --on-strong: #0d0f13;
+    --scrim: rgba(0, 0, 0, 0.55);
+    --c1: #85a7ff;
+    --c2: #e3ab45;
+    --c3: #b195fb;
+    --c4: #6fd3f0;
+    --c5: #8d9ab0;
+    --c6: #4a5262;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --shadow-float: 0 -1px 0 rgba(255, 255, 255, 0.05), 0 -8px 24px rgba(0, 0, 0, 0.4);
   }
 }
+/* DARK-END */
 
 html, body, #root { height: 100%; }
 body {
   margin: 0;
-  background: var(--paper);
+  background: var(--bg);
   color: var(--ink);
-  font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC", "MiSans", "Microsoft YaHei", sans-serif;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "HarmonyOS Sans", "MiSans", "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
 }
 button { font: inherit; color: inherit; }
 .num { font-variant-numeric: tabular-nums; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}

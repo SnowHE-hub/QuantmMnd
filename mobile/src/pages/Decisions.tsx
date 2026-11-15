@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { DecisionDay, DecisionItem, SyncState, UsersDecisions } from '../contract/types'
 import { vUsersDecisions } from '../contract/validate'
-import { DocView, PageHead, SecTitle } from '../components/layout'
+import { Progress } from '../components/charts'
+import { IconChevronDown, IconChevronRight } from '../components/icons'
+import { DocView, Note, PageHead, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
 import { ReceiptBlock } from '../components/TodayCard'
 import { Bar, EmptyState, StatusPill } from '../components/status'
@@ -14,36 +16,37 @@ import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 // 读用户树的 decisions.json（后端导出，字段见 docs/v2/decision_ledger_users.md 第 5 节）。
 // 二乘二表现在没有来源：summary 为空时显示服务器写的 summary_note，不显示 0。
 // 这一页有个人的决定，禁止截图没有确认打开时不显示内容。
+// C10：每个决策日一张卡；过程栏画成进度条（结果可见前已记几条 / 已记录几条），读屏读到的是完整的一句。
 
 function Process({ it }: { it: DecisionItem }) {
   const falsify = it.falsify_code ? (FALSIFY_OPTIONS.find((o) => o.code === it.falsify_code)?.text ?? it.falsify_code) : null
   const did = it.did === '部分照做' && it.fraction !== null ? `部分照做（${it.fraction * 100}%）` : it.did
   return (
-    <table className="mt-1 w-full border-collapse text-[12.5px]">
+    <table className="mt-1.5 w-full border-collapse text-caption">
       <tbody>
         <tr>
-          <td className="w-16 py-0.5 text-sub">时点</td>
-          <td className="py-0.5">{it.timing === 'late' ? 'late，不进主指标' : it.timing}</td>
+          <td className="w-14 py-1 align-top text-sub">时点</td>
+          <td className="py-1 text-ink">{it.timing === 'late' ? 'late，不进主指标' : it.timing}</td>
         </tr>
         <tr>
-          <td className="py-0.5 text-sub">所见</td>
-          <td className="py-0.5">{it.seen}</td>
+          <td className="py-1 align-top text-sub">所见</td>
+          <td className="py-1 text-ink">{it.seen}</td>
         </tr>
         <tr>
-          <td className="py-0.5 text-sub">理由</td>
-          <td className="py-0.5">{falsify ? `写了证伪条件：${falsify}` : '没写证伪条件'}</td>
+          <td className="py-1 align-top text-sub">理由</td>
+          <td className="py-1 text-ink">{falsify ? `写了证伪条件：${falsify}` : '没写证伪条件'}</td>
         </tr>
         <tr>
-          <td className="py-0.5 text-sub">信心</td>
-          <td className="py-0.5">{it.confidence ?? '没填'}</td>
+          <td className="py-1 align-top text-sub">信心</td>
+          <td className="py-1 text-ink">{it.confidence ?? '没填'}</td>
         </tr>
         <tr>
-          <td className="py-0.5 text-sub">动作</td>
-          <td className="py-0.5">{did}</td>
+          <td className="py-1 align-top text-sub">动作</td>
+          <td className="py-1 text-ink">{did}</td>
         </tr>
         <tr>
-          <td className="py-0.5 text-sub">回执</td>
-          <td className="num py-0.5">
+          <td className="py-1 align-top text-sub">回执</td>
+          <td className="num py-1 text-ink">
             第 {it.seq} 条 · {it.hash.slice(0, 8)} · 记在{it.chain}
           </td>
         </tr>
@@ -55,16 +58,16 @@ function Process({ it }: { it: DecisionItem }) {
 function ItemCard({ it }: { it: DecisionItem }) {
   const [open, setOpen] = useState(false)
   return (
-    <div data-testid="decision-item" className="mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5">
-      <div className="font-semibold">{it.title}</div>
-      <div className="mt-1 text-xs text-sub">过程（记录时就固定，之后不变）</div>
+    <div data-testid="decision-item" className="mt-2.5 rounded-inner bg-muted px-3 py-2.5">
+      <div className="text-body font-semibold text-ink">{it.title}</div>
+      <div className="mt-1 text-micro text-faint">过程（记录时就固定，之后不变）</div>
       <Process it={it} />
-      {!it.scorable ? <p className="mt-1 text-xs text-sub">个人持仓的动作：能记，不能打分。</p> : null}
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 text-[12.5px] text-accent">
+      {!it.scorable ? <p className="mb-0 mt-1 text-caption text-sub">个人持仓的动作：能记，不能打分。</p> : null}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1.5 text-caption font-medium text-accent">
         结果（到期后才有）{open ? '收起' : '展开'} ›
       </button>
       {open ? (
-        <div data-testid="decision-result" className="mt-1 rounded-lg bg-soft px-2 py-1.5 text-xs text-sub">
+        <div data-testid="decision-result" className="mt-1.5 rounded-inner bg-surface px-2.5 py-2 text-caption text-sub">
           未到期，或结果还没有导出到手机。
           <br />1 日结果要打折：截止和退出是同一个收盘。
         </div>
@@ -75,24 +78,45 @@ function ItemCard({ it }: { it: DecisionItem }) {
 
 function DayRow({ day }: { day: DecisionDay }) {
   const [open, setOpen] = useState(false)
+  const line = `${md(day.decision_date)}（${weekday(day.decision_date)}） · 待决定 ${day.pending} · 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · late ${day.late}`
   return (
-    <div data-testid="decision-day">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex w-full justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-left text-[13px]"
-      >
-        <span className="num">
-          {md(day.decision_date)}（{weekday(day.decision_date)}） · 待决定 {day.pending} · 已记录 {day.recorded} · 结果可见前 {day.before_visible} · late {day.late}
+    <div data-testid="decision-day" className="mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-card">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="block w-full text-left">
+        <span className="sr-only">{line}</span>
+        <span aria-hidden className="flex items-center justify-between gap-2">
+          <span className="num text-section text-ink">
+            {md(day.decision_date)}
+            <span className="ml-1 text-caption font-normal text-sub">{weekday(day.decision_date)}</span>
+          </span>
+          <span className="flex items-center gap-1 text-caption text-sub">
+            {open ? '收起' : '展开'}
+            {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+          </span>
         </span>
-        <span className="shrink-0 text-sub">{open ? '收起' : '›'}</span>
+        <span aria-hidden className="num mt-2.5 flex items-baseline justify-between text-caption">
+          <span className="text-sub">结果可见前已记</span>
+          <span className="font-semibold text-ink" data-testid="day-progress-text">
+            {day.before_visible}/{day.recorded}
+          </span>
+        </span>
+        <span className="mt-1.5 block">
+          {day.recorded > 0 ? (
+            <Progress done={day.before_visible} total={day.recorded} label={`结果可见前已记 ${day.before_visible}/${day.recorded}`} testId="day-progress" />
+          ) : (
+            <span className="block h-1.5 w-full rounded-full border border-dashed border-line" role="img" aria-label="还没有记录" />
+          )}
+        </span>
+        <span aria-hidden className="num mt-2.5 flex flex-wrap gap-1.5 text-micro">
+          <span className="rounded-full bg-muted px-2 py-0.5 text-ink">待决定 {day.pending}</span>
+          <span className="rounded-full bg-muted px-2 py-0.5 text-ink">已记录 {day.recorded}</span>
+          <span className={`rounded-full px-2 py-0.5 ${day.late > 0 ? 'bg-amber-soft text-amber' : 'bg-muted text-ink'}`}>late {day.late}</span>
+        </span>
       </button>
       {open ? (
         day.items.length > 0 ? (
           day.items.map((it) => <ItemCard key={`${it.seq}-${it.item_id}`} it={it} />)
         ) : (
-          <p className="px-[14px] py-2 text-xs text-sub">这一天没有记录。未记录的项一律显示未记录，不从任何数据推断你做了什么。</p>
+          <p className="mb-0 mt-2.5 text-caption text-sub">这一天没有记录。未记录的项一律显示未记录，不从任何数据推断你做了什么。</p>
         )
       ) : null}
     </div>
@@ -113,23 +137,23 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
       {parked.map((p) => {
         const at = parseTs(p.at)
         return (
-          <div key={p.req.idem} data-testid="parked-item" data-kind={p.kind} className="mx-3 my-1.5 rounded-xl border border-line bg-soft px-3 py-2.5 text-[12.5px]">
-            <div className="font-semibold">
-              <span aria-hidden>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
+          <div key={p.req.idem} data-testid="parked-item" data-kind={p.kind} className={`mx-gutter my-2.5 rounded-card p-4 text-caption shadow-card ${p.kind === 'rejected' ? 'bg-surface' : 'bg-amber-soft'}`}>
+            <div className="text-body font-semibold text-ink">
+              <span aria-hidden className={p.kind === 'rejected' ? 'text-ink' : 'text-amber'}>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
               {p.kind === 'rejected' ? '被电脑拒绝，没有记录' : '需处理：试了几次没有结果，不确定写没写进去'}
             </div>
-            <div className="num mt-1 text-sub">卡片 {p.req.item_id}</div>
+            <div className="num mt-1 break-all text-sub">卡片 {p.req.item_id}</div>
             <div className="mt-0.5">你选的是：{didText(p)}</div>
             <div className="mt-0.5">原因：{p.reason}</div>
             <div className="num mt-0.5 text-sub">{at ? `北京 ${beijingMdhm(at)}` : p.at}</div>
-            <div className="mt-2 flex gap-1.5">
+            <div className="mt-3 flex gap-2">
               {p.kind === 'stuck' && onRetry ? (
-                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="rounded-md border border-accent bg-accent px-[9px] py-1 text-xs text-white">
+                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="rounded-full bg-accent px-3.5 py-1.5 text-caption font-medium text-on-accent">
                   用同一个编号重发
                 </button>
               ) : null}
               {onDismiss ? (
-                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="rounded-md border border-line bg-paper px-[9px] py-1 text-xs">
+                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-caption font-medium text-ink">
                   我知道了，清除
                 </button>
               ) : null}
@@ -137,7 +161,7 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
           </div>
         )
       })}
-      <p className="px-[14px] pb-1 text-xs text-sub">
+      <p className="mx-0 my-1 px-gutter text-caption text-sub">
         这些记录没有写进账本。要补记，回到今日页重新记一条（会是一条新的记录，时刻以电脑收到为准）。{parked.some((p) => p.kind === 'stuck') ? '"需处理"的可以先用同一个编号重发：如果其实已经写进去了，电脑会按重放处理，不会多记。' : ''}
       </p>
     </div>
@@ -180,7 +204,7 @@ export function Decisions({
     return (
       <div data-testid="decisions" data-view="hidden">
         <PageHead title="决策日志" />
-        <Bar tone="amber" testId="secure-hidden">
+        <Bar tone="amber" testId="secure-hidden" title="个人内容已隐藏">
           {secure === 'pending' ? '正在确认可以显示个人内容。' : '这一页的内容没有显示，原因见上方。'}
         </Bar>
       </div>
@@ -194,7 +218,7 @@ export function Decisions({
       {session.length > 0 ? (
         <>
           <SecTitle>在手机上记下、还没有进快照的</SecTitle>
-          <div className="mx-3">
+          <div className="mx-gutter">
             {session.map((e) => (
               <ReceiptBlock key={e.req.idem} entry={e} expectedN={expected[e.req.item_id]} />
             ))}
@@ -207,7 +231,7 @@ export function Decisions({
             {d.summary ? (
               <>
                 <SecTitle>过程乘结果（只写独立决定的个数）</SecTitle>
-                <div className="mx-3 my-1.5 grid grid-cols-2 gap-1.5" data-testid="decision-summary">
+                <div className="mx-gutter my-2 grid grid-cols-2 gap-2" data-testid="decision-summary">
                   {(
                     [
                       ['好过程好结果', d.summary.good_good],
@@ -216,13 +240,13 @@ export function Decisions({
                       ['坏过程坏结果', d.summary.bad_bad],
                     ] as [string, number][]
                   ).map(([name, n]) => (
-                    <div key={name} className="rounded-[10px] border border-line px-2.5 py-2 text-[12.5px]">
-                      <b className="num block text-[20px]">{n}</b>
+                    <div key={name} className="rounded-card bg-surface px-3.5 py-3 text-caption text-sub shadow-card">
+                      <b className="num block text-title text-ink">{n}</b>
                       {name}
                     </div>
                   ))}
                 </div>
-                <p className="px-[14px] text-xs text-sub">
+                <p className="mx-0 my-1 px-gutter text-caption text-sub">
                   <StatusPill text="只计数" />
                   过程达标的定义事先写死：结果可见前记录，有显示回执，写了证伪条件。样本不够时只给个数，不给比率。
                 </p>
@@ -230,7 +254,7 @@ export function Decisions({
             ) : (
               <>
                 <SecTitle>过程乘结果</SecTitle>
-                <p className="px-[14px] py-1 text-[12.5px] text-sub" data-testid="decision-summary-note">
+                <p className="mx-gutter my-1 rounded-inner bg-surface px-3.5 py-3 text-caption text-sub shadow-card" data-testid="decision-summary-note">
                   <StatusPill text="还没有" />
                   {d.summary_note ?? '这一块还没有数。不是 0，是没有算。'}
                 </p>
@@ -242,14 +266,14 @@ export function Decisions({
               </Bar>
             ) : null}
             {d.voided_batches.n > 0 ? (
-              <p className="px-[14px] py-1 text-xs text-sub" data-testid="decisions-voided">
+              <p className="mx-0 my-1 px-gutter text-caption text-sub" data-testid="decisions-voided">
                 已作废 {d.voided_batches.n} 批，共 {d.voided_batches.n_actions} 条动作。作废的不算数，不列在下面。
               </p>
             ) : null}
             <SecTitle>按决策日</SecTitle>
-            <p className="px-[14px] pb-1 text-xs text-sub" data-testid="decisions-window">
+            <Note testId="decisions-window">
               {md(d.window.from)} 到 {md(d.window.to)}，最近 {d.window.trading_days} 个交易日 · 来源：{d.mode}
-            </p>
+            </Note>
             {d.days.length === 0 ? (
               <EmptyState
                 title="还没有记录"

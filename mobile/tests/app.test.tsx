@@ -89,7 +89,7 @@ describe('Judge C-4：禁止截图确认不了时，不显示个人层内容', (
     scenario('含个人持仓卡')
     const today = screen.getByTestId('today').textContent!
     expect(today).not.toContain('示例甲')
-    expect(today).not.toContain('600xxx')
+    expect(today).not.toContain('600000.SH')
     expect(today).toContain('1 张个人持仓卡没有显示')
     expect(today).toContain('合并 30 条')
 

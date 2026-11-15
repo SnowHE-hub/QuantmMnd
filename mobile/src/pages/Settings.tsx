@@ -43,7 +43,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
 
   if (!reminders.available) {
     return (
-      <p className="px-[14px] py-2 text-[12.5px] text-sub" data-testid="reminders-unavailable">
+      <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-unavailable">
         这个环境里没有本地提醒（只有装在手机里的应用才有）。
       </p>
     )
@@ -67,7 +67,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
   }
 
   const time = (key: 'reminder' | 'deadman', label: string, testId: string) => (
-    <label className="flex items-center justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-[13px]">
+    <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">
       <span>{label}</span>
       <input
         type="time"
@@ -77,14 +77,15 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
           setDraft({ ...draft, [key]: e.target.value === '' ? null : e.target.value })
           setMsg(null)
         }}
-        className="rounded-md border border-line bg-paper px-2 py-1 text-[13px]"
+        className="num rounded-[8px] border border-line bg-muted px-2 py-1 text-body text-ink"
       />
     </label>
   )
 
   return (
     <div data-testid="reminders">
-      <label className="flex items-center justify-between gap-2.5 border-b border-line px-[14px] py-[9px] text-[13px]">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+      <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">
         <span>打开本地提醒</span>
         <input
           type="checkbox"
@@ -98,8 +99,9 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
       </label>
       {time('reminder', '提醒时刻（手机本地时间）', 'reminder-time')}
       {time('deadman', '死人开关时刻（手机本地时间）', 'deadman-time')}
-      <div className="px-[14px] py-2">
-        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="rounded-md border border-accent bg-accent px-[11px] py-1 text-xs text-white">
+      </div>
+      <div className="px-gutter py-2">
+        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent">
           保存
         </button>
       </div>
@@ -116,7 +118,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
           </button>
         </Bar>
       ) : null}
-      <p className="px-[14px] py-2 text-xs text-sub" data-testid="reminders-explain">
+      <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
         到点时应用多半不在运行，所以通知只有固定的两句话，里面没有条数、代码、价格、金额：
         <br />
         提醒时刻："{NOTIFY_TITLE}：{REMINDER_TEXT}"
@@ -135,12 +137,14 @@ function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
   const s = summarize(usage, beijingDate(now), 7)
   return (
     <div data-testid="usage">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
       <Row left="最近 7 天打开" right={<span className="num">{s.opens} 次</span>} />
       <Row
         left="其中在北京交易时段"
         right={<span className="num">{s.share === null ? '还没有记录' : `${s.opensTrading} 次，占 ${pct(s.share)}`}</span>}
       />
       <Row left="停留" right={<span className="num">{s.opens === 0 ? '还没有记录' : `${minutes(s.ms)}，其中交易时段 ${minutes(s.msTrading)}`}</span>} />
+      </div>
       {s.share !== null && s.share > SHARE_STOP ? (
         <Bar tone="amber" testId="usage-warn">
           最近 7 天有 {pct(s.share)} 的打开发生在交易时段，超过了 {pct(SHARE_STOP)}。这个应用是给盘前看的；盘中反复打开说明它可能在把你往盯盘的方向带。
@@ -150,7 +154,7 @@ function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
           最近 7 天交易时段的打开占 {pct(s.share)}，高于观察期的目标 {pct(SHARE_TARGET)}。
         </Bar>
       ) : null}
-      <p className="px-[14px] py-2 text-xs text-sub">
+      <p className="px-gutter py-2 text-caption text-sub">
         只记打开次数和停留时间，按北京日期分天，只留最近 60 天。只记在这台手机上，不上传；不记你看了哪一页、哪张卡。交易时段指交易日的北京 09:30 到 11:30、13:00 到 15:00。
       </p>
     </div>
@@ -178,17 +182,19 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
   }
   return (
     <div data-testid="device-block">
-      <Row left="设备编号" right={<span className="num">{deviceId ?? '—'}</span>} />
-      <div className="flex flex-wrap gap-2 px-[14px] py-2">
-        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="rounded-md border border-line px-[9px] py-1 text-xs">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+        <Row left="设备编号" right={<span className="num">{deviceId ?? '—'}</span>} />
+      </div>
+      <div className="grid grid-cols-2 gap-2 px-gutter py-2">
+        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
           重新配对
         </button>
-        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="rounded-md border border-line px-[9px] py-1 text-xs">
+        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
           本机清空
         </button>
       </div>
       {pending ? (
-        <div className="mx-3 my-1.5 rounded-xl border border-line bg-soft px-3 py-2.5 text-[12.5px]" data-testid="forget-confirm">
+        <div className="mx-gutter my-2 rounded-card bg-surface p-4 text-caption text-ink shadow-card" data-testid="forget-confirm">
           <p className="m-0">
             {pending === 'repair' ? '重新配对' : '本机清空'}会把这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置全部清掉，不能撤销。
             {pending === 'repair' ? '清掉之后回到配对页，要用电脑上新生成的一次性配对码重新配对。' : '清掉之后这台手机上什么都不剩。'}
@@ -205,10 +211,10 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
             这只清这台手机，电脑那边仍然认这台设备的旧密钥。手机丢了或不再用，要在电脑上吊销这台设备。
           </p>
           <div className="mt-2 flex gap-1.5">
-            <button type="button" data-testid="forget-cancel" disabled={busy} onClick={() => setPending(null)} className="flex-1 rounded-lg border border-line bg-paper py-1.5 text-[13px]">
+            <button type="button" data-testid="forget-cancel" disabled={busy} onClick={() => setPending(null)} className="flex-1 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
               不清了
             </button>
-            <button type="button" data-testid="forget-go" disabled={busy} onClick={() => void go(pending)} className="flex-1 rounded-lg border border-ink bg-ink py-1.5 text-[13px] text-paper disabled:opacity-45">
+            <button type="button" data-testid="forget-go" disabled={busy} onClick={() => void go(pending)} className="flex-1 rounded-btn bg-strong py-2.5 text-body font-semibold text-on-strong disabled:opacity-45">
               {pending === 'repair' ? '清掉并重新配对' : '清空这台手机'}
             </button>
           </div>
@@ -276,13 +282,13 @@ export function Settings({
       {live && onForget ? (
         <DeviceBlock deviceId={deviceId} unfinished={unfinished ?? { queued, stuck: 0, rejected: 0 }} onForget={onForget} />
       ) : (
-        <p className="px-[14px] py-2 text-[12.5px] text-sub" data-testid="device-none">
+        <p className="px-gutter py-2 text-caption text-sub" data-testid="device-none">
           现在是示例模式，没有配对任何设备，也没有可以清空的东西。
         </p>
       )}
 
       <SecTitle>版本和构建</SecTitle>
-      <div data-testid="build-info">
+      <div data-testid="build-info" className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
         <Row left="版本" right={<span className="num">{APP_VERSION}</span>} />
         <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
         <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
@@ -297,7 +303,7 @@ export function Settings({
 
       <SecTitle>关于和声明</SecTitle>
       <FixedStatement />
-      <div className="px-[14px] py-2 text-xs text-sub" data-testid="about">
+      <div className="px-gutter py-2 text-caption text-sub" data-testid="about">
         {ABOUT_LINES.map((l) => (
           <p key={l} className="m-0 mb-1">
             {l}

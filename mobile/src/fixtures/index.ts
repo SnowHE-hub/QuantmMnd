@@ -17,7 +17,7 @@ const online = (at: string): SyncState => ({ online: true, last_sync_at: at })
 const JIA: PersonalCard = {
   item_id: 'pv:3fa9c1d2e4b5a6f7:r01',
   ref: '3fa9c1d2e4b5a6f7',
-  ticker: '600xxx',
+  ticker: '600000.SH',
   name: '示例甲',
   action: '建议卖出 50%',
   rationale: '触发：R2 连续 2 日收盘低于 MA20',
@@ -29,7 +29,7 @@ const JIA: PersonalCard = {
 const BING: PersonalCard = {
   item_id: 'pv:81c2aa04d9e3b7f0:r03',
   ref: '81c2aa04d9e3b7f0',
-  ticker: '002xxx',
+  ticker: '688981.SH',
   name: '示例丙',
   action: null,
   rationale: null,

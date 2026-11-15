@@ -5,6 +5,7 @@ import { SECTION_NAME, type UiCard } from '../data/today'
 import { beijingHm, hm, parseTs } from '../util/time'
 import { FALSIFY_OPTIONS } from './RecordSheet'
 import { StatusPill } from './status'
+import { StockName } from './stock'
 
 // "显示"回执的门槛：卡片一半以上在屏幕内并停留满 1 秒。门槛值是口径的一部分（增补 W13.3），
 // 改它要升应用版本号。
@@ -58,15 +59,15 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
 
   if (entry.state === 'sending') {
     return (
-      <div data-testid="receipt" data-state="sending" className="mt-2 rounded-[10px] bg-grey-soft px-3 py-[9px] text-[12.5px] text-sub">
+      <div data-testid="receipt" data-state="sending" className="mt-3 rounded-inner bg-grey-soft px-3 py-2.5 text-caption text-sub">
         正在提交：{mine}
       </div>
     )
   }
   if (entry.state === 'queued') {
     return (
-      <div data-testid="receipt" data-state="queued" className="mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
-        <span aria-hidden>▲ </span>
+      <div data-testid="receipt" data-state="queued" className="mt-3 rounded-inner bg-amber-soft px-3 py-2.5 text-caption text-ink">
+        <span aria-hidden className="text-amber">▲ </span>
         待发：{mine}
         <br />
         {entry.retry ? (
@@ -81,7 +82,7 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   }
   if (entry.state === 'rejected') {
     return (
-      <div data-testid="receipt" data-state="rejected" className="mt-2 rounded-[10px] border border-line bg-grey-soft px-3 py-[9px] text-[12.5px] text-ink">
+      <div data-testid="receipt" data-state="rejected" className="mt-3 rounded-inner border border-line bg-grey-soft px-3 py-2.5 text-caption text-ink">
         <span aria-hidden>✕ </span>
         没有记录：{entry.reason}
       </div>
@@ -89,8 +90,8 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   }
   if (entry.state === 'stuck') {
     return (
-      <div data-testid="receipt" data-state="stuck" className="mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
-        <span aria-hidden>▲ </span>
+      <div data-testid="receipt" data-state="stuck" className="mt-3 rounded-inner bg-amber-soft px-3 py-2.5 text-caption text-ink">
+        <span aria-hidden className="text-amber">▲ </span>
         需处理：{mine}
         <br />
         {entry.reason}
@@ -115,8 +116,8 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   const differs = ledgerDid !== null && ledgerDid !== entry.req.did
   if (partial) {
     return (
-      <div data-testid="receipt" data-state="partial" className="num mt-2 rounded-[10px] bg-amber-soft px-3 py-[9px] text-[12.5px] text-amber">
-        <span aria-hidden>▲ </span>
+      <div data-testid="receipt" data-state="partial" className="num mt-3 rounded-inner bg-amber-soft px-3 py-2.5 text-caption text-ink">
+        <span aria-hidden className="text-amber">▲ </span>
         部分写入：已记 {written}/{need} 条
         <br />
         你选的是：{mine}。这张卡还不算记完。
@@ -125,8 +126,8 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
   }
   const seqText = r.n > 1 ? (last - r.seq === r.n - 1 ? `第 ${r.seq} 到 ${last} 条（共 ${r.n} 条）` : `第 ${r.seq} 条起，共 ${r.n} 条`) : `第 ${r.seq} 条`
   return (
-    <div data-testid="receipt" data-state="sent" className="num mt-2 rounded-[10px] bg-accent-soft px-3 py-[9px] text-[12.5px] text-ink">
-      <span aria-hidden>{differs ? '▲ ' : '✓ '}</span>
+    <div data-testid="receipt" data-state="sent" className="num mt-3 rounded-inner bg-accent-soft px-3 py-2.5 text-caption text-ink">
+      <span aria-hidden className={differs ? 'text-amber' : 'text-accent'}>{differs ? '▲ ' : '✓ '}</span>
       {differs ? '账本里已有一条（这次选的没有写入）' : '已记录'} · {seqText} · {r.hash}
       <br />
       {at ? `北京 ${beijingHm(at)}` : r.recorded_at} · {timing} · {r.seen ? '已有显示回执' : '没有看到显示回执'}
@@ -145,11 +146,56 @@ export function ReceiptBlock({ entry, expectedN }: { entry: RecordEntry; /** 合
         <>
           <br />
           <span data-testid="replay-differs">
-            <span aria-hidden>▲ </span>
+            <span aria-hidden className="text-amber">▲ </span>
             账本里第一次记的是"{ledgerDid}"，和这次选的不一样。账本以第一次为准，这次选的没有写入。要改成这次选的，请重新记一次（会用新的编号）。
           </span>
         </>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * 卡片标题。单只票：名称为主、带交易所后缀的代码为辅，动作单独一枚标签；
+ * 合并卡：总条数放大，买、卖分成两组。读屏读到的是完整的一句（card.title）。
+ */
+function CardTitle({ card }: { card: UiCard }) {
+  const s = card.show
+  if (s.kind === 'merged') {
+    return (
+      <div className="mt-1.5" data-testid="card-title">
+        <span className="sr-only">{card.title}</span>
+        <div aria-hidden className="text-section text-ink">
+          合并 <span className="num">{card.n_items}</span> 条
+        </div>
+        <div aria-hidden className="num mt-2 flex items-stretch gap-2" data-testid="merged-split">
+          <span className="flex-1 rounded-inner bg-raised px-3 py-2">
+            <span className="block text-micro text-sub">买</span>
+            <span className="text-[20px] font-bold leading-7 text-ink">{s.buy}</span>
+          </span>
+          <span className="flex-1 rounded-inner bg-muted px-3 py-2">
+            <span className="block text-micro text-sub">卖</span>
+            <span className="text-[20px] font-bold leading-7 text-ink">{s.sell}</span>
+          </span>
+          {s.other > 0 ? (
+            <span className="flex-1 rounded-inner bg-muted px-3 py-2">
+              <span className="block text-micro text-sub">其他</span>
+              <span className="text-[20px] font-bold leading-7 text-ink">{s.other}</span>
+            </span>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="mt-1.5 flex items-start justify-between gap-2" data-testid="card-title">
+      <span className="sr-only">{card.title}</span>
+      <span aria-hidden className="min-w-0">
+        <StockName name={s.name} ticker={s.ticker} />
+      </span>
+      <span aria-hidden className="shrink-0 rounded-full bg-accent-soft px-2.5 py-0.5 text-caption font-medium text-accent">
+        {s.act}
+      </span>
     </div>
   )
 }
@@ -219,26 +265,31 @@ export function TodayCard({
       data-testid="today-card"
       data-item={card.item_id}
       data-merged={card.merged ? '1' : '0'}
-      className={'mx-3 my-1.5 rounded-xl border border-line bg-paper px-3 py-2.5 ' + (stale ? 'opacity-70' : '')}
+      className={'mx-gutter my-3 rounded-card bg-surface p-4 shadow-card ' + (stale ? 'opacity-70' : '')}
     >
-      <div className="flex justify-between gap-2 text-xs text-sub">
-        <span>{SECTION_NAME[card.section]}</span>
-        <span>{right}</span>
+      <div className="flex items-center justify-between gap-2 text-caption">
+        <span className="inline-flex items-center gap-1.5 font-medium text-sub">
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${card.section === 'personal_diagnosis' ? 'bg-amber-mark' : 'bg-accent'}`} />
+          {SECTION_NAME[card.section]}
+        </span>
+        <span className="num text-faint">{right}</span>
       </div>
-      <div className="mb-0.5 mt-[3px] font-semibold">{card.title}</div>
-      {card.rationale ? <p className="my-0.5 text-[13px] text-sub">{card.rationale}</p> : null}
+      <CardTitle card={card} />
+      {card.rationale ? <p className="mb-0 mt-1 text-body text-sub">{card.rationale}</p> : null}
       {card.merged ? (
-        <p className="my-0.5 text-[13px] text-sub">合并卡：点一次，对这 {card.n_items} 条各记一条同样的决定。</p>
+        <p className="mb-0 mt-1 text-caption text-sub">合并卡：点一次，对这 {card.n_items} 条各记一条同样的决定。</p>
       ) : null}
-      <p className="my-0.5 text-[13px]">
-        {card.labels.map((l) => (
-          <StatusPill key={l} text={l} />
-        ))}
-        {card.drift ? <StatusPill text="冻结后来源变过" tone="amber" /> : null}
-        {card.evidence_count !== null ? <span className="mr-2.5 text-[12.5px] text-accent">证据 {card.evidence_count} ›</span> : null}
-      </p>
+      {card.labels.length > 0 || card.drift || card.evidence_count !== null ? (
+        <p className="mb-0 mt-2 flex flex-wrap items-center gap-y-1 text-caption">
+          {card.labels.map((l) => (
+            <StatusPill key={l} text={l} />
+          ))}
+          {card.drift ? <StatusPill text="冻结后来源变过" tone="amber" /> : null}
+          {card.evidence_count !== null ? <span className="mr-2.5 font-medium text-accent">证据 {card.evidence_count} ›</span> : null}
+        </p>
+      ) : null}
       {card.my_status !== '未记录' && !hasEntries ? (
-        <p className="my-0.5 text-[13px] text-sub" data-testid="my-status">
+        <p className="mb-0 mt-2 text-body text-sub" data-testid="my-status">
           {partialBefore
             ? card.recorded_items !== null && card.total_items !== null
               ? `部分写入：已记 ${card.recorded_items}/${card.total_items} 条，这张卡还不算记完`
@@ -252,33 +303,34 @@ export function TodayCard({
       ))}
 
       {card.noRecord ? (
-        <p className="my-1 text-[13px] text-sub" data-testid="no-record">
+        <p className="mb-0 mt-2 rounded-inner bg-muted px-3 py-2 text-caption text-sub" data-testid="no-record">
           {card.noRecord}
         </p>
       ) : null}
       {blockedReason && !card.noRecord ? (
-        <p className="my-1 text-[13px] text-sub" data-testid="blocked-reason">
+        <p className="mb-0 mt-2 rounded-inner bg-muted px-3 py-2 text-caption text-sub" data-testid="blocked-reason">
           {blockedReason}
         </p>
       ) : null}
       {!blockedReason && afterVisible ? (
-        <p className="my-1 text-[13px] text-amber">现在记录会标为结果可见后。</p>
+        <p className="mb-0 mt-2 text-caption text-amber">现在记录会标为结果可见后。</p>
       ) : null}
       {!blockedReason && offline ? (
-        <p className="my-1 text-[13px] text-sub">可以先点。联网后自动提交，时刻以电脑收到为准，可能成为 late。</p>
+        <p className="mb-0 mt-2 text-caption text-sub">可以先点。联网后自动提交，时刻以电脑收到为准，可能成为 late。</p>
       ) : null}
 
       {card.noRecord ? null : showButtons ? (
         <>
-          <div className="mt-2 text-xs text-sub">你实际做了什么</div>
-          <div className="mt-1 flex gap-1.5">
+          <div className="mt-3.5 text-caption font-medium text-sub">你实际做了什么</div>
+          {/* 三个按钮等宽、同样式，没有哪个是默认的 */}
+          <div className="mt-1.5 grid grid-cols-3 gap-2" role="group" aria-label="你实际做了什么">
             {(['照做', '不照做', '部分照做'] as Did[]).map((d) => (
               <button
                 key={d}
                 type="button"
                 disabled={disabled}
                 onClick={() => pick(d)}
-                className="flex-1 rounded-lg border border-line bg-soft py-2 text-center text-[13px] disabled:opacity-45"
+                className="rounded-full border border-line bg-muted py-2.5 text-center text-body font-medium text-ink active:bg-accent-soft disabled:opacity-45"
               >
                 {d}
               </button>
@@ -286,18 +338,18 @@ export function TodayCard({
           </div>
         </>
       ) : (
-        <button type="button" onClick={() => setAgain(true)} className="mt-2 text-[12.5px] text-accent">
+        <button type="button" onClick={() => setAgain(true)} className="mt-3 text-caption font-medium text-accent">
           改主意了？再记一条 ›
         </button>
       )}
-      {hasEntries ? <p className="mt-1 text-xs text-sub">账本只追加。再记一条时两条都保留。</p> : null}
+      {hasEntries ? <p className="mb-0 mt-1.5 text-micro text-faint">账本只追加。再记一条时两条都保留。</p> : null}
       {canOverride && !lateOverride && showButtons ? (
-        <button type="button" onClick={() => setLateOverride(true)} className="mt-1 text-[12.5px] text-accent">
+        <button type="button" onClick={() => setLateOverride(true)} className="mt-2 text-caption font-medium text-accent">
           仍要记为 late ›
         </button>
       ) : null}
       {canOverride && lateOverride ? (
-        <p className="mt-1 text-xs text-sub">记录前会先对你现在看到的这一版发一条显示回执。</p>
+        <p className="mb-0 mt-1.5 text-caption text-sub">记录前会先对你现在看到的这一版发一条显示回执。</p>
       ) : null}
     </div>
   )

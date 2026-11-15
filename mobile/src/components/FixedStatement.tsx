@@ -6,11 +6,11 @@ import { FIXED_STATEMENT } from '../copy/words'
 
 export function FixedStatement() {
   return (
-    <div role="note" data-testid="fixed-statement" className="mx-3 my-1.5 rounded-[10px] border border-line bg-grey-soft px-3 py-[9px] text-[12.5px] text-ink">
-      <span aria-hidden className="mr-1.5">
+    <div role="note" data-testid="fixed-statement" className="mx-gutter my-2.5 flex gap-2.5 rounded-btn bg-raised px-3.5 py-3 text-caption text-ink">
+      <span aria-hidden className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface text-[12px] font-bold text-accent">
         ※
       </span>
-      {FIXED_STATEMENT}
+      <span>{FIXED_STATEMENT}</span>
     </div>
   )
 }

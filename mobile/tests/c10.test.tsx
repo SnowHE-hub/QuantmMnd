@@ -1,0 +1,311 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import App from '../src/App'
+import { barPct, stackParts } from '../src/components/charts'
+import { amountHit } from '../src/contract/privacy'
+import type { PaperSummary, StockDoc, UsersDecisions } from '../src/contract/types'
+import { holdingsView, parseHoldings } from '../src/data/holdings'
+import type { Bundle } from '../src/data/snapshot'
+import { EXAMPLE } from '../src/fixtures'
+import { exampleHoldings } from '../src/fixtures/b5'
+import { exCode } from '../src/fixtures/codes'
+import { Candidates } from '../src/pages/Candidates'
+import { Decisions } from '../src/pages/Decisions'
+import { Holdings } from '../src/pages/Holdings'
+import { Paper, pct } from '../src/pages/Paper'
+import { StockDetail } from '../src/pages/StockDetail'
+import { NOW_OK, ONLINE, P, ZONE, clockOf, modelOf, phoneAt } from './helpers'
+
+// C10：整体视觉改版。只改呈现层；这里守住改版带进来的几条规矩：
+//   一、颜色：令牌里没有红、绿；分类色板在色盲模拟下相邻可分；组件里不写死颜色；深浅两套分开设计。
+//   二、图形和数字一致：条形的长度、读屏标签、"查看数字"表、旁边写的数，来自同一个值。
+//   三、股票一律"名称 + 带交易所后缀的代码"，名称在前。
+//   四、底部导航五项各有图标，选中态明显；今日概览卡的数字和下面的卡片对得上。
+
+const root = join(__dirname, '..')
+const props = (b: Bundle, now = NOW_OK) => ({ bundle: b, clock: clockOf(b, now), sync: ONLINE, localZone: ZONE })
+const data = <T,>(b: Bundle, tree: string, name: string) => (JSON.parse(b.files[`${P}/${tree}/${name}`]) as { data: T }).data
+const widthOf = (el: Element) => parseFloat((el as HTMLElement).style.width)
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
+
+beforeEach(() => cleanup())
+
+// ============================================================================ 一、颜色
+// OKLab（Björn Ottosson）和色盲模拟矩阵（Machado 2009，严重度 1.0），在线性 sRGB 上算
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const rgb = (h: string) => [1, 3, 5].map((i) => lin(parseInt(h.slice(i, i + 2), 16) / 255))
+function oklab([r, g, b]: number[]): number[] {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
+}
+const CVD: Record<string, number[][]> = {
+  protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+  tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+}
+const sim = (c: number[], k: string) => (k === 'none' ? c : CVD[k].map((row) => Math.min(1, Math.max(0, row[0] * c[0] + row[1] * c[1] + row[2] * c[2]))))
+const dE = (a: string, b: string, k: string) => Math.hypot(...oklab(sim(rgb(a), k)).map((x, i) => x - oklab(sim(rgb(b), k))[i])) * 100
+function hueChroma(h: string): [number, number] {
+  const [, a, b] = oklab(rgb(h))
+  return [((Math.atan2(b, a) * 180) / Math.PI + 360) % 360, Math.hypot(a, b)]
+}
+
+const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8')
+function tokens(block: string): Record<string, string> {
+  return Object.fromEntries([...block.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\b/gi)].map((m) => [m[1], m[2].toLowerCase()]))
+}
+const LIGHT = tokens(css.slice(css.indexOf(':root {'), css.indexOf('DARK-BEGIN')))
+const DARK = tokens(css.slice(css.indexOf('DARK-BEGIN'), css.indexOf('DARK-END')))
+
+describe('C10 颜色令牌', () => {
+  it('深浅两套都定义了同一组令牌，并且是分开设计的（不是同一套，也不是简单反色）', () => {
+    expect(Object.keys(LIGHT).length).toBeGreaterThan(20)
+    expect(Object.keys(DARK).sort()).toEqual(Object.keys(LIGHT).sort())
+    const inv = (h: string) => '#' + [1, 3, 5].map((i) => (255 - parseInt(h.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')
+    let same = 0
+    let inverted = 0
+    for (const k of Object.keys(LIGHT)) {
+      if (LIGHT[k] === DARK[k]) same += 1
+      if (inv(LIGHT[k]) === DARK[k]) inverted += 1
+    }
+    expect([same, inverted]).toEqual([0, 0])
+    // 三层背景：页面底色、卡片、强调块，各不相同
+    for (const t of [LIGHT, DARK]) expect(new Set([t.bg, t.surface, t.raised]).size).toBe(3)
+  })
+
+  it('不用红绿：深浅两套的每个颜色，OKLab 色相都不在红区或绿区（有彩度时）', () => {
+    for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
+      for (const [k, h] of Object.entries(t)) {
+        const [hue, c] = hueChroma(h)
+        const red = c > 0.05 && (hue < 45 || hue > 330)
+        const green = c > 0.05 && hue > 110 && hue < 180
+        expect([name, k, h, red, green]).toEqual([name, k, h, false, false])
+      }
+    }
+  })
+
+  it('分类色板：深浅两套各 6 色，相邻两色在正常和三种色盲模拟下 OKLab 距离（乘 100）都不小于 8', () => {
+    for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
+      const pal = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((k) => t[k])
+      expect(pal.every(Boolean)).toBe(true)
+      for (const k of ['none', 'protan', 'deutan', 'tritan']) {
+        for (let i = 0; i + 1 < pal.length; i++) {
+          const d = dE(pal[i], pal[i + 1], k)
+          expect([name, k, `c${i + 1}-c${i + 2}`, d >= 8]).toEqual([name, k, `c${i + 1}-c${i + 2}`, true])
+        }
+      }
+    }
+  })
+
+  it('tailwind 的颜色只引用 CSS 变量，默认色板整个换掉', () => {
+    const cfg = readFileSync(join(root, 'tailwind.config.js'), 'utf8')
+    const colors = cfg.slice(cfg.indexOf('colors: {'), cfg.indexOf('extend: {'))
+    expect(colors).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i)
+    expect(colors).toContain("bg: v('bg')")
+    // 默认色板没有 extend 进来：colors 写在 theme 下，不在 extend 里
+    expect(cfg.indexOf('colors: {')).toBeLessThan(cfg.indexOf('extend: {'))
+  })
+
+  it('组件里不写死颜色：没有十六进制、rgb()、默认色板的类名', () => {
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const n of readdirSync(dir)) {
+        const p = join(dir, n)
+        if (statSync(p).isDirectory()) walk(p, out)
+        else if (/\.tsx$/.test(n)) out.push(p)
+      }
+      return out
+    }
+    const bad = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|\b(bg|text|border|fill|stroke|from|to|ring)-(white|black|gray|slate|zinc|neutral|stone|red|orange|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|amber-\d)/
+    const files = walk(join(root, 'src'))
+    expect(files.length).toBeGreaterThan(20)
+    for (const f of files) {
+      const hit = readFileSync(f, 'utf8').match(bad)
+      expect([f, hit ? hit[0] : null]).toEqual([f, null])
+    }
+  })
+})
+
+// ============================================================================ 二、图形和数字一致
+describe('C10 图形和数字一致', () => {
+  it('barPct：按 max 算百分比，夹在 0 到 100', () => {
+    expect([barPct(25, 100), barPct(3, 4), barPct(150, 100), barPct(-5, 100), barPct(5, 0)]).toEqual([25, 75, 100, 0, 0])
+  })
+
+  it('纸面：三档超额的条形，数值、长度（零在中间，半边按最大绝对值）、旁边的数、查看数字表都对得上', () => {
+    const d = data<PaperSummary>(EXAMPLE.OK, 'judge', 'paper_summary.json')
+    render(<Paper {...props(EXAMPLE.OK)} />)
+    const names = Object.keys(d.tiers).sort()
+    const vals = names.map((k) => d.tiers[k].account_minus_control as number)
+    const maxAbs = Math.max(...vals.map(Math.abs))
+    const bars = screen.getAllByTestId('excess-bar')
+    expect(bars).toHaveLength(names.length)
+    bars.forEach((b, i) => {
+      const v = vals[i]
+      expect(Number(b.getAttribute('data-value'))).toBe(v)
+      const fill = b.querySelector('[data-bar]') as HTMLElement
+      expect(near(widthOf(fill), (Math.abs(v) / maxAbs) * 50)).toBe(true)
+      // 正的往右长、负的往左长
+      expect(v >= 0 ? fill.style.left : fill.style.right).toBe('50%')
+      expect(b.getAttribute('aria-label')).toContain(pct(v))
+      expect(b.parentElement!.textContent).toContain(pct(v))
+      expect(b.parentElement!.textContent).toContain(v > 0 ? '▲' : '▼')
+    })
+    const rows = within(screen.getByTestId('excess-numbers')).getAllByRole('row').slice(1)
+    rows.forEach((r, i) => expect(r.textContent).toContain(pct(vals[i])))
+    // 每档卡片上的大数字也是同一个值
+    screen.getAllByTestId('paper-tier').forEach((c, i) => expect(c.textContent).toContain(pct(vals[i])))
+  })
+
+  it('个股详情：四维的分数条长度 = 分数 / 100；不给分的一维只画虚线轨道；查看数字表的分数相同', () => {
+    const t = exCode(50)
+    const file = `${P}/research/stock_${t.toLowerCase().replace('.', '_')}.json`
+    const doc = (JSON.parse(EXAMPLE.OK.files[file]) as { data: StockDoc }).data
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={t} onBack={() => undefined} />)
+    const dims = Object.values(doc.pillars!.dims)
+    const scored = dims.filter((x) => x.score !== null)
+    const bars = screen.getAllByTestId('pillar-bar')
+    expect(bars).toHaveLength(scored.length)
+    for (const b of bars) {
+      const v = Number(b.getAttribute('data-value'))
+      expect(scored.map((x) => x.score)).toContain(v)
+      expect(near(widthOf(b.querySelector('[data-bar]')!), v)).toBe(true)
+      expect(b.closest('[data-testid="pillar"]')!.textContent).toContain(`${v.toFixed(1)} 分`)
+    }
+    expect(screen.getAllByTestId('hbar-empty')).toHaveLength(dims.length - scored.length)
+    const rows = within(screen.getByTestId('pillar-numbers')).getAllByRole('row').slice(1)
+    expect(rows.map((r) => r.children[1].textContent)).toEqual(
+      ['fundamental', 'price', 'flow', 'events'].filter((k) => k in doc.pillars!.dims).map((k) => (doc.pillars!.dims[k].score === null ? '不给分' : doc.pillars!.dims[k].score!.toFixed(1))),
+    )
+    // 子项贡献：每一维里最大的一条是满格，其余按比例
+    for (const p of screen.getAllByTestId('pillar')) {
+      const ds = within(p).queryAllByTestId('driver-bar')
+      if (ds.length === 0) continue
+      const vs = ds.map((x) => Number(x.getAttribute('data-value')))
+      const m = Math.max(...vs.map(Math.abs))
+      ds.forEach((x, i) => expect(near(widthOf(x.querySelector('[data-bar]')!), (Math.abs(vs[i]) / m) * 100)).toBe(true))
+    }
+  })
+
+  it('我的持仓：堆叠条各段的值和长度 = 占比；只画占比，没有金额', () => {
+    const p = parseHoldings(exampleHoldings(P, NOW_OK))
+    const doc = p.ok ? p.doc : null
+    render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
+    const rows = doc!.data!.page.holdings.filter((r) => r.weight_pct !== null)
+    const sum = rows.reduce((a, r) => a + (r.weight_pct as number), 0)
+    const segs = Array.from(screen.getByTestId('holdings-stack').querySelectorAll('[data-bar]'))
+    expect(segs.map((s) => s.getAttribute('data-key'))).toEqual(rows.map((r) => r.ticker))
+    segs.forEach((s, i) => {
+      expect(Number(s.getAttribute('data-value'))).toBe(rows[i].weight_pct)
+      expect(near(widthOf(s), ((rows[i].weight_pct as number) / Math.max(100, sum)) * 100)).toBe(true)
+    })
+    const label = screen.getByTestId('holdings-stack').getAttribute('aria-label')!
+    for (const r of rows) expect(label).toContain(`${(r.weight_pct as number).toFixed(1)}%`)
+    expect(amountHit(screen.getByTestId('holdings').textContent!)).toBe(false)
+  })
+
+  it('堆叠条超过五段：前五段各一色，其余并成一段，值是合计', () => {
+    const items = Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `示例${i}`, value: 10 + i }))
+    const parts = stackParts(items)
+    expect(parts.map((p) => p.cls)).toEqual(['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5', 'bg-c6'])
+    expect(parts[5]).toMatchObject({ key: '__rest', label: '其余 3 只', value: 15 + 16 + 17 })
+  })
+
+  it('决策日志：每天的进度条 = 结果可见前已记 / 已记录，旁边写的分数相同', () => {
+    const d = data<UsersDecisions>(EXAMPLE.OK, 'me', 'decisions.json')
+    render(<Decisions {...props(EXAMPLE.OK)} secure="ok" records={{}} />)
+    const days = screen.getAllByTestId('decision-day')
+    expect(days).toHaveLength(d.days.length)
+    days.forEach((el, i) => {
+      const x = d.days[i]
+      expect(within(el).getByTestId('day-progress-text').textContent).toBe(`${x.before_visible}/${x.recorded}`)
+      if (x.recorded > 0) {
+        const bar = within(el).getByTestId('day-progress')
+        expect([Number(bar.getAttribute('data-value')), Number(bar.getAttribute('data-max'))]).toEqual([x.before_visible, x.recorded])
+        expect(near(widthOf(bar.querySelector('[data-bar]')!), (x.before_visible / x.recorded) * 100)).toBe(true)
+        expect(bar.getAttribute('aria-label')).toBe(`结果可见前已记 ${x.before_visible}/${x.recorded}`)
+      }
+    })
+  })
+
+  it('每个图形都有读屏标签', () => {
+    for (const ui of [<Paper key="p" {...props(EXAMPLE.OK)} />, <StockDetail key="s" {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />]) {
+      cleanup()
+      render(ui)
+      const imgs = screen.getAllByRole('img')
+      expect(imgs.length).toBeGreaterThan(2)
+      for (const x of imgs) expect((x.getAttribute('aria-label') ?? '').length).toBeGreaterThan(2)
+    }
+  })
+})
+
+// ============================================================================ 三、股票的写法
+describe('C10 股票：名称 + 带交易所后缀的代码，名称在前', () => {
+  const SHAPE = /\d{6}\.(SH|SZ|BJ)/
+  it('候选：每只的名称在代码前面，代码带后缀', () => {
+    render(<Candidates {...props(EXAMPLE.OK)} onOpen={() => undefined} />)
+    for (const c of screen.getAllByTestId('candidate')) {
+      const s = within(c).getByTestId('stock-name').textContent!
+      const m = s.match(SHAPE)
+      expect(m).not.toBeNull()
+      expect(s.indexOf('示例')).toBeLessThan(s.indexOf(m![0]))
+    }
+  })
+
+  it('今日卡片：单只票的标题和读屏句子都是名称在前', () => {
+    render(<App />)
+    const names = screen.getAllByTestId('stock-name')
+    expect(names.length).toBeGreaterThan(0)
+    for (const n of names) expect(n.textContent).toMatch(/^示例\S*\s?\d{6}\.(SH|SZ|BJ)$/)
+    for (const c of modelOf(EXAMPLE.OK, NOW_OK).cards.filter((x) => x.show.kind === 'stock')) expect(c.title).toMatch(/^示例\S* \d{6}\.(SH|SZ|BJ) · /)
+  })
+
+  it('个股详情的标题：名称为主，代码为辅', () => {
+    render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(52)} onBack={() => undefined} />)
+    const h = screen.getByRole('heading')
+    expect(h.textContent).toBe(`示例52${exCode(52)}`)
+  })
+
+  it('我的持仓：名称列在代码列前面', () => {
+    const p = parseHoldings(exampleHoldings(P, NOW_OK))
+    const doc = p.ok ? p.doc : null
+    render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
+    const r = screen.getAllByTestId('holding-row')[0]
+    expect(Array.from(r.children).map((x) => x.textContent)).toEqual(['示例甲', '600000.SH', '46.2%', '31 天', '坚定持有'])
+  })
+})
+
+// ============================================================================ 四、导航和今日概览
+describe('C10 底部导航和今日概览卡', () => {
+  it('底部导航五项，各有一个图标，选中的那一项有 aria-current 和强调色', () => {
+    render(<App />)
+    const tabs = Array.from(screen.getByRole('navigation').querySelectorAll('button'))
+    expect(tabs.map((b) => b.textContent)).toEqual(['今日', '账本', '决策', '裁判', '我'])
+    for (const b of tabs) expect(b.querySelectorAll('svg')).toHaveLength(1)
+    const on = () => tabs.filter((b) => b.getAttribute('aria-current') === 'page')
+    expect(on().map((b) => b.textContent)).toEqual(['今日'])
+    expect(on()[0].className).toContain('text-accent')
+    fireEvent.click(tabs[2])
+    expect(on().map((b) => b.textContent)).toEqual(['决策'])
+    expect(tabs[0].className).not.toContain('text-accent')
+  })
+
+  it('概览卡：待决定的条数等于下面的卡片数，倒计时放大显示', () => {
+    render(<App />)
+    const n = screen.getAllByTestId('today-card').length
+    expect(within(screen.getByTestId('today-pending')).getByText(String(n))).toBeTruthy()
+    expect(screen.getByTestId('today-countdown').textContent).toContain('距结果可见 ')
+  })
+
+  it('合并卡：买和卖分成两组，条数和文件里的一致', () => {
+    render(<App />)
+    const split = screen.getByTestId('merged-split')
+    const m = modelOf(EXAMPLE.OK, NOW_OK).cards.find((c) => c.merged)!
+    expect(m.show).toMatchObject({ kind: 'merged', buy: 16, sell: 14 })
+    expect(split.children).toHaveLength(2)
+    expect(Array.from(split.children).map((x) => x.textContent)).toEqual(['买16', '卖14'])
+  })
+})
