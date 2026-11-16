@@ -569,14 +569,14 @@ describe('S5：记录流程三个选项等大、没有默认项', () => {
 })
 
 describe('S6、S7、S8、S13：陈旧、失败、离线', () => {
-  it('S6 陈旧：横幅 1 条写明是哪天的、今天该看到哪天、更新后才能记录；卡片有左边线、没有"陈旧"字样、不调透明度', async () => {
+  it('S6 陈旧：横幅 1 条写明是哪天的、今天该看到哪天、现在记录会标为补记；卡片有左边线、没有"陈旧"字样、不调透明度', async () => {
     render(<App />)
     scenario('陈旧（电脑标的）')
     await go('今日', 'sub-todo')
     const banners = Array.from(document.body.querySelectorAll('[data-banner]'))
     expect(banners).toHaveLength(1)
     expect(banners[0].textContent).toContain('这是 11-20 的内容，不是今天的')
-    expect(banners[0].textContent).toContain('今天应该看到 11-23。更新后才能记录。')
+    expect(banners[0].textContent).toContain('今天应该看到 11-23。现在记录会标为补记。')
     const cards = screen.getAllByTestId('today-card')
     expect(cards.length).toBeGreaterThan(0)
     for (const c of cards) {

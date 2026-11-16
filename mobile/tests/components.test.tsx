@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Bar, EmptyState, ErrorState, SectionStateRow, StatusPill, StatusTag, errorSpec, offlineSpec, staleSpec } from '../src/components/status'
 import { Banner, Empty, PageBanner, RANK, ShellBanners, pickBanner, type BannerSpec } from '../src/components/ui'
@@ -61,9 +61,16 @@ describe('陈旧横幅', () => {
     // 没说"更新后才能记录"：那句只给今日页
     expect(el.textContent).not.toContain('才能记录')
   })
-  it('今日页的陈旧横幅多一句：更新后才能记录', () => {
-    render(<Banner spec={staleSpec('2026-11-20', '2026-11-23', true)} />)
+  it('今日页的陈旧横幅多一句，跟着卡上的入口走（D21）：没过截止的等更新，已过截止的是补记', () => {
+    render(<Banner spec={staleSpec('2026-11-20', '2026-11-23', 'wait')} />)
     expect(screen.getByTestId('stale-bar').textContent).toContain('今天应该看到 11-23。更新后才能记录。')
+    cleanup()
+    render(<Banner spec={staleSpec('2026-11-20', '2026-11-23', 'late')} />)
+    expect(screen.getByTestId('stale-bar').textContent).toContain('今天应该看到 11-23。现在记录会标为补记。')
+    expect(screen.getByTestId('stale-bar').textContent).not.toContain('更新后才能记录')
+    cleanup()
+    render(<Banner spec={staleSpec('2026-11-20', '2026-11-23', 'both')} />)
+    expect(screen.getByTestId('stale-bar').textContent).toContain('没过截止的更新后才能记录，已过截止的现在记录会标为补记。')
   })
   it('不知道今天该看到哪天：只说这是哪天的内容', () => {
     render(<Banner spec={staleSpec('2026-11-20', null)} />)

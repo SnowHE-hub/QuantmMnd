@@ -32,14 +32,20 @@ export function StatusTag({ status, reason }: { status: Status; asOf?: string | 
 
 // ---------------------------------------------------------------------------- 横幅的候选
 
-/** 陈旧：这是哪一天的内容、是不是今天的、今天应该看到哪天。canRecord 为假时写"更新后才能记录"（今日页） */
-export function staleSpec(asOf: string | null, expected: string | null, recordNote = false): BannerSpec {
+/**
+ * 陈旧：这是哪一天的内容、是不是今天的、今天应该看到哪天。
+ * recordNote（今日页）：后半句跟着卡上的入口走（D21）。已过截止的卡是"补记"，写"现在记录会标为补记"；
+ * 没过截止的卡是禁用的"数据未更新"，写"更新后才能记录"；两种都有就两句并成一句。
+ */
+export function staleSpec(asOf: string | null, expected: string | null, recordNote: false | 'late' | 'wait' | 'both' = false): BannerSpec {
+  // 今日页多出的那一句要和卡上的入口说同一件事：已过截止的卡是"补记"，没过截止的卡要等数据更新
+  const note = recordNote === 'late' ? '现在记录会标为补记。' : recordNote === 'wait' ? '更新后才能记录。' : recordNote === 'both' ? '没过截止的更新后才能记录，已过截止的现在记录会标为补记。' : ''
   return {
     id: 'stale-bar',
     kind: 'warn',
     rank: RANK.stale,
     title: `这是 ${md(asOf)} 的内容，不是今天的`,
-    text: `${expected ? `今天应该看到 ${md(expected)}。` : ''}${recordNote ? '更新后才能记录。' : ''}` || undefined,
+    text: `${expected ? `今天应该看到 ${md(expected)}。` : ''}${note}` || undefined,
   }
 }
 

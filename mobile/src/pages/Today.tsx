@@ -199,9 +199,13 @@ export function Today({
   const incomplete = model.sectionRows.length > 0
   const amt = secure === 'ok' ? amount : undefined
 
+  // 陈旧横幅的后半句跟着卡上的入口走（D21）：有"补记"的写补记，有禁用的"数据未更新"的写更新后才能记
+  const lateCards = cards.some((c) => c.noRecord === null && !c.recordable.can && c.stateKnown)
+  const waitCards = cards.some((c) => c.noRecord === null && c.recordable.can)
+  const staleNote = lateCards && waitCards ? 'both' : lateCards ? 'late' : 'wait'
   // 一页最多一条横幅：陈旧 > 离线 > 其他（晚到、个人内容没显示）。同一件事只说一遍，卡片上不再重复
   const banners: (BannerSpec | null)[] = [
-    stale ? staleSpec(view.asOf, view.expected, true) : null,
+    stale ? staleSpec(view.asOf, view.expected, staleNote) : null,
     offlineSpec(sync, localZone, !stale),
     model.late ? { id: 'late-bar', kind: 'warn', rank: RANK.other, title: '今天的数据到得晚', text: '结果已经可见，现在记的不计入主指标。' } : null,
     hidden > 0 ? { id: 'secure-hidden', kind: 'warn', rank: RANK.other, title: `有 ${hidden} 项个人内容没显示`, text: secure === 'pending' ? '正在确认可以显示个人内容。' : '解锁后可见。' } : null,

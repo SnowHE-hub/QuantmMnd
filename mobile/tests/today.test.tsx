@@ -316,7 +316,7 @@ describe('今日页：收盘之后、应到时刻之前', () => {
     document.body.innerHTML = ''
     show(EXAMPLE.OK, { now: '2026-11-27T04:30:00+08:00' })
     expect(view()).toBe('stale')
-    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-25 的内容，不是今天的今天应该看到 11-26。更新后才能记录。')
+    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-25 的内容，不是今天的今天应该看到 11-26。现在记录会标为补记。')
   })
 })
 
@@ -326,7 +326,7 @@ describe('今日页：陈旧', () => {
     const root = screen.getByTestId('today')
     expect(root.dataset.view).toBe('stale')
     expect(root.firstElementChild).toBe(screen.getByTestId('stale-bar'))
-    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-20 的内容，不是今天的今天应该看到 11-23。更新后才能记录。')
+    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-20 的内容，不是今天的今天应该看到 11-23。现在记录会标为补记。')
     expect(screen.getByTestId('today-countdown').textContent).toBe('等待今天的数据最后同步 11-23 05:12')
     // 陈旧时概览卡左边不是 t1 的大数字
     expect(screen.getByTestId('today-countdown').querySelector('.text-t1')).toBeNull()
@@ -347,7 +347,7 @@ describe('今日页：陈旧', () => {
   it('Judge C-1：电脑关机几天，快照自己两个日期相等，手机照样判陈旧，按钮置灰', () => {
     show(EXAMPLE.OK, { now: '2026-12-01T10:00:00+08:00' })
     expect(view()).toBe('stale')
-    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-25 的内容，不是今天的今天应该看到 11-30。更新后才能记录。')
+    expect(screen.getByTestId('stale-bar').textContent).toBe('这是 11-25 的内容，不是今天的今天应该看到 11-30。现在记录会标为补记。')
     // 卡片都已过截止：入口写"补记"，不是普通的"记录"
     for (const c of cards()) {
       expect(entryOf(c)).toEqual({ kind: 'late', text: '补记', disabled: false })

@@ -228,3 +228,17 @@ describe('P3-14a：页脚下不再单独挂着"数据说明"', () => {
     expect(sheet.textContent).toContain('三档纸面账户用化名')
   })
 })
+
+describe('P3-14c（D21）：陈旧横幅和"补记"不再矛盾', () => {
+  it('今日页陈旧：横幅写"现在记录会标为补记"，不写"更新后才能记录"', async () => {
+    render(<App />)
+    scenario('陈旧（电脑标的）')
+    await go('今日', 'sub-todo')
+    const b = screen.getByTestId('stale-bar')
+    expect(b.textContent).toContain('这是 11-20 的内容，不是今天的')
+    expect(b.textContent).toContain('今天应该看到 11-23。现在记录会标为补记。')
+    expect(document.body.textContent).not.toContain('更新后才能记录')
+    // 卡上的入口和横幅说的是同一件事
+    for (const r of screen.getAllByTestId('card-record')) expect(r.textContent).toBe('补记')
+  })
+})
