@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import gc
 import http.client
 import ipaddress
@@ -361,9 +362,10 @@ def test_gw_d7_j10_tls_sockets_are_closed_explicitly(start, certs):
 
 def test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline(start, certs):
     """响应有总时限（Judge GW-D7 P3-4）：客户端每 0.2 秒只读 16 KB，32 MB 的响应读不完；
-    响应时限 1.5 秒，服务端到点断开、归还名额。没有总时限时，每块都在 15 秒内有进展，名额会一直占着。"""
+    响应时限 1.5 秒，服务端到点断开、归还名额。没有总时限时，每块都在 15 秒内有进展，名额会一直占着。
+    最低速率给到每秒 64 MiB：32 MB 按字节数算只有 0.5 秒，比 1.5 秒短，所以这里起作用的就是 1.5 秒（按字节数放宽另有两条测试）。"""
     size = 32 * 1024 * 1024
-    r = start(body=b"z" * size, response_s=1.5)
+    r = start(body=b"z" * size, response_s=1.5, response_bps=64 * 1024 * 1024)
     t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
     r.socks.append(t)
     t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -391,6 +393,126 @@ def test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline(start, certs):
         stop.set()
         th.join(3)
     assert get(r, certs)[0] == 200
+
+
+# ---------------------------------------------------------------------------- Judge GW-D7 复核（6fe8785）：存活变异 K1、K2、K9、K10
+def test_gw_d7_k1_keep_alive_responses_each_get_a_fresh_write_deadline(start, certs):
+    """响应总时限 1 秒；同一个保持连接上三个请求，中间各停 1.2 秒：第二、第三个响应开始写的时候，第一个响应的截止早就过了。
+    写的截止是每个请求重新算的，三个都要送达（变异 K1：截止只在第一个响应时设一次，第二个响应一写就超时、连接被断）。"""
+    r = start(response_s=1.0)
+    c = http.client.HTTPSConnection("127.0.0.1", r.port, context=client_ctx(certs), timeout=5)
+    try:
+        for i in range(3):
+            if i:
+                time.sleep(1.2)
+            c.request("GET", "/m/v1/sync/latest")
+            resp = c.getresponse()
+            assert resp.status == 200 and resp.read() == b'{"ok": true}', i
+        assert r.gw.calls == 3 and r.srv.guard.active == 1   # 一直是同一个连接
+    finally:
+        c.close()
+
+
+def test_gw_d7_k2_a_reader_that_stops_is_cut_at_the_idle_limit_not_at_the_response_deadline(start, certs):
+    """客户端发完请求就不读：每块最多等“空闲时限”，不是一直等到响应的总截止（变异 K2：只看总截止）。
+    生产上空闲时限是处理类的 timeout = 15 秒、总截止 60 秒。这里先确认 15 这个值，再把这一个服务器的空闲时限改成 1 秒、总截止 30 秒，
+    测的是同一条逻辑，不用真等 15 秒：名额要在几秒内归还，不是 30 秒。"""
+    r = start(body=b"z" * (32 * 1024 * 1024), response_s=30)
+    assert r.srv.RequestHandlerClass.timeout == 15         # 生产值：网关处理类给的单次读写空闲时限
+    r.srv.RequestHandlerClass.timeout = 1.0                # 只改这个测试里的这一个服务器（attach 建的子类），不动网关的处理类
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert wait_until(lambda: r.srv.guard.active == 1, 2) and wait_until(lambda: r.gw.calls == 1, 2)
+    t0 = time.monotonic()
+    assert wait_until(lambda: r.srv.guard.active == 0, 6), "不读响应的客户端 6 秒后还占着名额"
+    assert 0.5 < time.monotonic() - t0 < 6
+    assert get(r, certs, timeout=20)[0] == 200             # 服务器照常：正常读的客户端拿得到完整的 32 MB 响应
+
+
+def read_response(t: ssl.SSLSocket) -> int:
+    """在一个保持连接上读完一个响应（按 Content-Length），返回响应体的字节数。"""
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        d = t.recv(65536)
+        assert d, "连接在响应头读完之前断了"
+        buf += d
+    head, rest = buf.split(b"\r\n\r\n", 1)
+    assert head.startswith(b"HTTP/1.1 200")
+    n = int(re.search(rb"(?i)content-length: (\d+)", head).group(1))
+    got = len(rest)
+    while got < n:
+        d = t.recv(1 << 20)
+        assert d, f"连接在响应体读完之前断了（{got}/{n}）"
+        got += len(d)
+    return got
+
+
+def test_gw_d7_a_large_response_gets_more_time_by_its_size(start, certs):
+    """响应的总时限按字节数放宽（Judge GW-D7 复核 R7 第 4 条）：max(response_s, 字节数 ÷ response_bps)。
+    这里 response_s 只有 1 秒，16 MB 按每秒 2 MiB 算是 8 秒。客户端先停 2.5 秒再读：已经过了 1 秒，还在 8 秒之内，响应要完整送达。
+    变异“不按字节数放宽”：1 秒到点就断，读不全。"""
+    size = 16 * 1024 * 1024
+    r = start(body=b"z" * size, response_s=1.0, response_bps=2 * 1024 * 1024)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+    time.sleep(2.5)
+    t.settimeout(10)
+    assert read_response(t) == size
+
+
+def test_gw_d7_the_size_based_deadline_is_per_response_and_still_cuts_a_trickling_reader(start, certs):
+    """按字节数放宽之后仍然有截止，而且每个响应各算各的。response_s 0.5 秒，32 MB 按每秒 16 MiB 算是 2 秒。
+    同一个保持连接上先正常读完三个响应，第四个每 0.2 秒只读 16 KB：服务端要在 2 秒左右断开、归还名额。
+    早于 1.2 秒：没有按字节数放宽（取了较小的那个）。晚于 5 秒：字节数是几个响应累加的（第四个会变成 8 秒），或者根本没有截止。"""
+    size = 32 * 1024 * 1024
+    r = start(body=b"z" * size, response_s=0.5, response_bps=16 * 1024 * 1024)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.settimeout(10)
+    for _ in range(3):
+        t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert read_response(t) == size
+    assert r.srv.guard.active == 1 and r.gw.calls == 3
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert wait_until(lambda: r.gw.calls == 4, 2)
+    t0 = time.monotonic()
+    stop = threading.Event()
+
+    def trickle():
+        t.settimeout(1)
+        while not stop.is_set():
+            try:
+                if not t.recv(16 * 1024):
+                    return
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            time.sleep(0.2)
+    th = threading.Thread(target=trickle, daemon=True)
+    th.start()
+    try:
+        assert wait_until(lambda: r.srv.guard.active == 0, 8), "涓流地读 8 秒后还占着名额"
+        took = time.monotonic() - t0
+        assert 1.2 < took < 5, took
+    finally:
+        stop.set()
+        th.join(3)
+    assert get(r, certs, timeout=20)[0] == 200
+
+
+def test_gw_d7_k9_k10_default_limits_are_pinned():
+    """缺省值逐个钉住（变异 K9：响应总时限 6000 秒；K10：连接上限 1600）。serve() 不给 limits 时装上的就是这一组。"""
+    want = {"max_conns": 16, "handshake_s": 10.0, "request_s": 20.0, "response_s": 60.0, "response_bps": 32768, "backlog": 32}
+    assert dataclasses.asdict(Limits()) == want
+    srv = gwmain.serve(FakeGW(), "127.0.0.1", 0)
+    try:
+        assert dataclasses.asdict(srv.guard.limits) == want
+        assert srv.RequestHandlerClass.timeout == 15       # 单次读写的空闲时限
+    finally:
+        srv.server_close()
 
 
 # ---------------------------------------------------------------------------- T7：监听地址
@@ -588,6 +710,15 @@ def test_t9_wait_script_is_read_only():
     cmds = "\n".join(x for x in code.splitlines() if "echo " not in x)               # 提示文字里可以写给人看的命令
     for bad in ("tailscale", "sudo", "systemctl", "ip addr add", "ip link", "sysctl", " rm ", ">"):
         assert bad not in cmds.replace("2>/dev/null", "").replace(">&2", ""), bad
+
+
+def test_gw_d7_wait_script_keeps_its_executable_bit():
+    """可执行位在 1fa5f4d 里丢过一次（100755 变成 100644，Judge 复核 R7 第 3 条）。服务文件用 /bin/bash 调它，丢了也能跑；
+    但它是给人直接运行的脚本，这里守住：工作树里的文件有可执行位，git 索引里记的也是 100755。"""
+    assert os.stat(WAIT).st_mode & 0o100
+    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "--", "deploy/mobile/wait_tailnet.sh"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():             # 不在 git 检出里（比如解包出来的源码）就只看文件本身
+        assert r.stdout.split()[0] == "100755", r.stdout
 
 
 # ---------------------------------------------------------------------------- T10：安装脚本看证书，只看不读

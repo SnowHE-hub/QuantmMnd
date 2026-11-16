@@ -153,9 +153,11 @@ grep -n instanceIdleTimeout /mnt/c/Users/lenovo/.wslconfig            # instance
 ss -ltn | grep -v -e '127\.0\.0\.' -e '\[::1\]'     # 列出所有不在回环地址上的监听，逐个确认都是自己知道的
 ```
 
-`instanceIdleTimeout=-1` 只管“WSL 起来之后不空闲关闭”。**Windows 重启之后 WSL 不会自己起来**，网关和定时任务都要等有人打开一次 WSL。所以做下面的 4.1a。
+`instanceIdleTimeout=-1` 只管“WSL 起来之后不空闲关闭”。**Windows 重启之后 WSL 不会自己起来**，网关和定时任务都要等有人打开一次 WSL。想让它登录后自己起来，可以做下面的 4.1a（可选）。
 
-### 4.1a Windows 登录时自动启动 WSL
+### 4.1a Windows 登录时自动启动 WSL（可选；站长 2026-11-16 暂不采用）
+
+**状态：可选。站长 2026-11-16 决定暂不采用，这一节留着备用。** 不做这一步时：Windows 重启之后，要登录 Windows 并打开一次 WSL（任何一个 WSL 终端，或者在 PowerShell 里运行 `wsl -d Ubuntu --exec /bin/true`），网关和定时任务才会起来；在那之前手机连不上。
 
 在 Windows 的“任务计划程序”里建一个**用户登录时**运行的任务（WSL 是按用户的，“系统启动时”触发不可靠）。在**普通的** PowerShell 窗口（不用管理员）里运行：
 
@@ -166,6 +168,7 @@ $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBat
 Register-ScheduledTask -TaskName "QuantMind WSL at logon" -Action $a -Trigger $t -Settings $s
 ```
 
+- **注册时报“拒绝访问”（Access is denied）**：改在**管理员** PowerShell（右键“以管理员身份运行”）里运行同样的四行，`-User $env:USERNAME` 保持不变：任务仍然是在你这个用户登录时、以你这个用户运行（WSL 是按用户的）。如果提权时输入的是另一个管理员账号，`$env:USERNAME` 会变成那个账号，这时把它换成自己的 Windows 用户名。这一步没有在本机实测过（Judge GW-D7 复核 R7 第 5 条）。
 - 它只是在登录时把 WSL 拉起来（运行一次 `/bin/true` 就退出）。WSL 起来之后，因为 `instanceIdleTimeout=-1` 不会空闲关闭，用户级的 systemd（`Linger=yes`）会把网关、定时任务带起来。
 - 也可以在图形界面里建：任务计划程序 → 创建任务 → 触发器“登录时”、指定自己的用户 → 操作“启动程序” `C:\Windows\System32\wsl.exe`，参数 `-d Ubuntu --exec /bin/true` → 条件里去掉“只有在计算机使用交流电源时才启动”。
 - 验证：`Get-ScheduledTask -TaskName "QuantMind WSL at logon"` 能看到它；下次重启、登录之后，不打开任何 WSL 终端，在 PowerShell 里 `wsl -l -v` 应显示 Ubuntu 是 `Running`，过一两分钟 `wsl -d Ubuntu -e systemctl --user is-active qmm-gateway` 是 `active`（网关装好之后）。

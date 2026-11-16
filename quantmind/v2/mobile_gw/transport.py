@@ -8,7 +8,7 @@ accept() 里就做握手，而 accept() 在 serve_forever 的主线程里、没�
 - 并发连接数到上限时，新连接在主线程里立刻关掉：不建线程、不排队；
 - 工作线程里才包 TLS 并握手，握手有总时限；失败或超时静默关闭，不打回溯；
 - 每个请求从等请求行到读完请求体有总时限，单次读还有空闲时限：慢速读（slowloris）最多占一个名额这么久；
-- 写响应分块发，每块有空闲时限，整个响应还有总时限（涓流地读也不能一直占着名额）。
+- 写响应分块发，每块有空闲时限，整个响应还有总时限（涓流地读也不能一直占着名额）；大响应的总时限按字节数放宽。
 
 装法：ConnectionGuard(ctx, limits).attach(srv)。只设服务器实例上的两个钩子、换处理类，不要求特定的服务器子类，
 所以能和别的分支给 ThreadingHTTPServer 加的子类（例如只改 handle_error 的）叠在一起。
@@ -32,6 +32,8 @@ class Limits:
     handshake_s: float = 10.0     # TLS 握手的总时限（CPython 的 do_handshake 按截止时刻计时，不是每读一次重新计）
     request_s: float = 20.0       # 一个请求从等请求行到读完请求体的总时限；保持连接时每个请求重新计时
     response_s: float = 60.0      # 一个响应从第一次写到写完的总时限：客户端涓流地读也不能无限占着名额（Judge GW-D7 P3-4）
+    response_bps: float = 32 * 1024   # 大响应按字节数放宽：总时限 = max(response_s, 字节数 ÷ response_bps)。约 1.9 MB 以内都是 60 秒；
+    #                                   再大就按“最慢每秒 32 KiB”算（慢速移动网络约 100 KB/s 的三分之一），6 MB 是 188 秒
     backlog: int = 32             # 监听队列（socketserver 缺省只有 5）
 
 
@@ -58,19 +60,24 @@ class _DeadlineReader(io.RawIOBase):
 
 class _Writer(io.BufferedIOBase):
     """写响应。按块发，每块最多等“空闲时限”和“到这个响应的截止还剩多久”中较小的那个：读请求的截止时刻不管写。
-    截止从这个请求的第一次写开始算（Limits.response_s），过了截止抛 TimeoutError。"""
+    截止从这个请求的第一次写开始算，过了截止抛 TimeoutError。允许的总时长是 Limits.response_s 和“这个响应到现在交给 write 的
+    字节数 ÷ Limits.response_bps”中较大的那个：小响应就是 response_s；大响应按最低速率放宽，慢但一直在走的手机不会被 60 秒切断
+    （Judge GW-D7 复核 R7 第 4 条；测算见 docs/v2/mobile_gateway_d7.md 第 16 节）。deadline 置回 None 就是下一个响应重新算。"""
 
-    def __init__(self, sock, idle: float, total: float):
-        self.sock, self.idle, self.total = sock, idle, total
+    def __init__(self, sock, idle: float, total: float, bps: float):
+        self.sock, self.idle, self.total, self.bps = sock, idle, total, bps
         self.deadline: float | None = None
+        self._start, self._size = 0.0, 0
 
     def writable(self) -> bool:
         return True
 
     def write(self, b) -> int:
-        if self.deadline is None:
-            self.deadline = time.monotonic() + self.total
         with memoryview(b) as view, view.cast("B") as v:
+            if self.deadline is None:                    # 这个响应的第一次写：从现在起算，字节数从 0 起算
+                self._start, self._size = time.monotonic(), 0
+            self._size += len(v)                         # 响应头和响应体是分两次写的：体到了才知道有多大，截止跟着放宽
+            self.deadline = self._start + max(self.total, self._size / self.bps)
             for i in range(0, len(v), WRITE_CHUNK):
                 left = self.deadline - time.monotonic()
                 if left <= 0:
@@ -105,7 +112,7 @@ class GuardedHandler:
         self.connection = conn
         self._reader = _DeadlineReader(conn, idle)
         self.rfile = io.BufferedReader(self._reader)
-        self.wfile = self._writer = _Writer(conn, idle, g.limits.response_s)
+        self.wfile = self._writer = _Writer(conn, idle, g.limits.response_s, g.limits.response_bps)
 
     def handle(self):
         if self.alive:

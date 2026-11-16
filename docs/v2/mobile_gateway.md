@@ -389,13 +389,13 @@ QM_MOBILE_EXPORT_ROOT=…  QM_DECISION_LEDGER_DIR=…  QM_MOBILE_GW_STATE=…  p
 | 并发连接数 | 含正在握手的。到上限时新连接在主线程里立刻关闭，不建线程、不排队；连接结束时归还名额 | 16 |
 | TLS 握手 | 在工作线程里做，总时限（一字节一字节慢慢发也会到点断开）。失败、超时静默关闭，不打回溯 | 10 秒 |
 | 读一个请求 | 从等请求行到读完请求体的总时限；单次读最多等 15 秒（处理类的 `timeout`）。保持连接时每个请求重新计时，两个请求之间的空闲也算在下一个里。到点直接断开，不回 408 | 20 秒 |
-| 写响应 | 按 64 KB 分块发，每块最多等 15 秒（读请求的截止时刻不管写）；整个响应从第一次写到写完还有总时限，客户端涓流地读也不能一直占着名额（Judge GW-D7 P3-4）。保持连接时每个响应重新计时 | 60 秒 |
+| 写响应 | 按 64 KB 分块发，每块最多等 15 秒（读请求的截止时刻不管写）；整个响应从第一次写到写完还有总时限，客户端涓流地读也不能一直占着名额（Judge GW-D7 P3-4）。总时限是“60 秒”和“响应的字节数 ÷ 每秒 32 KiB”中较大的那个：约 1.9 MB 以内的响应都是 60 秒，再大的按最低速率放宽（6 MB 是 188 秒），慢但一直在走的手机不会被切断（Judge GW-D7 复核 R7 第 4 条；测算见 `mobile_gateway_d7.md` 第 16 节）。保持连接时每个响应重新计时 | 60 秒；最低速率每秒 32 KiB |
 | 监听队列 | `attach` 里用 `listen()` 把队列从 socketserver 缺省的 5 调大 | 32 |
 | 不带 TLS（只在本机联调、测试） | 同样有上限和时限，只是不握手 | |
 
 这些值在 `transport.Limits` 里，没有开命令行参数。
 
-**和 `v2/app-amounts` 合并时**（Judge GW-D7 第 11 节、P3-10）：`__main__.py` 的 `serve()` 开头会冲突一处。保留 app-amounts 的 `error_line()` 和 `class Server(ThreadingHTTPServer)`（`handle_error` 只打一行：异常类型、errno、位置），保留本分支的 `serve()` 签名和检查，建服务器那一行用 `srv = Server((host, port), make_handler(gw))`。不要丢掉 `Server`：本分支用的是缺省的 `handle_error`，处理函数里没接住的异常会打整段回溯（带异常消息）；连接层自己的握手、读写超时、坏的 TLS 记录都已经静默处理，不走 `handle_error`。
+**和 `v2/app-amounts` 合并时**（Judge GW-D7 第 11 节、P3-10）：`__main__.py` 的 `serve()` 开头会冲突一处。保留 app-amounts 的 `error_line()` 和 `class Server(ThreadingHTTPServer)`（`handle_error` 只打一行：异常类型、errno、位置），保留本分支的 `serve()` 签名和检查，建服务器那一行用 `srv = Server((host, port), make_handler(gw))`。不要丢掉 `Server`：本分支用的是缺省的 `handle_error`，处理函数里没接住的异常会打整段回溯（带异常消息）；连接层自己的握手、读写超时、坏的 TLS 记录都已经静默处理，不走 `handle_error`。**要注意冲突块外面那一行**（Judge GW-D7 复核 R4）：冲突标记只有一组，但紧跟在冲突块后面还有一行自动合并进来的 `srv = ThreadingHTTPServer((host, port), make_handler(gw))`，只处理冲突块会漏掉它，`Server` 子类就用不上；这一行也要改成 `srv = Server(…)`。合并完 `grep -n "ThreadingHTTPServer((host" quantmind/v2/mobile_gw/__main__.py` 应该没有输出。
 
 ### 9.6 Tailscale 访问规则
 
@@ -452,5 +452,5 @@ tailnet 里的任何设备缺省都能访问这台电脑上所有监听在非回
 7. 成员相关的权限（研究层开关）有测试，但没有管理它的接口，现在只能手改 `users.json`。
 8. **D7 起前面没有 nginx：没有按来源地址的未认证请求速率限制（原来的 `limit_req`），也没有按来源的并发上限（16 个名额是全局的）。按 Judge GW-D7 的意见延后，不在本轮做。** 每个请求（包括 401、404）都往审计日志写一行。现在靠 Tailscale 访问规则（只有手机能连到 8791）和全局连接数上限、读写时限（9.5 节）挡着。延后的理由：能连到 8791 的只有手机一个来源，按来源的限速或上限和现在的全局上限效果一样，挡不住手机自己；手机被拿走时的处理是先吊销设备、从 tailnet 移除。**什么时候必须做**：访问规则放进第二个来源（成员的手机）之前。做法：在 `ConnectionGuard.admit` 里加“每个来源地址最多 N 个连接”，并在网关里对未认证请求按来源地址限速（审计日志照写）。
 9. 用户级单元管不到系统级的 tailscaled：启动顺序靠 `ExecStartPre` 等地址（单次 `ip` 最多 5 秒，整体最多 120 秒）。tailscaled 运行中重启、`tailscale0` 被删掉再建时：Judge 在私有网络命名空间里实验过，接口删掉再建、地址加回之后，同一个监听套接字照常收连接；真实的 tailscaled 重启没有做过，上线当天按 A4 4.6 试一次。
-10. Windows 开机之后 WSL 不会自己起来：`instanceIdleTimeout=-1` 只管“起来之后不空闲关闭”。A4 4.1a 加了一个 Windows 登录时启动 WSL 的计划任务；没有登录 Windows（停在登录界面）时手机仍然连不上。
+10. Windows 开机之后 WSL 不会自己起来：`instanceIdleTimeout=-1` 只管“起来之后不空闲关闭”。A4 4.1a 写了一个 Windows 登录时启动 WSL 的计划任务（**可选；站长 2026-11-16 暂不采用**：不做时，重启后要登录并手动打开一次 WSL）；没有登录 Windows（停在登录界面）时手机仍然连不上。
 11. 本分支用缺省的 `handle_error`：处理函数里没接住的异常会把整段回溯打到标准错误。合并 `v2/app-amounts` 之后由它的 `Server.handle_error` 改成一行（9.5 节末尾）。

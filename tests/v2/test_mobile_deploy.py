@@ -148,6 +148,29 @@ def test_gw_d7_install_checks_certificate_files_precisely(tmp_path):
         assert bad not in body, bad                                                      # 不读证书和私钥的内容
 
 
+def test_gw_d7_k4_install_refuses_a_private_key_not_owned_by_the_current_user(tmp_path):
+    """Judge GW-D7 复核的变异 K4：属主对不上也放行。测试里改不了文件的属主，就让“当前用户是谁”对不上：
+    PATH 里放一个假的 id，id -u 返回另一个编号，别的参数转给真的 id。--apply 要退出 3，一个单元文件都不装。"""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(mode=0o700)
+    (cfg / "JUDGE_PASSED").write_text("")
+    (cfg / "gateway.env").write_text("QM_MOBILE_EXPORT_ROOT=/x\nQM_DECISION_LEDGER_DIR=/y\nQM_MOBILE_GW_STATE=/z\n")
+    (cfg / "gateway.env").chmod(0o600)
+    synthetic_tls(cfg)
+    real_id = shutil.which("id")
+    assert real_id
+    b = tmp_path / "bin"
+    b.mkdir()
+    (b / "id").write_text(f'#!/bin/bash\n[ "$1" = -u ] && {{ echo {os.getuid() + 4242}; exit 0; }}\nexec {real_id} "$@"\n')
+    (b / "id").chmod(0o755)
+    r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO), PATH=f"{b}:{os.environ['PATH']}")
+    assert r.returncode == 3 and "server.key 的属主不是当前用户" in r.stdout and "什么都没有做" in r.stdout, r.stdout[-600:]
+    assert "SYNTHETIC" not in r.stdout + r.stderr
+    assert not (tmp_path / "units").exists() and not (tmp_path / "systemctl.log").exists()
+    r = run(tmp_path, "--apply", QMM_EXPECT_REPO=str(REPO))                              # 真的 id：属主就是当前用户
+    assert r.returncode == 0 and "server.key 存在，权限 600，属主是当前用户" in r.stdout, r.stdout[-600:]
+
+
 def test_install_script_never_touches_crontab_or_starts_units():
     code = [x for x in INSTALL.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#") and not x.lstrip().startswith("say ")]
     text = "\n".join(code)
