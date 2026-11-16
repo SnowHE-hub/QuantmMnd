@@ -210,14 +210,21 @@ trap 'exit 143' TERM
 if [ "$ACCEPT" = 1 ]; then log "开始（--accept-reset，不上传）：类别 ${ITEMS[*]}，$DEST/$DAY；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"
 else log "开始：类别 ${ITEMS[*]} → $DEST/$DAY（保留 $KEEP 份）；今天（悉尼）=$TODAY；测试钩子：${ACTIVE_HOOKS:-无}"; fi
 [ ${#NOTCONF[@]} -eq 0 ] || log "没配置：${NOTCONF[*]}（这几类不备份）"
-# 基线文件（第 13.2 节 P3-2、P3-3）：格式、目的地、不晚于今天在这里查；“不早于最早一份有效备份”要等分类之后查
+# 基线文件（第 13.2 节 P3-2、P3-3，第 14.1 节 N1）：格式、目的地、不晚于今天、普通运行时早于今天在这里查；
+# “等于某一份现存有效备份的日期”要等分类之后查。基线文件没有防伪，这些检查只让手写的基线最多写成上一份的日期（上一份照样比对）。
 if [ -f "$BFILE" ]; then
   b=$(sed -n 's/^baseline=//p' "$BFILE" | head -n 1)
   bdest=$(sed -n 's/^dest=//p' "$BFILE" | head -n 1)
   if ! valid_day "$b"; then BASELINE_BAD="基线文件 $BFILE 里的日期格式不对"
   elif [ "$bdest" != "$DEST" ]; then BASELINE_BAD="基线文件 $BFILE 记的目的地不是这次的 $DEST"
   elif [[ "$b" > "$TODAY" ]]; then BASELINE_BAD="基线日期 $b 晚于今天 $TODAY"
+  elif [ "$ACCEPT" = 0 ] && [ "$b" = "$TODAY" ]; then
+    BASELINE_BAD="基线日期 $b 就是今天：普通运行时，站长确认过的基线一定是更早的某一天（确认当天再跑普通运行会因为已有 OK 而退出码 10）"
   else BASELINE=$b; log "站长确认过的基线：$BASELINE（更早的备份按 keep 轮换，不再做重置比对）"; fi
+fi
+# 078faf0 那一版的基线文件名是 baseline（不按目的地区分）：不再使用，但要说出来（第 14.6 节 N6）
+if [ -f "$STATE/baseline" ]; then
+  log "发现旧格式的基线文件 $STATE/baseline（不按目的地区分）：不再使用。确认不需要后请删掉它；需要基线就在终端里重新运行 --accept-reset"
 fi
 
 # ---- 3. 环境、rclone 配置和 crypt 远端。环境里有任何 RCLONE_ 变量：拒绝运行（只写变量名）。远端只看 listremotes --long。
@@ -554,7 +561,7 @@ reset_check() {   # $1 = 有效备份的目录名；迹象写到 $TMP/reset_$1�
 note_reset() {   # $1 = 目录名
   local code msg
   while IFS='|' read -r code msg; do
-    RESET+=("$code")
+    case " ${RESET[*]-} " in *" $code "*) ;; *) RESET+=("$code") ;; esac    # status.json 里同一个代码只出现一次（第 14.6 节 N6）
     log "重置迹象（和 $1 那份比）：$msg"
   done < "$TMP/reset_$1"
 }
@@ -569,10 +576,16 @@ cands=()                                                     # 要轮换掉的�
 if [ "$n" -gt "$KEEP" ]; then
   for old in "${complete[@]:0:$((n - KEEP))}"; do [ "$old" = "$DAY" ] || cands+=("$old"); done
 fi
-# 基线不能早于最早一份有效备份（第 13.2 节 P3-2）。基线不对：不用它，记迹象 baseline_invalid，这次不轮换（退出码 9）
-if [ -n "$BASELINE" ] && [ "$n" -gt 0 ] && [[ "$BASELINE" < "${complete[0]}" ]]; then
-  BASELINE_BAD="基线日期 $BASELINE 早于最早一份有效备份 ${complete[0]}"
-  BASELINE=""
+# 基线日期必须等于某一份现存有效备份的日期（第 14.1 节 N1；“早于最早一份”是它的特例，单独写出来是为了日志说得清）。
+# 基线不对：不用它，记迹象 baseline_invalid，这次不轮换（退出码 9）
+if [ -n "$BASELINE" ]; then
+  if [ "$n" -gt 0 ] && [[ "$BASELINE" < "${complete[0]}" ]]; then
+    BASELINE_BAD="基线日期 $BASELINE 早于最早一份有效备份 ${complete[0]}（多半是站长手动删掉了基线当天及更早的备份）。确认现在的数据是对的之后，在终端里运行 --accept-reset 重新确认"
+    BASELINE=""
+  elif ! printf '%s\n' ${complete[@]+"${complete[@]}"} | grep -qxF -- "$BASELINE"; then
+    BASELINE_BAD="基线日期 $BASELINE 不是任何一份现存有效备份的日期（多半是站长手动删掉了基线当天的备份，或者基线文件被手工改过）。确认现在的数据是对的之后，在终端里运行 --accept-reset 重新确认"
+    BASELINE=""
+  fi
 fi
 if [ -n "$BASELINE_BAD" ]; then
   RESET+=("baseline_invalid")
@@ -603,7 +616,7 @@ if [ ${#RESET[@]} -gt 0 ]; then
     if [ ${#cands[@]} -gt 0 ]; then
       echo "输入 yes 之后会马上删掉这些备份（删了不能恢复）：${cands[*]}"
     else
-      echo "输入 yes 之后不会删任何备份（还没到 keep 的份数）"
+      echo "输入 yes 之后不会删任何备份（还没到 keep 的份数）；但确认之后，早于基线 $DAY 的备份以后轮换时会不经比对就删掉"
     fi
     echo "这些变化是站长有意的吗？输入 yes 接受，以今天（$DAY）这份备份为新的基线；输入别的就什么都不改："
   } >&2

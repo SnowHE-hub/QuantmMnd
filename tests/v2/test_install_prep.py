@@ -21,6 +21,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import termios
 import threading
 import time
 from pathlib import Path
@@ -48,8 +49,38 @@ def _gen(out: Path, hosts: str, *days: str, env: dict | None = None) -> subproce
                           env=env, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
-def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 40) -> tuple[int, str, int]:
-    """在伪终端里运行，openssl 每问一次口令就按顺序输入 answers 里的一项。返回 (退出码, 终端上的全部输出, 被问了几次)。"""
+ECHO_STEADY_S = 0.5               # 回显要连续关着这么久才写口令（和网关分支 GW-D7 的 test_install_prep 相同）
+
+
+def _wait_echo_off(fd: int, limit: float = 5.0, steady: float = ECHO_STEADY_S) -> bool:
+    """像人一样，等 openssl 关掉回显再输入口令（D8 第 14.2 节）。openssl 先打印提示、再关回显；一看到提示就写，偶尔会抢在关回显
+    之前，伪终端把口令回显出来，“口令不出现在输出里”就偶发失败（Judge 复核 fb90cb9 的 N2：钉在一个核上 20 次失败 15 次）。
+    Linux 上伪终端主端和从端共用一份 termios，从主端就能读到 ECHO 位。
+    回显要**连续关着 steady 秒**才算数：只看到“关了一下”就写，会放过“关掉之后、读之前又打开”的程序。中途又打开就重新等。
+    最多等 limit 秒。返回 True = 等到了；False = 没等到（调用方判失败），或者终端已经关了。"""
+    end = time.time() + limit
+    off_since = None
+    while time.time() < end:
+        try:
+            off = not termios.tcgetattr(fd)[3] & termios.ECHO
+        except termios.error:                                                   # 子进程已经退出、终端关了
+            return False
+        now = time.time()
+        if not off:
+            off_since = None
+        elif off_since is None:
+            off_since = now
+        if off_since is not None and now - off_since >= steady:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict | None = None, timeout: float = 40,
+             echo_wait: float = 5.0) -> tuple[int, str, int]:
+    """在伪终端里运行，openssl 每问一次口令就按顺序输入 answers 里的一项。返回 (退出码, 终端上的全部输出, 被问了几次)。
+    每次输入之前先等回显稳定地关掉（最多 echo_wait 秒）；**等不到就杀掉子进程、判失败**，不写口令。网关分支 GW-D7 的驱动等不到
+    也照样写、靠回显让后面的断言失败；这里更严，直接失败（D8 第 14.2 节）。"""
     pid, fd = pty.fork()
     if pid == 0:                                                                # 子进程：伪终端就是它的控制终端，openssl 从 /dev/tty 读口令
         try:
@@ -70,6 +101,11 @@ def _gen_tty(out: Path, hosts: str, *days: str, answers=(PHRASE,) * 4, env: dict
                 buf += chunk
             tail = buf.split(b"pass phrase")
             if len(tail) - 1 > asked and b":" in tail[-1]:                     # 出现了一个新的口令提示
+                if not _wait_echo_off(fd, echo_wait):
+                    os.kill(pid, 9)
+                    os.waitpid(pid, 0)
+                    raise AssertionError(f"第 {asked + 1} 次问口令时，{echo_wait} 秒内回显没有稳定关掉：不写口令，判失败。输出：\n"
+                                         + buf.decode("utf-8", "replace"))
                 os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
                 asked += 1
         else:
@@ -204,6 +240,50 @@ def _fake_bin(d: Path, name: str, body: str) -> dict:
     (d / name).write_text("#!/bin/bash\n" + body)
     (d / name).chmod(0o755)
     return {**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}
+
+
+# 假 openssl（只在下面这条测试的临时目录里；照网关分支 GW-D7 的同名测试写）：凡是要问 CA 口令的调用，自己在 /dev/tty 上问，
+# 再把口令用 -pass/-passin 交给真的 openssl。口令因此短暂出现在命令行参数里：它是只在这次测试里用的随机串，生成的 CA 当场删掉。
+# FAKE_ECHO=off：先关回显再读（真 openssl 的做法）；on：一直不关回显；flicker：关回显 0.2 秒后又打开，然后才读。
+FAKE_OPENSSL = r"""REAL=__REAL__
+ask() {
+  printf '%s' "$1" > /dev/tty
+  case "$FAKE_ECHO" in
+    off) stty -echo < /dev/tty;;
+    flicker) stty -echo < /dev/tty; sleep 0.2; stty echo < /dev/tty;;
+  esac
+  IFS= read -r p < /dev/tty
+  if [ "$FAKE_ECHO" = off ]; then stty echo < /dev/tty; printf '\n' > /dev/tty; fi
+}
+has() { local x; for x in "${@:2}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+case "$1" in
+  genpkey)
+    if has -aes256 "$@"; then ask "Enter PEM pass phrase:"; a=$p; ask "Verifying - Enter PEM pass phrase:"
+      [ "$a" = "$p" ] || { echo "Verify failure" >&2; exit 1; }; exec "$REAL" "$@" -pass "pass:$a"; fi ;;
+  req)
+    if printf '%s\n' "$@" | grep -q 'ca\.key$'; then ask "Enter pass phrase for ca.key:"; exec "$REAL" "$@" -passin "pass:$p"; fi ;;
+  x509)
+    if has -CAkey "$@"; then ask "Enter pass phrase for ca.key:"; exec "$REAL" "$@" -passin "pass:$p"; fi ;;
+esac
+exec "$REAL" "$@"
+"""
+
+
+@needs_openssl
+@pytest.mark.parametrize("mode", ["off", "on", "flicker"])
+def test_pty_driver_fails_whenever_the_program_does_not_keep_echo_off(scratch, mode):
+    """测的是测试自己的伪终端驱动（_gen_tty，D8 第 14.2 节）：问口令的程序没有把回显稳定地关掉，驱动就判失败，不写口令。
+    off：正常，四次都等到回显关掉再写，口令不出现在输出里。on：一直不关回显。flicker：关 0.2 秒又打开再读（只等“关了一下”
+    的驱动会放过它）。后两种必须失败。网关分支 GW-D7 的驱动等不到也照样写口令，这里更严：直接失败。"""
+    real = shutil.which("openssl")
+    env = _fake_bin(scratch / "bin", "openssl", FAKE_OPENSSL.replace("__REAL__", real)) | {"FAKE_ECHO": mode}
+    if mode == "off":
+        rc, text, asked = _gen_tty(scratch / "tls", HOST, "30", env=env, echo_wait=1.5)
+        assert rc == 0 and asked == 4, text
+        assert PHRASE not in text
+    else:
+        with pytest.raises(AssertionError, match="回显"):
+            _gen_tty(scratch / "tls", HOST, "30", env=env, echo_wait=1.5)
 
 
 @needs_openssl

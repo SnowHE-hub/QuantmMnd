@@ -1282,7 +1282,7 @@ def test_accept_reset_makes_today_the_baseline_and_rotation_resumes(world):
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1")
     assert r.returncode == 0, r.stderr
     assert "salt_changed" in r.stderr and "输入 yes" in r.stderr and "站长确认了这些变化" in r.stderr
-    assert "输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-16" in r.stderr                    # P3-1
+    assert re.search(r"^输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-16$", r.stderr, re.M)   # P3-1；整行匹配（N3 / X02）
     assert not any(" sync " in c or " copyto " in c for c in _calls(tmp)[n:])                 # 不上传新东西
     assert _days(tmp) == ["2026-11-17"] and _state(tmp)["pruned"] == ["2026-11-16"] and _state(tmp)["baseline"] == "2026-11-17"
     assert _no_baseline(tmp) and "基线文件没有用了，已删掉" in r.stderr                             # 基线之前的都删光了：基线文件用完就删
@@ -1332,7 +1332,8 @@ def test_baseline_lets_a_later_cron_run_rotate_out_older_backups(world):
     assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
     r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2")
     assert r.returncode == 0, r.stderr
-    assert "输入 yes 之后不会删任何备份" in r.stderr                                                # P3-1
+    assert re.search(r"^输入 yes 之后不会删任何备份（还没到 keep 的份数）；但确认之后，早于基线 2026-11-17 的备份"     # P3-1、N5
+                     r"以后轮换时会不经比对就删掉$", r.stderr, re.M), r.stderr
     assert _days(tmp) == ["2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
     lines = _bfile(tmp).read_text().splitlines()                                                # P3-2：记写入时间和目的地
     assert lines[0] == "baseline=2026-11-17" and lines[1].startswith("written_at=2") and lines[2] == f"dest=gdrivecrypt:{DESTP}"
@@ -1377,7 +1378,7 @@ def test_accept_reset_lists_every_sign_and_every_date_it_will_delete(world):
     assert r.returncode == 9
     prompt = r.stderr.split("现在的数据有下面这些变化", 1)[1]
     assert "salt_changed" in prompt and "not_continued:users/u01/chain.jsonl" in prompt           # 盐的变化只有和 11-15 比才看得出来
-    assert "会马上删掉这些备份（删了不能恢复）：2026-11-15 2026-11-16" in prompt
+    assert re.search(r"^输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-15 2026-11-16$", prompt, re.M)   # 整行匹配（X02）
     assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17"] and _no_baseline(tmp)
 
 
@@ -1391,6 +1392,7 @@ def _write_bfile(tmp: Path, content: str) -> None:
     ("baseline=2026-13-01\nwritten_at=x\ndest=gdrivecrypt:quantmind_sensitive\n", "格式不对"),
     ("baseline=2026-11-01\nwritten_at=x\ndest=gdrivecrypt:quantmind_sensitive\n", "早于最早一份有效备份"),
     ("baseline=2026-11-16\nwritten_at=x\ndest=gdrivecrypt:other_trial\n", "目的地不是这次的"),
+    ("baseline=2026-11-16\n", "目的地不是这次的"),                                                # 没有 dest= 行（N3 / X01）
     ("garbage\n", "格式不对")])
 def test_a_bad_baseline_file_is_refused_with_exit_9(world, content, why):
     """P3-2（J19）：基线日期晚于今天、早于最早一份有效备份、格式不对、记的目的地不同：不用它，退出码 9，什么都不删。"""
@@ -1436,7 +1438,7 @@ def test_test_hooks_are_refused_in_production(world, hook):
     assert _calls(tmp) == [] and not _base(tmp).exists() and not (_state_dir(tmp) / "status.json").exists()
 
 
-@pytest.mark.parametrize("value", ["0", "", "yes"])
+@pytest.mark.parametrize("value", ["0", "", "yes", "11", "1x"])                                   # 11、1x：N3 / X04
 def test_qm_backup_test_must_be_exactly_1(world, value):
     tmp = world
     r = _run(tmp, "--rclone-config", str(tmp / "nonexistent.conf"), QM_BACKUP_TEST=value)     # 万一过了这一关，也会在调用 rclone 之前停下
@@ -1450,3 +1452,61 @@ def test_log_and_status_record_today_and_active_hooks(world):
     st = _state(tmp)
     assert st["today"] == DAY and st["test_hooks"] == ["QM_RCLONE", "QM_PY", "QM_BACKUP_TODAY", "QM_CRYPT_TMP"]
     assert f"今天（悉尼）={DAY}；测试钩子：QM_RCLONE QM_PY QM_BACKUP_TODAY QM_CRYPT_TMP" in (tmp / "backup.log").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------- 第 14 节：N1、N5、N6
+def _salted_pair(tmp: Path) -> None:
+    """Judge K4 的准备：11-15、11-16 两份原盐备份，然后换盐。"""
+    _seed(tmp, "2026-11-15", "2026-11-16")
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+
+
+@pytest.mark.parametrize(("baseline", "today"), [("2026-11-17", "2026-11-17"),                # K4a：基线写成今天
+                                                 ("2026-11-17", "2026-11-18")])               # K4b：基线写成上一份之后的空档日
+def test_judge_k4_forged_baseline_today_or_in_a_gap_does_not_rotate_out_the_old_salt(world, baseline, today):
+    """N1：手写的基线写成今天，或写成上一份备份之后、没有备份的那一天：不用它（baseline_invalid），退出码 9，原盐备份一份不删。"""
+    tmp = world
+    _salted_pair(tmp)
+    _write_bfile(tmp, f"baseline={baseline}\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\n")
+    r = _run(tmp, "--date", today, "--keep", "1")
+    assert r.returncode == 9, r.stderr
+    st = _state(tmp)
+    assert "baseline_invalid" in st["reset"] and "salt_changed" in st["reset"] and st["pruned"] == []
+    assert {"2026-11-15", "2026-11-16"} <= set(_days(tmp))
+
+
+def test_a_baseline_whose_backup_was_deleted_by_hand_explains_the_way_out(world):
+    """N5（Judge K6）：确认之后，站长手动删掉了基线当天的备份：之后每天退出码 9、不轮换；日志说清怎么回事，以及用 --accept-reset 恢复。
+    再确认一次之后恢复正常。"""
+    tmp = world
+    _seed(tmp, "2026-11-12", "2026-11-13")
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-14", "--keep", "5").returncode == 9
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-14", "--keep", "5").returncode == 0
+    assert _bfile(tmp).read_text().startswith("baseline=2026-11-14\n")
+    shutil.rmtree(_base(tmp) / "2026-11-14")                                                      # 站长手动删掉了基线当天的备份
+    r = _run(tmp, "--date", "2026-11-15", "--keep", "5")
+    assert r.returncode == 9 and "baseline_invalid" in _state(tmp)["reset"]
+    assert "不是任何一份现存有效备份的日期" in r.stderr and "--accept-reset" in r.stderr
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-15", "--keep", "5").returncode == 0
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "5").returncode == 0
+
+
+def test_the_legacy_baseline_file_is_mentioned_in_the_log(world):
+    """N6：078faf0 那一版写的旧文件名 baseline 不按目的地区分，不再使用；但不能悄悄忽略，日志写一行。"""
+    tmp = world
+    _state_dir(tmp).mkdir(parents=True)
+    (_state_dir(tmp) / "baseline").write_text("baseline=2026-11-10\naccepted_at=x\nreasons=salt_changed\n")
+    r = _run(tmp)
+    assert r.returncode == 0, r.stderr
+    assert f"旧格式的基线文件 {_state_dir(tmp)}/baseline" in (tmp / "backup.log").read_text(encoding="utf-8")
+
+
+def test_reset_codes_are_not_repeated(world):
+    """N6：和两份旧备份各比出一次 salt_changed，status.json 的 reset 里只出现一次。"""
+    tmp = world
+    _salted_pair(tmp)
+    r = _run(tmp, "--date", "2026-11-17", "--keep", "1")
+    assert r.returncode == 9
+    assert _state(tmp)["reset"] == ["salt_changed"]
+    assert r.stderr.count("重置迹象（和 2026-11-1") == 2                                          # 日志里两份各记一次

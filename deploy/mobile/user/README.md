@@ -40,6 +40,7 @@
    - 脚本最后打印的“签名证书的 SHA-256 指纹”。B3 要拿它比对；
    - 离线备份放在哪里。
 5. **马上离线备份 keystore**，放 U 盘或加密盘，不要放云盘。keystore 丢了或者口令忘了，手机上已装的应用就只能卸载重装。
+   - 按 D14，另外再在一个单独的 crypt 远端放一份，口令不落盘，上传后做恢复演练：步骤见 `docs/v2/sensitive_crypt_backup.md` 第 12 节。
 6. 旁边多出的 `qmm-release.p12.cert.pem` 里只有公钥，可以留着，B3 比对时用得上。
 
 构建时（B1），在**这一个**终端里设环境变量，构建完就关掉这个终端。口令不要写进 PowerShell 的配置文件：
@@ -181,7 +182,7 @@ B2 其余各项（网络安全配置里只有一个 domain、包里没有 `PRIVA
 | 现象 | 原因和处理 |
 |---|---|
 | `gen_keystore.ps1：这个位置在 git 仓库里` | 换到仓库外的目录。往上任何一级有 `.git` 都算 |
-| `已经存在。不覆盖` | 两个脚本都不覆盖已有文件。确认旧文件已经离线备份，自己挪走后再运行，或者换一个新目录、新文件名 |
+| `已经存在。不覆盖` | 两个脚本都不覆盖已有文件。keystore：确认旧的已经按第 1 步备份好（两份 U 盘，另有单独的 crypt 远端一份，见 `docs/v2/sensitive_crypt_backup.md` 第 12 节），再自己挪走；CA（`gen_ca.sh`）：旧的 `ca.key` 按 D14 不备份，用 `shred -u` 销毁，其余旧文件挪走。也可以换一个新目录、新文件名 |
 | 运行 ps1 时报“禁止运行脚本” | 用 `powershell -ExecutionPolicy Bypass -File …` 运行，不要改系统的执行策略 |
 | `找不到 keytool` 或 `JDK 版本是 11` | 装 JDK 17，设 `JAVA_HOME`，或者加 `-JavaHome "C:\Program Files\Java\jdk-17"` |
 | 构建报 `keystore 里没有别名 qmm 的密钥` | 生成时改过 `-Alias`。构建时要设同样的 `QM_KEY_ALIAS` |
