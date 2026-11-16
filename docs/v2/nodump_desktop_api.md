@@ -317,3 +317,17 @@ Judge 原来的 13 个里没有重跑的：G01、G02、G06、G07、G08。G01、G
 - 生成函数：临时目录之外拒绝、文件已存在拒绝（所以不能给已有的库补标记）；`is_marked` 对空文件、短文件、不是 SQLite 的文件都是假，并且不建 sqlite 连接。
 - 新测试先在 `fb7dfcd` 上确认失败：替身后端的代码不动，只把新的生成模块和新测试放进去（生成模块是纯新增，不改变替身后端的行为）——复制到非临时目录的、去掉标记的，修复前都会被照常放行。
 - 回归与 `fb7dfcd`（代码同 `311c2ad`）的 553 项逐条比对：新增失败 0，消失的用例 0。变异至少 3 个：不查位置、不查标记、生成函数不写标记、位置检查不解析符号链接、标记读错位置等。
+
+### 11.4 实现记录（随代码提交追加）
+
+- 新增 `quantmind/v2/holdings/synthetic.py`（`APPLICATION_ID`、`temp_root`、`in_temp`、`is_marked`、`create`），内容如 11.2。`store.py` 没有动。
+- `frontend/scripts/assistant_mock_backend.py` 的 `check_env()`：先查个人目录，再查位置（不在临时目录下就退出，文件不碰），然后是原有的 `QM_V2_ASSISTANT_DIR` 检查，
+  最后路径不存在就用 `synthetic.create` 现建、存在就核对标记（只读库头）。`main()` 里放行的次序没有变。说明文字和 `test_e2e_browser.mjs` 开头的一行用法说明跟着改了。
+- `tests/v2/test_nodump_gate.py`：原有 28 条的名字都没变；`test_mock_backend_allows_only_after_its_environment_check` 多核对一条“现建的库带标记”；
+  新增 `test_mock_backend_accepts_only_a_synthetic_database_under_the_temp_directory` 和 `test_synthetic_generator_marks_only_new_databases_under_the_temp_directory`。
+  替身后端的子进程装了审计钩子，数它对库文件的普通打开和 sqlite 连接次数。
+- **修复前**（`fb7dfcd` 的代码，只加进新的生成模块和新测试文件；替身后端没动）：30 条里 2 条失败。
+  `test_mock_backend_accepts_only_…` 失败在“合成库复制到非临时目录”那一步——替身后端照常启动并放行（`served`、开关为真、账户列表 200、读到了库里的内容）；
+  `test_mock_backend_allows_only_…` 失败在“现建的库带标记”。生成函数自己的那条测试修复前就通过（模块是一起放进去的）。
+  去掉标记、普通方式建的库这几步排在同一条测试的后面，修复前走不到；它们各自由变异 F2 证明（不查标记时这条测试失败）。
+- **修复后** 30 条全部通过。

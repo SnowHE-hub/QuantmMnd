@@ -508,19 +508,160 @@ def test_mock_backend_allows_only_after_its_environment_check(tmp_path):
     line = {ast.unparse(n.func): n.lineno for n in ast.walk(main) if isinstance(n, ast.Call)}
     assert line["check_env"] < line["nodump_gate.allow_dumpable"] < line["uvicorn.run"]
     assert src.count("allow_dumpable") == 1                                # 只在 main() 里这一处；导入这个文件、调用 build_app() 都不放行
-    run = ("import runpy, sys\nimport uvicorn\nfrom fastapi.testclient import TestClient\nfrom quantmind.v2 import nodump_gate as g\n"
-           "def fake_run(app, **kw):\n"
-           "    c = TestClient(app)\n"
-           "    print('RESULT', 'served', g._ALLOW_DUMPABLE, c.get('/api/v2/holdings/accounts').status_code, c.get('/api/__mock__/assistant/info').json()['mock'], flush=True)\n"
-           f"uvicorn.run = fake_run\nsys.argv = ['mock']\n"
-           f"try:\n    runpy.run_path({str(MOCK)!r}, run_name='__main__')\n"
-           "except SystemExit as e:\n    print('RESULT', 'exit', g._ALLOW_DUMPABLE, bool(e.code), flush=True)\n")
-    env = {"QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant")}
-    assert run_py(run, tmp_path, env) == ["served", "True", "200", "True"]                                  # 库路径是临时目录里一个不存在的文件
-    assert run_py(run, tmp_path, env | {"QM_V2_HOLDINGS_DB": ""}) == ["exit", "False", "True"]              # 没给库路径：退出，没有放行
+    temp, env = _mock_env(tmp_path)
+    new = temp / "new.sqlite"
+    assert _mock(tmp_path, env, new)[:4] == ["served", "True", "200", "True"]                               # 库路径是临时目录里一个还不存在的文件
+    assert _marked(new)                                                                                     # 它是替身后端用生成函数现建的，带标记（F-1）
+    assert _mock(tmp_path, env, "")[:3] == ["exit", "False", "True"]                                        # 没给库路径：退出，没有放行
     personal = tmp_path / ".local/share/quantmind/personal/holdings.sqlite"                                 # 子进程的 HOME 是 tmp_path；这个路径只是个字符串，不创建
-    assert run_py(run, tmp_path, env | {"QM_V2_HOLDINGS_DB": str(personal)}) == ["exit", "False", "True"]
+    assert _mock(tmp_path, env, personal)[:3] == ["exit", "False", "True"]
     assert not (tmp_path / ".local").exists()
+
+
+# ---------------------------------------------------------------------------- F-1：替身后端只接受合成库（临时目录下 + 带标记）
+MOCK_RUN = ("import os, runpy, sys\nimport uvicorn\nfrom fastapi.testclient import TestClient\nfrom quantmind.v2 import nodump_gate as g\n"
+            "DB = os.path.realpath(os.environ.get('QM_V2_HOLDINGS_DB') or '/nonexistent/none')\n"
+            "seen = {'open': 0, 'sqlite3.connect': 0}\n"
+            "def audit(event, args):\n"                                                 # 数这个进程对库文件做了几次普通打开、几次 sqlite 连接
+            "    if event in seen and args:\n"
+            "        try:\n"
+            "            p = os.fsdecode(os.fspath(args[0]))\n"
+            "        except TypeError:\n"
+            "            return\n"
+            "        p = p[5:].split('?')[0] if p.startswith('file:') else p\n"
+            "        if os.path.realpath(p) == DB:\n"
+            "            seen[event] += 1\n"
+            "sys.addaudithook(audit)\n"
+            "def fake_run(app, **kw):\n"
+            "    c = TestClient(app, raise_server_exceptions=False)\n"
+            "    r = c.get('/api/v2/holdings/accounts')\n"
+            "    print('RESULT', 'served', g._ALLOW_DUMPABLE, r.status_code, c.get('/api/__mock__/assistant/info').json()['mock'], '88888' in r.text, flush=True)\n"
+            "uvicorn.run = fake_run\nsys.argv = ['mock']\n"
+            "try:\n    runpy.run_path(MOCK_PATH, run_name='__main__')\n"
+            "except SystemExit as e:\n"
+            "    print('RESULT', 'exit', g._ALLOW_DUMPABLE, bool(e.code), seen['open'], seen['sqlite3.connect'], flush=True)\n").replace("MOCK_PATH", repr(str(MOCK)))
+REFUSED_UNTOUCHED = ["exit", "False", "True", "0", "0"]              # 退出、开关没动、库文件没有被打开过、没有 sqlite 连接
+
+
+def _mock_env(tmp_path) -> tuple[Path, dict]:
+    """子进程的临时目录定在 tmp_path/tmp（TMPDIR），所以 tmp_path 下别的目录对它来说就是“非临时目录”。"""
+    temp = tmp_path / "tmp"
+    temp.mkdir(exist_ok=True)
+    return temp, {"QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant"), "TMPDIR": str(temp)}
+
+
+def _mock(tmp_path, env, db) -> list[str]:
+    return run_py(MOCK_RUN, tmp_path, env | {"QM_V2_HOLDINGS_DB": str(db)})
+
+
+def _marked(p) -> bool:
+    from quantmind.v2.holdings import synthetic
+    return synthetic.is_marked(p)
+
+
+@pytest.fixture
+def synth(tmp_path, monkeypatch, make_ref):
+    """合成库生成函数（quantmind.v2.holdings.synthetic.create）；本进程的临时目录定在 tmp_path/tmp，与 _mock_env 给子进程的相同。"""
+    import tempfile
+
+    from quantmind.v2.holdings import synthetic
+    temp, _ = _mock_env(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    def make(name: str, fill: bool = True) -> Path:
+        st = synthetic.create(temp / name, refdata=make_ref())
+        if fill:
+            st.create_account("主账户", "均衡", capital=88888)
+            st.add_lot("主账户", ticker="600000.SH", buy_date="2026-09-01", shares=1000, price=11.0, fees=5.0, rationale="测试")
+        return temp / name
+    return make
+
+
+def test_mock_backend_accepts_only_a_synthetic_database_under_the_temp_directory(tmp_path, synth, make_ref):
+    """F-1：替身后端在可转储的进程里放行个人持仓路由，所以只接受合成库。把库复制到非临时目录、或者库没有标记，都拒绝启动，库不会被打开。"""
+    import shutil
+    import sqlite3
+    temp, env = _mock_env(tmp_path)
+    good = synth("good.sqlite")
+    assert _marked(good)
+    assert _mock(tmp_path, env, good) == ["served", "True", "200", "True", "True"]          # 临时目录下的合成库：照常，账户读得到
+    assert _marked(good)                                                                    # 用过之后标记还在
+    # 1. 同一个合成库复制到非临时目录：拒绝，文件完全没有碰
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    copy = elsewhere / "copy.sqlite"
+    shutil.copy(good, copy)
+    assert _marked(copy) and _mock(tmp_path, env, copy) == REFUSED_UNTOUCHED
+    absent = elsewhere / "absent.sqlite"                                                    # 非临时目录下不存在的路径：拒绝，也不新建
+    assert _mock(tmp_path, env, absent) == REFUSED_UNTOUCHED and not absent.exists()
+    assert _mock(tmp_path, env, "/nonexistent-qm-dir/holdings.sqlite") == REFUSED_UNTOUCHED and not Path("/nonexistent-qm-dir").exists()
+    link = temp / "link.sqlite"                                                             # 临时目录下的符号链接指向外面的库：看的是解析之后的位置
+    link.symlink_to(copy)
+    assert _mock(tmp_path, env, link) == REFUSED_UNTOUCHED
+    # 2. 在临时目录下、但没有标记：拒绝；只读过一次库头，没有 sqlite 连接
+    cleared = temp / "cleared.sqlite"
+    shutil.copy(good, cleared)
+    con = sqlite3.connect(cleared)
+    con.execute("PRAGMA application_id = 0")                                                # 去掉标记
+    con.close()
+    plain = temp / "plain.sqlite"                                                           # 普通方式建的库（真实库就是这样建的）：没有标记
+    HoldingsStore(plain, refdata=make_ref()).create_account("主账户", "均衡", capital=88888)
+    junk = temp / "junk.sqlite"
+    junk.write_bytes(b"not a database")
+    for db in (cleared, plain, junk):
+        assert not _marked(db)
+        assert _mock(tmp_path, env, db) == ["exit", "False", "True", "1", "0"], db.name
+    before = hashlib.sha256(plain.read_bytes()).hexdigest()
+    assert _mock(tmp_path, env, plain)[0] == "exit" and hashlib.sha256(plain.read_bytes()).hexdigest() == before     # 被拒绝的库一个字节没变
+
+
+def test_synthetic_generator_marks_only_new_databases_under_the_temp_directory(tmp_path, synth, make_ref, monkeypatch):
+    """F-1：合成库标记在 SQLite 文件头的 application_id；生成函数只在临时目录下新建，不能给已有的库补标记；核对标记不建 sqlite 连接。"""
+    import sqlite3
+
+    from quantmind.v2.holdings import synthetic
+    temp, _ = _mock_env(tmp_path)
+    db = synth("a.sqlite")
+    assert synthetic.temp_root() == temp.resolve() and synthetic.in_temp(db) and not synthetic.in_temp(temp) and not synthetic.in_temp(tmp_path / "x.sqlite")
+    head = db.read_bytes()[:100]
+    assert head[:16] == b"SQLite format 3\x00" and int.from_bytes(head[68:72], "big") == synthetic.APPLICATION_ID != 0
+    st = HoldingsStore(db, refdata=make_ref())                                              # 带标记的库照常能用，标记不受读写影响
+    st.add_lot("主账户", ticker="300750.SZ", buy_date="2026-09-02", shares=100, price=200.0, fees=5.0, rationale="测试")
+    assert [a["name"] for a in st.list_accounts()] == ["主账户"] and synthetic.is_marked(db)
+    con = sqlite3.connect(db)
+    assert con.execute("PRAGMA application_id").fetchone()[0] == synthetic.APPLICATION_ID and con.execute("PRAGMA user_version").fetchone()[0] == st.version
+    con.close()
+    with pytest.raises(FileExistsError):                                                    # 已经存在：拒绝（哪怕它本来就是合成库）
+        synthetic.create(db)
+    plain = temp / "plain.sqlite"
+    HoldingsStore(plain, refdata=make_ref())
+    assert not synthetic.is_marked(plain)                                                   # 正式代码建的库没有标记
+    with pytest.raises(FileExistsError):
+        synthetic.create(plain)                                                             # 不能给已有的库补标记
+    assert not synthetic.is_marked(plain)
+    outside = tmp_path / "elsewhere" / "x.sqlite"
+    with pytest.raises(ValueError):
+        synthetic.create(outside)                                                           # 临时目录之外：拒绝，什么都不建
+    assert not outside.parent.exists()
+    link = temp / "link.sqlite"
+    link.symlink_to(tmp_path / "elsewhere-target.sqlite")
+    assert not synthetic.in_temp(link)
+    with pytest.raises(ValueError):
+        synthetic.create(link)
+    assert not (tmp_path / "elsewhere-target.sqlite").exists()
+
+    def no_sqlite(*_a, **_k):
+        raise AssertionError("核对标记不应该建 sqlite 连接")
+    monkeypatch.setattr(sqlite3, "connect", no_sqlite)
+    assert synthetic.is_marked(db) and not synthetic.is_marked(plain)
+    cases = {"empty": b"", "short": head[:99], "zeros": bytes(100), "text": b"x" * 200, "magic_only": head[:68] + bytes(4) + head[72:],
+             "wrong_magic": b"SQLite format 4\x00" + head[16:]}
+    for name, data in cases.items():
+        (temp / name).write_bytes(data)
+        assert not synthetic.is_marked(temp / name), name
+    assert not synthetic.is_marked(temp) and not synthetic.is_marked(temp / "absent")       # 目录、不存在的路径
+    src = {p.name for p in (REPO / "quantmind").rglob("*.py") if "application_id" in p.read_text(encoding="utf-8")}
+    assert src == {"synthetic.py"}                                                          # 正式代码里只有这个模块碰 application_id
 
 
 def test_gate_module_is_small_and_has_no_output():
