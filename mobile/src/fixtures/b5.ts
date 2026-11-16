@@ -214,7 +214,7 @@ export function exampleHoldings(asOf: string, gen: string): string {
 }
 
 /**
- * C12：示例里的持仓金额版（ha-1）。金额全是合成的，一看就是假的（88888.88、12345.67 这一类），页面上标"示例"。
+ * C12：示例里的持仓金额版（ha-1）。金额全是合成的，一看就是假的：每一个数（连总市值）都是同一个数字重复（66666.66、88888.88 这一类），页面上标"示例"。
  * 和比例版配对用的哈希照后端：比例版 data.page_raw 字符串的 UTF-8 sha256。三列恒等、总数等于各行市值之和。
  */
 export function exampleAmounts(ratioRaw: string, gen: string): string {
@@ -224,14 +224,14 @@ export function exampleAmounts(ratioRaw: string, gen: string): string {
     currency: 'CNY',
     format: 'ha-1',
     holdings: [
-      { cost: '77777.77', market_value: '88888.88', ticker: '605168.SH', unrealized_pnl: '11111.11' },
-      { cost: '23456.78', market_value: '12345.67', ticker: '301297.SZ', unrealized_pnl: '-11111.11' },
+      { cost: '55555.55', market_value: '66666.66', ticker: '605168.SH', unrealized_pnl: '11111.11' },
+      { cost: '33333.33', market_value: '22222.22', ticker: '301297.SZ', unrealized_pnl: '-11111.11' },
       { cost: '9999.99', market_value: null, ticker: '688593.SH', unrealized_pnl: null },
     ],
     cost_basis: COST_BASIS_MWA,
     ratio_page_sha256: sha256OfText(ratio.data.page_raw),
     scale: 2,
-    total_market_value: '101234.55',
+    total_market_value: '88888.88',
   }
   return padAmounts(JSON.stringify({ as_of: ratio.as_of, data, generated_at: gen, reason: null, schema_version: 1, source: '站长持仓的一次性任务（金额版，ha-1）', status: 'ok' }))
 }

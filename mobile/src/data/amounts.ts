@@ -119,9 +119,29 @@ export function checkAmountsData(d: unknown): string | null {
   return null
 }
 
-/** 定长补齐的核对：JSON 之后只能是 ASCII 空格，UTF-8 字节数恰好 1024 + 192 × 行数。返回 null 表示对 */
+/** JSON 文本里，字符串之外有没有空白（空格、制表符、换行、回车）。后端写的是紧凑写法，一个也没有 */
+function hasStrayWhitespace(json: string): boolean {
+  let inString = false
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') return true
+  }
+  return false
+}
+
+/**
+ * 定长补齐的核对：补齐只能是 JSON 之后的 ASCII 空格，UTF-8 字节数恰好 1024 + 192 × 行数。返回 null 表示对。
+ * 空白只许出现在 JSON 之后（Judge C12 的 P3-2）：JSON 前面、JSON 中间（字符串之外）有空白，总长凑得再准也拒收。
+ */
 export function paddingProblem(raw: string, rows: number): string | null {
-  if (!raw.replace(/ +$/, '').endsWith('}')) return '末尾补齐的不全是空格'
+  const body = raw.replace(/ +$/, '')
+  if (!body.endsWith('}')) return '末尾补齐的不全是空格'
+  // 字符串之外一个空白都没有，也就包括了"JSON 前面没有空格"（外层已经解析成对象，所以这时开头一定是 {）
+  if (hasStrayWhitespace(body)) return '的空白不全在 JSON 之后（补齐只能补在末尾）'
   if (new TextEncoder().encode(raw).length !== PAD_BASE + PAD_ROW * rows) return '的长度不是规定的定长'
   return null
 }
