@@ -1,82 +1,123 @@
-import type { SectionDoc, SyncState } from '../contract/types'
-import { vSectionDoc } from '../contract/validate'
+import type { SectionDoc, StockDoc, SyncState } from '../contract/types'
+import { vSectionDoc, vStockDoc } from '../contract/validate'
 import { FixedStatement } from '../components/FixedStatement'
-import { IconChevronRight } from '../components/icons'
-import { DocView, PageHead } from '../components/layout'
-import { Bar, StatusPill } from '../components/status'
+import { DocView, Group, Lead } from '../components/layout'
 import { StockName } from '../components/stock'
-import { load, type Bundle, type Clock } from '../data/snapshot'
-import { stockIndex } from '../data/stocks'
+import { Chevron, Empty, InfoButton } from '../components/ui'
+import { load, readDoc, type Bundle, type Clock } from '../data/snapshot'
+import { stockFileOf, stockIndex } from '../data/stocks'
 
-// 盘前候选（research/candidates.json，冻结卡片）。不逐条决定，没有记录按钮；每只可以点进个股详情。
-// 顶部固定声明。合成分旁边固定标"等权占位，未经验证"。按冻结卡片的次序排，不按任何收益重排。
-// C10：每只一张卡；名次放在左边的圆里，名称为主、带后缀的代码为辅，合成分放大在右边。
+// 今日 · 候选（设计第二轮，规格 4.2）。这一页回答：今天名单上有谁，各自多少分。十行一屏。
+// 读 research/candidates.json（当天定稿的卡片）。不逐条决定，没有记录按钮；有个股详情文件的行整行可点。
+// 按定稿卡片的次序排，不按任何收益重排。固定声明原文在首屏，一行辅助文字。
+// "未经验证"只在页头的 ⓘ 弹层里说一次，不再每行一个标签。
+
+/** 四维的固定顺序：基本面、量价、资金、消息 */
+export const PILLARS: [string, string][] = [
+  ['fundamental', '基本面'],
+  ['price', '量价'],
+  ['flow', '资金'],
+  ['events', '消息'],
+]
+
+/** 这只票四维的分数（来自它的个股详情文件）。没有详情文件、或文件里没有四维：null，不画小条，也不写"没有" */
+export function pillarScores(bundle: Bundle, ticker: string | null): (number | null)[] | null {
+  if (ticker === null) return null
+  const d = readDoc<StockDoc>(bundle, 'research', stockFileOf(ticker), vStockDoc)?.env.data
+  const dims = d?.pillars?.dims
+  if (!dims) return null
+  return PILLARS.map(([k]) => (dims[k] && typeof dims[k].score === 'number' ? dims[k].score : null))
+}
+
+/** 四维小条：四个 16×4 的小轨道横排；每格的填充比例 = 该维分数 ÷ 100；不给分的那一格是 faint 虚线框 */
+function MiniBars({ scores }: { scores: (number | null)[] }) {
+  const label = `四项评分：${PILLARS.map(([, name], i) => `${name} ${scores[i] === null ? '不给分' : scores[i]!.toFixed(1)}`).join('，')}`
+  return (
+    <span role="img" aria-label={label} data-testid="mini-bars" className="flex shrink-0 items-center gap-0.5">
+      {scores.map((s, i) =>
+        s === null ? (
+          <span key={i} data-mini="none" className="h-1 w-4 rounded-[2px] border border-dashed border-faint" />
+        ) : (
+          <span key={i} data-mini={s} className="h-1 w-4 overflow-hidden rounded-[2px] bg-muted">
+            <span className="block h-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, s))}%` }} />
+          </span>
+        ),
+      )}
+    </span>
+  )
+}
 
 export function Candidates({ bundle, clock, sync, localZone, onOpen }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string; onOpen: (ticker: string) => void }) {
   const doc = load<SectionDoc>(bundle, clock, 'research', 'candidates.json', vSectionDoc)
   const idx = stockIndex(bundle)
   return (
     <div data-testid="candidates" data-view={doc.view.kind}>
-      <PageHead title="盘前候选" sub="冻结时的版本 · 只读 · 不需要逐条决定" />
-      <FixedStatement />
-      <DocView doc={doc} sync={sync} localZone={localZone}>
-        {(d) => (
+      <DocView
+        doc={doc}
+        sync={sync}
+        localZone={localZone}
+        head={
           <>
-            {d.cards.length === 0 ? <Bar tone="fix">今天的盘前候选是空的（冻结了，0 只）。</Bar> : null}
-            {d.cards.map((c) => {
-              const det = c.detail ?? {}
-              const rank = typeof det.rank === 'number' ? det.rank : null
-              const composite = typeof det.composite === 'number' ? det.composite : null
-              const has = c.ticker !== null && idx.has(c.ticker)
-              const body = (
-                <>
-                  <div className="flex items-start gap-3">
-                    <span className="num mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full bg-muted px-1 text-t5 text-sub">
-                      {rank !== null ? `${rank}. ` : '–'}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <StockName name={c.name} ticker={c.ticker} />
-                      <div className="mt-0.5 text-t5 text-faint">{c.freeze_state}</div>
-                    </div>
-                    {composite !== null ? (
-                      <div className="shrink-0 text-right">
-                        <div className="num text-t1 text-ink">{composite.toFixed(1)}</div>
-                        <div className="text-t5 text-sub">合成分</div>
-                      </div>
-                    ) : null}
-                  </div>
-                  <p className="mb-0 ml-10 mt-2 text-t4 text-sub">{c.rationale ?? '冻结卡片上没有写理由'}</p>
-                  <div className="num ml-10 mt-2 flex flex-wrap items-center gap-y-1 text-t5 text-sub">
-                    {composite !== null ? (
-                      <>
-                        <span className="sr-only">合成分 {composite.toFixed(1)}</span>
-                        <StatusPill text="等权占位，未经验证" tone="grey" />
-                      </>
-                    ) : null}
-                    <span className="mr-auto">证据 {c.evidence_count} 条</span>
-                    {has ? (
-                      <span className="inline-flex items-center font-medium text-accent">
-                        点开看详情 <IconChevronRight size={14} />
-                      </span>
-                    ) : (
-                      <span className="text-faint">没有个股详情文件</span>
-                    )}
-                  </div>
-                </>
-              )
-              const cls = 'mx-gutter my-2.5 block w-[calc(100%-32px)] rounded-card bg-surface p-4 text-left shadow-e1'
-              return has ? (
-                <button key={c.item_id} type="button" data-testid="candidate" onClick={() => onOpen(c.ticker!)} className={cls + ' active:bg-muted'}>
-                  {body}
-                </button>
-              ) : (
-                <div key={c.item_id} data-testid="candidate" className={cls}>
-                  {body}
-                </div>
-              )
-            })}
+            <Lead
+              info={
+                <InfoButton label="候选名单说明" title="候选名单" testId="candidates-info">
+                  <p className="m-0">名单是当天定稿的版本，之后不改；这里只读，不需要逐条决定。</p>
+                  <p className="m-0">合成分是四项评分（基本面、量价、资金、消息）的简单平均。这个算法本身没有经过检验，所以合成分是"未经验证"的。</p>
+                  <p className="m-0">名字右边的四个小条依次是这四项的分数；虚线框表示这一项数据不足，不给分。</p>
+                </InfoButton>
+              }
+            >
+              当天定稿的名单，只读，不需要逐条决定
+            </Lead>
+            <FixedStatement />
           </>
-        )}
+        }
+      >
+        {(d) =>
+          d.cards.length === 0 ? (
+            <Empty title="今天没有候选" />
+          ) : (
+            <Group testId="candidate-list">
+              {d.cards.map((c, i) => {
+                const det = c.detail ?? {}
+                const rank = typeof det.rank === 'number' ? det.rank : i + 1
+                const composite = typeof det.composite === 'number' ? det.composite : null
+                const has = c.ticker !== null && idx.has(c.ticker)
+                const scores = has ? pillarScores(bundle, c.ticker) : null
+                const body = (
+                  <>
+                    <span className="num w-5 shrink-0 text-right text-t5 text-faint">{rank}</span>
+                    <span className="min-w-0 flex-1">
+                      <StockName name={c.name} ticker={c.ticker} stacked />
+                    </span>
+                    {scores ? <MiniBars scores={scores} /> : null}
+                    <span className="num w-11 shrink-0 text-right text-t3 font-medium text-ink" data-testid="candidate-score">
+                      {composite !== null ? (
+                        <>
+                          <span className="sr-only">合成分 </span>
+                          {composite.toFixed(1)}
+                        </>
+                      ) : (
+                        '—'
+                      )}
+                    </span>
+                    {has ? <Chevron /> : <span aria-hidden className="w-[18px] shrink-0" />}
+                  </>
+                )
+                const cls = 'flex min-h-[60px] w-full items-center gap-3 border-b border-line px-4 py-2 text-left last:border-b-0'
+                return has ? (
+                  <button key={c.item_id} type="button" data-testid="candidate" data-detail="1" onClick={() => onOpen(c.ticker!)} className={cls + ' active:bg-muted'}>
+                    {body}
+                  </button>
+                ) : (
+                  <div key={c.item_id} data-testid="candidate" data-detail="0" className={cls}>
+                    {body}
+                  </div>
+                )
+              })}
+            </Group>
+          )
+        }
       </DocView>
     </div>
   )
