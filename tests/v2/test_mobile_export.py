@@ -785,7 +785,11 @@ def test_no_internal_details_outside_ops(world):
 
 
 PKG_BANNED = ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai", "assistant", "llm")
-PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3")   # 拆不开的连写模块名：只用于导入规则（事后改动 28.7）
+PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3",   # 拆不开的连写模块名：只用于导入规则（事后改动 28.7）
+                      "websocket", "websockets")                          # 28.8：对环境里全部顶层模块自查后补上的两个联网库
+
+
+PKG_DYNAMIC = ("importlib", "__import__", "import_module")              # 动态导入的入口（事后改动 28.8）
 
 
 def _module_pieces(m: str) -> set:
@@ -810,6 +814,7 @@ def _banned_in(text: str) -> list:
             hits += [("import", m, b) for b in PKG_BANNED + PKG_BANNED_MODULES
                      if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
     hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
+    hits += [("dynamic", x) for x in PKG_DYNAMIC if x in text]          # 28.8：导出包不需要动态导入，出现就算违规，不去猜字符串参数
     return hits
 
 
@@ -831,6 +836,13 @@ def test_package_does_not_import_holdings_or_the_api():
            "import requests_toolbelt", "import httpx_sse", "import requests_cache", "import litellm", "import pysqlite3", "import socketio"]
     for bad in p21:
         assert _banned_in(bad + "\n"), bad
+    # 28.8：连写的联网库名、各种动态导入（含 Judge 复现用的写法：函数里 importlib.import_module，导出时执行不到）
+    r28_8 = ["import websockets\n", "import websocket\n", "from websockets.client import connect\n",
+             "def _later():\n    import importlib\n    return importlib.import_module(\"quantmind.agents.llm_client\")\n",
+             "x = __import__('urllib3')\n", "from importlib import import_module\nm = import_module('socketserver')\n",
+             "import importlib.util\n", "exec(\"importlib\")\n"]
+    for bad in r28_8:
+        assert _banned_in(bad), bad
     # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
     for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
                "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
@@ -864,7 +876,8 @@ from quantmind.v2.mobile_export.__main__ import main
 rc = main(["run"])
 bad = sorted(m for m in sys.modules if m.startswith(("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant",
                                                      "fastapi", "sqlite3", "requests", "httpx",
-                                                     "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver")))   # 后四个：事后改动 28.7
+                                                     "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver",   # 这四个：事后改动 28.7
+                                                     "websocket", "websockets")))   # 28.8
 print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
 """.replace("__EVENTS__", repr(AUDIT_EVENTS))
     home = tmp_path / "home"
@@ -1634,7 +1647,7 @@ def test_28_7_read_jsonl_keeps_the_first_record_behind_a_bom(tmp_path):
     b.write_bytes(b"\xef\xbb\xbf" + body.encode())
     assert src.read_jsonl(b) == src.read_jsonl(a) == rows
     c = tmp_path / "bom_mid.jsonl"                                       # 只剥文件开头的一个：第二行行首的 BOM 仍让那一行读不出来
-    c.write_bytes(b"\xef\xbb\xbf" + (json.dumps(rows[0]) + "\n﻿" + json.dumps(rows[1]) + "\n" + json.dumps(rows[2]) + "\n").encode())
+    c.write_bytes(b"\xef\xbb\xbf" + (json.dumps(rows[0]) + "\n\ufeff" + json.dumps(rows[1]) + "\n" + json.dumps(rows[2]) + "\n").encode())
     assert src.read_jsonl(c) == [rows[0], rows[2]]
 
 
@@ -1642,20 +1655,20 @@ def test_28_7_only_the_bom_at_the_very_start_is_stripped(tmp_path):
     """P3-2：只剥文件开头的一个 BOM。第二行行首的 BOM 不剥，那一行照旧认不出；开头连着两个 BOM 只剥一个。"""
     d = tmp_path / "mid"
     (d / "20261106").mkdir(parents=True)
-    (d / "cron.log").write_bytes(("# 注释\n﻿2026-11-02 18:00:01 END=2026-11-02\n2026-11-04 18:00:01 END=2026-11-04\n"
+    (d / "cron.log").write_bytes(("# 注释\n\ufeff2026-11-02 18:00:01 END=2026-11-02\n2026-11-04 18:00:01 END=2026-11-04\n"
                                   "2026-11-04 21:00:00 done 2026-11-04\n").encode())
-    (d / "20261106/status").write_bytes("daily_v2 start 2026-11-06 18:01:02\n﻿brain start 2026-11-06 18:21:00\n".encode())
+    (d / "20261106/status").write_bytes("daily_v2 start 2026-11-06 18:01:02\n\ufeffbrain start 2026-11-06 18:21:00\n".encode())
     pa = _log_paths(d)
     assert src.cron_log_start(pa) == "2026-11-04"                       # 带 BOM 的那一行不算第一行
     assert [e["date"] for e in src.cron_events(pa)] == ["2026-11-04", "2026-11-04"]      # 带 BOM 的那一行不是事件
-    assert [s["name"] for s in src.day_steps(pa, "2026-11-06")] == ["daily_v2", "﻿brain"]
+    assert [s["name"] for s in src.day_steps(pa, "2026-11-06")] == ["daily_v2", "\ufeffbrain"]
     d2 = tmp_path / "two"
     (d2 / "20261106").mkdir(parents=True)
     (d2 / "cron.log").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbf2026-11-03 18:00:01 END=2026-11-03\n2026-11-04 18:00:01 END=2026-11-04\n")
     (d2 / "20261106/status").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbfdaily_v2 start 2026-11-06 18:01:02\n")
     pb = _log_paths(d2)
     assert src.cron_log_start(pb) == "2026-11-04" and [e["date"] for e in src.cron_events(pb)] == ["2026-11-04"]
-    assert [s["name"] for s in src.day_steps(pb, "2026-11-06")] == ["﻿daily_v2"]
+    assert [s["name"] for s in src.day_steps(pb, "2026-11-06")] == ["\ufeffdaily_v2"]
 
 
 def test_28_7_bad_bytes_do_not_break_the_log_readers(tmp_path):
@@ -1683,3 +1696,16 @@ def test_28_7_lone_cr_line_endings(tmp_path):
     assert src.cron_log_start(pa) == "2026-11-03"
     assert [(e["kind"], e["date"]) for e in src.cron_events(pa)] == [("start", "2026-11-03"), ("done", "2026-11-03"), ("start", "2026-11-04")]
     assert [(s["name"], s["status"]) for s in src.day_steps(pa, "2026-11-06")] == [("daily_v2", "ok"), ("brain", "unknown")]
+
+
+def test_28_8_read_jsonl_splits_on_newline_only(tmp_path):
+    """R-3：只按 \n 切行（事后改动 18）。字符串值里的 U+2028、U+2029、U+0085、\r、\x0c 原样写出（ensure_ascii=False），整条读回；
+    换成 splitlines() 会把这些记录切断、丢掉。"""
+    rows = [{"note": "行分隔符 在中间", "i": 0}, {"note": "段分隔符 在中间", "i": 1}, {"note": "下一行\x85在中间", "i": 2},
+            {"note": "换页\x0c和回车\r也在中间", "i": 3}]
+    p = tmp_path / "actions.jsonl"
+    body = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+    assert " " in body and "\x85" in body                           # 确实是原样写出，不是转义
+    p.write_bytes(body.encode("utf-8"))
+    assert src.read_jsonl(p) == rows
+    assert len(body.splitlines()) > len(rows)                             # 对照：splitlines() 会多切出几段
