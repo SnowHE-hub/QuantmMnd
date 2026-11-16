@@ -287,7 +287,7 @@ describe('决策日志（读 me/decisions.json）', () => {
     const d0 = sheetText('decision-detail', items[0])
     expect(d0).toContain('记录的时点：结果可见前')
     expect(d0).toContain('记录时看到的是当时的版本')
-    expect(d0).toContain('序号 143 · 校验码 7f2a91c0 · 记在主链')
+    expect(d0).toContain('序号 143 · 校验码 7f2a91c0 · 记在系统账本')
     expect(d0).not.toContain('不参与打分')
     const b = items[1].textContent!
     expect(b).toContain('没写什么情况算错')

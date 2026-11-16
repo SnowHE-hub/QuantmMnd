@@ -147,6 +147,28 @@ describe('W1：渲染出来的文字里没有界面禁词（每个示例场景�
     expect(screen.getByTestId('status-sheet').textContent).toContain('当天定稿')
     expect(bannedIn(renderedText())).toEqual([])
     fireEvent.click(screen.getByTestId('sheet-ok'))
+    // D21："不需要你做"里没有目的页的行点开的弹层、决策日志的"详情"弹层：都不是原话，不许标 data-raw，照样扫
+    await go('今日', 'sub-todo')
+    const noAction = (Array.from(screen.getByTestId('no-action').children) as HTMLElement[]).filter((r) => !r.textContent!.startsWith('盘前候选'))
+    expect(noAction.length).toBeGreaterThanOrEqual(2)
+    for (const r of noAction) {
+      fireEvent.click(r)
+      expect([r.textContent, screen.getByRole('dialog').getAttribute('data-raw'), bannedIn(renderedText())]).toEqual([r.textContent, null, []])
+      fireEvent.click(screen.getByTestId('sheet-ok'))
+    }
+    await go('记录', 'sub-log')
+    let details = 0
+    for (const day of screen.getAllByTestId('decision-day')) {
+      const head = within(day).getAllByRole('button')[0]
+      if (head.getAttribute('aria-expanded') === 'false') fireEvent.click(head)
+      for (const it of within(day).queryAllByTestId('decision-item')) {
+        fireEvent.click(within(it).getByTestId('decision-detail'))
+        expect([screen.getByTestId('decision-detail-sheet').getAttribute('data-raw'), bannedIn(renderedText())]).toEqual([null, []])
+        fireEvent.click(screen.getByTestId('sheet-ok'))
+        details++
+      }
+    }
+    expect(details).toBeGreaterThan(0)
     // 原话弹层：有禁词是允许的，但它必须标着 data-raw
     await go('记分', null)
     fireEvent.click(screen.getByTestId('not-available-row'))

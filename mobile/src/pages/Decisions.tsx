@@ -22,6 +22,13 @@ import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 // 序号、校验码、记在哪条账本只在每条记录的"详情"弹层里。没实现的"过程乘结果"不占位。
 // 这一页有个人的决定：禁止截图没有确认打开时不显示内容。
 
+/** 记在哪本账本，换成用户的话（D21：详情弹层不是"电脑上的原话"，纳入禁词扫描）。认不出的过一遍显示替换 */
+export function ledgerName(chain: string): string {
+  if (chain === '主链') return '系统账本'
+  if (chain === '用户链') return '你的个人账本'
+  return shown(chain)
+}
+
 function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => string | null }) {
   const [open, setOpen] = useState(false)
   const falsify = it.falsify_code ? (FALSIFY_OPTIONS.find((o) => o.code === it.falsify_code)?.text ?? null) : null
@@ -51,12 +58,12 @@ function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => st
         ) : null}
       </div>
       {open ? (
-        <Sheet title="详情" onClose={() => setOpen(false)} testId="decision-detail-sheet" raw>
+        <Sheet title="详情" onClose={() => setOpen(false)} testId="decision-detail-sheet">
           <p className="m-0">{late ? '结果可见后记的，不计入主指标。' : `记录的时点：${shown(it.timing)}。`}</p>
           <p className="m-0">{shown(it.seen)}</p>
           {!it.scorable ? <p className="m-0">这类记录不参与打分。</p> : null}
           <p className="num m-0">
-            序号 {it.seq} · 校验码 {it.hash.slice(0, 8)} · 记在{it.chain}
+            序号 {it.seq} · 校验码 {it.hash.slice(0, 8)} · 记在{ledgerName(it.chain)}
           </p>
         </Sheet>
       ) : null}

@@ -149,6 +149,28 @@ describe('P3-4（D21）："不需要你做"里每一行都能点', () => {
   })
 })
 
+describe('P3-9（D21）：决策日志的"详情"弹层是用户的话，纳入禁词扫描', () => {
+  it('没有 data-raw；没有禁词；序号和校验码前 8 位仍在；写明记在哪本账本', async () => {
+    render(<App />)
+    await go('记录', 'sub-log')
+    const day = screen.getAllByTestId('decision-day').find((d) => !d.textContent!.includes('没有记录'))!
+    fireEvent.click(within(day).getAllByRole('button')[0])
+    const items = within(day).getAllByTestId('decision-item')
+    expect(items.length).toBeGreaterThan(0)
+    for (const it of items) {
+      fireEvent.click(within(it).getByTestId('decision-detail'))
+      const sheet = screen.getByTestId('decision-detail-sheet')
+      expect(sheet.getAttribute('data-raw')).toBeNull()
+      const text = sheet.textContent ?? ''
+      expect(bannedIn(text)).toEqual([])
+      expect(text).toMatch(/序号 \d+/)
+      expect(text).toMatch(/校验码 [0-9a-f]{8}/)
+      expect(text).toMatch(/记在(系统账本|你的个人账本)/)
+      fireEvent.click(screen.getByTestId('sheet-ok'))
+    }
+  })
+})
+
 describe('P3-10：同步被拒的原因不丢，收在"电脑上的原话"弹层里', () => {
   it.each([
     ['rejected', 'notice-rejected'],
