@@ -718,6 +718,46 @@ def test_c12_shm_fixtures_are_swept_at_session_start(tmp_path):
             shutil.rmtree(x, ignore_errors=True)
 
 
+def test_c12_shm_sweep_leaves_directories_owned_by_someone_else(tmp_path, monkeypatch):
+    """S5-1（W23.5）：名字符合格式、名字里的进程已经不在，但属主不是自己的目录，清扫不删。
+
+    测试进程不是 root，造不出真正属于别人的目录，所以用两种替身：lstat 对其中一个目录报别人的 st_uid；getuid 报别的值。都建在临时目录里。"""
+    import shm_guard
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    root = tmp_path / "shm"
+    root.mkdir()
+    mine, theirs = f"qm-c12-own-p{gone.pid}-abc_1", f"qm-c12-own-p{gone.pid}-abc_2"
+
+    def make(*names):
+        for n in names:
+            (root / n / "users/u01").mkdir(parents=True, exist_ok=True)
+            (root / n / "users/u01/holdings_amounts.json").write_text("88888888.88")
+    make(mine, theirs)
+    uid, real_lstat, real_getuid = os.getuid(), os.lstat, os.getuid
+    asked = []
+
+    def lstat(p, *a, **k):                                                 # 只有 theirs 这一个目录本身“属于别人”，其余原样
+        st = real_lstat(p, *a, **k)
+        if os.fspath(p) == str(root / theirs):
+            asked.append(theirs)
+            return os.stat_result(tuple(st[:4]) + (uid + 1,) + tuple(st[5:10]))
+        return st
+    with monkeypatch.context() as m:
+        m.setattr(shm_guard.os, "lstat", lstat)
+        assert shm_guard.sweep(str(root)) == [mine]                        # 同一次清扫：自己的删掉，别人的留下
+        assert asked and sorted(x.name for x in root.iterdir()) == [theirs]
+        assert (root / theirs / "users/u01/holdings_amounts.json").read_text() == "88888888.88"
+        assert shm_guard.sweep(str(root)) == [] and (root / theirs).is_dir()
+    make(mine)
+    with monkeypatch.context() as m:                                       # Judge 探针的做法：本进程“变成”别的用户，两个目录都不是它的
+        m.setattr(shm_guard.os, "getuid", lambda: real_getuid() + 12345)
+        assert shm_guard.sweep(str(root)) == []
+        assert sorted(x.name for x in root.iterdir()) == [mine, theirs]
+    assert os.lstat is real_lstat and os.getuid is real_getuid             # 替身已经撤掉
+    assert shm_guard.sweep(str(root)) == [mine, theirs] and list(root.iterdir()) == []      # 前面没删只是因为属主，不是名字或进程号
+
+
 def test_c12_nodump_is_one_implementation():
     """R-1（W23.4 第 5 条）：quantmind/v2/nodump.py 只是转发；网关和任务用的就是 quantmind/common/nodump.py 里的那两个函数。"""
     from quantmind.common import nodump as common
