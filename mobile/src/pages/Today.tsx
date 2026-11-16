@@ -4,7 +4,7 @@ import type { Draft } from '../components/RecordSheet'
 import { RecordSheet } from '../components/RecordSheet'
 import { TodayCard, cardLine, type StockFocus } from '../components/TodayCard'
 import { ErrorState, SectionStateRow, errorSpec, offlineSpec, staleSpec } from '../components/status'
-import { Card, Foot, Group, Note, RawWords, Row, RowButton, SecTitle } from '../components/layout'
+import { Card, Foot, Group, Note, RawWords, Row, RowButton, RowSheet, SecTitle } from '../components/layout'
 import { EyeButton, Money } from '../components/money'
 import { ExampleTag } from '../components/stock'
 import { Button, Empty, PageBanner, RANK, Tag, type BannerSpec } from '../components/ui'
@@ -101,12 +101,13 @@ function AmountRow({ amount }: { amount: TodayAmount }) {
 }
 
 /** "不需要你做"里电脑写好的句子，换成短的说法（规格 4.14.1）；认不出的句子过一遍显示替换，原样显示 */
-export function noActionText(text: string): { text: string; to: 'candidates' | null } {
+export function noActionText(text: string, hint?: string | null): { text: string; to: 'candidates' | null; /** 没有目的页时，点开的弹层里写什么 */ sheet: string[] } {
   let m = /^盘前候选 (\d+) 只/.exec(text)
-  if (m) return { text: `盘前候选 ${m[1]} 只`, to: 'candidates' }
+  if (m) return { text: `盘前候选 ${m[1]} 只`, to: 'candidates', sheet: [`今天的候选名单上有 ${m[1]} 只，只读，不需要逐条决定。`] }
   m = /^否决命中 (\d+) 条/.exec(text)
-  if (m) return { text: `已排除 ${m[1]} 项`, to: null }
-  return { text: shown(text), to: null }
+  if (m) return { text: `已排除 ${m[1]} 项`, to: null, sheet: [`今天有 ${m[1]} 项被否决规则排除，没有进入候选名单。`, '不需要你做什么。'] }
+  const line = shown(text)
+  return { text: line, to: null, sheet: [hint ? `${line}（${shown(hint)}）` : line, '不需要你做什么。'] }
 }
 
 export type GoTo = 'candidates' | 'health' | 'holdings' | 'paper'
@@ -206,6 +207,11 @@ export function Today({
     hidden > 0 ? { id: 'secure-hidden', kind: 'warn', rank: RANK.other, title: `有 ${hidden} 项个人内容没显示`, text: secure === 'pending' ? '正在确认可以显示个人内容。' : '解锁后可见。' } : null,
   ]
   const pendingView = 'pending' in view && view.pending ? view.pending : null
+  const regimeName = model.regime ? model.regime.text.split(' · ')[0] : ''
+  const regimeDays = model.regime ? model.regime.text.split(' · ')[1] : undefined
+  const regimeLabels = model.regime ? shownLabels(model.regime.labels) : []
+  const rs = model.regime?.status
+  const regimeBad = rs && rs !== 'ok' && rs !== 'stale' ? (rs === 'missing' ? '缺失' : rs === 'failed' ? '失败' : rs === 'unknown' ? '未知' : '证据不足') : null
 
   return (
     <div data-testid="today" data-view={view.kind}>
@@ -262,25 +268,43 @@ export function Today({
           <SecTitle>不需要你做</SecTitle>
           <Group testId="no-action">
             {model.noAction.map((r) => {
-              const t = noActionText(r.text)
-              return t.to && onGo ? <RowButton key={r.text} left={t.text} onClick={() => onGo(t.to!)} /> : <Row key={r.text} left={t.text} />
+              // D21：每一行都能点。有目的页的去那一页；没有的点开底部弹层，显示已有数据的简短说明
+              const t = noActionText(r.text, r.hint)
+              if (t.to && onGo) return <RowButton key={r.text} left={t.text} onClick={() => onGo(t.to!)} />
+              return (
+                <RowSheet key={r.text} left={t.text} title={t.text} testId="no-action-row">
+                  {t.sheet.map((line) => (
+                    <p key={line} className="m-0">
+                      {line}
+                    </p>
+                  ))}
+                </RowSheet>
+              )
             })}
             {model.regime ? (
-              <Row
+              <RowSheet
                 testId="regime-row"
+                title="市场态势"
                 left={
                   <>
-                    市场态势：{model.regime.text.split(' · ')[0]}{' '}
-                    {shownLabels(model.regime.labels).map((l) => (
+                    市场态势：{regimeName}{' '}
+                    {regimeLabels.map((l) => (
                       <Tag key={l} className="ml-1">
                         {l}
                       </Tag>
                     ))}
-                    {model.regime.status !== 'ok' && model.regime.status !== 'stale' ? <Tag kind="warn">{model.regime.status === 'missing' ? '缺失' : model.regime.status === 'failed' ? '失败' : model.regime.status === 'unknown' ? '未知' : '证据不足'}</Tag> : null}
+                    {regimeBad ? <Tag kind="warn">{regimeBad}</Tag> : null}
                   </>
                 }
-                right={model.regime.text.split(' · ')[1]}
-              />
+                right={regimeDays}
+              >
+                <p className="m-0">
+                  现在是"{regimeName}"{regimeDays ? `，${regimeDays}` : ''}。
+                </p>
+                {regimeLabels.length > 0 ? <p className="m-0">标注：{regimeLabels.join('、')}。</p> : null}
+                {regimeBad ? <p className="m-0">这一项现在的状态：{regimeBad}。</p> : null}
+                <p className="m-0">这是系统对整体行情的分类，只读，不需要你做什么。</p>
+              </RowSheet>
             ) : null}
           </Group>
         </>

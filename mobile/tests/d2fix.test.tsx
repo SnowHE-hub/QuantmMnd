@@ -35,6 +35,14 @@ async function go(tabName: string, sub: string | null) {
   }
   await settle()
 }
+/** 规格 4.14.2 的界面禁词 */
+const BANNED = [
+  '由字段拼出', '字段', '白名单', 'hr-1', 'hr-2', 'ha-1', '旁路', '开关没有打开', '等权占位', '占位',
+  '导出', '后端', 'fixture', '快照', '网关', '哈希', '链头', '主链', '回执', '冻结', 'late',
+  '原话照录', '比例版', '死人开关', '使用镜', '空着：', '还没有实现', '没有导出', '电脑没有写原因',
+  '机器可读', '一次性任务', '产物',
+]
+const bannedIn = (text: string) => BANNED.filter((w) => text.includes(w))
 
 beforeEach(() => {
   cleanup()
@@ -94,6 +102,50 @@ describe('P2-2：S2 守卫测试不受换行影响', () => {
     expect(crlf).toContain('\r\n')
     expect(cutFn(lf, 'export function isSensitive(')).toBe(IS_SENSITIVE_BASE)
     expect(cutFn(crlf, 'export function isSensitive(')).toBe(IS_SENSITIVE_BASE)
+  })
+})
+
+describe('P3-4（D21）："不需要你做"里每一行都能点', () => {
+  it('已排除、市场态势点开是底部弹层，里面是已有数据的简短说明；盘前候选仍然去候选页', async () => {
+    render(<App />)
+    const group = screen.getByTestId('no-action')
+    const rows = Array.from(group.children) as HTMLElement[]
+    expect(rows.length).toBeGreaterThanOrEqual(3)
+    for (const r of rows) expect([r.textContent, r.tagName]).toEqual([r.textContent, 'BUTTON'])
+
+    const veto = rows.find((r) => r.textContent!.startsWith('已排除'))!
+    fireEvent.click(veto)
+    let sheet = screen.getByRole('dialog')
+    expect(sheet.getAttribute('data-raw')).toBeNull()
+    expect(sheet.textContent).toContain('216')
+    expect(sheet.textContent).toContain('没有进入候选')
+    expect(bannedIn(sheet.textContent ?? '')).toEqual([])
+    fireEvent.click(screen.getByTestId('sheet-ok'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    const regime = rows.find((r) => r.textContent!.startsWith('市场态势'))!
+    fireEvent.click(regime)
+    sheet = screen.getByRole('dialog')
+    expect(sheet.getAttribute('data-raw')).toBeNull()
+    expect(sheet.textContent).toContain('震荡轮动')
+    expect(sheet.textContent).toContain('第 7 天')
+    expect(bannedIn(sheet.textContent ?? '')).toEqual([])
+    fireEvent.click(screen.getByTestId('sheet-ok'))
+
+    fireEvent.click(rows.find((r) => r.textContent!.startsWith('盘前候选'))!)
+    await settle()
+    expect(screen.getByTestId('candidates')).toBeTruthy()
+  })
+
+  it('电脑写的别的句子（认不出的）也能点开，原样在弹层里', async () => {
+    render(<App />)
+    scenario('空')
+    await go('今日', 'sub-todo')
+    const rows = Array.from(screen.getByTestId('no-action').children) as HTMLElement[]
+    for (const r of rows) expect(r.tagName).toBe('BUTTON')
+    const other = rows.find((r) => r.textContent!.includes('不是调仓日'))!
+    fireEvent.click(other)
+    expect(screen.getByRole('dialog').textContent).toContain('今天不是调仓日')
   })
 })
 
