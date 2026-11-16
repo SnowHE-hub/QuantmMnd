@@ -15,7 +15,7 @@ vi.mock('../src/native/privacyScreen', () => ({
 import App from '../src/App'
 import { Session } from '../src/app/session'
 import { selfCheckText } from '../src/app/selfCheck'
-import { staleTagText } from '../src/components/TodayCard'
+import { hiddenLabel } from '../src/copy/display'
 import type { StockDoc, UsersDecisions } from '../src/contract/types'
 import { vStockIndex, vUsersDecisions } from '../src/contract/validate'
 import { ACTION_CN, actionText, decisionTitle } from '../src/data/action'
@@ -51,7 +51,7 @@ function showToday(b: Bundle, onOpenStock = vi.fn()) {
 }
 
 // ============================================================================ B-1 每张卡都有证据入口
-describe('C11.1 B-1：每张卡都有"证据"入口；合并卡写"证据 未提供 ›"，点开就地写原因', () => {
+describe('C11.1 B-1：每张卡都有"证据"入口；合并卡写"证据 —"，点开弹层写原因', () => {
   it('今日页每张卡都有证据和反方两个入口（Judge 的 J1a）', () => {
     showToday(EXAMPLE.OK)
     for (const c of screen.getAllByTestId('today-card')) {
@@ -60,22 +60,30 @@ describe('C11.1 B-1：每张卡都有"证据"入口；合并卡写"证据 未提
     }
   })
 
-  it('合并卡：证据写"未提供"，点开说明是系统层汇总、每一只的证据去哪里看，不跳走（Judge 的 J1b）', () => {
+  it('合并卡：证据写"—"，点开说明合并卡本身没有附、每一只的证据去哪里看，不跳走（Judge 的 J1b）', () => {
     const open = showToday(EXAMPLE.OK)
     const card = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
     const ev = within(card).getByTestId('evidence-link')
-    expect(ev.textContent).toBe('证据 未提供 ›')
+    expect(ev.textContent).toBe('证据 —')
     expect(ev.dataset.evidence).toBe('none')
-    expect(ev.getAttribute('aria-expanded')).toBe('false')
+    expect(ev.getAttribute('aria-label')).toBe('证据：这张卡没有附')
+    // 仍然能点（不用灰字冒充禁用）；点开是底部弹层，不是就地展开
+    expect((ev as HTMLButtonElement).disabled).toBe(false)
+    expect(within(card).queryByTestId('evidence-panel')).toBeNull()
     fireEvent.click(ev)
-    const panel = within(card).getByTestId('evidence-panel').textContent!
-    expect(panel).toContain('合并卡的证据未提供')
+    const sheet = within(card).getByTestId('evidence-panel')
+    expect(sheet.getAttribute('role')).toBe('dialog')
+    expect(sheet.getAttribute('aria-modal')).toBe('true')
+    const panel = sheet.textContent!
+    expect(panel).toContain('合并卡本身没有附证据')
     expect(panel).toContain('逐只查看')
-    expect(panel).toMatch(/30 只里 \d+ 只各有证据，共 \d+ 条/)
+    expect(panel).toContain('为什么在名单上')
     expect(open).not.toHaveBeenCalled()
+    fireEvent.click(within(sheet).getByTestId('sheet-ok'))
+    expect(within(card).queryByTestId('evidence-panel')).toBeNull()
   })
 
-  it('单只票的卡电脑没给条数时，也写"证据 未提供 ›"，点开就地说明，不进详情', () => {
+  it('单只票的卡电脑没给条数时，也写"证据 —"，点开弹层说明，不进详情', () => {
     const t = exCode(41)
     const b = patchFile(EXAMPLE.OK, `${P}/research/brain.json`, (d) => {
       for (const c of (d.data as { cards: { ticker: string; evidence_count: unknown }[] }).cards) if (c.ticker === t) c.evidence_count = null
@@ -87,8 +95,9 @@ describe('C11.1 B-1：每张卡都有"证据"入口；合并卡写"证据 未提
     const open = vi.fn()
     render(<Today model={m} sync={ONLINE} now={new Date(NOW_OK)} localZone={ZONE} records={{}} secure="ok" onCommit={() => undefined} onOpenStock={open} />)
     const el = screen.getAllByTestId('today-card').find((c) => c.dataset.item === card.item_id)!
+    expect(within(el).getByTestId('evidence-link').textContent).toBe('证据 —')
     fireEvent.click(within(el).getByTestId('evidence-link'))
-    expect(within(el).getByTestId('evidence-panel').textContent).toContain('证据未提供：电脑没有给这张卡的证据条数')
+    expect(within(el).getByTestId('evidence-panel').textContent).toContain('这张卡没有附证据。')
     expect(open).not.toHaveBeenCalled()
     expect(b).toBeTruthy()
   })
@@ -105,7 +114,9 @@ describe('C11.1 反方有一层没给出时写"反方 N+"', () => {
     const card = screen.getAllByTestId('today-card').find((c) => c.textContent!.includes(`（${t}）`))!
     const link = within(card).getByTestId('counter-link')
     expect(link.dataset.partial).toBe('1')
-    expect(link.textContent).toMatch(new RegExp(`^反方 ${link.dataset.counter}\\+（否决规则没有给出，只数了能数的） ›$`))
+    expect(link.textContent).toBe(`反方 ${link.dataset.counter}+`)
+    // 读屏念出哪一层没给（写在 aria-label 里）
+    expect(link.getAttribute('aria-label')).toBe(`反方 ${link.dataset.counter} 条以上，否决规则没有给出，只数了能数的`)
     // 完整的那张卡不带 +
     const other = screen.getAllByTestId('today-card').find((c) => c.textContent!.includes(`（${exCode(42)}）`))!
     expect(within(other).getByTestId('counter-link').dataset.partial).toBe('0')
@@ -186,9 +197,11 @@ describe('C11.1 B-2：决策日志按结构化字段拼"名称（代码.后缀�
     expect(page).not.toMatch(/\b(buy|sell|caution|candidate)\b/)
     const merged = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
     fireEvent.click(within(merged).getByTestId('members-link'))
-    const rows = within(merged).getAllByTestId('member-open').map((b) => b.textContent!)
-    expect(rows.some((r) => r.includes('买入'))).toBe(true)
-    expect(rows.join('')).not.toMatch(/\b(buy|sell)\b/)
+    // 逐只列表按"买入 N""卖出 N"分组，动作写在组名上
+    const groups = within(merged).getAllByTestId('members-group').map((g) => g.firstElementChild!.textContent!)
+    expect(groups).toEqual(['买入 16', '卖出 14'])
+    expect(within(merged).getAllByTestId('member-row')).toHaveLength(30)
+    expect(within(merged).getByTestId('members-panel').textContent).not.toMatch(/\b(buy|sell)\b/)
   })
 })
 
@@ -273,11 +286,11 @@ describe('C11.1 测试缺口', () => {
 describe('C11.1 持仓页', () => {
   it('从持仓行进入个股详情：禁止截图保持开着；从候选进入的不算个人内容', async () => {
     render(<App />)
-    tab('账本')
+    tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     const rows = await screen.findAllByTestId('holding-row')
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
-    fireEvent.click(within(rows[0]).getByTestId('holding-open'))
+    fireEvent.click(rows[0])
     expect(screen.getByTestId('stock-detail')).toBeTruthy()
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
     // 回到今日的候选，从那里进个股详情：不是个人内容
@@ -310,24 +323,38 @@ describe('C11.1 持仓页', () => {
     render(<App />)
     tab('我')
     fireEvent.click(screen.getByText('含持仓金额'))
-    tab('账本')
+    tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     await screen.findAllByTestId('holding-row')
+    expect(screen.getAllByTestId('amount-pct').length).toBeGreaterThan(0)
     for (const el of screen.getAllByTestId('amount-pct')) {
       expect(el.textContent!.endsWith('%')).toBe(true)
       expect(el.className).toMatch(/text-pnl-(up|down)/)
     }
-    expect(screen.getByRole('heading', { name: '我的持仓' }).parentElement!.textContent).not.toContain('比例版')
+    // 盈亏合计的百分比同样
+    expect(screen.getByTestId('pnl-total-pct').textContent!.endsWith('%')).toBe(true)
+    const tp = screen.getByTestId('pnl-total-pct')
+    expect(tp.className).toContain({ '1': 'text-pnl-up', '-1': 'text-pnl-down', '0': 'text-sub' }[tp.dataset.sign as '1' | '-1' | '0'])
+    // 顶栏当前页是"我的持仓"；整页（含顶栏）都不出现"比例版"
+    expect(screen.getByRole('heading', { name: '我的持仓' })).toBeTruthy()
+    expect(screen.getByTestId('topbar').textContent).not.toContain('比例版')
+    expect(screen.getByTestId('holdings').textContent).not.toContain('比例版')
   })
 
-  it('持仓表保留名称、代码两列，代码列一律带交易所后缀', async () => {
+  it('持仓表每行保留名称和代码（名称一行、代码一行），代码一律带交易所后缀', async () => {
     render(<App />)
-    tab('账本')
+    tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     const rows = await screen.findAllByTestId('holding-row')
+    expect(rows).toHaveLength(3)
     for (const r of rows) {
-      const code = r.children[1].textContent!.replace('示例', '')
+      const name = within(r).getByTestId('holding-name')
+      const codeEl = within(r).getByTestId('holding-code')
+      const code = codeEl.textContent!
       expect([code, /^[0-9]{6}\.(SH|SZ|BJ)$/.test(code)]).toEqual([code, true])
+      expect(name.textContent).toMatch(/^示例/)
+      // 名称在代码前面
+      expect(name.compareDocumentPosition(codeEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
   })
 })
@@ -344,16 +371,17 @@ describe('C11.1 自检："证书不对"写明不会改走 Tailscale 和原因', 
 
 // ============================================================================ 审美 5 条
 describe('C11.1 审美（Judge C11 第 7 节）', () => {
-  it('1. 单只票的卡："记录"入口和证据、反方在同一行；合并卡入口多，"记录"单独一行', () => {
+  it('1. 每张卡的第三行：左边是证据、反方（合并卡多一个逐只查看），右边是"记录"，在同一行（规格 4.1）', () => {
     showToday(EXAMPLE.OK)
     for (const c of screen.getAllByTestId('today-card')) {
       const rec = within(c).getByTestId('card-record')
-      const inRow = within(c).getByTestId('procon').contains(rec)
-      expect([c.dataset.item, inRow]).toEqual([c.dataset.item, c.dataset.merged === '0'])
+      const row = within(c).getByTestId('procon').parentElement!
+      expect([c.dataset.item, row.contains(rec), row.className.includes('justify-between')]).toEqual([c.dataset.item, true, true])
+      expect(within(c).queryAllByTestId('members-link')).toHaveLength(c.dataset.merged === '1' ? 1 : 0)
     }
   })
 
-  it('2. 所有入口同一个强调色；"未提供"是胶囊里小一号的弱文字', () => {
+  it('2. 所有入口同一个强调色；没有数时写"—"，仍是能点的文字按钮，不是灰字', () => {
     showToday(EXAMPLE.OK)
     for (const id of ['evidence-link', 'counter-link', 'members-link']) {
       for (const el of screen.queryAllByTestId(id)) {
@@ -362,27 +390,37 @@ describe('C11.1 审美（Judge C11 第 7 节）', () => {
       }
     }
     const merged = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
-    const small = Array.from(within(merged).getByTestId('counter-link').querySelectorAll('span')).find((s) => s.textContent === '未提供')!
-    expect(small.className).toContain('text-t5')
-    expect(small.className).toContain('text-sub')
+    for (const id of ['evidence-link', 'counter-link']) {
+      const el = within(merged).getByTestId(id) as HTMLButtonElement
+      expect(el.textContent!.endsWith('—')).toBe(true)
+      expect(el.disabled).toBe(false)
+      expect(el.dataset.btn).toBe('text')
+      expect(el.className).toContain('min-h-11')
+      expect(el.className).toContain('min-w-11')
+      for (const s of Array.from(el.querySelectorAll('span'))) expect(s.className).not.toMatch(/text-(sub|faint)/)
+    }
   })
 
-  it('3. 合并卡逐只展开：列表头一句汇总，按买、卖分组标条数，每行不再写"无详情文件"，底部可以收起', () => {
+  it('3. 合并卡逐只查看：弹层里按买入、卖出分组标条数（可收起），每行不写"无详情文件"，底部可以收起', () => {
     showToday(EXAMPLE.OK)
     const merged = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
     fireEvent.click(within(merged).getByTestId('members-link'))
-    expect(within(merged).getByTestId('members-summary').textContent).toMatch(/^30 只里 \d+ 只有详情文件/)
-    const groups = within(merged).getAllByTestId('members-group').map((g) => g.firstElementChild!.textContent)
-    expect(groups).toEqual(['买 16 只', '卖 14 只'])
+    expect(within(merged).getByTestId('members-panel').getAttribute('role')).toBe('dialog')
+    const groupEls = within(merged).getAllByTestId('members-group')
+    expect(groupEls.map((g) => g.firstElementChild!.textContent)).toEqual(['买入 16', '卖出 14'])
+    // 每组是一个可收起的 details，默认展开
+    for (const g of groupEls) expect([g.tagName, (g as HTMLDetailsElement).open, g.firstElementChild!.tagName]).toEqual(['DETAILS', true, 'SUMMARY'])
+    expect(groupEls.map((g) => within(g).getAllByTestId('member-row').length)).toEqual([16, 14])
     expect(within(merged).getByTestId('members-panel').textContent).not.toContain('无详情文件 ›')
     expect(within(merged).getByTestId('members-panel').textContent!.match(/无详情文件/g) ?? []).toHaveLength(0)
-    fireEvent.click(within(merged).getByTestId('members-close'))
+    fireEvent.click(within(within(merged).getByTestId('members-panel')).getByText('收起'))
     expect(within(merged).queryByTestId('members-panel')).toBeNull()
   })
 
-  it('4. 陈旧卡只留一个陈旧标签："陈旧 · 截至 MM-DD"；卡片自带的"陈旧（截至……）"不再重复', () => {
-    expect(staleTagText(['陈旧（截至 2026-11-20）', '待验证'])).toBe('陈旧 · 截至 11-20')
-    expect(staleTagText(['待验证'])).toBe('陈旧 · 不是今天的')
+  it('4. 陈旧卡上不再有"陈旧"标签（设计第二轮：同一件事只说一遍，由横幅和左边线表达）；电脑给的"陈旧（截至……）"标签不显示', () => {
+    expect(hiddenLabel('陈旧（截至 2026-11-20）')).toBe(true)
+    expect(hiddenLabel('陈旧')).toBe(true)
+    expect(hiddenLabel('待验证')).toBe(false)
     const b = patchFile(EXAMPLE.OK, `${P}/research/paper_orders.json`, (d) => {
       d.status = 'stale'
       d.reason = '应为 2026-11-25，现为 2026-11-20'
@@ -391,8 +429,13 @@ describe('C11.1 审美（Judge C11 第 7 节）', () => {
     showToday(b)
     const card = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
     expect(card.dataset.stale).toBe('1')
-    expect(within(card).getByTestId('stale-tag').textContent).toBe('陈旧 · 截至 11-20')
-    expect(card.textContent!.match(/陈旧/g)).toHaveLength(1)
+    expect(within(card).queryByTestId('stale-tag')).toBeNull()
+    expect(card.textContent).not.toContain('陈旧')
+    expect(card.className).toContain('border-l-[3px]')
+    expect(card.className).toContain('border-warn-mark')
+    // 只是这一份文件陈旧（整页不陈旧）时没有过截止：按钮禁用，写"数据未更新"
+    const rec = within(card).getByTestId('card-record') as HTMLButtonElement
+    expect([rec.disabled, rec.textContent]).toEqual([true, '数据未更新'])
   })
 
   it('5. 个股详情的页头吸顶，带名称和代码；各节留出吸顶的高度', () => {
@@ -402,10 +445,15 @@ describe('C11.1 审美（Judge C11 第 7 节）', () => {
     const sticky = screen.getByTestId('stock-sticky')
     expect(sticky.className).toMatch(/(^| )sticky( |$)/)
     expect(sticky.className).toContain('top-0')
-    expect(sticky.className).toContain('bg-bg')
-    expect(within(sticky).getByTestId('stock-back')).toBeTruthy()
-    expect(within(sticky).getByTestId('stock-name').textContent).toMatch(/（[0-9]{6}\.(SH|SZ|BJ)）/)
-    for (const id of ['sec-why', 'sec-wrong']) expect(screen.getByTestId(id).className).toContain('scroll-mt-16')
+    // 二级页的顶栏（规格 3.1）：底色和页面底相同，高 56；返回按钮、名称、第二行带后缀的代码始终可见
+    const bar = within(sticky).getByTestId('topbar')
+    expect(bar.className).toContain('bg-bg')
+    expect(bar.className).toContain('h-14')
+    expect(within(sticky).getByTestId('stock-back').getAttribute('aria-label')).toBe('返回')
+    expect(within(sticky).getByTestId('stock-title').textContent).toMatch(/^示例\d+示例$/)
+    expect(within(sticky).getByTestId('stock-code').textContent).toMatch(/^[0-9]{6}\.(SH|SZ|BJ)$/)
+    // 顶栏高 56：各节留 56 的偏移
+    for (const id of ['sec-why', 'sec-wrong']) expect(screen.getByTestId(id).className).toContain('scroll-mt-14')
   })
 })
 

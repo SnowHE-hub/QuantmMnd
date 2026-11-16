@@ -70,7 +70,7 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
     expect(MERGED_COUNTER.kind).toBe('none')
   })
 
-  it('今日卡片：每张卡都有"反方"入口；有详情的写条数，和推出来的一致；合并卡写"反方 未提供"', () => {
+  it('今日卡片：每张卡都有"反方"入口；有详情的写条数，和推出来的一致；合并卡写"反方 —"（仍然能点）', () => {
     showToday(EXAMPLE.OK)
     const cards = screen.getAllByTestId('today-card')
     expect(cards).toHaveLength(3)
@@ -80,9 +80,13 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
       const want = m.cards[i].counter
       const link = within(el).getByTestId('counter-link')
       expect(link.dataset.counter).toBe(want.kind === 'known' ? String(want.n) : 'none')
-      expect(link.textContent).toBe(want.kind === 'known' ? `反方 ${want.n} ›` : '反方 未提供 ›')
+      expect(link.textContent).toBe(want.kind === 'known' ? `反方 ${want.n}` : '反方 —')
+      // 没有数也不是禁用的灰字：仍是能点的文字按钮（规格 4.1）
+      expect((link as HTMLButtonElement).disabled).toBe(false)
+      expect(link.className).toContain('text-accent')
     })
-    expect(within(cards[0]).getByTestId('counter-link').textContent).toBe('反方 未提供 ›')
+    expect(within(cards[0]).getByTestId('counter-link').textContent).toBe('反方 —')
+    expect(within(cards[0]).getByTestId('counter-link').getAttribute('aria-label')).toBe('反方：这张卡没有附')
     const brain = m.cards[1].counter
     expect(brain.kind).toBe('known')
     if (brain.kind === 'known') expect(brain.n).toBe(counterItems(stockData(EXAMPLE.OK, exCode(41))).items.length)
@@ -101,30 +105,51 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
     ])
   })
 
-  it('合并卡：点"反方"就地写明系统层汇总未提供；"逐只查看"列出每一只，每一只都能进个股详情', () => {
+  it('合并卡：点"反方"弹层写明合并卡本身没有附、每一只的去哪里看；"逐只查看"列出每一只，有详情文件的行能点进个股详情', () => {
+    // 模型里的原因没有变（后端的口吻不上页面，规格 4.14.2）
+    expect(MERGED_COUNTER).toEqual({ kind: 'none', reason: '纸面调仓的系统层反方，后端还没有导出，未提供' })
     const open = showToday(EXAMPLE.OK)
     const card = screen.getAllByTestId('today-card')[0]
     fireEvent.click(within(card).getByTestId('counter-link'))
-    expect(within(card).getByTestId('counter-panel').textContent).toContain('后端还没有导出，未提供')
+    const panel = within(card).getByTestId('counter-panel')
+    expect(panel.getAttribute('role')).toBe('dialog')
+    expect(panel.textContent).toContain('合并卡本身没有附反方理由')
+    expect(panel.textContent).toContain('逐只查看')
+    expect(panel.textContent).not.toMatch(/后端|导出/)
+    expect(open).not.toHaveBeenCalled()
     fireEvent.click(within(card).getByTestId('members-link'))
-    const members = within(card).getAllByTestId('member-open')
-    expect(members).toHaveLength(30)
-    fireEvent.click(members[3])
-    expect(open).toHaveBeenLastCalledWith(exCode(4), 'wrong')
-    // C11.1（审美 3）：不再每行写"无详情文件"，列表头一句汇总
-    expect(members[3].dataset.detail).toBe('0')
-    expect(members[3].textContent).not.toContain('无详情文件')
-    expect(within(card).getByTestId('members-summary').textContent).toContain('30 只里 0 只有详情文件')
+    // 示例数据里这 30 只都没有详情文件：行不能点、没有 ›（规格 4.14.1"逐只查看"一行）；也不逐行写"无详情文件"
+    const rows = within(card).getAllByTestId('member-row')
+    expect(rows).toHaveLength(30)
+    expect(within(card).queryAllByTestId('member-open')).toHaveLength(0)
+    expect(rows[3].dataset.detail).toBe('0')
+    expect(rows[3].textContent).toMatch(/^示例\d+（\d{6}\.(SH|SZ)）$/)
+    expect(within(card).getByTestId('members-panel').textContent).not.toContain('无详情文件')
+    cleanup()
+    // 有详情文件的那一只：整行是按钮，点了进个股详情的"什么能证明这是错的"
+    const m = modelOf(EXAMPLE.OK, NOW_OK)
+    const show = m.cards[0].show
+    if (show.kind !== 'merged') throw new Error('第一张应是合并卡')
+    show.members[3].detail = true
+    const open2 = vi.fn()
+    render(<Today model={m} sync={ONLINE} now={new Date(NOW_OK)} localZone={ZONE} records={{}} secure="ok" onCommit={() => undefined} onOpenStock={open2} />)
+    const card2 = screen.getAllByTestId('today-card')[0]
+    fireEvent.click(within(card2).getByTestId('members-link'))
+    const can = within(card2).getAllByTestId('member-open')
+    expect(can).toHaveLength(1)
+    expect(within(card2).getAllByTestId('member-row')).toHaveLength(29)
+    fireEvent.click(can[0])
+    expect(open2).toHaveBeenLastCalledWith(show.members[3].ticker, 'wrong')
   })
 
-  it('没有个股详情的卡（个人持仓卡）：点"反方""证据"就地展开，写明未提供，不跳走', () => {
+  it('没有个股详情的卡（个人持仓卡）：点"反方""证据"开弹层说明为什么没有，不跳走', () => {
     const open = showToday(EXAMPLE.PERSONAL)
     const card = screen.getAllByTestId('today-card').find((c) => c.textContent!.includes('示例甲'))!
     fireEvent.click(within(card).getByTestId('counter-link'))
-    expect(within(card).getByTestId('counter-panel').textContent).toContain('反方理由未提供')
+    expect(within(card).getByTestId('counter-panel').textContent).toContain('这张卡没有附反方理由')
     fireEvent.click(within(card).getByTestId('evidence-link'))
-    expect(within(card).getByTestId('evidence-panel').textContent).toContain('证据明细未提供')
-    expect(open).not.toHaveBeenCalledWith(expect.anything(), 'wrong')
+    expect(within(card).getByTestId('evidence-panel').textContent).toContain('这张卡附了 3 条证据，明细在电脑上，手机上没有')
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('在应用里：从今日卡片的"反方"进个股详情，落在"什么能证明这是错的"；返回回到今日', () => {
@@ -143,13 +168,20 @@ describe('C11 反方理由：从个股详情的"什么能证明这是错的"推�
 describe('C11 持仓行进入个股详情', () => {
   it('点持仓行的名称进入那只票的个股详情（没有详情文件就写明缺失）', async () => {
     render(<App />)
-    tab('账本')
+    tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     const rows = await screen.findAllByTestId('holding-row')
-    fireEvent.click(within(rows[0]).getByTestId('holding-open'))
+    // 整行是按钮
+    expect(rows[0].tagName).toBe('BUTTON')
+    fireEvent.click(rows[0])
     const d = screen.getByTestId('stock-detail')
-    expect(within(d).getByRole('heading').textContent).toContain('605168.SH')
+    // 二级页的顶栏：名称一行，带后缀的代码在第二行
+    // 这只票没有详情文件，名称查不到：写"名称缺"，不拿别处的名称顶替（原有行为）
+    expect(within(d).getByTestId('topbar-title').textContent).toBe('名称缺示例605168.SH')
+    expect(within(d).getByTestId('stock-code').textContent).toBe('605168.SH')
     expect(d.dataset.view).toBe('missing')
+    // 缺失：横幅说人话，电脑的原因在弹层里
+    expect(within(d).getByTestId('error-bar').textContent).toContain('这部分内容暂时没有')
   })
 })
 
@@ -292,9 +324,10 @@ describe('C11 连通自检', () => {
 
   it('设置页：示例模式写明没有可自检的连接；联网模式点"开始自检"，每个地址一条结果，标题写出是哪种情况', async () => {
     render(<Settings {...settingsProps} live={false} />)
-    expect(screen.getByTestId('selfcheck-none').textContent).toContain('没有网关地址')
+    expect(screen.getByTestId('selfcheck-none').textContent).toBe('示例模式没有连接家里的电脑，没有可以自检的连接。')
     // 没有原生提醒的环境里也把规则写出来
-    expect(screen.getByTestId('reminders-explain').textContent).toContain('提醒只在今天有待决定的项时才发')
+    expect(screen.getByTestId('reminders-explain').textContent).toContain('有待决定才发')
+    expect(screen.getByTestId('reminders-explain').textContent).toContain('0 条待决定：到点就不提醒')
     cleanup()
     const results: SelfCheckResult[] = [
       { kind: 'gateway_down', label: '局域网', base: 'https://192.168.1.20:8443', tailscale: false, vpn: false },
@@ -304,7 +337,7 @@ describe('C11 连通自检', () => {
     fireEvent.click(screen.getByTestId('selfcheck-run'))
     const out = await screen.findAllByTestId('selfcheck-result')
     expect(out.map((x) => x.querySelector('[data-kind]')!.getAttribute('data-kind'))).toEqual(['gateway_down', 'vpn_off'])
-    expect(out[0].textContent).toContain('局域网：网关不在线')
+    expect(out[0].textContent).toContain('局域网：电脑不在线')
     expect(out[1].textContent).toContain('Tailscale：VPN 没开')
     expect(screen.getByTestId('build-info').textContent).toContain('网关地址（先试）https://192.168.1.20:8443')
     expect(screen.getByTestId('build-info').textContent).toContain('网关地址（再试）https://100.101.102.103:8443')
@@ -324,7 +357,14 @@ describe('C11 股票写法（主控裁决 D9）', () => {
     openCard(card)
     expect(within(card).getByTestId('stock-name').textContent).toMatch(/^示例41（\d{6}\.SZ）示例$/)
     fireEvent.click(screen.getByTestId('sub-candidates'))
-    for (const s of screen.getAllByTestId('stock-name')) expect(s.textContent).toMatch(/^示例\d+（\d{6}\.(SH|SZ)）示例$/)
+    // 设计第二轮（规格 2.1，D9 允许）：列表里名称一行、代码一行；名称仍在前，代码仍带后缀，页面不补后缀
+    const names = screen.getAllByTestId('stock-name')
+    expect(names).toHaveLength(10)
+    for (const s of names) {
+      expect(s.children).toHaveLength(2)
+      expect(s.children[0].textContent).toMatch(/^示例\d+示例$/)
+      expect(s.children[1].textContent).toMatch(/^\d{6}\.(SH|SZ)$/)
+    }
   })
 })
 
@@ -347,14 +387,17 @@ describe('C11 陈旧卡和记录入口（Judge C10.1 第 11 节）', () => {
     return screen.getAllByTestId('today-card')
   }
 
-  it('1. 陈旧卡不再整体变淡：卡片和里面任何元素都没有透明度；改用琥珀色左边线加"陈旧"标签', () => {
+  it('1. 陈旧卡不再整体变淡：卡片和里面任何元素都没有透明度；用琥珀色左边线（"陈旧"由横幅说，卡上不再重复标签）', () => {
     const cards = staleCards()
     expect(cards.length).toBeGreaterThan(0)
     for (const c of cards) {
       expect(c.dataset.stale).toBe('1')
-      expect(c.className).toContain('border-l-4')
+      expect(c.className).toContain('border-l-[3px]')
       expect(c.className).toContain('border-warn-mark')
-      expect(within(c).getByTestId('stale-tag').textContent).toContain('陈旧')
+      // 设计第二轮（规格 3.9、4.11）：同一件事只说一遍，卡上没有"陈旧"标签；页面顶上有且只有一条陈旧横幅
+      expect(within(c).queryByTestId('stale-tag')).toBeNull()
+      expect(c.textContent).not.toContain('陈旧')
+      expect(screen.getAllByTestId('stale-bar')).toHaveLength(1)
       for (const el of [c, ...Array.from(c.querySelectorAll('*'))]) {
         const cls = (el.getAttribute('class') ?? '').split(/\s+/)
         expect([el.tagName, cls.filter((x) => /^opacity-/.test(x))]).toEqual([el.tagName, []])
@@ -373,7 +416,8 @@ describe('C11 陈旧卡和记录入口（Judge C10.1 第 11 节）', () => {
         }
       }
     }
-    expect([...used].sort()).toEqual(expect.arrayContaining(['warn', 'faint', 'ink', 'sub']))
+    // 新的卡片上没有 faint 色的文字了（右上角的定稿时刻删掉了）
+    expect([...used].sort()).toEqual(expect.arrayContaining(['warn', 'ink', 'sub']))
     for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
       for (const fg of used) {
         const backs = fg === 'warn' ? ['surface', 'warn-soft'] : ['surface', 'muted']
@@ -382,37 +426,45 @@ describe('C11 陈旧卡和记录入口（Judge C10.1 第 11 节）', () => {
     }
   })
 
-  it('3. "记录"入口是次级按钮：不是整宽、不是强调色底，高度仍不小于 44px；"收起"宽也不小于 44px', () => {
+  it('3. "记录"入口：设计第二轮改成主按钮（规格 3.4：实心、高 44、最小宽 84，不是整宽）；"收起"宽高都不小于 44px', () => {
     showToday(EXAMPLE.OK)
     const card = screen.getAllByTestId('today-card')[1]
     const r = within(card).getByTestId('card-record')
+    expect(r.dataset.btn).toBe('primary')
     expect(r.className).toContain('min-h-11')
-    expect(r.className).toContain('border')
-    expect(r.className).not.toMatch(/(^|\s)(w-full|bg-accent|bg-accent-soft)(\s|$)/)
+    expect(r.className).toContain('min-w-[84px]')
+    expect(r.className).toMatch(/(^|\s)bg-accent(\s|$)/)
+    expect(r.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+    // 一页只有这一种实心按钮：每张没记过的卡一个
+    expect(document.querySelectorAll('[data-btn="primary"]')).toHaveLength(3)
     fireEvent.click(r)
     const x = within(card).getByTestId('card-collapse')
     expect(x.className).toContain('min-h-11')
     expect(x.className).toContain('min-w-11')
   })
 
-  it('4. 整页没有负贡献：子项贡献是从零开始的单向条（刻度不变）；有负贡献时才是零在中间的正负条', () => {
+  it('4. 子项贡献是从左边起画的单向条，整页同一把尺；负贡献也从左边起画，数值带 −（设计第二轮：正负条取消，条形只留一种）', () => {
     const t = exCode(50)
     render(<StockDetailOf b={EXAMPLE.OK} t={t} />)
+    const widthOf = (bar: Element) => parseFloat((bar as HTMLElement).style.width)
+    expect(screen.getAllByTestId('driver-bar').length).toBeGreaterThan(3)
     for (const x of screen.getAllByTestId('driver-bar')) {
       const bar = x.querySelector('[data-bar]')!
-      expect(bar.getAttribute('x')).toBe('0')
       expect(Number(x.getAttribute('data-max'))).toBe(12.5)
-      expect(parseFloat(bar.getAttribute('width')!)).toBeCloseTo((Number(x.getAttribute('data-value')) / 12.5) * 100, 6)
+      expect(widthOf(bar)).toBeCloseTo((Number(x.getAttribute('data-value')) / 12.5) * 100, 6)
     }
-    expect(screen.getByTestId('driver-note').textContent).toContain('都从零开始')
+    expect(screen.getByTestId('driver-note').textContent).toBe('条的长度是这一项对分数的贡献，整页用同一把尺。')
     cleanup()
     const b = patchFile(EXAMPLE.OK, `${P}/research/stock_${t.toLowerCase().replace('.', '_')}.json`, (d) => {
       ;(d.data as StockDoc).pillars!.dims.price.drivers[1].contribution = -3
     })
     render(<StockDetailOf b={b} t={t} />)
     const neg = screen.getAllByTestId('driver-bar').find((x) => Number(x.getAttribute('data-value')) === -3)!
-    const bar = neg.querySelector('[data-bar]')!
-    expect(parseFloat(bar.getAttribute('x')!) + parseFloat(bar.getAttribute('width')!)).toBeCloseTo(50, 6)
-    expect(screen.getByTestId('driver-note').textContent).toContain('零在中间')
+    // 长度按绝对值，刻度不变；旁边的数和读屏标签带 −（U+2212）
+    expect(Number(neg.getAttribute('data-max'))).toBe(12.5)
+    expect(parseFloat((neg.querySelector('[data-bar]') as HTMLElement).style.width)).toBeCloseTo((3 / 12.5) * 100, 6)
+    expect(neg.getAttribute('aria-label')).toContain('贡献 −3.0')
+    expect(neg.parentElement!.textContent).toContain('−3.0')
+    expect(screen.queryAllByTestId('dbar')).toHaveLength(0)
   })
 })

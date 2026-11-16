@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ExampleTag } from './stock'
+import { FALSIFY_TEXT } from '../copy/display'
+import { Button } from './ui'
 import type { Confidence, Did, FalsifyCode } from '../contract/types'
 import type { UiCard } from '../data/today'
 
@@ -11,10 +13,11 @@ import type { UiCard } from '../data/today'
 export const UNDO_WINDOW_MS = 5000
 
 export const FALSIFY_OPTIONS: { code: FalsifyCode; text: string }[] = [
-  { code: 'below_ma20', text: '跌破 MA20' },
-  { code: 'underperform_pool_20d', text: '20 日内跑输等权池' },
-  { code: 'downgrade_event', text: '出现降仓级事件' },
-  { code: 'earnings_miss', text: '下季报不达预告' },
+  // 设计第二轮（规格 4.14.1）：选项的 code 不变，只改显示文字（文字在 copy/display.ts）
+  { code: 'below_ma20', text: FALSIFY_TEXT.below_ma20 },
+  { code: 'underperform_pool_20d', text: FALSIFY_TEXT.underperform_pool_20d },
+  { code: 'downgrade_event', text: FALSIFY_TEXT.downgrade_event },
+  { code: 'earnings_miss', text: FALSIFY_TEXT.earnings_miss },
 ]
 
 const FRACTIONS: { value: number; text: string }[] = [
@@ -32,16 +35,14 @@ export interface Draft {
   confidence?: Confidence
 }
 
+/** 补充项的选项：都没有默认值（进来时 aria-pressed 全是 false），可以再点一下取消 */
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
   return (
     <button
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={
-        'min-h-11 rounded-full border px-3.5 py-1.5 text-t5 font-medium ' +
-        (on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink')
-      }
+      className={'press min-h-11 min-w-11 rounded-btn border px-3.5 text-t4 ' + (on ? 'border-accent bg-accent-soft font-medium text-ink' : 'border-axis bg-surface text-ink')}
     >
       {children}
     </button>
@@ -55,7 +56,10 @@ export function RecordSheet({
   onCancel,
   onCommit,
   windowMs = UNDO_WINDOW_MS,
+  title: titleIn,
 }: {
+  /** 标题那一句；不给就用卡片自己的 */
+  title?: string
   card: UiCard
   did: Did
   offline: boolean
@@ -108,45 +112,30 @@ export function RecordSheet({
 
   const touch = () => setEpoch((n) => n + 1)
   const left = Math.max(0, Math.ceil((windowMs - elapsed) / 1000))
-  const title = card.title
+  const title = titleIn ?? card.title
 
+  const label = 'mt-3 text-t5 text-sub'
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-end bg-scrim" data-testid="record-sheet">
-      <div
-        role="dialog"
-        aria-label="记录一条决定"
-        className="rounded-t-sheet bg-surface px-gutter pb-[calc(16px+env(safe-area-inset-bottom))] pt-2 shadow-e2"
-      >
-        <div aria-hidden className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-line" />
-        <div className="text-t5 text-sub">
+    <div className="scrim-in fixed inset-0 z-20 flex flex-col justify-end bg-scrim" data-testid="record-sheet">
+      <div role="dialog" aria-modal="true" aria-label="记录一条决定" className="sheet-in mx-auto max-h-[80%] w-full max-w-[480px] overflow-y-auto rounded-t-sheet bg-surface px-5 pb-[calc(24px+env(safe-area-inset-bottom))] pt-2 shadow-e2">
+        <div aria-hidden className="mx-auto mb-3 h-1 w-9 rounded-full bg-axis" />
+        <div className="text-t5 text-sub" data-testid="sheet-title">
           {title} · 你实际做了什么？
           {/\d{6}\.(SH|SZ|BJ)/.test(title) ? <ExampleTag /> : null}
         </div>
-        {card.merged ? (
-          <div className="mt-0.5 text-t5 text-sub">这是合并卡：点一次，对其中 {card.n_items} 条各记一条同样的决定。</div>
-        ) : null}
-        <div className="mt-1.5 text-t3 font-medium text-ink">
-          {did}
-          {armed ? (
-            <span className="text-t5 font-normal text-sub" data-testid="undo-left">
-              {' '}
-              · {left} 秒内可撤回，这段时间还没有发出
-            </span>
-          ) : (
-            <span className="text-t5 font-normal text-sub"> · 先选比例</span>
-          )}
+        {card.merged ? <div className="mt-0.5 text-t5 text-sub">这是合并卡：点一次，对其中 {card.n_items} 项记同一个决定。</div> : null}
+        <h2 className="m-0 mt-1.5 text-t2 text-ink">{did}</h2>
+        <div className="text-t5 text-sub" data-testid="undo-left">
+          {armed ? `${left} 秒内可以撤回` : '先选比例'}
         </div>
         <div className="my-2 h-1.5 overflow-hidden rounded-full bg-muted">
-          <i
-            className="block h-full rounded-full bg-accent"
-            style={{ width: `${armed ? Math.round((elapsed / windowMs) * 100) : 0}%` }}
-          />
+          <i className="block h-full rounded-full bg-accent" style={{ width: `${armed ? Math.round((elapsed / windowMs) * 100) : 0}%` }} />
         </div>
 
         {needsFraction ? (
           <>
-            <div className="mt-2 text-t5 text-sub">照做了多少</div>
-            <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
+            <div className={label}>照做了多少</div>
+            <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="照做了多少">
               {FRACTIONS.map((f) => (
                 <Chip
                   key={f.value}
@@ -163,8 +152,8 @@ export function RecordSheet({
           </>
         ) : null}
 
-        <div className="mt-2 text-t5 text-sub">什么情况说明我错了（可跳过）</div>
-        <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
+        <div className={label}>什么情况说明我错了（可跳过）</div>
+        <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="什么情况说明我错了">
           {FALSIFY_OPTIONS.map((o) => (
             <Chip
               key={o.code}
@@ -179,8 +168,8 @@ export function RecordSheet({
           ))}
         </div>
 
-        <div className="text-t5 text-sub">信心（可跳过）</div>
-        <div className="mb-2 mt-1 flex flex-wrap gap-[5px]">
+        <div className={label}>信心（可跳过）</div>
+        <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="信心">
           {CONFIDENCES.map((c) => (
             <Chip
               key={c}
@@ -196,23 +185,20 @@ export function RecordSheet({
         </div>
 
         {offline ? (
-          <p className="my-1 text-t5 text-warn">
-            现在联系不上家里的电脑。提交后先放在待发队列里，尚未写入账本；写入时刻以电脑收到为准，可能成为 late。待发的记录会用同一个编号自动重发，直到电脑确认收到。
+          // 这句话不许收进弹层以外的地方藏起来（规格 7.3）：离线时记的还没提交
+          <p className="mb-0 mt-3 text-t5 text-warn" data-testid="sheet-offline">
+            现在离线。提交后先保存在手机上，联网后自动提交；电脑收到的时刻如果在结果可见之后，这条不计入主指标。
           </p>
         ) : null}
 
-        <div className="mt-2 flex gap-1.5">
-          <button type="button" onClick={cancel} className="flex-1 rounded-btn border border-line bg-muted py-3 text-t4 font-medium text-ink">
+        <div className="mt-4 flex gap-2">
+          <Button variant="secondary" onClick={cancel} className="flex-1">
             撤回
-          </button>
-          <button
-            type="button"
-            onClick={commit}
-            disabled={!armed}
-            className="flex-1 rounded-btn bg-accent py-3 text-t4 text-on-accent disabled:bg-muted disabled:text-faint"
-          >
-            现在提交
-          </button>
+          </Button>
+          {/* 弹层打开时，这是页面上唯一的实心按钮 */}
+          <Button variant="primary" onClick={commit} disabled={!armed} className="flex-1" data-testid="sheet-commit">
+            提交
+          </Button>
         </div>
       </div>
     </div>

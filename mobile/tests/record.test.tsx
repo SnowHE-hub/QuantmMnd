@@ -827,9 +827,10 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
     cleanup()
     render(<TodayCard now={new Date(T)} stale={false} offline={false} onPick={() => undefined} card={single()} entries={[e]} />)
+    // 设计第二轮：回执记在哪条账本不上卡片（规格 4.14.1）；"没有重复记，以第一次为准"这句仍在卡片上
     const t = screen.getByTestId('receipt').textContent!
-    expect(t).toContain('这是重放，没有新增；账本里以第一次收到的内容为准')
-    expect(t).toContain('回执记在：用户链')
+    expect(within(screen.getByTestId('receipt')).getByTestId('replay-note').textContent).toBe('这条之前已经收到过，没有重复记；账本以第一次收到的内容为准。')
+    expect(t).not.toContain('用户链')
   })
 })
 
@@ -837,7 +838,7 @@ describe('卡片上的回执', () => {
   const now = new Date(T)
   const base = { now, stale: false, offline: false, onPick: () => undefined }
 
-  it('已记录：序号、哈希、北京时刻、时机、有没有显示回执、记了什么、回执记在哪里', () => {
+  it('已记录：记了什么、时机；序号、校验码、记在哪条账本不上卡片（设计第二轮，规格 4.1、4.14.1）', () => {
     const c = single()
     render(
       <TodayCard
@@ -847,24 +848,31 @@ describe('卡片上的回执', () => {
       />,
     )
     const r = screen.getByTestId('receipt').textContent!
-    expect(r).toContain('已记录 · 第 143 条 · 7f2a91c0')
-    expect(r).toContain('北京 08:41 · 结果可见前 · 已有显示回执')
-    expect(r).toContain('你的记录：不照做 · 跌破 MA20 · 信心中')
-    expect(r).toContain('回执记在：网关日志')
-    expect(r).not.toContain('重放')
-    expect(screen.getByTestId('today-card').textContent).toContain('账本只追加。再记一条时两条都保留。')
-    expect(within(screen.getByTestId('today-card')).queryByText('照做')).toBeNull()
-    fireEvent.click(screen.getByText('改主意了？再记一条 ›'))
-    expect(within(screen.getByTestId('today-card')).getByText('照做')).toBeTruthy()
+    expect(r).toContain('已记录：不照做 · 跌破 20 日均线 · 信心中')
+    expect(r).toContain('结果可见前')
+    // 序号、校验码、记在哪条账本收进决策日志的"详情"，卡片上没有
+    for (const x of ['143', '7f2a91c0', '网关日志', '回执']) expect(r).not.toContain(x)
+    expect(screen.getByTestId('receipt').dataset.state).toBe('sent')
+    expect(within(screen.getByTestId('receipt')).queryByTestId('replay-note')).toBeNull()
+    expect(within(screen.getByTestId('receipt')).queryByTestId('replay-did')).toBeNull()
+    // 已经记过的卡没有三个选项，也没有实心的"记录"；点"再记一条"才出来，并写明之前那条会保留
+    const card = screen.getByTestId('today-card')
+    expect(within(card).queryByText('照做')).toBeNull()
+    expect(within(card).queryByTestId('card-record')).toBeNull()
+    fireEvent.click(within(card).getByTestId('card-again'))
+    expect(within(card).getByText('照做')).toBeTruthy()
+    expect(card.textContent).toContain('之前那条会保留')
   })
 
-  it('合并卡的回执：序号连续时写成范围；不连续时写第一条和条数', () => {
+  it('合并卡的回执：全部记上才显示已记录；序号不上卡片', () => {
     const c = merged()
     const items = Array.from({ length: 30 }, (_, i) => ({ item_id: `i${i}`, seq: 143 + i, hash: 'x' }))
     const { unmount } = render(
       <TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 30, items }) }]} />,
     )
-    expect(screen.getByTestId('receipt').textContent).toContain('已记录 · 第 143 到 172 条（共 30 条） · 7f2a91c0')
+    expect(screen.getByTestId('receipt').dataset.state).toBe('sent')
+    expect(screen.getByTestId('receipt').textContent).toContain('已记录：照做')
+    expect(screen.getByTestId('receipt').textContent).not.toMatch(/143|172|7f2a91c0/)
     unmount()
     const gappy = [
       { item_id: 'a', seq: 143, hash: 'x' },
@@ -872,7 +880,8 @@ describe('卡片上的回执', () => {
     ]
     const two = { ...c, n_items: 2 }
     render(<TodayCard {...base} card={two} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 2, items: gappy }) }]} />)
-    expect(screen.getByTestId('receipt').textContent).toContain('第 143 条起，共 2 条')
+    expect(screen.getByTestId('receipt').dataset.state).toBe('sent')
+    expect(screen.getByTestId('receipt').textContent).toContain('已记录：照做')
   })
 
   it('合并卡只写进了一部分：显示部分写入，不显示成已记录', () => {
@@ -881,8 +890,8 @@ describe('卡片上的回执', () => {
     render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 12, items }) }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('部分写入：已记 12/30 条')
-    expect(r.textContent).toContain('这张卡还不算记完')
+    expect(r.textContent).toContain('只记上了 12 / 30 项')
+    expect(r.textContent).toContain('这张卡不算记完')
     expect(r.textContent).not.toContain('已记录')
   })
 
@@ -892,7 +901,7 @@ describe('卡片上的回执', () => {
     render(<TodayCard {...base} card={c} entries={[{ state: 'sent', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, receipt: receipt({ n: 30, batch_n: 7, items }) }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 7/30 条')
+    expect(r.textContent).toContain('只记上了 7 / 30 项')
     expect(r.textContent).not.toContain('已记录')
   })
 
@@ -900,40 +909,42 @@ describe('卡片上的回执', () => {
     const c = { ...merged(), my_status: '部分写入', recorded_items: 12, total_items: 30 }
     render(<TodayCard {...base} card={c} entries={[]} />)
     const t = screen.getByTestId('my-status').textContent!
-    expect(t).toContain('部分写入：已记 12/30 条')
-    expect(t).not.toContain('之前已记录')
+    expect(t).toContain('只记上了 12 / 30 项')
+    expect(t).toContain('这张卡不算记完')
+    expect(t).not.toContain('已记录')
   })
 
   it('条数对不上而状态写的是照做：仍按部分写入显示，不显示成照做', () => {
     const c = { ...merged(), my_status: '照做', recorded_items: 12, total_items: 30 }
     render(<TodayCard {...base} card={c} entries={[]} />)
     const t = screen.getByTestId('my-status').textContent!
-    expect(t).toContain('已记 12/30 条')
-    expect(t).not.toContain('之前已记录：照做')
+    expect(t).toContain('只记上了 12 / 30 项')
+    expect(t).not.toContain('已记录')
+    expect(t).not.toContain('照做')
   })
 
   it('全部记完的合并卡（条数相等）：照常显示之前的记录', () => {
     const c = { ...merged(), my_status: '照做', recorded_items: 30, total_items: 30 }
     render(<TodayCard {...base} card={c} entries={[]} />)
-    expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：照做')
+    expect(screen.getByTestId('my-status').textContent).toBe('已记录：照做再记一条')
   })
 
   it('快照里标着部分写入的卡：照样显示成部分写入，不显示成照做', () => {
     const c = { ...merged(), my_status: '部分写入', recorded_items: null, total_items: null }
     render(<TodayCard {...base} card={c} entries={[]} />)
     const t = screen.getByTestId('my-status').textContent!
-    expect(t).toContain('部分写入')
-    expect(t).toContain('这张卡还不算记完')
-    expect(t).not.toContain('之前已记录')
+    expect(t).toContain('之前只记上了一部分')
+    expect(t).toContain('这张卡不算记完')
+    expect(t).not.toContain('已记录')
   })
 
   it('服务器给出不认识的记录状态：原样显示，不猜', () => {
     const c = { ...merged(), my_status: '以后才有的状态', recorded_items: 30, total_items: 30 }
     render(<TodayCard {...base} card={c} entries={[]} />)
-    expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：以后才有的状态')
+    expect(screen.getByTestId('my-status').textContent).toBe('已记录：以后才有的状态再记一条')
   })
 
-  it('重放、late、没有显示回执都如实写出', () => {
+  it('重放、结果可见后记的都如实写出（界面上不出现 late 这个词）', () => {
     const c = single()
     render(
       <TodayCard
@@ -949,27 +960,32 @@ describe('卡片上的回执', () => {
       />,
     )
     const r = screen.getByTestId('receipt').textContent!
-    expect(r).toContain('已记为 late，不进主指标')
-    expect(r).toContain('没有看到显示回执')
-    expect(r).toContain('部分照做（25%）')
-    expect(r).toContain('这是重放，没有新增')
+    expect(r).toContain('结果可见后记的，不计入主指标')
+    expect(within(screen.getByTestId('receipt')).getByText('结果可见后').getAttribute('data-tag')).toBe('warn')
+    expect(r).not.toMatch(/late/)
+    expect(r).toContain('部分照做 25%')
+    expect(within(screen.getByTestId('receipt')).getByTestId('replay-note').textContent).toContain('没有重复记')
   })
 
-  it('待发：写明尚未写入账本，会用同一个编号自动重发；试过没发成时写出原因', () => {
+  it('待发：写明已保存、待提交、联网后自动提交，不出现“已记录”；试过没发成时写出原因', () => {
     const c = single()
     render(<TodayCard {...base} offline card={c} entries={[{ state: 'queued', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('queued')
-    expect(r.textContent).toContain('尚未写入账本')
-    expect(r.textContent).toContain('会用同一个编号自动重发，直到电脑确认收到')
+    expect(r.textContent).toContain('已保存，待提交：照做')
+    expect(r.textContent).toContain('联网后自动提交')
+    // 没被电脑确认之前，不出现"已记录"三个字（规格 6.4）
+    expect(r.textContent).not.toContain('已记录')
     cleanup()
     render(<TodayCard {...base} card={c} entries={[{ state: 'queued', retry: '没有发出去。稍后用同一个编号自动重发', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
     expect(screen.getByTestId('receipt').textContent).toContain('没有发出去。稍后用同一个编号自动重发')
   })
 
-  it('被拒：写明没有记录', () => {
+  it('被拒：写明没记上和原因', () => {
     const c = single()
     render(<TodayCard {...base} card={c} entries={[{ state: 'rejected', reason: '账本里没有这张卡的这个版本。先同步，再记录。', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' } }]} />)
-    expect(screen.getByTestId('receipt').textContent).toBe('✕ 没有记录：账本里没有这张卡的这个版本。先同步，再记录。')
+    expect(screen.getByTestId('receipt').dataset.state).toBe('rejected')
+    expect(screen.getByTestId('receipt').textContent).toBe('没记上：账本里没有这张卡的这个版本。先同步，再记录。')
+    expect(screen.getByTestId('receipt').textContent).not.toContain('已记录')
   })
 })

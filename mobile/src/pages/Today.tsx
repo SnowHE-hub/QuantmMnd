@@ -2,112 +2,114 @@ import { useState, type ReactNode } from 'react'
 import type { Did, SyncState } from '../contract/types'
 import type { Draft } from '../components/RecordSheet'
 import { RecordSheet } from '../components/RecordSheet'
-import { TodayCard, type StockFocus } from '../components/TodayCard'
-import { Bar, Dot, EmptyState, ErrorState, OfflineBar, SectionStateRow, StaleBar, StatusPill, StatusTag } from '../components/status'
-import { Group, SourceFoot } from '../components/layout'
+import { TodayCard, cardLine, type StockFocus } from '../components/TodayCard'
+import { ErrorState, SectionStateRow, errorSpec, offlineSpec, staleSpec } from '../components/status'
+import { Card, Foot, Group, Note, RawWords, Row, RowButton, SecTitle } from '../components/layout'
 import { EyeButton, Money } from '../components/money'
 import { ExampleTag } from '../components/stock'
-import { IconAlert, IconCheck, IconChevronRight, IconClock } from '../components/icons'
+import { Button, Empty, PageBanner, RANK, Tag, type BannerSpec } from '../components/ui'
+import { shown, shownLabels } from '../copy/display'
 import type { Records } from '../data/recorder'
 import type { TodayModel, UiCard } from '../data/today'
 import type { SecureState } from '../native/privacyScreen'
-import { dualHm, hm, md, mdhm, parseTs, remainText, weekday } from '../util/time'
+import { beijingHm, md, mdhm, parseTs, remainText, weekday } from '../util/time'
+
+// 今日 · 待办（设计第二轮，规格 4.1、4.11–4.13）。这一页回答：今天还要我做几件事，还剩多少时间。
+// 首屏：概览卡（倒计时和待决定条数，一屏只有这两处 t1）、总市值一行、待决定卡。实心按钮只有卡上的"记录"。
 
 const MAX_CARDS = 5
 
-function Row({ children }: { children: ReactNode }) {
-  return <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">{children}</div>
-}
-
-function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="px-gutter pb-1 pt-5 text-t3 font-medium text-ink">{children}</div>
-}
-
-function lastContact(sync: SyncState, localZone?: string): string {
+function lastSyncText(sync: SyncState, localZone?: string): string {
   const at = parseTs(sync.last_sync_at)
-  return at ? `本地 ${mdhm(at, localZone)}` : '没有记录'
+  return at ? mdhm(at, localZone) : '没有同步成功过'
+}
+
+/** 日期写成"11-25 周三"，不用全角括号 */
+export function dayText(date: string | null | undefined): string {
+  return `${md(date)} ${weekday(date)}`.trim()
 }
 
 /**
- * 顶部"今天"概览卡（C10）：决策日、距结果可见的倒计时、产物是否到齐、待决定几条。
- * 关键数字放大；文字和 C9 以前的顶栏逐字相同（测试按原句查）。
+ * 概览卡：决策日；左边倒计时，右边待决定条数。没有蓝底块。
+ * 倒计时已过：左边换成"结果已经可见"，下面写明现在记的不计入主指标（这句话不许收起来，规格 7.3）。
+ * 陈旧：左边是"等待今天的数据"（t3，不是 t1）和最后同步的时刻。
  */
-function Top({ model, now, sync, stale, localZone, pending, amount }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string; pending: number; amount?: TodayAmount }) {
+function Top({ model, now, sync, stale, localZone, pending }: { model: TodayModel; now: Date; sync: SyncState; stale: boolean; localZone?: string; pending: number }) {
   const f = model.frame!
   const visibleAt = parseTs(f.result_visible_at)
-  const readyAt = parseTs(f.updated_at)
   const remain = visibleAt ? remainText(visibleAt, now) : null
-  // 晚到时写的是产物到齐那一刻离结果可见还有多久，不随现在的时刻变化
-  const readyGap = visibleAt && readyAt ? remainText(visibleAt, readyAt) : null
-  const late = model.late
-  // 到齐时离结果可见不到一小时才把这个间隔写出来，免得平时顶栏太长。这只是显示上的取舍，不是"晚到"的判定。
-  const tight = visibleAt !== null && readyAt !== null && visibleAt.getTime() - readyAt.getTime() < 3600000
-  const fz = model.freeze
-
-  const arrivedOk = !late && readyAt !== null
   return (
-    <div className="mx-gutter mt-3 rounded-card bg-surface p-4 shadow-e1" data-testid="today-top">
-      <div className="text-t5 font-medium text-sub">今天</div>
-      <h3 className="m-0 mt-0.5 text-t2 text-ink">
-        决策日 {md(f.decision_date)}（{weekday(f.decision_date)}）
-      </h3>
-      {stale ? (
-        <div className="mt-2 flex items-center rounded-inner bg-warn-soft px-3 py-2 text-t5 text-ink">
-          <Dot tone="amber" />
-          机器最后联系：{lastContact(sync, localZone)}
+    <Card testId="today-top">
+      <div className="text-t5 text-sub">决策日 {dayText(f.decision_date)}</div>
+      <div className="mt-1 flex items-end justify-between gap-3">
+        <div className="min-w-0" data-testid="today-countdown">
+          {stale ? (
+            <>
+              <div className="text-t3 text-ink">等待今天的数据</div>
+              <div className="num mt-0.5 text-t5 text-sub">最后同步 {lastSyncText(sync, localZone)}</div>
+            </>
+          ) : visibleAt === null ? (
+            <>
+              <div className="text-t3 text-ink">结果可见的时刻不明</div>
+              <div className="mt-0.5 text-t5 text-sub">同步之后再看</div>
+            </>
+          ) : remain ? (
+            <>
+              <div className="text-t1 text-ink">{remain}</div>
+              <div className="num mt-0.5 text-t5 text-sub">后结果可见 · 北京 {beijingHm(visibleAt)}</div>
+            </>
+          ) : (
+            <>
+              <div className="text-t3 text-ink">结果已经可见</div>
+              <div className="mt-0.5 text-t5 text-warn">现在记录不计入主指标</div>
+            </>
+          )}
         </div>
-      ) : (
-        <>
-          <div className="mt-1 text-t5 text-sub">
-            下一交易日 {md(f.next_session)}
-            {visibleAt && !remain ? ' · 结果已经可见' : ''}
+        <div className="shrink-0 text-right" data-testid="today-pending">
+          <div className="text-t1 text-ink" data-testid="today-pending-n">
+            {pending}
           </div>
-          <div className="mt-3 grid grid-cols-[1fr_auto] gap-2.5">
-            <div className="rounded-inner bg-muted px-3.5 py-3" data-testid="today-countdown">
-              <div className="flex items-center gap-1 text-t5 text-sub">
-                <IconClock size={14} />
-                {visibleAt && remain ? <span>{'距结果可见 '}</span> : <span>结果可见</span>}
-              </div>
-              <div className="num mt-0.5 text-t1 text-ink">{visibleAt ? (remain ?? '已经可见') : '—'}</div>
-              {visibleAt ? <div className="num mt-0.5 text-t5 text-sub">{dualHm(visibleAt, localZone)}</div> : null}
-            </div>
-            <div className="min-w-[88px] rounded-inner bg-muted px-3.5 py-3 text-center" data-testid="today-pending">
-              <div className="text-t5 text-sub">待决定</div>
-              <div className="num mt-0.5 text-t1 text-ink">{pending}</div>
-              <div className="text-t5 text-sub">条</div>
-            </div>
-          </div>
-          <div className="mt-3 flex items-start gap-1.5 text-t5 text-sub">
-            <span className={`mt-px shrink-0 ${arrivedOk ? 'text-accent' : 'text-warn-mark'}`}>{arrivedOk ? <IconCheck size={15} strokeWidth={2.4} /> : <IconAlert size={15} />}</span>
-            <span>
-              {readyAt === null
-                ? '产物到齐的时刻读不出来'
-                : `产物 ${hm(readyAt, localZone)} 到齐${!readyGap ? '（到齐时结果已经可见）' : tight ? `（到齐时距结果可见 ${readyGap}）` : ''}`}
-              {fz ? ` · 冻结 ${fz.frozen}/${fz.total} 段 · ${fz.state}` : ''}
-            </span>
-          </div>
-        </>
-      )}
-      {amount ? (
-        // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"
-        <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-t5 text-sub">
-          <span>
-            持仓总市值 <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" /> 元
-            <ExampleTag />
-          </span>
-          <EyeButton hidden={amount.hidden} onToggle={amount.onToggle} />
+          <div className="mt-0.5 text-t5 text-sub">项待决定</div>
         </div>
-      ) : null}
-    </div>
+      </div>
+    </Card>
   )
 }
 
-/** C12：今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
+/** 今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
 export interface TodayAmount {
   total: string | null
   hidden: boolean
   onToggle: () => void
 }
+
+/** 总市值一行（主控对 Q1 的裁定：保留，行高 52，不放大）。没有金额数据时整行不出现 */
+function AmountRow({ amount }: { amount: TodayAmount }) {
+  return (
+    <div data-testid="today-amount" className="mx-gutter mb-3 flex min-h-[52px] items-center justify-between gap-2 rounded-card bg-surface pl-4 pr-1 shadow-e1">
+      <span className="text-t4 text-ink">
+        持仓总市值
+        <ExampleTag />
+      </span>
+      <span className="flex items-center gap-1 text-t4">
+        <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" />
+        {amount.hidden ? null : <span className="text-sub">元</span>}
+        <EyeButton hidden={amount.hidden} onToggle={amount.onToggle} />
+      </span>
+    </div>
+  )
+}
+
+/** "不需要你做"里电脑写好的句子，换成短的说法（规格 4.14.1）；认不出的句子过一遍显示替换，原样显示 */
+export function noActionText(text: string): { text: string; to: 'candidates' | null } {
+  let m = /^盘前候选 (\d+) 只/.exec(text)
+  if (m) return { text: `盘前候选 ${m[1]} 只`, to: 'candidates' }
+  m = /^否决命中 (\d+) 条/.exec(text)
+  if (m) return { text: `已排除 ${m[1]} 项`, to: null }
+  return { text: shown(text), to: null }
+}
+
+export type GoTo = 'candidates' | 'health' | 'holdings' | 'paper'
 
 export function Today({
   model,
@@ -116,10 +118,12 @@ export function Today({
   localZone,
   records,
   secure,
+  gate,
   onCommit,
   onSeen,
   undoWindowMs,
   onOpenStock,
+  onGo,
   amount,
 }: {
   model: TodayModel
@@ -129,51 +133,57 @@ export function Today({
   records: Records
   /** 个人内容的两道门（禁止截图已确认打开、已通过指纹或锁屏密码确认）是否都过了。没过时个人持仓卡不画出来 */
   secure: SecureState
+  /** 门没过时的"需要解锁"块（带"再试一次"），由外壳给 */
+  gate?: ReactNode
   onCommit: (card: UiCard, draft: Draft) => void
   onSeen?: (card: UiCard) => void
   undoWindowMs?: number
-  /** C11：从卡片进入个股详情 */
-  /** personal：从个人持仓卡进来（个股详情保持禁止截图） */
+  /** 从卡片进入个股详情。personal：从个人持仓卡进来（个股详情保持禁止截图） */
   onOpenStock?: (ticker: string, focus: StockFocus, personal?: boolean) => void
-  /** C12：持仓总市值（没有就不画） */
+  /** 去别的页面（"不需要你做"里的入口、失败时下半屏的入口） */
+  onGo?: (to: GoTo) => void
+  /** 持仓总市值（没有就不画） */
   amount?: TodayAmount
 }) {
   const [picking, setPicking] = useState<{ card: UiCard; did: Did } | null>(null)
   const [showMore, setShowMore] = useState(false)
   const view = model.view
 
-  // 失败、缺失、未知：不显示任何旧内容。
+  // 失败、缺失、未知：不显示任何旧内容，没有执行按钮（规格 4.12、7.3）。
   if (view.kind === 'failed' || view.kind === 'missing' || view.kind === 'unknown' || model.frame === null) {
     const kind = view.kind === 'failed' || view.kind === 'missing' || view.kind === 'unknown' ? view.kind : 'missing'
     const reason = 'reason' in view && view.reason ? view.reason : '没有内容'
     const failure = model.failure
+    const day = model.headDate ? md(model.headDate) : '今天'
+    const spec =
+      kind === 'failed'
+        ? errorSpec('failed', `${day} 的数据没有生成`, '今天没有可记录的内容，也不显示旧内容。需要在电脑上重新运行。')
+        : kind === 'missing'
+          ? errorSpec('missing', `${day} 的数据暂时没有`, '今天没有可记录的内容，也不显示旧内容。同步之后再看。')
+          : errorSpec('unknown', `${day} 的数据状态不明`, '今天没有可记录的内容，也不显示旧内容。同步之后再看。')
+    const raw = [failure?.raw ? `电脑上的原话：${failure.raw}` : null, failure?.expectedDay ? `应到的那一天 ${failure.expectedDay}` : null, ...model.notes].filter((x): x is string => Boolean(x)).join('\n')
     return (
       <div data-testid="today" data-view={kind}>
-        <OfflineBar sync={sync} localZone={localZone} />
-        <div className="px-gutter pb-1 pt-4">
-          <div className="text-t5 font-medium text-sub">今天</div>
-          <h3 className="m-0 mt-0.5 text-t2 text-ink">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
-          <div className="mt-1 flex items-center text-t5 text-sub">
-            <Dot tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'grey'} />
-            {reason}
-          </div>
-        </div>
-        <ErrorState kind={kind} reason={reason} barText="今天没有可记录项。不显示旧内容。" detail={failure?.raw ? `机器上的原话：${failure.raw}` : null}>
-          {failure?.expectedDay ? <p className="my-0.5 text-t5 text-sub">应到的那一天 {failure.expectedDay}</p> : null}
-          {failure?.lastSuccess ? <p className="my-0.5 text-t5 text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
-          <p className="my-0.5 text-t5 text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
-        </ErrorState>
-        <Group>
-          <Row>
-            <span>手机上次同步</span>
-            <span className="shrink-0 text-right text-sub">{lastContact(sync, localZone)}</span>
-          </Row>
-        </Group>
-        {model.notes.map((n) => (
-          <Bar key={n} tone="fix">
-            {n}
-          </Bar>
-        ))}
+        <PageBanner own={[spec, offlineSpec(sync, localZone)]} />
+        <ErrorState
+          kind={kind}
+          reason={reason}
+          detail={raw || null}
+          rows={
+            <>
+              {failure?.lastSuccess ? <Row left="上一次完成" right={dayText(failure.lastSuccess)} testId="last-success" /> : null}
+              <Row left="手机上次同步" right={lastSyncText(sync, localZone)} />
+            </>
+          }
+        />
+        {/* 下半屏不留空：接一组不依赖今天数据的入口 */}
+        {onGo ? (
+          <Group testId="today-links">
+            <RowButton left="系统健康" onClick={() => onGo('health')} />
+            <RowButton left="我的持仓" onClick={() => onGo('holdings')} />
+            <RowButton left="纸面" onClick={() => onGo('paper')} />
+          </Group>
+        ) : null}
       </div>
     )
   }
@@ -183,49 +193,43 @@ export function Today({
   // 禁止截图没有确认打开时，个人持仓卡不画出来。
   const hidden = secure === 'ok' ? 0 : model.cards.filter((c) => c.section === 'personal_diagnosis').length
   const cards = secure === 'ok' ? model.cards : model.cards.filter((c) => c.section !== 'personal_diagnosis')
-  const shown = showMore ? cards : cards.slice(0, MAX_CARDS)
+  const shownCards = showMore ? cards : cards.slice(0, MAX_CARDS)
   const f = model.frame
   const incomplete = model.sectionRows.length > 0
+  const amt = secure === 'ok' ? amount : undefined
+
+  // 一页最多一条横幅：陈旧 > 离线 > 其他（晚到、个人内容没显示）。同一件事只说一遍，卡片上不再重复
+  const banners: (BannerSpec | null)[] = [
+    stale ? staleSpec(view.asOf, view.expected, true) : null,
+    offlineSpec(sync, localZone, !stale),
+    model.late ? { id: 'late-bar', kind: 'warn', rank: RANK.other, title: '今天的数据到得晚', text: '结果已经可见，现在记的不计入主指标。' } : null,
+    hidden > 0 ? { id: 'secure-hidden', kind: 'warn', rank: RANK.other, title: `有 ${hidden} 项个人内容没显示`, text: secure === 'pending' ? '正在确认可以显示个人内容。' : '解锁后可见。' } : null,
+  ]
+  const pendingView = 'pending' in view && view.pending ? view.pending : null
 
   return (
     <div data-testid="today" data-view={view.kind}>
-      {stale ? <StaleBar asOf={view.asOf} expected={view.expected} reason={view.reason} /> : null}
-      <OfflineBar sync={sync} localZone={localZone} />
-      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} amount={secure === 'ok' ? amount : undefined} />
-      {offline && !stale ? <div className="px-gutter pt-2 text-t5 text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
+      <PageBanner own={banners} />
+      {gate}
+      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} />
+      {amt ? <AmountRow amount={amt} /> : null}
       {view.kind === 'insufficient' ? (
-        <Bar tone="fix">
-          <StatusTag status="insufficient" /> {view.reason}
-        </Bar>
-      ) : null}
-      {'pending' in view && view.pending ? (
-        <Bar tone="fix" testId="pending-bar">
-          {md(view.pending.expected)} 的数据还没到，应在 本地 {mdhm(view.pending.dueAt, localZone)} 前到齐。以下是 {md(model.asOf)} 的内容。
-        </Bar>
-      ) : null}
-      {model.late ? <Bar tone="amber" title="产物晚到">产物在结果可见之后才到。现在的记录都会标为结果可见后，1 日结果要打折。</Bar> : null}
-      {model.notes.map((n) => (
-        <Bar key={n} tone="fix">
-          {n}
-        </Bar>
-      ))}
-      {hidden > 0 ? (
-        <Bar tone="amber" testId="secure-hidden" title="个人内容已隐藏">
-          {secure === 'pending' ? '正在确认可以显示个人内容，' : ''}
-          {hidden} 张个人持仓卡没有显示。
-        </Bar>
+        <Note testId="insufficient-note">
+          <Tag kind="warn">证据不足</Tag> {shown(view.reason)}
+        </Note>
       ) : null}
 
       {cards.length === 0 ? (
-        <EmptyState
-          title={stale ? `${md(f.decision_date)} 没有待决定项` : '今天没有需要你做的事'}
-          lead={stale ? '这是旧日期的内容。今天的情况还不知道。' : incomplete ? '以下是原因。有一部分内容不完整，见下方。' : '系统正常，以下是原因：'}
-          reasons={model.emptyReasons}
-        />
+        <Empty
+          title={stale ? `${md(f.decision_date)} 没有待决定的事` : '今天没有需要你做的事'}
+          text={stale ? '这是旧日期的内容，今天的情况不明。' : incomplete ? '有一部分内容不完整，见下方。' : '系统正常，下一次更新在明早。'}
+        >
+          <RawWords lines={model.emptyReasons} label="查看原因" testId="empty-reasons" />
+        </Empty>
       ) : (
         <>
-          <SecTitle>{stale ? `${md(f.decision_date)} 的待决定项（不是今天的）` : `需要你决定（${cards.length}）`}</SecTitle>
-          {shown.map((c) => (
+          <SecTitle>{stale ? `${md(f.decision_date)} 的待决定（不是今天的）` : '需要你决定'}</SecTitle>
+          {shownCards.map((c) => (
             <TodayCard
               key={c.item_id}
               card={c}
@@ -240,9 +244,11 @@ export function Today({
             />
           ))}
           {cards.length > MAX_CARDS && !showMore ? (
-            <button type="button" className="mx-gutter my-1 min-h-11 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-t4 font-medium text-accent shadow-e1" onClick={() => setShowMore(true)}>
-              更多 {cards.length - MAX_CARDS} 项 ›
-            </button>
+            <div className="mb-3 flex justify-center">
+              <Button variant="text" data-testid="more-cards" onClick={() => setShowMore(true)}>
+                更多 {cards.length - MAX_CARDS} 项
+              </Button>
+            </div>
           ) : null}
         </>
       )}
@@ -251,55 +257,52 @@ export function Today({
         <SectionStateRow key={s.name} name={s.name} status={s.status} reason={s.reason} unfrozen={s.unfrozen} />
       ))}
 
-      {model.noAction.length > 0 ? (
+      {model.noAction.length > 0 || model.regime ? (
         <>
-          <SecTitle>不需要你做的</SecTitle>
-          <Group>
-            {model.noAction.map((r) => (
-              <Row key={r.text}>
-                <span>
-                  {r.text}
-                  {r.hint ? <span className="text-t5 text-sub">（{r.hint}）</span> : null}
-                </span>
-                <span className="shrink-0 text-faint" aria-hidden>
-                  <IconChevronRight size={16} />
-                </span>
-              </Row>
-            ))}
+          <SecTitle>不需要你做</SecTitle>
+          <Group testId="no-action">
+            {model.noAction.map((r) => {
+              const t = noActionText(r.text)
+              return t.to && onGo ? <RowButton key={r.text} left={t.text} onClick={() => onGo(t.to!)} /> : <Row key={r.text} left={t.text} />
+            })}
+            {model.regime ? (
+              <Row
+                testId="regime-row"
+                left={
+                  <>
+                    市场态势：{model.regime.text.split(' · ')[0]}{' '}
+                    {shownLabels(model.regime.labels).map((l) => (
+                      <Tag key={l} className="ml-1">
+                        {l}
+                      </Tag>
+                    ))}
+                    {model.regime.status !== 'ok' && model.regime.status !== 'stale' ? <Tag kind="warn">{model.regime.status === 'missing' ? '缺失' : model.regime.status === 'failed' ? '失败' : model.regime.status === 'unknown' ? '未知' : '证据不足'}</Tag> : null}
+                  </>
+                }
+                right={model.regime.text.split(' · ')[1]}
+              />
+            ) : null}
           </Group>
         </>
       ) : null}
 
-      {model.regime ? (
-        <>
-          <SecTitle>其他</SecTitle>
-          <Group>
-            <Row>
-              <span>
-                态势：{model.regime.text}{' '}
-                {model.regime.labels.map((l) => (
-                  <StatusPill key={l} text={l} />
-                ))}
-                <StatusTag status={model.regime.status} asOf={model.regime.asOf ? md(model.regime.asOf) : null} reason={model.regime.reason} />
-              </span>
-              <span className="shrink-0 text-faint" aria-hidden>
-                <IconChevronRight size={16} />
-              </span>
-            </Row>
-          </Group>
-        </>
-      ) : null}
-
-      <SourceFoot>
-        {stale ? '这是旧内容。等家里的电脑完成下一次生产后才会更新。' : '今天的内容到此为止。下次更新在下一个交易日早上。'}
-        <span className="block">
-          数据日 {md(model.asOf)} · 来源：{model.source ?? '没有写明'}
-        </span>
-      </SourceFoot>
+      <Foot>
+        数据日 {md(model.asOf)}
+        {pendingView ? (
+          <span data-testid="pending-bar">
+            {' '}
+            · {md(pendingView.expected)} 的数据预计 {mdhm(pendingView.dueAt, localZone)} 前到
+          </span>
+        ) : null}
+      </Foot>
+      <div className="mx-gutter px-1">
+        <RawWords lines={model.notes} />
+      </div>
 
       {picking ? (
         <RecordSheet
           card={picking.card}
+          title={cardLine(picking.card)}
           did={picking.did}
           offline={offline}
           windowMs={undoWindowMs}
