@@ -5,6 +5,7 @@ import { shown } from '../copy/display'
 import { md, mdhm } from '../util/time'
 import { ErrorState, errorSpec, offlineSpec, staleSpec } from './status'
 import { ExampleMode } from './stock'
+import { IconInfo } from './icons'
 import { Button, Chevron, PageBanner, Sheet, Tag } from './ui'
 
 // 页面骨架（设计第二轮，规格 3.2、3.3）：卡片、成组的行、区块标题、页脚、一份文件的通用外壳。
@@ -130,13 +131,33 @@ export function RawWords({ lines, label = '数据说明', testId = 'raw-words' }
   )
 }
 
-/** 页脚：t5 弱文字。示例模式在后面加"示例数据" */
-export function Foot({ children, testId = 'page-foot' }: { children: ReactNode; testId?: string }) {
+/**
+ * 页脚：t5 弱文字。示例模式在后面加"示例数据"。
+ * raw：电脑写的说明（"电脑上的原话"）。收在行尾的 ⓘ 里，不在页脚下面单独挂一个文字按钮（Judge P3-14）。
+ */
+export function Foot({ children, testId = 'page-foot', raw = [] }: { children: ReactNode; testId?: string; raw?: string[] }) {
   const example = useContext(ExampleMode)
+  const [open, setOpen] = useState(false)
   return (
-    <div data-testid={testId} className="mx-gutter mb-2 px-1 pt-1 text-t5 text-faint">
-      {children}
-      {example ? ' · 示例数据' : null}
+    <div data-testid={testId} className="mx-gutter mb-2 flex items-center justify-between gap-2 px-1 pt-1 text-t5 text-faint">
+      <span className="min-w-0">
+        {children}
+        {example ? ' · 示例数据' : null}
+      </span>
+      {raw.length > 0 ? (
+        <button type="button" aria-label="数据说明" data-testid="raw-words" data-btn="icon" onClick={() => setOpen(true)} className="-my-3 -mr-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-faint">
+          <IconInfo size={18} />
+        </button>
+      ) : null}
+      {open ? (
+        <Sheet title="电脑上的原话" onClose={() => setOpen(false)} testId="raw-words-sheet" raw>
+          {raw.map((l) => (
+            <p key={l} className="m-0 break-all">
+              {l}
+            </p>
+          ))}
+        </Sheet>
+      ) : null}
     </div>
   )
 }
@@ -153,6 +174,7 @@ export function DocView<T>({
   skipNote,
   foot,
   head,
+  raw,
 }: {
   doc: Loaded<T>
   sync: SyncState
@@ -164,6 +186,8 @@ export function DocView<T>({
   foot?: ReactNode
   /** 横幅下面、内容上面的东西（页头的一句话）。出错时也照常显示 */
   head?: ReactNode
+  /** 这一页另外要收进页脚 ⓘ 的电脑原话 */
+  raw?: (data: T) => string[]
 }) {
   const v = doc.view
   const bad = doc.data === null
@@ -182,7 +206,7 @@ export function DocView<T>({
       {doc.data !== null ? (
         <>
           {children(doc.data)}
-          <Foot>
+          <Foot raw={[...notes, ...(raw ? raw(doc.data) : [])]}>
             数据日 {md(doc.env?.as_of)}
             {'pending' in v && v.pending ? (
               <span data-testid="pending-bar">
@@ -192,9 +216,6 @@ export function DocView<T>({
             ) : null}
             {foot}
           </Foot>
-          <div className="mx-gutter px-1">
-            <RawWords lines={notes} />
-          </div>
         </>
       ) : (
         <ErrorState kind={kind} reason={'reason' in v && v.reason ? v.reason : '没有内容'} />

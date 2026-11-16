@@ -1,6 +1,6 @@
 import type { PaperSummary, SyncState } from '../contract/types'
 import { vPaperSummary } from '../contract/validate'
-import { Card, DocView, Lead, RawWords } from '../components/layout'
+import { Card, DocView, Lead } from '../components/layout'
 import { Empty, InfoButton } from '../components/ui'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 
@@ -25,6 +25,7 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
         doc={doc}
         sync={sync}
         localZone={localZone}
+        raw={(d) => (d.tier_note ? [d.tier_note] : [])}
         head={
           <Lead
             info={
@@ -85,7 +86,6 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
               <p className="mb-0 mt-2 text-t5 text-sub" data-testid="paper-note">
                 时间还短，这些数只作描述，不用来下结论。
               </p>
-              {d.tier_note ? <RawWords lines={[d.tier_note]} label="档位说明" testId="tier-note" /> : null}
             </Card>
           )
         }}

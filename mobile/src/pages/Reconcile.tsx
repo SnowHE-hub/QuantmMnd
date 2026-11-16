@@ -1,7 +1,7 @@
 import type { ReconcileCell, ReconcileSystem, SyncState } from '../contract/types'
 import { RECONCILE_CELLS } from '../contract/types'
 import { vReconcile } from '../contract/validate'
-import { Card, DocView, Lead, RawWords } from '../components/layout'
+import { Card, DocView, Lead } from '../components/layout'
 import { InfoButton } from '../components/ui'
 import { shown } from '../copy/display'
 import { load, type Bundle, type Clock } from '../data/snapshot'
@@ -34,6 +34,7 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
         doc={doc}
         sync={sync}
         localZone={localZone}
+        raw={(d) => [d.frozen_note, d.cell_note, ...d.promise].filter((x): x is string => Boolean(x))}
         head={
           <Lead
             info={
@@ -108,9 +109,6 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
                   })}
                 </details>
               </Card>
-              <div className="mx-gutter px-1">
-                <RawWords lines={[d.frozen_note, d.cell_note, ...d.promise].filter((x): x is string => Boolean(x))} />
-              </div>
             </>
           )
         }}

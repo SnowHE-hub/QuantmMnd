@@ -48,7 +48,7 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     expect(info).toContain('纸面账户是模拟账户，不是任何人的真实账户')
     expect(findAmounts(info)).toEqual([])
     // 没有执行按钮：页面上只有 ⓘ 和页脚的“数据说明”两个看说明的入口
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('data-testid'))).toEqual(['paper-info', 'tier-note', 'raw-words'])
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('data-testid'))).toEqual(['paper-info', 'raw-words'])
     expect(document.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
   })
 

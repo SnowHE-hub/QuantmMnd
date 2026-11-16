@@ -3,7 +3,7 @@ import type { DecisionDay, DecisionItem, SyncState, UsersDecisions } from '../co
 import { vUsersDecisions } from '../contract/validate'
 import { EmptyTrack, Progress } from '../components/charts'
 import { IconChevronDown, IconChevronRight, IconCross } from '../components/icons'
-import { Card, DocView, RawWords, SecTitle } from '../components/layout'
+import { Card, DocView, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
 import { ReceiptBlock, didText } from '../components/TodayCard'
 import { Bar, offlineSpec } from '../components/status'
@@ -212,6 +212,7 @@ export function Decisions({
         sync={sync}
         localZone={localZone}
         foot=" · 这一页不能截图"
+        raw={(d) => [d.summary_note, d.mode ? `来源：${d.mode}` : null].filter((x): x is string => Boolean(x))}
         head={
           <>
             <ParkedList parked={parked} onDismiss={onDismissParked} onRetry={onRetryParked} />
@@ -246,9 +247,6 @@ export function Decisions({
             <SecTitle>
               <span data-testid="decisions-window">最近 {d.window.trading_days} 个交易日</span>
             </SecTitle>
-            <div className="mx-gutter px-1">
-              <RawWords lines={[d.summary_note, d.mode ? `来源：${d.mode}` : null].filter((x): x is string => Boolean(x))} />
-            </div>
           </>
         )}
       </DocView>

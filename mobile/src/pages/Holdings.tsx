@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import type { HoldingRow, HoldingsRatioDoc, SyncState } from '../contract/types'
 import type { ViewState } from '../contract/viewState'
 import { SERIES_REST, SegBar, Swatch, stackParts } from '../components/charts'
-import { Card, Foot, Group, RawWords, RowSheet } from '../components/layout'
+import { Card, Foot, Group, RowSheet } from '../components/layout'
 import { ErrorState, errorSpec, offlineSpec, staleSpec } from '../components/status'
 import type { SecureState } from '../native/privacyScreen'
 import { ExampleTag } from '../components/stock'
@@ -304,10 +304,7 @@ export function Holdings({
               <p className="m-0">规则里的阈值都是经验值，没有经过检验，只作参考，不是买卖建议。</p>
             </RowSheet>
           </Group>
-          <Foot>行情日 {md(data.page.as_of)} · 这一页不能截图</Foot>
-          <div className="mx-gutter px-1">
-            <RawWords lines={raw} />
-          </div>
+          <Foot raw={raw}>行情日 {md(data.page.as_of)} · 这一页不能截图</Foot>
         </>
       )}
     </div>

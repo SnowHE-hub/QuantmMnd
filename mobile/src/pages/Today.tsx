@@ -286,7 +286,7 @@ export function Today({
         </>
       ) : null}
 
-      <Foot>
+      <Foot raw={model.notes}>
         数据日 {md(model.asOf)}
         {pendingView ? (
           <span data-testid="pending-bar">
@@ -295,9 +295,6 @@ export function Today({
           </span>
         ) : null}
       </Foot>
-      <div className="mx-gutter px-1">
-        <RawWords lines={model.notes} />
-      </div>
 
       {picking ? (
         <RecordSheet

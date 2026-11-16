@@ -123,3 +123,34 @@ describe('P3-10：同步被拒的原因不丢，收在"电脑上的原话"弹层
     }
   })
 })
+
+describe('P3-14a：页脚下不再单独挂着"数据说明"', () => {
+  it('批次 1 的四页："数据说明"收进页脚行尾的 ⓘ 图标按钮；纸面的档位说明也并进去', async () => {
+    render(<App />)
+    scenario('含持仓金额')
+    for (const [t, sub, page] of [
+      ['今日', 'sub-todo', 'today'],
+      ['今日', 'sub-candidates', 'candidates'],
+      ['持仓', 'sub-paper', 'paper'],
+      ['持仓', 'sub-holdings', 'holdings'],
+    ] as const) {
+      await go(t, sub)
+      const el = screen.getByTestId(page)
+      expect([page, (el.textContent ?? '').includes('数据说明'), (el.textContent ?? '').includes('档位说明')]).toEqual([page, false, false])
+      for (const raw of within(el).queryAllByTestId('raw-words')) {
+        expect(raw.closest('[data-testid="page-foot"]')).not.toBeNull()
+        expect(raw.getAttribute('data-btn')).toBe('icon')
+        expect(raw.getAttribute('aria-label')).toBe('数据说明')
+        expect(raw.className).toContain('min-h-11')
+        expect(raw.className).toContain('min-w-11')
+      }
+    }
+    // 纸面：页脚的 ⓘ 点开是"电脑上的原话"，档位说明在里面
+    await go('持仓', 'sub-paper')
+    expect(screen.queryByTestId('tier-note')).toBeNull()
+    fireEvent.click(within(screen.getByTestId('paper')).getByTestId('raw-words'))
+    const sheet = screen.getByRole('dialog')
+    expect(sheet.getAttribute('data-raw')).toBe('1')
+    expect(sheet.textContent).toContain('三档纸面账户用化名')
+  })
+})
