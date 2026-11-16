@@ -785,18 +785,30 @@ def test_no_internal_details_outside_ops(world):
 
 
 PKG_BANNED = ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai", "assistant", "llm")
+PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3")   # 拆不开的连写模块名：只用于导入规则（事后改动 28.7）
+
+
+def _module_pieces(m: str) -> set:
+    """模块名按 . 分段，每段再按 _ 拆开、去掉末尾数字（事后改动 28.7）：llm_keys→llm、mobile_holdings→holdings、urllib3→urllib。"""
+    out = set()
+    for seg in m.split("."):
+        out.add(seg)
+        out.add(seg.rstrip("0123456789"))
+        out |= {x.rstrip("0123456789") for x in seg.split("_")}
+    return out - {""}
 
 
 def _banned_in(text: str) -> list:
-    """两条（事后改动 28.5）：(a) 导入语句里的模块名，任何一段（或前缀 quantmind.v2.api）是禁用的名字；(b) 源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）。"""
+    """两条（事后改动 28.5、28.7）：(a) 导入语句里的模块名，任何一段、或一段里按 _ 拆开去掉末尾数字的任何一小段，是禁用的名字（或前缀 quantmind.v2.api、连写名字表）；(b) 源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）。"""
     import ast
     hits = []
     for node in ast.walk(ast.parse(text)):
         mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
         for m in mods:
-            parts = m.split(".")
-            hits += [("import", m, b) for b in PKG_BANNED if b in parts or m == b or m.startswith(b + ".")]
+            pieces = _module_pieces(m)
+            hits += [("import", m, b) for b in PKG_BANNED + PKG_BANNED_MODULES
+                     if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
     hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
     return hits
 
@@ -810,6 +822,19 @@ def test_package_does_not_import_holdings_or_the_api():
     for bad in ("import sqlite3\n", "from quantmind.v2.api import holdings as h\n", "from quantmind.v2 import assistant\n", "import urllib.request\n",
                 "from quantmind.v2.holdings.store import db_path\n", "x = 1  # 这里调用 LLM\n", "s = 'openai'\n", "import socket as s\n"):
         assert _banned_in(bad), bad
+    # 28.7：28.5 之后放过、旧的子串测试拦得住的写法，全部重新拦住（Judge D9 28.5-28.6 的 P2-1）
+    p21 = ["from quantmind.v2 import llm_keys", "import quantmind.v2.llm_keys", "from quantmind.v2.llm_keys import load_keys",
+           "from quantmind.v2 import mobile_holdings", "from quantmind.v2.mobile_holdings import ratio", "from quantmind.v2.mobile_holdings import store_ro",
+           "from quantmind.v2.mobile_holdings import task", "from quantmind.v2.mobile_holdings.amounts import build", "import quantmind.v2.mobile_holdings.__main__",
+           "from quantmind.agents.llm_client import Client", "from quantmind.core import llm_router", "import quantmind.models.llm_reranker",
+           "from quantmind.models import llm_reranker_eval", "import urllib3", "import socketserver", "from socketserver import TCPServer",
+           "import requests_toolbelt", "import httpx_sse", "import requests_cache", "import litellm", "import pysqlite3", "import socketio"]
+    for bad in p21:
+        assert _banned_in(bad + "\n"), bad
+    # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
+    for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
+               "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
+        assert _banned_in(ok) == [], ok
 
 
 def test_28_5_day_steps_ignores_a_bom(tmp_path):
@@ -838,7 +863,8 @@ sys.addaudithook(hook)
 from quantmind.v2.mobile_export.__main__ import main
 rc = main(["run"])
 bad = sorted(m for m in sys.modules if m.startswith(("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant",
-                                                     "fastapi", "sqlite3", "requests", "httpx")))
+                                                     "fastapi", "sqlite3", "requests", "httpx",
+                                                     "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver")))   # 后四个：事后改动 28.7
 print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
 """.replace("__EVENTS__", repr(AUDIT_EVENTS))
     home = tmp_path / "home"
@@ -1591,3 +1617,69 @@ def test_28_6_cron_log_with_a_bom_reads_the_same(tmp_path):
         assert got["bom"] == got["plain"], nl
         start, events = got["bom"]
         assert start == "2026-11-03" and len(events) == 4 and events[0]["date"] == "2026-11-03"      # 第一行没有被 BOM 挡住
+
+
+# ---------------------------------------------------------------------------- 事后改动 28.7：read_jsonl 去 BOM；三处读日志的行为钉住
+def _log_paths(d):
+    from types import SimpleNamespace
+    return SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+
+
+def test_28_7_read_jsonl_keeps_the_first_record_behind_a_bom(tmp_path):
+    """P3-1：actions.jsonl 开头带 BOM，第一条记录不丢；切行仍只按 \n（事后改动 18）。"""
+    rows = [{"t": "done", "i": 0}, {"t": "done", "i": 1}, {"t": "intent", "i": 2}]
+    body = "\n".join(json.dumps(r) for r in rows) + "\n"
+    a, b = tmp_path / "plain.jsonl", tmp_path / "bom.jsonl"
+    a.write_bytes(body.encode())
+    b.write_bytes(b"\xef\xbb\xbf" + body.encode())
+    assert src.read_jsonl(b) == src.read_jsonl(a) == rows
+    c = tmp_path / "bom_mid.jsonl"                                       # 只剥文件开头的一个：第二行行首的 BOM 仍让那一行读不出来
+    c.write_bytes(b"\xef\xbb\xbf" + (json.dumps(rows[0]) + "\n﻿" + json.dumps(rows[1]) + "\n" + json.dumps(rows[2]) + "\n").encode())
+    assert src.read_jsonl(c) == [rows[0], rows[2]]
+
+
+def test_28_7_only_the_bom_at_the_very_start_is_stripped(tmp_path):
+    """P3-2：只剥文件开头的一个 BOM。第二行行首的 BOM 不剥，那一行照旧认不出；开头连着两个 BOM 只剥一个。"""
+    d = tmp_path / "mid"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(("# 注释\n﻿2026-11-02 18:00:01 END=2026-11-02\n2026-11-04 18:00:01 END=2026-11-04\n"
+                                  "2026-11-04 21:00:00 done 2026-11-04\n").encode())
+    (d / "20261106/status").write_bytes("daily_v2 start 2026-11-06 18:01:02\n﻿brain start 2026-11-06 18:21:00\n".encode())
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-04"                       # 带 BOM 的那一行不算第一行
+    assert [e["date"] for e in src.cron_events(pa)] == ["2026-11-04", "2026-11-04"]      # 带 BOM 的那一行不是事件
+    assert [s["name"] for s in src.day_steps(pa, "2026-11-06")] == ["daily_v2", "﻿brain"]
+    d2 = tmp_path / "two"
+    (d2 / "20261106").mkdir(parents=True)
+    (d2 / "cron.log").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbf2026-11-03 18:00:01 END=2026-11-03\n2026-11-04 18:00:01 END=2026-11-04\n")
+    (d2 / "20261106/status").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbfdaily_v2 start 2026-11-06 18:01:02\n")
+    pb = _log_paths(d2)
+    assert src.cron_log_start(pb) == "2026-11-04" and [e["date"] for e in src.cron_events(pb)] == ["2026-11-04"]
+    assert [s["name"] for s in src.day_steps(pb, "2026-11-06")] == ["﻿daily_v2"]
+
+
+def test_28_7_bad_bytes_do_not_break_the_log_readers(tmp_path):
+    """P3-3：日志里有非法字节（errors="replace"）：三个函数照常返回，不抛 UnicodeDecodeError，其余行照常解析。read_jsonl 同样。"""
+    d = tmp_path / "bad"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(b"2026-11-04 18:00:01 END=2026-11-04 \xff\xfe\n2026-11-04 21:00:00 done 2026-11-04\n\xc3\x28 garbage\n")
+    (d / "20261106/status").write_bytes(b"daily_v2 start 2026-11-06 18:01:02\n\xff\xfe\xfd\ndaily_v2 exit 0 2026-11-06 18:20:00\n")
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-04"
+    assert [(e["kind"], e["date"]) for e in src.cron_events(pa)] == [("start", "2026-11-04"), ("done", "2026-11-04")]
+    assert [(s["name"], s["status"]) for s in src.day_steps(pa, "2026-11-06")] == [("daily_v2", "ok")]
+    j = tmp_path / "bad.jsonl"
+    j.write_bytes(b'{"i": 0}\n\xff\xfe\n{"i": 1}\n')
+    assert src.read_jsonl(j) == [{"i": 0}, {"i": 1}]
+
+
+def test_28_7_lone_cr_line_endings(tmp_path):
+    """P3-4：单独的 \r 做行尾时照常分行（cron_events、day_steps 按 splitlines，cron_log_start 走通用换行）。"""
+    d = tmp_path / "cr"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(b"2026-11-03 18:00:01 END=2026-11-03\r2026-11-03 21:00:00 done 2026-11-03\r2026-11-04 18:00:01 END=2026-11-04\r")
+    (d / "20261106/status").write_bytes(b"daily_v2 start 2026-11-06 18:01:02\rdaily_v2 exit 0 2026-11-06 18:20:00\rbrain start 2026-11-06 18:21:00\r")
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-03"
+    assert [(e["kind"], e["date"]) for e in src.cron_events(pa)] == [("start", "2026-11-03"), ("done", "2026-11-03"), ("start", "2026-11-04")]
+    assert [(s["name"], s["status"]) for s in src.day_steps(pa, "2026-11-06")] == [("daily_v2", "ok"), ("brain", "unknown")]

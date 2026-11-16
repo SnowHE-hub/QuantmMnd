@@ -126,7 +126,7 @@ def read_json(p: Path):
 def read_jsonl(p: Path) -> list[dict]:
     """只追加日志：读不到就是空；最后一行写了一半就丢掉。只按换行符切行（D1 事后改动 18）。"""
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").split("\n")      # utf-8-sig：开头的 BOM 不让第一条记录被丢掉（事后改动 28.7）
     except OSError:
         return []
     out = []
