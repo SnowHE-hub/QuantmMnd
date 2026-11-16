@@ -19,6 +19,7 @@ import App, { noticeSpecs } from '../src/App'
 import { HIDE_KEY } from '../src/components/money'
 import { Banner } from '../src/components/ui'
 import { Candidates } from '../src/pages/Candidates'
+import { pnlTotal } from '../src/pages/Holdings'
 import { Pairing } from '../src/pages/Pairing'
 import { EXAMPLE } from '../src/fixtures'
 import { NOW_OK, ONLINE, ZONE, clockOf } from './helpers'
@@ -253,6 +254,30 @@ describe('P3-12：配对页的按钮是次按钮，高度不小于 44', () => {
     expect(b.className).not.toMatch(/(^|\s)bg-accent(\s|$)/)
     expect(document.body.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
     for (const el of Array.from(document.body.querySelectorAll('button'))) expect(el.className).toMatch(/min-h-(11|12|14)/)
+  })
+})
+
+describe('P3-13：盈亏合计，浮点相加会算错的一组数', () => {
+  it('八行 13 位整数的金额：用 Number 相加再取两位小数差一分；pnlTotal 与整数"分"上的手算一致', () => {
+    const vals = ['9597056055440.29', '9542291998862.98', '9672185420989.52', '9869893550871.91', '9074559688568.99', '9209633827209.19', '9992760121821.05', '9384064465760.03']
+    // 手算：把每个数拆成"分"，用 BigInt 相加
+    const cents = vals.reduce((a, s) => a + BigInt(s.replace('.', '')), BigInt(0)).toString()
+    const exact = `${cents.slice(0, -2)}.${cents.slice(-2)}`
+    expect(exact).toBe('76342445129523.96')
+    // 这组数的意义所在：浮点相加的结果确实不同（否则这条用例抓不住浮点变异）
+    const float = vals.reduce((a, s) => a + Number(s), 0).toFixed(2)
+    expect(float).not.toBe(exact)
+    const t = pnlTotal(vals.map((v, i) => ({ ticker: `t${i}`, market_value: v, cost: v, unrealized_pnl: v })))!
+    expect(t.pnl).toBe(exact)
+    // 不取两位小数、直接把浮点和转成字符串的写法，在小数上就会错：0.10 + 0.20
+    expect(String(0.1 + 0.2)).not.toBe('0.3')
+    expect(pnlTotal([{ ticker: 'a', market_value: '1.10', cost: '1.00', unrealized_pnl: '0.10' }, { ticker: 'b', market_value: '1.20', cost: '1.00', unrealized_pnl: '0.20' }])).toEqual({ pnl: '0.30', pct: '15.00' })
+    // 有正有负
+    const mixed = pnlTotal([
+      { ticker: 'a', market_value: '1.00', cost: '9597056055440.29', unrealized_pnl: '-9597056055440.29' },
+      { ticker: 'b', market_value: '1.00', cost: '9597056055440.30', unrealized_pnl: '9597056055440.30' },
+    ])!
+    expect(mixed.pnl).toBe('0.01')
   })
 })
 
