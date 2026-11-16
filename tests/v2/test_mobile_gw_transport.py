@@ -503,9 +503,67 @@ def test_gw_d7_the_size_based_deadline_is_per_response_and_still_cuts_a_tricklin
     assert get(r, certs, timeout=20)[0] == 200
 
 
+def test_gw_d7_the_size_based_deadline_is_capped(start, certs):
+    """按字节数放宽有上限（Judge 复核 406d6ac 的 P3-a）：min(response_max_s, max(response_s, 字节数 ÷ response_bps))。
+    response_s 0.5 秒，32 MB 按每秒 1 MiB 算是 32 秒，上限 2 秒：涓流地读的客户端要在 2 秒左右被断开、名额归还。
+    早于 1.2 秒：没有按字节数放宽。晚于 5 秒：没有上限（变异 C1 会等到 32 秒）。"""
+    r = start(body=b"z" * (32 * 1024 * 1024), response_s=0.5, response_bps=1024 * 1024, response_max_s=2.0)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.sendall(b"GET /m/v1/sync/latest HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert wait_until(lambda: r.gw.calls == 1, 2)
+    t0 = time.monotonic()
+    stop = threading.Event()
+
+    def trickle():
+        t.settimeout(1)
+        while not stop.is_set():
+            try:
+                if not t.recv(16 * 1024):
+                    return
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            time.sleep(0.2)
+    th = threading.Thread(target=trickle, daemon=True)
+    th.start()
+    try:
+        assert wait_until(lambda: r.srv.guard.active == 0, 8), "涓流地读 8 秒后还占着名额"
+        took = time.monotonic() - t0
+        assert 1.2 < took < 5, took
+    finally:
+        stop.set()
+        th.join(3)
+    assert get(r, certs, timeout=20)[0] == 200
+
+
+def test_gw_d7_the_response_deadline_starts_after_100_continue(start, certs):
+    """请求带 Expect: 100-continue：服务端先写一行 100 Continue，客户端再上传请求体。上传用掉的时间不算进响应的时限
+    （Judge 复核 406d6ac 的 P3-b，探针 probe_r5.py 的场景）：响应时限 1 秒、请求时限 5 秒，上传停了 1.5 秒，仍然要拿到 200。
+    改之前写截止从 100 Continue 那一次写起算，1 秒到点，响应一写就超时，连接被关、没有响应。"""
+    r = start(response_s=1.0, request_s=5.0)
+    t = client_ctx(certs).wrap_socket(r.raw(), server_hostname="127.0.0.1")
+    r.socks.append(t)
+    t.settimeout(5)
+    t.sendall(b"POST /m/v1/me/seen HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 10\r\n\r\n")
+    first = t.recv(4096)
+    assert first.startswith(b"HTTP/1.1 100 Continue\r\n"), first
+    time.sleep(1.5)
+    t.sendall(b"0123456789")
+    got = first.split(b"\r\n\r\n", 1)[1]
+    while b"\r\n\r\n" not in got:
+        d = t.recv(65536)
+        assert d, "连接被关了，没有响应：上传的时间被算进了响应的时限"
+        got += d
+    assert got.startswith(b"HTTP/1.1 200 "), got[:80]
+    assert r.gw.calls == 1 and r.srv.guard.active == 1     # 网关处理了这个请求，连接还在（保持连接）
+
+
 def test_gw_d7_k9_k10_default_limits_are_pinned():
     """缺省值逐个钉住（变异 K9：响应总时限 6000 秒；K10：连接上限 1600）。serve() 不给 limits 时装上的就是这一组。"""
-    want = {"max_conns": 16, "handshake_s": 10.0, "request_s": 20.0, "response_s": 60.0, "response_bps": 32768, "backlog": 32}
+    want = {"max_conns": 16, "handshake_s": 10.0, "request_s": 20.0, "response_s": 60.0, "response_bps": 32768, "response_max_s": 600.0,
+            "backlog": 32}
     assert dataclasses.asdict(Limits()) == want
     srv = gwmain.serve(FakeGW(), "127.0.0.1", 0)
     try:
