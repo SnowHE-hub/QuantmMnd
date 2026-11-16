@@ -22,7 +22,7 @@ import java.util.TimeZone;
  * 本地提醒的设置入口。网页一侧只做四件事：存设置、报告"刚同步到当天的数据"、查状态、清空。
  * 到点发通知的是 QmAlarmReceiver，那时网页不在。
  *
- * 存的东西（SharedPreferences qm_alarm，随应用数据一起不进备份）：开关、两个钟点、一份日期名单、
+ * 存的东西（SharedPreferences qm_alarm，随应用数据一起不进备份）：开关、两个钟点、两份日期名单（应有数据的日子、补提醒的日子）、
  * 上次同步到当天数据的时刻、每类上次发通知的日期。没有任何快照内容、条数、代码或金额。
  */
 @CapacitorPlugin(
@@ -55,6 +55,23 @@ public class QmAlarmPlugin extends Plugin {
                 return;
             }
             e.putString(QmAlarmReceiver.K_DATES, sb.toString());
+        }
+        // D15：补提醒的日子，每项 "日子:应到日"。不给就保留原来的
+        JSArray follow = call.getArray("followups");
+        if (follow != null) {
+            StringBuilder sb = new StringBuilder();
+            try {
+                for (int i = 0; i < follow.length() && i < MAX_DATES; i++) {
+                    String d = follow.getString(i);
+                    if (d == null || !d.matches("\\d{4}-\\d{2}-\\d{2}:\\d{4}-\\d{2}-\\d{2}")) continue;   // 只收这一种写法
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(d);
+                }
+            } catch (JSONException ex) {
+                call.reject("followups 的写法不对");
+                return;
+            }
+            e.putString(QmAlarmReceiver.K_FOLLOWUPS, sb.toString());
         }
         e.apply();
         QmAlarmReceiver.arm(getContext());
@@ -127,6 +144,7 @@ public class QmAlarmPlugin extends Plugin {
         o.put("firedReminder", sp.getString("fired_" + QmAlarmLogic.KIND_REMINDER, ""));
         o.put("firedDeadman", sp.getString("fired_" + QmAlarmLogic.KIND_DEADMAN, ""));
         o.put("nDates", sp.getString(QmAlarmReceiver.K_DATES, "").isEmpty() ? 0 : sp.getString(QmAlarmReceiver.K_DATES, "").split(",").length);
+        o.put("nFollowups", sp.getString(QmAlarmReceiver.K_FOLLOWUPS, "").isEmpty() ? 0 : sp.getString(QmAlarmReceiver.K_FOLLOWUPS, "").split(",").length);
         o.put("zone", TimeZone.getDefault().getID());
         return o;
     }

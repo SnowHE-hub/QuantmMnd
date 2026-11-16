@@ -11,6 +11,8 @@ import java.util.TimeZone;
  *   reminder  只在今天有待决定的项时才发（C11，用户原话"推送只推需要行动的事"）。条数是应用同步到当天数据之后、
  *             在手机本地按今日内容数出来的（已经在手机上记下的不算），存在 qm_alarm 里；文案里写条数，
  *             本地通知不经过任何服务器。0 条、今天还没同步到当天的数据、或者条数不是今天数的，都不发。
+ *             另有一次补提醒（主控裁决补充三 D15，shouldFollowUp）：周五（或节前最后一个交易日）的待决定项，
+ *             到下一个交易日早上还有没决定的，再发一次，文案相同。
  *   deadman   到点时今天还没有同步到当天的数据：系统可能缺席。不变，文案固定，不带数字。
  * 到点时进程可能早就被系统杀掉了，网页那一层不在，所以这里只凭这几样判断：
  *   今天是不是"应有数据的日子"、今天有没有同步到当天的数据、今天数出来的待决定条数、今天这一类是不是已经发过。
@@ -129,5 +131,51 @@ final class QmAlarmLogic {
         if (lastFreshMs < start) return false;                        // 今天的数据还没到：不知道有几条，不发
         if (pendingMs < start) return false;                          // 条数不是今天数的
         return pending > 0;                                           // 没有待决定：不打扰
+    }
+
+    /**
+     * 今天如果是"补提醒的日子"，它对应的应到日（yyyy-MM-dd）；不是就返回空串。
+     * followCsv 是应用同步时算好的名单，逗号分隔，每项 "日子:应到日"，例如 "2026-11-30:2026-11-28"（周一:周六）。
+     * 写法不对的项一概不认。
+     */
+    static String followUpAnchor(String today, String followCsv) {
+        if (followCsv == null || followCsv.isEmpty()) return "";
+        for (String item : followCsv.split(",")) {
+            if (!item.matches("\\d{4}-\\d{2}-\\d{2}:\\d{4}-\\d{2}-\\d{2}")) continue;
+            if (item.substring(0, 10).equals(today)) return item.substring(11);
+        }
+        return "";
+    }
+
+    /** yyyy-MM-dd 这一天在手机本地时区的零点；写法不对返回 -1。 */
+    static long startOfLocalDate(String ymd, TimeZone tz) {
+        if (ymd == null || !ymd.matches("\\d{4}-\\d{2}-\\d{2}")) return -1L;
+        Calendar c = Calendar.getInstance(tz);
+        c.clear();
+        c.set(Integer.parseInt(ymd.substring(0, 4)), Integer.parseInt(ymd.substring(5, 7)) - 1, Integer.parseInt(ymd.substring(8, 10)), 0, 0, 0);
+        return c.getTimeInMillis();
+    }
+
+    /**
+     * 补提醒（主控裁决补充三 D15）：周五（或节前最后一个交易日）的待决定项，截止在下一个交易日收盘；
+     * 到下一个交易日早上还有没决定的，再发一次"今天有 N 条待决定"。文案和平常的提醒相同。
+     * 只有这几样都成立才发：开着、今天这一类没发过、今天是补提醒的日子、
+     * 那批数据的应到日（周六）当天或之后同步到过当天的数据、条数是应到日当天或之后数的、并且大于 0。
+     * 条数是应用在手机本地数的：周末在手机上记下一条就少一条，全记完是 0，不发。
+     * 手机整个周末没有同步到那批数据时不发（不知道有几条；应到日那天的死人开关已经管过）。
+     *
+     * @param followCsv 补提醒的名单，每项 "日子:应到日"
+     */
+    static boolean shouldFollowUp(boolean enabled, long nowMs, TimeZone tz, String followCsv, long lastFreshMs, String lastFired, int pending, long pendingMs) {
+        if (!enabled) return false;
+        String today = localDate(nowMs, tz);
+        if (today.equals(lastFired)) return false;                    // 同一件事一天只发一次
+        String anchor = followUpAnchor(today, followCsv);
+        if (anchor.isEmpty()) return false;                           // 今天不是补提醒的日子
+        long from = startOfLocalDate(anchor, tz);
+        if (from < 0 || from > nowMs) return false;
+        if (lastFreshMs < from) return false;                         // 那批数据没有同步到：不知道有几条
+        if (pendingMs < from) return false;                           // 条数是更早数的，不是这一批的
+        return pending > 0;                                           // 都决定了：不打扰
     }
 }

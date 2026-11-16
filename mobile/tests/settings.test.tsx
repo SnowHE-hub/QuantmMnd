@@ -112,6 +112,23 @@ describe('设置页：本地提醒和死人开关', () => {
     expect(msg.textContent).toBe('没有保存成功')
   })
 
+  it('D15：保存时把补提醒的日子也交给原生薄层；页面上写明"下一个交易日早上还没决定完再提醒一次"', async () => {
+    const r = memoryReminders(undefined, true)
+    show({ reminders: r, dates: () => ['2026-11-28'], followups: () => ['2026-11-30:2026-11-28'] })
+    await settle()
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    expect(r.calls.filter((c) => c.op === 'configure').pop()!.arg).toMatchObject({ enabled: true, dates: ['2026-11-28'], followups: ['2026-11-30:2026-11-28'] })
+    expect(r.followups()).toEqual(['2026-11-30:2026-11-28'])
+    const line = screen.getByTestId('reminders-followup').textContent!
+    expect(line).toContain('周五（或节前最后一个交易日）的待决定项')
+    expect(line).toContain('下一个交易日早上还有没决定的，再提醒一次')
+    expect(line).toContain('记完了，就不再提醒')
+    // 这一行在"什么时候提醒"下面，不带任何数字、代码、金额
+    expect(line).not.toMatch(/[0-9]/)
+  })
+
   it('C11：页面上写清规则：提醒只在有待决定时发、0 条不发、写条数、本地数不经服务器；死人开关保留', async () => {
     show({ reminders: memoryReminders() })
     await settle()

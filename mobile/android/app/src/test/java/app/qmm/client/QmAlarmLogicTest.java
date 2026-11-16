@@ -118,6 +118,71 @@ public class QmAlarmLogicTest {
         assertTrue("零点整同步和数的也算今天", QmAlarmLogic.shouldRemind(true, now, SYD, DATES, at(2026, 11, 18, 0, 0), "", 1, at(2026, 11, 18, 0, 0)));
     }
 
+    // ---- 主控裁决补充三 D15：周五的待决定项，下一个交易日早上还没决定完，再提醒一次
+    // 2026-11-27 周五的数据 11-28 周六早上到；下一个交易日是 11-30 周一
+    private static final String FOLLOW = "2026-11-23:2026-11-21,2026-11-30:2026-11-28,2026-12-07:2026-12-05";
+    private static final String DATES_W = "2026-11-25,2026-11-26,2026-11-27,2026-11-28,2026-12-01,2026-12-02";
+
+    @Test
+    public void followUpAnchorReadsOnlyWellFormedItems() {
+        assertEquals("2026-11-28", QmAlarmLogic.followUpAnchor("2026-11-30", FOLLOW));
+        assertEquals("2026-11-21", QmAlarmLogic.followUpAnchor("2026-11-23", FOLLOW));
+        assertEquals("", QmAlarmLogic.followUpAnchor("2026-12-01", FOLLOW));
+        assertEquals("应到日不算补提醒的日子", "", QmAlarmLogic.followUpAnchor("2026-11-28", FOLLOW));
+        assertEquals("", QmAlarmLogic.followUpAnchor("2026-11-30", ""));
+        assertEquals("", QmAlarmLogic.followUpAnchor("2026-11-30", null));
+        for (String bad : new String[] {"2026-11-30", "2026-11-30:", "2026-11-30:28", "2026-11-30=2026-11-28", "x2026-11-30:2026-11-28", "2026-11-30:2026-11-28x", "2026-11-30:2026-11-28:2026-11-27"}) {
+            assertEquals(bad, "", QmAlarmLogic.followUpAnchor("2026-11-30", bad));
+        }
+        assertEquals("坏的一项不影响后面好的", "2026-11-28", QmAlarmLogic.followUpAnchor("2026-11-30", "乱写,2026-11-30:2026-11-28"));
+        assertEquals(at(2026, 11, 28, 0, 0), QmAlarmLogic.startOfLocalDate("2026-11-28", SYD));
+        assertEquals(-1L, QmAlarmLogic.startOfLocalDate("2026-11-2x", SYD));
+        assertEquals(-1L, QmAlarmLogic.startOfLocalDate(null, SYD));
+    }
+
+    @Test
+    public void followUpOnTheNextTradingDayMorningWhileItemsAreStillPending() {
+        long mon = at(2026, 11, 30, 7, 40);
+        long freshSat = at(2026, 11, 28, 7, 35);
+        long countedSat = at(2026, 11, 28, 7, 36);
+        assertTrue("周六同步到了周五的数据、数出 2 条，周一早上还没决定：再提醒", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "", 2, countedSat));
+        assertTrue("周日在手机上记了一条，剩 1 条：还是提醒", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "", 1, at(2026, 11, 29, 20, 0)));
+        assertTrue("周一早上打开过、重新数过", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, at(2026, 11, 30, 7, 0), "", 3, at(2026, 11, 30, 7, 1)));
+        assertTrue("周六零点整同步和数的也算", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, at(2026, 11, 28, 0, 0), "", 1, at(2026, 11, 28, 0, 0)));
+        // 周一的平常提醒不成立（不是应有数据的日子）：发不发全看补提醒这一条
+        assertFalse(QmAlarmLogic.shouldRemind(true, mon, SYD, DATES_W, freshSat, "", 2, countedSat));
+    }
+
+    @Test
+    public void noFollowUpWhenDecidedOrUnknownOrNotThatDay() {
+        long mon = at(2026, 11, 30, 7, 40);
+        long freshSat = at(2026, 11, 28, 7, 35);
+        long countedSat = at(2026, 11, 28, 7, 36);
+        assertFalse("都决定了（0 条）：不打扰", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "", 0, at(2026, 11, 29, 20, 0)));
+        assertFalse("没数过", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "", -1, 0L));
+        assertFalse("条数是周五数的（上一批的），不是这一批", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "", 2, at(2026, 11, 27, 23, 59)));
+        assertFalse("周六起没有同步到那批数据：不知道有几条", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, at(2026, 11, 27, 23, 59), "", 2, countedSat));
+        assertFalse("从没同步过", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, 0L, "", 2, countedSat));
+        assertFalse("开关关着", QmAlarmLogic.shouldFollowUp(false, mon, SYD, FOLLOW, freshSat, "", 2, countedSat));
+        assertFalse("今天已经发过", QmAlarmLogic.shouldFollowUp(true, mon, SYD, FOLLOW, freshSat, "2026-11-30", 2, countedSat));
+        assertFalse("没有补提醒的名单", QmAlarmLogic.shouldFollowUp(true, mon, SYD, "", freshSat, "", 2, countedSat));
+        // 平常的交易日（周二）、周末当天都不是补提醒的日子
+        assertFalse("周二", QmAlarmLogic.shouldFollowUp(true, at(2026, 12, 1, 7, 40), SYD, FOLLOW, freshSat, "", 2, countedSat));
+        assertFalse("周日", QmAlarmLogic.shouldFollowUp(true, at(2026, 11, 29, 7, 40), SYD, FOLLOW, freshSat, "", 2, countedSat));
+        assertFalse("周六（应到日当天由平常的提醒管）", QmAlarmLogic.shouldFollowUp(true, at(2026, 11, 28, 7, 40), SYD, FOLLOW, freshSat, "", 2, countedSat));
+        // 名单写错（应到日在今天之后）不认
+        assertFalse(QmAlarmLogic.shouldFollowUp(true, mon, SYD, "2026-11-30:2026-12-05", at(2026, 11, 30, 7, 0), "", 2, at(2026, 11, 30, 7, 1)));
+    }
+
+    @Test
+    public void followUpDoesNotChangeTheOrdinaryReminderOrTheDeadman() {
+        // 周六（应到日）：平常的提醒照发；周一：死人开关不发（不是应有数据的日子）
+        assertTrue(QmAlarmLogic.shouldRemind(true, at(2026, 11, 28, 7, 40), SYD, DATES_W, at(2026, 11, 28, 7, 35), "", 2, at(2026, 11, 28, 7, 36)));
+        assertFalse(QmAlarmLogic.shouldNotify(true, at(2026, 11, 30, 9, 0), SYD, DATES_W, at(2026, 11, 28, 7, 35), ""));
+        // 提醒的文案只有那一句
+        assertEquals("今天有 2 条待决定，请打开查看", QmAlarmLogic.textFor("reminder", 2));
+    }
+
     @Test
     public void deadmanIsUnchanged() {
         long now = at(2026, 11, 18, 9, 0);

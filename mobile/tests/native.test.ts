@@ -230,6 +230,14 @@ describe('本地提醒的原生薄层', () => {
     expect(s).toEqual({ enabled: true, reminder: '07:40', deadman: '09:00', notificationsAllowed: true, lastFreshMs: 99 })
   })
 
+  it('D15：补提醒的日子一起交过去；不给就不带这个键（原生一侧保留原来的）', async () => {
+    h.impl.QmAlarm.configure = () => raw
+    await nativeReminders.configure({ enabled: true, reminder: '07:40', deadman: '09:00' }, ['2026-11-28'], ['2026-11-30:2026-11-28'])
+    expect(last()).toEqual({ plugin: 'QmAlarm', method: 'configure', arg: { enabled: true, reminder: '07:40', deadman: '09:00', dates: ['2026-11-28'], followups: ['2026-11-30:2026-11-28'] } })
+    await nativeReminders.configure({ enabled: true, reminder: '07:40', deadman: '09:00' }, ['2026-11-28'])
+    expect(Object.keys((last() as { arg: object }).arg)).not.toContain('followups')
+  })
+
   it('不给日期名单就不传（原生一侧保留已有的）', async () => {
     h.impl.QmAlarm.configure = () => raw
     await nativeReminders.configure({ enabled: false, reminder: null, deadman: null })

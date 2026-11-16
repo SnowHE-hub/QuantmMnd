@@ -17,12 +17,14 @@ import { LiveApp } from '../src/App'
 import { UNLOCK_VALID_MS, useUnlock } from '../src/app/unlock'
 import { useRecorder } from '../src/data/recorder'
 import { EXAMPLE } from '../src/fixtures'
+import { patchFile } from '../src/fixtures/build'
+import { followUpLocalDates } from '../src/app/reminders'
 import { parseUsage } from '../src/app/usage'
 import { memoryReminders } from '../src/native/reminders'
 import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
-import { NOW_OK, ZONE, findForbidden, openCard } from './helpers'
+import { NOW_OK, P, ZONE, findForbidden, openCard } from './helpers'
 
 let now: Date
 const clock = () => now
@@ -367,6 +369,54 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     fireEvent.click(within(card).getByText('照做'))
     fireEvent.click(screen.getByText('现在提交'))
     await waitFor(() => expect(last()).toBe(2), { timeout: 5000 })
+  })
+
+  it('D15：同步之后把补提醒的日子也交给原生薄层（"日子:应到日"），和应有数据的日子不重', async () => {
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('configure'), { timeout: 5000 })
+    const arg = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { dates: string[]; followups: string[] }
+    expect(arg.followups).toEqual(followUpLocalDates(EXAMPLE.OK, now))
+    expect(rem.followups()).toEqual(expect.arrayContaining(['2026-11-30:2026-11-28']))
+    for (const x of rem.followups()) expect(rem.dates()).not.toContain(x.slice(0, 10))
+  })
+
+  it('D15：节前最后一个交易日的待决定项，到下一个交易日早上还没决定：条数照样交给原生一侧（大于 0，会再提醒）；都记完了交的是 0（不提醒）', async () => {
+    // 11-26、11-27 休市：11-25 的数据 11-26 早上到，下一个交易日是周一 11-30。现在是 11-30 早上（北京 05:00，悉尼 08:00），还没开盘
+    // 这批卡片的截止时间跟着日历走：下一个交易日 11-30 收盘（示例数据里原来写的是 11-26 收盘）
+    const OLD = '2026-11-26T15:00:00+08:00'
+    expect(Object.values(EXAMPLE.OK.files).some((v) => v.includes(OLD))).toBe(true)
+    const moved = { latestRaw: EXAMPLE.OK.latestRaw, files: Object.fromEntries(Object.entries(EXAMPLE.OK.files).map(([k, v]) => [k, v.split(OLD).join('2026-11-30T15:00:00+08:00')])) }
+    const holiday = patchFile(moved, `${P}/judge/calendar.json`, (doc) => {
+      const data = doc.data as { days: string[] }
+      data.days = data.days.filter((x) => x !== '2026-11-26' && x !== '2026-11-27')
+    })
+    now = new Date('2026-11-30T05:00:00+08:00')
+    gw = await fakeGateway(holiday, clock)
+    plat = memoryPlatform(gw.transport, () => now.getTime(), unlocker)
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(rem.calls.filter((c) => c.op === 'notePending').length).toBeGreaterThan(0), { timeout: 5000 })
+    const last = () => rem.calls.filter((c) => c.op === 'notePending').pop()!.arg
+    // 今天（11-30）是补提醒的日子，不是应有数据的日子
+    expect(rem.followups()).toContain('2026-11-30:2026-11-26')
+    expect(rem.dates()).not.toContain('2026-11-30')
+    // 应到日 11-26 已经不在"应有数据的日子"名单里了（名单只给前两天起的）：所以补提醒的每一项自己带着应到日
+    expect(rem.dates()).not.toContain('2026-11-26')
+    // 三条都还没决定：交的是 3
+    expect(last()).toBe(3)
+    // 一条一条记下来：3 → 2 → 1 → 0
+    for (const want of [2, 1, 0]) {
+      tab('今日')
+      // 还没有回执的第一张卡
+      const card = screen.getAllByTestId('today-card').find((c) => within(c).queryByTestId('receipt') === null)!
+      openCard(card)
+      fireEvent.click(within(card).getByText('照做'))
+      fireEvent.click(screen.getByText('现在提交'))
+      await waitFor(() => expect(last()).toBe(want), { timeout: 5000 })
+    }
   })
 
   it('C11：数据落后于应到日：不告诉原生一侧条数（不知道今天有几条，提醒不发）', async () => {

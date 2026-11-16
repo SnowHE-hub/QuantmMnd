@@ -62,6 +62,28 @@ export function dueLocalDates(bundle: Bundle, now: Date, n = 60): string[] {
 }
 
 /**
+ * 补提醒的日子（主控裁决补充三 D15）：周五（或节前最后一个交易日）的待决定项，到下一个交易日早上还没决定完，再提醒一次。
+ * 也就是隔了周末或节假日之后的第一个交易日 n：n 自己不是任何交易日的应到日（这天早上没有新数据），而它前一个交易日的应到日早于 n。
+ * 平常的交易日早上本来就是应到日，不在这里。
+ * 每一项写成 "n:应到日"（例如 "2026-11-30:2026-11-28"）：原生一侧到点时要核对"那个应到日当天或之后同步到过数据、数过条数"，
+ * 所以把应到日一起带上，不让它去别的名单里找。范围和 dueLocalDates 一样：今天前两天起，最多 n 个。没有日历返回空。
+ */
+export function followUpLocalDates(bundle: Bundle, now: Date, n = 60): string[] {
+  const cal = calendarOf(bundle)
+  if (cal === null || cal.days.length === 0) return []
+  const offset = (cal.due_rule ?? DEFAULT_DUE_RULE).day_offset
+  const from = addDays(now.toISOString().slice(0, 10), -2)
+  const dueDays = new Set(cal.days.map((d) => addDays(d, offset)))
+  const out: string[] = []
+  for (let i = 1; i < cal.days.length && out.length < n; i++) {
+    const day = cal.days[i]
+    const due = addDays(cal.days[i - 1], offset)
+    if (day >= from && due < day && !dueDays.has(day)) out.push(`${day}:${due}`)
+  }
+  return out
+}
+
+/**
  * 手上这份快照是不是已经是应到日的数据（不落后）。只有这时才告诉原生薄层"今天的数据到了"，
  * 死人开关今天就不响。数据落后一天、哪怕还没过应到时刻，也不算到了。判断不了的时候算没到。
  */

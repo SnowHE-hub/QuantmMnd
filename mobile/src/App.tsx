@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
-import { dueLocalDates, hasTodaysData } from './app/reminders'
+import { dueLocalDates, followUpLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
@@ -167,7 +167,7 @@ export function Shell({
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
   /** "我"标签下的设置页 */
-  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[]; unfinished: Unfinished }) => ReactNode
+  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[]; followups: () => string[]; unfinished: Unfinished }) => ReactNode
   /** 使用计数落在哪里；不给就不记 */
   usageStore?: UsageStore | null
   /** 使用计数用的钟；不给就是手机的钟 */
@@ -425,6 +425,7 @@ export function Shell({
                 queued,
                 usage,
                 dates: () => dueLocalDates(bundle, now),
+                followups: () => followUpLocalDates(bundle, now),
                 unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length },
               })
             )}
@@ -713,7 +714,7 @@ export function LiveApp({
     void (async () => {
       try {
         const st = await reminders.status()
-        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, dueLocalDates(b, at))
+        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, dueLocalDates(b, at), followUpLocalDates(b, at))
         if (hasTodaysData(b, at)) await reminders.noteFresh()
       } catch {
         // 提醒设置失败不影响看内容
@@ -817,10 +818,11 @@ export function LiveApp({
       localZone={localZone}
       usageStore={session.usage}
       usageClock={clock}
-      settings={({ queued, usage, dates, unfinished }) => (
+      settings={({ queued, usage, dates, followups, unfinished }) => (
         <Settings
           reminders={reminders}
           dates={dates}
+          followups={followups}
           usage={usage}
           now={now}
           live
