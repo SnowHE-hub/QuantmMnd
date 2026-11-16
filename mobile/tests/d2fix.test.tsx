@@ -19,6 +19,7 @@ import App, { noticeSpecs } from '../src/App'
 import { HIDE_KEY } from '../src/components/money'
 import { Banner } from '../src/components/ui'
 import { Candidates } from '../src/pages/Candidates'
+import { Pairing } from '../src/pages/Pairing'
 import { EXAMPLE } from '../src/fixtures'
 import { NOW_OK, ONLINE, ZONE, clockOf } from './helpers'
 
@@ -240,6 +241,18 @@ describe('P3-10：同步被拒的原因不丢，收在"电脑上的原话"弹层
       render(<Banner spec={noticeSpecs(n)[0]} />)
       expect(screen.queryByTestId('banner-raw')).toBeNull()
     }
+  })
+})
+
+describe('P3-12：配对页的按钮是次按钮，高度不小于 44', () => {
+  it('没有实心按钮；"配对"有 min-h-11', () => {
+    render(<Pairing revoked={false} onPair={async () => ({ ok: true })} />)
+    const b = screen.getByTestId('pair-submit')
+    expect(b.getAttribute('data-btn')).toBe('secondary')
+    expect(b.className).toContain('min-h-11')
+    expect(b.className).not.toMatch(/(^|\s)bg-accent(\s|$)/)
+    expect(document.body.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
+    for (const el of Array.from(document.body.querySelectorAll('button'))) expect(el.className).toMatch(/min-h-(11|12|14)/)
   })
 })
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PageHead } from '../components/layout'
 import { Bar } from '../components/status'
+import { Button } from '../components/ui'
 
 // 配对页。用电脑上生成的一次性配对码，把这台手机登记成一台设备。
 // 配对码只在这一次请求里用，不落地，也不显示回来。密钥在手机的 Android Keystore 里生成，私钥拿不出来。
@@ -73,15 +74,10 @@ export function Pairing({
           maxLength={40}
           className="mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-t5"
         />
-        <button
-          type="button"
-          data-testid="pair-submit"
-          disabled={busy || clean.length === 0}
-          onClick={() => void submit()}
-          className="mt-3 w-full rounded-btn border border-accent bg-accent py-2 text-t5 text-on-accent disabled:bg-muted disabled:text-faint"
-        >
+        {/* 次按钮：全应用的实心按钮只有今日页的"记录"和记录弹层的"提交"（Judge P3-12） */}
+        <Button variant="secondary" data-testid="pair-submit" disabled={busy || clean.length === 0} onClick={() => void submit()} className="mt-3 w-full">
           {busy ? '正在配对' : '配对'}
-        </button>
+        </Button>
         {error ? (
           <p className="mt-2 text-t5 text-warn" data-testid="pair-error" role="alert">
             没有配对成功：{error}
