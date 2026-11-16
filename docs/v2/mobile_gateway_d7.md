@@ -376,3 +376,67 @@ S = max(放大 10 倍的最大文件 674 KB，路由硬上限 512 KB) = **674 KB
 | R3 | 字节数不按响应清零（保持连接上一直累加） | 第二条（第四个响应会变成 8 秒） |
 | R4 | 最低速率的缺省值改成每秒 32 字节（等于没有截止） | 缺省值那条 |
 | R5 | 每次写都从头起算（起点不固定在第一次写） | 第二条不一定能杀：响应体是一次 `write` 交下来的，起点只在写响应头和写响应体之间挪了一点。跑完如实记录；杀不死就说明原因 |
+
+## 17. 第 15、16 节的结果（代码提交 2e75d34 之后补记，2026-11-17）
+
+所有测试都经 `heavy_run.sh`（4G）跑，三轮分别在悉尼 11-16 的 17:41–17:48、20:43–20:46、21:2x，都不在 00:30–05:00 和 11:15–12:35 里。输出在 `~/c3_scratch/gwd7_p3/`。
+
+### 17.1 变异（独立工作树 `~/c3_scratch/gwd7_p3_mut`，内容和待提交的改动逐字节相同；跑完已还原并删除）
+
+原代码上这 12 条新测试全部通过。每个变异只改一处（K1 两处），跑“应该杀死它的测试”：
+
+| # | 变异 | 结果 | 失败的测试 |
+|---|---|---|---|
+| K1 | 写截止不按请求重置 | 杀死 | `test_gw_d7_k1_keep_alive_responses_each_get_a_fresh_write_deadline` |
+| K2 | 每块等待不封顶在空闲时限 | 杀死 | `test_gw_d7_k2_a_reader_that_stops_is_cut_at_the_idle_limit_not_at_the_response_deadline` |
+| K4 | 安装脚本属主不对也放行 | 杀死 | `test_mobile_deploy.py::test_gw_d7_k4_install_refuses_a_private_key_not_owned_by_the_current_user` |
+| K9、K10、L1、R4 | `response_s` 缺省 6000；`max_conns` 缺省 1600；`serve()` 不给 `limits` 时用别的值；最低速率缺省每秒 32 字节 | 4 个都杀死 | `test_gw_d7_k9_k10_default_limits_are_pinned` |
+| F1 | 伪终端驱动不要求回显连续关着 | 杀死 | `test_pty_driver_…[flicker-True]`（另两个参数通过） |
+| F2 | 伪终端驱动完全不等回显关掉 | 杀死 | `test_pty_driver_…[off-False]`（另两个参数通过）。P3-11 ① 的修法以前只能按概率验证，现在有了确定的测试 |
+| X1 | `wait_tailnet.sh` 去掉可执行位 | 杀死 | `test_gw_d7_wait_script_keeps_its_executable_bit` |
+| R1 | 不按字节数放宽 | 杀死 | `test_gw_d7_a_large_response_gets_more_time_by_its_size`、`…per_response_and_still_cuts_a_trickling_reader` |
+| R2 | 取较小的那个 | 杀死 | 同上两条 |
+| R3 | 字节数不按响应清零 | 杀死 | `…per_response_and_still_cuts_a_trickling_reader` |
+| N1 | 去掉写响应的总时限 | 杀死 | `test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline`、`…per_response…` |
+| J4 | 写之前不重设超时（改了 `_Writer` 之后重跑） | 杀死 | `test_gw_d7_j4_…` |
+| R5 | 每次写都从头起算 | **存活**（`test_mobile_gw_transport.py` 全部 40 条通过） | 见下 |
+
+共 16 个，杀死 15 个。**R5 存活，是实际上等价的变异**：处理类把响应头一次写出、紧接着把响应体一次写出，响应体的字节数在那一次 `write` 里就全部知道了；“从响应头开始算”和“从响应体开始算”只差两次调用之间的几十微秒。只有以后把响应体拆成多次 `write`（流式发送）时两者才有区别，那时要补测试。现在没有别的手段兜底，也不需要。
+
+K9、K10 都测得到，不需要别的手段兜底。
+
+### 17.2 `test_install_prep` 的盲区
+
+- Judge 的假 openssl（`~/c3_scratch/judge_gwd7/probes/fakeossl`，只读使用）跑主测试 `test_gen_ca_outputs_formats_permissions_and_encrypted_ca_key`：`off` **通过**（2.4 秒）；`on` **失败**；`flicker` **失败**（各 20 秒：每次提示等满 5 秒后照写，口令被回显）。6fe8785 上 `flicker` 是通过的。
+- 仓库里自己的三条测试（`test_pty_driver_…[off/on/flicker]`）用临时目录里的假 openssl 做同样的事，每次提示最多等 1.5 秒，三条合计约 15 秒。
+- 代价：每次回答口令前多等 0.5 秒，`test_install_prep.py` 全文件多十几秒。
+- 仍然看不见的：回显关掉超过 0.5 秒之后才又打开的程序。靠等待时间没法补全，如实留着。
+
+### 17.3 序列导出（15.2、16.1 的补充）
+
+“序列导出”在另一个分支 `v2/export-series`（还没有合进本分支）。只读了它的代码和文档，没有运行：它不加新的接口，只往已有的快照文件里加可选字段，每一块都有硬上限。纸面净值序列最多 260 个点，整块不到 64 KB（它的测试的上界），加在 `judge/paper_summary.json` 里；个股走势最多 60 个点、60 个标记，每只票的个股文件多约 2 KB；记分牌进度多约 1.2 KB。合进来之后最大的文件仍然是决策日志，16.2 的结论不变。
+
+### 17.4 回归
+
+- 四个文件（`test_mobile_gateway.py` 全文件、transport、deploy、install_prep）：**165 passed，0 failed**（17:46–17:48，146 秒；跑的是待提交的工作树，内容等于 2e75d34）。
+- 和 6fe8785 的 155 条比：新增失败 0；消失的用例 0；多出来的 10 条都是本轮新加的（transport 6 条、deploy 1 条、install_prep 3 条）。
+- 比对的做法要如实说明：计划是拿基线的用例清单逐条比。基线在 6fe8785 上收集到 155 条，但收集命令的输出里没有逐条的名字（只有总数），逐条的清单没有做出来。改用两个只读的证据：`git diff 6fe8785 2e75d34 -- tests/` 里没有删掉或改掉任何一行 `def test_` 和 `parametrize`，新增的正好是 8 个函数（其中一个带 3 个参数，共 10 条）；现在的 165 条全部通过。
+- 改过的已有测试只有一条：`test_gw_d7_a_trickling_reader_is_cut_at_the_response_deadline` 多了一个参数 `response_bps=64 MiB/s`（原因见 16.4）。它在变异 N1 下仍然失败。
+
+### 17.5 和 `v2/app-amounts` 试合并
+
+临时工作树里把 0d175ed 合进 2e75d34（20:43–20:46）：
+
+- 冲突的文件只有 `quantmind/v2/mobile_gw/__main__.py`，冲突标记一组，在 `serve()` 开头。`mobile_gateway.md`、`app.py`、`test_mobile_gateway.py` 自动合并（本轮改了 `mobile_gateway.md` 的 9.5 节和第 11 节，没有引出新的冲突）。
+- Judge 的 `resolve_merge.py` 原样能用（`resolved`）：解决后没有冲突标记，建服务器的只有一行 `srv = Server((host, port), make_handler(gw))`，`transport.py` 不导入 `socket`。
+- 六个文件（上面四个加 `test_mobile_amounts.py`、`test_mobile_holdings.py`）：**225 passed，0 failed**（Judge 上一轮是 215，多的 10 条就是本轮新加的）。
+- 跑完 `git merge --abort`，临时工作树状态为空，已删除。
+- `v2/app-amounts` 的分支头在这期间往前走了（b88e47b，之后 1064f14）。按任务书用的是 0d175ed；对 b88e47b 只做了 `git merge-tree`（只读）：同样只有 `__main__.py` 一处冲突。1064f14 没有试。
+
+### 17.6 没做到的地方
+
+- R5 存活（等价变异，见 17.1）。
+- 基线的逐条用例清单没有做出来，用别的证据代替（见 17.4）。
+- 盲区没有完全补上：只覆盖 0.5 秒以内又打开回显的程序（见 17.2）。
+- 4.1a 的计划任务仍然没有实测（约束不允许建计划任务），文档只补了说明。
+- 新的最低速率（每秒 32 KiB）没有在真的慢速网络上测过，只在本机回环上测了逻辑。
