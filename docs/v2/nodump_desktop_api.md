@@ -83,3 +83,85 @@ Line A 上“只警告、照常运行”的理由有两条：进程里只有写�
 - `/api/v2/holdings/meta` 不拦。它不打开账本，但会按路径看一眼库文件在不在、读 `PRAGMA user_version`；返回里没有任何持仓内容。
 - 闸放在 `quantmind/v2/api/__init__.py` 的 `include()`（`mount` 和测试共用的那条路径）。`tests/v2` 里自己用 `app.include_router(...)` 搭应用的测试不经过它，行为不变。
 - 判断函数和状态在 `quantmind/v2/nodump_gate.py`，只导入 `quantmind.common.nodump`。
+
+## 9. Judge 复核（`4817d85`）之后的补充：I-1、I-2、I-3（2026-11-16，先于代码提交）
+
+来由：《QuantMind手机App_Judge_nodump集成_20261116》判不通过，阻塞项 I-1（P2），另有 I-2、I-3（P3）。本节只增不改：前面各节的原文不动，
+凡与本节不一致的（第 4 节“哪些请求算个人持仓路由”的第 3 条、“什么时候算关不掉”、“已知的口子”，第 6 节里“不带持仓的助手提问不算”，第 8 节第一条）**以本节为准**。
+提交本节时下面各条的代码和测试都还没有写。全程不打开个人持仓目录，测试只用夹具现造的假库；不调用任何外部模型。
+
+### 9.1 I-1：进程仍可转储时，助手提问一律回 503
+
+**问题**（Judge 实测，我核对过代码）：`quantmind/v2/assistant/engine.py` 的 `ask()` 对每一次通过输入校验的提问，在隐私检查之前都会 `deps.store_fn()` 打开持仓库，
+读出全部账户名（`list_accounts`）、全部私有数值（`private_values_of`）和全部持仓批次（`all_lots`）——隐私检查本身要拿这些值去比对问题文字，所以这一步省不掉。
+而闸只在请求体带 `include_holdings: true` 或 `account` 时才把 `POST /api/v2/assistant/ask` 算作个人请求。于是 `{"question": …}`、`include_holdings: false`、
+`account: null` 三种请求体都能在进程可转储时把全部持仓读进内存。
+
+**改法**：`nodump_gate.is_personal()` 里，路径是 `/api/v2/assistant/ask`（以及它之下的任何路径）就算个人请求，**不看请求体**。闸不再读请求体，
+`asks_for_holdings()` 和“请求体读不出来按带持仓算”的分支一并删掉（I-3 随之解决）。`/api/v2/assistant/budget` 不读持仓，照旧不拦。
+闸仍然是 `include()` 注入的路由级依赖，先于处理函数和处理函数自己的依赖执行。
+
+**拦截时哪些提问不是 503**（都走不到处理函数，持仓库不会被打开）：
+- 没带 `X-QM-Local: 1` 的写请求：写防护在闸之前，回 403；
+- 请求体不是合法 JSON：框架在执行任何依赖之前就回 422。
+
+**验证方法**（`tests/v2/test_nodump_gate.py` 新增）：
+- 用真的 `api_server.app`、真的 `engine.ask`、夹具现造的假库（一个账户、一笔买入、合成本金）。持仓库“有没有被打开”用四处计数：
+  `sqlite3.connect`（记路径）、`HoldingsStore.__init__`、注入的 `store_fn`、`engine.private_values_of` / `engine.all_lots`。
+- 拦截状态下发 Judge 实测的三种请求体，再加带 `include_holdings` / `account`、带 `tickers` 的各一种：全部 503、`no-store`、正文是固定的一句话、
+  不含假库里的任何内容；四处计数全部是 0；模型替身没有收到任何请求。拦截状态取三种：入口试过而没关掉、关掉后又变回可转储、根本没经过入口（9.2）。
+- 正常状态（不可转储）下同样的普通提问走通：200、`status = ok`，持仓库被打开过、私有数值被读过（说明计数的地方是对的），发给模型替身的请求里没有假库的内容。
+- 外部模型：`AskDeps.transport` 用 `ScriptedTransport`（进程内的替身）；另把 `harness.llm.read_key` 和 `httpx.post` 换成直接报错的截停函数；
+  拦截状态的测试里再把 `engine.screen_question` 换成截停函数，走到那里就算失败。
+- 新测试先在 `4817d85` 的代码上跑一遍，确认失败（三种请求体没有被拦、持仓库被打开），再提交修复。
+
+### 9.2 I-2：闸默认关闭——进程可转储就拦，不再依赖 `main()`
+
+**问题**：闸的条件是“入口调用过 `harden` 而仍可转储”。不经过 `main()`（`uvicorn quantmind.line_a.api_server:app`、`python -c "from … import app"`）时
+`attempted()` 是 `None`，闸不起作用，进程可转储而个人持仓路由照常。
+
+**改法**（`quantmind/v2/nodump_gate.py`；`quantmind/common/nodump.py` 不动，三条线上仍然逐字节相同）：
+
+- `blocked()` 改成：进程不可转储 → 不拦；可转储 → **拦**，唯一的例外是“这个进程没有任何入口调用过 `harden`，并且进程内显式放行过”。
+  写成式子：`not is_off() and (attempted() is not None or not _ALLOW_DUMPABLE)`。
+- `_ALLOW_DUMPABLE` 是 `nodump_gate` 的模块级变量，默认 `False`。只有两处把它设成真：
+  1. `tests/conftest.py` 的一个自动夹具（每个测试开始时设、结束时由 monkeypatch 恢复）——现有上百个接口测试在 pytest 进程里直接用 `app`，pytest 进程自己不能变成不可转储；
+  2. `frontend/scripts/assistant_mock_backend.py` 的 `main()`，在 `check_env()` **之后**调用 `nodump_gate.allow_dumpable()`——`check_env()` 已经要求
+     `QM_V2_HOLDINGS_DB` 显式设置、且不在个人持仓目录之下，不满足就退出。
+- 被拒绝时正文分两种固定的话：没有经入口启动（提示用 `python -m quantmind.line_a.api_server` 启动）；经入口启动而没关掉转储（原来那一句）。都不带任何数据。
+
+**放行开关怎样保证不被生产启动路径误用**：
+
+1. **没有任何进程外的开法**。开关只是进程内的一个 Python 变量：没有环境变量、没有命令行参数、没有配置项、没有请求头或接口能动它。
+   `nodump_gate.py` 只导入 `quantmind.common.nodump`（现有测试钉住它的导入清单），连 `os` 都没有，读不到环境变量。
+   所以启动命令怎么写、环境里设了什么（包括 `QM_NODUMP=0`），都打不开它。
+2. **经过入口就失效**。只要这个进程里有入口调用过 `harden()`（`attempted()` 不是 `None`），`blocked()` 不再看开关：可转储就拦。
+   生产启动路径（`python -m quantmind.line_a.api_server` → `main()` → `harden()`）因此不可能被这个开关放行，就算有代码误把它设成了真。
+   这也保住了 `4817d85` 上已有的行为：测试里调用过入口 `main()` 的那个测试，个人路由照旧是 503。
+3. **生产代码里不许出现这个名字**。测试用 `git grep` 扫整个工作树（文档除外）：`_ALLOW_DUMPABLE`、`allow_dumpable` 只允许出现在
+   `quantmind/v2/nodump_gate.py`（定义）、`tests/conftest.py`、`tests/v2/test_nodump_gate.py`、`frontend/scripts/assistant_mock_backend.py`。
+   `quantmind/`、`scripts/`、启动脚本里多出一处，这条测试就失败。
+4. **替身后端的次序钉住**：测试用 AST 核对 `assistant_mock_backend.main()` 里 `allow_dumpable()` 在 `check_env()` 之后；另在子进程里跑它的 `main()`
+   （`uvicorn.run` 换成替身、库路径指向临时目录）确认个人路由可用，不设 `QM_V2_HOLDINGS_DB` 时在放行之前就退出。
+
+**验证方法**（`tests/v2/test_nodump_gate.py` 新增）：
+- `blocked()` 的真值表：`attempted` × `is_off` × 开关，共 12 种。
+- 子进程里**不经过 `main()`**：用 uvicorn 自己的装载方式 `import_from_string("quantmind.line_a.api_server:app")` 取到 `app`，库路径指向一个有内容的假库。
+  个人路由（账户列表、带 `account` 的盘前、普通助手提问）全部 503，正文不含假库内容；`/api/health` 是 200 且 `core_dumps` 是 `on`；
+  公开路由和 `/holdings/meta` 不是 503；`attempted()` 是 `None`；库文件没有被这个子进程以外的方式改动。
+- 进程内：开关是真、入口调用过 `harden` 而仍可转储 → 503（第 2 条）。
+- 上面第 3、4 条的两条测试。
+- 新测试先在 `4817d85` 的代码上确认失败，再提交修复。
+
+### 9.3 其他路由有没有同类问题（逐条看代码，结果随代码提交写进第 10 节）
+
+要找的是这一类：读不读个人持仓取决于请求里的某个东西，而闸按另一个东西放行。逐条核对 `quantmind/v2/api/` 下 7 个模块的每一条路由和它们调用的函数里
+`store_fn()`、`HoldingsStore(`、`open_existing`、`account_diag` 的每一处调用条件，以及 Line A 的 `/api/*`。
+
+### 9.4 回归、变异、试合并
+
+- 回归：Judge 用的同一组 19 个测试文件，与 Judge 在 `4817d85` 上的 538 项逐条比对：新增失败 0，消失的用例 0（所以现有测试的名字和参数编号都不改，只加新的）。
+- 变异：I-1 至少 4 个（闸只看 `include_holdings`、助手提问不算个人请求、闸放在打开持仓库之后而响应不变、挂载时不注入闸等）；
+  I-2 至少 4 个（开关默认打开、退回“入口调用过才拦”、经过入口后开关仍然有效、生产模块里设开关、替身后端不放行、conftest 不放行等）。Judge 原来的 13 个里仍然适用的重跑一遍。
+- 试合并：临时工作树里从 `1f4f0d5` 起依次合并 `v2/nodump-integ`、`v2/app-amounts`、`t/035-nodump`，确认没有冲突、合并后的树测试全过，然后放弃并删掉临时工作树。
+  `tests/conftest.py` 末尾那个夹具与 `t/035-nodump` 上的逐字节相同，新的放行夹具不写在它旁边（写在文件中部），免得两边在同一处各加各的而冲突。
