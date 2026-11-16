@@ -1411,3 +1411,19 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 1. `sources.cron_events`（整份读入后 `splitlines()`）和 `sources.cron_log_start`（逐行迭代）读 `cron.log` 时改用 `utf-8-sig`。文件开头如果带 BOM，原来它会粘在第一行前面，第一行的时刻就匹配不上：`cron_log_start` 会跳过真正的第一行，从第二行起算日志开始的日期；`cron_events` 会漏掉第一行的事件。去掉 BOM 之后结论与没有 BOM 的文件相同；没有 BOM 的文件结论不变。
 2. **行为不变的核对**：用生产上真实的 `cron.log`（只读），改动前和改动后各算一遍 `cron_log_start`、`cron_events`，结果必须逐项相同。改动前的版本取自提交 `faca39e` 的 `sources.py`，不改仓库里的任何文件。
 3. 测试计划：合成的 `cron.log` 带 BOM 和不带 BOM 两份（`\n`、`\r\n` 两种行尾），`cron_log_start`、`cron_events` 的结果逐项相同，第一行的事件不漏。
+
+### 28.7 更正与补充：28.5 第 2 条把包边界测试的拦截面变窄了；`read_jsonl` 去 BOM；三处读日志的行为钉住（2026-11-16，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》，条件 P2-1 和建议 P3-1 到 P3-4。原文不删，更正和补充如下。
+
+1. **如实更正 28.5 第 2 条（P2-1）。** 28.5 第 2 条只写了“无关的词（`fullmatch`、`llm_quota`）不再误伤”，没有写出同时发生的另一件事：导入规则要求模块名的某一整段等于禁用名，单词规则要求禁用名前后不是字母、数字、下划线，所以名字里带下划线或数字后缀的模块两条都不中。改动前的子串测试拦得住、28.5 之后放过的，仓库内有 9 个模块（`quantmind.v2.llm_keys`、`quantmind.v2.mobile_holdings` 和它的 4 个子模块、`quantmind.agents.llm_client`、`quantmind.core.llm_router`、`quantmind.models.llm_reranker`、`quantmind.models.llm_reranker_eval`），仓库外有 `urllib3`、`socketserver`、`requests_toolbelt`、`httpx_sse`、`requests_cache`、`litellm`、`pysqlite3`、`socketio` 等。其中 `llm_keys` 读模型密钥，正是这条边界要拦的。导出包本身一直是干净的（新旧两种检查在当时的 6 个源文件上都是 0 命中），所以这是防线变松，不是现存漏洞。
+2. **补回来的办法（只改测试，不改导出包）：**
+   - 导入规则：模块名按 `.` 分段之后，每一段再按 `_` 拆开，去掉末尾的数字，任何一小段等于禁用名就算命中（`llm_keys`→`llm`、`mobile_holdings`→`holdings`、`urllib3`→`urllib`、`requests_cache`→`requests`）。拆不开的连写名字另列一张只用于导入规则的表：`socketserver`、`socketio`、`litellm`、`pysqlite3`。
+   - 单词规则不变：源码文字里只按完整单词判断，所以 28.5 要解决的误伤（`fullmatch`、`llm_quota` 这类标识符的一部分）不会回来。
+   - 子进程运行时测试（真的跑一次导出，看加载了哪些模块）的前缀表补上 `quantmind.v2.llm_keys`、`quantmind.v2.mobile_holdings`、`urllib3`、`socketserver`。
+   - 方法自检补上上面列出的反例，并保留 `fullmatch`、`llm_quota` 不命中的正例。
+3. **P3-1：`sources.read_jsonl` 改用 `utf-8-sig`。** 它读网关的 `actions.jsonl`，文件开头带 BOM 时第一条记录解析失败、被悄悄丢掉。切行方式不变（只按 `\n`，事后改动 18）。导出包里其余的读取复查过：`read_json` 遇到 BOM 返回空、当作缺失（往“不能当 ok”的方向走），账本链遇到 BOM 校验失败（哈希链不该宽容），`core.py` 按字节交给 `json.loads`（它自己认 BOM），yaml 配置自己认 BOM，这几处都不改。
+4. **P3-2 到 P3-4：给 28.5、28.6 的三处读取补测试，钉住现有的正确行为，代码不改：**
+   - 只剥**文件开头的一个** BOM：第二行行首的 BOM 不剥（那一行照旧认不出，步骤名照旧带着它），文件开头连着两个 BOM 只剥一个；
+   - `errors="replace"`：日志里有非法字节时三个函数照常返回，不抛 `UnicodeDecodeError`；
+   - 单独的 `\r` 做行尾时照常分行。
