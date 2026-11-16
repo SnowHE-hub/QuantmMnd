@@ -29,6 +29,7 @@ import { exampleAmounts, exampleHoldings } from '../src/fixtures/b5'
 import { Holdings, pnlTotal } from '../src/pages/Holdings'
 import { compactWan, sumAmounts } from '../src/util/fixed'
 import { NOW_OK, P, openCard } from './helpers'
+import { IS_SENSITIVE_BASE, cutFn } from './s2guard'
 
 const root = join(__dirname, '..')
 const settle = () => act(async () => undefined)
@@ -459,27 +460,9 @@ describe('G8：持仓构成条', () => {
 
 // ============================================================================ 8.6 安全和交互红线
 describe('S2：isSensitive 的函数体与基线逐字相同', () => {
-  const BODY = `export function isSensitive(tab: Tab, ledgerSub: 'paper' | 'holdings', todayHasPersonal: boolean, decSub: 'log' | 'reconcile' = 'log'): boolean {
-  switch (tab) {
-    case 'today':
-      return todayHasPersonal
-    case 'ledger':
-      return ledgerSub === 'holdings'
-    case 'decisions':
-      // 系统承诺对账只有系统自己的运行情况，没有个人内容；决策日志是个人的
-      return decSub !== 'reconcile'
-    case 'judge':
-    case 'me':
-    case 'probe':
-      return false
-    default:
-      return true
-  }
-}`
-  const cut = (src: string) => {
-    const a = src.indexOf('export function isSensitive(')
-    return src.slice(a, src.indexOf('\n}\n', a) + 2).replace(/\r\n/g, '\n')
-  }
+  const BODY = IS_SENSITIVE_BASE
+  // 先把换行统一成 LF 再截取（tests/s2guard.ts；Judge P2-2）
+  const cut = (src: string) => cutFn(src, 'export function isSensitive(')
   const now = readFileSync(join(root, 'src', 'App.tsx'), 'utf8')
 
   it('和抄在这里的基线（69040af）一字不差', () => {
@@ -501,7 +484,7 @@ describe('S2：isSensitive 的函数体与基线逐字相同', () => {
       'const { unlock, retry } = useUnlock(sensitive, unlocker)',
       "const gate: SecureState = secure !== 'ok' ? secure : unlock.state",
     ]) {
-      expect([line, base.includes(line), now.includes(line)]).toEqual([line, true, true])
+      expect([line, base.replace(/\r\n/g, '\n').includes(line), now.replace(/\r\n/g, '\n').includes(line)]).toEqual([line, true, true])
     }
   })
 
