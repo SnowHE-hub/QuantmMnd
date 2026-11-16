@@ -31,6 +31,15 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _allow_dumpable_test_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pytest 进程可转储（也必须保持可转储），而 V2 的个人持仓路由默认在可转储的进程里回 503：每个测试开始时在进程内放行，结束时恢复。
+
+    测试用的都是夹具现造的假库。放行只对没有入口调用过 harden 的进程有效，子进程里没有这个夹具（docs/v2/nodump_desktop_api.md 第 9.2 节）。"""
+    from quantmind.v2 import nodump_gate
+    monkeypatch.setattr(nodump_gate, "_ALLOW_DUMPABLE", True)
+
+
+@pytest.fixture(autouse=True)
 def block_external_network(request: pytest.FixtureRequest):
     """CI 闸门：NO_NETWORK=1 时，非 integration 测试禁止访问外部网络。
 

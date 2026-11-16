@@ -229,6 +229,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8791)
     a = ap.parse_args()
     check_env()
+    from quantmind.v2 import nodump_gate
+    nodump_gate.allow_dumpable()                 # 替身后端不关内存转储；库路径已由 check_env 确认不是个人持仓库，才放行个人持仓路由
     import uvicorn
     uvicorn.run(build_app(), host="127.0.0.1", port=a.port, log_level="warning")
 

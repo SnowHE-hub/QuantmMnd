@@ -10,7 +10,7 @@
 3. 客户端地址必须是本机（127.0.0.1 / ::1；测试客户端 testclient）。
 4. Host 头由 api_server 的 TrustedHostMiddleware 限制为 127.0.0.1 / localhost（防 DNS 重绑定）。
 5. 模块的路由必须以 /api/v2/ 开头，否则拒绝挂载；mount 可重复调用（只挂一次）。
-6. 进程经入口启动而仍可转储（没能关掉内存转储）时，个人持仓的路由回 503，其他路由照常（quantmind/v2/nodump_gate.py）。
+6. 进程仍可转储（没能关掉内存转储，或者根本没有经入口启动）时，个人持仓的路由和助手提问回 503，其他路由照常（quantmind/v2/nodump_gate.py）。
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _guard(request: Request) -> None:
 
 
 async def _nodump_gate(request: Request) -> None:
-    """进程经入口启动而仍可转储时，个人持仓的路由回 503；其他路由照常（docs/v2/nodump_desktop_api.md 第 4 节）。"""
+    """进程仍可转储时，个人持仓的路由和助手提问回 503；其他路由照常（docs/v2/nodump_desktop_api.md 第 4、9 节）。"""
     await nodump_gate.gate(request)
 
 

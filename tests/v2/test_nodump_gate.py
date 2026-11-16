@@ -2,10 +2,17 @@
 
 持仓库是夹具现造的假库，金额都是合成的（88888 这一类）。pytest 进程自己不变成不可转储：
 “入口调用过 harden”和“现在是否不可转储”用替身；真的 prctl 只在子进程里做。不让任何进程真的崩溃。
+
+Judge 复核 4817d85 之后（docs/v2/nodump_desktop_api.md 第 9 节）：
+- I-1：进程仍可转储时助手提问一律 503。用真的 engine.ask 和假库，数持仓库被打开了几次；模型是进程内的替身，外发入口换成截停函数。
+- I-2：闸默认关闭。pytest 进程里 tests/conftest.py 的夹具显式放行（_ALLOW_DUMPABLE），所以这里用 _state(…, allow=False) 才是“直接用 app”的真实情形；
+  子进程里没有这个夹具，直接导入 app 就是 503。
 """
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -32,25 +39,26 @@ FAKE = ("88888", "主账户", "600000.SH")                  # 假库里的本金
 
 # ---------------------------------------------------------------------------- 判断函数
 def test_which_requests_are_personal():
-    personal = [("/api/v2/holdings/accounts", (), (), False), ("/api/v2/holdings", (), (), False), ("/api/v2/holdings/valuation", ("account",), (), False),
-                ("/api/v2/holdings/lots/3", (), (), False), ("/api/v2/holdings/export", (), (), False), ("/api/v2/holdings/diagnosis/600000.SH", (), (), False),
-                ("/api/v2/holdings/meta/", (), (), False), ("/api/v2/holdings/meta/x", (), (), False),
-                ("/api/v2/premarket/latest", ("account",), (), False), ("/api/v2/premarket/2026-10-23", (), ("x-qm-capital",), False),
-                ("/api/v2/postmarket/2026-10-23", ("account",), (), False), ("/api/v2/postmarket/2026-10-23/watch", ("account", "x"), (), False),
-                ("/api/v2/pillars/2026-10-23", ("account",), (), False),                 # 带了 account 就按个人算，不管哪个模块
-                ("/api/v2/assistant/ask", (), (), True)]
-    public = [("/api/v2/holdings/meta", (), (), False), ("/api/v2/holdingsX", (), (), False), ("/api/v2/premarket/latest", (), (), False),
-              ("/api/v2/premarket/meta", ("x",), ("accept",), False), ("/api/v2/postmarket/2026-10-23", (), (), False), ("/api/v2/postmarket/arena", (), (), False),
-              ("/api/v2/pillars/2026-10-23", (), (), False), ("/api/v2/regime-v4/meta", (), (), False), ("/api/v2/arena/runs", (), (), False),
-              ("/api/v2/assistant/ask", (), (), False), ("/api/v2/assistant/budget", (), (), True), ("/api/health", (), (), False),
-              ("/api/ledger/formal_100w/positions", (), (), False)]
+    personal = [("/api/v2/holdings/accounts", (), ()), ("/api/v2/holdings", (), ()), ("/api/v2/holdings/valuation", ("account",), ()),
+                ("/api/v2/holdings/lots/3", (), ()), ("/api/v2/holdings/export", (), ()), ("/api/v2/holdings/diagnosis/600000.SH", (), ()),
+                ("/api/v2/holdings/meta/", (), ()), ("/api/v2/holdings/meta/x", (), ()),
+                ("/api/v2/premarket/latest", ("account",), ()), ("/api/v2/premarket/2026-10-23", (), ("x-qm-capital",)),
+                ("/api/v2/postmarket/2026-10-23", ("account",), ()), ("/api/v2/postmarket/2026-10-23/watch", ("account", "x"), ()),
+                ("/api/v2/pillars/2026-10-23", ("account",), ()),                        # 带了 account 就按个人算，不管哪个模块
+                ("/api/v2/assistant/ask", (), ()),                                       # I-1：助手提问一律算，不看请求体
+                ("/api/v2/assistant/ask", ("x",), ("accept",)), ("/api/v2/assistant/ask/", (), ()), ("/api/v2/assistant/ask/x", (), ())]
+    public = [("/api/v2/holdings/meta", (), ()), ("/api/v2/holdingsX", (), ()), ("/api/v2/premarket/latest", (), ()),
+              ("/api/v2/premarket/meta", ("x",), ("accept",)), ("/api/v2/postmarket/2026-10-23", (), ()), ("/api/v2/postmarket/arena", (), ()),
+              ("/api/v2/pillars/2026-10-23", (), ()), ("/api/v2/regime-v4/meta", (), ()), ("/api/v2/arena/runs", (), ()),
+              ("/api/v2/assistant/budget", (), ()), ("/api/v2/assistant/askX", (), ()), ("/api/v2/assistant", (), ()), ("/api/health", (), ()),
+              ("/api/ledger/formal_100w/positions", (), ())]
     for case in personal:
         assert ng.is_personal(*case), case
     for case in public:
         assert not ng.is_personal(*case), case
-    for body, want in (({"question": "q"}, False), ({"include_holdings": False}, False), ({"include_holdings": True}, True), ({"account": "主账户"}, True),
-                       ({"account": ""}, True), ({"include_holdings": "yes"}, False), ({"account": None}, False), ([1], False), (None, False)):
-        assert ng.asks_for_holdings(body) is want, body
+    assert not hasattr(ng, "asks_for_holdings")                                          # 闸不再看请求体（I-1、I-3）
+    with pytest.raises(TypeError):
+        ng.is_personal("/api/v2/assistant/ask", (), (), False)                           # 没有“请求体说不读持仓”这个参数了
 
 
 def test_blocked_only_after_an_entry_point_tried_and_the_process_is_still_dumpable(monkeypatch):
@@ -59,6 +67,26 @@ def test_blocked_only_after_an_entry_point_tried_and_the_process_is_still_dumpab
         monkeypatch.setattr(nodump, "_attempted", attempted)
         monkeypatch.setattr(nodump, "is_off", lambda off=off: off)
         assert ng.blocked() is want, (attempted, off)
+
+
+def test_blocked_is_the_default_for_a_dumpable_process(monkeypatch):
+    """I-2：可转储就拦。唯一的例外是“没有入口调用过 harden，而且进程内显式放行过”；入口调用过之后开关不起作用。"""
+    n = 0
+    for attempted in (None, True, False):
+        for off in (True, False):
+            for allow in (True, False):
+                _state(monkeypatch, attempted, off, allow)
+                want = (not off) and (attempted is not None or not allow)
+                assert ng.blocked() is want, (attempted, off, allow)
+                n += want
+    assert n == 5                                                         # 可转储的 6 种里只有 (None, 放行) 一种不拦
+    _state(monkeypatch, None, False, False)
+    assert ng.refusal() == ng.REFUSED_NO_ENTRY != ng.REFUSED and "python -m quantmind.line_a.api_server" in ng.REFUSED_NO_ENTRY
+    _state(monkeypatch, False, False, False)
+    assert ng.refusal() == ng.REFUSED
+    monkeypatch.setattr(ng, "_ALLOW_DUMPABLE", False)
+    ng.allow_dumpable()                                                   # 放行函数只做一件事：把开关设成真（monkeypatch 在测试结束时恢复）
+    assert ng._ALLOW_DUMPABLE is True
 
 
 # ---------------------------------------------------------------------------- 真的路由和挂载方式
@@ -113,15 +141,20 @@ PERSONAL = [("GET", "/api/v2/holdings/accounts", {}), ("GET", "/api/v2/holdings/
             ("GET", "/api/v2/premarket/2026-10-23?account=主账户", {}), ("GET", "/api/v2/premarket/2026-10-23", {"headers": {"X-QM-Capital": "88888"}}),
             ("GET", "/api/v2/postmarket/2026-10-23?account=主账户", {}),
             ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "include_holdings": True}, "headers": LOCAL}),
-            ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "account": "主账户"}, "headers": LOCAL})]
+            ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "account": "主账户"}, "headers": LOCAL}),
+            ("POST", "/api/v2/assistant/ask", {"json": {"question": "q"}, "headers": LOCAL}),                 # I-1：不带持仓的提问同样拦
+            ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "include_holdings": False}, "headers": LOCAL}),
+            ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "account": None}, "headers": LOCAL})]
 PUBLIC = [("GET", "/api/v2/holdings/meta", {}), ("GET", "/api/v2/pillars/2026-10-23", {}), ("GET", "/api/v2/premarket/2026-10-23", {}),
-          ("GET", "/api/v2/postmarket/2026-10-23", {}), ("POST", "/api/v2/assistant/ask", {"json": {"question": "q"}, "headers": LOCAL}),
-          ("POST", "/api/v2/assistant/ask", {"json": {"question": "q", "include_holdings": False}, "headers": LOCAL})]
+          ("GET", "/api/v2/postmarket/2026-10-23", {})]
+PLAIN_ASKS = [{"question": "q"}, {"question": "q", "include_holdings": False}, {"question": "q", "account": None}]
 
 
-def _state(monkeypatch, attempted, off):
+def _state(monkeypatch, attempted, off, allow=True):
+    """allow=True 是 pytest 进程里的常态（tests/conftest.py 的夹具放行）；allow=False 是没有放行的进程（uvicorn 模块:app、python -c）。"""
     monkeypatch.setattr(nodump, "_attempted", attempted)
     monkeypatch.setattr(nodump, "is_off", lambda: off)
+    monkeypatch.setattr(ng, "_ALLOW_DUMPABLE", allow, raising=False)
 
 
 def test_personal_routes_answer_503_while_dumpable_and_public_routes_keep_working(world, monkeypatch):
@@ -137,8 +170,8 @@ def test_personal_routes_answer_503_while_dumpable_and_public_routes_keep_workin
     for method, url, kw in PUBLIC:
         r = c.request(method, url, **kw)
         assert r.status_code == 200, (method, url, r.status_code, r.text[:200])
-    assert calls == ["pillars", "premarket", "postmarket", "ask", "ask"]
-    _state(monkeypatch, True, False)                                      # 启动时关掉了，后来又变回可转储：照样拒绝（现查）
+    assert calls == ["pillars", "premarket", "postmarket"]
+    _state(monkeypatch, True, False)                                    # 启动时关掉了，后来又变回可转储：照样拒绝（现查）
     assert c.get("/api/v2/holdings/accounts").status_code == 503 and c.get("/api/v2/pillars/2026-10-23").status_code == 200
     _state(monkeypatch, False, False)
     assert c.get("/api/v2/holdings/accounts").status_code == 503
@@ -165,6 +198,149 @@ def test_everything_is_served_when_not_blocked(attempted, off, world, monkeypatc
     assert r.status_code == 200 and r.json() == {"echo": {"question": "q", "include_holdings": True}}       # 闸读过请求体，处理函数照样读得到
     for method, url, kw in PUBLIC:
         assert c.request(method, url, **kw).status_code == 200, url
+    for body in PLAIN_ASKS:
+        assert c.post("/api/v2/assistant/ask", json=body, headers=LOCAL).json() == {"echo": body}
+
+
+def test_app_used_without_an_entry_point_refuses_personal_routes(world, monkeypatch):
+    """I-2：没有入口调用过 harden、也没有放行（uvicorn 模块:app 那种进程）：可转储就拦，正文提示用入口启动；不可转储照常。"""
+    c, calls = world["c"], world["calls"]
+    _state(monkeypatch, None, False, allow=False)
+    for method, url, kw in PERSONAL:
+        r = c.request(method, url, **kw)
+        assert r.status_code == 503 and r.headers["cache-control"] == "no-store", (method, url, r.status_code, r.text[:200])
+        assert r.json() == {"detail": ng.REFUSED_NO_ENTRY} and not any(f in r.text for f in FAKE), (method, url)
+    assert calls == []
+    for method, url, kw in PUBLIC:
+        assert c.request(method, url, **kw).status_code == 200, (method, url)
+    _state(monkeypatch, None, True, allow=False)                          # 不可转储：不需要放行
+    assert "88888" in c.get("/api/v2/holdings/accounts").text
+    assert c.post("/api/v2/assistant/ask", json={"question": "q"}, headers=LOCAL).status_code == 200
+
+
+def test_the_allow_switch_does_nothing_once_an_entry_point_called_harden(world, monkeypatch):
+    """I-2：放行开关只对“没有经过入口”的进程有效。真的 nodump.harden 调用过（这里 QM_NODUMP=0，没关掉）之后，开关是真也照样 503。"""
+    c = world["c"]
+    monkeypatch.setattr(ng, "_ALLOW_DUMPABLE", True, raising=False)
+    monkeypatch.setattr(nodump, "is_off", lambda: False)
+    assert c.get("/api/v2/holdings/accounts").status_code == 200          # 还没有入口调用过 harden：放行有效
+    assert nodump.harden("test-entry") is False and nodump.attempted() is False
+    r = c.get("/api/v2/holdings/accounts")
+    assert r.status_code == 503 and r.json() == {"detail": ng.REFUSED} and not any(f in r.text for f in FAKE)
+    assert c.post("/api/v2/assistant/ask", json={"question": "q"}, headers=LOCAL).status_code == 503
+    ng.allow_dumpable()                                                   # 再放行一次也没有用
+    assert c.get("/api/v2/holdings/accounts").status_code == 503 and c.get("/api/v2/pillars/2026-10-23").status_code == 200
+
+
+# ---------------------------------------------------------------------------- I-1：真的 engine.ask，数持仓库被打开了几次
+ASK_URL = "/api/v2/assistant/ask"
+ASK_FAKE = ("88888", "主账户", "300750", "11000", "11005")   # 假库里的本金、账户名、持仓代码、成本金额：拒绝的响应和发给模型替身的请求里都不许有
+Q = "今天大盘怎么样"
+ASK_BODIES = [("plain", {"question": Q}), ("include_false", {"question": Q, "include_holdings": False}), ("account_null", {"question": Q, "account": None}),
+              ("include_true", {"question": Q, "include_holdings": True, "account": "主账户"}), ("account_only", {"question": Q, "account": "主账户"}),
+              ("tickers", {"question": "600000.SH 怎么样", "tickers": ["600000.SH"]})]
+OK_REPLY = {"content": json.dumps({"as_of": "2026-10-23", "tickers": ["600000.SH"], "answer": "数据里没有更多信息。", "claims": []}, ensure_ascii=False)}
+ZERO = {"connect": [], "init": 0, "store_fn": 0, "private_values_of": 0, "all_lots": 0, "screen": 0}
+
+
+@pytest.fixture
+def real_ask(tmp_path, make_ref, assistant_sources, scripted, monkeypatch):
+    """真的 api_server.app、真的闸、真的 engine.ask；假库里一个账户、一笔买入。模型是进程内的替身，外发入口换成截停函数。
+
+    持仓库有没有被打开，数四处：sqlite3.connect（记路径）、HoldingsStore.__init__、注入的 store_fn、engine 读私有数值和持仓批次的两个函数。"""
+    import sqlite3
+
+    import httpx
+
+    import quantmind.line_a.harness.llm as hllm
+    from quantmind.line_a.api_server import app
+    from quantmind.v2.api import assistant as aapi
+    from quantmind.v2.assistant import engine as en
+    db = tmp_path / "ask.sqlite"
+    monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(db))
+    monkeypatch.setenv(en.ENV_DIR, str(tmp_path / "assistant"))
+    st = HoldingsStore(db, refdata=make_ref())
+    st.create_account("主账户", "均衡", capital=88888)
+    st.add_lot("主账户", ticker="300750.SZ", buy_date="2026-09-01", shares=1000, price=11.0, fees=5.0, rationale="测试")
+    seen = {k: (list(v) if isinstance(v, list) else v) for k, v in ZERO.items()}
+
+    def no_outbound(*_a, **_k):
+        raise AssertionError("测试里不许有任何外发请求")
+    monkeypatch.setattr(hllm, "read_key", no_outbound)
+    monkeypatch.setattr(httpx, "post", no_outbound)
+    real_connect, real_init = sqlite3.connect, HoldingsStore.__init__
+
+    def connect(database, *a, **k):
+        seen["connect"].append(str(database))
+        return real_connect(database, *a, **k)
+
+    def init(self, *a, **k):
+        seen["init"] += 1
+        return real_init(self, *a, **k)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    monkeypatch.setattr(HoldingsStore, "__init__", init)
+    for name in ("private_values_of", "all_lots", "screen_question"):
+        def counted(*a, _real=getattr(en, name), _key="screen" if name == "screen_question" else name, **k):
+            seen[_key] += 1
+            return _real(*a, **k)
+        monkeypatch.setattr(en, name, counted)
+
+    def store_fn():
+        seen["store_fn"] += 1
+        return HoldingsStore.open_existing(db, refdata=make_ref())
+
+    def make(replies):
+        tr = scripted(replies)
+        app.dependency_overrides[aapi.get_deps] = lambda: en.AskDeps(
+            cfg=en.load_cfg(), ref=make_ref(), sources_fn=assistant_sources, transport=tr, base_dir=tmp_path / "assistant", store_fn=store_fn)
+        return TestClient(app, raise_server_exceptions=False), tr, seen
+    yield make
+    app.dependency_overrides.pop(aapi.get_deps, None)
+
+
+@pytest.mark.parametrize("attempted,off,allow", [(False, False, True), (True, False, True), (None, False, False), (False, False, False)],
+                         ids=["entry_failed", "dumpable_again", "no_entry_point", "entry_failed_no_allow"])
+def test_every_assistant_question_is_refused_before_the_holdings_store_is_opened(attempted, off, allow, real_ask, monkeypatch):
+    """I-1：进程仍可转储时，不管请求体写什么，提问都回 503，持仓库一次都没有打开。前三种请求体是 Judge 在 4817d85 上实测绕过去的。"""
+    from quantmind.v2.assistant import engine as en
+    c, tr, seen = real_ask([])                                             # 模型替身手里没有回复：真走到模型那一步会报错
+
+    def stop(*_a, **_k):
+        seen["screen"] += 1
+        raise RuntimeError("截停：拦截状态下不应该走到隐私检查")
+    monkeypatch.setattr(en, "screen_question", stop)
+    _state(monkeypatch, attempted, off, allow)
+    want = {"detail": ng.REFUSED if attempted is not None else getattr(ng, "REFUSED_NO_ENTRY", None)}
+    for label, body in ASK_BODIES:
+        r = c.post(ASK_URL, json=body, headers=LOCAL)
+        assert r.status_code == 503, (label, r.status_code, r.text[:200], seen)
+        assert r.headers["cache-control"] == "no-store" and r.json() == want, (label, r.text[:200])
+        assert not any(f in r.text for f in ASK_FAKE), label
+        assert seen == ZERO, (label, seen)                                 # 持仓库没有打开，私有数值没有读，没有走到隐私检查
+    assert c.post(ASK_URL, json={"question": Q}).status_code == 403        # 没带 X-QM-Local：写防护在闸之前
+    r = c.post(ASK_URL, content=b"{not json", headers=LOCAL | {"Content-Type": "application/json"})
+    assert r.status_code == 422                                            # 请求体不是 JSON：框架在任何依赖之前就回 422
+    assert c.get("/api/v2/assistant/budget").status_code == 200            # 不读持仓的那一条照常
+    assert seen == ZERO and tr.bodies == []
+
+
+@pytest.mark.parametrize("attempted,off,allow", [(True, True, False), (None, True, False), (False, True, True), (None, False, True)],
+                         ids=["entry_ok", "not_dumpable_no_entry", "not_dumpable_after_failed_entry", "pytest_allowed"])
+def test_assistant_question_goes_through_when_not_blocked(attempted, off, allow, real_ask, monkeypatch, tmp_path):
+    """正常状态（不可转储）下提问照常走通：真的 engine.ask 打开持仓库、读私有数值做隐私检查，再问模型替身。最后一种是 pytest 进程里的放行。"""
+    c, tr, seen = real_ask([OK_REPLY, OK_REPLY, OK_REPLY])
+    _state(monkeypatch, attempted, off, allow)
+    for i, body in enumerate(({"question": "600000.SH 怎么样"}, {"question": "600000.SH 最近怎么样", "include_holdings": False},
+                              {"question": "600000.SH 现在怎么样", "account": None}), start=1):         # 问题各不相同：同一个问题第二次会读本机缓存
+        r = c.post(ASK_URL, json=body, headers=LOCAL)
+        assert r.status_code == 200 and r.json()["status"] == "ok", (body, r.status_code, r.text[:300])
+        assert seen["store_fn"] == i and seen["init"] == i and seen["private_values_of"] == i and seen["all_lots"] == i and seen["screen"] == i, seen
+        assert len(tr.bodies) == i
+    assert seen["connect"] and all(p == str(tmp_path / "ask.sqlite") for p in seen["connect"])
+    sent = json.dumps(tr.bodies, ensure_ascii=False)
+    assert not any(f in sent for f in ASK_FAKE)                            # 持仓只用来做本机的隐私检查，没有发给模型
+    r = c.post(ASK_URL, json={"question": "主账户今天怎么样"}, headers=LOCAL)
+    assert r.status_code == 422 and seen["screen"] == 4 and len(tr.bodies) == 3      # 隐私检查用到了读出来的账户名：问题里有它就不发
 
 
 def test_the_real_mount_injects_the_gate(monkeypatch, tmp_path):
@@ -185,6 +361,34 @@ def test_the_real_mount_injects_the_gate(monkeypatch, tmp_path):
     assert c.post("/api/v2/assistant/ask", json={"question": "q", "include_holdings": True}, headers=LOCAL).status_code == 503
     assert c.get("/api/v2/health").status_code == 200 and c.get("/api/v2/holdings/meta").status_code != 503
     assert c.get("/api/v2/arena/configs").status_code != 503 and c.get("/api/v2/assistant/budget").status_code != 503
+
+
+def test_no_other_v2_route_takes_input_the_gate_does_not_look_at(monkeypatch, tmp_path):
+    """其他路由的排查（第 10 节）钉成测试：持仓路由之外，带请求体的 V2 路由只有助手提问（已经一律拦）；
+    其余路由能影响“读不读持仓”的输入只有查询参数 account 和请求头 X-QM-Capital，正是闸看的那两样。以后加了新的输入，这条测试会提醒重新归类。"""
+    from fastapi.dependencies.utils import get_flat_dependant
+    monkeypatch.setenv("QM_V2_HOLDINGS_DB", str(tmp_path / "absent.sqlite"))
+    from quantmind.line_a.api_server import app
+    v2 = [r for r in app.routes if str(getattr(r, "path", "")).startswith("/api/v2/") and r.path != "/api/v2/health"]
+    outside = [r for r in v2 if not ng.is_personal(r.path.replace("{", "x").replace("}", "x"))]      # 不看参数就已经拦的（持仓、提问）不用再查
+    assert {r.path for r in v2} - {r.path for r in outside} >= {"/api/v2/assistant/ask", "/api/v2/holdings/accounts", "/api/v2/holdings/lots"}
+    assert "/api/v2/holdings/meta" in {r.path for r in outside} and len(outside) > 20
+    seen_q, seen_h, by_param = set(), set(), set()
+    for r in outside:
+        flat = get_flat_dependant(r.dependant)
+        assert r.methods <= {"GET", "HEAD"}, r.path                                         # 没有写请求
+        assert not flat.body_params and not flat.cookie_params, r.path                      # 没有请求体、没有 cookie
+        q, h = {p.alias for p in flat.query_params}, {p.alias.lower() for p in flat.header_params}
+        seen_q |= q
+        seen_h |= h
+        if "account" in q or h:
+            by_param.add(r.path)
+            assert ng.is_personal(r.path, q & {"account"}, h), r.path                       # 带上这些参数，闸就拦
+    assert seen_h == {ng.CAPITAL_HEADER}                                                    # 唯一的请求头参数：本金，闸看它
+    assert by_param == {"/api/v2/premarket/{date}", "/api/v2/postmarket/{date}", "/api/v2/postmarket/{date}/attribution",
+                        "/api/v2/postmarket/{date}/suggestions", "/api/v2/postmarket/{date}/watch"}
+    assert seen_q == {"account", "aum", "batch", "block", "end", "exit", "limit", "n", "pool_only", "set", "sort", "source", "start", "style",
+                      "table", "tickers", "top", "trades", "trades_limit", "window"}        # 查询参数的全集：只有 account 和持仓有关
 
 
 # ---------------------------------------------------------------------------- 子进程：真的 main()、真的 prctl
@@ -229,6 +433,94 @@ def test_cli_entry_points_that_read_personal_holdings(mod, who, tmp_path):
     tree = ast.parse((REPO / (mod.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
     assert ast.unparse(main.body[0].value) == f"nodump.harden('{who}')"
+
+
+# ---------------------------------------------------------------------------- I-2：不经过 main()；放行开关在哪里
+DIRECT = ("import ctypes, sys\nfrom uvicorn.importer import import_from_string\n"
+          "app = import_from_string('quantmind.line_a.api_server:app')\n"             # uvicorn 模块:app 就是这样取到 app 的；main() 没有运行
+          "from fastapi.testclient import TestClient\nfrom quantmind.common import nodump\nfrom quantmind.v2 import nodump_gate as g\n"
+          "import httpx\nimport quantmind.line_a.harness.llm as hllm\nfrom quantmind.v2.assistant import engine as en\n"
+          "def stop(*a, **k):\n    raise RuntimeError('stop: no model call in tests')\n"
+          "hllm.read_key = httpx.post = en.screen_question = stop\n"                   # 截停：就算闸没拦住，也走不到任何外部模型
+          "import quantmind.line_a.api_server as m\nm._date = lambda *a, **k: '2026-01-02'\n"
+          "c = TestClient(app, raise_server_exceptions=False)\nL = {'X-QM-Local': '1'}\n"
+          "rs = [c.get('/api/v2/holdings/accounts'), c.get('/api/v2/holdings/lots', params={'account': '主账户'}),\n"
+          "      c.get('/api/v2/holdings/export', params={'account': '主账户', 'kind': 'lots'}),\n"
+          "      c.get('/api/v2/premarket/latest', params={'account': 'x'}), c.get('/api/v2/postmarket/latest', params={'account': 'x'}),\n"
+          "      c.get('/api/v2/premarket/latest', headers={'X-QM-Capital': '88888'}),\n"
+          "      c.post('/api/v2/assistant/ask', json={'question': '今天大盘怎么样'}, headers=L),\n"
+          "      c.post('/api/v2/assistant/ask', json={'question': '今天大盘怎么样', 'include_holdings': False}, headers=L),\n"
+          "      c.post('/api/v2/assistant/ask', json={'question': '今天大盘怎么样', 'account': None}, headers=L)]\n"
+          "leak = any(f in r.text for r in rs for f in ('88888', '主账户', '600000'))\n"
+          "fixed = all(r.json() == {'detail': getattr(g, 'REFUSED_NO_ENTRY', None)} and r.headers.get('cache-control') == 'no-store' for r in rs)\n"
+          "print('RESULT', {get}, nodump.attempted(), getattr(g, '_ALLOW_DUMPABLE', None), c.get('/api/health').json()['core_dumps'],\n"
+          "      ','.join(str(r.status_code) for r in rs), leak, fixed, c.get('/api/v2/holdings/meta').json()['db_exists'], c.get('/api/v2/health').status_code,\n"
+          "      c.get('/api/v2/assistant/budget').status_code != 503, c.get('/api/v2/arena/configs').status_code != 503, flush=True)\n").replace("{get}", GET)
+
+
+def _fake_db(tmp_path, make_ref) -> Path:
+    db = tmp_path / "direct.sqlite"
+    st = HoldingsStore(db, refdata=make_ref())
+    st.create_account("主账户", "均衡", capital=88888)
+    st.add_lot("主账户", ticker="600000.SH", buy_date="2026-09-01", shares=1000, price=11.0, fees=5.0, rationale="测试")
+    return db
+
+
+def test_app_imported_without_main_refuses_personal_routes(tmp_path, make_ref):
+    """I-2：不经过 main()、像 uvicorn 模块:app 那样直接取 app（子进程里没有 conftest 的放行）。假库里有内容：个人路由全部 503，一个字都不带出来。"""
+    db = _fake_db(tmp_path, make_ref)
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    out = run_py(DIRECT, tmp_path, {"QM_V2_HOLDINGS_DB": str(db), "QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant")})
+    assert out == ["1", "None", "False", "on", ",".join(["503"] * 9), "False", "True", "True", "200", "True", "True"], out
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+    off = run_py("import ctypes\nfrom quantmind.common import nodump\nassert nodump.disable()\n"                       # 同一种进程自己关掉了转储：不拦
+                 "from uvicorn.importer import import_from_string\nfrom fastapi.testclient import TestClient\n"
+                 "c = TestClient(import_from_string('quantmind.line_a.api_server:app'), raise_server_exceptions=False)\n"
+                 f"print('RESULT', {GET}, nodump.attempted(), c.get('/api/v2/holdings/accounts').status_code != 503, flush=True)\n",
+                 tmp_path, {"QM_V2_HOLDINGS_DB": str(tmp_path / "absent.sqlite")})
+    assert off == ["0", "None", "True"], off
+
+
+ALLOWED_TO_NAME_THE_SWITCH = {"quantmind/v2/nodump_gate.py", "tests/conftest.py", "tests/v2/test_nodump_gate.py", "frontend/scripts/assistant_mock_backend.py"}
+MOCK = REPO / "frontend/scripts/assistant_mock_backend.py"
+
+
+def test_the_allow_switch_is_named_only_by_the_test_fixture_and_the_mock_backend():
+    """I-2：生产代码（quantmind/、scripts/、启动脚本、前端）里不许出现放行开关的名字。扫整个工作树，文档除外。"""
+    r = subprocess.run(["git", "grep", "-l", "-I", "-z", "--untracked", "-e", "_ALLOW_DUMPABLE", "-e", "allow_dumpable", "--", ".", ":!docs", ":!*.md"],
+                       cwd=REPO, capture_output=True, text=True, timeout=50)
+    assert r.returncode == 0, r.stderr[-300:]
+    assert {x for x in r.stdout.split("\0") if x} == ALLOWED_TO_NAME_THE_SWITCH
+    src = (REPO / "quantmind/v2/nodump_gate.py").read_text(encoding="utf-8")
+    assert src.count("_ALLOW_DUMPABLE = False\n") == 1 and src.count("_ALLOW_DUMPABLE = True\n") == 1     # 默认关；只有 allow_dumpable() 里设成真
+    assert "environ" not in src and "getenv" not in src and "argv" not in src                           # 没有环境变量、命令行这类进程外的开法
+    conf = ast.parse((REPO / "tests/conftest.py").read_text(encoding="utf-8"))                          # conftest 里只在一个自动夹具的函数体内放行
+    owners = [n.name for n in conf.body if isinstance(n, ast.FunctionDef) and "_ALLOW_DUMPABLE" in ast.unparse(n)]
+    assert owners == ["_allow_dumpable_test_process"] and "_ALLOW_DUMPABLE" not in ast.unparse(
+        ast.Module([n for n in conf.body if not isinstance(n, ast.FunctionDef)], []))
+
+
+def test_mock_backend_allows_only_after_its_environment_check(tmp_path):
+    """I-2：替身后端是另一处放行。它先检查库路径（必须显式给、不能在个人持仓目录下），通过了才放行；检查不过就退出，开关没有动。"""
+    src = MOCK.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    line = {ast.unparse(n.func): n.lineno for n in ast.walk(main) if isinstance(n, ast.Call)}
+    assert line["check_env"] < line["nodump_gate.allow_dumpable"] < line["uvicorn.run"]
+    assert src.count("allow_dumpable") == 1                                # 只在 main() 里这一处；导入这个文件、调用 build_app() 都不放行
+    run = ("import runpy, sys\nimport uvicorn\nfrom fastapi.testclient import TestClient\nfrom quantmind.v2 import nodump_gate as g\n"
+           "def fake_run(app, **kw):\n"
+           "    c = TestClient(app)\n"
+           "    print('RESULT', 'served', g._ALLOW_DUMPABLE, c.get('/api/v2/holdings/accounts').status_code, c.get('/api/__mock__/assistant/info').json()['mock'], flush=True)\n"
+           f"uvicorn.run = fake_run\nsys.argv = ['mock']\n"
+           f"try:\n    runpy.run_path({str(MOCK)!r}, run_name='__main__')\n"
+           "except SystemExit as e:\n    print('RESULT', 'exit', g._ALLOW_DUMPABLE, bool(e.code), flush=True)\n")
+    env = {"QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant")}
+    assert run_py(run, tmp_path, env) == ["served", "True", "200", "True"]                                  # 库路径是临时目录里一个不存在的文件
+    assert run_py(run, tmp_path, env | {"QM_V2_HOLDINGS_DB": ""}) == ["exit", "False", "True"]              # 没给库路径：退出，没有放行
+    personal = tmp_path / ".local/share/quantmind/personal/holdings.sqlite"                                 # 子进程的 HOME 是 tmp_path；这个路径只是个字符串，不创建
+    assert run_py(run, tmp_path, env | {"QM_V2_HOLDINGS_DB": str(personal)}) == ["exit", "False", "True"]
+    assert not (tmp_path / ".local").exists()
 
 
 def test_gate_module_is_small_and_has_no_output():

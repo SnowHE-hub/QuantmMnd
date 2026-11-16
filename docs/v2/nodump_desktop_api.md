@@ -165,3 +165,61 @@ Line A 上“只警告、照常运行”的理由有两条：进程里只有写�
   I-2 至少 4 个（开关默认打开、退回“入口调用过才拦”、经过入口后开关仍然有效、生产模块里设开关、替身后端不放行、conftest 不放行等）。Judge 原来的 13 个里仍然适用的重跑一遍。
 - 试合并：临时工作树里从 `1f4f0d5` 起依次合并 `v2/nodump-integ`、`v2/app-amounts`、`t/035-nodump`，确认没有冲突、合并后的树测试全过，然后放弃并删掉临时工作树。
   `tests/conftest.py` 末尾那个夹具与 `t/035-nodump` 上的逐字节相同，新的放行夹具不写在它旁边（写在文件中部），免得两边在同一处各加各的而冲突。
+
+## 10. 第 9 节的实现记录（随代码提交追加）
+
+### 10.1 改了什么
+
+- `quantmind/v2/nodump_gate.py`：`blocked()` 按 9.2 改成默认关闭；加 `_ALLOW_DUMPABLE`（默认假）、`allow_dumpable()`、`refusal()`、`REFUSED_NO_ENTRY`；
+  `is_personal()` 去掉“请求体”参数，`/api/v2/assistant/ask` 一律算个人请求；`asks_for_holdings()` 删掉，`gate()` 不再读请求体。仍然只导入 `quantmind.common.nodump`。
+- `quantmind/v2/api/__init__.py`：只改了两处说明文字。`quantmind/common/nodump.py`、`api_server.py`、`engine.py` 都没有动。
+- `tests/conftest.py`：在文件中部加自动夹具 `_allow_dumpable_test_process`；末尾与 `t/035-nodump` 相同的那个夹具一个字没动。
+- `frontend/scripts/assistant_mock_backend.py`：`main()` 里 `check_env()` 之后加两行放行。
+- `tests/v2/test_nodump_gate.py`：原有 13 条测试的名字和参数编号都没有变（其中两条的内容按 I-1 改了：普通提问从“公开”挪到“个人”）；新增 15 条。
+
+### 10.2 新测试在修复前失败（`ee65c65`，代码与 `4817d85` 相同）
+
+新测试文件放到修复前的代码上跑：12 条失败、15 条通过。失败的 12 条里：
+- I-1：`test_every_assistant_question_is_refused_before_the_holdings_store_is_opened` 的四种状态全部失败在第一种请求体 `{"question": …}`——没有被拦（回的是截停造成的 502），
+  持仓库被打开 1 次、私有数值和持仓批次各读了 1 次，与 Judge 的实测一致；`test_which_requests_are_personal`、`test_personal_routes_answer_503_…` 也因为普通提问没被拦而失败。
+- I-2：`test_app_imported_without_main_refuses_personal_routes` 子进程里个人路由回的是 `200,200,200,404,200,200,502,502,502`，响应里带着假库的内容；
+  `test_app_used_without_an_entry_point_…`、`test_blocked_is_the_default_…`、`test_the_allow_switch_does_nothing_…`、开关名字和替身后端的两条也失败。
+- 通过的 15 条是原有的、与这次改动无关的测试，以及“正常状态下提问走通”的四种状态（修复前后都应当通过）。
+修复后 28 条全部通过（多出的一条是 10.3 的路由清单测试，修复前后都通过）。
+
+另外用真的 uvicorn 按 `quantmind.line_a.api_server:app` 起了一次服务（127.0.0.1 随机端口、假库、外发入口换成截停函数、不让进程崩溃）：`/api/health` 的 `core_dumps` 是 `on`，
+账户列表、带 `account` 的持仓和盘前、三种普通提问全部 503，`/holdings/meta`、`/assistant/budget`、`/arena/configs` 是 200；
+同一个假库经 `python -m quantmind.line_a.api_server` 起，`core_dumps` 是 `off`，账户列表 200。
+
+### 10.3 其他路由的排查结果
+
+真的 `app` 上 V2 路由共 49 条（`scratch` 里的清单脚本按 FastAPI 展开后的依赖列出每条路由接收的查询参数、请求头、请求体、cookie；结论钉在
+`test_no_other_v2_route_takes_input_the_gate_does_not_look_at` 里）。
+
+| 路由 | 条数 | 读不读个人持仓取决于什么 | 闸按什么拦 | 结论 |
+|---|---|---|---|---|
+| `/api/v2/holdings/*`（除 `/meta`） | 23 | 全部读 | 路径 | 一致 |
+| `POST /api/v2/assistant/ask` | 1 | **每次都读**（`engine.ask` 在隐私检查之前打开持仓库） | 原来按请求体，**现在按路径** | 原来不一致（I-1），已改 |
+| `/api/v2/premarket/{date}` | 1 | `if account:` 才调 `account_diag`（里面 `HoldingsStore()`）；本金只来自请求头 `X-QM-Capital` | 查询串里有 `account` 这个键（空值也算），或有这个请求头 | 闸的条件更宽，一致 |
+| `/api/v2/postmarket/{date}`、`/suggestions`、`/watch` | 3 | `deps.store_fn() if deps.store_fn and account else None`，不带 `account` 不打开 | 同上 | 闸的条件更宽，一致 |
+| `/api/v2/postmarket/{date}/attribution` | 1 | `account` 是必填参数，不带时框架回 422、处理函数不运行 | 同上 | 一致 |
+| `/api/v2/holdings/meta` | 1 | 不打开账本；库文件存在时只读 `PRAGMA user_version` | 不拦 | 按设计，返回里没有持仓内容 |
+| `/api/v2/assistant/budget` | 1 | 只读助手自己的费用账本 | 不拦 | 不读持仓 |
+| `/api/v2/postmarket/arena`、`/market`、`/hitrates`，`/api/v2/premarket/meta` | 4 | 不读 | 不拦 | — |
+| `/api/v2/arena/*`、`/pillars/*`、`/regime/*`、`/regime-v4/*` | 13 | 不读（这几个模块里没有任何持仓相关的导入） | 不拦 | — |
+| `/api/v2/health` | 1 | 不读 | 不经过闸 | — |
+| Line A 的 `/api/*` | 33 | 不读个人持仓（`/api/ledger/{account}` 是写死资金档的纸面账户） | 不经过闸 | — |
+
+同类问题（读不读持仓由 A 决定、闸却按 B 放行）**只有助手提问这一条**。依据：
+- 持仓路由之外，带请求体的路由只有助手提问；没有 cookie 参数；请求头参数只有 `X-QM-Capital`；查询参数全集是
+  `account、aum、batch、block、end、exit、limit、n、pool_only、set、sort、source、start、style、table、tickers、top、trades、trades_limit、window`，只有 `account` 和持仓有关。
+- 闸和处理函数用的是同一套查询串解析（Starlette 的 `QueryParams`），大小写、百分号编码的处理相同；`Account=` 这种写法处理函数不认，不会读持仓。
+
+两点不属于“绕过”、但顺手记下：
+- 不带 `account` 的 `/api/v2/postmarket/{date}` 算缓存指纹时会对持仓库文件（连同 `-wal`、`-shm`）做一次 `os.stat`，只取大小和修改时间，不打开、不读内容。和 `/holdings/meta` 一样没有拦。
+- 盘后整页缓存按（日期，账户）存在进程内存里。它只会在不拦的状态下被写入；拦的状态下带 `account` 的请求到不了缓存。
+
+### 10.4 拦截状态下，助手提问有两种不是 503 的响应
+
+403（没带 `X-QM-Local: 1`，写防护在闸之前）和 422（请求体不是合法 JSON，框架在执行任何依赖之前返回）。两种都走不到处理函数，测试核对了这两种情况下持仓库的四处计数仍是 0。
+没有把它们也改成 503：那要把闸从路由依赖挪成中间件，改动面比这次大，而这两种响应本身不带任何数据。
