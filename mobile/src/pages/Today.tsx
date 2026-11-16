@@ -89,7 +89,7 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
         </>
       )}
       {amount ? (
-        // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"
+        // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"。D16：缺省是 ****
         <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-caption text-sub">
           <span>
             持仓总市值 <Money value={amount.total} hidden={amount.hidden || amount.masked === true} testId="today-amount-value" /> 元
@@ -102,7 +102,7 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
   )
 }
 
-/** C12：今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
+/** C12：今日页那一处总市值。只在金额已经和比例版对上时给；D16 起缺省隐藏。显示着而个人内容的两道门还没过时，Today 自己把它盖成 ****（masked） */
 export interface TodayAmount {
   total: string | null
   /** 眼睛的状态。D16：今日页缺省是隐藏 */

@@ -297,7 +297,7 @@ try {
   sh(`locksettings set-pin ${PIN}`)
   pinSet = true
   await restart()
-  // C12：网关有金额版时，今日页显示着总市值也算个人内容，一打开就会弹出确认框：先输密码（管 5 分钟），后面的决策日志就不再问
+  // D16 起今日页的总市值缺省藏着，打开不再弹确认框；万一弹了（例如本机记着"显示"）就先输密码（管 5 分钟），后面的决策日志不再问
   const promptUp = () => /BiometricPrompt/.test(sh('dumpsys window | grep mCurrentFocus; true'))
   for (let i = 0; i < 12 && !promptUp(); i++) await sleep(1000)
   if (promptUp()) {

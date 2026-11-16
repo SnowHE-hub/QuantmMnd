@@ -172,6 +172,8 @@ public class QmAlarmLogicTest {
         assertFalse("周六（应到日当天由平常的提醒管）", QmAlarmLogic.shouldFollowUp(true, at(2026, 11, 28, 7, 40), SYD, FOLLOW, freshSat, "", 2, countedSat));
         // 名单写错（应到日在今天之后）不认
         assertFalse(QmAlarmLogic.shouldFollowUp(true, mon, SYD, "2026-11-30:2026-12-05", at(2026, 11, 30, 7, 0), "", 2, at(2026, 11, 30, 7, 1)));
+        // 就算同步时刻和数的时刻也写在以后（手机的钟被拨过），应到日在今天之后的项还是不认
+        assertFalse(QmAlarmLogic.shouldFollowUp(true, mon, SYD, "2026-11-30:2026-12-05", at(2026, 12, 5, 1, 0), "", 2, at(2026, 12, 5, 1, 0)));
     }
 
     @Test
