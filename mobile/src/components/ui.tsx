@@ -147,12 +147,15 @@ export interface BannerSpec {
   /** 说明，最多一句 */
   text?: ReactNode
   icon?: 'alert' | 'cross' | 'offline' | 'clock'
+  /** 电脑给的原因。不上页面：横幅上有"查看原因"，点开是"电脑上的原话"弹层 */
+  raw?: string
 }
 
 const BANNER_ICON = { alert: IconAlert, cross: IconCross, offline: IconOffline, clock: IconClock }
 
 /** 一条横幅。警告：琥珀浅底；错误：卡片底加 1.5px 的 err 描边，不反白 */
 export function Banner({ spec }: { spec: BannerSpec }) {
+  const [rawOpen, setRawOpen] = useState(false)
   const icon = spec.icon ?? (spec.kind === 'err' ? 'cross' : 'alert')
   const Glyph = BANNER_ICON[icon]
   const tone = spec.kind === 'err' ? 'text-err' : 'text-warn'
@@ -166,7 +169,17 @@ export function Banner({ spec }: { spec: BannerSpec }) {
           {spec.title}
         </div>
         {spec.text ? <div className="mt-0.5 text-t5 text-sub">{spec.text}</div> : null}
+        {spec.raw ? (
+          <Button variant="text" data-testid="banner-raw" onClick={() => setRawOpen(true)} className="-mb-2 -ml-2">
+            查看原因
+          </Button>
+        ) : null}
       </div>
+      {rawOpen && spec.raw ? (
+        <Sheet title="电脑上的原话" onClose={() => setRawOpen(false)} testId="banner-raw-sheet" raw>
+          <p className="m-0 break-all">{spec.raw}</p>
+        </Sheet>
+      ) : null}
     </div>
   )
 }
@@ -180,10 +193,23 @@ export function pickBanner(list: (BannerSpec | null | undefined | false)[]): Ban
   return best
 }
 
+/** 页面把自己的横幅候选交给外壳：落选的那几条要在"系统状态"弹层里列出来（规格 3.9），不能没有去处 */
+export const BannerReport = createContext<(own: BannerSpec[]) => void>(() => undefined)
+
 /** 页面顶上的那一条横幅。每一页恰好放一个；own 是这一页自己的候选（陈旧、离线、失败……） */
 export function PageBanner({ own = [] }: { own?: (BannerSpec | null | undefined | false)[] }) {
   const shell = useContext(ShellBanners)
-  const b = pickBanner([...shell, ...own])
+  const report = useContext(BannerReport)
+  const mine = own.filter((x): x is BannerSpec => Boolean(x))
+  // 候选变了才重新上报（按编号、标题、说明比），离开这一页时清掉
+  const key = mine.map((m) => `${m.id}|${m.title}|${typeof m.text === 'string' ? m.text : ''}`).join('\n')
+  const latest = useRef(mine)
+  latest.current = mine
+  useEffect(() => {
+    report(latest.current)
+    return () => report([])
+  }, [key, report])
+  const b = pickBanner([...shell, ...mine])
   return b ? <Banner spec={b} /> : null
 }
 

@@ -7,7 +7,8 @@ import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Card, Group, PageHead, Row, SecTitle } from './components/layout'
-import { Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
+import { BannerReport, Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
+import { offlineSpec } from './components/status'
 import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
@@ -274,6 +275,11 @@ export function Shell({
   const vk = model.view.kind
   const sys: SysStatus = vk === 'failed' ? 'failed' : vk === 'stale' ? 'stale' : !sync.online ? 'offline' : vk === 'missing' || vk === 'unknown' || shellBanners.length > 0 ? 'attention' : 'ok'
   const [statusOpen, setStatusOpen] = useState(false)
+  // 当前这一页自己的横幅候选（陈旧、离线、失败……）。一页只画最重的一条，落选的在"系统状态"弹层里列出（规格 3.9）
+  const [pageBanners, setPageBanners] = useState<BannerSpec[]>([])
+  // 弹层里的清单：外壳级的、这一页的，再加"离线"（有的页没有自己的数据横幅，离线也要有去处）。同一个编号只列一次
+  const offlineNote = offlineSpec(sync, localZone)
+  const statusNotes = [...shellBanners, ...pageBanners, ...(offlineNote ? [offlineNote] : [])].filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i)
   const titles: Record<Tab, TopTitle[]> = {
     today: [
       { id: 'todo', text: '待办', testId: 'sub-todo' },
@@ -317,6 +323,7 @@ export function Shell({
   const lastSync = parseTs(sync.last_sync_at)
   return (
     <ShellBanners.Provider value={shellBanners}>
+    <BannerReport.Provider value={setPageBanners}>
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-bg">
       {stock === null ? <TopBar titles={titles[tab]} current={currentSub[tab]} onSelect={selectSub} status={sys} onStatus={openStatus} /> : null}
       <main className="flex-1 overflow-y-auto overscroll-contain pb-4">
@@ -455,8 +462,8 @@ export function Shell({
             <dt>上次同步</dt>
             <dd className="num m-0 text-right text-ink">{lastSync ? `北京 ${beijingMdhm(lastSync)} · 本地 ${hm(lastSync, localZone)}` : '没有同步成功过'}</dd>
           </dl>
-          {shellBanners.map((b) => (
-            <p key={b.id} className="m-0" data-testid="status-note">
+          {statusNotes.map((b) => (
+            <p key={b.id} className="m-0" data-testid="status-note" data-note={b.id}>
               <span className="text-ink">{b.title}</span>
               {b.text ? <>：{b.text}</> : null}
             </p>
@@ -464,6 +471,7 @@ export function Shell({
         </Sheet>
       ) : null}
     </div>
+    </BannerReport.Provider>
     </ShellBanners.Provider>
   )
 }
@@ -587,12 +595,12 @@ export function noticeSpecs(notice: Notice | null): BannerSpec[] {
     case 'tls':
       return [{ id: 'notice-tls', kind: 'err', rank: RANK.error, title: '连接不安全，已断开', text: '家里电脑的证书没有通过校验，没有连接。换一个网络再试；如果你不在家，可以先关掉 Wi-Fi。' }]
     case 'rejected':
-      return [{ id: 'notice-rejected', kind: 'err', rank: RANK.error, title: '这次同步的内容有问题，没有采用', text: '手机上还是上一次的内容。' }]
+      return [{ id: 'notice-rejected', kind: 'err', rank: RANK.error, title: '这次同步的内容有问题，没有采用', text: '手机上还是上一次的内容。', raw: notice.message }]
     case 'cache_expired':
       // 内容被清掉之后各页都是空的；这一条说明了原因，排在各页自己的"暂时没有"前面
       return [{ id: 'notice-expired', kind: 'warn', rank: RANK.error, title: '内容已过期并清除', text: '手机上的内容超过 24 小时，已经清掉。联网同步后重新显示。' }]
     case 'refused':
-      return [{ id: 'notice-refused', kind: 'warn', rank: RANK.other, title: '电脑拒绝了请求', text: '稍后再同步一次。' }]
+      return [{ id: 'notice-refused', kind: 'warn', rank: RANK.other, title: '电脑拒绝了请求', text: '稍后再同步一次。', raw: notice.message }]
   }
 }
 

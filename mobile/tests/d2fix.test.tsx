@@ -1,4 +1,4 @@
-import { cleanup } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,15 +15,74 @@ vi.mock('../src/native/privacyScreen', () => ({
   },
 }))
 
+import App, { noticeSpecs } from '../src/App'
 import { HIDE_KEY } from '../src/components/money'
+import { Banner } from '../src/components/ui'
 
 const root = join(__dirname, '..')
+const settle = () => act(async () => undefined)
+const nav = () => screen.getByRole('navigation')
+const tab = (name: string) => fireEvent.click(within(nav()).getByText(name))
+const scenario = (label: string) => {
+  tab('我')
+  fireEvent.click(within(screen.getByTestId('scenarios')).getByText(label))
+}
+async function go(tabName: string, sub: string | null) {
+  tab(tabName)
+  if (sub) {
+    const el = screen.getByTestId(sub)
+    if (el.tagName === 'BUTTON') fireEvent.click(el)
+  }
+  await settle()
+}
 
 beforeEach(() => {
   cleanup()
   secure.calls.length = 0
   secure.state = 'ok'
   window.localStorage.removeItem(HIDE_KEY)
+})
+
+describe('P2-1：被挤掉的横幅进"系统状态"弹层（规格 3.9）', () => {
+  it('陈旧又离线：页面上只画陈旧一条；"离线"和最后同步的时刻在系统状态弹层里读得到', async () => {
+    render(<App />)
+    scenario('陈旧（电脑关机）')
+    for (const [t, sub] of [
+      ['今日', 'sub-todo'],
+      ['今日', 'sub-candidates'],
+      ['持仓', 'sub-paper'],
+      ['记分', null],
+    ] as const) {
+      await go(t, sub)
+      expect(Array.from(document.body.querySelectorAll('[data-banner]')).map((b) => b.getAttribute('data-testid'))).toEqual(['stale-bar'])
+      fireEvent.click(screen.getByTestId('status-btn'))
+      const notes = screen.getAllByTestId('status-note').map((x) => x.textContent ?? '')
+      // 落选的那条（离线）一定列着，带着它的说明
+      const offline = notes.find((n) => n.startsWith('离线'))
+      expect([t, sub, offline !== undefined]).toEqual([t, sub, true])
+      expect(offline).toContain('最后同步 11-26')
+      // 画在页面上的那条也列着：弹层是全部提示的清单
+      expect(notes.some((n) => n.includes('不是今天的'))).toBe(true)
+      fireEvent.click(screen.getByTestId('sheet-ok'))
+    }
+  })
+
+  it('换页之后，上一页落选的提示不留在弹层里；正常场景弹层里没有任何提示', async () => {
+    render(<App />)
+    fireEvent.click(screen.getByTestId('status-btn'))
+    expect(screen.queryAllByTestId('status-note')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('sheet-ok'))
+    scenario('机器离线')
+    await go('今日', 'sub-todo')
+    fireEvent.click(screen.getByTestId('status-btn'))
+    expect(screen.getAllByTestId('status-note').map((x) => x.textContent).join('\n')).toContain('离线')
+    fireEvent.click(screen.getByTestId('sheet-ok'))
+    // 设置页没有自己的数据横幅：只剩离线一条，不带今日页的"可以先记"那一句
+    await go('我', 'me-settings')
+    fireEvent.click(screen.getByTestId('status-btn'))
+    const notes = screen.getAllByTestId('status-note').map((x) => x.textContent ?? '')
+    expect(notes.filter((n) => n.startsWith('离线'))).toHaveLength(1)
+  })
 })
 
 describe('P2-2：S2 守卫测试不受换行影响', () => {
@@ -35,5 +94,32 @@ describe('P2-2：S2 守卫测试不受换行影响', () => {
     expect(crlf).toContain('\r\n')
     expect(cutFn(lf, 'export function isSensitive(')).toBe(IS_SENSITIVE_BASE)
     expect(cutFn(crlf, 'export function isSensitive(')).toBe(IS_SENSITIVE_BASE)
+  })
+})
+
+describe('P3-10：同步被拒的原因不丢，收在"电脑上的原话"弹层里', () => {
+  it.each([
+    ['rejected', 'notice-rejected'],
+    ['refused', 'notice-refused'],
+  ] as const)('%s', (kind, id) => {
+    const reason = '第 3 份文件的摘要对不上（示例原因）'
+    const specs = noticeSpecs({ kind, message: reason })
+    expect(specs).toHaveLength(1)
+    render(<Banner spec={specs[0]} />)
+    const b = screen.getByTestId(id)
+    // 页面上只有人话，没有电脑的原因
+    expect(b.textContent).not.toContain(reason)
+    fireEvent.click(within(b).getByTestId('banner-raw'))
+    const sheet = screen.getByRole('dialog')
+    expect(sheet.getAttribute('data-raw')).toBe('1')
+    expect(sheet.textContent).toContain(reason)
+  })
+
+  it('没有原因的提示（时间不准、证书、过期）没有"查看原因"', () => {
+    for (const n of [{ kind: 'clock' }, { kind: 'tls' }, { kind: 'cache_expired' }] as const) {
+      cleanup()
+      render(<Banner spec={noticeSpecs(n)[0]} />)
+      expect(screen.queryByTestId('banner-raw')).toBeNull()
+    }
   })
 })
