@@ -353,7 +353,7 @@ describe('C11 陈旧卡和记录入口（Judge C10.1 第 11 节）', () => {
     for (const c of cards) {
       expect(c.dataset.stale).toBe('1')
       expect(c.className).toContain('border-l-4')
-      expect(c.className).toContain('border-amber-mark')
+      expect(c.className).toContain('border-warn-mark')
       expect(within(c).getByTestId('stale-tag').textContent).toContain('陈旧')
       for (const el of [c, ...Array.from(c.querySelectorAll('*'))]) {
         const cls = (el.getAttribute('class') ?? '').split(/\s+/)
@@ -368,15 +368,15 @@ describe('C11 陈旧卡和记录入口（Judge C10.1 第 11 节）', () => {
     for (const c of cards) {
       for (const el of [c, ...Array.from(c.querySelectorAll('*'))]) {
         for (const x of (el.getAttribute('class') ?? '').split(/\s+/)) {
-          const m = /^text-(ink|sub|faint|accent|amber)$/.exec(x)
+          const m = /^text-(ink|sub|faint|accent|warn)$/.exec(x)
           if (m) used.add(m[1])
         }
       }
     }
-    expect([...used].sort()).toEqual(expect.arrayContaining(['amber', 'faint', 'ink', 'sub']))
+    expect([...used].sort()).toEqual(expect.arrayContaining(['warn', 'faint', 'ink', 'sub']))
     for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
       for (const fg of used) {
-        const backs = fg === 'amber' ? ['surface', 'amber-soft'] : ['surface', 'muted']
+        const backs = fg === 'warn' ? ['surface', 'warn-soft'] : ['surface', 'muted']
         for (const bg of backs) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 4.5]).toEqual([name, fg, bg, true])
       }
     }

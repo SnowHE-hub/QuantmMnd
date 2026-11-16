@@ -31,22 +31,22 @@ export function Candidates({ bundle, clock, sync, localZone, onOpen }: { bundle:
               const body = (
                 <>
                   <div className="flex items-start gap-3">
-                    <span className="num mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full bg-muted px-1 text-caption font-semibold text-sub">
+                    <span className="num mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full bg-muted px-1 text-t5 text-sub">
                       {rank !== null ? `${rank}. ` : '–'}
                     </span>
                     <div className="min-w-0 flex-1">
                       <StockName name={c.name} ticker={c.ticker} />
-                      <div className="mt-0.5 text-micro text-faint">{c.freeze_state}</div>
+                      <div className="mt-0.5 text-t5 text-faint">{c.freeze_state}</div>
                     </div>
                     {composite !== null ? (
                       <div className="shrink-0 text-right">
-                        <div className="num text-[22px] font-bold leading-7 text-ink">{composite.toFixed(1)}</div>
-                        <div className="text-micro text-sub">合成分</div>
+                        <div className="num text-t1 text-ink">{composite.toFixed(1)}</div>
+                        <div className="text-t5 text-sub">合成分</div>
                       </div>
                     ) : null}
                   </div>
-                  <p className="mb-0 ml-10 mt-2 text-body text-sub">{c.rationale ?? '冻结卡片上没有写理由'}</p>
-                  <div className="num ml-10 mt-2 flex flex-wrap items-center gap-y-1 text-caption text-sub">
+                  <p className="mb-0 ml-10 mt-2 text-t4 text-sub">{c.rationale ?? '冻结卡片上没有写理由'}</p>
+                  <div className="num ml-10 mt-2 flex flex-wrap items-center gap-y-1 text-t5 text-sub">
                     {composite !== null ? (
                       <>
                         <span className="sr-only">合成分 {composite.toFixed(1)}</span>
@@ -64,7 +64,7 @@ export function Candidates({ bundle, clock, sync, localZone, onOpen }: { bundle:
                   </div>
                 </>
               )
-              const cls = 'mx-gutter my-2.5 block w-[calc(100%-32px)] rounded-card bg-surface p-4 text-left shadow-card'
+              const cls = 'mx-gutter my-2.5 block w-[calc(100%-32px)] rounded-card bg-surface p-4 text-left shadow-e1'
               return has ? (
                 <button key={c.item_id} type="button" data-testid="candidate" onClick={() => onOpen(c.ticker!)} className={cls + ' active:bg-muted'}>
                   {body}

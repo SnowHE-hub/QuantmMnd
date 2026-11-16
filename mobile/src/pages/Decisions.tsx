@@ -25,7 +25,7 @@ function Process({ it }: { it: DecisionItem }) {
   const falsify = it.falsify_code ? (FALSIFY_OPTIONS.find((o) => o.code === it.falsify_code)?.text ?? it.falsify_code) : null
   const did = it.did === '部分照做' && it.fraction !== null ? `部分照做（${it.fraction * 100}%）` : it.did
   return (
-    <table className="mt-1.5 w-full border-collapse text-caption">
+    <table className="mt-1.5 w-full border-collapse text-t5">
       <tbody>
         <tr>
           <td className="w-14 py-1 align-top text-sub">时点</td>
@@ -62,18 +62,18 @@ function ItemCard({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) =
   const [open, setOpen] = useState(false)
   return (
     <div data-testid="decision-item" className="mt-2.5 rounded-inner bg-muted px-3 py-2.5">
-      <div className="text-body font-semibold text-ink">
+      <div className="text-t4 text-ink">
         {/* C11.1（B-2）：按结构化字段自己拼"名称（代码.后缀） · 动作"，拿不到才回退到后端的标题 */}
         <WithExample text={decisionTitle(it, nameOf)} />
       </div>
-      <div className="mt-1 text-micro text-faint">过程（记录时就固定，之后不变）</div>
+      <div className="mt-1 text-t5 text-faint">过程（记录时就固定，之后不变）</div>
       <Process it={it} />
-      {!it.scorable ? <p className="mb-0 mt-1 text-caption text-sub">个人持仓的动作：能记，不能打分。</p> : null}
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 inline-flex min-h-11 items-center text-caption font-medium text-accent">
+      {!it.scorable ? <p className="mb-0 mt-1 text-t5 text-sub">个人持仓的动作：能记，不能打分。</p> : null}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 inline-flex min-h-11 items-center text-t5 font-medium text-accent">
         结果（到期后才有）{open ? '收起' : '展开'} ›
       </button>
       {open ? (
-        <div data-testid="decision-result" className="mt-1.5 rounded-inner bg-surface px-2.5 py-2 text-caption text-sub">
+        <div data-testid="decision-result" className="mt-1.5 rounded-inner bg-surface px-2.5 py-2 text-t5 text-sub">
           未到期，或结果还没有导出到手机。
           <br />1 日结果要打折：截止和退出是同一个收盘。
         </div>
@@ -86,22 +86,22 @@ function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) =>
   const [open, setOpen] = useState(false)
   const line = `${md(day.decision_date)}（${weekday(day.decision_date)}） · 待决定 ${day.pending} · 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · late ${day.late}`
   return (
-    <div data-testid="decision-day" className="mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-card">
+    <div data-testid="decision-day" className="mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-e1">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="block w-full text-left">
         <span className="sr-only">{line}</span>
         <span aria-hidden className="flex items-center justify-between gap-2">
-          <span className="num text-section text-ink">
+          <span className="num text-t3 font-medium text-ink">
             {md(day.decision_date)}
-            <span className="ml-1 text-caption font-normal text-sub">{weekday(day.decision_date)}</span>
+            <span className="ml-1 text-t5 font-normal text-sub">{weekday(day.decision_date)}</span>
           </span>
-          <span className="flex items-center gap-1 text-caption text-sub">
+          <span className="flex items-center gap-1 text-t5 text-sub">
             {open ? '收起' : '展开'}
             {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
           </span>
         </span>
-        <span aria-hidden className="num mt-2.5 flex items-baseline justify-between text-caption">
+        <span aria-hidden className="num mt-2.5 flex items-baseline justify-between text-t5">
           <span className="text-sub">结果可见前已记</span>
-          <span className="font-semibold text-ink" data-testid="day-progress-text">
+          <span className="text-ink" data-testid="day-progress-text">
             {day.before_visible}/{day.recorded}
           </span>
         </span>
@@ -112,17 +112,17 @@ function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) =>
             <EmptyTrack label="还没有记录" />
           )}
         </span>
-        <span aria-hidden className="num mt-2.5 flex flex-wrap gap-1.5 text-micro">
+        <span aria-hidden className="num mt-2.5 flex flex-wrap gap-1.5 text-t5">
           <span className="rounded-full bg-muted px-2 py-0.5 text-ink">待决定 {day.pending}</span>
           <span className="rounded-full bg-muted px-2 py-0.5 text-ink">已记录 {day.recorded}</span>
-          <span className={`rounded-full px-2 py-0.5 ${day.late > 0 ? 'bg-amber-soft text-amber' : 'bg-muted text-ink'}`}>late {day.late}</span>
+          <span className={`rounded-full px-2 py-0.5 ${day.late > 0 ? 'bg-warn-soft text-warn' : 'bg-muted text-ink'}`}>late {day.late}</span>
         </span>
       </button>
       {open ? (
         day.items.length > 0 ? (
           day.items.map((it) => <ItemCard key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />)
         ) : (
-          <p className="mb-0 mt-2.5 text-caption text-sub">这一天没有记录。未记录的项一律显示未记录，不从任何数据推断你做了什么。</p>
+          <p className="mb-0 mt-2.5 text-t5 text-sub">这一天没有记录。未记录的项一律显示未记录，不从任何数据推断你做了什么。</p>
         )
       ) : null}
     </div>
@@ -143,9 +143,9 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
       {parked.map((p) => {
         const at = parseTs(p.at)
         return (
-          <div key={p.req.idem} data-testid="parked-item" data-kind={p.kind} className={`mx-gutter my-2.5 rounded-card p-4 text-caption shadow-card ${p.kind === 'rejected' ? 'bg-surface' : 'bg-amber-soft'}`}>
-            <div className="text-body font-semibold text-ink">
-              <span aria-hidden className={p.kind === 'rejected' ? 'text-ink' : 'text-amber'}>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
+          <div key={p.req.idem} data-testid="parked-item" data-kind={p.kind} className={`mx-gutter my-2.5 rounded-card p-4 text-t5 shadow-e1 ${p.kind === 'rejected' ? 'bg-surface' : 'bg-warn-soft'}`}>
+            <div className="text-t4 text-ink">
+              <span aria-hidden className={p.kind === 'rejected' ? 'text-ink' : 'text-warn'}>{p.kind === 'rejected' ? '✕ ' : '▲ '}</span>
               {p.kind === 'rejected' ? '被电脑拒绝，没有记录' : '需处理：试了几次没有结果，不确定写没写进去'}
             </div>
             <div className="num mt-1 break-all text-sub">
@@ -156,12 +156,12 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
             <div className="num mt-0.5 text-sub">{at ? `北京 ${beijingMdhm(at)}` : p.at}</div>
             <div className="mt-3 flex gap-2">
               {p.kind === 'stuck' && onRetry ? (
-                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="min-h-11 rounded-full bg-accent px-4 py-1.5 text-caption font-medium text-on-accent">
+                <button type="button" data-testid="parked-retry" onClick={() => onRetry(p.req.idem)} className="min-h-11 rounded-full bg-accent px-4 py-1.5 text-t5 font-medium text-on-accent">
                   用同一个编号重发
                 </button>
               ) : null}
               {onDismiss ? (
-                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="min-h-11 rounded-full border border-line bg-surface px-4 py-1.5 text-caption font-medium text-ink">
+                <button type="button" data-testid="parked-dismiss" onClick={() => onDismiss(p.req.idem)} className="min-h-11 rounded-full border border-line bg-surface px-4 py-1.5 text-t5 font-medium text-ink">
                   我知道了，清除
                 </button>
               ) : null}
@@ -169,7 +169,7 @@ function ParkedList({ parked, onDismiss, onRetry }: { parked: Parked[]; onDismis
           </div>
         )
       })}
-      <p className="mx-0 my-1 px-gutter text-caption text-sub">
+      <p className="mx-0 my-1 px-gutter text-t5 text-sub">
         这些记录没有写进账本。要补记，回到今日页重新记一条（会是一条新的记录，时刻以电脑收到为准）。{parked.some((p) => p.kind === 'stuck') ? '"需处理"的可以先用同一个编号重发：如果其实已经写进去了，电脑会按重放处理，不会多记。' : ''}
       </p>
     </div>
@@ -250,13 +250,13 @@ export function Decisions({
                       ['坏过程坏结果', d.summary.bad_bad],
                     ] as [string, number][]
                   ).map(([name, n]) => (
-                    <div key={name} className="rounded-card bg-surface px-3.5 py-3 text-caption text-sub shadow-card">
-                      <b className="num block text-title text-ink">{n}</b>
+                    <div key={name} className="rounded-card bg-surface px-3.5 py-3 text-t5 text-sub shadow-e1">
+                      <span className="num block text-t2 text-ink">{n}</span>
                       {name}
                     </div>
                   ))}
                 </div>
-                <p className="mx-0 my-1 px-gutter text-caption text-sub">
+                <p className="mx-0 my-1 px-gutter text-t5 text-sub">
                   <StatusPill text="只计数" />
                   过程达标的定义事先写死：结果可见前记录，有显示回执，写了证伪条件。样本不够时只给个数，不给比率。
                 </p>
@@ -264,7 +264,7 @@ export function Decisions({
             ) : (
               <>
                 <SecTitle>过程乘结果</SecTitle>
-                <p className="mx-gutter my-1 rounded-inner bg-surface px-3.5 py-3 text-caption text-sub shadow-card" data-testid="decision-summary-note">
+                <p className="mx-gutter my-1 rounded-inner bg-surface px-3.5 py-3 text-t5 text-sub shadow-e1" data-testid="decision-summary-note">
                   <StatusPill text="还没有" />
                   {d.summary_note ?? '这一块还没有数。不是 0，是没有算。'}
                 </p>
@@ -276,7 +276,7 @@ export function Decisions({
               </Bar>
             ) : null}
             {d.voided_batches.n > 0 ? (
-              <p className="mx-0 my-1 px-gutter text-caption text-sub" data-testid="decisions-voided">
+              <p className="mx-0 my-1 px-gutter text-t5 text-sub" data-testid="decisions-voided">
                 已作废 {d.voided_batches.n} 批，共 {d.voided_batches.n_actions} 条动作。作废的不算数，不列在下面。
               </p>
             ) : null}

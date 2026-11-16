@@ -6,8 +6,8 @@ import { FIXED_STATEMENT } from '../copy/words'
 
 export function FixedStatement() {
   return (
-    <div role="note" data-testid="fixed-statement" className="mx-gutter my-2.5 flex gap-2.5 rounded-btn bg-raised px-3.5 py-3 text-caption text-ink">
-      <span aria-hidden className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface text-[12px] font-bold text-accent">
+    <div role="note" data-testid="fixed-statement" className="mx-gutter my-2.5 flex gap-2.5 rounded-btn bg-muted px-3.5 py-3 text-t5 text-ink">
+      <span aria-hidden className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface text-t5 text-accent">
         ※
       </span>
       <span>{FIXED_STATEMENT}</span>

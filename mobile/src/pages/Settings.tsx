@@ -45,7 +45,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
   if (!reminders.available) {
     return (
       <>
-        <p className="px-gutter py-2 text-caption text-sub" data-testid="reminders-unavailable">
+        <p className="px-gutter py-2 text-t5 text-sub" data-testid="reminders-unavailable">
           这个环境里没有本地提醒（只有装在手机里的应用才有）。
         </p>
         <ReminderRules />
@@ -71,7 +71,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
   }
 
   const time = (key: 'reminder' | 'deadman', label: string, testId: string) => (
-    <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">
+    <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">
       <span>{label}</span>
       <input
         type="time"
@@ -81,15 +81,15 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
           setDraft({ ...draft, [key]: e.target.value === '' ? null : e.target.value })
           setMsg(null)
         }}
-        className="num rounded-[8px] border border-line bg-muted px-2 py-1 text-body text-ink"
+        className="num rounded-inner border border-line bg-muted px-2 py-1 text-t4 text-ink"
       />
     </label>
   )
 
   return (
     <div data-testid="reminders">
-      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
-      <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
+      <label className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">
         <span>打开本地提醒</span>
         <input
           type="checkbox"
@@ -105,7 +105,7 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
       {time('deadman', '死人开关时刻（手机本地时间）', 'deadman-time')}
       </div>
       <div className="px-gutter py-2">
-        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="min-h-11 w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent">
+        <button type="button" data-testid="reminders-save" onClick={() => void save()} className="min-h-11 w-full rounded-btn bg-accent py-2.5 text-t4 text-on-accent">
           保存
         </button>
       </div>
@@ -132,8 +132,8 @@ function ReminderRules() {
   // C11.1（Judge C11 审美 5）：拆成"什么时候提醒 / 什么时候不提醒 / 已知限制"三个小列表
   const li = 'relative pl-3 before:absolute before:left-0 before:content-["·"]'
   return (
-    <div className="px-gutter py-2 text-caption text-sub" data-testid="reminders-explain">
-      <p className="m-0 font-semibold text-ink">提醒只在今天有待决定的项时才发。</p>
+    <div className="px-gutter py-2 text-t5 text-sub" data-testid="reminders-explain">
+      <p className="m-0 text-ink">提醒只在今天有待决定的项时才发。</p>
       <div data-testid="reminders-when" className="mt-2 font-medium text-ink">什么时候提醒</div>
       <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
         <li className={li}>手机同步到今天的数据之后，在本地数出还要你决定几条（已经在手机上记下的不算），有待决定才发，通知里写条数，例如"{NOTIFY_TITLE}：{reminderText(3)}"。</li>
@@ -160,7 +160,7 @@ function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
   const s = summarize(usage, beijingDate(now), 7)
   return (
     <div data-testid="usage">
-      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
       <Row left="最近 7 天打开" right={<span className="num">{s.opens} 次</span>} />
       <Row
         left="其中在北京交易时段"
@@ -177,7 +177,7 @@ function UsageBlock({ usage, now }: { usage: UsageLog; now: Date }) {
           最近 7 天交易时段的打开占 {pct(s.share)}，高于观察期的目标 {pct(SHARE_TARGET)}。
         </Bar>
       ) : null}
-      <p className="px-gutter py-2 text-caption text-sub">
+      <p className="px-gutter py-2 text-t5 text-sub">
         只记打开次数和停留时间，按北京日期分天，只留最近 60 天。只记在这台手机上，不上传；不记你看了哪一页、哪张卡。交易时段指交易日的北京 09:30 到 11:30、13:00 到 15:00。
       </p>
     </div>
@@ -205,7 +205,7 @@ function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
   const [res, setRes] = useState<SelfCheckResult[] | null>(null)
   if (!run) {
     return (
-      <p className="px-gutter py-2 text-caption text-sub" data-testid="selfcheck-none">
+      <p className="px-gutter py-2 text-t5 text-sub" data-testid="selfcheck-none">
         示例模式没有网关地址，没有可以自检的连接。
       </p>
     )
@@ -222,7 +222,7 @@ function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
   return (
     <div data-testid="selfcheck">
       <div className="px-gutter py-2">
-        <button type="button" data-testid="selfcheck-run" disabled={busy} onClick={() => void go()} className="min-h-11 w-full rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink disabled:opacity-45">
+        <button type="button" data-testid="selfcheck-run" disabled={busy} onClick={() => void go()} className="min-h-11 w-full rounded-btn border border-line bg-surface py-2.5 text-t4 font-medium text-ink disabled:bg-muted disabled:text-faint">
           {busy ? '正在自检' : '开始自检'}
         </button>
       </div>
@@ -232,12 +232,12 @@ function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
             return (
               <Bar key={i} tone={t.tone} testId="selfcheck-result" title={`${r.label ?? '网关'}：${t.title}`}>
                 <span data-kind={r.kind}>{t.text}</span>
-                {r.base ? <span className="num mt-0.5 block text-micro">{r.base}</span> : null}
+                {r.base ? <span className="num mt-0.5 block text-t5">{r.base}</span> : null}
               </Bar>
             )
           })
         : null}
-      <p className="m-0 px-gutter py-1 text-caption text-sub">
+      <p className="m-0 px-gutter py-1 text-t5 text-sub">
         有两个地址时先试局域网、再试 Tailscale，各报一条。分三种情况：网关不在线（电脑关机或网关没运行）、证书不对（连上了但证书没有通过校验）、VPN 没开（地址走 Tailscale 而手机上没开 VPN）。只发一个不带内容的请求，不算同步。
       </p>
     </div>
@@ -253,25 +253,25 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
   }
   return (
     <div data-testid="device-block">
-      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+      <div className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
         <Row left="设备编号" right={<span className="num">{deviceId ?? '—'}</span>} />
       </div>
       <div className="grid grid-cols-2 gap-2 px-gutter py-2">
-        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
+        <button type="button" data-testid="repair" onClick={() => setPending('repair')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-t4 font-medium text-ink">
           重新配对
         </button>
-        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
+        <button type="button" data-testid="wipe" onClick={() => setPending('wipe')} className="min-h-11 rounded-btn border border-line bg-surface py-2.5 text-t4 font-medium text-ink">
           本机清空
         </button>
       </div>
       {pending ? (
-        <div className="mx-gutter my-2 rounded-card bg-surface p-4 text-caption text-ink shadow-card" data-testid="forget-confirm">
+        <div className="mx-gutter my-2 rounded-card bg-surface p-4 text-t5 text-ink shadow-e1" data-testid="forget-confirm">
           <p className="m-0">
             {pending === 'repair' ? '重新配对' : '本机清空'}会把这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置全部清掉，不能撤销。
             {pending === 'repair' ? '清掉之后回到配对页，要用电脑上新生成的一次性配对码重新配对。' : '清掉之后这台手机上什么都不剩。'}
           </p>
           {unfinished.queued + unfinished.stuck + unfinished.rejected > 0 ? (
-            <p className="m-0 mt-1 text-amber" data-testid="forget-queued">
+            <p className="m-0 mt-1 text-warn" data-testid="forget-queued">
               <span aria-hidden>▲ </span>
               还有 {unfinished.queued + unfinished.stuck + unfinished.rejected} 条没有记进账本的记录：待发 {unfinished.queued} 条、需处理 {unfinished.stuck} 条、被电脑拒绝 {unfinished.rejected} 条。清掉之后这些都会丢失，账本里不会有它们，手机上也看不到了。
             </p>
@@ -282,10 +282,10 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
             这只清这台手机，电脑那边仍然认这台设备的旧密钥。手机丢了或不再用，要在电脑上吊销这台设备。
           </p>
           <div className="mt-2 flex gap-1.5">
-            <button type="button" data-testid="forget-cancel" disabled={busy} onClick={() => setPending(null)} className="flex-1 rounded-btn border border-line bg-surface py-2.5 text-body font-medium text-ink">
+            <button type="button" data-testid="forget-cancel" disabled={busy} onClick={() => setPending(null)} className="flex-1 rounded-btn border border-line bg-surface py-2.5 text-t4 font-medium text-ink">
               不清了
             </button>
-            <button type="button" data-testid="forget-go" disabled={busy} onClick={() => void go(pending)} className="flex-1 rounded-btn bg-strong py-2.5 text-body font-semibold text-on-strong disabled:opacity-45">
+            <button type="button" data-testid="forget-go" disabled={busy} onClick={() => void go(pending)} className="flex-1 rounded-btn border-1.5 border-err bg-surface py-2.5 text-t4 text-ink disabled:bg-muted disabled:text-faint">
               {pending === 'repair' ? '清掉并重新配对' : '清空这台手机'}
             </button>
           </div>
@@ -359,7 +359,7 @@ export function Settings({
       {live && onForget ? (
         <DeviceBlock deviceId={deviceId} unfinished={unfinished ?? { queued, stuck: 0, rejected: 0 }} onForget={onForget} />
       ) : (
-        <p className="px-gutter py-2 text-caption text-sub" data-testid="device-none">
+        <p className="px-gutter py-2 text-t5 text-sub" data-testid="device-none">
           现在是示例模式，没有配对任何设备，也没有可以清空的东西。
         </p>
       )}
@@ -368,7 +368,7 @@ export function Settings({
       <SelfCheckBlock run={selfCheck} />
 
       <SecTitle>版本和构建</SecTitle>
-      <div data-testid="build-info" className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+      <div data-testid="build-info" className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
         <Row left="版本" right={<span className="num">{APP_VERSION}</span>} />
         <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
         <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
@@ -387,7 +387,7 @@ export function Settings({
 
       <SecTitle>关于和声明</SecTitle>
       <FixedStatement />
-      <div className="px-gutter py-2 text-caption text-sub" data-testid="about">
+      <div className="px-gutter py-2 text-t5 text-sub" data-testid="about">
         {ABOUT_LINES.map((l) => (
           <p key={l} className="m-0 mb-1">
             {l}

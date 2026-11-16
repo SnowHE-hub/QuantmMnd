@@ -120,11 +120,11 @@ export function Probe({ autoRun = false }: { autoRun?: boolean }) {
   return (
     <div data-testid="probe">
       <div className="border-b border-line px-gutter pb-2.5 pt-[14px]">
-        <h3 className="m-0 text-title">装机验证</h3>
-        <div className="mt-0.5 text-caption text-sub">只连测试主机，不涉及任何业务数据</div>
+        <h3 className="m-0 text-t2">装机验证</h3>
+        <div className="mt-0.5 text-t5 text-sub">只连测试主机，不涉及任何业务数据</div>
       </div>
       <div className="flex gap-1.5 px-gutter py-2">
-        <button type="button" disabled={busy} onClick={() => void run()} className="flex-1 rounded-btn border border-accent bg-accent py-2 text-[13px] text-on-accent disabled:opacity-45">
+        <button type="button" disabled={busy} onClick={() => void run()} className="flex-1 rounded-btn border border-accent bg-accent py-2 text-t5 text-on-accent disabled:bg-muted disabled:text-faint">
           {busy ? '正在验证' : '运行三项验证'}
         </button>
       </div>
@@ -138,35 +138,35 @@ export function Probe({ autoRun = false }: { autoRun?: boolean }) {
             私有 CA（原生通道）：{verdict(ca ? ca.pass_native : null)} · 私有 CA（CapacitorHttp）：
             {verdict(ca ? ca.pass_capacitor_http : null)}
           </Bar>
-          <pre className="m-3 overflow-x-auto whitespace-pre-wrap break-all rounded-btn bg-muted p-2 text-[11px]" data-testid="probe-json">
+          <pre className="m-3 overflow-x-auto whitespace-pre-wrap break-all rounded-btn bg-muted p-2 text-t5" data-testid="probe-json">
             {JSON.stringify(out, null, 1)}
           </pre>
         </>
       ) : null}
 
-      <div className="px-gutter pb-1 pt-3 text-caption tracking-wider text-sub">第四项：后台任务能否过夜</div>
-      <p className="px-gutter text-caption text-sub">
+      <div className="px-gutter pb-1 pt-3 text-t5 tracking-wider text-sub">第四项：后台任务能否过夜</div>
+      <p className="px-gutter text-t5 text-sub">
         开始后把应用关掉放一夜。系统每隔一段时间叫醒它记一行时刻。第二天回来看这些行有没有断。
       </p>
       <div className="flex flex-wrap gap-1.5 px-gutter py-2">
-        <button type="button" className="rounded-btn border border-line px-2 py-1 text-caption" onClick={() => void QmProbe.overnightStart({ intervalMin: 15 })}>
+        <button type="button" className="rounded-btn border border-line px-2 py-1 text-t5" onClick={() => void QmProbe.overnightStart({ intervalMin: 15 })}>
           开始（15 分钟一次）
         </button>
-        <button type="button" className="rounded-btn border border-line px-2 py-1 text-caption" onClick={() => void QmProbe.overnightStart({ intervalMin: 1 })}>
+        <button type="button" className="rounded-btn border border-line px-2 py-1 text-t5" onClick={() => void QmProbe.overnightStart({ intervalMin: 1 })}>
           开始（1 分钟一次，试跑）
         </button>
-        <button type="button" className="rounded-btn border border-line px-2 py-1 text-caption" onClick={() => void QmProbe.overnightStop()}>
+        <button type="button" className="rounded-btn border border-line px-2 py-1 text-t5" onClick={() => void QmProbe.overnightStop()}>
           停止
         </button>
-        <button type="button" className="rounded-btn border border-line px-2 py-1 text-caption" onClick={() => void QmProbe.overnightLog().then((r) => setLines(r.lines))}>
+        <button type="button" className="rounded-btn border border-line px-2 py-1 text-t5" onClick={() => void QmProbe.overnightLog().then((r) => setLines(r.lines))}>
           看记录
         </button>
-        <button type="button" className="rounded-btn border border-line px-2 py-1 text-caption" onClick={() => void QmProbe.overnightClear().then(() => setLines([]))}>
+        <button type="button" className="rounded-btn border border-line px-2 py-1 text-t5" onClick={() => void QmProbe.overnightClear().then(() => setLines([]))}>
           清空记录
         </button>
       </div>
       {lines ? (
-        <pre className="m-3 overflow-x-auto whitespace-pre-wrap rounded-btn bg-muted p-2 text-[11px]" data-testid="overnight-lines">
+        <pre className="m-3 overflow-x-auto whitespace-pre-wrap rounded-btn bg-muted p-2 text-t5" data-testid="overnight-lines">
           {lines.length === 0 ? '还没有记录' : lines.join('\n')}
         </pre>
       ) : null}

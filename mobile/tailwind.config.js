@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
-// 设计令牌（C10）：颜色、字号、圆角、阴影、间距都在这里和 src/styles/index.css 的 CSS 变量里定，组件里不写死颜色。
-// 颜色里没有红和绿（主控裁决：不用红绿表示好坏或涨跌）。状态用中性的状态色加图标和文字。
+// 设计令牌（设计第二轮，规格第 2 节）：颜色、字号、圆角、阴影都在这里和 src/styles/index.css 的 CSS 变量里定，组件里不写死颜色。
 // 默认色板整个换掉（不是 extend）：组件里写默认色板的类名（白、黑、各种色阶）不会生成任何样式。
+// 字号只有 t1–t5 加 micro 六项（fontSize 也是整个换掉）；字重只有 400、500（font-medium）、600（t1、t2 自带）。
 const v = (name) => `var(--${name})`
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -11,51 +11,61 @@ export default {
       current: 'currentColor',
       bg: v('bg'),
       surface: v('surface'),
-      raised: v('raised'),
       muted: v('muted'),
+      seg: v('seg'),
       ink: v('ink'),
       sub: v('sub'),
       faint: v('faint'),
       line: v('line'),
-      accent: { DEFAULT: v('accent'), strong: v('accent-strong'), soft: v('accent-soft') },
-      'on-accent': v('on-accent'),
-      amber: { DEFAULT: v('amber'), mark: v('amber-mark'), soft: v('amber-soft') },
-      grey: { soft: v('grey-soft') },
-      seg: v('seg'),
-      strong: v('strong'),
-      'on-strong': v('on-strong'),
+      axis: v('axis'),
       scrim: v('scrim'),
-      c1: v('c1'),
-      c2: v('c2'),
-      c3: v('c3'),
-      c4: v('c4'),
-      c5: v('c5'),
-      'bar-neutral': v('bar-neutral'),
-      // C12：只给浮动盈亏的数字用（红涨绿跌，一定带 +/− 号）
+      accent: { DEFAULT: v('accent'), press: v('accent-press'), soft: v('accent-soft') },
+      'on-accent': v('on-accent'),
+      // 警告只用琥珀：文字和图标（warn）、图形（mark）、横幅的底（soft）
+      warn: { DEFAULT: v('warn'), mark: v('warn-mark'), soft: v('warn-soft') },
+      // 错误：描边和图标，不整块填充
+      err: { DEFAULT: v('err'), soft: v('err-soft') },
+      // 只给浮动盈亏的数字用（红涨绿跌，一定带 +/− 号）
       'pnl-up': v('pnl-up'),
       'pnl-down': v('pnl-down'),
+      // 分类色板：只给图形用；on-s* 是条内文字色
+      s1: v('s1'),
+      s2: v('s2'),
+      s3: v('s3'),
+      s4: v('s4'),
+      's-neutral': v('s-neutral'),
+      'on-s1': v('on-s1'),
+      'on-s2': v('on-s2'),
+      'on-s3': v('on-s3'),
+      'on-s4': v('on-s4'),
+      'on-s-neutral': v('on-s-neutral'),
+    },
+    fontSize: {
+      t1: ['28px', { lineHeight: '34px', letterSpacing: '-0.01em', fontWeight: '600' }],
+      t2: ['20px', { lineHeight: '28px', fontWeight: '600' }],
+      t3: ['17px', { lineHeight: '24px' }],
+      t4: ['15px', { lineHeight: '22px' }],
+      t5: ['13px', { lineHeight: '18px' }],
+      micro: ['11px', { lineHeight: '14px' }],
     },
     extend: {
       fontFamily: {
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"HarmonyOS Sans SC"', '"HarmonyOS Sans"', '"MiSans"', '"Segoe UI"', '"Microsoft YaHei"', 'Roboto', 'sans-serif'],
-      },
-      // 字号四级以上：大数字、大标题、区块标题、正文、辅助文字、角标
-      fontSize: {
-        display: ['30px', { lineHeight: '36px', letterSpacing: '-0.01em', fontWeight: '700' }],
-        title: ['22px', { lineHeight: '28px', letterSpacing: '-0.005em', fontWeight: '700' }],
-        section: ['15px', { lineHeight: '22px', fontWeight: '600' }],
-        body: ['14px', { lineHeight: '21px' }],
-        caption: ['12px', { lineHeight: '17px' }],
-        micro: ['11px', { lineHeight: '15px' }],
+        sans: ['"MiSans"', '"HarmonyOS Sans SC"', '"PingFang SC"', '-apple-system', '"Segoe UI"', '"Microsoft YaHei"', 'Roboto', 'sans-serif'],
       },
       borderRadius: {
+        sheet: '20px',
         card: '16px',
         btn: '12px',
-        inner: '10px',
+        seg: '10px',
+        inner: '8px',
+        tag: '6px',
       },
       boxShadow: {
-        card: v('shadow-card'),
-        float: v('shadow-float'),
+        e1: v('e1'),
+        e2: v('e2'),
+      },
+      borderWidth: {
+        1.5: '1.5px',
       },
       spacing: {
         gutter: '16px',

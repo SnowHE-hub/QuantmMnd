@@ -42,22 +42,22 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
               {names.length > 0 ? (
                 <Card testId="paper-excess">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-section text-ink">账户减对照</span>
-                    <span className="text-micro text-sub">零在中间 · 三档同一刻度 · 仅作描述</span>
+                    <span className="text-t3 font-medium text-ink">账户减对照</span>
+                    <span className="text-t5 text-sub">零在中间 · 三档同一刻度 · 仅作描述</span>
                   </div>
                   <div className="mt-3 space-y-3">
                     {names.map((k) => {
                       const v = d.tiers[k].account_minus_control
                       return (
-                        <div key={k} className="num grid grid-cols-[64px_1fr_76px] items-center gap-2.5 text-caption">
+                        <div key={k} className="num grid grid-cols-[64px_1fr_76px] items-center gap-2.5 text-t5">
                           <span className="text-sub">{TIER_NAME[k] ?? k}</span>
                           {v === null || maxAbs === 0 ? (
                             <span className="text-faint">{v === null ? '没有数，不画' : '都是 0'}</span>
                           ) : (
                             <DivergingBar value={v} maxAbs={maxAbs} label={`${TIER_NAME[k] ?? k} 账户减对照 ${pct(v)}`} testId="excess-bar" />
                           )}
-                          <span className="text-right font-semibold text-ink">
-                            <span aria-hidden className="mr-0.5 text-[10px] text-sub">
+                          <span className="text-right text-ink">
+                            <span aria-hidden className="mr-0.5 text-t5 text-sub">
                               {dirMark(v)}
                             </span>
                             {pct(v)}
@@ -73,28 +73,28 @@ export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; cloc
                 const t = d.tiers[k]
                 const cell = (label: string, value: string) => (
                   <div className="rounded-inner bg-muted px-3 py-2">
-                    <div className="text-micro text-sub">{label}</div>
-                    <div className="num text-body font-semibold text-ink">{value}</div>
+                    <div className="text-t5 text-sub">{label}</div>
+                    <div className="num text-t4 text-ink">{value}</div>
                   </div>
                 )
                 return (
                   <Card key={k} testId="paper-tier">
-                    <div className="flex items-baseline justify-between text-caption text-sub">
-                      <span className="text-section text-ink">{TIER_NAME[k] ?? k}</span>
+                    <div className="flex items-baseline justify-between text-t5 text-sub">
+                      <span className="text-t3 font-medium text-ink">{TIER_NAME[k] ?? k}</span>
                       <span className="num">
                         {t.start ?? '—'} 到 {t.end ?? '—'}
                       </span>
                     </div>
                     {/* C10.1 建议 3：短窗口的超额只是描述，不放大成全页最大的数字；和"描述，不进入判定"写在同一行 */}
-                    <p className="num mb-0 mt-2 text-body text-ink" data-testid="tier-excess">
+                    <p className="num mb-0 mt-2 text-t4 text-ink" data-testid="tier-excess">
                       账户减对照{' '}
-                      <span className="font-semibold">
-                        <span aria-hidden className="mr-0.5 text-micro text-sub">
+                      <span className="">
+                        <span aria-hidden className="mr-0.5 text-t5 text-sub">
                           {dirMark(t.account_minus_control)}
                         </span>
                         {pct(t.account_minus_control)}
                       </span>
-                      <span className="text-caption text-sub"> · 窗口 {t.n ?? t.n_days ?? '—'} 个交易日，是描述，不进入判定</span>
+                      <span className="text-t5 text-sub"> · 窗口 {t.n ?? t.n_days ?? '—'} 个交易日，是描述，不进入判定</span>
                     </p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       {cell('账户', pct(t.account_ret))}

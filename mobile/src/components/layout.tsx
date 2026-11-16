@@ -10,9 +10,9 @@ import { Bar, ErrorState, OfflineBar, StaleBar, StatusTag } from './status'
 export function PageHead({ title, sub, eyebrow }: { title: ReactNode; sub?: ReactNode; eyebrow?: ReactNode }) {
   return (
     <div className="px-gutter pb-2 pt-4">
-      {eyebrow ? <div className="mb-0.5 text-caption font-medium text-sub">{eyebrow}</div> : null}
-      <h3 className="m-0 text-title text-ink">{title}</h3>
-      {sub ? <div className="mt-1 text-caption text-sub">{sub}</div> : null}
+      {eyebrow ? <div className="mb-0.5 text-t5 font-medium text-sub">{eyebrow}</div> : null}
+      <h3 className="m-0 text-t2 text-ink">{title}</h3>
+      {sub ? <div className="mt-1 text-t5 text-sub">{sub}</div> : null}
     </div>
   )
 }
@@ -20,7 +20,7 @@ export function PageHead({ title, sub, eyebrow }: { title: ReactNode; sub?: Reac
 /** 卡片：圆角 16，柔和阴影 */
 export function Card({ children, className = '', testId, ...rest }: { children: ReactNode; className?: string; testId?: string } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div data-testid={testId} {...rest} className={`mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-card ${className}`}>
+    <div data-testid={testId} {...rest} className={`mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-e1 ${className}`}>
       {children}
     </div>
   )
@@ -29,7 +29,7 @@ export function Card({ children, className = '', testId, ...rest }: { children: 
 /** 成组的行：一张卡片里几行，行间细线 */
 export function Group({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <div data-testid={testId} className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-card">
+    <div data-testid={testId} className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
       {children}
     </div>
   )
@@ -37,7 +37,7 @@ export function Group({ children, testId }: { children: ReactNode; testId?: stri
 
 export function Row({ left, right }: { left: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">
+    <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">
       <span className="min-w-0">{left}</span>
       {right !== undefined ? <span className="shrink-0 text-right text-sub">{right}</span> : null}
     </div>
@@ -45,13 +45,13 @@ export function Row({ left, right }: { left: ReactNode; right?: ReactNode }) {
 }
 
 export function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="px-gutter pb-1 pt-5 text-section text-ink">{children}</div>
+  return <div className="px-gutter pb-1 pt-5 text-t3 font-medium text-ink">{children}</div>
 }
 
 /** 卡片外的一段辅助说明 */
 export function Note({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <p data-testid={testId} className="mx-0 my-1 px-gutter text-caption text-sub">
+    <p data-testid={testId} className="mx-0 my-1 px-gutter text-t5 text-sub">
       {children}
     </p>
   )
@@ -60,7 +60,7 @@ export function Note({ children, testId }: { children: ReactNode; testId?: strin
 /** 页脚：数据日和来源 */
 export function SourceFoot({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-gutter mb-2 mt-4 flex items-start gap-1.5 border-t border-line pt-3 text-micro text-faint">
+    <div className="mx-gutter mb-2 mt-4 flex items-start gap-1.5 border-t border-line pt-3 text-t5 text-faint">
       <IconInfo size={14} className="mt-px shrink-0" />
       <span>{children}</span>
     </div>

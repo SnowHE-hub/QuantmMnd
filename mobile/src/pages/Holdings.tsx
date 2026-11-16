@@ -60,20 +60,20 @@ function AmountsCard({ view, rows, hidden, onToggleHidden }: { view: AmountsView
   return (
     <Card testId="amounts">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-section text-ink">
+        <span className="text-t3 font-medium text-ink">
           金额
-          <span className="ml-1 text-caption font-normal text-sub">人民币元</span>
+          <span className="ml-1 text-t5 font-normal text-sub">人民币元</span>
           <ExampleTag />
         </span>
         {onToggleHidden ? <EyeButton hidden={hidden} onToggle={onToggleHidden} /> : null}
       </div>
       <div className="mt-1">
-        <div className="text-caption text-sub">总市值</div>
-        <Money value={p.total} hidden={hidden} className="text-display" testId="amount-total" />
+        <div className="text-t5 text-sub">总市值</div>
+        <Money value={p.total} hidden={hidden} className="text-t1" testId="amount-total" />
       </div>
-      <table data-testid="amounts-table" className="num mt-3 w-full border-collapse text-caption">
+      <table data-testid="amounts-table" className="num mt-3 w-full border-collapse text-t5">
         <thead>
-          <tr className="text-micro text-sub">
+          <tr className="text-t5 text-sub">
             <th className="whitespace-nowrap py-1 text-left font-normal">名称</th>
             <th className="whitespace-nowrap py-1 text-right font-normal">市值</th>
             <th className="whitespace-nowrap py-1 text-right font-normal">成本</th>
@@ -85,7 +85,7 @@ function AmountsCard({ view, rows, hidden, onToggleHidden }: { view: AmountsView
             const pct = a.unrealized_pnl !== null && a.cost !== null ? pctOf(a.unrealized_pnl, a.cost) : null
             return (
               <tr key={a.ticker} data-testid="amount-row" className="border-t border-line">
-                <td className="whitespace-nowrap py-2.5 pr-1 font-semibold text-ink">{rows[i]?.name || '—'}</td>
+                <td className="whitespace-nowrap py-2.5 pr-1 text-ink">{rows[i]?.name || '—'}</td>
                 <td className="py-2.5 text-right">
                   <Money value={a.market_value} hidden={hidden} testId="amount-mv" />
                 </td>
@@ -95,7 +95,7 @@ function AmountsCard({ view, rows, hidden, onToggleHidden }: { view: AmountsView
                 <td className="py-2.5 text-right">
                   <Money value={a.unrealized_pnl} hidden={hidden} pnl testId="amount-pnl" />
                   {pct !== null && !hidden ? (
-                    <span className="block text-micro">
+                    <span className="block text-t5">
                       <Money value={pct} hidden={false} pnl testId="amount-pct" suffix="%" />
                     </span>
                   ) : null}
@@ -105,13 +105,13 @@ function AmountsCard({ view, rows, hidden, onToggleHidden }: { view: AmountsView
           })}
         </tbody>
       </table>
-      <details data-testid="cost-basis" className="mt-2 text-caption text-sub">
+      <details data-testid="cost-basis" className="mt-2 text-t5 text-sub">
         <summary className="inline-flex min-h-11 cursor-pointer list-none items-center font-medium text-accent">
           成本口径：{COST_BASIS_NOTES[p.costBasis].summary} ›
         </summary>
         <p className="m-0 pb-1">{COST_BASIS_NOTES[p.costBasis].detail}</p>
       </details>
-      <p className="mb-0 mt-1 text-micro text-sub">
+      <p className="mb-0 mt-1 text-t5 text-sub">
         金额只在这台手机的加密缓存里，24 小时后自动清掉；这一页禁止截图。浮动盈亏照 A 股习惯红涨绿跌，并且带 +/− 号。行情日 {p.as_of}。
       </p>
     </Card>
@@ -188,23 +188,23 @@ export function Holdings({
               {parts.length > 0 ? (
                 <>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-section text-ink">占比</span>
-                    <span className="text-micro text-faint">分母只有持仓，不含现金</span>
+                    <span className="text-t3 font-medium text-ink">占比</span>
+                    <span className="text-t5 text-faint">分母只有持仓，不含现金</span>
                   </div>
                   <div className="mt-2.5">
                     <StackBar parts={parts} total={Math.max(100, sum)} label={`占比：${parts.map((p) => `${p.label} ${p.value.toFixed(1)}%`).join('，')}`} testId="holdings-stack" />
                   </div>
                   {parts.some((p) => p.key === '__rest') ? (
-                    <div className="mt-2 flex items-center gap-1.5 text-micro text-sub">
+                    <div className="mt-2 flex items-center gap-1.5 text-t5 text-sub">
                       <Swatch cls={parts[parts.length - 1].cls} />
                       {parts[parts.length - 1].label} 合计 {parts[parts.length - 1].value.toFixed(1)}%
                     </div>
                   ) : null}
                 </>
               ) : null}
-              <table data-testid="holdings-table" className="num mt-3 w-full border-collapse text-caption">
+              <table data-testid="holdings-table" className="num mt-3 w-full border-collapse text-t5">
                 <thead>
-                  <tr className="text-micro text-faint">
+                  <tr className="text-t5 text-faint">
                     <th className="whitespace-nowrap py-1 text-left font-normal">名称</th>
                     <th className="whitespace-nowrap py-1 text-left font-normal">代码</th>
                     <th className="whitespace-nowrap py-1 text-right font-normal">占比</th>
@@ -219,21 +219,21 @@ export function Holdings({
                         <span className="inline-flex items-center gap-1.5">
                           {r.weight_pct === null ? <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed border-faint" /> : <Swatch cls={colorOf.get(r.ticker) ?? SERIES_REST} />}
                           {onOpenStock ? (
-                            <button type="button" data-testid="holding-open" onClick={() => onOpenStock(r.ticker)} className="min-h-11 whitespace-nowrap text-left text-body font-semibold text-accent">
+                            <button type="button" data-testid="holding-open" onClick={() => onOpenStock(r.ticker)} className="min-h-11 whitespace-nowrap text-left text-t4 text-accent">
                               {r.name || '—'}
                             </button>
                           ) : (
-                            <span className="whitespace-nowrap text-body font-semibold text-ink">{r.name || '—'}</span>
+                            <span className="whitespace-nowrap text-t4 text-ink">{r.name || '—'}</span>
                           )}
                         </span>
                       </td>
                       <td className="py-2.5 pr-1 text-sub">
                         <StockCode ticker={r.ticker} />
                       </td>
-                      <td className="py-2.5 text-right text-body font-semibold text-ink">{r.weight_pct === null ? '—' : `${r.weight_pct.toFixed(1)}%`}</td>
+                      <td className="py-2.5 text-right text-t4 text-ink">{r.weight_pct === null ? '—' : `${r.weight_pct.toFixed(1)}%`}</td>
                       <td className="py-2.5 text-right text-ink">{r.holding_days === null ? '—' : `${r.holding_days} 天`}</td>
                       <td className="py-2.5 pl-1 text-right">
-                        <span className="whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-micro font-medium text-ink">{r.action}</span>
+                        <span className="whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-t5 font-medium text-ink">{r.action}</span>
                       </td>
                     </tr>
                   ))}

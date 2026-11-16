@@ -13,7 +13,7 @@ export function ExampleTag({ stacked = false }: { stacked?: boolean }) {
   const on = useContext(ExampleMode)
   if (!on) return null
   return (
-    <span data-testid="example-tag" className={`${stacked ? 'mt-0.5' : 'ml-1'} inline-flex items-center rounded-full bg-amber-soft px-1.5 align-[1px] text-micro font-semibold text-amber`}>
+    <span data-testid="example-tag" className={`${stacked ? 'mt-0.5' : 'ml-1'} inline-flex h-5 items-center rounded-tag border border-faint px-1.5 align-[1px] text-micro text-sub`}>
       示例
     </span>
   )
@@ -48,8 +48,8 @@ export function StockCode({ ticker }: { ticker: string }) {
 export function StockName({ name, ticker, big = false }: { name: string | null | undefined; ticker: string | null | undefined; big?: boolean }) {
   return (
     <span data-testid="stock-name" className="inline-flex flex-wrap items-baseline">
-      <span className={`font-semibold text-ink ${big ? 'text-title' : 'text-section'}`}>{name || '名称缺'}</span>
-      <span className={`num text-sub ${big ? 'text-body' : 'text-caption'}`}>
+      <span className={` text-ink ${big ? 'text-t2' : 'text-t3 font-medium'}`}>{name || '名称缺'}</span>
+      <span className={`num text-sub ${big ? 'text-t4' : 'text-t5'}`}>
         （{ticker || '代码缺'}）{ticker ? <ExampleTag /> : null}
       </span>
     </span>

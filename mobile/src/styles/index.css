@@ -2,54 +2,61 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 设计令牌（C10）。组件里只用这些令牌（经 tailwind.config.js 映射成类名），不写死颜色。
-   颜色里没有红和绿：A 股是红涨绿跌，用红绿表示好坏容易看反。
-   状态靠三样一起表达：中性的状态色（蓝、琥珀、灰、深色块）、图标或形状、文字。
-   深浅两套色值分开设计，不是反色：深色的底偏冷，层级靠明度拉开；强调色提亮、降饱和；"出了问题"的深色块在深色模式里换成浅色块。
-   tests/c10.test.tsx 读这个文件：逐个检查色相不在红、绿区间；分类色板任意两色在三种色盲模拟下的 OKLab 距离不小于 8（C10.1 起，不只相邻两色）；
-   文字色（ink、sub、faint）在所有背景上的对比度不小于 4.5:1；图形色（分类色、强调色、中性条形、琥珀图形）对卡片底和轨道不小于 3:1。 */
+/* 设计令牌（设计第二轮，规格第 2 节）。组件里只用这些令牌（经 tailwind.config.js 映射成类名），不写死颜色。
+   一种颜色只做一件事：强调蓝 = 能点的东西和"正常"；琥珀（warn）= 警告；红绿（pnl）= 盈亏数字，只这一处；
+   分类色（s1–s4、s-neutral）= 图形里的系列；其余一律中性色。文字永远用文字色，不用系列色。
+   错误不用红色（A 股里红是涨）：用 err 色描边加叉形图标加文字。
+   深浅两套色值分开设计，不是反色。tests/d2tokens.test.ts 读这个文件，逐值对规格 2.5 的表，并算对比度和色盲距离。 */
 
 :root {
   color-scheme: light;
-  /* 三层背景：页面底色、卡片、强调块 */
+  /* 中性色 */
   --bg: #f2f3f7;
   --surface: #ffffff;
-  --raised: #ebf0fc;
-  /* 卡片里再分一层的浅底（按钮、格子、轨道） */
   --muted: #f3f4f7;
+  --seg: #ffffff;
   --ink: #12151b;
   --sub: #555c6a;
   --faint: #606672;
   --line: #e4e7ed;
+  --axis: #c5cad3;
+  --scrim: rgba(12, 15, 20, 0.36);
+  /* 强调色 */
   --accent: #2f5bd3;
-  --accent-strong: #1f46b3;
+  --accent-press: #1f46b3;
   --accent-soft: #e6edfc;
   --on-accent: #ffffff;
-  --amber: #8a5600;
-  --amber-mark: #a9740f;
-  --amber-soft: #fcf1da;
-  --grey-soft: #eceef3;
-  /* 分段控件选中的那一格 */
-  --seg: #ffffff;
-  --strong: #1d2128;
-  --on-strong: #ffffff;
-  --scrim: rgba(12, 15, 20, 0.36);
-  /* 分类色板：只用于图形，文字一律用文字色 */
-  /* 中性条形：子项贡献、纸面的负数。对卡片底和轨道的对比度都不小于 3:1 */
-  --bar-neutral: #737d8a;
-  --c1: #205ed4;
-  --c2: #b68022;
-  --c3: #431f88;
-  --c4: #734c17;
-  /* c5 给"其余"那一段 */
-  --c5: #7d878d;
-  /* C12（裁决补充 D3'）：持仓的浮动盈亏照 A 股习惯红涨绿跌。只用在盈亏的数字上（components/money.tsx），
-     并且一定同时带 +/− 号，不靠颜色区分；两色在三种色盲模拟下可分，对卡片底和页面底的对比度不小于 4.5:1。
-     这是全应用唯一允许出现红绿的地方（tests/c12.test.tsx 核对只有 money.tsx 用它们）。 */
-  --pnl-up: #8f1a1a;
-  --pnl-down: #15803d;
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 18px rgba(16, 24, 40, 0.05);
-  --shadow-float: 0 -1px 0 rgba(16, 24, 40, 0.04), 0 -8px 24px rgba(16, 24, 40, 0.08);
+  /* 语义色：警告只用琥珀；错误是描边和图标，不整块填充 */
+  --warn: #8a5600;
+  --warn-mark: #a9740f;
+  --warn-soft: #fcf1da;
+  --err: #1d2128;
+  --err-soft: #eceef3;
+  /* 盈亏红绿（A 股：红涨绿跌）。只用在盈亏数字上（components/money.tsx），一定同时带 +/− 号 */
+  --pnl-up: #d41101;
+  --pnl-down: #0b7643;
+  /* 数据可视化分类色板：只给图形用。按固定顺序分配，不循环；on-s* 是条内文字色 */
+  --s1: #2f5bd3;
+  --s2: #109da9;
+  --s3: #a50092;
+  --s4: #a179fd;
+  --s-neutral: #43484e;
+  --on-s1: #ffffff;
+  --on-s2: #12151b;
+  --on-s3: #ffffff;
+  --on-s4: #12151b;
+  --on-s-neutral: #ffffff;
+  /* 层次只有两种阴影 */
+  --e1: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05);
+  --e2: 0 -1px 0 rgba(16, 24, 40, 0.04), 0 -8px 24px rgba(16, 24, 40, 0.10);
+  /* 动效：两条曲线、五个时长（规格 6.1） */
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --dur-press: 100ms;
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-sheet-in: 280ms;
+  --dur-sheet-out: 200ms;
 }
 
 /* DARK-BEGIN（深色：跟随系统。测试按这两个标记取深色的值） */
@@ -58,34 +65,37 @@
     color-scheme: dark;
     --bg: #0d0f13;
     --surface: #171a20;
-    --raised: #1c2538;
     --muted: #20242c;
+    --seg: #2c313b;
     --ink: #eceef2;
     --sub: #b4bac4;
     --faint: #959ca8;
     --line: #2a2f38;
+    --axis: #3d4450;
+    --scrim: rgba(0, 0, 0, 0.55);
     --accent: #85a7ff;
-    --accent-strong: #a9c1ff;
+    --accent-press: #a9c1ff;
     --accent-soft: #1d2945;
     --on-accent: #0d0f13;
-    --amber: #f0bb5c;
-    --amber-mark: #e3ab45;
-    --amber-soft: #352a14;
-    --grey-soft: #252a33;
-    --seg: #2c313b;
-    --strong: #eceef2;
-    --on-strong: #0d0f13;
-    --scrim: rgba(0, 0, 0, 0.55);
-    --bar-neutral: #8d939c;
-    --c1: #7da9ff;
-    --c2: #ebb34f;
-    --c3: #805edb;
-    --c4: #b58047;
-    --c5: #969aa1;
-    --pnl-up: #e86a6a;
-    --pnl-down: #5ad688;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04);
-    --shadow-float: 0 -1px 0 rgba(255, 255, 255, 0.05), 0 -8px 24px rgba(0, 0, 0, 0.4);
+    --warn: #f0bb5c;
+    --warn-mark: #e3ab45;
+    --warn-soft: #352a14;
+    --err: #eceef2;
+    --err-soft: #252a33;
+    --pnl-up: #fc4734;
+    --pnl-down: #3cda52;
+    --s1: #2661d6;
+    --s2: #25a6b3;
+    --s3: #964f75;
+    --s4: #9e75fa;
+    --s-neutral: #ccd1d9;
+    --on-s1: #ffffff;
+    --on-s2: #12151b;
+    --on-s3: #ffffff;
+    --on-s4: #12151b;
+    --on-s-neutral: #12151b;
+    --e1: 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --e2: 0 -1px 0 rgba(255, 255, 255, 0.06), 0 -8px 24px rgba(0, 0, 0, 0.45);
   }
 }
 /* DARK-END */
@@ -95,7 +105,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "HarmonyOS Sans", "MiSans", "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
+  font: 400 15px/22px "MiSans", "HarmonyOS Sans SC", "PingFang SC", -apple-system, "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
@@ -105,4 +115,23 @@ button { font: inherit; color: inherit; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+
+/* 按下：缩到 0.97，100ms（规格 3.4）。禁用的不缩 */
+.press { transition: transform var(--dur-press) var(--ease-std), background-color var(--dur-press) var(--ease-std); }
+.press:active:not(:disabled) { transform: scale(0.97); }
+
+/* 页面和弹层的进入（规格 6.1）。只动 transform 和 opacity */
+@keyframes qm-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes qm-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes qm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.page-in { animation: qm-page-in var(--dur-base) var(--ease-std); }
+.sheet-in { animation: qm-sheet-in var(--dur-sheet-in) var(--ease-std); }
+.scrim-in { animation: qm-fade-in 200ms linear; }
+@media (prefers-reduced-motion: reduce) {
+  .page-in, .sheet-in, .scrim-in { animation: none; }
+  .press { transition: none; }
+  .press:active:not(:disabled) { transform: none; }
 }

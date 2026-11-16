@@ -16,11 +16,11 @@ import { dualHm, hm, md, mdhm, parseTs, remainText, weekday } from '../util/time
 const MAX_CARDS = 5
 
 function Row({ children }: { children: ReactNode }) {
-  return <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-body last:border-b-0">{children}</div>
+  return <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">{children}</div>
 }
 
 function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="px-gutter pb-1 pt-5 text-section text-ink">{children}</div>
+  return <div className="px-gutter pb-1 pt-5 text-t3 font-medium text-ink">{children}</div>
 }
 
 function lastContact(sync: SyncState, localZone?: string): string {
@@ -46,39 +46,39 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
 
   const arrivedOk = !late && readyAt !== null
   return (
-    <div className="mx-gutter mt-3 rounded-card bg-surface p-4 shadow-card" data-testid="today-top">
-      <div className="text-caption font-medium text-sub">今天</div>
-      <h3 className="m-0 mt-0.5 text-title text-ink">
+    <div className="mx-gutter mt-3 rounded-card bg-surface p-4 shadow-e1" data-testid="today-top">
+      <div className="text-t5 font-medium text-sub">今天</div>
+      <h3 className="m-0 mt-0.5 text-t2 text-ink">
         决策日 {md(f.decision_date)}（{weekday(f.decision_date)}）
       </h3>
       {stale ? (
-        <div className="mt-2 flex items-center rounded-inner bg-amber-soft px-3 py-2 text-caption text-ink">
+        <div className="mt-2 flex items-center rounded-inner bg-warn-soft px-3 py-2 text-t5 text-ink">
           <Dot tone="amber" />
           机器最后联系：{lastContact(sync, localZone)}
         </div>
       ) : (
         <>
-          <div className="mt-1 text-caption text-sub">
+          <div className="mt-1 text-t5 text-sub">
             下一交易日 {md(f.next_session)}
             {visibleAt && !remain ? ' · 结果已经可见' : ''}
           </div>
           <div className="mt-3 grid grid-cols-[1fr_auto] gap-2.5">
-            <div className="rounded-inner bg-raised px-3.5 py-3" data-testid="today-countdown">
-              <div className="flex items-center gap-1 text-caption text-sub">
+            <div className="rounded-inner bg-muted px-3.5 py-3" data-testid="today-countdown">
+              <div className="flex items-center gap-1 text-t5 text-sub">
                 <IconClock size={14} />
                 {visibleAt && remain ? <span>{'距结果可见 '}</span> : <span>结果可见</span>}
               </div>
-              <div className="num mt-0.5 text-[24px] font-bold leading-8 text-ink">{visibleAt ? (remain ?? '已经可见') : '—'}</div>
-              {visibleAt ? <div className="num mt-0.5 text-micro text-sub">{dualHm(visibleAt, localZone)}</div> : null}
+              <div className="num mt-0.5 text-t1 text-ink">{visibleAt ? (remain ?? '已经可见') : '—'}</div>
+              {visibleAt ? <div className="num mt-0.5 text-t5 text-sub">{dualHm(visibleAt, localZone)}</div> : null}
             </div>
             <div className="min-w-[88px] rounded-inner bg-muted px-3.5 py-3 text-center" data-testid="today-pending">
-              <div className="text-caption text-sub">待决定</div>
-              <div className="num mt-0.5 text-[24px] font-bold leading-8 text-ink">{pending}</div>
-              <div className="text-micro text-sub">条</div>
+              <div className="text-t5 text-sub">待决定</div>
+              <div className="num mt-0.5 text-t1 text-ink">{pending}</div>
+              <div className="text-t5 text-sub">条</div>
             </div>
           </div>
-          <div className="mt-3 flex items-start gap-1.5 text-caption text-sub">
-            <span className={`mt-px shrink-0 ${arrivedOk ? 'text-accent' : 'text-amber-mark'}`}>{arrivedOk ? <IconCheck size={15} strokeWidth={2.4} /> : <IconAlert size={15} />}</span>
+          <div className="mt-3 flex items-start gap-1.5 text-t5 text-sub">
+            <span className={`mt-px shrink-0 ${arrivedOk ? 'text-accent' : 'text-warn-mark'}`}>{arrivedOk ? <IconCheck size={15} strokeWidth={2.4} /> : <IconAlert size={15} />}</span>
             <span>
               {readyAt === null
                 ? '产物到齐的时刻读不出来'
@@ -90,7 +90,7 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
       )}
       {amount ? (
         // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"
-        <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-caption text-sub">
+        <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-t5 text-sub">
           <span>
             持仓总市值 <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" /> 元
             <ExampleTag />
@@ -151,17 +151,17 @@ export function Today({
       <div data-testid="today" data-view={kind}>
         <OfflineBar sync={sync} localZone={localZone} />
         <div className="px-gutter pb-1 pt-4">
-          <div className="text-caption font-medium text-sub">今天</div>
-          <h3 className="m-0 mt-0.5 text-title text-ink">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
-          <div className="mt-1 flex items-center text-caption text-sub">
+          <div className="text-t5 font-medium text-sub">今天</div>
+          <h3 className="m-0 mt-0.5 text-t2 text-ink">{model.headDate ? `${md(model.headDate)}（${weekday(model.headDate)}）` : '今日'}</h3>
+          <div className="mt-1 flex items-center text-t5 text-sub">
             <Dot tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'grey'} />
             {reason}
           </div>
         </div>
         <ErrorState kind={kind} reason={reason} barText="今天没有可记录项。不显示旧内容。" detail={failure?.raw ? `机器上的原话：${failure.raw}` : null}>
-          {failure?.expectedDay ? <p className="my-0.5 text-caption text-sub">应到的那一天 {failure.expectedDay}</p> : null}
-          {failure?.lastSuccess ? <p className="my-0.5 text-caption text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
-          <p className="my-0.5 text-caption text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
+          {failure?.expectedDay ? <p className="my-0.5 text-t5 text-sub">应到的那一天 {failure.expectedDay}</p> : null}
+          {failure?.lastSuccess ? <p className="my-0.5 text-t5 text-sub">上一次完成的数据日：{md(failure.lastSuccess)}</p> : null}
+          <p className="my-0.5 text-t5 text-sub">这里没有执行按钮。补跑要在电脑上做。</p>
         </ErrorState>
         <Group>
           <Row>
@@ -192,7 +192,7 @@ export function Today({
       {stale ? <StaleBar asOf={view.asOf} expected={view.expected} reason={view.reason} /> : null}
       <OfflineBar sync={sync} localZone={localZone} />
       <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} amount={secure === 'ok' ? amount : undefined} />
-      {offline && !stale ? <div className="px-gutter pt-2 text-caption text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
+      {offline && !stale ? <div className="px-gutter pt-2 text-t5 text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
       {view.kind === 'insufficient' ? (
         <Bar tone="fix">
           <StatusTag status="insufficient" /> {view.reason}
@@ -240,7 +240,7 @@ export function Today({
             />
           ))}
           {cards.length > MAX_CARDS && !showMore ? (
-            <button type="button" className="mx-gutter my-1 min-h-11 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-body font-medium text-accent shadow-card" onClick={() => setShowMore(true)}>
+            <button type="button" className="mx-gutter my-1 min-h-11 w-[calc(100%-32px)] rounded-btn bg-surface py-2.5 text-t4 font-medium text-accent shadow-e1" onClick={() => setShowMore(true)}>
               更多 {cards.length - MAX_CARDS} 项 ›
             </button>
           ) : null}
@@ -259,7 +259,7 @@ export function Today({
               <Row key={r.text}>
                 <span>
                   {r.text}
-                  {r.hint ? <span className="text-caption text-sub">（{r.hint}）</span> : null}
+                  {r.hint ? <span className="text-t5 text-sub">（{r.hint}）</span> : null}
                 </span>
                 <span className="shrink-0 text-faint" aria-hidden>
                   <IconChevronRight size={16} />

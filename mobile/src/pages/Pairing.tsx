@@ -40,12 +40,12 @@ export function Pairing({
           这台设备已被吊销。手机上的密钥、缓存和待发的记录已经全部清空。要继续用，在电脑上重新生成配对码。
         </Bar>
       ) : null}
-      <div className="px-gutter py-3 text-[13px]">
+      <div className="px-gutter py-3 text-t5">
         <ol className="list-decimal space-y-1 pl-5 text-sub">
           <li>在家里电脑的终端里运行配对命令，它会显示一串 32 位的配对码，10 分钟内可用，只能用一次。</li>
           <li>把配对码照着输入到下面。</li>
         </ol>
-        <label className="mt-3 block text-caption text-sub" htmlFor="pair-code">
+        <label className="mt-3 block text-t5 text-sub" htmlFor="pair-code">
           配对码
         </label>
         <input
@@ -59,10 +59,10 @@ export function Pairing({
           spellCheck={false}
           inputMode="text"
           maxLength={40}
-          className="num mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-[13px]"
+          className="num mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-t5"
         />
-        <div className="mt-0.5 text-caption text-sub">已输入 {clean.length} / 32 位</div>
-        <label className="mt-3 block text-caption text-sub" htmlFor="pair-name">
+        <div className="mt-0.5 text-t5 text-sub">已输入 {clean.length} / 32 位</div>
+        <label className="mt-3 block text-t5 text-sub" htmlFor="pair-name">
           给这台手机起个名字（可不填，只用来在电脑上认出它）
         </label>
         <input
@@ -71,23 +71,23 @@ export function Pairing({
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={40}
-          className="mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-[13px]"
+          className="mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-t5"
         />
         <button
           type="button"
           data-testid="pair-submit"
           disabled={busy || clean.length === 0}
           onClick={() => void submit()}
-          className="mt-3 w-full rounded-btn border border-accent bg-accent py-2 text-[13px] text-on-accent disabled:opacity-45"
+          className="mt-3 w-full rounded-btn border border-accent bg-accent py-2 text-t5 text-on-accent disabled:bg-muted disabled:text-faint"
         >
           {busy ? '正在配对' : '配对'}
         </button>
         {error ? (
-          <p className="mt-2 text-[13px] text-amber" data-testid="pair-error" role="alert">
+          <p className="mt-2 text-t5 text-warn" data-testid="pair-error" role="alert">
             没有配对成功：{error}
           </p>
         ) : null}
-        <p className="mt-3 text-caption text-sub">配对码不会保存在手机上。这台手机的密钥在系统的密钥库里生成，拿不出来；手机丢了，在电脑上吊销这台设备即可。</p>
+        <p className="mt-3 text-t5 text-sub">配对码不会保存在手机上。这台手机的密钥在系统的密钥库里生成，拿不出来；手机丢了，在电脑上吊销这台设备即可。</p>
       </div>
     </div>
   )

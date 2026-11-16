@@ -363,7 +363,7 @@ describe('C11.1 审美（Judge C11 第 7 节）', () => {
     }
     const merged = screen.getAllByTestId('today-card').find((c) => c.dataset.merged === '1')!
     const small = Array.from(within(merged).getByTestId('counter-link').querySelectorAll('span')).find((s) => s.textContent === '未提供')!
-    expect(small.className).toContain('text-micro')
+    expect(small.className).toContain('text-t5')
     expect(small.className).toContain('text-sub')
   })
 

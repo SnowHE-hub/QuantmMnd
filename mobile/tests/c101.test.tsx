@@ -47,7 +47,8 @@ const THEMES = [
   ['浅色', LIGHT],
   ['深色', DARK],
 ] as const
-const BACKS = ['bg', 'surface', 'raised', 'muted', 'grey-soft', 'seg', 'accent-soft', 'amber-soft']
+// 设计第二轮：raised、grey-soft 两个底色已删；amber-soft 改名 warn-soft；新增 err-soft
+const BACKS = ['bg', 'surface', 'muted', 'seg', 'accent-soft', 'warn-soft', 'err-soft']
 
 describe('C10.1 对比度（Judge C-3、第 4 节）', () => {
   it('文字色 ink、sub、faint 在所有背景上都不小于 4.5:1（深浅两套）', () => {
@@ -64,18 +65,21 @@ describe('C10.1 对比度（Judge C-3、第 4 节）', () => {
       ['accent', 'bg'],
       ['accent', 'muted'],
       ['accent', 'accent-soft'],
-      ['accent', 'raised'],
-      ['amber', 'amber-soft'],
-      ['amber', 'surface'],
+      ['warn', 'warn-soft'],
+      ['warn', 'surface'],
+      ['warn', 'bg'],
+      ['warn', 'muted'],
       ['on-accent', 'accent'],
-      ['on-strong', 'strong'],
+      // 深色块（strong）已删：错误改成 err 色描边，块里的字是 ink 对 surface（上一条用例已查）
     ]
     for (const [name, t] of THEMES) for (const [fg, bg] of pairs) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 4.5]).toEqual([name, fg, bg, true])
   })
 
   it('图形色（分类色、强调色、中性条形、琥珀图形）对卡片底、页面底和条形轨道都不小于 3:1', () => {
     for (const [name, t] of THEMES) {
-      for (const fg of ['c1', 'c2', 'c3', 'c4', 'c5', 'accent', 'bar-neutral', 'amber-mark']) {
+      // 设计第二轮（规格 2.5）：系列色只画在卡片底（surface）上；强调色、中性条形、琥珀图形还会画在页面底和轨道上
+      for (const fg of ['s1', 's2', 's3', 's4']) expect([name, fg, contrast(t[fg], t.surface) >= 3]).toEqual([name, fg, true])
+      for (const fg of ['accent', 's-neutral', 'warn-mark', 'err']) {
         for (const bg of ['surface', 'bg', 'muted']) expect([name, fg, bg, contrast(t[fg], t[bg]) >= 3]).toEqual([name, fg, bg, true])
       }
     }
@@ -88,7 +92,7 @@ describe('C10.1 图形（Judge C-1、C-2、C-5，建议 4、5、6）', () => {
     render(<StockDetail {...props(EXAMPLE.OK)} ticker={exCode(50)} onBack={() => undefined} />)
     const bars = screen.getAllByTestId('driver-bar')
     expect(bars.length).toBeGreaterThan(3)
-    for (const x of bars) expect(x.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-bar-neutral')
+    for (const x of bars) expect(x.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-s-neutral')
     for (const p of screen.getAllByTestId('pillar')) {
       const outside = Array.from(p.querySelectorAll('*'))
         .filter((e) => !e.closest('details') && e.children.length === 0)
@@ -124,9 +128,9 @@ describe('C10.1 图形（Judge C-1、C-2、C-5，建议 4、5、6）', () => {
     const neg = bars.filter((b) => Number(b.getAttribute('data-value')) < 0)
     const pos = bars.filter((b) => Number(b.getAttribute('data-value')) > 0)
     expect([neg.length > 0, pos.length > 0]).toEqual([true, true])
-    for (const b of neg) expect(b.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-bar-neutral')
+    for (const b of neg) expect(b.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-s-neutral')
     for (const b of pos) expect(b.querySelector('[data-bar]')!.getAttribute('class')).toBe('fill-accent')
-    for (const [, t] of THEMES) expect(contrast(t['bar-neutral'], t.muted)).toBeGreaterThanOrEqual(3)
+    for (const [, t] of THEMES) expect(contrast(t['s-neutral'], t.muted)).toBeGreaterThanOrEqual(3)
   })
 
   it('不给分的一维：虚线空轨道用弱文字色（看得清），不用细线色', () => {
@@ -260,9 +264,9 @@ describe('C10.1 审美建议（Judge 第 8 节）', () => {
     expect(tiers.length).toBe(3)
     for (const c of tiers) {
       const line = within(c).getByTestId('tier-excess')
-      expect(line.className).toContain('text-body')
+      expect(line.className).toContain('text-t4')
       expect(line.textContent).toContain('是描述，不进入判定')
-      expect(c.querySelector('.text-display, .text-title')).toBeNull()
+      expect(c.querySelector('.text-t1, .text-t2')).toBeNull()
     }
   })
 

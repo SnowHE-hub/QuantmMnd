@@ -17,7 +17,7 @@ function v(x: number | null | undefined, digits = 3): string {
 function Empty({ value, note, testId }: { value: number | string | null; note: string | null; testId: string }) {
   if (value !== null) return <span className="num">{value}</span>
   return (
-    <span data-testid={testId} className="block rounded-[8px] border border-dashed border-line px-2 py-1 text-caption text-sub">
+    <span data-testid={testId} className="block rounded-inner border border-dashed border-line px-2 py-1 text-t5 text-sub">
       空着：{note ?? '服务器没有写原因'}
     </span>
   )
@@ -26,12 +26,12 @@ function Empty({ value, note, testId }: { value: number | string | null; note: s
 function RowCard({ r }: { r: ScoreRow }) {
   const bounds = r.look_boundaries ? Object.entries(r.look_boundaries).sort((a, b) => Number(a[0]) - Number(b[0])) : []
   return (
-    <Card testId="score-row" className="text-caption">
+    <Card testId="score-row" className="text-t5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-section text-ink">{r.object}</span>
-        <span className="num shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-caption text-sub">期限 {r.horizon ?? '—'}</span>
+        <span className="text-t3 font-medium text-ink">{r.object}</span>
+        <span className="num shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-t5 text-sub">期限 {r.horizon ?? '—'}</span>
       </div>
-      <table className="mt-2 w-full border-collapse text-caption">
+      <table className="mt-2 w-full border-collapse text-t5">
         <tbody>
           <tr>
             <td className="w-[92px] border-t border-line py-2 align-top text-sub">档位</td>
@@ -104,8 +104,8 @@ export function Scoreboard({ bundle, clock, sync, localZone }: { bundle: Bundle;
             ) : (
               <div data-testid="not-available">
                 {d.not_available.map((x) => (
-                  <div key={x.object} className="mx-gutter my-2 rounded-btn bg-surface px-4 py-3 text-caption shadow-card">
-                    <span className="font-semibold text-ink">{x.object}</span>
+                  <div key={x.object} className="mx-gutter my-2 rounded-btn bg-surface px-4 py-3 text-t5 shadow-e1">
+                    <span className="text-ink">{x.object}</span>
                     <span className="text-sub">：{x.reason}</span>
                   </div>
                 ))}

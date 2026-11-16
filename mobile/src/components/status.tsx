@@ -23,8 +23,8 @@ export function StatusPill({ text, tone }: { text: string; tone?: 'grey' | 'ambe
       data-testid="pill"
       data-tone={t}
       className={
-        'mr-1 inline-flex items-center whitespace-nowrap rounded-full px-2 py-px align-[1px] text-micro font-medium ' +
-        (t === 'amber' ? 'bg-amber-soft text-amber' : 'bg-grey-soft text-sub')
+        'mr-1 inline-flex items-center whitespace-nowrap rounded-tag px-1.5 py-px align-[1px] text-micro ' +
+        (t === 'amber' ? 'bg-warn-soft text-warn' : 'bg-muted text-sub')
       }
     >
       {text}
@@ -42,9 +42,9 @@ export function StatusTag({ status, asOf, reason }: { status: Status; asOf?: str
 type BarTone = 'amber' | 'strong' | 'fix'
 
 const BAR_STYLE: Record<BarTone, { box: string; icon: string; title: string }> = {
-  fix: { box: 'bg-grey-soft text-sub', icon: 'text-faint', title: 'text-ink' },
-  amber: { box: 'bg-amber-soft text-ink', icon: 'text-amber', title: 'text-amber' },
-  strong: { box: 'bg-strong text-on-strong', icon: 'text-on-strong', title: 'text-on-strong' },
+  fix: { box: 'bg-muted text-sub', icon: 'text-faint', title: 'text-ink' },
+  amber: { box: 'bg-warn-soft text-ink', icon: 'text-warn', title: 'text-warn' },
+  strong: { box: 'border-1.5 border-err bg-surface text-ink', icon: 'text-ink', title: 'text-ink' },
 }
 
 /** 提示条的默认图标：出了问题是叉，要留意是三角，说明是 i */
@@ -56,12 +56,12 @@ export function Bar({ tone, children, testId, title, icon }: { tone: BarTone; ch
   const Glyph = BAR_ICON[tone]
   const glyph = icon ?? <Glyph size={18} />
   return (
-    <div role="status" data-testid={testId} data-tone={tone} className={`mx-gutter my-2 flex gap-2.5 rounded-btn px-3.5 py-3 text-caption ${s.box}`}>
+    <div role="status" data-testid={testId} data-tone={tone} className={`mx-gutter my-2 flex gap-2.5 rounded-btn px-3.5 py-3 text-t5 ${s.box}`}>
       <span data-icon={icon ? 'custom' : tone === 'strong' ? 'cross' : tone === 'amber' ? 'alert' : 'info'} className={`mt-px shrink-0 ${s.icon}`}>
         {glyph}
       </span>
       <div className="min-w-0 flex-1">
-        {title ? <div className={`mb-0.5 text-[13px] font-semibold leading-5 ${s.title}`}>{title}</div> : null}
+        {title ? <div className={`mb-0.5 text-t5 ${s.title}`}>{title}</div> : null}
         <div>{children}</div>
       </div>
     </div>
@@ -93,14 +93,14 @@ export function OfflineBar({ sync, localZone }: { sync: SyncState; localZone?: s
 /** 空状态：必须写出为什么没有，以及系统是否正常。 */
 export function EmptyState({ title, lead, reasons }: { title: string; lead?: string; reasons: string[] }) {
   return (
-    <div data-testid="empty-state" className="mx-gutter my-3 rounded-card bg-surface px-5 py-6 text-center shadow-card">
+    <div data-testid="empty-state" className="mx-gutter my-3 rounded-card bg-surface px-5 py-6 text-center shadow-e1">
       <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent">
         <IconInbox size={24} />
       </span>
-      <b className="mb-1 block text-section">{title}</b>
-      {lead ? <span className="text-caption text-sub">{lead}</span> : null}
+      <span className="mb-1 block text-t3 font-medium">{title}</span>
+      {lead ? <span className="text-t5 text-sub">{lead}</span> : null}
       {reasons.length > 0 ? (
-        <ul className="mx-auto mt-3 max-w-[290px] space-y-1.5 text-left text-caption text-sub">
+        <ul className="mx-auto mt-3 max-w-[290px] space-y-1.5 text-left text-t5 text-sub">
           {reasons.map((r) => (
             <li key={r} className="flex gap-2">
               <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
@@ -143,15 +143,15 @@ export function ErrorState({
       <Bar tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'fix'} title={ERROR_HEAD[kind]}>
         {barText ?? '这部分内容没有显示。不拿旧内容顶替。'}
       </Bar>
-      <div className="mx-gutter my-2 rounded-card bg-surface px-4 py-3.5 shadow-card">
+      <div className="mx-gutter my-2 rounded-card bg-surface px-4 py-3.5 shadow-e1">
         <div className="flex items-start gap-2.5">
-          <span className={`mt-0.5 shrink-0 ${kind === 'failed' ? 'text-ink' : kind === 'missing' ? 'text-amber' : 'text-faint'}`}>{icon}</span>
-          <div className="min-w-0 flex-1 text-body font-semibold">
+          <span className={`mt-0.5 shrink-0 ${kind === 'failed' ? 'text-ink' : kind === 'missing' ? 'text-warn' : 'text-faint'}`}>{icon}</span>
+          <div className="min-w-0 flex-1 text-t4">
             <StatusPill text={ERROR_TITLE[kind]} />
             {reason}
           </div>
         </div>
-        {detail ? <p className="mb-0 mt-2 break-all text-caption text-sub">{detail}</p> : null}
+        {detail ? <p className="mb-0 mt-2 break-all text-t5 text-sub">{detail}</p> : null}
         {children ? <div className="mt-1.5">{children}</div> : null}
       </div>
     </div>
@@ -173,8 +173,8 @@ export function SectionStateRow({
 }) {
   if (status === 'ok') return null
   return (
-    <div data-testid="section-state" className="mx-gutter my-1.5 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-caption text-sub">
-      <span className="mt-px shrink-0 text-amber">
+    <div data-testid="section-state" className="mx-gutter my-1.5 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-t5 text-sub">
+      <span className="mt-px shrink-0 text-warn">
         <IconAlert size={16} />
       </span>
       <span>
@@ -189,9 +189,9 @@ export function SectionStateRow({
 /** 状态小图标：形状和颜色一起区分，不靠红绿。正常是实心圆，留意是三角，出问题是叉，未知是空心圆 */
 export function Dot({ tone }: { tone: 'normal' | 'amber' | 'strong' | 'grey' }) {
   const glyph = tone === 'normal' ? '●' : tone === 'amber' ? '▲' : tone === 'strong' ? '✕' : '○'
-  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-amber-mark' : tone === 'strong' ? 'font-bold text-ink' : 'text-faint'
+  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-warn-mark' : tone === 'strong' ? ' text-ink' : 'text-faint'
   return (
-    <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-1.5 inline-block w-3 text-center text-[10px] ${cls}`}>
+    <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-1.5 inline-block w-3 text-center text-t5 ${cls}`}>
       {glyph}
     </span>
   )

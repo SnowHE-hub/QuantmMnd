@@ -68,7 +68,7 @@ const TABS: { id: Tab; text: string }[] = [
 /** 一个标签里的几页之间切换的那一排按钮 */
 function SubTabs<T extends string>({ items, value, onChange, prefix = 'sub' }: { items: [T, string][]; value: T; onChange: (v: T) => void; prefix?: string }) {
   return (
-    <div className="mx-gutter mt-3 flex gap-1 rounded-btn bg-grey-soft p-1">
+    <div className="mx-gutter mt-3 flex gap-1 rounded-btn bg-muted p-1">
       {items.map(([id, text]) => (
         <button
           key={id}
@@ -76,7 +76,7 @@ function SubTabs<T extends string>({ items, value, onChange, prefix = 'sub' }: {
           aria-pressed={value === id}
           data-testid={`${prefix}-${id}`}
           onClick={() => onChange(id)}
-          className={'min-h-11 flex-1 rounded-[9px] py-1.5 text-center text-[13px] transition-colors ' + (value === id ? 'bg-seg font-semibold text-ink shadow-card' : 'text-sub')}
+          className={'min-h-11 flex-1 rounded-inner py-1.5 text-center text-t5 transition-colors ' + (value === id ? 'bg-seg text-ink shadow-e1' : 'text-sub')}
         >
           {text}
         </button>
@@ -423,7 +423,7 @@ export function Shell({
           </ErrorBoundary>
         ) : null}
       </main>
-      <nav className="flex border-t border-line bg-surface px-1 pb-[env(safe-area-inset-bottom)] shadow-float">
+      <nav className="flex border-t border-line bg-surface px-1 pb-[env(safe-area-inset-bottom)] shadow-e2">
         {tabs.map((t) => {
           const on = t.id === tab
           const Icon = TAB_ICON[t.id]
@@ -437,7 +437,7 @@ export function Shell({
                 setStock(null)
                 setTab(t.id)
               }}
-              className={'flex flex-1 flex-col items-center gap-0.5 pb-2 pt-1.5 text-micro ' + (on ? 'font-semibold text-accent' : 'text-faint')}
+              className={'flex flex-1 flex-col items-center gap-0.5 pb-2 pt-1.5 text-micro ' + (on ? 'text-accent' : 'text-faint')}
             >
               <span aria-hidden className={'flex h-7 w-12 items-center justify-center rounded-full transition-colors ' + (on ? 'bg-accent-soft' : '')}>
                 <Icon size={21} strokeWidth={on ? 2.1 : 1.7} />
@@ -502,9 +502,9 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
           data-testid="example-chip"
           aria-expanded={showExample}
           onClick={() => setShowExample(!showExample)}
-          className="inline-flex min-h-11 items-center gap-2 text-micro text-sub"
+          className="inline-flex min-h-11 items-center gap-2 text-t5 text-sub"
         >
-          <span className="rounded-full bg-amber-soft px-2.5 py-0.5 font-semibold text-amber">示例</span>
+          <span className="inline-flex h-5 items-center rounded-tag border border-faint px-1.5 text-micro text-sub">示例</span>
           <span>
             {sc.label} · 北京 {beijingMdhm(now)}
           </span>
@@ -553,13 +553,13 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
                 type="button"
                 aria-pressed={s.id === scenarioId}
                 onClick={() => onScenario(s.id)}
-                className={'min-h-11 rounded-full border px-3 py-1 text-caption ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
+                className={'min-h-11 rounded-full border px-3 py-1 text-t5 ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 px-gutter py-2 text-caption text-sub">
+          <div className="flex flex-wrap items-center gap-2 px-gutter py-2 text-t5 text-sub">
             <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-full border border-line bg-surface px-3 py-1 text-ink" data-testid="toggle-online">
               {sync.online ? '示例：断开联网' : '示例：恢复联网'}
             </button>
@@ -575,7 +575,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
             </button>
             <span data-testid="queue-count">待发 {queued} 条</span>
           </div>
-          <p className="px-gutter py-2 text-caption text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
+          <p className="px-gutter py-2 text-t5 text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
         </>
       )}
     />
@@ -849,12 +849,12 @@ export function LiveApp({
               data-testid="sync-now"
               disabled={state.syncing}
               onClick={() => void session.syncNow()}
-              className="w-full rounded-btn bg-accent py-2.5 text-body font-semibold text-on-accent disabled:opacity-45"
+              className="w-full rounded-btn bg-accent py-2.5 text-t4 text-on-accent disabled:bg-muted disabled:text-faint"
             >
               {state.syncing ? '正在同步' : '现在同步'}
             </button>
           </div>
-          <p className="px-gutter py-2 text-caption text-sub">
+          <p className="px-gutter py-2 text-t5 text-sub">
             版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。提醒、使用镜、重新配对在"设置"里。
           </p>
         </>

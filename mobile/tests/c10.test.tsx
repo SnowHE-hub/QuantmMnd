@@ -71,12 +71,14 @@ describe('C10 颜色令牌', () => {
     let same = 0
     let inverted = 0
     for (const k of Object.keys(LIGHT)) {
+      // 设计第二轮（规格 2.5）：条内文字色 on-s1…on-s4 两套主题规定同值（白或深），不算“同一套”
+      if (/^on-s[1-4]$/.test(k)) continue
       if (LIGHT[k] === DARK[k]) same += 1
       if (inv(LIGHT[k]) === DARK[k]) inverted += 1
     }
     expect([same, inverted]).toEqual([0, 0])
-    // 三层背景：页面底色、卡片、强调块，各不相同
-    for (const t of [LIGHT, DARK]) expect(new Set([t.bg, t.surface, t.raised]).size).toBe(3)
+    // 三层背景：页面底色、卡片、卡片里的浅底，各不相同（设计第二轮删掉了蓝底强调块 raised）
+    for (const t of [LIGHT, DARK]) expect(new Set([t.bg, t.surface, t.muted]).size).toBe(3)
   })
 
   it('不用红绿：深浅两套的每个颜色，OKLab 色相都不在红区或绿区（有彩度时）', () => {
@@ -85,7 +87,8 @@ describe('C10 颜色令牌', () => {
         // C12（裁决补充 D3'）：浮动盈亏照 A 股习惯红涨绿跌，是唯一的例外；只许 money.tsx 用，并且带 +/− 号（tests/c12.test.tsx）
         if (k === 'pnl-up' || k === 'pnl-down') continue
         const [hue, c] = hueChroma(h)
-        const red = c > 0.05 && (hue < 45 || hue > 330)
+        // 设计第二轮（规格 2.8）：红区改成 0° 到 60° 和 350° 以上（分类色板的品红 s3 在 335°/348°，不算红）；绿区不变
+        const red = c > 0.05 && (hue < 60 || hue > 350)
         const green = c > 0.05 && hue > 110 && hue < 180
         expect([name, k, h, red, green]).toEqual([name, k, h, false, false])
       }
@@ -94,9 +97,9 @@ describe('C10 颜色令牌', () => {
 
   it('分类色板：深浅两套各 5 色，任意两色（不只相邻）在正常和三种色盲模拟下 OKLab 距离（乘 100）都不小于 8', () => {
     for (const [name, t] of [['浅色', LIGHT], ['深色', DARK]] as const) {
-      const keys = ['c1', 'c2', 'c3', 'c4', 'c5']
+      const keys = ['s1', 's2', 's3', 's4', 's-neutral']
       expect(keys.every((k) => Boolean(t[k]))).toBe(true)
-      expect(t.c6).toBeUndefined()
+      expect(t.s5).toBeUndefined()
       for (const k of ['none', 'protan', 'deutan', 'tritan']) {
         for (let i = 0; i < keys.length; i++) {
           for (let j = i + 1; j < keys.length; j++) {
@@ -230,8 +233,8 @@ describe('C10 图形和数字一致', () => {
   it('堆叠条超过四段：前四段各一色，其余并成一段（c5），值是合计', () => {
     const items = Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `示例${i}`, value: 10 + i }))
     const parts = stackParts(items)
-    expect(parts.map((p) => p.cls)).toEqual(['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5'])
-    expect(parts.map((p) => p.fill)).toEqual(['fill-c1', 'fill-c2', 'fill-c3', 'fill-c4', 'fill-c5'])
+    expect(parts.map((p) => p.cls)).toEqual(['bg-s1', 'bg-s2', 'bg-s3', 'bg-s4', 'bg-s-neutral'])
+    expect(parts.map((p) => p.fill)).toEqual(['fill-s1', 'fill-s2', 'fill-s3', 'fill-s4', 'fill-s-neutral'])
     expect(parts[4]).toMatchObject({ key: '__rest', label: '其余 4 只', value: 14 + 15 + 16 + 17 })
   })
 

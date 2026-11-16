@@ -15,9 +15,9 @@ export function barPct(value: number, max: number): number {
 
 /** 分类色板：只给图形用。前 4 段各用一色；更多的并成"其余"，用 c5。
  *  cls 给色块（bg-*），fill 给 SVG（fill-*），两者是同一个令牌 */
-export const SERIES = ['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4'] as const
-export const SERIES_REST = 'bg-c5'
-const FILL: Record<string, string> = { 'bg-c1': 'fill-c1', 'bg-c2': 'fill-c2', 'bg-c3': 'fill-c3', 'bg-c4': 'fill-c4', 'bg-c5': 'fill-c5' }
+export const SERIES = ['bg-s1', 'bg-s2', 'bg-s3', 'bg-s4'] as const
+export const SERIES_REST = 'bg-s-neutral'
+const FILL: Record<string, string> = { 'bg-s1': 'fill-s1', 'bg-s2': 'fill-s2', 'bg-s3': 'fill-s3', 'bg-s4': 'fill-s4', 'bg-s-neutral': 'fill-s-neutral' }
 
 const f = (x: number) => `${x}%`
 
@@ -28,7 +28,7 @@ export function HBar({ value, max, label, testId = 'hbar', thin = false, tone = 
   return (
     <svg role="img" aria-label={label} data-testid={testId} data-value={value} data-max={max} width="100%" height={h} className="block">
       <rect x="0" y="0" width="100%" height={h} rx={h / 2} className="fill-muted" />
-      <rect data-bar x="0" y="0" width={f(pct)} height={h} rx={h / 2} className={tone === 'neutral' ? 'fill-bar-neutral' : 'fill-accent'} />
+      <rect data-bar x="0" y="0" width={f(pct)} height={h} rx={h / 2} className={tone === 'neutral' ? 'fill-s-neutral' : 'fill-accent'} />
     </svg>
   )
 }
@@ -48,7 +48,7 @@ export function EmptyTrack({ label }: { label: string }) {
  * neutral：正负都用实心中性色，只靠方向区分（子项贡献用它，免得和分数条混淆）。不用红绿。
  */
 export function negFill(tone: 'accent' | 'neutral', pos: boolean): string {
-  return tone === 'accent' && pos ? 'fill-accent' : 'fill-bar-neutral'
+  return tone === 'accent' && pos ? 'fill-accent' : 'fill-s-neutral'
 }
 
 export function DivergingBar({ value, maxAbs, label, testId = 'dbar', tone = 'accent' }: { value: number; maxAbs: number; label: string; testId?: string; tone?: 'accent' | 'neutral' }) {
@@ -129,8 +129,8 @@ export function Swatch({ cls }: { cls: string }) {
 export function NumbersTable({ head, rows, testId = 'numbers' }: { head: string[]; rows: ReactNode[][]; testId?: string }) {
   return (
     <details data-testid={testId} className="group mt-2">
-      <summary className="inline-flex min-h-11 cursor-pointer select-none list-none items-center text-caption font-medium text-accent">查看数字</summary>
-      <table className="num mt-2 w-full border-collapse text-caption">
+      <summary className="inline-flex min-h-11 cursor-pointer select-none list-none items-center text-t5 font-medium text-accent">查看数字</summary>
+      <table className="num mt-2 w-full border-collapse text-t5">
         <thead>
           <tr className="text-sub">
             {head.map((h, i) => (

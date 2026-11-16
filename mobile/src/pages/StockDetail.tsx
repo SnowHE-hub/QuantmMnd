@@ -45,21 +45,21 @@ function OnList({ x }: { x: StockOnList }) {
   const composite = typeof d.composite === 'number' ? d.composite : null
   const rows = DETAIL_LABELS.map(([k, label, f]) => [label, f(d[k])] as const).filter(([, v]) => v !== null)
   return (
-    <Card testId="on-list" className="text-body">
+    <Card testId="on-list" className="text-t4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-section text-ink">{x.title}</span>
-        <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-caption text-sub">
+        <span className="text-t3 font-medium text-ink">{x.title}</span>
+        <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-t5 text-sub">
           {actionText(x.action) ?? '—'} · {x.freeze_state}
         </span>
       </div>
       <p className="mb-0 mt-1.5 text-ink">{x.rationale ?? '冻结卡片上没有写理由'}</p>
-      <p className="num mb-0 mt-1.5 text-caption text-sub">
+      <p className="num mb-0 mt-1.5 text-t5 text-sub">
         {rows.map(([l, v]) => `${l} ${v}`).join(' · ')}
         {rows.length > 0 ? ' · ' : ''}证据 {x.evidence_count} 条
       </p>
       {composite !== null ? (
-        <p className="num mb-0 mt-2 flex items-center gap-1 text-caption text-ink" data-testid="list-composite">
-          合成分 <b className="text-section">{num(composite)}</b> <span className="text-sub">（等权占位，见下方四维拆解）</span>
+        <p className="num mb-0 mt-2 flex items-center gap-1 text-t5 text-ink" data-testid="list-composite">
+          合成分 <span className="text-t3 font-medium">{num(composite)}</span> <span className="text-sub">（等权占位，见下方四维拆解）</span>
         </p>
       ) : null}
     </Card>
@@ -79,19 +79,19 @@ function Dim({ d, maxC, signed }: { d: PillarDim; maxC: number; signed: boolean 
   return (
     <div data-testid="pillar" className="border-b border-line py-3 last:border-b-0">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-body font-semibold text-ink">{d.name}</span>
-        <span className="num text-caption text-sub">
-          <b className="mr-1 text-section text-ink">{d.score === null ? '不给分' : `${num(d.score)} 分`}</b>· {cover}
+        <span className="text-t4 text-ink">{d.name}</span>
+        <span className="num text-t5 text-sub">
+          <span className="mr-1 text-t3 font-medium text-ink">{d.score === null ? '不给分' : `${num(d.score)} 分`}</span>· {cover}
         </span>
       </div>
       <div className="mt-1.5">
         {d.score !== null ? <HBar value={d.score} max={100} label={`${d.name} ${num(d.score)} 分（满分 100）`} testId="pillar-bar" /> : <EmptyTrack label={`${d.name} 不给分`} />}
       </div>
-      {d.score === null ? <p className="mb-0 mt-1.5 text-caption text-amber">{d.reason ?? '这一维没有分，电脑没有写原因'}</p> : null}
+      {d.score === null ? <p className="mb-0 mt-1.5 text-t5 text-warn">{d.reason ?? '这一维没有分，电脑没有写原因'}</p> : null}
       {d.drivers.length > 0 ? (
         <div className="mt-2.5 space-y-1.5" data-testid="drivers">
           {d.drivers.map((x) => (
-            <div key={x.feature} className="num grid grid-cols-[52px_1fr_auto] items-center gap-2 text-caption">
+            <div key={x.feature} className="num grid grid-cols-[52px_1fr_auto] items-center gap-2 text-t5">
               <span className="truncate text-sub">{x.feature}</span>
               {signed ? (
                 <DivergingBar value={x.contribution} maxAbs={maxC} tone="neutral" label={`${x.feature} 贡献 ${x.contribution.toFixed(1)}`} testId="driver-bar" />
@@ -109,7 +109,7 @@ function Dim({ d, maxC, signed }: { d: PillarDim; maxC: number; signed: boolean 
           />
         </div>
       ) : d.score !== null ? (
-        <p className="mb-0 mt-1.5 text-caption text-sub">没有驱动子项</p>
+        <p className="mb-0 mt-1.5 text-t5 text-sub">没有驱动子项</p>
       ) : null}
     </div>
   )
@@ -117,8 +117,8 @@ function Dim({ d, maxC, signed }: { d: PillarDim; maxC: number; signed: boolean 
 
 function Layer({ title, testId, children }: { title: string; testId: string; children: React.ReactNode }) {
   return (
-    <Card testId={testId} className="text-body">
-      <div className="text-section text-ink">{title}</div>
+    <Card testId={testId} className="text-t4">
+      <div className="text-t3 font-medium text-ink">{title}</div>
       <div className="mt-1.5 space-y-1 text-ink">{children}</div>
     </Card>
   )
@@ -133,10 +133,10 @@ function Body({ d }: { d: StockDoc }) {
   const signed = dims.some((x) => x.drivers.some((y) => y.contribution < 0))
   return (
     <>
-      <div className="flex flex-wrap gap-1.5 px-gutter pt-1 text-caption text-sub" data-testid="stock-head">
-        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p?.industry_sw_l1 ?? '行业：没有四维数据'}</span>
-        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-card">{p ? '在研究池' : '研究池：见下方原因'}</span>
-        <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-card">决策日 {d.decision_date}</span>
+      <div className="flex flex-wrap gap-1.5 px-gutter pt-1 text-t5 text-sub" data-testid="stock-head">
+        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-e1">{p?.industry_sw_l1 ?? '行业：没有四维数据'}</span>
+        <span className="rounded-full bg-surface px-2.5 py-0.5 shadow-e1">{p ? '在研究池' : '研究池：见下方原因'}</span>
+        <span className="num rounded-full bg-surface px-2.5 py-0.5 shadow-e1">决策日 {d.decision_date}</span>
       </div>
 
       <div data-testid="sec-why" className="scroll-mt-16">
@@ -157,24 +157,24 @@ function Body({ d }: { d: StockDoc }) {
           <Card>
             <div className="flex items-end justify-between gap-3">
               <div>
-                <div className="text-caption text-sub">四维合成分</div>
-                <div className="num text-display text-ink" data-testid="composite">
+                <div className="text-t5 text-sub">四维合成分</div>
+                <div className="num text-t1 text-ink" data-testid="composite">
                   {num(p.composite_eqw)}
                   <span className="ml-2 align-middle">
                     <StatusPill text={EQW} tone="grey" />
                   </span>
                 </div>
               </div>
-              <span className="pb-1.5 text-micro text-faint">满分 100</span>
+              <span className="pb-1.5 text-t5 text-faint">满分 100</span>
             </div>
-            {p.composite_note && !sameAsEqw(p.composite_note) ? <p className="mb-1 mt-1 text-caption text-sub">{p.composite_note}</p> : null}
+            {p.composite_note && !sameAsEqw(p.composite_note) ? <p className="mb-1 mt-1 text-t5 text-sub">{p.composite_note}</p> : null}
             <div className="mt-1">
               {dims.map((x) => (
                 <Dim key={x.name} d={x} maxC={maxC} signed={signed} />
               ))}
             </div>
             {maxC > 0 ? (
-              <p className="mb-0 mt-2 text-micro text-sub" data-testid="driver-note">
+              <p className="mb-0 mt-2 text-t5 text-sub" data-testid="driver-note">
                 {signed ? '子项贡献整页同一刻度，零在中间：条形朝右是正贡献，朝左是负贡献。' : '子项贡献整页同一刻度，都从零开始（这一页没有负贡献）。'}特征的常规方向不画在条上，见各维的"查看数字"。
               </p>
             ) : null}
@@ -193,16 +193,16 @@ function Body({ d }: { d: StockDoc }) {
         <SecTitle>三、什么能证明这是错的</SecTitle>
       </div>
       <Layer title="系统层" testId="layer-system">
-        {d.wrong_if.system.length === 0 ? <p className="m-0 text-amber">系统层没有给出内容，电脑没有写原因。</p> : d.wrong_if.system.map((t) => <p key={t} className="m-0">{t}</p>)}
+        {d.wrong_if.system.length === 0 ? <p className="m-0 text-warn">系统层没有给出内容，电脑没有写原因。</p> : d.wrong_if.system.map((t) => <p key={t} className="m-0">{t}</p>)}
       </Layer>
       <Layer title="个股层" testId="layer-stock">
         {s.veto === null ? (
-          <p className="m-0 text-amber">否决规则：{s.veto_note ?? '给不出，电脑没有写原因'}</p>
+          <p className="m-0 text-warn">否决规则：{s.veto_note ?? '给不出，电脑没有写原因'}</p>
         ) : (
           <>
             <p className="m-0">否决规则命中：{s.veto.hits.length === 0 ? '无' : s.veto.hits.map((h) => h.name).join('、')}</p>
             <p className="m-0" data-testid="veto-unknown">无法核查：{s.veto.unknown.length === 0 ? '无' : s.veto.unknown.map((h) => h.name).join('、')}</p>
-            {s.veto.note ? <p className="m-0 text-caption text-sub">{s.veto.note}</p> : null}
+            {s.veto.note ? <p className="m-0 text-t5 text-sub">{s.veto.note}</p> : null}
           </>
         )}
         <p className="m-0">覆盖率不足的维度：{s.thin_pillars.length === 0 ? (p === null ? '没有四维拆解，给不出' : '无') : s.thin_pillars.join('、')}</p>
@@ -210,7 +210,7 @@ function Body({ d }: { d: StockDoc }) {
         <p className="m-0">大脑标记：{s.brain.length === 0 ? '无' : s.brain.map((b) => [actionText(b.action), b.rationale].filter(Boolean).join('：')).join('；')}</p>
       </Layer>
       <Layer title="价位层" testId="layer-price">
-        {d.wrong_if.price === null || d.wrong_if.price === undefined ? <p className="m-0 text-amber">{d.wrong_if.price_note ?? '没有价位层，电脑没有写原因'}</p> : <p className="m-0">价位层有内容，但这一版手机不显示价位。</p>}
+        {d.wrong_if.price === null || d.wrong_if.price === undefined ? <p className="m-0 text-warn">{d.wrong_if.price_note ?? '没有价位层，电脑没有写原因'}</p> : <p className="m-0">价位层有内容，但这一版手机不显示价位。</p>}
       </Layer>
       {d.wrong_if.mine_note ? <Note>我的层：{d.wrong_if.mine_note}</Note> : null}
 
@@ -251,7 +251,7 @@ export function StockDetail({
     <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''}>
       {/* C11.1（Judge C11 审美 5）：返回和这只票的名称、代码吸顶；从"反方"进来滚到第三节时也看得到是哪只票（各节留 64px 的偏移） */}
       <div data-testid="stock-sticky" className="sticky top-0 z-10 flex min-h-12 items-center gap-1 border-b border-line bg-bg pr-gutter">
-        <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 inline-flex min-h-11 min-w-11 shrink-0 items-center gap-0.5 rounded-full px-2.5 text-body font-medium text-accent">
+        <button type="button" onClick={onBack} data-testid="stock-back" className="ml-1 inline-flex min-h-11 min-w-11 shrink-0 items-center gap-0.5 rounded-full px-2.5 text-t4 font-medium text-accent">
           <IconChevronLeft size={18} /> 返回
         </button>
         <span aria-hidden className="min-w-0 truncate">

@@ -27,7 +27,7 @@ export function stepTone(s: HealthStep): 'normal' | 'amber' | 'strong' | 'grey' 
 
 function StepRow({ s, localZone }: { s: HealthStep; localZone?: string }) {
   return (
-    <div data-testid="health-step" data-step={s.id} className="border-b border-line px-4 py-3 text-body last:border-b-0">
+    <div data-testid="health-step" data-step={s.id} className="border-b border-line px-4 py-3 text-t4 last:border-b-0">
       <div className="flex items-start justify-between gap-3">
         <span className="flex min-w-0 items-start">
           <span className="mt-[3px]">
@@ -41,10 +41,10 @@ function StepRow({ s, localZone }: { s: HealthStep; localZone?: string }) {
             ))}
           </span>
         </span>
-        <span className="num shrink-0 text-right text-caption text-sub">{arrived(s, localZone)}</span>
+        <span className="num shrink-0 text-right text-t5 text-sub">{arrived(s, localZone)}</span>
       </div>
-      {s.reason ? <div className="ml-[18px] mt-1 break-all text-caption text-sub">原话：{s.reason}</div> : null}
-      <div className="num ml-[18px] mt-0.5 text-micro text-faint">
+      {s.reason ? <div className="ml-[18px] mt-1 break-all text-t5 text-sub">原话：{s.reason}</div> : null}
+      <div className="num ml-[18px] mt-0.5 text-t5 text-faint">
         截至 {md(s.as_of)} · 应到 {md(s.expected_as_of)}
       </div>
     </div>
@@ -73,29 +73,29 @@ export function Health({ bundle, clock, sync, localZone }: { bundle: Bundle; clo
           const exempt = d.steps.filter((s) => d.exempt_not_ok.includes(s.id))
           const counted = d.steps.filter((s) => !d.exempt_not_ok.includes(s.id))
           const tone = counted.some((s) => s.status === 'failed') ? 'strong' : counted.some((s) => s.status !== 'ok') || d.stale_trading_days > 0 ? 'amber' : 'normal'
-          const box = tone === 'strong' ? 'bg-strong text-on-strong' : tone === 'amber' ? 'bg-amber-soft text-ink' : 'bg-raised text-ink'
+          const box = tone === 'strong' ? 'border-1.5 border-err bg-surface text-ink' : tone === 'amber' ? 'bg-warn-soft text-ink' : 'bg-muted text-ink'
           const nOk = counted.filter((s) => s.status === 'ok').length
           const quota = quotaLine(d)
           return (
             <>
-              <div className={`mx-gutter mt-2 rounded-card p-4 shadow-card ${box}`} data-testid="health-overall" data-tone={tone}>
+              <div className={`mx-gutter mt-2 rounded-card p-4 shadow-e1 ${box}`} data-testid="health-overall" data-tone={tone}>
                 <div className="flex items-center gap-3">
                   <span
                     aria-hidden
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${tone === 'strong' ? 'bg-on-strong text-strong' : tone === 'amber' ? 'bg-surface text-amber' : 'bg-surface text-accent'}`}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${tone === 'strong' ? 'bg-surface text-err' : tone === 'amber' ? 'bg-surface text-warn' : 'bg-surface text-accent'}`}
                   >
                     {tone === 'strong' ? <IconCross size={24} /> : tone === 'amber' ? <IconAlert size={24} /> : <IconCheck size={24} strokeWidth={2.4} />}
                   </span>
                   <div className="min-w-0">
-                    <div className={`text-caption ${tone === 'strong' ? 'text-on-strong' : 'text-sub'}`}>整体结论</div>
-                    <div className="text-title">{d.overall}</div>
+                    <div className={`text-t5 ${tone === 'strong' ? 'text-ink' : 'text-sub'}`}>整体结论</div>
+                    <div className="text-t2">{d.overall}</div>
                   </div>
                 </div>
-                <div className={`num mt-3 text-caption ${tone === 'strong' ? 'text-on-strong' : 'text-sub'}`}>
+                <div className={`num mt-3 text-t5 ${tone === 'strong' ? 'text-ink' : 'text-sub'}`}>
                   数据日 {md(d.data_date)} · 应到 {md(d.expected_data_date)}
                   {d.stale_trading_days > 0 ? ` · 落后 ${d.stale_trading_days} 个交易日` : ''}
                 </div>
-                <div className={`num mt-0.5 text-caption ${tone === 'strong' ? 'text-on-strong' : 'text-sub'}`}>
+                <div className={`num mt-0.5 text-t5 ${tone === 'strong' ? 'text-ink' : 'text-sub'}`}>
                   计入结论的环节 {nOk}/{counted.length} 个正常
                 </div>
               </div>
