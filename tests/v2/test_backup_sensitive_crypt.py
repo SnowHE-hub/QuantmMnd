@@ -1487,7 +1487,8 @@ def test_a_baseline_whose_backup_was_deleted_by_hand_explains_the_way_out(world)
     shutil.rmtree(_base(tmp) / "2026-11-14")                                                      # 站长手动删掉了基线当天的备份
     r = _run(tmp, "--date", "2026-11-15", "--keep", "5")
     assert r.returncode == 9 and "baseline_invalid" in _state(tmp)["reset"]
-    assert "不是任何一份现存有效备份的日期" in r.stderr and "--accept-reset" in r.stderr
+    line = next(ln for ln in r.stderr.splitlines() if "不是任何一份现存有效备份的日期" in ln)   # 说明要写在这一行里（Z06）
+    assert "手动删掉了基线当天的备份" in line and "--accept-reset" in line, line
     assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-15", "--keep", "5").returncode == 0
     assert _run(tmp, "--date", "2026-11-16", "--keep", "5").returncode == 0
 
