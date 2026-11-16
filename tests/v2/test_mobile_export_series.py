@@ -306,12 +306,12 @@ def test_range_guard_refuses_anything_that_is_not_a_ratio():
 
 @pytest.mark.parametrize("label", ["meta_base_wrong", "summary_account", "summary_control", "tier_dates", "ledger_older", "no_ledger", "no_index",
                                    "index_gap", "bad_trades", "daily_older", "summary_dd", "summary_control_dd", "summary_full",
-                                   "summary_full_missing", "summary_full_extra", "key_newline"])
+                                   "summary_full_missing", "summary_full_extra", "key_newline", "first_day_trade", "first_day_level"])
 def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(world, label):
     led = world.data_root / "ledger"
     pcp = world.data_root / "v2/paper_control" / D / "paper_control.json"
     rep = json.loads(pcp.read_text(encoding="utf-8"))
-    if label == "meta_base_wrong":                 # 起始规模写小了一千倍：比值成了一千左右，范围检查之前先和汇总数对不上
+    if label == "meta_base_wrong":                 # 起始规模写小了一千倍：比值成了一千左右，第一天的净值就不等于起始规模（增补 B2 的检查先拦下）
         (led / "formal_aum_1e5/meta.json").write_text(json.dumps({"aum": 123.4, "as_of": D}), encoding="utf-8")
     elif label == "summary_account":
         rep["tiers"]["aum_1e6"]["account_ret"] += 0.0002
@@ -342,6 +342,12 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
         rep["tiers"]["aum_1e5"]["full_hs300_ret"] = None
     elif label == "summary_full_extra":            # 没有成交的那一档，汇总数却有满仓指数
         rep["tiers"]["aum_1e7"]["full_hs300_ret"] = 0.01
+    elif label == "first_day_trade":               # 增补 B2：账本第一天就有成交。汇总数照样写成对得上的，只有这一条前提不成立
+        write_ledger(world, LEDGER_DAYS, FACTORS, TRADES | {"aum_1e6": [("2026-10-28", "buy", 0.8)]})
+        rep = json.loads(pcp.read_text(encoding="utf-8"))
+    elif label == "first_day_level":               # 没有第一天的成交，但第一天的净值不是起始规模
+        write_ledger(world, LEDGER_DAYS, FACTORS | {"aum_1e7": [0.999, 1.001, 1.002, 1.003, 1.004, 1.005, 1.006, 1.007]})
+        rep = json.loads(pcp.read_text(encoding="utf-8"))
     elif label == "key_newline":                   # 档名末尾带换行：不认，不去拼路径
         rep["tiers"]["aum_1e7\n"] = rep["tiers"].pop("aum_1e7")
     elif label == "bad_trades":
@@ -355,11 +361,12 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
     for bad in ("/", "parquet", "987654", "formal", "aum"):
         assert bad not in pp["data"]["series_note"], pp["data"]["series_note"]
     want = {"ledger_older": f"停在 {PREV}", "no_ledger": "没有纸面账本", "no_index": "没有指数行情", "tier_dates": "日期不一样",
-            "summary_account": "最后一点和汇总数对不上", "summary_control": "最后一点和汇总数对不上", "meta_base_wrong": "对不上",
+            "summary_account": "最后一点和汇总数对不上", "summary_control": "最后一点和汇总数对不上", "meta_base_wrong": "第一天的净值不等于起始规模",
             "index_gap": "ValueError", "bad_trades": "（", "daily_older": f"日序列没有到 {D}", "summary_dd": "最大回撤和汇总数对不上",
             "summary_control_dd": "最大回撤和汇总数对不上", "summary_full": "满仓指数线的最后一点和汇总数对不上",
             "summary_full_missing": "满仓指数线的最后一点和汇总数对不上", "summary_full_extra": "满仓指数线的最后一点和汇总数对不上",
-            "key_newline": "没有纸面账本"}
+            "key_newline": "没有纸面账本", "first_day_trade": "第一天就有成交，净值序列的起点不是 1.0000",
+            "first_day_level": "第一天的净值不等于起始规模，净值序列的起点不是 1.0000"}
     assert want[label] in pp["data"]["series_note"]
 
 
@@ -382,40 +389,90 @@ def test_long_history_is_capped_at_260_points_and_drawdown_comes_from_the_full_s
     write_ledger(paths, days, dict.fromkeys(BASE, f), {k: [] for k in BASE})
     export(paths)
     s = paper(paths)["data"]["series"]
-    assert s["n_days"] == 600 and s["sampled_every"] == 3 and s["n_points"] == len(s["dates"]) == 201 <= s["max_points"] == 260
-    assert s["dates"][0] == days[0] and s["dates"][-1] == D and s["dates"][1:] == days[2::3]
+    assert s["n_days"] == 600 and s["sampled_every"] == 3 and s["n_points"] == len(s["dates"]) == 254 <= s["max_points"] == 260
+    assert s["dates"][0] == days[0] and s["dates"][-1] == D and s["dates"] == [days[i] for i in grid_indices(600)] and days[598] not in s["dates"]
     a = s["tiers"]["paper_a"]
-    assert all(len(v) == 201 for v in a.values() if v is not None) and a["full_index"] is None and s["extra_points"] == 0
+    assert all(len(v) == 254 for v in a.values() if v is not None) and a["full_index"] is None and s["extra_points"] == 0
     assert a["account"][0] == 1.0 and a["account"][-1] == round(f[599], 4)
     assert a["account_dd_pct"][-1] == round((f[599] / 1.5 - 1) * 100, 2) < -29 and a["account_dd_pct"][-2] == 0.0
+
+
+def grid_indices(n: int, m: int = 254) -> list[int]:
+    """均匀取点的独立算法（用分数，不用被测代码）：第 i 个取 i × (n−1) ÷ (m−1)，半数进位。"""
+    from fractions import Fraction
+    return [math.floor(Fraction(i * (n - 1), m - 1) + Fraction(1, 2)) for i in range(m)]
+
+
+def off_grid(n: int, near: int, taken: set = frozenset()) -> int:
+    """near 附近一个不在等间隔网格上的下标（给最深的那天用）。"""
+    grid = set(grid_indices(n))
+    return next(i for i in range(near, n - 1) if i not in grid and i not in taken)
+
+
+@pytest.mark.parametrize("n", [261, 300, 600, 960])
+def test_just_past_the_cap_the_chart_keeps_its_density_and_every_deepest_day(tmp_path, n):
+    """增补 B3（Judge P3-C）：刚过 260 天时点数不能掉一半。四种长度：点数、间隔、首尾、最深的那几天。"""
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - n + 1:LONG.index(D) + 1]
+    assert len(days) == n
+    troughs, taken = {}, set()
+    for key, frac in (("aum_1e5", 0.3), ("aum_1e6", 0.5), ("aum_1e7", 0.7)):
+        troughs[key] = off_grid(n, int(n * frac), taken)
+        taken.add(troughs[key])
+    dip = off_grid(n, int(n * 0.4), taken)
+    factors = {}
+    for key, i in troughs.items():
+        f = [1.0 + 0.0001 * j for j in range(n)]
+        f[i] = 0.6
+        factors[key] = f
+    write_ledger(paths, days, factors, {k: [(days[5], "buy", 0.9)] for k in BASE}, dip=days[dip])
+    res = export(paths)
+    assert res["blocked"] == []
+    pp = paper(paths)["data"]
+    s = pp["series"]
+    grid = grid_indices(n)
+    assert len(grid) == len(set(grid)) == 254 and grid[0] == 0 and grid[-1] == n - 1
+    assert s["n_days"] == n and s["extra_points"] == 4 and s["n_points"] == len(s["dates"]) == 258 <= 260       # 不是一百三十来个
+    assert s["dates"] == [days[i] for i in sorted({*grid, *troughs.values(), dip})]
+    gaps = {b - a for a, b in zip(grid, grid[1:], strict=False)}
+    assert gaps <= {(n - 1) // 253, (n - 1) // 253 + 1} and max(gaps) == s["sampled_every"] == math.ceil((n - 1) / 253)
+    for (_key, i), name in zip(troughs.items(), ("paper_a", "paper_b", "paper_c"), strict=True):
+        t = s["tiers"][name]
+        at = s["dates"].index(days[i])
+        assert t["account"][at] == 0.6 and t["account_dd_pct"][at] == min(t["account_dd_pct"])
+        assert abs(min(t["account_dd_pct"]) / 100 - pp["tiers"][name]["account_max_dd"]) < 6e-5
+        assert t["control_dd_pct"][s["dates"].index(days[dip])] == min(t["control_dd_pct"]) < -5
+        assert abs(min(t["control_dd_pct"]) / 100 - pp["tiers"][name]["control_max_dd"]) < 6e-5
+        assert all(len(v) == 258 for v in t.values()) and t["account"][0] == t["control"][0] == t["full_index"][0] == 1.0
 
 
 def test_sampling_keeps_the_deepest_drawdown_day_of_every_account_and_control(tmp_path):
     """增补 A2（Judge P3-2）：超过 260 天抽点时，每档账户和对照回撤最深的那一天一定在图上，图上的最小值就是旁边的最大回撤。"""
     paths = make_world(tmp_path)
     days = LONG[LONG.index(D) - 599:LONG.index(D) + 1]
-    troughs = {"aum_1e5": 301, "aum_1e6": 402, "aum_1e7": 502}                 # 都不在等间隔抽到的下标上（599 − i 不是 3 的倍数）
+    troughs = {"aum_1e5": off_grid(600, 301), "aum_1e6": off_grid(600, 402), "aum_1e7": off_grid(600, 502)}    # 都不在等间隔抽到的下标上
+    dip = off_grid(600, 250, set(troughs.values()))
     factors = {}
     for key, i in troughs.items():
         f = [1.0 + 0.0001 * j for j in range(600)]
         f[i] = 0.6
         factors[key] = f
     trades = {k: [(days[5], "buy", 0.9)] for k in BASE}
-    write_ledger(paths, days, factors, trades, dip=days[250])                # 指数在第 250 天（也不在网格上）跌一成：对照最深的那天
+    write_ledger(paths, days, factors, trades, dip=days[dip])                # 指数在第 250 天附近（也不在网格上）跌一成：对照最深的那天
     export(paths)
     pp = paper(paths)["data"]
     s = pp["series"]
-    assert s["n_days"] == 600 and s["sampled_every"] == 3 and 1 <= s["extra_points"] <= 6 and s["n_points"] == len(s["dates"]) == 201 + s["extra_points"] <= 260
+    assert s["n_days"] == 600 and s["sampled_every"] == 3 and 1 <= s["extra_points"] <= 6 and s["n_points"] == len(s["dates"]) == 254 + s["extra_points"] <= 260
     assert s["dates"] == sorted(s["dates"]) and s["dates"][0] == days[0] and s["dates"][-1] == D
-    grid = set(days[2::3]) | {days[0]}
-    assert grid < set(s["dates"]) and {days[i] for i in (*troughs.values(), 250)} == set(s["dates"]) - grid and s["extra_points"] == 4
+    grid = {days[i] for i in grid_indices(600)}
+    assert grid < set(s["dates"]) and {days[i] for i in (*troughs.values(), dip)} == set(s["dates"]) - grid and s["extra_points"] == 4
     for (key, i), name in zip(troughs.items(), ("paper_a", "paper_b", "paper_c"), strict=True):
         t = s["tiers"][name]
         at = s["dates"].index(days[i])
         assert t["account"][at] == 0.6 and t["account_dd_pct"][at] == min(t["account_dd_pct"]) == round((0.6 / factors[key][i - 1] - 1) * 100, 2)
         assert abs(min(t["account_dd_pct"]) / 100 - pp["tiers"][name]["account_max_dd"]) < 6e-5
         assert abs(min(t["control_dd_pct"]) / 100 - pp["tiers"][name]["control_max_dd"]) < 6e-5
-        assert t["control_dd_pct"][s["dates"].index(days[250])] == min(t["control_dd_pct"]) < -5
+        assert t["control_dd_pct"][s["dates"].index(days[dip])] == min(t["control_dd_pct"]) < -5
         assert all(len(v) == s["n_points"] for v in t.values())
     assert find_violation(paper(paths)) is None
 
@@ -425,7 +482,8 @@ def test_extra_points_never_push_the_series_over_the_cap(tmp_path):
     paths = make_world(tmp_path)
     days = LONG[LONG.index(D) - 518:LONG.index(D) + 1]
     assert len(series.sample_indices(519, 260)[0]) == 260
-    troughs = {"aum_1e5": 103, "aum_1e6": 205, "aum_1e7": 307}                 # 518 − i 既不是 2 的倍数也不是 3 的倍数：哪种步长都抽不到
+    both = set(grid_indices(519, 254)) | set(grid_indices(519, 260))           # 254 个点的网格和 260 个点的网格都抽不到的下标
+    troughs = dict(zip(BASE, [i for i in range(100, 518) if i not in both][::40][:3], strict=False))
     factors = {}
     for key, i in troughs.items():
         f = [1.0 + 0.0001 * j for j in range(519)]
@@ -439,18 +497,20 @@ def test_extra_points_never_push_the_series_over_the_cap(tmp_path):
     assert [min(t["account_dd_pct"]) < -29 for t in s["tiers"].values()] == [True] * 3
 
 
-@pytest.mark.parametrize("n", [261, 300, 508, 509, 600, 1000, 5000])
+@pytest.mark.parametrize("n", [255, 261, 300, 508, 509, 600, 960, 1000, 5000, 67601])
 def test_sampling_budget_leaves_room_for_six_extra_points(n):
-    keep, _step = series.sample_indices(n, 254)
-    assert len(keep) + 6 <= 260 and keep[0] == 0 and keep[-1] == n - 1
+    keep, gap = series.sample_indices(n, 254)
+    assert keep == grid_indices(n) and len(keep) == 254 and len(keep) + 6 <= 260 and keep[0] == 0 and keep[-1] == n - 1
+    assert gap == max(b - a for a, b in zip(keep, keep[1:], strict=False)) == math.ceil((n - 1) / 253)
 
 
 @pytest.mark.parametrize("n", [1, 2, 259, 260, 261, 519, 520, 521, 777, 1000, 5000, 67601])
 def test_sample_indices_never_exceed_the_cap_and_keep_both_ends(n):
-    keep, step = series.sample_indices(n)
-    assert len(keep) <= 260 and keep[0] == 0 and keep[-1] == n - 1 and keep == sorted(set(keep))
-    assert (step == 1 and keep == list(range(n))) if n <= 260 else step > 1
-    assert all(b - a == step for a, b in zip(keep[1:], keep[2:], strict=False))
+    keep, gap = series.sample_indices(n)
+    assert keep[0] == 0 and keep[-1] == n - 1 and keep == sorted(set(keep))
+    assert (gap == 1 and keep == list(range(n))) if n <= 260 else (len(keep) == 260 and gap == math.ceil((n - 1) / 259))     # 过了上限也是满的，不减半
+    gaps = {b - a for a, b in zip(keep, keep[1:], strict=False)}
+    assert gaps <= {(n - 1) // 259, (n - 1) // 259 + 1} if n > 260 else gaps <= {1}
 
 
 # ---------------------------------------------------------------------------- 个股走势
@@ -776,6 +836,10 @@ BAD_BLOCKS = [
     ("series", lambda b: b["tiers"]["paper_c"]["account_dd_pct"].__setitem__(0, -0.5)),     # 回撤的起点不是 0
     ("series", lambda b: b["tiers"]["paper_a"]["control_dd_pct"].pop()),                    # 长度对不上
     ("series", lambda b: b["dates"].reverse()),
+    ("series", lambda b: b["dates"].__setitem__(slice(2, 4), [b["dates"][3], b["dates"][2]])),      # K15：中间两天对调，首尾不变
+    ("series", lambda b: b["dates"].__setitem__(3, b["dates"][2])),                                 # K15：中间一天重复
+    ("prices", lambda b: b["dates"].__setitem__(slice(20, 22), [b["dates"][21], b["dates"][20]])),
+    ("prices", lambda b: b["dates"].__setitem__(21, b["dates"][20])),
     ("series", lambda b: b["dates"].__setitem__(1, "2026-10-29\n")),
     ("series", lambda b: b.__setitem__("n_points", 261)),
     ("series", lambda b: b.__setitem__("tiers", {})),
@@ -805,6 +869,16 @@ def test_check_block_refuses_malformed_blocks(world, i):
     damage(block)
     with pytest.raises(series.Unavailable, match="不在允许的范围里"):
         series.check_block(key, block)
+
+
+def test_dates_must_be_strictly_ascending_first_and_last_alone_are_not_enough():
+    """Judge K15：首尾对得上、长度也对，中间乱序或重复，都不认。"""
+    days = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"]
+    assert series._date_list(days, 60)
+    swapped, repeated = [days[0], days[2], days[1], *days[3:]], [days[0], days[1], days[1], *days[3:]]
+    assert swapped[0] == repeated[0] == days[0] and swapped[-1] == repeated[-1] == days[-1] and len(swapped) == len(repeated) == 5
+    assert not series._date_list(swapped, 60) and not series._date_list(repeated, 60)
+    assert not series._date_list(days, 4) and not series._date_list([], 60) and not series._date_list(tuple(days), 60)
 
 
 def test_key_and_date_patterns_end_with_z_and_accept_ascii_digits_only():

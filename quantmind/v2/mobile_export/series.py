@@ -124,13 +124,15 @@ def _dates(col):
 
 
 def sample_indices(n: int, max_points: int = MAX_POINTS) -> tuple[list[int], int]:
-    """n 个点抽成不超过 max_points 个：从最后一个往前每 step 个取一个，再加上第一个。返回（下标，step）。"""
-    step = max(1, math.ceil(n / max_points))
-    while True:
-        keep = sorted({0, *range(n - 1, -1, -step)})
-        if len(keep) <= max_points:
-            return keep, step
-        step += 1
+    """n 个点按预算均匀取成 max_points 个（增补 B3）：第 i 个取下标 i × (n−1) ÷ (m−1) 四舍五入，首尾一定在。
+
+    不取整数步长：那样刚过上限时步长是 2，点数一下子减半。返回（下标，相邻两点最多隔几个）。n 不超过预算时全给。
+    """
+    if n <= max_points:
+        return list(range(n)), 1
+    m = max_points
+    keep = [(2 * i * (n - 1) + (m - 1)) // (2 * (m - 1)) for i in range(m)]          # 半数进位，整数算，不用浮点
+    return keep, math.ceil((n - 1) / (m - 1))
 
 
 def _note(text: str | None) -> str | None:
@@ -193,6 +195,11 @@ def paper_series(ctx) -> dict:
             dates = days
         elif days != dates:
             raise Unavailable("三档纸面账本的日期不一样，不给净值序列")
+        # 前提（增补 B2）：账本第一天没有成交，第一天的净值就是起始规模，三条线的起点才是 1.0000。不成立时不造一个起点出来
+        if len(flows) and flows.index[0] <= daily.index[0]:
+            raise Unavailable("纸面账本第一天就有成交，净值序列的起点不是 1.0000，没有写出")
+        if not abs(float(acct.iloc[0]) - 1.0) <= 1e-9:
+            raise Unavailable("纸面账本第一天的净值不等于起始规模，净值序列的起点不是 1.0000，没有写出")
         for got, want in ((acct.iloc[-1] - 1, summ.get("account_ret")), (ctrl.iloc[-1] - 1, summ.get("control_ret"))):
             if not isinstance(want, (int, float)) or isinstance(want, bool) or not abs(float(got) - float(want)) <= TOL:
                 raise Unavailable("净值序列的最后一点和汇总数对不上，没有写出")
@@ -213,7 +220,8 @@ def paper_series(ctx) -> dict:
             raise Unavailable("满仓指数线的最后一点和汇总数对不上，没有写出")
         tiers[alias[key]] = {"account": acct, "control": ctrl, "full_index": full, "account_dd_pct": acct_dd, "control_dd_pct": ctrl_dd}
     n = len(dates)
-    # 回撤已经在完整的日序列上算好，这里才抽点。每档账户和对照回撤最深的那一天一定留着（增补 A2）；并列最深取最早的一天
+    # 回撤已经在完整的日序列上算好，这里才抽点。每档账户和对照回撤最深的那一天一定留着（增补 A2）；并列最深取最早的一天。
+    # 超过上限时等间隔那部分按 260 − 2 × 档数 个点的预算均匀取（增补 B3），给最深的那几天留出位置
     deepest = sorted({int(t[k].to_numpy().argmin()) for t in tiers.values() for k in ("account_dd_pct", "control_dd_pct")})
     keep, step = sample_indices(n, MAX_POINTS if n <= MAX_POINTS else max(2, MAX_POINTS - 2 * len(tiers)))
     extra = [i for i in deepest if i not in set(keep)]
