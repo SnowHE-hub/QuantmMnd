@@ -1,4 +1,4 @@
-import { display, signOf } from '../util/fixed'
+import { compactWan, display, signOf } from '../util/fixed'
 
 // 金额的显示（C12，裁决补充 D3'）。
 // - 数值是字符串定点小数，显示只加千分位和符号（util/fixed.ts 的 display），不经过 Number。
@@ -9,7 +9,7 @@ import { display, signOf } from '../util/fixed'
 export const HIDDEN = '****'
 
 /** 一个金额。hidden 时整个换成 ****，读屏读"金额已隐藏" */
-export function Money({ value, hidden, pnl = false, className = '', testId = 'money', suffix = '' }: { value: string | null; hidden: boolean; pnl?: boolean; className?: string; testId?: string; /** 跟在数字后面、同一个颜色的符号（百分比的 %）。外部评审第二轮：深色模式下 % 曾是白色 */ suffix?: string }) {
+export function Money({ value, hidden, pnl = false, className = '', testId = 'money', suffix = '', compact = false }: { value: string | null; hidden: boolean; pnl?: boolean; className?: string; testId?: string; /** 绝对值不小于一百万时写成"123.46万"（持仓表的行里用；总市值永远写全） */ compact?: boolean; /** 跟在数字后面、同一个颜色的符号（百分比的 %）。外部评审第二轮：深色模式下 % 曾是白色 */ suffix?: string }) {
   if (hidden) {
     return (
       <span data-testid={testId} data-hidden="1" aria-label="金额已隐藏" className={`num text-sub ${className}`}>
@@ -28,7 +28,7 @@ export function Money({ value, hidden, pnl = false, className = '', testId = 'mo
   const color = !pnl ? 'text-ink' : s > 0 ? 'text-pnl-up' : s < 0 ? 'text-pnl-down' : 'text-sub'
   return (
     <span data-testid={testId} data-sign={pnl ? String(s) : undefined} className={`num ${color} ${className}`}>
-      {display(value, pnl)}
+      {(compact ? compactWan(value, pnl) : null) ?? display(value, pnl)}
       {suffix}
     </span>
   )
@@ -37,7 +37,7 @@ export function Money({ value, hidden, pnl = false, className = '', testId = 'mo
 /** 眼睛图标：睁眼（显示中）/ 闭眼（已隐藏） */
 function Eye({ closed }: { closed: boolean }) {
   return (
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
       <circle cx="12" cy="12" r="2.8" />
       {closed ? <path d="M4 20L20 4" /> : null}

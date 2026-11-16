@@ -82,3 +82,22 @@ export function display(s: string, signed = false): string {
   const sign = neg ? '−' : signed && s !== '0.00' ? '+' : ''
   return `${sign}${grouped}.${f}`
 }
+
+const WAN = BigInt(1000000)
+
+/**
+ * 大数的短写法（设计第二轮，规格 4.5）：绝对值不小于 1,000,000 时写成"123.46万"，否则返回 null（照常写全）。
+ * 在整数"分"上算（除以一万，四舍五入到两位小数），不做浮点除法。
+ */
+export function compactWan(s: string, signed = false): string | null {
+  const c = toCents(s)
+  if (c === null) return null
+  const a = c < BigInt(0) ? -c : c
+  if (a < WAN * BigInt(100)) return null
+  // 万 × 100 = 分 ÷ 10000，四舍五入
+  let q = a / BigInt(10000)
+  if ((a % BigInt(10000)) * BigInt(2) >= BigInt(10000)) q += BigInt(1)
+  const body = display(fromCents(q))
+  const sign = c < BigInt(0) ? '−' : signed ? '+' : ''
+  return `${sign}${body}万`
+}

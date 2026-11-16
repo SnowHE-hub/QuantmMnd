@@ -19,8 +19,15 @@ describe('hr-2 的持仓页仍只有五列，不显示规则编号', () => {
     expect(p.ok).toBe(true)
     const d = p.ok ? p.doc : null
     render(<Holdings secure="ok" doc={d} view={holdingsView(d, phoneAt(NOW_OK))} />)
-    const heads = Array.from(screen.getByTestId('holdings-table').querySelectorAll('th')).map((x) => x.textContent)
-    expect(heads).toEqual(['名称', '代码', '占比', '持有天数', '诊断动作'])
+    // 设计第二轮：五样合成一张表，表头只有"名称、占比"两栏，代码、持有天数、诊断动作在每行的第二、三行里。
+    // 仍然只有这五样：每行恰好这五个有编号的内容，没有任何金额的位置
+    const heads = Array.from(screen.getByTestId('holdings-head').children).map((x) => x.textContent)
+    expect(heads).toEqual(['名称', '占比'])
+    for (const row of screen.getAllByTestId('holding-row')) {
+      const ids = Array.from(row.querySelectorAll('[data-testid]')).map((x) => x.getAttribute('data-testid')).filter((x) => x !== 'swatch' && x !== 'swatch-none' && x !== 'example-tag')
+      expect(ids.sort()).toEqual(['holding-action', 'holding-code', 'holding-days', 'holding-name', 'holding-weight'])
+    }
+    expect(screen.getByTestId('holdings').querySelector('[data-testid^="amount"], [data-testid="amounts-eye"], [data-testid^="pnl-total"]')).toBeNull()
     const t = screen.getByTestId('holdings').textContent!
     expect(t).not.toMatch(/R\d/)
     for (const id of ['R1_atr_stop', 'R2_ma_break', 'R3b_tp_ladder', 'atr', 'ladder']) expect(t).not.toContain(id)

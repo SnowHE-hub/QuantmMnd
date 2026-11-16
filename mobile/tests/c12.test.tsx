@@ -306,16 +306,23 @@ const paired = (): AmountsView => {
 }
 
 describe('C12 持仓页的金额', () => {
-  it('每行市值、成本、浮动盈亏，加总市值；比例版五列不变', () => {
+  it('每行市值、成本、浮动盈亏，加总市值和浮动盈亏合计；和占比并成一张表', () => {
     showHoldings(paired())
     expect(screen.getByTestId('amount-total').textContent).toBe('101,234.55')
-    const rows = screen.getAllByTestId('amount-row')
-    expect(rows.map((r) => Array.from(r.children).map((c) => c.textContent))).toEqual([
-      ['示例甲', '88,888.88', '77,777.77', '+11,111.11+14.29%'],
-      ['示例乙', '12,345.67', '23,456.78', '−11,111.11−47.37%'],
-      ['示例丙', '—', '9,999.99', '—'],
+    const rows = screen.getAllByTestId('holding-row')
+    const cell = (r: HTMLElement, id: string) => within(r).queryByTestId(id)?.textContent ?? null
+    expect(rows.map((r) => ['holding-name', 'amount-mv', 'amount-cost', 'amount-pnl', 'amount-pct'].map((id) => cell(r, id)))).toEqual([
+      ['示例甲', '88,888.88', '77,777.77', '+11,111.11', '+14.29%'],
+      ['示例乙', '12,345.67', '23,456.78', '−11,111.11', '−47.37%'],
+      ['示例丙', '—', '9,999.99', '—', null],
     ])
-    expect(Array.from(screen.getByTestId('holdings-table').querySelectorAll('th')).map((x) => x.textContent)).toEqual(['名称', '代码', '占比', '持有天数', '诊断动作'])
+    expect(Array.from(screen.getByTestId('holdings-head').children).map((x) => x.textContent)).toEqual(['名称', '市值 / 占比', '浮动盈亏'])
+    // 浮动盈亏合计是客户端在整数"分"上加出来的：+11,111.11 加 −11,111.11 是 0.00；百分比 = 合计 ÷ 这两行的成本合计
+    const pnls = ['11111.11', '-11111.11']
+    expect(screen.getByTestId('pnl-total-value').textContent).toBe(display(sumAmounts(pnls)!, true))
+    expect(screen.getByTestId('pnl-total-pct').textContent).toBe(`${display(pctOf(sumAmounts(pnls)!, sumAmounts(['77777.77', '23456.78'])!)!, true)}%`)
+    // 没有市值的那一只没有算进构成，页面上写明
+    expect(screen.getByTestId('stack-note').textContent).toContain('1 只暂无行情未计入')
   })
 
   it('盈亏红涨绿跌，并且一定带 +/− 号（不只靠颜色）', () => {
@@ -329,12 +336,14 @@ describe('C12 持仓页的金额', () => {
     for (const x of [...screen.getAllByTestId('amount-mv'), ...screen.getAllByTestId('amount-cost')]) expect(x.className).not.toMatch(/pnl/)
   })
 
-  it('成本口径：按 cost_basis 的代号写一句，点开有详细解释；不认识的代号、没有这个键写通用说明，代号原文不上屏', () => {
+  it('成本口径：一行"成本怎么算"，点开弹层按 cost_basis 的代号写说明；不认识的代号、没有这个键写通用说明，代号原文不上屏', () => {
     showHoldings(paired())
-    const d = screen.getByTestId('cost-basis')
     const mwa = COST_BASIS_NOTES.mwa_incl_fees
     expect(mwa.summary).toBe('成本按移动加权平均（含买入费用，不扣分红），与券商摊薄口径不同')
-    expect(d.querySelector('summary')!.textContent).toContain(mwa.summary)
+    expect(screen.getByTestId('cost-basis').textContent).toContain('成本怎么算')
+    fireEvent.click(screen.getByTestId('cost-basis'))
+    const d = screen.getByTestId('cost-basis-sheet')
+    expect(d.textContent).toContain(mwa.summary)
     expect(d.textContent).toContain(mwa.detail)
     expect(document.body.textContent).not.toContain('moving_weighted_avg_incl_fees')
     for (const f of [(x: Record<string, any>) => (x.data.cost_basis = 'diluted_cost_v9'), (x: Record<string, any>) => delete x.data.cost_basis]) {
@@ -342,8 +351,9 @@ describe('C12 持仓页的金额', () => {
       const r = pairAmounts(ratioDoc(), amountsDoc(mut(f)))
       if (!r.ok) throw new Error(r.reason)
       showHoldings({ kind: 'ok', paired: r.paired })
-      const g = screen.getByTestId('cost-basis')
-      expect(g.querySelector('summary')!.textContent).toContain(COST_BASIS_NOTES.unknown.summary)
+      fireEvent.click(screen.getByTestId('cost-basis'))
+      const g = screen.getByTestId('cost-basis-sheet')
+      expect(g.textContent).toContain(COST_BASIS_NOTES.unknown.summary)
       expect(g.textContent).toContain(COST_BASIS_NOTES.unknown.detail)
       expect(g.textContent).not.toContain('不扣分红')
       expect(document.body.textContent).not.toContain('diluted_cost_v9')
@@ -363,17 +373,41 @@ describe('C12 持仓页的金额', () => {
     }
     expect(screen.queryAllByTestId('amount-pct')).toHaveLength(0)
     expect(screen.getByTestId('amounts-eye').getAttribute('aria-pressed')).toBe('true')
+    // 设计第二轮新增的盈亏合计和各行金额一样处理：隐藏时是 ****，百分比不画
+    expect(screen.getByTestId('pnl-total-value').textContent).toBe(HIDDEN)
+    expect(screen.getByTestId('pnl-total-value').getAttribute('aria-label')).toBe('金额已隐藏')
+    expect(screen.queryByTestId('pnl-total-pct')).toBeNull()
+    // 不只是文字和读屏标签：整页的 HTML（任何属性）里都没有金额，带千分位、不带千分位都查；也没有任何带符号的百分比
+    const html = page.outerHTML
+    for (const t of AMOUNT_TEXTS) {
+      expect([t, html.includes(t)]).toEqual([t, false])
+      expect([t, html.includes(t.replace(/,/g, ''))]).toEqual([t, false])
+    }
+    expect(html).not.toMatch(/[+−]\d+\.\d{2}%/)
+    // 占比和构成条照常（占比不是金额），构成条的读屏标签只有名称和占比
+    expect(screen.getByTestId('holdings-stack').getAttribute('aria-label')).toMatch(/^持仓构成：示例甲 46\.2%，示例乙 38\.5%$/)
   })
 
-  it('没有配对上：不显示金额，写明原因，只显示占比；网关没有金额版：写一句，没有金额区', () => {
+  it('没有配对上：不显示金额，横幅写明先只显示占比，原因在"电脑上的原话"弹层里；电脑这一版没有金额：没有金额区', () => {
     showHoldings({ kind: 'unpaired', reason: '金额版和手上的比例版不是同一版（哈希对不上），这次不显示金额；下次同步再取' })
     expect(screen.queryByTestId('amounts')).toBeNull()
-    expect(screen.getByTestId('amounts-unpaired').textContent).toContain('哈希对不上')
+    expect(screen.queryAllByTestId(/^amount-/)).toHaveLength(0)
+    const b = screen.getByTestId('amounts-unpaired')
+    expect(b.getAttribute('data-banner')).toBe('warn')
+    expect(b.textContent).toBe('金额暂时取不到先只显示占比。')
     expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
+    expect(Array.from(screen.getByTestId('holdings-head').children).map((x) => x.textContent)).toEqual(['名称', '占比'])
+    // 原因不上页面（开发口吻），点"数据说明"在弹层里原样给出
+    expect(screen.getByTestId('holdings').textContent).not.toContain('哈希')
+    fireEvent.click(screen.getByTestId('raw-words'))
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('哈希对不上')
     cleanup()
     showHoldings({ kind: 'none', note: NO_AMOUNTS_NOTE })
     expect(screen.queryByTestId('amounts')).toBeNull()
-    expect(screen.getByTestId('amounts-none').textContent).toContain('没有金额')
+    expect(screen.queryAllByTestId(/^amount-/)).toHaveLength(0)
+    expect(screen.queryByTestId('amounts-unpaired')).toBeNull()
+    fireEvent.click(screen.getByTestId('raw-words'))
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('没有金额')
   })
 
   it('Money 组件：隐藏时不画数字，读屏读"金额已隐藏"', () => {
@@ -465,9 +499,12 @@ describe('C12 应用里的金额（示例场景"含持仓金额"）', () => {
     fireEvent.click(within(await screen.findByTestId('today-amount')).getByTestId('amounts-eye'))
     expect(screen.getByTestId('today-amount-value').textContent).toBe(HIDDEN)
     expect(secure.calls[secure.calls.length - 1]).toBe(false)
-    tab('账本')
+    tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     expect((await screen.findByTestId('amount-total')).textContent).toBe(HIDDEN)
+    // 眼睛隐藏不解除持仓页的禁截图：页面仍是个人页（规格 7.1）
+    expect(secure.calls[secure.calls.length - 1]).toBe(true)
+    expect(screen.getByTestId('pnl-total-value').textContent).toBe(HIDDEN)
     expect(window.localStorage.getItem(HIDE_KEY)).toBe('1')
     const all = Object.keys(window.localStorage).map((k) => `${k}=${window.localStorage.getItem(k)}`).join('\n')
     expect(Object.keys(window.localStorage)).toEqual([HIDE_KEY])
