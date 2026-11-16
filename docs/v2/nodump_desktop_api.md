@@ -331,3 +331,26 @@ Judge 原来的 13 个里没有重跑的：G01、G02、G06、G07、G08。G01、G
   `test_mock_backend_allows_only_…` 失败在“现建的库带标记”。生成函数自己的那条测试修复前就通过（模块是一起放进去的）。
   去掉标记、普通方式建的库这几步排在同一条测试的后面，修复前走不到；它们各自由变异 F2 证明（不查标记时这条测试失败）。
 - **修复后** 30 条全部通过。
+
+### 11.5 回归和变异的结果（纯文档，单独提交；代码与 `50e7520` 相同）
+
+**回归**（`50e7520` 的快照工作树，同一组 19 个文件里本分支有的 18 个，经 `heavy_run.sh`）：557 项全部通过。与 `311c2ad`（代码同 `fb7dfcd`）上的 553 项逐条比对：
+消失的用例 0，新增失败 0，状态变化 0，新增 4 项——本节的两条新测试，以及 `tests/v2/test_holdings_privacy.py` 按文件参数化的两条检查自动覆盖到了新文件
+（`test_no_llm_or_network_imports[synthetic.py]`、`test_no_logging_or_printing_of_holdings[synthetic.py]`，都通过）。
+
+**变异**（12 个，全部杀死；每个跑 `test_nodump_gate.py` 和 `test_holdings_privacy.py`，第一条失败就停）：
+
+| 变异 | 结果 | 第一条失败的测试 |
+|---|---|---|
+| F1 替身后端不查位置 | 杀死 | `test_mock_backend_accepts_only_a_synthetic_database_under_the_temp_directory` |
+| F2 替身后端不查标记 | 杀死 | 同上 |
+| F3 生成函数不写标记（也不核对） | 杀死 | `test_mock_backend_allows_only_after_its_environment_check` |
+| F4 位置检查不解析符号链接 | 杀死 | `test_mock_backend_accepts_only_…` |
+| F5 标记检查只认是不是 SQLite 文件 | 杀死 | 同上 |
+| F6 路径不存在时不用生成函数建 | 杀死 | `test_mock_backend_allows_only_…` |
+| F7 生成函数给已有的库补标记 | 杀死 | `test_synthetic_generator_marks_only_new_databases_under_the_temp_directory` |
+| F8 生成函数可以建在临时目录之外 | 杀死 | 同上 |
+| F9 先读库头再查位置（非临时目录的库被打开过） | 杀死 | `test_mock_backend_accepts_only_…`（只有“打开次数为 0”能发现） |
+| F10 位置按字符串前缀比 | 杀死 | `test_synthetic_generator_…` |
+| F11 核对标记时建 sqlite 连接 | 杀死 | `test_mock_backend_accepts_only_…`（只有“sqlite 连接次数为 0”能发现） |
+| B7 替身后端先放行再检查环境 | 杀死 | `test_mock_backend_allows_only_…` |
