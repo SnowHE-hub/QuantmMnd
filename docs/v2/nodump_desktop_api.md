@@ -223,3 +223,48 @@ Line A 上“只警告、照常运行”的理由有两条：进程里只有写�
 
 403（没带 `X-QM-Local: 1`，写防护在闸之前）和 422（请求体不是合法 JSON，框架在执行任何依赖之前返回）。两种都走不到处理函数，测试核对了这两种情况下持仓库的四处计数仍是 0。
 没有把它们也改成 503：那要把闸从路由依赖挪成中间件，改动面比这次大，而这两种响应本身不带任何数据。
+
+### 10.5 更正和结果（纯文档，随后单独提交；代码与 `311c2ad` 相同）
+
+**更正 10.2。** 10.2 写“修复前 12 条失败、15 条通过，路由清单测试修复前后都通过”，不对。那是加路由清单测试之前量的。把最终的测试文件（28 条）放到 `4817d85` 的代码和 conftest 上重跑：
+**13 条失败、15 条通过**，多出来的那条失败正是 `test_no_other_v2_route_takes_input_the_gate_does_not_look_at`——修复前助手提问不按路径拦，被算进“持仓路由之外”，而它是带请求体的写请求。修复后 28 条全部通过。
+
+**回归**（在 `311c2ad` 的快照工作树里，Judge 的同一组 19 个文件，其中 18 个在本分支上存在；经 `heavy_run.sh`）：553 项全部通过。与 Judge 在 `4817d85` 上的 538 项逐条比对：
+消失的用例 0，新增失败 0，状态变化 0，新增 15 项（都在 `tests/v2/test_nodump_gate.py`）。
+
+**变异**（27 个，全部杀死；每个变异跑 `test_nodump_gate.py`、`test_nodump.py`、`test_holdings_api.py`、`test_assistant_api.py`，第一条失败就停，下面是第一条失败的测试）：
+
+| 变异 | 结果 | 第一条失败的测试 |
+|---|---|---|
+| A1 闸只看请求体的 `include_holdings` | 杀死 | `test_which_requests_are_personal` |
+| A2 退回 `4817d85` 的判断（`include_holdings` 为真或带 `account` 才拦） | 杀死 | 同上 |
+| A3 助手提问完全不算个人请求 | 杀死 | 同上 |
+| A4 闸放在打开持仓库之后（先打开库、读账户，再回同样的 503） | 杀死 | `test_every_assistant_question_is_refused_before_the_holdings_store_is_opened[entry_failed]`（响应相同，只有打开次数的计数能发现） |
+| A5 提问的路径比较写错（只认带斜杠的） | 杀死 | `test_which_requests_are_personal` |
+| A6 `include()` 不注入闸 | 杀死 | `test_personal_routes_answer_503_while_dumpable_and_public_routes_keep_working` |
+| A7 闸不拦 POST 请求 | 杀死 | 同上 |
+| A8 提问只在带查询参数 `account` 时拦 | 杀死 | `test_which_requests_are_personal` |
+| B1 放行开关默认打开 | 杀死 | `test_app_imported_without_main_refuses_personal_routes` |
+| B2 退回“入口调用过 harden 才拦” | 杀死 | `test_blocked_is_the_default_for_a_dumpable_process` |
+| B3 入口调用过 harden 之后开关仍然有效 | 杀死 | `test_blocked_only_after_an_entry_point_tried_and_the_process_is_still_dumpable` |
+| B4 `blocked` 不看 `is_off` | 杀死 | 同上 |
+| B5 生产模块 `api_server` 导入时就放行 | 杀死 | `test_app_imported_without_main_refuses_personal_routes` |
+| B6 替身后端不放行 | 杀死 | `test_the_allow_switch_is_named_only_by_the_test_fixture_and_the_mock_backend` |
+| B7 替身后端先放行再检查环境 | 杀死 | `test_mock_backend_allows_only_after_its_environment_check` |
+| B8 conftest 不放行 | 杀死 | `test_blocked_only_after_an_entry_point_tried_and_the_process_is_still_dumpable` |
+| B9 开关可以用环境变量打开 | 杀死 | `test_the_allow_switch_is_named_only_by_the_test_fixture_and_the_mock_backend` |
+| B10 拒绝的正文不分两种 | 杀死 | `test_blocked_is_the_default_for_a_dumpable_process` |
+| B11 `allow_dumpable()` 什么都不做 | 杀死 | 同上 |
+| G03 `/meta` 也拦 | 杀死 | `test_which_requests_are_personal` |
+| G04 不看 `account` 参数 | 杀死 | 同上 |
+| G05 不看本金请求头 | 杀死 | 同上 |
+| G09 `api_server` 不调 harden | 杀死 | `test_real_main_serves_personal_routes_only_when_core_dumps_are_off` |
+| G10 拒绝用 403 | 杀死 | `test_personal_routes_answer_503_while_dumpable_and_public_routes_keep_working` |
+| G11 拒绝不带 `no-store` | 杀死 | 同上 |
+| G12 diagnose 命令行不调 harden | 杀死 | `test_cli_entry_points_that_read_personal_holdings[…exits.diagnose]` |
+| G13 conftest 不清 harden 记录 | 杀死 | `tests/test_nodump.py::test_pytest_process_itself_stays_dumpable` |
+
+Judge 原来的 13 个里没有重跑的：G01、G02、G06、G07、G08。G01、G02 改的那一行已经不存在，由 B2、B3、B4 接替；G06 由 A1 接替；G08 就是 A6；G07 改的是已经删掉的“请求体读不出来”分支。
+
+**拦截状态下提问的 403 和 422（10.4）**：主控确认可以接受，不挪成中间件。条件是这两种请求到不了处理函数、持仓库打开次数是 0；
+`test_every_assistant_question_is_refused_before_the_holdings_store_is_opened` 在四种拦截状态下都核对了这一点（四处计数仍是 0，模型替身没有收到请求）。
