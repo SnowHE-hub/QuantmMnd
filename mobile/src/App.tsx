@@ -6,18 +6,17 @@ import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { Group, PageHead, Row, SecTitle } from './components/layout'
+import { Card, Group, PageHead, Row, SecTitle } from './components/layout'
+import { Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
 import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
-import { Bar } from './components/status'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
-import { APP_VERSION } from './copy/words'
 import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
 import { holdingsView, parseHoldings } from './data/holdings'
 import { pairAmounts, parseAmounts, type AmountsDoc } from './data/amounts'
 import { readHidden, writeHidden } from './components/money'
 import type { AmountsView } from './pages/Holdings'
-import type { TodayAmount } from './pages/Today'
+import type { GoTo, TodayAmount } from './pages/Today'
 import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
 import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
@@ -34,7 +33,6 @@ import { Holdings } from './pages/Holdings'
 import { Pairing } from './pages/Pairing'
 import { Paper } from './pages/Paper'
 import { Reconcile } from './pages/Reconcile'
-import { Review } from './pages/Review'
 import { Scoreboard } from './pages/Scoreboard'
 import { StockDetail } from './pages/StockDetail'
 import { Settings, type Unfinished } from './pages/Settings'
@@ -44,7 +42,7 @@ import type { StockFocus } from './components/TodayCard'
 import { alwaysUnlocked } from './platform/memory'
 import { gatewayBase, gatewayBases, liveConfigured, nativePlatform } from './platform/native'
 import type { Platform, Unlocker } from './platform/types'
-import { beijingMdhm, mdhm, parseTs } from './util/time'
+import { hm, md, mdhm, parseTs, beijingMdhm } from './util/time'
 
 type Tab = 'today' | 'ledger' | 'decisions' | 'judge' | 'me' | 'probe'
 
@@ -59,31 +57,11 @@ const TAB_ICON: Record<Tab, (p: { size?: number; strokeWidth?: number }) => Reac
 
 const TABS: { id: Tab; text: string }[] = [
   { id: 'today', text: '今日' },
-  { id: 'ledger', text: '账本' },
-  { id: 'decisions', text: '决策' },
-  { id: 'judge', text: '裁判' },
+  { id: 'ledger', text: '持仓' },
+  { id: 'decisions', text: '记录' },
+  { id: 'judge', text: '记分' },
   { id: 'me', text: '我' },
 ]
-
-/** 一个标签里的几页之间切换的那一排按钮 */
-function SubTabs<T extends string>({ items, value, onChange, prefix = 'sub' }: { items: [T, string][]; value: T; onChange: (v: T) => void; prefix?: string }) {
-  return (
-    <div className="mx-gutter mt-3 flex gap-1 rounded-btn bg-muted p-1">
-      {items.map(([id, text]) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={value === id}
-          data-testid={`${prefix}-${id}`}
-          onClick={() => onChange(id)}
-          className={'min-h-11 flex-1 rounded-inner py-1.5 text-center text-t5 transition-colors ' + (value === id ? 'bg-seg text-ink shadow-e1' : 'text-sub')}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 /** 手上的持仓比例版：已经过白名单核对的文件、没取到新一份时的说明、是不是已经过了 24 小时 */
 export interface HoldingsInput {
@@ -130,6 +108,8 @@ export function syncKeyOf(sync: SyncState): string {
 
 type UsageLogView = ReturnType<typeof useUsage>
 
+const NO_NOTICES: BannerSpec[] = []
+
 const BUILD = typeof __QM_BUILD__ === 'undefined' ? { commit: '未知', builtAt: '未知' } : __QM_BUILD__
 
 export function Shell({
@@ -140,7 +120,7 @@ export function Shell({
   gateway,
   recorder,
   unlocker,
-  banner,
+  notices = NO_NOTICES,
   mePanel,
   settings,
   usageStore = null,
@@ -162,8 +142,8 @@ export function Shell({
   gateway: Gateway
   recorder?: RecorderOptions
   unlocker: Unlocker
-  /** 每一页顶上都显示的横条 */
-  banner: ReactNode
+  /** 外面给的横幅候选（同步的提示、设备被吊销）。和页面自己的并在一起，一页只画最重的一条 */
+  notices?: BannerSpec[]
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
   /** "我"标签下的设置页 */
@@ -209,7 +189,7 @@ export function Shell({
   useEffect(() => {
     if (overAge || hold.overAge || hold.amountsOverAge) onOverAge?.()
   })
-  const [todaySub, setTodaySub] = useState<'todo' | 'candidates' | 'review'>('todo')
+  const [todaySub, setTodaySub] = useState<'todo' | 'candidates'>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
   /** 打开着的个股详情（代码）；从候选进入 */
   const [stock, setStock] = useState<string | null>(null)
@@ -237,21 +217,15 @@ export function Shell({
   const pendingActs = pendingQueue.current.filter((q) => q.kind === 'act').length
   // 合并卡应有的条数：决策日志页判断回执是不是只写进了一部分时要用
   const expected = useMemo(() => Object.fromEntries(model.cards.filter((c) => c.merged).map((c) => [c.item_id, c.n_items])), [model])
-  // 每一页顶上：写盘失败、有没记成的记录。这两件事不能只藏在某一页里。
-  const recordBars = (
-    <>
-      {saveFailed ? (
-        <Bar tone="strong" testId="save-failed">
-          待发的记录未能保存到手机上，请勿关闭应用。正在重试保存；这时关掉应用，还没发出去的记录会丢。
-        </Bar>
-      ) : null}
-      {parked.length > 0 ? (
-        <Bar tone="amber" testId="parked-bar">
-          有 {parked.length} 条记录没有记成，账本里没有它们。到"决策"页最上面查看原因。
-        </Bar>
-      ) : null}
-    </>
-  )
+  // 外壳一级的横幅候选：写盘失败、没记上的记录，加上外面给的（同步的提示、设备被吊销）。这些事不能只藏在某一页里；
+  // 一页只画最重的一条，其余在"系统状态"弹层里列出。
+  const shellBanners = useMemo<BannerSpec[]>(() => {
+    const list: BannerSpec[] = []
+    if (saveFailed) list.push({ id: 'save-failed', kind: 'err', rank: RANK.error, title: '记录没能保存到手机上', text: '待发的记录未能保存到手机上，请勿关闭应用。正在重试保存；这时关掉应用，没发出去的记录会丢。' })
+    list.push(...notices)
+    if (parked.length > 0) list.push({ id: 'parked-bar', kind: 'err', rank: RANK.error, title: `有 ${parked.length} 条没记上`, text: '账本里没有它们。到"记录"页最上面看原因。' })
+    return list
+  }, [saveFailed, parked.length, notices])
   // C11：今天还要决定几条。这次打开之后在手机上记下的（正在发、待发、已记录）不算；被拒、需处理的仍算
   const pending = useMemo(
     () => pendingCount(model, (id) => (records[id] ?? []).some((e) => e.state === 'sending' || e.state === 'queued' || e.state === 'sent')),
@@ -272,77 +246,105 @@ export function Shell({
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
   const tabs = hasProbe ? [...TABS, { id: 'probe' as Tab, text: '验证' }] : TABS
 
+  // 解锁门不做成横幅："再试一次"是一个操作，不能被更重的横幅挤掉。放在页面里的"需要解锁"块（规格 4.14.1）
   const gateBar =
     sensitive && gate !== 'ok' ? (
-      <Bar tone="amber" testId="gate-bar">
-        {secure === 'failed'
-          ? '禁止截图没有打开，个人内容不显示。'
-          : secure === 'pending'
-            ? '正在确认禁止截图已经打开。'
-            : unlock.state === 'failed'
-              ? `${UNLOCK_REASON[unlock.reason]}，个人内容不显示。`
-              : '正在等你用指纹或锁屏密码确认。'}
+      <Card testId="gate-bar">
+        <div className="text-t3 font-medium text-ink">{secure === 'failed' ? '个人内容没有显示' : '需要解锁'}</div>
+        <p className="mb-0 mt-1 text-t4 text-sub">
+          {secure === 'failed'
+            ? '禁止截图没有打开，个人内容不显示。'
+            : secure === 'pending'
+              ? '正在确认禁止截图已经打开。'
+              : unlock.state === 'failed'
+                ? `${UNLOCK_REASON[unlock.reason]}，个人内容不显示。`
+                : '正在等你用指纹或锁屏密码确认。'}
+        </p>
         {secure === 'ok' && unlock.state === 'failed' ? (
-          <button type="button" onClick={retry} className="ml-2 inline-flex min-h-11 items-center font-medium underline" data-testid="unlock-retry">
+          <Button variant="secondary" onClick={retry} className="mt-3" data-testid="unlock-retry">
             再试一次
-          </button>
+          </Button>
         ) : null}
-      </Bar>
+      </Card>
     ) : null
 
   // 个股详情不是标签，是叠在当前标签上的一页；点任何标签都回到标签本身
   const shown: Tab | 'stock' = stock !== null ? 'stock' : tab
+  // 顶栏右边的状态按钮：失败 > 陈旧 > 离线 > 其他要留意的 > 正常。图标形状各不相同，同时有横幅
+  const vk = model.view.kind
+  const sys: SysStatus = vk === 'failed' ? 'failed' : vk === 'stale' ? 'stale' : !sync.online ? 'offline' : vk === 'missing' || vk === 'unknown' || shellBanners.length > 0 ? 'attention' : 'ok'
+  const [statusOpen, setStatusOpen] = useState(false)
+  const titles: Record<Tab, TopTitle[]> = {
+    today: [
+      { id: 'todo', text: '待办', testId: 'sub-todo' },
+      { id: 'candidates', text: '候选', testId: 'sub-candidates' },
+    ],
+    ledger: [
+      { id: 'paper', text: '纸面', testId: 'sub-paper' },
+      { id: 'holdings', text: '我的持仓', testId: 'sub-holdings' },
+    ],
+    decisions: [
+      { id: 'log', text: '决策日志', testId: 'sub-log' },
+      { id: 'reconcile', text: '对账', testId: 'sub-reconcile' },
+    ],
+    judge: [{ id: 'board', text: '记分牌' }],
+    me: [
+      { id: 'health', text: '系统健康', testId: 'me-health' },
+      { id: 'settings', text: '设置', testId: 'me-settings' },
+    ],
+    probe: [{ id: 'probe', text: '验证' }],
+  }
+  const currentSub: Record<Tab, string> = { today: todaySub, ledger: ledgerSub, decisions: decSub, judge: 'board', me: meSub, probe: 'probe' }
+  const selectSub = (id: string) => {
+    if (tab === 'today') setTodaySub(id as 'todo' | 'candidates')
+    else if (tab === 'ledger') setLedgerSub(id as 'paper' | 'holdings')
+    else if (tab === 'decisions') setDecSub(id as 'log' | 'reconcile')
+    else if (tab === 'me') setMeSub(id as 'health' | 'settings')
+  }
+  const openStatus = () => setStatusOpen(true)
+  // 今日页里的入口：去候选、系统健康、我的持仓、纸面。只是换页，和点标签一样
+  const go = (to: GoTo) => {
+    if (to === 'candidates') setTodaySub('candidates')
+    else if (to === 'health') {
+      setMeSub('health')
+      setTab('me')
+    } else {
+      setLedgerSub(to)
+      setTab('ledger')
+    }
+  }
+  const readyAt = parseTs(model.frame?.updated_at)
+  const lastSync = parseTs(sync.last_sync_at)
   return (
+    <ShellBanners.Provider value={shellBanners}>
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-bg">
-      <main className="flex-1 overflow-y-auto pb-4 pt-[env(safe-area-inset-top)]">
+      {stock === null ? <TopBar titles={titles[tab]} current={currentSub[tab]} onSelect={selectSub} status={sys} onStatus={openStatus} /> : null}
+      <main className="flex-1 overflow-y-auto overscroll-contain pb-4">
         {stock !== null ? (
           <ErrorBoundary name="个股详情">
-            {banner}
-            {recordBars}
-            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} />
+            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} status={sys} onStatus={openStatus} />
           </ErrorBoundary>
         ) : null}
         {shown === 'today' ? (
           <ErrorBoundary name="今日">
-            {banner}
-            {recordBars}
-            <SubTabs
-              items={[
-                ['todo', '待办'],
-                ['candidates', '候选'],
-                ['review', '复盘'],
-              ]}
-              value={todaySub}
-              onChange={setTodaySub}
-            />
+            <div key={todaySub} className="page-in">
             {todaySub === 'todo' ? (
-              <>
-                {gateBar}
-                <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} amount={todayAmount} />
-              </>
-            ) : null}
-            {todaySub === 'candidates' ? <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} /> : null}
-            {todaySub === 'review' ? <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
+              <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} />
+            ) : (
+              <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} />
+            )}
+            </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'ledger' ? (
-          <ErrorBoundary name="账本">
-            {banner}
-            {recordBars}
-            <SubTabs
-              items={[
-                ['paper', '纸面'],
-                ['holdings', '我的持仓'],
-              ]}
-              value={ledgerSub}
-              onChange={setLedgerSub}
-            />
-            {gateBar}
+          <ErrorBoundary name="持仓">
+            <div key={ledgerSub} className="page-in">
             {ledgerSub === 'paper' ? (
               <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
             ) : (
               <Holdings
                 secure={gate}
+                gate={gateBar}
                 doc={holdDoc}
                 view={holdingsView(holdDoc, clock.phone)}
                 note={hold.note}
@@ -354,22 +356,13 @@ export function Shell({
                 onToggleHidden={toggleHidden}
               />
             )}
+            </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'decisions' ? (
-          <ErrorBoundary name="决策日志">
-            {banner}
-            {recordBars}
-            <SubTabs
-              items={[
-                ['log', '决策日志'],
-                ['reconcile', '对账'],
-              ]}
-              value={decSub}
-              onChange={setDecSub}
-            />
+          <ErrorBoundary name="记录">
+            <div key={decSub} className="page-in">
             {decSub === 'reconcile' ? <Reconcile bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
-            {decSub === 'log' ? gateBar : null}
             {decSub === 'log' ? (
             <Decisions
               bundle={bundle}
@@ -377,6 +370,7 @@ export function Shell({
               sync={sync}
               localZone={localZone}
               secure={gate}
+              gate={gateBar}
               records={records}
               parked={parked}
               expected={expected}
@@ -384,29 +378,20 @@ export function Shell({
               onRetryParked={retryParked}
             />
             ) : null}
+            </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'judge' ? (
-          <ErrorBoundary name="裁判">
-            {banner}
-            {recordBars}
+          <ErrorBoundary name="记分">
+            <div className="page-in">
             <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+            </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'probe' ? <Probe autoRun /> : null}
         {shown === 'me' ? (
           <ErrorBoundary name="我">
-            {banner}
-            {recordBars}
-            <SubTabs
-              prefix="me"
-              items={[
-                ['health', '系统健康'],
-                ['settings', '设置'],
-              ]}
-              value={meSub}
-              onChange={setMeSub}
-            />
+            <div key={meSub} className="page-in">
             {meSub === 'health' ? (
               <>
                 <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
@@ -420,10 +405,11 @@ export function Shell({
                 unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length },
               })
             )}
+            </div>
           </ErrorBoundary>
         ) : null}
       </main>
-      <nav className="flex border-t border-line bg-surface px-1 pb-[env(safe-area-inset-bottom)] shadow-e2">
+      <nav className="flex h-16 shrink-0 bg-surface pb-[env(safe-area-inset-bottom)] shadow-e2" style={{ boxSizing: 'content-box' }}>
         {tabs.map((t) => {
           const on = t.id === tab
           const Icon = TAB_ICON[t.id]
@@ -437,17 +423,48 @@ export function Shell({
                 setStock(null)
                 setTab(t.id)
               }}
-              className={'flex flex-1 flex-col items-center gap-0.5 pb-2 pt-1.5 text-micro ' + (on ? 'text-accent' : 'text-faint')}
+              className={'flex min-h-12 flex-1 flex-col items-center justify-center gap-[3px] text-micro ' + (on ? 'text-accent' : 'text-faint')}
             >
-              <span aria-hidden className={'flex h-7 w-12 items-center justify-center rounded-full transition-colors ' + (on ? 'bg-accent-soft' : '')}>
-                <Icon size={21} strokeWidth={on ? 2.1 : 1.7} />
-              </span>
+              <Icon size={24} strokeWidth={1.8} />
               {t.text}
             </button>
           )
         })}
       </nav>
+      {statusOpen ? (
+        <Sheet title="系统状态" onClose={() => setStatusOpen(false)} testId="status-sheet">
+          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2" data-testid="status-rows">
+            <dt>现在</dt>
+            <dd className="m-0 text-right text-ink">{STATUS_LABEL[sys].replace('系统状态：', '')}</dd>
+            <dt>数据日</dt>
+            <dd className="num m-0 text-right text-ink">{md(model.asOf)}</dd>
+            {readyAt ? (
+              <>
+                <dt>数据到齐</dt>
+                <dd className="num m-0 text-right text-ink">{hm(readyAt, localZone)}</dd>
+              </>
+            ) : null}
+            {model.freeze ? (
+              <>
+                <dt>当天定稿</dt>
+                <dd className="num m-0 text-right text-ink">
+                  {model.freeze.frozen} / {model.freeze.total} 项
+                </dd>
+              </>
+            ) : null}
+            <dt>上次同步</dt>
+            <dd className="num m-0 text-right text-ink">{lastSync ? `北京 ${beijingMdhm(lastSync)} · 本地 ${hm(lastSync, localZone)}` : '没有同步成功过'}</dd>
+          </dl>
+          {shellBanners.map((b) => (
+            <p key={b.id} className="m-0" data-testid="status-note">
+              <span className="text-ink">{b.title}</span>
+              {b.text ? <>：{b.text}</> : null}
+            </p>
+          ))}
+        </Sheet>
+      ) : null}
     </div>
+    </ShellBanners.Provider>
   )
 }
 
@@ -468,7 +485,6 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return () => window.clearInterval(t)
   }, [sc])
 
-  const [showExample, setShowExample] = useState(false)
   // 设备被吊销后，本地的快照整份清掉。
   const [revoked, setRevoked] = useState(false)
   const bundle = revoked ? EMPTY_BUNDLE : sc.bundle
@@ -492,39 +508,10 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false, amounts: revoked ? null : amounts, amountsNote: null, amountsOverAge: false })
   }, [sc, revoked])
 
-  // C10.1 建议 10：示例条压成页头的一枚"示例"胶囊，点开再看全文；读屏一直读得到全文
-  const exampleText = `示例数据，不是系统输出，也不是任何人的持仓。场景：${sc.label} · 示例时钟 北京 ${beijingMdhm(now)}`
-  const banner = (
-    <>
-      <div className="flex items-center justify-between px-gutter pt-1">
-        <button
-          type="button"
-          data-testid="example-chip"
-          aria-expanded={showExample}
-          onClick={() => setShowExample(!showExample)}
-          className="inline-flex min-h-11 items-center gap-2 text-t5 text-sub"
-        >
-          <span className="inline-flex h-5 items-center rounded-tag border border-faint px-1.5 text-micro text-sub">示例</span>
-          <span>
-            {sc.label} · 北京 {beijingMdhm(now)}
-          </span>
-        </button>
-      </div>
-      {showExample ? (
-        <Bar tone="fix" testId="fixture-bar" title="示例数据">
-          {exampleText}
-        </Bar>
-      ) : (
-        <span className="sr-only" data-testid="fixture-text">
-          {exampleText}
-        </span>
-      )}
-      {revoked ? (
-        <Bar tone="strong" testId="revoked-bar" title="设备已被吊销">
-          这台设备已被吊销。手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。
-        </Bar>
-      ) : null}
-    </>
+  // 设计第二轮（规格 3.1、7.7）：顶栏不为"示例"留位置。示例模式的标识是每个代码旁的"示例"标签和页脚的"示例数据"
+  const notices = useMemo<BannerSpec[]>(
+    () => (revoked ? [{ id: 'revoked-bar', kind: 'err', rank: RANK.error, title: '设备已被吊销', text: '手机上的内容和待发的记录已经清空，要在电脑上重新配对之后才能再用。' }] : []),
+    [revoked],
   )
 
   return (
@@ -536,7 +523,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       gateway={gateway}
       recorder={recorder}
       unlocker={alwaysUnlocked}
-      banner={banner}
+      notices={notices}
       hasProbe={hasProbe}
       initialTab={initialTab}
       holdings={holdings}
@@ -546,21 +533,21 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       mePanel={({ queued }) => (
         <>
           <SecTitle>示例场景（只用于开发时看各种状态）</SecTitle>
-          <div className="flex flex-wrap gap-1.5 px-gutter py-1">
+          <div className="mx-gutter mb-3 flex flex-wrap gap-2" data-testid="scenarios" data-diagnostic>
             {SCENARIOS.map((s) => (
               <button
                 key={s.id}
                 type="button"
                 aria-pressed={s.id === scenarioId}
                 onClick={() => onScenario(s.id)}
-                className={'min-h-11 rounded-full border px-3 py-1 text-t5 ' + (s.id === scenarioId ? 'border-accent bg-accent text-on-accent' : 'border-line bg-surface text-ink')}
+                className={'min-h-11 min-w-11 rounded-btn border px-3 text-t5 ' + (s.id === scenarioId ? 'border-accent bg-accent-soft text-ink' : 'border-axis bg-surface text-ink')}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 px-gutter py-2 text-t5 text-sub">
-            <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="rounded-full border border-line bg-surface px-3 py-1 text-ink" data-testid="toggle-online">
+          <div className="mx-gutter mb-3 flex flex-wrap items-center gap-2 text-t5 text-sub">
+            <button type="button" onClick={() => setOnlineOverride(!sync.online)} className="min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink" data-testid="toggle-online">
               {sync.online ? '示例：断开联网' : '示例：恢复联网'}
             </button>
             <button
@@ -568,14 +555,13 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
               onClick={() => {
                 gateway.revoked = true
               }}
-              className="rounded-full border border-line bg-surface px-3 py-1 text-ink"
+              className="min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink"
               data-testid="simulate-revoke"
             >
               示例：吊销这台设备
             </button>
-            <span data-testid="queue-count">待发 {queued} 条</span>
+            <span data-testid="queue-count">待提交 {queued} 条</span>
           </div>
-          <p className="px-gutter py-2 text-t5 text-sub">版本 {APP_VERSION} · 这个安装包里没有网关地址，只读示例数据。</p>
         </>
       )}
     />
@@ -591,39 +577,22 @@ function FixtureApp({ hasProbe }: { hasProbe: boolean }) {
 
 // ---------------------------------------------------------------------------- 联网模式
 
-function NoticeBar({ notice }: { notice: Notice | null }) {
-  if (notice === null) return null
+/** 同步的五种提示 → 横幅候选。电脑给的原因不上页面，写在"系统状态"弹层的那一行里 */
+export function noticeSpecs(notice: Notice | null): BannerSpec[] {
+  if (notice === null) return []
   switch (notice.kind) {
     case 'clock':
-      return (
-        <Bar tone="amber" testId="notice-clock">
-          手机时间与电脑相差过大，电脑拒绝了请求。把手机的日期和时间调准（打开自动设置时间）之后再同步。
-        </Bar>
-      )
+      // 时间不准时同步不上，这一条顶替"离线"横幅：它说了该怎么办
+      return [{ id: 'notice-clock', kind: 'warn', rank: RANK.offline, icon: 'clock', title: '手机时间不准', text: '手机时间与电脑相差过大，电脑拒绝了请求。打开"自动设置时间"后再同步。' }]
     case 'tls':
-      return (
-        <Bar tone="strong" testId="notice-tls">
-          家里电脑的证书没有通过校验，没有连接。不要继续使用这个网络；回到家里的网络后再试。
-        </Bar>
-      )
+      return [{ id: 'notice-tls', kind: 'err', rank: RANK.error, title: '连接不安全，已断开', text: '家里电脑的证书没有通过校验，没有连接。换一个网络再试；如果你不在家，可以先关掉 Wi-Fi。' }]
     case 'rejected':
-      return (
-        <Bar tone="strong" testId="notice-rejected">
-          刚才同步下来的内容没有通过核对，已经整份拒收：{notice.message}。手机上原来那份没有动。
-        </Bar>
-      )
+      return [{ id: 'notice-rejected', kind: 'err', rank: RANK.error, title: '这次同步的内容有问题，没有采用', text: '手机上还是上一次的内容。' }]
     case 'cache_expired':
-      return (
-        <Bar tone="amber" testId="notice-expired">
-          手机上的缓存超过 24 小时，已经清掉。联网同步之后才有内容。
-        </Bar>
-      )
+      // 内容被清掉之后各页都是空的；这一条说明了原因，排在各页自己的"暂时没有"前面
+      return [{ id: 'notice-expired', kind: 'warn', rank: RANK.error, title: '内容已过期并清除', text: '手机上的内容超过 24 小时，已经清掉。联网同步后重新显示。' }]
     case 'refused':
-      return (
-        <Bar tone="amber" testId="notice-refused">
-          电脑拒绝了请求：{notice.message}
-        </Bar>
-      )
+      return [{ id: 'notice-refused', kind: 'warn', rank: RANK.other, title: '电脑拒绝了请求', text: '稍后再同步一次。' }]
   }
 }
 
@@ -760,6 +729,9 @@ export function LiveApp({
     [holdDoc, holdNote, session, amountsDoc, amountsNote],
   )
 
+  const notice = state?.notice ?? null
+  const liveNotices = useMemo(() => noticeSpecs(notice), [notice])
+
   if (state === null || state.phase === 'boot') {
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="boot">
@@ -771,10 +743,10 @@ export function LiveApp({
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]">
         {state.phase === 'unpaired' && wiped ? (
-          <Bar tone="fix" testId="wiped-bar">
+          <p data-testid="wiped-bar" className="mx-gutter mb-3 mt-4 px-1 text-t5 text-sub">
             这台手机上的设备密钥、缓存、待发的记录、使用计数和提醒设置已经清空。电脑那边仍然认旧密钥；这台设备不再用的话，请在电脑上吊销它。
             {wiped === 'repair' ? '要继续用，在电脑上生成新的配对码，在下面重新配对。' : ''}
-          </Bar>
+          </p>
         ) : null}
         <SecurePairing>
         <Pairing
@@ -834,29 +806,20 @@ export function LiveApp({
           }
         />
       )}
-      banner={<NoticeBar notice={state.notice} />}
+      notices={liveNotices}
       mePanel={({ queued }) => (
         <>
           <SecTitle>这台手机</SecTitle>
           <Group>
             <Row left="设备编号" right={<span className="num">{state.deviceId}</span>} />
-            <Row left="上次同步" right={last ? `本地 ${mdhm(last, localZone)}` : '还没有同步成功过'} />
-            <Row left="待发的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
+            <Row left="上次同步" right={last ? mdhm(last, localZone) : '没有同步成功过'} />
+            <Row left="待提交的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
           </Group>
-          <div className="px-gutter py-2">
-            <button
-              type="button"
-              data-testid="sync-now"
-              disabled={state.syncing}
-              onClick={() => void session.syncNow()}
-              className="w-full rounded-btn bg-accent py-2.5 text-t4 text-on-accent disabled:bg-muted disabled:text-faint"
-            >
+          <div className="mx-gutter mb-3">
+            <Button variant="secondary" data-testid="sync-now" disabled={state.syncing} onClick={() => void session.syncNow()} className="w-full">
               {state.syncing ? '正在同步' : '现在同步'}
-            </button>
+            </Button>
           </div>
-          <p className="px-gutter py-2 text-t5 text-sub">
-            版本 {APP_VERSION}。缓存和待发的记录加密后保存在这台手机上，缓存 24 小时后自动清掉。手机丢了，在电脑上吊销这台设备。提醒、使用镜、重新配对在"设置"里。
-          </p>
         </>
       )}
     />

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { SecureState } from '../src/native/privacyScreen'
 
@@ -28,7 +28,7 @@ function mount(holdings: () => HoldingsInput, onOverAge: () => void) {
       now={new Date(NOW_OK)}
       gateway={new MockGateway(() => [], () => new Date(NOW_OK))}
       unlocker={alwaysUnlocked}
-      banner={null}
+      notices={[]}
       mePanel={() => null}
       settings={() => null}
       initialTab="ledger"
@@ -39,7 +39,7 @@ function mount(holdings: () => HoldingsInput, onOverAge: () => void) {
 describe('外壳：持仓比例版的期限在显示之前就查', () => {
   it('没过期：画出来', async () => {
     mount(() => ({ doc, note: null, overAge: false }), () => undefined)
-    fireEvent.click(screen.getByText('我的持仓'))
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
     expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
   })
@@ -47,7 +47,7 @@ describe('外壳：持仓比例版的期限在显示之前就查', () => {
   it('过了 24 小时：这一次就不画（即使清缓存那一步什么也没做），并叫清缓存', async () => {
     let asked = 0
     mount(() => ({ doc, note: null, overAge: true }), () => void (asked += 1))
-    fireEvent.click(within(screen.getByRole('main')).getByText('我的持仓'))
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
     expect(screen.queryAllByTestId('holding-row')).toHaveLength(0)
     expect(screen.getByTestId('holdings').dataset.view).toBe('missing')

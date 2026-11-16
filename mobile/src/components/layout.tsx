@@ -1,75 +1,149 @@
-import type { ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import type { SyncState } from '../contract/types'
 import type { Loaded } from '../data/snapshot'
+import { shown } from '../copy/display'
 import { md, mdhm } from '../util/time'
-import { IconClock, IconInfo } from './icons'
-import { Bar, ErrorState, OfflineBar, StaleBar, StatusTag } from './status'
+import { ErrorState, errorSpec, offlineSpec, staleSpec } from './status'
+import { ExampleMode } from './stock'
+import { Button, Chevron, PageBanner, Sheet, Tag } from './ui'
 
-// 页面骨架（C10）：大标题、区块标题、卡片、成组的行。颜色、字号、圆角都来自设计令牌。
+// 页面骨架（设计第二轮，规格 3.2、3.3）：卡片、成组的行、区块标题、页脚、一份文件的通用外壳。
+// 卡片与卡片之间 12，页面左右边距 16，卡片内边距 16。卡片不嵌套卡片。
 
-export function PageHead({ title, sub, eyebrow }: { title: ReactNode; sub?: ReactNode; eyebrow?: ReactNode }) {
+/** 不在标签页里的几页（启动、配对、验证）用的标题 */
+export function PageHead({ title, sub }: { title: ReactNode; sub?: ReactNode; eyebrow?: ReactNode }) {
   return (
-    <div className="px-gutter pb-2 pt-4">
-      {eyebrow ? <div className="mb-0.5 text-t5 font-medium text-sub">{eyebrow}</div> : null}
-      <h3 className="m-0 text-t2 text-ink">{title}</h3>
+    <div className="px-gutter pb-3 pt-4">
+      <h1 className="m-0 text-t2 text-ink">{title}</h1>
       {sub ? <div className="mt-1 text-t5 text-sub">{sub}</div> : null}
     </div>
   )
 }
 
-/** 卡片：圆角 16，柔和阴影 */
+/** 每页常驻的那一句说明（最多一句、不超过 30 个汉字），右端可以带一个 ⓘ */
+export function Lead({ children, info, testId = 'page-lead' }: { children: ReactNode; info?: ReactNode; testId?: string }) {
+  return (
+    <div className="mx-gutter mb-3 flex items-center justify-between gap-2 px-1">
+      <p data-testid={testId} className="m-0 text-t4 text-sub">
+        {children}
+      </p>
+      {info}
+    </div>
+  )
+}
+
+/** 卡片：surface 底，圆角 16，e1，内边距 16 */
 export function Card({ children, className = '', testId, ...rest }: { children: ReactNode; className?: string; testId?: string } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div data-testid={testId} {...rest} className={`mx-gutter my-2.5 rounded-card bg-surface p-4 shadow-e1 ${className}`}>
+    <div data-testid={testId} {...rest} className={`mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1 ${className}`}>
       {children}
     </div>
   )
 }
 
-/** 成组的行：一张卡片里几行，行间细线 */
+/** 成组的行：内边距为 0 的卡片，行间 1px 细线 */
 export function Group({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <div data-testid={testId} className="mx-gutter my-2 overflow-hidden rounded-card bg-surface shadow-e1">
+    <div data-testid={testId} className="mx-gutter mb-3 overflow-hidden rounded-card bg-surface shadow-e1">
       {children}
     </div>
   )
 }
 
-export function Row({ left, right }: { left: ReactNode; right?: ReactNode }) {
+const ROW = 'flex min-h-14 w-full items-center justify-between gap-3 border-b border-line px-4 py-2 text-left text-t4 text-ink last:border-b-0'
+
+/** 列表行：主文字、右侧值、可省的一句灰字说明。不能点的行没有 › */
+export function Row({ left, right, sub, testId }: { left: ReactNode; right?: ReactNode; sub?: ReactNode; testId?: string }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3 text-t4 last:border-b-0">
-      <span className="min-w-0">{left}</span>
-      {right !== undefined ? <span className="shrink-0 text-right text-sub">{right}</span> : null}
+    <div data-testid={testId} className={ROW}>
+      <span className="min-w-0">
+        {left}
+        {sub ? <span className="block text-t5 text-sub">{sub}</span> : null}
+      </span>
+      {right !== undefined ? <span className="num shrink-0 text-right text-sub">{right}</span> : null}
     </div>
   )
 }
 
+/** 能点的列表行：整行是按钮，右端有 › */
+export function RowButton({ left, right, sub, onClick, testId }: { left: ReactNode; right?: ReactNode; sub?: ReactNode; onClick: () => void; testId?: string }) {
+  return (
+    <button type="button" data-testid={testId} onClick={onClick} className={ROW}>
+      <span className="min-w-0 flex-1">
+        {left}
+        {sub ? <span className="block text-t5 text-sub">{sub}</span> : null}
+      </span>
+      {right !== undefined ? <span className="num shrink-0 text-right text-sub">{right}</span> : null}
+      <Chevron />
+    </button>
+  )
+}
+
+/** 一行，点开是底部弹层（"成本怎么算""查看电脑上的原话"） */
+export function RowSheet({ left, right, title, children, testId, raw }: { left: ReactNode; right?: ReactNode; title: string; children: ReactNode; testId?: string; raw?: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <RowButton left={left} right={right} onClick={() => setOpen(true)} testId={testId} />
+      {open ? (
+        <Sheet title={title} onClose={() => setOpen(false)} testId={testId ? `${testId}-sheet` : 'sheet'} raw={raw}>
+          {children}
+        </Sheet>
+      ) : null}
+    </>
+  )
+}
+
+/** 区块标题：t5 辅助色 */
 export function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="px-gutter pb-1 pt-5 text-t3 font-medium text-ink">{children}</div>
+  return <div className="mx-gutter mb-2 px-1 pt-1 text-t5 text-sub">{children}</div>
 }
 
 /** 卡片外的一段辅助说明 */
 export function Note({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <p data-testid={testId} className="mx-0 my-1 px-gutter text-t5 text-sub">
+    <p data-testid={testId} className="mx-gutter mb-3 mt-0 px-1 text-t5 text-sub">
       {children}
     </p>
   )
 }
 
-/** 页脚：数据日和来源 */
-export function SourceFoot({ children }: { children: ReactNode }) {
+/** "电脑上的原话"：电脑传来、需要原样给用户看的文字只出现在这个弹层里（规格 4.14.2 的例外） */
+export function RawWords({ lines, label = '数据说明', testId = 'raw-words' }: { lines: string[]; label?: string; testId?: string }) {
+  const [open, setOpen] = useState(false)
+  if (lines.length === 0) return null
   return (
-    <div className="mx-gutter mb-2 mt-4 flex items-start gap-1.5 border-t border-line pt-3 text-t5 text-faint">
-      <IconInfo size={14} className="mt-px shrink-0" />
-      <span>{children}</span>
+    <>
+      <Button variant="text" data-testid={testId} onClick={() => setOpen(true)} className="-ml-2">
+        {label}
+      </Button>
+      {open ? (
+        <Sheet title="电脑上的原话" onClose={() => setOpen(false)} testId={`${testId}-sheet`} raw>
+          {lines.map((l) => (
+            <p key={l} className="m-0 break-all">
+              {l}
+            </p>
+          ))}
+        </Sheet>
+      ) : null}
+    </>
+  )
+}
+
+/** 页脚：t5 弱文字。示例模式在后面加"示例数据" */
+export function Foot({ children, testId = 'page-foot' }: { children: ReactNode; testId?: string }) {
+  const example = useContext(ExampleMode)
+  return (
+    <div data-testid={testId} className="mx-gutter mb-2 px-1 pt-1 text-t5 text-faint">
+      {children}
+      {example ? ' · 示例数据' : null}
     </div>
   )
 }
 
 /**
- * 一份文件的通用外壳：离线条、陈旧条、错误态。
- * 失败、缺失、未知时只显示原因，不渲染内容；陈旧时带着陈旧条渲染。
+ * 一份文件的通用外壳：顶上至多一条横幅（陈旧、离线、失败），下面是内容和页脚。
+ * 失败、缺失、未知时不渲染内容，也不拿旧内容顶替；电脑写的原因收进弹层"电脑上的原话"。陈旧时带着横幅渲染旧数据。
  */
 export function DocView<T>({
   doc,
@@ -77,43 +151,53 @@ export function DocView<T>({
   localZone,
   children,
   skipNote,
+  foot,
+  head,
 }: {
   doc: Loaded<T>
   sync: SyncState
   localZone?: string
   children: (data: T) => ReactNode
-  /** 页面上已经用别的方式说过的那句服务器说明：不再重复显示（C10.1 建议 7） */
+  /** 页面上已经用别的方式说过的那句说明：不再重复 */
   skipNote?: (note: string) => boolean
+  /** 页脚里跟在数据日后面的话 */
+  foot?: ReactNode
+  /** 横幅下面、内容上面的东西（页头的一句话）。出错时也照常显示 */
+  head?: ReactNode
 }) {
   const v = doc.view
+  const bad = doc.data === null
+  const kind = v.kind === 'failed' || v.kind === 'unknown' ? v.kind : 'missing'
+  // 陈旧时电脑写的原因不上页面（横幅只说人话），和说明一起收进"电脑上的原话"
+  const notes = [...(v.kind === 'stale' && v.reason ? [v.reason] : []), ...(doc.env?.notes ?? []).filter((n) => !skipNote?.(n))]
   return (
     <>
-      <OfflineBar sync={sync} localZone={localZone} />
-      {v.kind === 'stale' ? <StaleBar asOf={v.asOf} expected={v.expected} reason={v.reason} /> : null}
-      {'pending' in v && v.pending ? (
-        <Bar tone="fix" testId="pending-bar" icon={<IconClock size={18} />}>
-          {md(v.pending.expected)} 的数据还没到，应在 本地 {mdhm(v.pending.dueAt, localZone)} 前到齐。以下是 {md(doc.env?.as_of)} 的内容。
-        </Bar>
-      ) : null}
+      <PageBanner own={[bad ? errorSpec(kind) : null, v.kind === 'stale' ? staleSpec(v.asOf, v.expected) : null, offlineSpec(sync, localZone)]} />
+      {head}
       {v.kind === 'insufficient' ? (
-        <Bar tone="fix">
-          <StatusTag status="insufficient" /> {v.reason}
-        </Bar>
+        <Note testId="insufficient-note">
+          <Tag kind="warn">证据不足</Tag> {shown(v.reason)}
+        </Note>
       ) : null}
       {doc.data !== null ? (
         <>
           {children(doc.data)}
-          {doc.env?.notes.filter((n) => !skipNote?.(n)).map((n) => (
-            <Bar key={n} tone="fix">
-              {n}
-            </Bar>
-          ))}
-          <SourceFoot>
-            数据日 {md(doc.env?.as_of)} · 来源：{doc.env?.source ?? '没有写明'}
-          </SourceFoot>
+          <Foot>
+            数据日 {md(doc.env?.as_of)}
+            {'pending' in v && v.pending ? (
+              <span data-testid="pending-bar">
+                {' '}
+                · {md(v.pending.expected)} 的数据预计 {mdhm(v.pending.dueAt, localZone)} 前到
+              </span>
+            ) : null}
+            {foot}
+          </Foot>
+          <div className="mx-gutter px-1">
+            <RawWords lines={notes} />
+          </div>
         </>
       ) : (
-        <ErrorState kind={v.kind === 'failed' || v.kind === 'unknown' ? v.kind : 'missing'} reason={'reason' in v && v.reason ? v.reason : '没有内容'} />
+        <ErrorState kind={kind} reason={'reason' in v && v.reason ? v.reason : '没有内容'} />
       )}
     </>
   )

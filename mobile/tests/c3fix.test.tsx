@@ -541,7 +541,10 @@ describe('问题 6：发成功的回执要落地', () => {
     expect(e.state).toBe('sent')
     cleanup()
     render(<TodayCard now={new Date(T)} stale={false} offline={false} onPick={() => undefined} card={merged()} entries={[e]} />)
-    expect(screen.getByTestId('receipt').textContent).toContain('已记录 · 第 143 到 172 条（共 30 条）')
+    // 设计第二轮：卡片上只写「已记录：照做 · 结果可见前」，序号和校验码不上卡片（规格 4.14.1）
+    expect(screen.getByTestId('receipt').dataset.state).toBe('sent')
+    expect(screen.getByTestId('receipt').textContent).toContain('已记录：照做 · 结果可见前')
+    expect(screen.getByTestId('receipt').textContent).not.toMatch(/第 \d+ 条|7f2a91c0/)
     // 已经记过：不直接给三个按钮，要点"再记一条"
     expect(screen.queryByText('照做')).toBeNull()
   })
@@ -949,27 +952,30 @@ describe('部分写入：回执（Judge 的 T1、T2、S6b、S6e）', () => {
   it('n 说 30、items 只有 12 条：部分写入（不看 items 就抓不到）', () => {
     const r = show(receipt({ n: 30, batch_n: 30, items: items(12) }))
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 12/30 条')
+    expect(r.textContent).toContain('只记上了 12 / 30 项')
+    expect(r.textContent).not.toContain('已记录')
   })
 
   it('items 有 30 条、n 说 12：部分写入（不看 n 就抓不到）', () => {
     const r = show(receipt({ n: 12, batch_n: 30, items: items(30) }))
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 12/30 条')
+    expect(r.textContent).toContain('只记上了 12 / 30 项')
+    expect(r.textContent).not.toContain('已记录')
   })
 
   it('items 里同一条重复 30 次：只算 1 条', () => {
     const dup = Array.from({ length: 30 }, () => ({ item_id: 'same', seq: 143, hash: 'x' }))
     const r = show(receipt({ n: 30, batch_n: 30, items: dup }))
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 1/30 条')
+    expect(r.textContent).toContain('只记上了 1 / 30 项')
+    expect(r.textContent).not.toContain('已记录')
   })
 
   it('n 为 0、items 为空：单条的卡也不显示成已记录', () => {
     const r = show(receipt({ n: 0, items: [] }), single())
     expect(r.dataset.state).toBe('partial')
     expect(r.textContent).not.toContain('已记录')
-    expect(r.textContent).toContain('已记 0/1 条')
+    expect(r.textContent).toContain('只记上了 0 / 1 项')
   })
 
   it('正常的单条和 30 条照常显示已记录', () => {
@@ -983,7 +989,9 @@ describe('部分写入：回执（Judge 的 T1、T2、S6b、S6e）', () => {
     render(<TodayCard {...base} card={c} entries={[{ state: 'stuck', req: { idem: 'a', item_id: c.item_id, view_ref: c.view_ref, did: '照做', client: 'x' }, reason: '电脑连续 3 次的答复都读不懂' }]} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('stuck')
-    expect(r.textContent).toContain('需处理：照做')
+    // 设计第二轮：「需处理」改叫「不确定是否记上」
+    expect(r.textContent).toContain('不确定是否记上：照做')
+    expect(r.textContent).toContain('可以重发或清除')
     expect(r.textContent).toContain('电脑连续 3 次的答复都读不懂')
     expect(r.textContent).toContain('不会自动重发')
     expect(r.textContent).not.toContain('已记录')
@@ -991,15 +999,16 @@ describe('部分写入：回执（Judge 的 T1、T2、S6b、S6e）', () => {
 
   it('重放的响应里带着第一次的 did（后端 B4）：相同时显示账本里记的是什么；不同时写明，并且不显示成已记录', () => {
     const r = show(receipt({ replay: true, did: '不照做' }), single())
-    expect(screen.getByTestId('replay-differs').textContent).toContain('账本里第一次记的是"不照做"，和这次选的不一样')
+    expect(screen.getByTestId('replay-differs').textContent).toContain('之前已经记过"不照做"')
+    expect(screen.getByTestId('replay-differs').textContent).toContain('账本以第一次为准')
     expect(r.dataset.state).toBe('sent')
     expect(r.textContent).not.toContain('已记录')
-    expect(r.textContent).toContain('这次选的没有写入')
+    expect(r.textContent).toContain('这次选的"照做"没有写入')
     expect(screen.queryByTestId('replay-did')).toBeNull()
     const r2 = show(receipt({ replay: true, did: '照做' }), single())
     expect(screen.queryByTestId('replay-differs')).toBeNull()
     // 主控 C4：重放时读取并显示响应里第一次写入的 did
-    expect(screen.getByTestId('replay-did').textContent).toContain('账本里记的是"照做"，与这次相同')
+    expect(screen.getByTestId('replay-did').textContent).toContain('之前记的也是"照做"')
     expect(r2.textContent).toContain('已记录')
     show(receipt({ replay: true }), single())
     expect(screen.queryByTestId('replay-differs')).toBeNull()
@@ -1020,27 +1029,28 @@ describe('部分写入：快照里的条数（Judge 的 S6d）', () => {
 
   it('状态写照做而已记 0/30：按部分写入显示', () => {
     const t = status({ my_status: '照做', recorded_items: 0, total_items: 30 })
-    expect(t).toContain('已记 0/30 条')
-    expect(t).not.toContain('之前已记录')
+    expect(t).toContain('只记上了 0 / 30 项')
+    expect(t).not.toContain('已记录')
   })
 
   it('两个数只有一个：按部分写入显示', () => {
-    expect(status({ my_status: '照做', recorded_items: 12, total_items: null })).not.toContain('之前已记录')
-    expect(status({ my_status: '照做', recorded_items: null, total_items: 30 })).not.toContain('之前已记录')
+    expect(status({ my_status: '照做', recorded_items: 12, total_items: null })).not.toContain('已记录')
+    expect(status({ my_status: '照做', recorded_items: null, total_items: 30 })).not.toContain('已记录')
   })
 
   it('30/30 但卡片自己是 32 条：按部分写入显示', () => {
-    expect(status({ my_status: '照做', recorded_items: 30, total_items: 30, n_items: 32 })).not.toContain('之前已记录')
+    expect(status({ my_status: '照做', recorded_items: 30, total_items: 30, n_items: 32 })).not.toContain('已记录')
   })
 
   it('30/30、卡片也是 30 条：照常显示之前已记录', () => {
-    expect(status({ my_status: '照做', recorded_items: 30, total_items: 30 })).toBe('之前已记录：照做')
+    // 设计第二轮：已记录条的右端带「再记一条」
+    expect(status({ my_status: '照做', recorded_items: 30, total_items: 30 })).toBe('已记录：照做再记一条')
   })
 
   it('两个数都没有（单条的卡）：照常显示', () => {
     cleanup()
     render(<TodayCard {...base} card={{ ...single(), my_status: '不照做' }} />)
-    expect(screen.getByTestId('my-status').textContent).toBe('之前已记录：不照做')
+    expect(screen.getByTestId('my-status').textContent).toBe('已记录：不照做再记一条')
   })
 })
 
@@ -1054,7 +1064,8 @@ describe('决策日志页：没记成的记录、部分写入（问题 10）', (
     render(<Decisions {...p} records={{ [c.item_id]: [{ state: 'sent', req, receipt: receipt({ n: 12, items: items12 }) }] }} expected={{ [c.item_id]: 30 }} />)
     const r = screen.getByTestId('receipt')
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 12/30 条')
+    expect(r.textContent).toContain('只记上了 12 / 30 项')
+    expect(r.textContent).not.toContain('已记录')
   })
 
   it('没有没记成的记录：不出现这一块', () => {
@@ -1071,15 +1082,16 @@ describe('决策日志页：没记成的记录、部分写入（问题 10）', (
     ]
     render(<Decisions {...p} records={{}} parked={parked} onDismissParked={(i) => void dismissed.push(i)} onRetryParked={(i) => void retried.push(i)} />)
     const box = screen.getByTestId('parked')
-    expect(box.textContent).toContain('没记成的记录（2 条，账本里没有它们）')
+    expect(box.textContent).toContain('有 2 条没记上')
+    expect(box.textContent).toContain('这些记录没有写进账本')
     const rows = screen.getAllByTestId('parked-item')
     expect(rows.map((x) => x.dataset.kind)).toEqual(['rejected', 'stuck'])
-    expect(rows[0].textContent).toContain('被电脑拒绝，没有记录')
+    expect(rows[0].textContent).toContain('被拒绝')
     expect(rows[0].textContent).toContain(`卡片 ${c.item_id}`)
-    expect(rows[0].textContent).toContain('你选的是：部分照做（50%）')
+    expect(rows[0].textContent).toContain('你选的是：部分照做 50%')
     expect(rows[0].textContent).toContain('原因：账本里没有这张卡的这个版本')
     expect(rows[0].textContent).toContain('北京 11-26 08:41')
-    expect(rows[1].textContent).toContain('需处理')
+    expect(rows[1].textContent).toContain('不确定是否记上')
     expect(screen.getAllByTestId('parked-retry')).toHaveLength(1)
     expect(screen.getAllByTestId('parked-dismiss')).toHaveLength(2)
     fireEvent.click(screen.getByTestId('parked-retry'))

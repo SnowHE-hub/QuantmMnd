@@ -1,186 +1,153 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Status, SyncState } from '../contract/types'
 import { statusLabel } from '../contract/viewState'
+import { shown } from '../copy/display'
 import { md, mdhm, parseTs } from '../util/time'
-import { IconAlert, IconCross, IconInbox, IconInfo, IconOffline } from './icons'
+import { IconAlert, IconCross } from './icons'
+import { Chevron, Empty, RANK, Sheet, Tag, type BannerSpec } from './ui'
 
-// 通用状态组件。覆盖契约第 3 节的六种 status，加上手机自己的离线状态。
-// 小标签只用灰色和琥珀色（产品方案 4.2 节）。提示条（C10）：图标、标题、说明三段，不用红绿。
+// 状态的表达（设计第二轮，规格 3.9、4.11–4.13）。覆盖契约第 3 节的六种 status，加上手机自己的离线状态。
+// 陈旧、离线、失败各自用三样东西一起表达：顶栏状态图标（形状不同）、横幅（标题说是什么、说明说该怎么办）、受影响的元素本身。
+// 这里给出横幅的候选（BannerSpec）；一页最多画一条，由 PageBanner 按"错误 > 陈旧 > 离线 > 其他"挑。
+// 警告只用琥珀；错误用 err 色描边加叉形图标，不整块反白，也不用红色（A 股里红是涨）。
 
-const AMBER_LABELS = ['待验证', '晚到', '补建', '重算版', '未冻结', '只计数']
+const WARN_LABELS = ['晚到', '补建', '重算版', '结果可见后', '定稿后数据有变', '待提交']
 
-function toneOf(text: string): 'grey' | 'amber' {
-  if (AMBER_LABELS.includes(text)) return 'amber'
-  if (text.startsWith('陈旧') || text.startsWith('缺失') || text === '失败' || text === '未知') return 'amber'
-  return 'grey'
-}
-
-/** 状态小标签。文字来自响应的 labels，或由 status 得出。 */
+/** 状态小标签。琥珀只给真的需要留意的状态；其余是浅底 */
 export function StatusPill({ text, tone }: { text: string; tone?: 'grey' | 'amber' }) {
-  const t = tone ?? toneOf(text)
+  const t = tone ?? (WARN_LABELS.includes(text) || text.startsWith('缺失') || text === '失败' ? 'amber' : 'grey')
   return (
-    <span
-      data-testid="pill"
-      data-tone={t}
-      className={
-        'mr-1 inline-flex items-center whitespace-nowrap rounded-tag px-1.5 py-px align-[1px] text-micro ' +
-        (t === 'amber' ? 'bg-warn-soft text-warn' : 'bg-muted text-sub')
-      }
-    >
-      {text}
+    <span data-testid="pill" data-tone={t} className="mr-1 inline-block">
+      <Tag kind={t === 'amber' ? 'warn' : 'fill'}>{text}</Tag>
     </span>
   )
 }
 
-/** 由 status 字段直接得出的标签；ok 不显示。 */
-export function StatusTag({ status, asOf, reason }: { status: Status; asOf?: string | null; reason?: string | null }) {
-  const text = statusLabel(status, asOf, reason)
+/** 由 status 字段直接得出的标签；ok 不显示。陈旧不做标签（横幅已经说了，同一件事只说一遍） */
+export function StatusTag({ status, reason }: { status: Status; asOf?: string | null; reason?: string | null }) {
+  if (status === 'stale') return null
+  const text = statusLabel(status, null, reason ? shown(reason) : reason)
   return text ? <StatusPill text={text} /> : null
 }
 
-/** fix 是普通说明；amber 是要留意；strong 是出了问题。都不用红绿，strong 用深色块加叉号 */
-type BarTone = 'amber' | 'strong' | 'fix'
+// ---------------------------------------------------------------------------- 横幅的候选
 
-const BAR_STYLE: Record<BarTone, { box: string; icon: string; title: string }> = {
-  fix: { box: 'bg-muted text-sub', icon: 'text-faint', title: 'text-ink' },
-  amber: { box: 'bg-warn-soft text-ink', icon: 'text-warn', title: 'text-warn' },
-  strong: { box: 'border-1.5 border-err bg-surface text-ink', icon: 'text-ink', title: 'text-ink' },
+/** 陈旧：这是哪一天的内容、是不是今天的、今天应该看到哪天。canRecord 为假时写"更新后才能记录"（今日页） */
+export function staleSpec(asOf: string | null, expected: string | null, recordNote = false): BannerSpec {
+  return {
+    id: 'stale-bar',
+    kind: 'warn',
+    rank: RANK.stale,
+    title: `这是 ${md(asOf)} 的内容，不是今天的`,
+    text: `${expected ? `今天应该看到 ${md(expected)}。` : ''}${recordNote ? '更新后才能记录。' : ''}` || undefined,
+  }
 }
 
-/** 提示条的默认图标：出了问题是叉，要留意是三角，说明是 i */
-const BAR_ICON: Record<BarTone, typeof IconInfo> = { strong: IconCross, amber: IconAlert, fix: IconInfo }
+/** 离线：写明最后同步的时刻。recordNote 为真时写"现在可以先记，联网后自动提交"（今日页） */
+export function offlineSpec(sync: SyncState, localZone?: string, recordNote = false): BannerSpec | null {
+  if (sync.online) return null
+  const at = parseTs(sync.last_sync_at)
+  return {
+    id: 'offline-bar',
+    kind: 'warn',
+    rank: RANK.offline,
+    icon: 'offline',
+    title: '离线',
+    text: `${at ? `最后同步 ${mdhm(at, localZone)}。` : '从来没有同步成功过。'}${recordNote ? '现在可以先记，联网后自动提交。' : ''}`,
+  }
+}
 
-/** 提示条：图标、标题（可省）、说明。离线、陈旧、失败、空态都用它 */
-export function Bar({ tone, children, testId, title, icon }: { tone: BarTone; children: ReactNode; testId?: string; title?: string; icon?: ReactNode }) {
-  const s = BAR_STYLE[tone]
-  const Glyph = BAR_ICON[tone]
-  const glyph = icon ?? <Glyph size={18} />
+const ERROR_TITLE: Record<'failed' | 'missing' | 'unknown', string> = {
+  failed: '这部分内容没有生成',
+  missing: '这部分内容暂时没有',
+  unknown: '这部分内容的状态不明',
+}
+const ERROR_TEXT: Record<'failed' | 'missing' | 'unknown', string> = {
+  failed: '不显示旧内容。需要在电脑上重新运行。',
+  missing: '不显示旧内容。同步之后再看。',
+  unknown: '不显示旧内容。同步之后再看。',
+}
+
+/** 失败、缺失、未知：页面上只有人话；电脑写的原因在弹层里 */
+export function errorSpec(kind: 'failed' | 'missing' | 'unknown', title?: string, text?: string): BannerSpec {
+  return { id: 'error-bar', kind: kind === 'failed' ? 'err' : 'warn', rank: RANK.error, title: title ?? ERROR_TITLE[kind], text: text ?? ERROR_TEXT[kind] }
+}
+
+// ---------------------------------------------------------------------------- 页面里的块
+
+/**
+ * 页面里的一段提示（不是横幅）。批次 2、3 的页面在重做之前用它：
+ * amber 是要留意（琥珀浅底）；strong 是出了问题（err 描边加叉）；fix 是普通说明（一行辅助文字，不再有灰色说明条）。
+ */
+export function Bar({ tone, children, testId, title }: { tone: 'amber' | 'strong' | 'fix'; children: ReactNode; testId?: string; title?: string; icon?: ReactNode }) {
+  if (tone === 'fix') {
+    return (
+      <p data-testid={testId} data-tone="fix" className="mx-gutter mb-3 mt-0 px-1 text-t5 text-sub">
+        {title ? `${title}：` : null}
+        {children}
+      </p>
+    )
+  }
+  const strong = tone === 'strong'
   return (
-    <div role="status" data-testid={testId} data-tone={tone} className={`mx-gutter my-2 flex gap-2.5 rounded-btn px-3.5 py-3 text-t5 ${s.box}`}>
-      <span data-icon={icon ? 'custom' : tone === 'strong' ? 'cross' : tone === 'amber' ? 'alert' : 'info'} className={`mt-px shrink-0 ${s.icon}`}>
-        {glyph}
+    <div data-testid={testId} data-tone={tone} className={`mx-gutter mb-3 flex gap-2.5 rounded-btn px-3.5 py-3 text-t5 text-ink ${strong ? 'border-1.5 border-err bg-surface' : 'bg-warn-soft'}`}>
+      <span data-icon={strong ? 'cross' : 'alert'} className={`mt-px shrink-0 ${strong ? 'text-err' : 'text-warn'}`}>
+        {strong ? <IconCross size={18} /> : <IconAlert size={18} />}
       </span>
       <div className="min-w-0 flex-1">
-        {title ? <div className={`mb-0.5 text-t5 ${s.title}`}>{title}</div> : null}
+        {title ? <div className={`text-t4 font-medium ${strong ? 'text-err' : 'text-warn'}`}>{title}</div> : null}
         <div>{children}</div>
       </div>
     </div>
   )
 }
 
-/** 陈旧条：写明这是哪天的内容、今天本该看到哪天。 */
-export function StaleBar({ asOf, expected, reason }: { asOf: string | null; expected: string | null; reason?: string | null }) {
-  return (
-    <Bar tone="amber" testId="stale-bar" title="不是今天的内容">
-      以下是 {md(asOf)} 的内容，不是今天的。
-      {expected ? `今天应该看到 ${md(expected)}。` : ''}
-      {reason ? ` 原因：${reason}。` : ''}
-    </Bar>
-  )
+/** 空状态（旧名字）。不列原因清单；想看原因的点状态按钮 */
+export function EmptyState({ title, lead }: { title: string; lead?: string; reasons?: string[] }) {
+  return <Empty title={title} text={lead} />
 }
 
-/** 离线条：写明最后联系时刻。 */
-export function OfflineBar({ sync, localZone }: { sync: SyncState; localZone?: string }) {
-  if (sync.online) return null
-  const at = parseTs(sync.last_sync_at)
+/**
+ * 错误态的内容块：失败、缺失、未知。不显示任何旧内容；没有执行按钮。
+ * 页面上不写电脑的原话：收进"查看电脑上的原话"的弹层（规格 4.12）。横幅由页面用 errorSpec 给。
+ */
+export function ErrorState({ kind, reason, detail, rows, children }: { kind: 'failed' | 'missing' | 'unknown'; reason: string; detail?: string | null; /** 排在"原话"前面的几行 */ rows?: ReactNode; barText?: string; children?: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <Bar tone="amber" testId="offline-bar" title="离线" icon={<IconOffline size={18} />}>
-      联系不上家里的电脑。{at ? `最后联系：本地 ${mdhm(at, localZone)}。` : '还没有成功联系过。'}
-    </Bar>
-  )
-}
-
-/** 空状态：必须写出为什么没有，以及系统是否正常。 */
-export function EmptyState({ title, lead, reasons }: { title: string; lead?: string; reasons: string[] }) {
-  return (
-    <div data-testid="empty-state" className="mx-gutter my-3 rounded-card bg-surface px-5 py-6 text-center shadow-e1">
-      <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent">
-        <IconInbox size={24} />
-      </span>
-      <span className="mb-1 block text-t3 font-medium">{title}</span>
-      {lead ? <span className="text-t5 text-sub">{lead}</span> : null}
-      {reasons.length > 0 ? (
-        <ul className="mx-auto mt-3 max-w-[290px] space-y-1.5 text-left text-t5 text-sub">
-          {reasons.map((r) => (
-            <li key={r} className="flex gap-2">
-              <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
-              <span>{r}</span>
-            </li>
-          ))}
-        </ul>
+    <div data-testid="error-state" data-kind={kind}>
+      <div className="mx-gutter mb-3 overflow-hidden rounded-card bg-surface shadow-e1">
+        {rows}
+        <button type="button" data-testid="error-raw" onClick={() => setOpen(true)} className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-2 text-left text-t4 text-ink">
+          <span>查看电脑上的原话</span>
+          <Chevron />
+        </button>
+      </div>
+      {children}
+      {open ? (
+        <Sheet title="电脑上的原话" onClose={() => setOpen(false)} testId="error-raw-sheet" raw>
+          <p className="m-0 break-all" data-testid="error-reason">
+            {reason}
+          </p>
+          {detail ? <p className="m-0 break-all">{detail}</p> : null}
+        </Sheet>
       ) : null}
     </div>
   )
 }
 
-const ERROR_HEAD: Record<'failed' | 'missing' | 'unknown', string> = { failed: '生成失败', missing: '内容缺失', unknown: '状态未知' }
-
-const ERROR_TITLE: Record<'failed' | 'missing' | 'unknown', string> = {
-  failed: '失败',
-  missing: '缺失',
-  unknown: '未知',
-}
-
-/**
- * 错误态：失败、缺失、未知。原因原样显示；不显示任何旧内容；没有执行按钮。
- */
-export function ErrorState({
-  kind,
-  reason,
-  detail,
-  barText,
-  children,
-}: {
-  kind: 'failed' | 'missing' | 'unknown'
-  reason: string
-  detail?: string | null
-  barText?: string
-  children?: ReactNode
-}) {
-  const icon = kind === 'failed' ? <IconCross size={22} /> : kind === 'missing' ? <IconAlert size={22} /> : <IconInfo size={22} />
-  return (
-    <div data-testid="error-state" data-kind={kind}>
-      <Bar tone={kind === 'failed' ? 'strong' : kind === 'missing' ? 'amber' : 'fix'} title={ERROR_HEAD[kind]}>
-        {barText ?? '这部分内容没有显示。不拿旧内容顶替。'}
-      </Bar>
-      <div className="mx-gutter my-2 rounded-card bg-surface px-4 py-3.5 shadow-e1">
-        <div className="flex items-start gap-2.5">
-          <span className={`mt-0.5 shrink-0 ${kind === 'failed' ? 'text-ink' : kind === 'missing' ? 'text-warn' : 'text-faint'}`}>{icon}</span>
-          <div className="min-w-0 flex-1 text-t4">
-            <StatusPill text={ERROR_TITLE[kind]} />
-            {reason}
-          </div>
-        </div>
-        {detail ? <p className="mb-0 mt-2 break-all text-t5 text-sub">{detail}</p> : null}
-        {children ? <div className="mt-1.5">{children}</div> : null}
-      </div>
-    </div>
-  )
-}
-
-/** 某一段缺失时的一行灰字。不拿旧内容顶替。 */
-export function SectionStateRow({
-  name,
-  status,
-  reason,
-  unfrozen,
-}: {
-  name: string
-  status: Status
-  reason: string | null
-  /** 快照里"未冻结"表示为该段缺失加标签 */
-  unfrozen?: boolean
-}) {
+/** 某一段缺失时的一行。不拿旧内容顶替 */
+export function SectionStateRow({ name, status, reason, unfrozen }: { name: string; status: Status; reason: string | null; /** 这一段当天没有定稿 */ unfrozen?: boolean }) {
   if (status === 'ok') return null
+  const label = status === 'stale' ? '不是今天的' : status === 'missing' ? '缺失' : status === 'failed' ? '失败' : status === 'unknown' ? '未知' : '证据不足'
   return (
-    <div data-testid="section-state" className="mx-gutter my-1.5 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-t5 text-sub">
+    <div data-testid="section-state" className="mx-gutter mb-3 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-t5 text-sub">
       <span className="mt-px shrink-0 text-warn">
         <IconAlert size={16} />
       </span>
       <span>
-        {name}：{unfrozen ? <StatusPill text="未冻结" /> : null}
-        {statusLabel(status, null, reason)}
-        {(status === 'failed' || status === 'unknown') && reason ? `（${reason}）` : null}
+        {name}：{unfrozen ? '当天没有定稿，' : null}
+        {label}
+        {reason ? `（${shown(reason)}）` : null}
       </span>
     </div>
   )
@@ -189,10 +156,11 @@ export function SectionStateRow({
 /** 状态小图标：形状和颜色一起区分，不靠红绿。正常是实心圆，留意是三角，出问题是叉，未知是空心圆 */
 export function Dot({ tone }: { tone: 'normal' | 'amber' | 'strong' | 'grey' }) {
   const glyph = tone === 'normal' ? '●' : tone === 'amber' ? '▲' : tone === 'strong' ? '✕' : '○'
-  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-warn-mark' : tone === 'strong' ? ' text-ink' : 'text-faint'
+  const cls = tone === 'normal' ? 'text-accent' : tone === 'amber' ? 'text-warn-mark' : tone === 'strong' ? 'text-err' : 'text-faint'
   return (
     <span aria-hidden data-testid="dot" data-tone={tone} className={`mr-1.5 inline-block w-3 text-center text-t5 ${cls}`}>
       {glyph}
     </span>
   )
 }
+

@@ -39,6 +39,16 @@ const unlocker: Unlocker = {
 
 const settle = (ms = 30) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
 const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name))
+/**
+ * 设计第二轮：一页只画最重的一条横幅（错误 > 陈旧 > 离线 > 其他）。被挤掉的外壳级提示列在「系统状态」弹层里（点顶栏右边的状态按钮）。
+ * 这里把弹层打开、读出那几条提示、再关上。
+ */
+const statusNotes = (): string => {
+  fireEvent.click(screen.getByTestId('status-btn'))
+  const t = screen.queryAllByTestId('status-note').map((x) => x.textContent).join('\n')
+  fireEvent.click(within(screen.getByTestId('status-sheet')).getByTestId('sheet-ok'))
+  return t
+}
 const mount = () => render(<LiveApp platform={plat} clock={clock} localZone={ZONE} />)
 
 async function pairThroughUi() {
@@ -103,7 +113,7 @@ describe('联网模式：配对页', () => {
     expect(document.body.textContent).not.toContain(gw.code)
     tab('我')
     expect(screen.getByTestId('me').textContent).toContain('d000000000001')
-    expect(screen.getByTestId('me').textContent).toContain('本地 11-26 09:13')
+    expect(screen.getByTestId('me').textContent).toContain('上次同步11-26 09:13')
   })
 })
 
@@ -119,7 +129,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     await settleUntil(() => screen.queryByTestId('today') !== null)
     expect(screen.queryByTestId('pairing')).toBeNull()
     expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
-    expect(screen.getByTestId('offline-bar').textContent).toContain('最后联系：本地 11-26 09:13')
+    expect(screen.getByTestId('offline-bar').textContent).toContain('最后同步 11-26 09:13')
     expect(gw.requests.length).toBe(n)
   })
 
@@ -132,7 +142,11 @@ describe('联网模式：持久化之后的冷启动', () => {
     now = new Date(now.getTime() + 24 * 3600 * 1000 + 1000)
     mount()
     await settleUntil(() => screen.queryByTestId('today') !== null)
+    // 「内容已过期并清除」说明了为什么各页都是空的，排在今日页自己的「暂时没有」前面；系统状态弹层里也列着
     expect(screen.getByTestId('notice-expired').textContent).toContain('超过 24 小时')
+    expect(screen.queryByTestId('error-bar')).toBeNull()
+    expect(statusNotes()).toContain('内容已过期并清除')
+    expect(statusNotes()).toContain('超过 24 小时')
     expect(screen.getByTestId('today').dataset.view).toBe('missing')
     expect(screen.queryAllByTestId('today-card')).toHaveLength(0)
     expect(document.body.textContent).not.toContain('合并 30 条')
@@ -150,7 +164,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     expect(screen.getByTestId('offline-bar')).toBeTruthy()
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(60)
     expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued')
     expect(plat.store.names()).toContain('queue')
@@ -169,7 +183,8 @@ describe('联网模式：持久化之后的冷启动', () => {
     tab('今日')
     const r = within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
     expect(r.dataset.state).toBe('sent')
-    expect(r.textContent).toContain('共 30 条')
+    // 设计第二轮：卡片上只写「已记录：照做」，条数和序号不上卡片
+    expect(r.textContent).toContain('已记录：照做')
   })
 })
 
@@ -205,7 +220,7 @@ describe('联网模式：时钟偏差和吊销', () => {
     expect(screen.queryByTestId('notice-clock')).toBeNull()
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(80)
     const r = within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
     // 时间不对是可以重试的失败：记录留在待发队列里，不丢
@@ -222,7 +237,7 @@ describe('联网模式：时钟偏差和吊销', () => {
     gw.mock.calendarDown = true
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(120)
     const card = () => within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
     expect(card().dataset.state).toBe('queued')
@@ -281,13 +296,17 @@ describe('联网模式：决策日志读同步下来的 me/decisions.json', () =
     mount()
     await settle()
     await pairThroughUi()
-    tab('决策')
+    tab('记录')
     await settle()
     expect(screen.queryByTestId('decisions-example')).toBeNull()
     expect(screen.getByTestId('decisions').textContent).not.toContain('示例数据')
     expect(screen.getByTestId('decisions').dataset.view).toBe('ok')
-    expect(screen.getByTestId('decisions-window').textContent).toContain('来源：主链加网关日志')
-    expect(screen.getByTestId('decision-summary-note').textContent).toContain('不给 0')
+    expect(screen.getByTestId('decisions-window').textContent).toContain('最近 30 个交易日')
+    // 设计第二轮：没实现的「过程乘结果」不占位；来源和那句说明在「电脑上的原话」弹层里
+    expect(screen.getByTestId('decisions').textContent).not.toContain('过程乘结果')
+    fireEvent.click(within(screen.getByTestId('decisions')).getByTestId('raw-words'))
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('来源：主链加网关日志')
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('不给 0')
     expect(screen.getAllByTestId('decision-day').length).toBeGreaterThan(0)
   })
 })
@@ -365,7 +384,7 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     const card = screen.getAllByTestId('today-card')[0]
     openCard(card)
     fireEvent.click(within(card).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await waitFor(() => expect(last()).toBe(2), { timeout: 5000 })
   })
 
@@ -417,7 +436,7 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(screen.getByTestId('build-info').textContent).toContain('https://gw.test:8443')
     expect(screen.getByTestId('fixed-statement').textContent).toContain('没有任何前瞻证据')
     // 装机前清单 D4：签名密钥在不在安全硬件里，在这里给人核对（内存实现不在任何硬件里）
-    await waitFor(() => expect(screen.getByTestId('key-hardware').textContent).toBe('不在安全硬件里（只在系统软件里）'), { timeout: 5000 })
+    await waitFor(() => expect(screen.getByTestId('key-hardware').textContent).toBe('没有硬件保护（只在系统软件里）'), { timeout: 5000 })
     fireEvent.click(screen.getByTestId('reminders-enabled'))
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
@@ -508,7 +527,7 @@ describe('Judge C3 的修复：在应用里', () => {
   const record = async () => {
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(150)
   }
   const firstReceipt = () => within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
@@ -518,8 +537,9 @@ describe('Judge C3 的修复：在应用里', () => {
     now = new Date(now.getTime() + 25 * 3600 * 1000)
     gw.flags.down = true
     visible()
-    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(statusNotes()).toContain('超过 24 小时'), { timeout: 5000 })
     expect(document.body.textContent).not.toContain('合并 30 条')
+    expect(document.body.textContent).not.toContain('纸面调仓 · 30 项')
     expect(screen.getByTestId('notice-expired').textContent).toContain('超过 24 小时')
     expect(plat.store.names()).not.toContain('snapshot')
     expect(plat.store.names()).toContain('device')
@@ -535,7 +555,7 @@ describe('Judge C3 的修复：在应用里', () => {
     tab('今日')
     // 这一次显示就已经没有内容（不等定时器、不靠同步）
     expect(document.body.textContent).not.toContain('合并 30 条')
-    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(statusNotes()).toContain('超过 24 小时'), { timeout: 5000 })
     await waitFor(() => expect(plat.store.names()).not.toContain('snapshot'), { timeout: 5000 })
     expect(plat.store.names()).toContain('device')
     expect(syncs()).toBe(n)
@@ -546,7 +566,7 @@ describe('Judge C3 的修复：在应用里', () => {
     await ready({ tickMs: 40 })
     gw.flags.down = true
     now = new Date(now.getTime() + 24 * 3600 * 1000 + 60 * 1000)
-    await waitFor(() => expect(screen.getByTestId('notice-expired')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(statusNotes()).toContain('超过 24 小时'), { timeout: 5000 })
     expect(document.body.textContent).not.toContain('合并 30 条')
     expect(plat.store.names()).not.toContain('snapshot')
   })
@@ -609,17 +629,18 @@ describe('Judge C3 的修复：在应用里', () => {
     const first = await ready()
     await record()
     expect(firstReceipt().dataset.state).toBe('rejected')
-    expect(screen.getByTestId('parked-bar').textContent).toContain('有 1 条记录没有记成')
+    expect(screen.getByTestId('parked-bar').textContent).toContain('有 1 条没记上')
+    expect(screen.getByTestId('parked-bar').textContent).toContain('账本里没有它们')
     expect(plat.store.names()).toContain('parked')
     first.unmount()
 
     mountWith()
     await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
     expect(firstReceipt().dataset.state).toBe('rejected')
-    tab('决策')
+    tab('记录')
     await settle()
     const item = screen.getByTestId('parked-item')
-    expect(item.textContent).toContain('被电脑拒绝，没有记录')
+    expect(item.textContent).toContain('被拒绝')
     expect(item.textContent).toContain('你选的是：照做')
     expect(item.textContent).toContain('原因：账本里没有这张卡的这个版本')
     expect(screen.queryByTestId('parked-retry')).toBeNull()
@@ -665,12 +686,13 @@ describe('Judge C3 的修复：在应用里', () => {
     await ready()
     await record()
     expect(firstReceipt().dataset.state).toBe('partial')
-    expect(firstReceipt().textContent).toContain('已记 12/30 条')
-    tab('决策')
+    expect(firstReceipt().textContent).toContain('只记上了 12 / 30 项')
+    expect(firstReceipt().textContent).not.toContain('已记录')
+    tab('记录')
     await settle()
     const r = within(screen.getByTestId('decisions')).getAllByTestId('receipt')[0]
     expect(r.dataset.state).toBe('partial')
-    expect(r.textContent).toContain('已记 12/30 条')
+    expect(r.textContent).toContain('只记上了 12 / 30 项')
     expect(r.textContent).not.toContain('已记录')
   })
 
@@ -691,9 +713,11 @@ describe('Judge C3 的修复：在应用里', () => {
     expect(firstReceipt().dataset.state).toBe('queued')
     const bar = screen.getByTestId('save-failed')
     expect(bar.textContent).toContain('未能保存到手机上，请勿关闭应用')
-    expect(bar.dataset.tone).toBe('strong')
+    // 设计第二轮：错误横幅是 err 描边加叉形图标（data-banner=err），不再有整块反白的 strong
+    expect(bar.dataset.banner).toBe('err')
+    expect(bar.querySelector('[data-icon="cross"]')).not.toBeNull()
     expect(plat.store.names()).not.toContain('queue')
-    tab('账本')
+    tab('持仓')
     expect(screen.getByTestId('save-failed')).toBeTruthy()
     failing = false
     await waitFor(() => expect(screen.queryByTestId('save-failed')).toBeNull(), { timeout: 8000 })
@@ -711,7 +735,7 @@ describe('Judge C3 的修复：在应用里', () => {
     await settle(100)
     const r = firstReceipt()
     expect(r.dataset.state).toBe('sent')
-    expect(r.textContent).toContain('共 30 条')
+    expect(r.textContent).toContain('已记录：照做')
     // 已经记过的卡不直接给三个按钮
     expect(within(screen.getAllByTestId('today-card')[0]).queryByText('不照做')).toBeNull()
   })
@@ -739,7 +763,7 @@ describe('Judge C3 的修复：在应用里', () => {
     fireEvent.click(screen.getByTestId('sync-now'))
     await waitFor(() => expect(screen.getByTestId('notice-tls')).toBeTruthy(), { timeout: 5000 })
     expect(screen.getByTestId('notice-tls').textContent).toContain('证书没有通过校验')
-    expect(screen.getByTestId('notice-tls').dataset.tone).toBe('strong')
+    expect(screen.getByTestId('notice-tls').dataset.banner).toBe('err')
   })
 })
 
@@ -753,8 +777,8 @@ describe('个人层页面的解锁门', () => {
   it('进个人层页面要先过指纹或锁屏密码确认；通过才显示', async () => {
     await ready()
     expect(unlockCalls).toBe(0)
-    tab('账本')
-    fireEvent.click(screen.getByText('我的持仓'))
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     expect(screen.getByTestId('holdings').dataset.view).toBe('hidden')
     await settle()
     expect(unlockCalls).toBe(1)
@@ -769,7 +793,7 @@ describe('个人层页面的解锁门', () => {
   ] as const)('确认不了（%s）：个人内容不显示，写明原因', async (reason, text) => {
     unlockResult = { ok: false, reason }
     await ready()
-    tab('决策')
+    tab('记录')
     await settle()
     expect(screen.getByTestId('decisions').dataset.view).toBe('hidden')
     expect(screen.getByTestId('gate-bar').textContent).toContain(text)
@@ -779,15 +803,15 @@ describe('个人层页面的解锁门', () => {
   it('可以再试一次；成功之后 5 分钟内不再问', async () => {
     unlockResult = { ok: false, reason: 'cancelled' }
     await ready()
-    tab('决策')
+    tab('记录')
     await settle()
     expect(unlockCalls).toBe(1)
     unlockResult = { ok: true }
     fireEvent.click(screen.getByTestId('unlock-retry'))
     await settle()
     expect(screen.getByTestId('decisions').dataset.view).not.toBe('hidden')
-    tab('账本')
-    fireEvent.click(screen.getByText('我的持仓'))
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     await settle()
     expect(unlockCalls).toBe(2)
     expect(screen.getByTestId('holdings').dataset.view).toBe('shown')
@@ -795,7 +819,7 @@ describe('个人层页面的解锁门', () => {
 
   it('不涉及个人层的页面不问', async () => {
     await ready()
-    for (const t of ['账本', '裁判', '我', '今日']) tab(t)
+    for (const t of ['持仓', '记分', '我', '今日']) tab(t)
     await settle()
     expect(unlockCalls).toBe(0)
   })
@@ -904,8 +928,8 @@ describe('C5：联网模式下的新页面', () => {
   it('我的持仓：过了解锁门才画，五列，内容来自网关的比例版；页面要求禁止截图', async () => {
     await ready()
     secure.asked.length = 0
-    tab('账本')
-    fireEvent.click(screen.getByText('我的持仓'))
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     await settle()
     expect(secure.asked).toContain(true)
     expect(unlockCalls).toBe(1)
@@ -917,14 +941,14 @@ describe('C5：联网模式下的新页面', () => {
   it('我的持仓：不重启应用，过了 24 小时再显示时内容消失、落地的那份删掉', async () => {
     await ready()
     gw.flags.down = true
-    tab('账本')
-    fireEvent.click(screen.getByText('我的持仓'))
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     await settle()
     expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
     now = new Date(now.getTime() + 25 * 3600 * 1000)
     // 换到纸面再换回来：重新显示
     fireEvent.click(screen.getByText('纸面'))
-    fireEvent.click(screen.getByText('我的持仓'))
+    fireEvent.click(screen.getByTestId('sub-holdings'))
     expect(screen.queryAllByTestId('holding-row')).toHaveLength(0)
     await waitFor(() => expect(plat.store.names()).not.toContain('holdings'), { timeout: 5000 })
   })
@@ -938,20 +962,21 @@ describe('C5：联网模式下的新页面', () => {
     fireEvent.click(screen.getByTestId('stock-back'))
     expect(screen.queryByTestId('stock-detail')).toBeNull()
     fireEvent.click(screen.getAllByTestId('candidate')[1])
-    tab('裁判')
+    tab('记分')
     expect(screen.queryByTestId('stock-detail')).toBeNull()
     expect(screen.getByTestId('scoreboard')).toBeTruthy()
   })
 
   it('决策 › 对账：对账不问指纹（只有系统自己的运行情况）；复盘写缺失原因', async () => {
     await ready()
-    tab('决策')
+    tab('记录')
     await settle()
     fireEvent.click(screen.getByTestId('sub-reconcile'))
     expect(screen.getAllByTestId('cell')).toHaveLength(20)
     tab('今日')
-    fireEvent.click(screen.getByTestId('sub-review'))
-    expect(screen.getByTestId('review').dataset.view).toBe('missing')
+    // 设计第二轮：今日页的「复盘」子页取消了（没实现的不占位）；复盘组件本身的缺失态仍由 c5.test.tsx 核对
+    expect(screen.queryByTestId('sub-review')).toBeNull()
+    expect(screen.getByTestId('topbar').textContent).not.toContain('复盘')
   })
 })
 
@@ -965,7 +990,7 @@ describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
     await gw.setBundle(EXAMPLE.STALE)
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(150)
     await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
     // 再断网记一条：留在待发队列里
@@ -976,7 +1001,7 @@ describe('Judge C4 I-3：清空的确认里报出没记成的记录', () => {
     tab('今日')
     openCard(screen.getAllByTestId('today-card')[1])
     fireEvent.click(within(screen.getAllByTestId('today-card')[1]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(60)
     tab('我')
     fireEvent.click(screen.getByTestId('me-settings'))
@@ -997,7 +1022,7 @@ describe('Judge C4 I-3：需处理的记录也报出来', () => {
     gw.mock.calendarDown = true
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
-    fireEvent.click(screen.getByText('现在提交'))
+    fireEvent.click(screen.getByText('提交'))
     await settle(100)
     for (let i = 0; i < 3; i++) {
       tab('我')
