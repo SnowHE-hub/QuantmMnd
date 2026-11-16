@@ -15,7 +15,7 @@ vi.mock('../src/native/privacyScreen', () => ({
 
 import App from '../src/App'
 import { NO_AMOUNTS_NOTE, Session } from '../src/app/session'
-import { HIDDEN, HIDE_KEY, Money } from '../src/components/money'
+import { HIDDEN, HIDE_KEY, Money, TODAY_SHOW_KEY } from '../src/components/money'
 import { hasAmountsCapability, pairAmounts, paddingProblem, PAD_BASE, PAD_ROW, parseAmounts } from '../src/data/amounts'
 import { DEADMAN_TEXT, NOTIFY_TITLE, REMINDER_TEXT } from '../src/copy/words'
 import { holdingsView, parseHoldings } from '../src/data/holdings'
@@ -551,36 +551,46 @@ const scenario = (label: string) => {
 }
 
 describe('C12 应用里的金额（示例场景"含持仓金额"）', () => {
-  it('今日页只有一处金额（持仓总市值），带"示例"；显示着时今日页算个人内容（禁止截图）', async () => {
+  it('今日页只有一处金额（持仓总市值），带"示例"；D16 起默认是 ****，点眼睛显示之后今日页才算个人内容（禁止截图）', async () => {
     render(<App />)
     scenario('含持仓金额')
     tab('今日')
     const row = await screen.findByTestId('today-amount')
-    expect(row.textContent).toContain('88,888.88')
-    expect(row.textContent).toContain('示例')
     expect(screen.getAllByTestId(/^today-amount$/)).toHaveLength(1)
+    expect(row.textContent).toContain('示例')
+    // 默认隐藏：不画金额，不算个人内容
+    expect(screen.getByTestId('today-amount-value').textContent).toBe(HIDDEN)
+    for (const t of AMOUNT_TEXTS) expect([t, row.textContent!.includes(t)]).toEqual([t, false])
+    expect(secure.calls[secure.calls.length - 1]).toBe(false)
+    // 点眼睛：显示，算个人内容
+    fireEvent.click(within(row).getByTestId('amounts-eye'))
+    await waitFor(() => expect(screen.getByTestId('today-amount-value').textContent).toBe('88,888.88'))
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
   })
 
-  it('点眼睛：今日页和持仓页都变成 ****，今日页不再算个人内容；选择记在本机，重开应用仍隐藏；本机只存这个标记', async () => {
+  it('持仓页的眼睛：持仓页变成 ****，选择记在本机，重开应用仍隐藏；本机只存标记（两页各一个），没有金额', async () => {
     const first = render(<App />)
     scenario('含持仓金额')
-    tab('今日')
-    fireEvent.click(within(await screen.findByTestId('today-amount')).getByTestId('amounts-eye'))
-    expect(screen.getByTestId('today-amount-value').textContent).toBe(HIDDEN)
-    expect(secure.calls[secure.calls.length - 1]).toBe(false)
     tab('账本')
     fireEvent.click(screen.getByTestId('sub-holdings'))
-    expect((await screen.findByTestId('amount-total')).textContent).toBe(HIDDEN)
+    expect((await screen.findByTestId('amount-total')).textContent).toBe('88,888.88')
+    fireEvent.click(within(screen.getByTestId('amounts')).getByTestId('amounts-eye'))
+    expect(screen.getByTestId('amount-total').textContent).toBe(HIDDEN)
     expect(window.localStorage.getItem(HIDE_KEY)).toBe('1')
-    const all = Object.keys(window.localStorage).map((k) => `${k}=${window.localStorage.getItem(k)}`).join('\n')
     expect(Object.keys(window.localStorage)).toEqual([HIDE_KEY])
+    // 今日页的眼睛另记一个标记
+    tab('今日')
+    fireEvent.click(within(await screen.findByTestId('today-amount')).getByTestId('amounts-eye'))
+    await waitFor(() => expect(screen.getByTestId('today-amount-value').textContent).toBe('88,888.88'))
+    expect(Object.keys(window.localStorage).sort()).toEqual([HIDE_KEY, TODAY_SHOW_KEY])
+    const all = Object.keys(window.localStorage).map((k) => `${k}=${window.localStorage.getItem(k)}`).join('\n')
     for (const t of AMOUNT_TEXTS) expect(all.includes(t.replace(/,/g, ''))).toBe(false)
     first.unmount()
     render(<App />)
     scenario('含持仓金额')
-    tab('今日')
-    expect((await screen.findByTestId('today-amount-value')).textContent).toBe(HIDDEN)
+    tab('账本')
+    fireEvent.click(screen.getByTestId('sub-holdings'))
+    expect((await screen.findByTestId('amount-total')).textContent).toBe(HIDDEN)
   })
 
   it('别的示例场景没有金额：今日页没有金额行，仍可截图', () => {
@@ -763,6 +773,7 @@ describe('C12 金额进不了的地方', () => {
     render(<App />)
     scenario('含持仓金额')
     tab('今日')
+    // 今日页的总市值默认是 ****（D16），旁边照样有"示例"
     expect(within(await screen.findByTestId('today-amount')).getAllByTestId('example-tag')).toHaveLength(1)
     tab('账本')
     fireEvent.click(screen.getByTestId('sub-holdings'))
@@ -775,5 +786,3 @@ describe('C12 金额进不了的地方', () => {
   })
 })
 
-// 等待用的小工具：示例场景切换之后页面会重建
-void waitFor

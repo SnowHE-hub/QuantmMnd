@@ -92,7 +92,7 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
         // C12（裁决补充 D3'）：今日页只放一处金额：持仓总市值，一行小字，旁边是"眼睛"
         <div data-testid="today-amount" className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2 text-caption text-sub">
           <span>
-            持仓总市值 <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" /> 元
+            持仓总市值 <Money value={amount.total} hidden={amount.hidden || amount.masked === true} testId="today-amount-value" /> 元
             <ExampleTag />
           </span>
           <EyeButton hidden={amount.hidden} onToggle={amount.onToggle} />
@@ -105,8 +105,11 @@ function Top({ model, now, sync, stale, localZone, pending, amount }: { model: T
 /** C12：今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
 export interface TodayAmount {
   total: string | null
+  /** 眼睛的状态。D16：今日页缺省是隐藏 */
   hidden: boolean
   onToggle: () => void
+  /** 个人内容的两道门还没过：金额位置画 ****，眼睛照常可点（点了就藏回去） */
+  masked?: boolean
 }
 
 export function Today({
@@ -191,7 +194,7 @@ export function Today({
     <div data-testid="today" data-view={view.kind}>
       {stale ? <StaleBar asOf={view.asOf} expected={view.expected} reason={view.reason} /> : null}
       <OfflineBar sync={sync} localZone={localZone} />
-      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} amount={secure === 'ok' ? amount : undefined} />
+      <Top model={model} now={now} sync={sync} stale={stale} localZone={localZone} pending={cards.length} amount={amount === undefined || secure === 'ok' ? amount : { ...amount, masked: true }} />
       {offline && !stale ? <div className="px-gutter pt-2 text-caption text-sub">以下是 {lastContact(sync, localZone)} 同步的内容</div> : null}
       {view.kind === 'insufficient' ? (
         <Bar tone="fix">

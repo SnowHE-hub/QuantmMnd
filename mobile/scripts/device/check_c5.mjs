@@ -232,19 +232,56 @@ try {
   sh(`locksettings set-pin ${PIN}`)
   pinSet = true
   await restart()
-  // C12：网关有金额时，今日页显示着总市值也算个人内容，一打开就要用锁屏密码确认。
-  // 金额是读完缓存之后才知道的，所以今日页可能先画一下、确认框随后才出来：等确认框出来（最多 30 秒）再输密码
+  // D16（主控裁决补充三）：网关有金额时，今日页的总市值默认藏着（****），打开应用不用先确认是本人；
+  // 点"眼睛"才算个人内容：这时要用锁屏密码确认，确认之后才显示；再点一次藏回去。
+  await waitText(/合并 \d+ 条/, 30000)
   if (amountsOn) {
     const promptUp = () => /BiometricPrompt/.test(sh('dumpsys window | grep mCurrentFocus; true'))
-    for (let i = 0; i < 30 && !promptUp(); i++) await sleep(1000)
-    check('H0 网关有金额：今日页显示着总市值，一打开就要确认是本人', promptUp())
+    // 眼睛按钮的无障碍名在 text 或 content-desc 里（WebView 版本不同位置不同），两处都看
+    const eyeButton = (label) => {
+      try {
+        sh('uiautomator dump /sdcard/qm_ui.xml >/dev/null 2>&1')
+        const xml = sh('cat /sdcard/qm_ui.xml')
+        sh('rm -f /sdcard/qm_ui.xml')
+        let hit = null
+        for (const m of xml.matchAll(/text="([^"]*)"[^>]*content-desc="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)) {
+          if (m[1] === label || m[2] === label) hit = { x: (Number(m[3]) + Number(m[5])) / 2, y: (Number(m[4]) + Number(m[6])) / 2 }
+        }
+        return hit
+      } catch {
+        return null
+      }
+    }
+    const SHOWN = /持仓总市值\s*[0-9][0-9,]*\.[0-9]{2}/
+    // 金额是读完缓存之后才知道的：先等"持仓总市值"这一行出来，再多等 8 秒，看确认框会不会自己跳出来
+    t = await waitText(/持仓总市值/, 20000)
+    let asked = false
+    for (let i = 0; i < 8 && !asked; i++) {
+      asked = promptUp()
+      await sleep(1000)
+    }
+    t = allText()
+    check('H0 网关有金额：今日页的总市值默认是 ****，打开应用不要求确认是本人', !asked && /持仓总市值/.test(t) && /\*\*\*\*/.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null, asked ? '确认框自己跳出来了' : '')
+    const eye = eyeButton('显示金额')
+    if (!eye) throw new Error('今日页上找不到"显示金额"按钮')
+    sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+    for (let i = 0; i < 15 && !promptUp(); i++) await sleep(1000)
+    const prompted = promptUp()
     await sleep(1000)
-    sh(`input text ${PIN}`)
-    await sleep(500)
-    sh('input keyevent 66')
+    if (prompted) {
+      sh(`input text ${PIN}`)
+      await sleep(500)
+      sh('input keyevent 66')
+    }
+    t = await waitText(SHOWN, 15000)
+    check('H0b 点眼睛之后要求确认是本人，确认之后才显示总市值', prompted && SHOWN.test(t))
+    // 藏回去：后面几步会重开应用，留着"显示"的话每次打开都会先问
+    const eye2 = eyeButton('隐藏金额')
+    if (eye2) sh(`input tap ${Math.round(eye2.x)} ${Math.round(eye2.y)}`)
+    await sleep(1500)
+    t = allText()
+    check('H0c 再点眼睛藏回去：又是 ****', /\*\*\*\*/.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null)
   }
-  // 确认之后网页要重画一遍，等今日页的内容出来再点标签
-  await waitText(/合并 \d+ 条/, 30000)
   await tap('账本')
   await tap('我的持仓')
   await sleep(2500)

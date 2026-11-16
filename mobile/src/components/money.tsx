@@ -79,3 +79,23 @@ export function writeHidden(v: boolean): void {
     // 记不住就算了：这次运行里照样隐藏
   }
 }
+
+// 今日页那一处总市值另记一个标记（主控裁决补充三 D16）：缺省隐藏，点开才显示；持仓页还用上面那个（缺省显示）。
+// 也只存"显示/隐藏"，不存任何金额。读写失败时按"隐藏"处理。
+export const TODAY_SHOW_KEY = 'qm.amounts.today.shown'
+
+export function readTodayShown(): boolean {
+  try {
+    return window.localStorage.getItem(TODAY_SHOW_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function writeTodayShown(v: boolean): void {
+  try {
+    window.localStorage.setItem(TODAY_SHOW_KEY, v ? '1' : '0')
+  } catch {
+    // 记不住就算了：下次打开还是隐藏
+  }
+}
