@@ -65,10 +65,9 @@ function HoldingLine({ r, a, color, hidden, flash, onOpen, withAmounts }: { r: H
       <span className={`grid items-start gap-x-2 gap-y-0.5 ${withAmounts ? 'grid-cols-[1fr_92px_92px]' : 'grid-cols-[1fr_92px]'}`}>
         <span className="flex min-w-0 items-center gap-2">
           {color === null ? <span aria-hidden data-testid="swatch-none" className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed border-faint" /> : <Swatch cls={color} />}
-          <span className="truncate text-t3 text-ink" data-testid="holding-name">
+          <span className="truncate text-t3 font-medium text-ink" data-testid="holding-name">
             {r.name || '—'}
           </span>
-          <ExampleTag />
         </span>
         {withAmounts ? (
           <>
@@ -84,8 +83,12 @@ function HoldingLine({ r, a, color, hidden, flash, onOpen, withAmounts }: { r: H
             {weight}
           </span>
         )}
-        <span className="num pl-[18px] text-t5 text-sub" data-testid="holding-code">
-          {r.ticker}
+        {/* "示例"标签跟着代码走，不和名称挤一行：360 宽时名称那一格只有 96px（Judge P3-1） */}
+        <span className="flex min-w-0 items-center pl-[18px]">
+          <span className="num text-t5 text-sub" data-testid="holding-code">
+            {r.ticker}
+          </span>
+          <ExampleTag />
         </span>
         {withAmounts ? (
           <>

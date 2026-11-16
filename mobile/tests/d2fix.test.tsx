@@ -105,6 +105,27 @@ describe('P2-2：S2 守卫测试不受换行影响', () => {
   })
 })
 
+describe('P3-1、P3-14b：持仓表的名称', () => {
+  it('"示例"标签不和名称挤在同一行（360 宽时名称不被截成"示…"），而是和代码在一行；名称字重 500', async () => {
+    render(<App />)
+    scenario('含持仓金额')
+    await go('持仓', 'sub-holdings')
+    const rows = screen.getAllByTestId('holding-row')
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      const name = within(row).getByTestId('holding-name')
+      expect(name.parentElement!.querySelector('[data-testid="example-tag"]')).toBeNull()
+      const code = within(row).getByTestId('holding-code')
+      expect(code.parentElement!.querySelector('[data-testid="example-tag"]')).not.toBeNull()
+      expect(within(row).getAllByTestId('example-tag')).toHaveLength(1)
+      // 名称在代码前面
+      expect(name.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(name.className).toContain('font-medium')
+      expect(name.className).toContain('text-t3')
+    }
+  })
+})
+
 describe('P3-4（D21）："不需要你做"里每一行都能点', () => {
   it('已排除、市场态势点开是底部弹层，里面是已有数据的简短说明；盘前候选仍然去候选页', async () => {
     render(<App />)
