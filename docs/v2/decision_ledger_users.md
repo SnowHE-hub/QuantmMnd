@@ -267,6 +267,21 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/pg29_replay.sh`（输出在 `~/c3_scratch/pg29w/replay/out`）、`~/c3_scratch/pg29_chk.py`（`pg29w/chk.out`）、`~/c3_scratch/pg29_probe.py`、`~/c3_scratch/pg29_batch.sh`（`pg29w/batch.log`、`pg29w/reg/junit_{base,head}.xml`、`pg29w/measure_p29.out`）、变异 `~/c3_scratch/pg29_mut.py`（`pg29w/mut.out`）。
 
+### 2.13 事后改动 29.7：Judge 隐私闸 29 报告的 P3（生产影响的核对）
+
+规则见预登记 29.7（含 29.7.13）和《隐私闸对照表》第 3 节。Judge 对 29 的结论是通过、没有 P0–P2；这一节是把 11 条 P3 修完之后的核对，对照的是分支上一版 `7e359c1`。提交顺序：预登记 `9703384`（17:21:42）、预登记补充 `a7a4b37`（17:36:31）、代码和测试 `09423f7`（20:32:05）。**29.6 的预登记和代码是同一秒提交的，提交时间证明不了先后**，已在预登记 29.7 里写明。
+
+这一轮收紧的规则（冒号编号的例外收窄、市场用语例外删除、股手份张、符号边界、后缀变体、形近冒号、繁体标签、新加的标签）都会被 verify 拿去重查旧事件（见 2.12），所以同样先在副本上核对：
+
+- **生产主链副本上的 verify、13 个决策日的冻结重放：写本节时还没有跑成。** 11-16 20:43 排进重任务队列，等锁 40 分钟超时退出，没有启动；之后进入 00:30–05:00 的禁跑时段。脚本已备好（`~/c3_scratch/p29fix_replay.sh`，做法同 2.12：只读沙盒、副本 bind 到生产路径、`7e359c1` 对 `09423f7` 账本目录逐字节比对），要在 05:00 之后补跑，结果由 Judge 复核时核对。**在补跑通过之前，本节不能当作“生产零影响”的证据。** 已有的间接证据只有：真实文本 282791 个不重复字符串（含账本副本主链 51 条、回放链 33 条的全部字符串）逐字符串对照，总检查差异 0、脱敏差异 0。
+- **回归**：`tests/v2` 全量（`-m 'not integration'`，经 `heavy_run.sh` 限 4G），**在真正的 git 检出里跑**（`git worktree`）：`7e359c1` 4176 条全过（0 失败、0 错误、0 跳过，584 s）；`09423f7` 4445 条全过（0 失败、0 错误、0 跳过，669 s）。junit 逐条比对：**新增失败 0**；只在新提交上有的 280 条（270 条 `test_p29_p3_*`，加旧测试新增的 10 个参数）；只在 `7e359c1` 上有的 11 条，全部是预登记 29.7.13 第 6 条写明要改的：`test_p29_market_terms_before_a_suffixed_code_pass` 的 4 个参数（改名）、`test_p29_colon_chained_ids_with_an_english_money_word_pass` 的 5 个参数、`test_p29_names_and_words_after_a_code_are_not_currency_units[600519.SH 股]`、`test_p29_is_listed_code_accepts_every_family_in_the_range_table[932000-CSI]`。
+- **变异**：38 个（P3-1 到 P3-8、P3-10 每条至少一个，另加 3 个针对这次挪动过的 29 原有规则），全部被测试杀死；不改代码的对照通过。每个变异跑完用 `git checkout` 还原并断言文件与原文相同。
+- 真实文本逐字符串对照、lake 误伤集、D9 标题集、Line A 抽查见《隐私闸对照表》第 5 节。
+
+**多出来的两条写法约束**（生成文字时）：“持仓”“仓位”后面接带后缀的代码可以，但代码后面不要再跟股、手、份、张；“主力资金”“北向资金”“南向资金”“两融余额”后面不要直接接带后缀的代码（写成 `主力资金净流出（300750.SZ）`）。真实文本里这两种写法现在都是 0 处。证据编号里含英文金额词的，只有 `margin:<代码>:<YYYY-MM-DD>` 这一个形状放行；以后新加的证据类别名不要用金额词（对照表“字段名提示”）。
+
+脚本和输出在仓库外：`~/c3_scratch/p29fix/{recon.py,cmp_all.py,mutate.py,corpus.py}`、`~/c3_scratch/p29fix/out/`、`~/c3_scratch/p29fix/reg/junit_{base,new}.xml`、`~/c3_scratch/p29fix_{reg,replay,mut}.sh`、沙盒 `~/c3_scratch/p29fix/sb/`。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
