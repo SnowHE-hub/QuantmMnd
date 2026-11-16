@@ -104,7 +104,9 @@ export function Candidates({ bundle, clock, sync, localZone, onOpen }: { bundle:
                     {has ? <Chevron /> : <span aria-hidden className="w-[18px] shrink-0" />}
                   </>
                 )
-                const cls = 'flex min-h-[60px] w-full items-center gap-3 border-b border-line px-4 py-2 text-left last:border-b-0'
+                // 行高 58（规格写 60）、上下内边距 6：412×790 的首屏要放下顶栏、页头两句和 10 行。60 时第 10 行会被底部导航压住（Judge P3-2）；
+                // 内边距 8 时内容（24 + 18）加边线把行撑到 59，min-h 不起作用，所以内边距也要收
+                const cls = 'flex min-h-[58px] w-full items-center gap-3 border-b border-line px-4 py-1.5 text-left last:border-b-0'
                 return has ? (
                   <button key={c.item_id} type="button" data-testid="candidate" data-detail="1" onClick={() => onOpen(c.ticker!)} className={cls + ' active:bg-muted'}>
                     {body}

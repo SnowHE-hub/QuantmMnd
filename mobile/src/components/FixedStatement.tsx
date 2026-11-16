@@ -6,7 +6,7 @@ import { FIXED_STATEMENT } from '../copy/words'
 
 export function FixedStatement() {
   return (
-    <p role="note" data-testid="fixed-statement" className="mx-gutter mb-3 mt-0 px-1 text-t5 text-sub">
+    <p role="note" data-testid="fixed-statement" className="mx-gutter mb-2 mt-0 px-1 text-t5 text-sub">
       {FIXED_STATEMENT}
     </p>
   )

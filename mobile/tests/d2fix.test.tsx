@@ -18,6 +18,9 @@ vi.mock('../src/native/privacyScreen', () => ({
 import App, { noticeSpecs } from '../src/App'
 import { HIDE_KEY } from '../src/components/money'
 import { Banner } from '../src/components/ui'
+import { Candidates } from '../src/pages/Candidates'
+import { EXAMPLE } from '../src/fixtures'
+import { NOW_OK, ONLINE, ZONE, clockOf } from './helpers'
 
 const root = join(__dirname, '..')
 const settle = () => act(async () => undefined)
@@ -123,6 +126,27 @@ describe('P3-1、P3-14b：持仓表的名称', () => {
       expect(name.className).toContain('font-medium')
       expect(name.className).toContain('text-t3')
     }
+  })
+})
+
+describe('P3-2：候选页十行一屏', () => {
+  it('页头两句的间距压紧，行高 58、上下内边距 6：56 + 22 + 8 + 36 + 8 + 8 + 10 × 58 = 718，小于底部导航上沿 726（412×790）', () => {
+    render(<Candidates bundle={EXAMPLE.OK} clock={clockOf(EXAMPLE.OK, NOW_OK)} sync={ONLINE} localZone={ZONE} onOpen={() => undefined} />)
+    const rows = screen.getAllByTestId('candidate')
+    expect(rows).toHaveLength(10)
+    for (const r of rows) {
+      expect(r.className).toContain('min-h-[58px]')
+      // 内边距 8 时，名称 24 + 代码 18 + 16 + 1 的边线把行撑到 59，min-h 管不住；6 时是 55，行高才由 58 决定
+      expect(r.className).toContain('py-1.5')
+      expect(r.className).not.toMatch(/(^|\s)py-2(\s|$)/)
+    }
+    const lead = screen.getByTestId('page-lead').parentElement!
+    expect(lead.className).toContain('mb-2')
+    expect(lead.className).not.toContain('mb-3')
+    const st = screen.getByTestId('fixed-statement')
+    expect(st.className).toContain('mb-2')
+    // 固定声明的字号和原文不变
+    expect(st.className).toContain('text-t5')
   })
 })
 

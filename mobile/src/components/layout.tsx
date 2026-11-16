@@ -24,7 +24,7 @@ export function PageHead({ title, sub }: { title: ReactNode; sub?: ReactNode; ey
 /** 每页常驻的那一句说明（最多一句、不超过 30 个汉字），右端可以带一个 ⓘ */
 export function Lead({ children, info, testId = 'page-lead' }: { children: ReactNode; info?: ReactNode; testId?: string }) {
   return (
-    <div className="mx-gutter mb-3 flex items-center justify-between gap-2 px-1">
+    <div className="mx-gutter mb-2 flex items-center justify-between gap-2 px-1">
       <p data-testid={testId} className="m-0 text-t4 text-sub">
         {children}
       </p>
