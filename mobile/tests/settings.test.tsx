@@ -20,10 +20,13 @@ function show(over: Partial<Parameters<typeof Settings>[0]> = {}) {
 }
 
 describe('设置页：本地提醒和死人开关', () => {
-  it('没有原生薄层的环境：写明这里没有本地提醒，不给开关', () => {
+  it('没有原生薄层的环境：不给开关、钟点和保存按钮（设计第二轮：没有的功能不占位，那句说明删了），规则照样写着', () => {
     show()
-    expect(screen.getByTestId('reminders-unavailable').textContent).toContain('没有本地提醒')
+    expect(screen.getByTestId('reminders-unavailable').textContent).toContain('提醒是怎么工作的')
     expect(screen.queryByTestId('reminders-enabled')).toBeNull()
+    expect(screen.queryByTestId('reminder-time')).toBeNull()
+    expect(screen.queryByTestId('deadman-time')).toBeNull()
+    expect(screen.queryByTestId('reminders-save')).toBeNull()
   })
 
   it('从没设过：开关是关的，钟点先填缺省值 07:40 和 09:00', async () => {
@@ -54,7 +57,7 @@ describe('设置页：本地提醒和死人开关', () => {
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
     expect(r.calls.filter((c) => c.op === 'configure').pop()!.arg).toEqual({ enabled: true, reminder: '07:35', deadman: '08:45', dates: ['2026-11-26', '2026-11-27'] })
-    expect(screen.getByTestId('reminders-msg').textContent).toContain('已保存。到点会发一条固定文案的通知')
+    expect(screen.getByTestId('reminders-msg').textContent).toBe('已保存。')
     expect(r.calls.some((c) => c.op === 'requestPermission')).toBe(false)
   })
 
@@ -65,7 +68,9 @@ describe('设置页：本地提醒和死人开关', () => {
     fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '07:00' } })
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
-    expect(screen.getByTestId('reminders-msg').textContent).toContain('死人开关时刻要晚于提醒时刻')
+    // 设计第二轮：界面上不出现“死人开关”，这一行叫“没收到数据时提醒我”
+    expect(screen.getByTestId('reminders-msg').textContent).toContain('"没收到数据时提醒我"的时间要晚于提醒时刻')
+    expect(screen.getByTestId('reminders-msg').textContent).not.toContain('死人开关')
     expect(r.calls.filter((c) => c.op === 'configure')).toHaveLength(0)
   })
 
@@ -78,7 +83,7 @@ describe('设置页：本地提醒和死人开关', () => {
     fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
     expect(r.calls.filter((c) => c.op === 'requestPermission')).toHaveLength(1)
-    expect(screen.getByTestId('reminders-blocked').textContent).toContain('系统现在不允许这个应用发通知')
+    expect(screen.getByTestId('reminders-blocked').textContent).toContain('系统没有允许通知，提醒到点也不会出现')
     // 用户之后点了允许
     r.allow(true)
     fireEvent.click(screen.getByTestId('reminders-allow'))
@@ -116,7 +121,8 @@ describe('设置页：本地提醒和死人开关', () => {
     show({ reminders: memoryReminders() })
     await settle()
     const t = screen.getByTestId('reminders-explain').textContent!
-    expect(t).toContain('提醒只在今天有待决定的项时才发')
+    expect(t).toContain('有待决定才发')
+    expect(t).not.toContain('死人开关')
     expect(t).toContain('0 条待决定：到点就不提醒')
     // C11.1：锁屏上只显示公开版本；拆成三个小列表
     expect(t).toContain('锁屏上只显示"QuantMind：有待决定事项"，不带条数')
@@ -136,7 +142,8 @@ describe('设置页：使用镜', () => {
     show()
     const t = screen.getByTestId('usage').textContent!
     expect(t).toContain('最近 7 天打开0 次')
-    expect(t).toContain('其中在北京交易时段还没有记录')
+    expect(t).toContain('其中在北京交易时段没有记录')
+    expect(t).toContain('停留没有记录')
     expect(t).not.toContain('%')
     expect(screen.queryByTestId('usage-warn')).toBeNull()
   })
@@ -193,7 +200,7 @@ describe('设置页：重新配对和本机清空', () => {
   })
 
   it.each([
-    ['repair', '清掉并重新配对', '回到配对页'],
+    ['repair', '清空并重新配对', '回到配对页'],
     ['wipe', '清空这台手机', '什么都不剩'],
   ] as const)('%s：点一下只是打开确认；确认里写明清什么、不能撤销、电脑那边还要吊销；再点才真的清', async (which, goText, tail) => {
     const calls: string[] = []
@@ -225,14 +232,14 @@ describe('设置页：重新配对和本机清空', () => {
   it('还有待发的记录：确认里写明这些记录会丢、账本里不会有', () => {
     show({ live: true, deviceId: 'd1', queued: 3, onForget: async () => undefined })
     fireEvent.click(screen.getByTestId('repair'))
-    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 3 条没有记进账本的记录：待发 3 条、需处理 0 条、被电脑拒绝 0 条')
+    expect(screen.getByTestId('forget-queued').textContent).toContain('另有 3 条没有记进账本的记录：待发 3 条、需处理 0 条、被电脑拒绝 0 条')
     expect(screen.getByTestId('forget-queued').textContent).toContain('清掉之后这些都会丢失')
   })
 
   it('Judge C4 I-3：确认里分别写出待发、需处理、被拒的条数；三类都没有时写明没有', () => {
     show({ live: true, deviceId: 'd1', queued: 1, unfinished: { queued: 1, stuck: 2, rejected: 4 }, onForget: async () => undefined })
     fireEvent.click(screen.getByTestId('wipe'))
-    expect(screen.getByTestId('forget-queued').textContent).toContain('还有 7 条没有记进账本的记录：待发 1 条、需处理 2 条、被电脑拒绝 4 条')
+    expect(screen.getByTestId('forget-queued').textContent).toContain('另有 7 条没有记进账本的记录：待发 1 条、需处理 2 条、被电脑拒绝 4 条')
     cleanup()
     show({ live: true, deviceId: 'd1', queued: 0, unfinished: { queued: 0, stuck: 0, rejected: 1 }, onForget: async () => undefined })
     fireEvent.click(screen.getByTestId('repair'))
@@ -276,7 +283,9 @@ describe('设置页：版本和构建、关于和声明', () => {
   it('固定声明逐字照产品方案，出现在关于和声明里', () => {
     show()
     expect(FIXED_STATEMENT).toBe('本系统目前没有任何前瞻证据表明它能带来超额收益。首个判定看点是 2027-03-04，届时大概率仍是证据不足。')
-    expect(screen.getByTestId('fixed-statement').textContent).toBe(`※${FIXED_STATEMENT}`)
+    // 设计第二轮：去掉了前面的 ※ 装饰，元素的文字恰好就是原文
+    expect(screen.getByTestId('fixed-statement').textContent).toBe(FIXED_STATEMENT)
+    expect(screen.getAllByTestId('fixed-statement')).toHaveLength(1)
     const about = screen.getByTestId('about').textContent!
     for (const l of ABOUT_LINES) expect(about).toContain(l)
     expect(about).toContain('不构成投资建议')
@@ -286,7 +295,7 @@ describe('设置页：版本和构建、关于和声明', () => {
   it('固定声明组件不接受改写：没有任何参数', () => {
     expect(FixedStatement.length).toBe(0)
     const { container } = render(<FixedStatement />)
-    expect(container.textContent).toBe(`※${FIXED_STATEMENT}`)
+    expect(container.textContent).toBe(FIXED_STATEMENT)
     expect(container.querySelector('[role="note"]')).not.toBeNull()
   })
 

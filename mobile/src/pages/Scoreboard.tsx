@@ -1,86 +1,76 @@
 import type { Scoreboard as ScoreboardData, ScoreRow, SyncState } from '../contract/types'
 import { vScoreboard } from '../contract/validate'
 import { FixedStatement } from '../components/FixedStatement'
-import { Card, DocView, Note, PageHead, SecTitle } from '../components/layout'
-import { Bar, StatusPill } from '../components/status'
+import { Card, DocView, Group, Row, RowSheet } from '../components/layout'
+import { Empty, InfoButton, Tag } from '../components/ui'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 
-// 记分牌（产品方案 5.5；后端 B5 的 judge/scoreboard.json）。
-// 只显示预登记写定的常数。档位、前瞻数、试验次数现在都是空的：空着的格子显示服务器写的原因，不填 0，不由页面推断。
-// 没有机器可读来源的对象（not_available）逐个列出原因。按对象名排，不按收益排。顶部固定声明。
-// C10：每个对象一张卡，常数排成两列的小格子；空着的格子用虚线框写明原因。
+// 记分 · 记分牌（规格 4.8 的文字和空字段合并；进度轨道属于批次 2，这里没有）。读 judge/scoreboard.json。
+// 只显示预登记写定的常数。档位、前瞻数、试验次数都空着时，合成一句"首个看点之前没有前瞻数。"，不填 0，不由页面推断。
+// 没有结论的对象合成一行，点开弹层逐个列出（电脑上的原话）。按对象名排，不按收益排。固定声明原文在首屏。
+// 单位是"期"（每 5 个交易日一期），不是周。
 
 function v(x: number | null | undefined, digits = 3): string {
   return x === null || x === undefined ? '—' : String(Math.round(x * 10 ** digits) / 10 ** digits)
 }
 
-function Empty({ value, note, testId }: { value: number | string | null; note: string | null; testId: string }) {
-  if (value !== null) return <span className="num">{value}</span>
-  return (
-    <span data-testid={testId} className="block rounded-inner border border-dashed border-line px-2 py-1 text-t5 text-sub">
-      空着：{note ?? '服务器没有写原因'}
-    </span>
-  )
+/** 期限 20d → 20 日 */
+function horizonText(h: string | null): string {
+  const m = h ? /^(\d+)d$/.exec(h) : null
+  return m ? `${m[1]} 日` : (h ?? '—')
 }
 
-function RowCard({ r }: { r: ScoreRow }) {
+function RowCard({ r, d }: { r: ScoreRow; d: ScoreboardData }) {
   const bounds = r.look_boundaries ? Object.entries(r.look_boundaries).sort((a, b) => Number(a[0]) - Number(b[0])) : []
+  const per = r.segment_weeks
+  const looks = (r.looks_at_segments ?? []).map((s) => (per !== null ? s * per : s))
+  const allEmpty = r.tier === null && r.forward === null && r.trials === null
   return (
-    <Card testId="score-row" className="text-t5">
+    <Card testId="score-row">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-t3 font-medium text-ink">{r.object}</span>
-        <span className="num shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-t5 text-sub">期限 {r.horizon ?? '—'}</span>
+        <span className="flex items-center gap-2 text-t3 font-medium text-ink">
+          {r.object} <Tag>{horizonText(r.horizon)}</Tag>
+        </span>
+        <InfoButton label={`${r.object} 说明`} title={r.object} testId="score-info">
+          <p className="m-0">这里只有预登记时写定的常数，按对象名排，不按收益排。</p>
+          <p className="m-0">"期"是检验的单位：每 5 个交易日算一期。"最少期数"是可以下结论的最少期数，不是总长。</p>
+          <p className="m-0 num">
+            单侧显著性水平 {v(d.alpha_one_sided, 4)}，降级线 z = {v(d.z_downgrade)}。
+          </p>
+        </InfoButton>
       </div>
-      <table className="mt-2 w-full border-collapse text-t5">
-        <tbody>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">档位</td>
-            <td className="border-t border-line py-2 text-ink">
-              <Empty value={r.tier} note={r.tier_note} testId="tier-empty" />
-            </td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">前瞻自</td>
-            <td className="num border-t border-line py-2 text-ink">{r.forward_since ?? '—'}</td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">段长 / 看点</td>
-            <td className="num border-t border-line py-2 text-ink">
-              {r.segment_weeks ?? '—'} 周 / 第 {(r.looks_at_segments ?? []).join('、') || '—'} 段
-            </td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">看点边界</td>
-            <td className="num border-t border-line py-2 text-ink">{bounds.length === 0 ? '—' : bounds.map(([k, x]) => `第 ${k} 段 ${v(x)}`).join('；')}</td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">研究期 IC</td>
-            <td className="num border-t border-line py-2 text-ink">
-              {v(r.research_ic)} <StatusPill text="研究期（已看过）" tone="grey" />
-            </td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">盈亏平衡 IC</td>
-            <td className="num border-t border-line py-2 text-ink">{v(r.breakeven_ic)}</td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">判定所需最少</td>
-            <td className="num border-t border-line py-2 text-ink">{r.min_weeks_to_decide ?? '—'} 周</td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">前瞻数</td>
-            <td className="border-t border-line py-2 text-ink">
-              <Empty value={r.forward} note={r.forward_note} testId="forward-empty" />
-            </td>
-          </tr>
-          <tr>
-            <td className="w-[92px] border-t border-line py-2 align-top text-sub">试验次数</td>
-            <td className="border-t border-line py-2 text-ink">
-              <Empty value={r.trials} note={r.trials_note} testId="trials-empty" />
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      {allEmpty ? (
+        <p className="mb-0 mt-1 text-t5 text-sub" data-testid="score-empty">
+          首个看点之前没有前瞻数。
+        </p>
+      ) : (
+        <div className="num mt-1 text-t4 text-ink" data-testid="score-values">
+          {r.tier !== null ? <span className="mr-3">档位 {r.tier}</span> : null}
+          {r.forward !== null ? <span className="mr-3">前瞻数 {v(r.forward)}</span> : null}
+          {r.trials !== null ? <span>试验次数 {r.trials}</span> : null}
+        </div>
+      )}
+      <details data-testid="score-consts" className="mt-1">
+        <summary className="flex min-h-11 cursor-pointer items-center text-t4 text-accent">预登记的常数</summary>
+        <dl className="num m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-t5">
+          <dt className="text-sub">前瞻起点</dt>
+          <dd className="m-0 text-right text-ink">{r.forward_since ?? '—'}</dd>
+          <dt className="text-sub">每段</dt>
+          <dd className="m-0 text-right text-ink">{per ?? '—'} 期</dd>
+          <dt className="text-sub">看点</dt>
+          <dd className="m-0 text-right text-ink">{looks.length > 0 ? `第 ${looks.join('、')} 期` : '—'}</dd>
+          <dt className="text-sub">看点边界</dt>
+          <dd className="m-0 text-right text-ink">{bounds.length === 0 ? '—' : bounds.map(([, x]) => v(x)).join(' / ')}</dd>
+          <dt className="text-sub">研究期 IC</dt>
+          <dd className="m-0 text-right text-ink">
+            {v(r.research_ic)} <Tag>研究期已看过</Tag>
+          </dd>
+          <dt className="text-sub">盈亏平衡 IC</dt>
+          <dd className="m-0 text-right text-ink">{v(r.breakeven_ic)}</dd>
+          <dt className="text-sub">最少期数</dt>
+          <dd className="m-0 text-right text-ink">{r.min_weeks_to_decide ?? '—'} 期</dd>
+        </dl>
+      </details>
     </Card>
   )
 }
@@ -89,27 +79,31 @@ export function Scoreboard({ bundle, clock, sync, localZone }: { bundle: Bundle;
   const doc = load<ScoreboardData>(bundle, clock, 'judge', 'scoreboard.json', vScoreboard)
   return (
     <div data-testid="scoreboard" data-view={doc.view.kind}>
-      <PageHead title="记分牌" sub="只有预登记写定的常数 · 不按收益排" />
-      <FixedStatement />
-      <DocView doc={doc} sync={sync} localZone={localZone}>
+      <DocView doc={doc} sync={sync} localZone={localZone} head={<FixedStatement />}>
         {(d) => (
           <>
-            <Note>
-              来源：{d.prereg}。单侧显著性水平 {v(d.alpha_one_sided, 4)}，降级线 z = {v(d.z_downgrade)}。{d.order_note ?? ''}
-            </Note>
-            {d.rows.length === 0 ? <Bar tone="amber">预登记里没有任何对象的常数。</Bar> : d.rows.map((r) => <RowCard key={r.object} r={r} />)}
-            <SecTitle>没有机器可读来源的对象</SecTitle>
-            {d.not_available.length === 0 ? (
-              <Note>没有。</Note>
+            {d.rows.length === 0 ? <Empty title="预登记里没有任何对象" /> : d.rows.map((r) => <RowCard key={r.object} r={r} d={d} />)}
+            {d.not_available.length > 0 ? (
+              <Group testId="not-available">
+                <RowSheet left={`还有 ${d.not_available.length} 个对象没有可读的结论`} title="电脑上的原话" testId="not-available-row" raw>
+                  {d.not_available.map((x) => (
+                    <p key={x.object} className="m-0">
+                      <span className="text-ink">{x.object}</span>：{x.reason}
+                    </p>
+                  ))}
+                  {[...d.rows.flatMap((r) => [r.tier_note, r.forward_note, r.trials_note]), d.order_note, d.prereg ? `来源：${d.prereg}` : null]
+                    .filter((x, i, a): x is string => Boolean(x) && a.indexOf(x) === i)
+                    .map((x) => (
+                      <p key={x} className="m-0">
+                        {x}
+                      </p>
+                    ))}
+                </RowSheet>
+              </Group>
             ) : (
-              <div data-testid="not-available">
-                {d.not_available.map((x) => (
-                  <div key={x.object} className="mx-gutter my-2 rounded-btn bg-surface px-4 py-3 text-t5 shadow-e1">
-                    <span className="text-ink">{x.object}</span>
-                    <span className="text-sub">：{x.reason}</span>
-                  </div>
-                ))}
-              </div>
+              <Group>
+                <Row left="每个对象都有可读的结论" />
+              </Group>
             )}
           </>
         )}

@@ -133,10 +133,14 @@ describe('候选页', () => {
     const cands = screen.getAllByTestId('candidate')
     expect(cands).toHaveLength(10)
     expect(before(screen.getByTestId('fixed-statement'), cands[0])).toBe(true)
-    expect(cands[0].textContent).toContain('1. 示例50')
-    expect(cands[0].textContent).toContain('等权占位，未经验证')
-    // 冻结卡片上的理由原样显示
-    expect(cands[0].textContent).toContain('四维合成分靠前（由字段拼出）')
+    // 设计第二轮：紧凑列表，一行是名次、名称、代码、合成分；"未经验证"只在页头的 ⓘ 弹层里说一次；理由在个股详情里
+    expect(cands[0].textContent).toContain('1示例50')
+    expect(cands[0].textContent).toContain('001950.SZ')
+    expect(cands[0].textContent).toContain('合成分 72.5')
+    expect(screen.getByTestId('candidates').textContent).not.toContain('未经验证')
+    fireEvent.click(screen.getByTestId('candidates-info'))
+    expect(screen.getByTestId('candidates-info-sheet').textContent).toContain('未经验证')
+    fireEvent.click(screen.getByTestId('sheet-ok'))
     fireEvent.click(cands[2])
     expect(opened).toEqual(['605852.SH'])
   })
@@ -149,7 +153,12 @@ describe('候选页', () => {
     render(<Candidates {...props(b)} onOpen={() => undefined} />)
     const c = screen.getAllByTestId('candidate')[3]
     expect(c.tagName).not.toBe('BUTTON')
-    expect(c.textContent).toContain('没有个股详情文件')
+    // 设计第二轮：没有详情文件的行不能点、没有 ›，也不画四维小条（不再写一句"没有个股详情文件"）
+    expect(c.dataset.detail).toBe('0')
+    expect(c.querySelector('[data-icon-name="chevron-right"]')).toBeNull()
+    expect(c.querySelector('[data-testid="mini-bars"]')).toBeNull()
+    const other = screen.getAllByTestId('candidate')[2]
+    expect([other.tagName, other.dataset.detail, other.querySelector('[data-icon-name="chevron-right"]') !== null]).toEqual(['BUTTON', '1', true])
   })
 
   it('文件缺失写原因；快照陈旧时带陈旧条', () => {
@@ -168,13 +177,19 @@ describe('个股详情', () => {
     show(OK, '001950.SZ')
     const text = screen.getByTestId('stock-detail').textContent!
     expect(before(screen.getByTestId('fixed-statement'), screen.getByTestId('on-list'))).toBe(true)
-    expect(text.indexOf('一、为什么在名单上')).toBeGreaterThan(-1)
-    expect(text.indexOf('一、为什么在名单上')).toBeLessThan(text.indexOf('二、四维拆解'))
-    expect(text.indexOf('二、四维拆解')).toBeLessThan(text.indexOf('三、什么能证明这是错的'))
-    expect(screen.getByTestId('composite').textContent).toContain('等权占位，未经验证')
-    // C10.1 建议 7："等权占位，未经验证"在个股详情只出现一次（合成分旁的标签）；名单卡上只写合成分，并指向下面的说明
-    expect(screen.getByTestId('list-composite').textContent).toContain('合成分 72.5')
-    expect(screen.getByTestId('stock-detail').textContent!.split('等权占位，未经验证').length - 1).toBe(1)
+    // 设计第二轮：三节的标题不带编号，"四维拆解"改叫"评分拆解"
+    expect(text.indexOf('为什么在名单上')).toBeGreaterThan(-1)
+    expect(text.indexOf('为什么在名单上')).toBeLessThan(text.indexOf('评分拆解'))
+    expect(text.indexOf('评分拆解')).toBeLessThan(text.indexOf('什么能证明这是错的'))
+    expect(text).not.toMatch(/[一二三]、/)
+    // "未经验证"在个股详情只出现一次（合成分旁的标签）；后端原话"等权占位"不上屏；名单卡上不再重复写合成分
+    expect(screen.getByTestId('eqw-tag').textContent).toBe('未经验证')
+    expect(text.split('未经验证').length - 1).toBe(1)
+    expect(text).not.toContain('等权占位')
+    expect(screen.queryByTestId('list-composite')).toBeNull()
+    // 名单卡上的理由过了显示替换（规格 4.14.3）
+    expect(screen.getByTestId('on-list').textContent).toContain('四项评分合起来排在前面')
+    expect(screen.getByTestId('on-list').textContent).not.toContain('由字段拼出')
     expect(screen.getAllByTestId('pillar')).toHaveLength(4)
   })
 
@@ -182,32 +197,44 @@ describe('个股详情', () => {
     show(OK, '001950.SZ')
     const thin = screen.getAllByTestId('pillar').find((x) => x.textContent!.includes('消息事件'))!
     expect(thin.textContent).toContain('不给分')
-    expect(thin.textContent).toContain('可用子项不足一半')
+    expect(thin.textContent).toContain('可用的子项不到一半')
     expect(screen.getByTestId('veto-unknown').textContent).toContain('大股东减持')
-    expect(screen.getByTestId('layer-stock').textContent).toContain('覆盖率不足的维度：消息事件')
+    expect(screen.getByTestId('layer-stock').textContent).toContain('数据不足的维度：消息事件')
   })
 
   it('三层都有字：系统层两句、个股层逐项写"无"或内容、价位层为空时写原因', () => {
     show(OK, '605852.SH')
-    expect(screen.getByTestId('layer-system').textContent).toContain('前瞻判定还没有结论')
+    expect(screen.getByTestId('layer-system').textContent).toContain('选出这份名单的模型尚未通过前瞻检验')
     const stock = screen.getByTestId('layer-stock').textContent!
     expect(stock).toContain('否决规则命中：无')
     expect(stock).toContain('风险标记：无')
     expect(stock).toContain('大脑标记：无')
-    expect(screen.getByTestId('layer-price').textContent).toContain('价位层只在持仓诊断里有')
+    // 设计第二轮：价位层没有内容时不出现；电脑写的原因在页脚的"电脑上的原话"弹层里
+    expect(screen.queryByTestId('layer-price')).toBeNull()
+    fireEvent.click(screen.getByTestId('stock-raw'))
+    expect(screen.getByTestId('stock-raw-sheet').textContent).toContain('价位层只在持仓诊断里有')
   })
 
   it('不在研究池：没有四维，写原因；个股层的否决写"给不出"', () => {
     show(OK, '301851.SZ')
-    expect(screen.getByTestId('pillars-missing').textContent).toContain('这只票不在今天的研究池，四维评分不计算')
-    expect(screen.getByTestId('layer-stock').textContent).toContain('没有当日评分，否决命中和无法核查项给不出')
-    expect(screen.getByTestId('layer-stock').textContent).toContain('没有四维拆解，给不出')
+    // 设计第二轮：页面上写人话，电脑写的原因在"电脑上的原话"弹层里
+    expect(screen.getByTestId('pillars-missing').textContent).toContain('这只票今天没有评分拆解')
+    expect(screen.queryByTestId('pillars')).toBeNull()
+    expect(screen.getByTestId('layer-stock').textContent).toContain('否决规则：这一版给不出')
+    expect(screen.getByTestId('layer-stock').textContent).toContain('没有评分拆解，给不出')
+    fireEvent.click(screen.getByTestId('stock-raw'))
+    const raw = screen.getByTestId('stock-raw-sheet').textContent!
+    expect(raw).toContain('这只票不在今天的研究池，四维评分不计算')
+    expect(raw).toContain('没有当日评分，否决命中和无法核查项给不出')
   })
 
   it('那天没有评分文件：写明最近一份是哪天、不拿它顶替', () => {
     const b = makeBundle({ D: P, gen: '2026-11-26T03:31:40+08:00', updatedAt: '2026-11-26T02:12:00+08:00', pillarsFile: false })
     show(b, '001950.SZ')
-    expect(screen.getByTestId('pillars-missing').textContent).toContain('没有四维评分文件。最近一份是 2026-11-20，不拿它顶替')
+    expect(screen.getByTestId('pillars-missing').textContent).toContain('这只票今天没有评分拆解')
+    expect(screen.queryByTestId('pillars')).toBeNull()
+    fireEvent.click(screen.getByTestId('stock-raw'))
+    expect(screen.getByTestId('stock-raw-sheet').textContent).toContain('没有四维评分文件。最近一份是 2026-11-20，不拿它顶替')
   })
 
   it('大脑标记的票：个股层列出大脑的备注', () => {
@@ -224,7 +251,9 @@ describe('个股详情', () => {
     })
     show(b, '605852.SH')
     expect(screen.getByTestId('stock-detail').dataset.view).toBe('failed')
-    expect(screen.getByTestId('error-state').textContent).toContain('subscore')
+    // 设计第二轮：电脑写的原因收进弹层
+    fireEvent.click(screen.getByTestId('error-raw'))
+    expect(screen.getByTestId('error-raw-sheet').textContent).toContain('subscore')
   })
 
   it('没有禁用词，没有金额', () => {
@@ -241,18 +270,26 @@ describe('记分牌', () => {
   it('顶部固定声明；只有常数；档位、前瞻数、试验次数空着并写原因，不写 0', () => {
     render(<Scoreboard {...props(OK)} />)
     const rows = screen.getAllByTestId('score-row')
-    expect(rows.map((r) => r.textContent!.slice(0, 5))).toEqual(['ENS20期限 ', 'ENS63期限 '].map((x) => x.slice(0, 5)))
+    expect(rows.map((r) => r.textContent!.slice(0, 5))).toEqual(['ENS20', 'ENS63'])
     expect(before(screen.getByTestId('fixed-statement'), rows[0])).toBe(true)
-    expect(screen.getAllByTestId('tier-empty')[0].textContent).toContain('档位由判定报告给出')
-    expect(screen.getAllByTestId('forward-empty')[0].textContent).toContain('前瞻数不显示')
-    expect(screen.getAllByTestId('trials-empty')[0].textContent).toContain('未计算')
+    // 设计第二轮：三个空字段合成一句；电脑写的三条原因在"还有 N 个对象……"那一行点开的弹层里
+    expect(screen.getAllByTestId('score-empty')).toHaveLength(2)
+    expect(screen.getAllByTestId('score-empty')[0].textContent).toBe('首个看点之前没有前瞻数。')
+    expect(screen.queryByTestId('score-values')).toBeNull()
+    fireEvent.click(screen.getByTestId('not-available-row'))
+    const raw = screen.getByTestId('not-available-row-sheet').textContent!
+    expect(raw).toContain('档位由判定报告给出')
+    expect(raw).toContain('前瞻数不显示')
+    expect(raw).toContain('未计算')
     expect(rows[0].textContent).toContain('0.114')
     expect(rows[0].textContent).not.toMatch(/档位\s*0|前瞻数\s*0|试验次数\s*0/)
   })
 
   it('没有机器可读来源的对象逐个列出原因', () => {
     render(<Scoreboard {...props(OK)} />)
-    const na = screen.getByTestId('not-available').textContent!
+    expect(screen.getByTestId('not-available').textContent).toContain('还有 4 个对象没有可读的结论')
+    fireEvent.click(screen.getByTestId('not-available-row'))
+    const na = screen.getByTestId('not-available-row-sheet').textContent!
     for (const o of ['相对 Ridge 的增益', '退出规则 X1 对 X0', '四维合成', '态势 v4']) expect(na).toContain(o)
     expect(na).toContain('没有机器可读的来源')
   })
@@ -278,12 +315,14 @@ describe('系统承诺对账', () => {
     expect([...kinds].sort()).toEqual(['补跑', '按时', '晚到', '失败', '未知', '未运行'].sort())
     for (const c of cells) {
       const glyph = c.querySelector('[aria-hidden]')!.textContent!.trim()
-      expect([c.dataset.cell, glyph.length > 0, c.textContent!.includes(c.dataset.cell!)]).toEqual([c.dataset.cell, true, true])
+      // 设计第二轮：状态名不写在格子里，在读屏标签和图例里
+      expect([c.dataset.cell, glyph.length > 0, c.getAttribute('aria-label')!.endsWith(`，${c.dataset.cell}`)]).toEqual([c.dataset.cell, true, true])
     }
     // 六种格子的图形互不相同：不靠颜色区分
     const glyphs = new Map(cells.map((c) => [c.dataset.cell, c.querySelector('[aria-hidden]')!.textContent!.trim()]))
     expect(new Set(glyphs.values()).size).toBe(6)
-    expect(screen.getByTestId('reconcile').textContent).toContain('按时 13 / 20')
+    expect(screen.getByTestId('on-time').textContent).toBe('13 / 20天按时')
+    for (const k of kinds) expect(screen.getByTestId('cell-counts').textContent).toContain(k)
     expect(screen.getByTestId('cell-counts').textContent).toContain('未运行 1')
   })
 
@@ -303,9 +342,11 @@ describe('系统承诺对账', () => {
     })
     render(<Reconcile {...props(b)} />)
     const rows = screen.getByTestId('cell-rows').textContent!
-    expect(rows).toContain('冻结情况没有给出')
-    expect(rows).not.toContain('冻结 0/')
-    expect(screen.getByTestId('reconcile').textContent).toContain('账本链读不了或校验没有通过')
+    // 设计第二轮：定稿情况没有给出时这半句不出现（不写 0）；电脑写的说明在"电脑上的原话"弹层里
+    expect(rows).not.toMatch(/(冻结|定稿) 0/)
+    expect(rows).not.toContain('定稿')
+    fireEvent.click(screen.getByTestId('raw-words'))
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('账本链读不了或校验没有通过，冻结情况没有给出')
   })
 })
 
@@ -313,7 +354,9 @@ describe('复盘', () => {
   it('恒为缺失：如实写原因，不编内容', () => {
     render(<Review {...props(OK)} />)
     expect(screen.getByTestId('review').dataset.view).toBe('missing')
-    expect(screen.getByTestId('review').textContent).toContain('复盘没有导出：复盘是桌面接口收到请求时现算的')
+    // 设计第二轮：电脑写的原因收进弹层；页面上不编内容
+    fireEvent.click(screen.getByTestId('error-raw'))
+    expect(screen.getByTestId('error-raw-sheet').textContent).toContain('复盘没有导出：复盘是桌面接口收到请求时现算的')
   })
 })
 
@@ -326,8 +369,15 @@ describe('我的持仓（比例版）页', () => {
 
   it('只有五列：名称、代码、占比、持有天数、诊断动作；没有任何金额，也没有给金额留的位置', () => {
     render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} />)
-    const heads = Array.from(screen.getByTestId('holdings-table').querySelectorAll('th')).map((x) => x.textContent)
-    expect(heads).toEqual(['名称', '代码', '占比', '持有天数', '诊断动作'])
+    // 设计第二轮：五样合成一张表，表头只有"名称、占比"两栏，代码、持有天数、诊断动作在每行的第二、三行里。
+    // 仍然只有这五样：每行恰好这五个有编号的内容，没有任何金额的位置
+    const heads = Array.from(screen.getByTestId('holdings-head').children).map((x) => x.textContent)
+    expect(heads).toEqual(['名称', '占比'])
+    for (const row of screen.getAllByTestId('holding-row')) {
+      const ids = Array.from(row.querySelectorAll('[data-testid]')).map((x) => x.getAttribute('data-testid')).filter((x) => x !== 'swatch' && x !== 'swatch-none' && x !== 'example-tag')
+      expect(ids.sort()).toEqual(['holding-action', 'holding-code', 'holding-days', 'holding-name', 'holding-weight'])
+    }
+    expect(screen.getByTestId('holdings').querySelector('[data-testid^="amount"], [data-testid="amounts-eye"], [data-testid^="pnl-total"]')).toBeNull()
     expect(screen.getAllByTestId('holding-row')).toHaveLength(3)
     const t = screen.getByTestId('holdings').textContent!
     expect(findAmounts(t)).toEqual([])
@@ -346,10 +396,18 @@ describe('我的持仓（比例版）页', () => {
     const missing = { status: 'missing' as const, reason: '持仓比例版还没有生成：任务没有跑成，或电脑重启后还没有重新生成', as_of: null, generated_at: null, source: null, data: null }
     render(<Holdings secure="ok" doc={missing} view={holdingsView(missing, phoneAt(NOW_OK))} />)
     expect(screen.getByTestId('holdings').dataset.view).toBe('missing')
-    expect(screen.getByTestId('holdings').textContent).toContain('电脑重启后还没有重新生成')
+    fireEvent.click(screen.getByTestId('error-raw'))
+    expect(screen.getByTestId('error-raw-sheet').textContent).toContain('电脑重启后还没有重新生成')
     cleanup()
+    // 设计第二轮：一页只画最重的一条横幅。陈旧比"这次没取到新的"重，所以画陈旧；那句说明在"电脑上的原话"弹层里
     render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt('2026-11-30T10:00:00+08:00'))} note="这次没有取到持仓比例版" />)
     expect(screen.getByTestId('stale-bar')).toBeTruthy()
+    expect(screen.queryByTestId('holdings-note')).toBeNull()
+    fireEvent.click(screen.getByTestId('raw-words'))
+    expect(screen.getByTestId('raw-words-sheet').textContent).toContain('这次没有取到持仓比例版')
+    cleanup()
+    // 不陈旧时，这一条自己就是横幅
+    render(<Holdings secure="ok" doc={doc} view={holdingsView(doc, phoneAt(NOW_OK))} note="这次没有取到持仓比例版" />)
     expect(screen.getByTestId('holdings-note').textContent).toContain('这次没有取到')
   })
 })

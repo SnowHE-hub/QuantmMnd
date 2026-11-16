@@ -1,116 +1,92 @@
 import type { PaperSummary, SyncState } from '../contract/types'
 import { vPaperSummary } from '../contract/validate'
-import { DivergingBar, NumbersTable } from '../components/charts'
-import { Card, DocView, Note, PageHead, SecTitle } from '../components/layout'
-import { Bar } from '../components/status'
+import { Card, DocView, Lead, RawWords } from '../components/layout'
+import { Empty, InfoButton } from '../components/ui'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 
-// 纸面账本（产品方案 5.3 的第一块：净值对照）。读 judge/paper_summary.json。
-// 只有比例，没有持仓代码，没有资金规模；三档用化名。持仓和成交明细不在本阶段。
-// C10：顶上一张"相对对照"卡，三档的超额各一行小条形（零在中间，一个数轴，三档同一个刻度）；
-// 正负靠 ▲▼ 符号和明暗区分（正的实心强调色，负的实心中性色），不用红绿。下面每档一张卡，数字照旧。
-// C10.1：每档卡片里的超额用正文字号，同一行写明"仅作描述，不进入判定"，不放大短期表现。
+// 持仓 · 纸面（设计第二轮，规格 4.4 的对比表；净值折线和回撤窄带属于批次 2，这里没有）。
+// 读 judge/paper_summary.json。只有比例，没有持仓代码，没有资金规模；三档用化名。
+// 三档合成一张对比表：全部同一字号、全部 ink 色，不用红绿，不用 ▲▼，正负看符号。短窗口的数不放大。
 
-const TIER_NAME: Record<string, string> = { paper_a: '纸面一档', paper_b: '纸面二档', paper_c: '纸面三档' }
+const TIER_NAME: Record<string, string> = { paper_a: '一档', paper_b: '二档', paper_c: '三档' }
 
+/** 百分比，两位小数；正数带 +，负数用 −（U+2212） */
 export function pct(x: number | null): string {
   if (x === null) return '—'
   const v = x * 100
-  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
-}
-
-/** 超额的方向符号：正 ▲，负 ▼，零或没有是空 */
-export function dirMark(x: number | null): string {
-  if (x === null || x === 0) return ''
-  return x > 0 ? '▲' : '▼'
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`
 }
 
 export function Paper({ bundle, clock, sync, localZone }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string }) {
   const doc = load<PaperSummary>(bundle, clock, 'judge', 'paper_summary.json', vPaperSummary)
   return (
     <div data-testid="paper" data-view={doc.view.kind}>
-      <PageHead title="纸面账本" sub="模拟账户与对照（沪深 300 加现金）的比较 · 只读" />
-      <DocView doc={doc} sync={sync} localZone={localZone}>
+      <DocView
+        doc={doc}
+        sync={sync}
+        localZone={localZone}
+        head={
+          <Lead
+            info={
+              <InfoButton label="纸面账户说明" title="纸面账户" testId="paper-info">
+                <p className="m-0">纸面账户是模拟账户，不是任何人的真实账户。这里的数是相对起点的比例，不是金额。</p>
+                <p className="m-0">三档大体是同一批决定（小档的持仓全在大档里），不能当成三份独立的证据。</p>
+                <p className="m-0">对照是"沪深 300 加现金"，仓位和账户保持一致。</p>
+                <p className="m-0">区间从首笔成交算起，不含当天盘中。</p>
+              </InfoButton>
+            }
+          >
+            模拟账户与对照的比较
+          </Lead>
+        }
+      >
         {(d) => {
           const names = Object.keys(d.tiers).sort()
-          const ex = names.map((k) => d.tiers[k].account_minus_control)
-          const maxAbs = Math.max(0, ...ex.filter((x): x is number => x !== null).map((x) => Math.abs(x)))
+          if (names.length === 0) return <Empty title="这份对照里没有任何一档" />
+          const t0 = d.tiers[names[0]]
+          const row = (label: string, f: (k: string) => string) => (
+            <tr className="border-t border-line" data-row={label}>
+              <td className="py-2.5 text-left text-sub">{label}</td>
+              {names.map((k) => (
+                <td key={k} className="py-2.5 text-right text-ink" data-tier={k}>
+                  {f(k)}
+                </td>
+              ))}
+            </tr>
+          )
           return (
-            <>
-              <SecTitle>净值对照（自首笔成交以来，不含当日盘中）</SecTitle>
-              {names.length === 0 ? <Bar tone="fix">这份对照里没有任何一档。</Bar> : null}
-              {names.length > 0 ? (
-                <Card testId="paper-excess">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-t3 font-medium text-ink">账户减对照</span>
-                    <span className="text-t5 text-sub">零在中间 · 三档同一刻度 · 仅作描述</span>
-                  </div>
-                  <div className="mt-3 space-y-3">
-                    {names.map((k) => {
-                      const v = d.tiers[k].account_minus_control
-                      return (
-                        <div key={k} className="num grid grid-cols-[64px_1fr_76px] items-center gap-2.5 text-t5">
-                          <span className="text-sub">{TIER_NAME[k] ?? k}</span>
-                          {v === null || maxAbs === 0 ? (
-                            <span className="text-faint">{v === null ? '没有数，不画' : '都是 0'}</span>
-                          ) : (
-                            <DivergingBar value={v} maxAbs={maxAbs} label={`${TIER_NAME[k] ?? k} 账户减对照 ${pct(v)}`} testId="excess-bar" />
-                          )}
-                          <span className="text-right text-ink">
-                            <span aria-hidden className="mr-0.5 text-t5 text-sub">
-                              {dirMark(v)}
-                            </span>
-                            {pct(v)}
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                  <NumbersTable testId="excess-numbers" head={['档', '账户', '对照', '账户减对照']} rows={names.map((k) => [TIER_NAME[k] ?? k, pct(d.tiers[k].account_ret), pct(d.tiers[k].control_ret), pct(d.tiers[k].account_minus_control)])} />
-                </Card>
-              ) : null}
-              {names.map((k) => {
-                const t = d.tiers[k]
-                const cell = (label: string, value: string) => (
-                  <div className="rounded-inner bg-muted px-3 py-2">
-                    <div className="text-t5 text-sub">{label}</div>
-                    <div className="num text-t4 text-ink">{value}</div>
-                  </div>
-                )
-                return (
-                  <Card key={k} testId="paper-tier">
-                    <div className="flex items-baseline justify-between text-t5 text-sub">
-                      <span className="text-t3 font-medium text-ink">{TIER_NAME[k] ?? k}</span>
-                      <span className="num">
-                        {t.start ?? '—'} 到 {t.end ?? '—'}
-                      </span>
-                    </div>
-                    {/* C10.1 建议 3：短窗口的超额只是描述，不放大成全页最大的数字；和"描述，不进入判定"写在同一行 */}
-                    <p className="num mb-0 mt-2 text-t4 text-ink" data-testid="tier-excess">
-                      账户减对照{' '}
-                      <span className="">
-                        <span aria-hidden className="mr-0.5 text-t5 text-sub">
-                          {dirMark(t.account_minus_control)}
-                        </span>
-                        {pct(t.account_minus_control)}
-                      </span>
-                      <span className="text-t5 text-sub"> · 窗口 {t.n ?? t.n_days ?? '—'} 个交易日，是描述，不进入判定</span>
-                    </p>
-                    <div className="mt-3 grid grid-cols-2 gap-2">
-                      {cell('账户', pct(t.account_ret))}
-                      {cell('对照', pct(t.control_ret))}
-                      {cell('账户最大回撤', pct(t.account_max_dd))}
-                      {cell('对照最大回撤', pct(t.control_max_dd))}
-                      {cell('平均仓位', t.avg_exposure === null ? '—' : `${(t.avg_exposure * 100).toFixed(0)}%`)}
-                    </div>
-                  </Card>
-                )
-              })}
-              <Bar tone="fix">三档不是三份证据：小档的持仓全在大档里，三档大体是同一批决定。</Bar>
-              {d.tier_note ? <Bar tone="fix">{d.tier_note}</Bar> : null}
-              <SecTitle>还没有的内容</SecTitle>
-              <Note>每档的持仓表、逐笔成交和未成交原因、下次调仓日期，后端还没有导出，这里不显示。</Note>
-            </>
+            <Card testId="paper-compare">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-t3 font-medium text-ink">三档对比</span>
+                <span className="num text-t5 text-sub">{t0.n ?? t0.n_days ?? '—'} 个交易日</span>
+              </div>
+              <table className="num mt-2 w-full border-collapse text-t4" data-testid="paper-table">
+                <thead>
+                  <tr>
+                    <th className="pb-2 text-left font-normal text-sub">
+                      <span className="sr-only">指标</span>
+                    </th>
+                    {names.map((k) => (
+                      <th key={k} className="pb-2 text-right font-normal text-ink">
+                        {TIER_NAME[k] ?? k}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {row('账户收益', (k) => pct(d.tiers[k].account_ret))}
+                  {row('对照收益', (k) => pct(d.tiers[k].control_ret))}
+                  {row('账户减对照', (k) => pct(d.tiers[k].account_minus_control))}
+                  {row('账户最大回撤', (k) => pct(d.tiers[k].account_max_dd))}
+                  {row('对照最大回撤', (k) => pct(d.tiers[k].control_max_dd))}
+                  {row('平均仓位', (k) => (d.tiers[k].avg_exposure === null ? '—' : `${(d.tiers[k].avg_exposure! * 100).toFixed(0)}%`))}
+                </tbody>
+              </table>
+              <p className="mb-0 mt-2 text-t5 text-sub" data-testid="paper-note">
+                时间还短，这些数只作描述，不用来下结论。
+              </p>
+              {d.tier_note ? <RawWords lines={[d.tier_note]} label="档位说明" testId="tier-note" /> : null}
+            </Card>
           )
         }}
       </DocView>

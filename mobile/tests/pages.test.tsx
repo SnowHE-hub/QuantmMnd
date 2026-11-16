@@ -8,36 +8,59 @@ import { Health } from '../src/pages/Health'
 import { Paper } from '../src/pages/Paper'
 import { NOW_OK, ONLINE, OFFLINE, P, ZONE, clockOf, findAmounts, findForbidden, receipt } from './helpers'
 
+// 设计第二轮（批次 1）之后：页面上只有人话；电脑写的原因和说明收进弹层"电脑上的原话"。
+// 原来直接在页面上查原话的断言，改成先点开对应的弹层再查。
+
 const props = (b: Bundle, now = NOW_OK, sync = ONLINE) => ({ bundle: b, clock: clockOf(b, now), sync, localZone: ZONE })
+/** 点开一个入口，取弹层里的文字，再关掉 */
+function sheetText(openTestId: string, within_: HTMLElement = document.body): string {
+  fireEvent.click(within(within_).getByTestId(openTestId))
+  const dialog = screen.getByRole('dialog')
+  const t = dialog.textContent ?? ''
+  fireEvent.click(within(dialog).getByTestId('sheet-ok'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  return t
+}
+/** 表里某一行某一档的那一格 */
+const cell = (row: string, tier: string) => screen.getByTestId('paper-table').querySelector(`[data-row="${row}"] [data-tier="${tier}"]`)!.textContent
 
 describe('纸面账本（读 judge/paper_summary.json）', () => {
-  it('三档各一行：账户、对照、差、回撤、平均仓位、窗口天数；用化名，没有资金规模', () => {
+  it('三档合成一张表：账户、对照、差、回撤、平均仓位、窗口天数；用化名，没有资金规模', () => {
     render(<Paper {...props(EXAMPLE.OK)} />)
-    const tiers = screen.getAllByTestId('paper-tier')
-    expect(tiers).toHaveLength(3)
-    expect(tiers[0].textContent).toContain('纸面一档')
-    expect(tiers[0].textContent).toContain('+1.23%')
-    expect(tiers[0].textContent).toContain('+1.01%')
-    expect(tiers[0].textContent).toContain('+0.22%')
-    expect(tiers[0].textContent).toContain('-2.10%')
-    expect(tiers[0].textContent).toContain('62%')
-    expect(tiers[0].textContent).toContain('窗口 12 个交易日，是描述，不进入判定')
+    const table = screen.getByTestId('paper-table')
+    expect(within(table).getAllByRole('columnheader').map((x) => x.textContent)).toEqual(['指标', '一档', '二档', '三档'])
+    expect(cell('账户收益', 'paper_a')).toBe('+1.23%')
+    expect(cell('对照收益', 'paper_a')).toBe('+1.01%')
+    expect(cell('账户减对照', 'paper_a')).toBe('+0.22%')
+    // 负号用 −（U+2212）
+    expect(cell('账户最大回撤', 'paper_a')).toBe('−2.10%')
+    expect(cell('平均仓位', 'paper_a')).toBe('62%')
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(6)
+    expect(screen.getByTestId('paper-compare').textContent).toContain('12 个交易日')
+    // 全页唯一的常驻说明：短窗口只作描述
+    expect(screen.getByTestId('paper-note').textContent).toBe('时间还短，这些数只作描述，不用来下结论。')
     const t = screen.getByTestId('paper').textContent!
-    expect(t).toContain('三档不是三份证据')
-    expect(t).toContain('纸面账户是模拟账户，不是任何人的真实账户')
     expect(findAmounts(t)).toEqual([])
     expect(t).not.toMatch(/万|aum/)
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    // 其余说明收进 ⓘ
+    const info = sheetText('paper-info')
+    expect(info).toContain('不能当成三份独立的证据')
+    expect(info).toContain('纸面账户是模拟账户，不是任何人的真实账户')
+    expect(findAmounts(info)).toEqual([])
+    // 没有执行按钮：页面上只有 ⓘ 和页脚的“数据说明”两个看说明的入口
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('data-testid'))).toEqual(['paper-info', 'tier-note', 'raw-words'])
+    expect(document.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
   })
 
-  it('陈旧：带陈旧条显示', () => {
+  it('陈旧：带陈旧横幅显示', () => {
     render(<Paper {...props(EXAMPLE.OK, '2026-12-01T10:00:00+08:00')} />)
     expect(screen.getByTestId('paper').dataset.view).toBe('stale')
-    expect(screen.getByTestId('stale-bar').textContent).toContain('以下是 11-25 的内容，不是今天的')
-    expect(screen.getAllByTestId('paper-tier')).toHaveLength(3)
+    expect(screen.getByTestId('stale-bar').textContent).toContain('这是 11-25 的内容，不是今天的')
+    expect(screen.getByTestId('stale-bar').dataset.banner).toBe('warn')
+    expect(screen.getByTestId('paper-table').querySelectorAll('tbody tr')).toHaveLength(6)
   })
 
-  it('缺失、失败、内层不合结构：只显示原因，不显示数字', () => {
+  it('缺失、失败、内层不合结构：只有横幅和"电脑上的原话"，不显示数字', () => {
     for (const b of [
       withFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, null),
       patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
@@ -51,10 +74,24 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     ]) {
       document.body.innerHTML = ''
       render(<Paper {...props(b)} />)
-      expect(screen.queryAllByTestId('paper-tier')).toHaveLength(0)
+      expect(screen.queryByTestId('paper-table')).toBeNull()
+      expect(screen.queryByTestId('paper-compare')).toBeNull()
       expect(screen.getByTestId('error-state')).toBeTruthy()
+      expect(screen.getByTestId('error-bar').textContent).toContain('不显示旧内容')
       expect(screen.getByTestId('paper').textContent).not.toContain('+1.23%')
+      cleanup()
     }
+  })
+
+  it('缺失的原因原样留着，在"电脑上的原话"弹层里', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
+      d.status = 'missing'
+      d.reason = '没有这一天的纸面对照（最近一次是 2026-11-24）'
+      d.data = null
+    })
+    render(<Paper {...props(b)} />)
+    expect(screen.getByTestId('paper').textContent).not.toContain('没有这一天的纸面对照')
+    expect(sheetText('error-raw')).toContain('没有这一天的纸面对照（最近一次是 2026-11-24）')
   })
 
   it('数字为空时写横线，不写 0', () => {
@@ -62,12 +99,13 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
       ;(d.data as { tiers: Record<string, Record<string, unknown>> }).tiers.paper_a.account_ret = null
     })
     render(<Paper {...props(b)} />)
-    expect(screen.getAllByTestId('paper-tier')[0].textContent).toContain('账户—')
+    expect(cell('账户收益', 'paper_a')).toBe('—')
+    expect(cell('账户收益', 'paper_b')).toBe('+1.17%')
   })
 
-  it('离线：写明最后联系时刻', () => {
+  it('离线：写明最后同步时刻', () => {
     render(<Paper {...props(EXAMPLE.OK, NOW_OK, OFFLINE)} />)
-    expect(screen.getByTestId('offline-bar')).toBeTruthy()
+    expect(screen.getByTestId('offline-bar').textContent).toContain('最后同步 11-26 05:12')
   })
 })
 
@@ -79,12 +117,13 @@ describe('服务器标了 stale 的单个文件，和"数据还没到"的提示�
     d.reason = '纸面账本停在 2026-11-24，不是 2026-11-25'
   })
 
-  it('悉尼 06:40（应到时刻之前）打开纸面页：显示陈旧，写明原因', () => {
+  it('悉尼 06:40（应到时刻之前）打开纸面页：显示陈旧；电脑写的原因在"电脑上的原话"里', () => {
     render(<Paper {...props(STUCK, '2026-11-26T03:40:00+08:00')} />)
     expect(screen.getByTestId('paper').dataset.view).toBe('stale')
     const bar = screen.getByTestId('stale-bar').textContent!
-    expect(bar).toContain('以下是 11-24 的内容，不是今天的')
-    expect(bar).toContain('纸面账本停在 2026-11-24')
+    expect(bar).toContain('这是 11-24 的内容，不是今天的')
+    expect(bar).toContain('今天应该看到 11-25')
+    expect(sheetText('raw-words')).toContain('纸面账本停在 2026-11-24')
     expect(screen.queryByTestId('pending-bar')).toBeNull()
   })
 
@@ -105,7 +144,11 @@ describe('服务器标了 stale 的单个文件，和"数据还没到"的提示�
     expect(screen.queryAllByTestId('stale-bar')).toHaveLength(0)
     const bars = screen.getAllByTestId('pending-bar')
     expect(bars).toHaveLength(3)
-    for (const b of bars) expect(b.textContent).toBe('11-26 的数据还没到，应在 本地 11-27 07:30 前到齐。以下是 11-25 的内容。')
+    // 设计第二轮：这句从灰色说明条挪到页脚，跟在"数据日 11-25"后面
+    for (const b of bars) {
+      expect(b.textContent).toContain('11-26 的数据预计 11-27 07:30 前到')
+      expect(b.closest('[data-testid="page-foot"]')!.textContent).toContain('数据日 11-25')
+    }
   })
 
   it('不落后时没有这条提示', () => {
@@ -115,38 +158,56 @@ describe('服务器标了 stale 的单个文件，和"数据还没到"的提示�
 })
 
 describe('系统健康（读 ops/health.json 和 ops/ledger.json）', () => {
-  it('整体结论、各环节原话、账本、额度；没有任何按钮', () => {
+  it('结论卡、各环节、账本、额度；没有任何执行按钮', () => {
     render(<Health {...props(EXAMPLE.OK)} />)
-    expect(screen.getByTestId('health-overall').textContent).toContain('完整')
+    expect(screen.getByTestId('health-count').textContent).toBe('10 / 10 正常')
+    expect(screen.getByTestId('health-overall').dataset.tone).toBe('normal')
+    // 全部正常：十个环节都收在"查看各环节"里，结论卡外面不逐行列
     expect(screen.getAllByTestId('health-step')).toHaveLength(10)
+    expect(within(screen.getByTestId('health-steps')).getAllByTestId('health-step')).toHaveLength(10)
+    expect(screen.queryByTestId('health-bad')).toBeNull()
     const t = screen.getByTestId('health').textContent!
     expect(t).toContain('夜间生产')
     expect(t).toContain('态势 v4（影子运行）')
     expect(t).toContain('待验证')
-    expect(t).toContain('链的哈希复核通过')
-    expect(t).toContain('主链条数21')
-    expect(t).toContain('7f2a91c0…')
-    expect(t).toContain('漂移事件1')
-    expect(t).toContain('当日已用 1.25 / 上限 5.00 美元 · 到期 2026-11-14')
-    expect(t).toContain('手机保存的链头锚还没有做')
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(t).toContain('账本校验通过')
+    expect(screen.getByTestId('quota-row').textContent).toBe('外部模型额度已用 1.25 / 5.00 美元 · 到期 2026-11-14')
+    // 没实现的不占位
+    expect(t).not.toContain('链头锚')
+    // 电脑写的结论在"电脑上的原话"里
+    expect(sheetText('health-raw')).toContain('电脑写的结论：完整')
+    // 账本的四个数在弹层里
+    const ledger = sheetText('ledger-row')
+    expect(ledger).toContain('记录条数21')
+    expect(ledger).toContain('7f2a91c0…')
+    expect(ledger).toContain('来源变动次数1')
+    // 没有执行按钮：只有看原话和看账本的入口
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('data-testid'))).toEqual(['ledger-row', 'health-raw', 'raw-words'])
+    expect(document.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
   })
 
-  it('大脑标记缺失：单列原因，不把整体结论拖下来', () => {
+  it('大脑标记缺失：单列，不把结论拖下来；原因在"电脑上的原话"里', () => {
     render(<Health {...props(EXAMPLE.EMPTY, '2026-11-20T04:45:00+08:00')} />)
-    expect(screen.getByTestId('health-overall').textContent).toContain('仅核心')
-    const t = screen.getByTestId('health').textContent!
-    expect(t).toContain('大脑标记不正常，单列在这里，不计入整体结论')
-    expect(t).toContain('原话：没有当日的大脑备忘')
-    expect(t).toContain('原话：4/5 段冻结')
+    expect(screen.getByTestId('health-exempt').textContent).toContain('大脑标记不正常，单列在这里，不计入上面的数')
+    // 不正常的环节直接列在结论卡里
+    expect(within(screen.getByTestId('health-bad')).getAllByTestId('health-step').map((x) => x.dataset.step)).toContain('brain')
+    const raw = sheetText('health-raw')
+    expect(raw).toContain('电脑写的结论：仅核心')
+    expect(raw).toContain('没有当日的大脑备忘')
+    expect(raw).toContain('4/5 段冻结')
+    // 页面上不出现电脑的原话
+    expect(screen.getByTestId('health').textContent).not.toContain('没有当日的大脑备忘')
   })
 
-  it('电脑标的陈旧：整体结论是部分陈旧，并写出应到那一夜的状态', () => {
+  it('电脑标的陈旧：写出落后几天，并写出应到那一夜没有完成', () => {
     render(<Health {...props(EXAMPLE.STALE, '2026-11-24T05:30:00+08:00')} />)
     expect(screen.getByTestId('health').dataset.view).toBe('stale')
-    expect(screen.getByTestId('health-overall').textContent).toContain('部分陈旧')
+    expect(screen.getByTestId('health-overall').dataset.tone).not.toBe('normal')
     expect(screen.getByTestId('health-overall').textContent).toContain('落后 1 个交易日')
-    expect(screen.getByTestId('health-expected-day').textContent).toContain('应到的 11-23 那一夜：夜间生产失败（原话：FAILED）')
+    expect(screen.getByTestId('health-expected-day').textContent).toContain('应到的 11-23 那一夜没有正常完成')
+    const raw = sheetText('health-raw')
+    expect(raw).toContain('电脑写的结论：部分陈旧')
+    expect(raw).toContain('那一夜：夜间生产失败（原话：FAILED）')
   })
 
   it('电脑关机：健康摘要自己写着完整，手机照样标陈旧', () => {
@@ -177,80 +238,92 @@ describe('系统健康（读 ops/health.json 和 ops/ledger.json）', () => {
       render(<Health {...props(b)} />)
       expect(screen.getByTestId('health').dataset.view).toBe(kind)
       expect(screen.queryByTestId('health-overall')).toBeNull()
+      expect(screen.queryByTestId('health-count')).toBeNull()
       expect(screen.getByTestId('health').textContent).not.toContain('完整')
+      expect(screen.getByTestId('health').textContent).not.toMatch(/\d+ \/ \d+ 正常/)
+      cleanup()
     }
   })
 
-  it('账本链哈希对不上：账本一块显示失败原因', () => {
+  it('账本链哈希对不上：账本一行写"没有显示"，原因在"电脑上的原话"里，不显示任何账本的数', () => {
     const b = patchFile(EXAMPLE.OK, `${P}/ops/ledger.json`, (d) => {
       d.status = 'failed'
       d.reason = '账本链的哈希复核没有通过：第 12 条'
       d.data = null
     })
     render(<Health {...props(b)} />)
+    expect(screen.getByTestId('ledger-missing').textContent).toBe('账本校验没有显示')
+    expect(screen.queryByTestId('ledger-row')).toBeNull()
     const t = screen.getByTestId('health').textContent!
-    expect(t).toContain('账本状态没有显示')
-    expect(t).toContain('账本链的哈希复核没有通过')
-    expect(t).not.toContain('主链条数')
+    expect(t).not.toContain('账本校验通过')
+    expect(t).not.toContain('记录条数')
+    expect(sheetText('health-raw')).toContain('账本链的哈希复核没有通过')
   })
 })
 
 describe('决策日志（读 me/decisions.json）', () => {
   const p = (b: Bundle) => ({ ...props(b), secure: 'ok' as const, records: {} })
 
-  it('列表按决策日一行：待决定、已记录、结果可见前、late', () => {
+  it('列表按决策日一行：待决定、已记录、结果可见前、结果可见后', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
     const days = screen.getAllByTestId('decision-day')
     expect(days).toHaveLength(2)
-    expect(days[0].textContent).toContain('11-24（周二） · 待决定 2 · 已记录 2 · 结果可见前 2 · late 0')
+    expect(days[0].textContent).toContain('11-24 周二 · 待决定 2 · 已记录 2 · 结果可见前 2 · 结果可见后 0')
+    // 界面上不出现 late 这个词
+    expect(screen.getByTestId('decisions').textContent).not.toMatch(/\blate\b/)
   })
 
-  it('点开一天：过程栏在前，结果栏默认折叠', () => {
+  it('点开一天：每条一行动作、名称、证伪条件；序号和校验码只在"详情"弹层里', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
     fireEvent.click(within(screen.getAllByTestId('decision-day')[0]).getAllByRole('button')[0])
     const items = screen.getAllByTestId('decision-item')
     expect(items).toHaveLength(2)
     const a = items[0].textContent!
-    expect(a).toContain('时点结果可见前')
-    expect(a).toContain('所见看到了当前冻结版')
-    expect(a).toContain('理由写了证伪条件：跌破 MA20')
+    expect(a).toContain('不照做')
+    expect(a).toContain('跌破 20 日均线就算我错')
     expect(a).toContain('信心中')
-    expect(a).toContain('动作不照做')
-    expect(a).toContain('第 143 条 · 7f2a91c0 · 记在主链')
-    expect(a).not.toContain('个人持仓的动作')
-    expect(items[1].textContent).toContain('所见没有看到回执')
-    expect(items[1].textContent).toContain('没写证伪条件')
-    expect(items[1].textContent).toContain('信心没填')
-    expect(items[1].textContent).toContain('部分照做（50%）')
+    expect(a).not.toContain('7f2a91c0')
+    expect(a).not.toContain('第 143 条')
+    const d0 = sheetText('decision-detail', items[0])
+    expect(d0).toContain('记录的时点：结果可见前')
+    expect(d0).toContain('记录时看到的是当时的版本')
+    expect(d0).toContain('序号 143 · 校验码 7f2a91c0 · 记在主链')
+    expect(d0).not.toContain('不参与打分')
+    const b = items[1].textContent!
+    expect(b).toContain('没写什么情况算错')
+    expect(b).not.toContain('信心')
+    expect(b).toContain('部分照做 50%')
+    expect(sheetText('decision-detail', items[1])).toContain('没能确认看到的版本')
+    // 结果栏：没到期就不显示，也不写"未到期"
     expect(screen.queryByTestId('decision-result')).toBeNull()
-    fireEvent.click(within(items[0]).getByText(/结果（到期后才有）/))
-    expect(screen.getByTestId('decision-result').textContent).toContain('1 日结果要打折')
+    expect(screen.getByTestId('decisions').textContent).not.toContain('到期后才有')
   })
 
-  it('后端 B3：summary 为空时显示服务器写的 summary_note，不显示 0，也没有四格', () => {
+  it('没实现的"过程乘结果"不占位：不显示 0，没有四格；服务器写的说明在"电脑上的原话"里', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
     expect(screen.queryByTestId('decision-summary')).toBeNull()
-    const n = screen.getByTestId('decision-summary-note').textContent!
-    expect(n).toContain('过程与结果的二乘二表还没有实现，这里不给数，也不给 0')
+    expect(screen.queryByTestId('decision-summary-note')).toBeNull()
     const all = screen.getByTestId('decisions').textContent!
+    expect(all).not.toContain('过程乘结果')
     for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(all).not.toContain(name)
+    expect(sheetText('raw-words')).toContain('过程与结果的二乘二表还没有实现，这里不给数，也不给 0')
   })
 
-  it('summary 和 summary_note 都为空：写明没有算，不显示 0', () => {
+  it('summary 和 summary_note 都为空：照样没有四格，不显示 0', () => {
     const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
       ;(d.data as Record<string, unknown>).summary_note = null
     })
     render(<Decisions {...p(b)} />)
-    expect(screen.getByTestId('decision-summary-note').textContent).toContain('不是 0，是没有算')
     expect(screen.queryByTestId('decision-summary')).toBeNull()
+    const all = screen.getByTestId('decisions').textContent!
+    expect(all).not.toContain('过程乘结果')
+    for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(all).not.toContain(name)
   })
 
-  it('时间窗和模式写在列表上面；没有"示例数据"的标记', () => {
+  it('时间窗写在列表下面；来源在"电脑上的原话"里；没有"示例数据"的标记', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
-    const w = screen.getByTestId('decisions-window').textContent!
-    expect(w).toContain('10-14 到 11-25')
-    expect(w).toContain('最近 30 个交易日')
-    expect(w).toContain('来源：主链加网关日志')
+    expect(screen.getByTestId('decisions-window').textContent).toBe('最近 30 个交易日')
+    expect(sheetText('raw-words')).toContain('来源：主链加网关日志')
     expect(screen.queryByTestId('decisions-example')).toBeNull()
     expect(screen.getByTestId('decisions').textContent).not.toContain('示例数据')
   })
@@ -267,9 +340,9 @@ describe('决策日志（读 me/decisions.json）', () => {
       x.mode = '用户链'
     })
     render(<Decisions {...p(b)} />)
-    expect(screen.getByTestId('decisions-incomplete').textContent).toContain('有 2 批记录没有写完（部分写入）')
-    expect(screen.getByTestId('decisions-voided').textContent).toContain('已作废 1 批，共 30 条动作')
-    expect(screen.getByTestId('decisions-window').textContent).toContain('来源：用户链')
+    expect(screen.getByTestId('decisions-incomplete').textContent).toContain('有 2 批记录只记上了一部分')
+    expect(screen.getByTestId('decisions-voided').textContent).toContain('已作废 1 批，共 30 条')
+    expect(sheetText('raw-words')).toContain('来源：用户链')
   })
 
   it('缺了后端 B3 的字段（比如 summary_note、chain）：按结构不对处理，不显示', () => {
@@ -279,6 +352,7 @@ describe('决策日志（读 me/decisions.json）', () => {
       })
       render(<Decisions {...p(b)} />)
       expect(screen.getByTestId('decisions').dataset.view).toBe('failed')
+      expect(screen.queryAllByTestId('decision-day')).toHaveLength(0)
       cleanup()
     }
     const b = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
@@ -289,16 +363,16 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('decisions').dataset.view).toBe('failed')
   })
 
-  it('二乘二表（以后服务器给了才有）只写个数，四格的名字直说，没有比率', () => {
+  it('服务器以后给了二乘二表：这一版照样不画（做出来以后再加），不出现比率', () => {
     const withSummary = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (d) => {
       ;(d.data as Record<string, unknown>).summary = { good_good: 3, good_bad: 1, bad_good: 0, bad_bad: 2 }
     })
     render(<Decisions {...p(withSummary)} />)
-    expect(screen.queryByTestId('decision-summary-note')).toBeNull()
-    const s = screen.getByTestId('decision-summary').textContent!
-    for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(s).toContain(name)
+    expect(screen.getByTestId('decisions').dataset.view).toBe('ok')
+    expect(screen.queryByTestId('decision-summary')).toBeNull()
+    const s = screen.getByTestId('decisions').textContent!
+    for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(s).not.toContain(name)
     expect(s).not.toContain('%')
-    expect(screen.getByTestId('decisions').textContent).toContain('只计数')
   })
 
   it('没有任何记录', () => {
@@ -306,8 +380,8 @@ describe('决策日志（读 me/decisions.json）', () => {
       d.data = { ...(d.data as object), days: [] }
     })
     render(<Decisions {...p(b)} />)
-    expect(screen.getByTestId('empty-state').textContent).toContain('还没有记录')
-    expect(screen.getByTestId('empty-state').textContent).toContain('不从任何数据推断你做了什么')
+    expect(screen.getByTestId('empty-state').textContent).toContain('这段时间没有记录')
+    expect(screen.queryAllByTestId('decision-day')).toHaveLength(0)
   })
 
   it('文件还没有（后端下一阶段才产出）：缺失，不白屏', () => {
@@ -316,7 +390,7 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('error-state')).toBeTruthy()
   })
 
-  it('在手机上记下、还没有进快照的排在最上面', () => {
+  it('刚在手机上记的排在最上面；序号和校验码不上页面', () => {
     const c = { item_id: 'pv:3fa9c1d2e4b5a6f7:r01', view_ref: { ref_kind: 'view', ref: '3fa9c1d2e4b5a6f7' } }
     render(
       <Decisions
@@ -332,8 +406,15 @@ describe('决策日志（读 me/decisions.json）', () => {
         }}
       />,
     )
-    expect(screen.getByTestId('decisions').textContent).toContain('在手机上记下、还没有进快照的')
-    expect(screen.getByTestId('receipt').textContent).toContain('已记录 · 第 143 条')
+    const page = screen.getByTestId('decisions')
+    expect(page.textContent).toContain('刚在手机上记的')
+    const r = screen.getByTestId('receipt')
+    expect(r.dataset.state).toBe('sent')
+    expect(r.textContent).toContain('已记录：照做')
+    expect(r.textContent).toContain('结果可见前')
+    expect(r.textContent).not.toContain('7f2a91c0')
+    // 排在按日列表的前面
+    expect(r.compareDocumentPosition(screen.getAllByTestId('decision-day')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 
@@ -350,6 +431,7 @@ describe('三个新页面：各场景都没有禁用词，纸面和健康页没�
     const t = document.body.textContent ?? ''
     expect(findForbidden(t)).toEqual([])
     expect(findAmounts(screen.getByTestId('paper').textContent ?? '')).toEqual([])
+    expect(findAmounts(screen.getByTestId('health').textContent ?? '')).toEqual([])
     expect(findAmounts(screen.getByTestId('decisions').textContent ?? '')).toEqual([])
   })
 })
