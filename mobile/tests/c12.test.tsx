@@ -140,26 +140,30 @@ describe('C12 金额版白名单：多一个键、少一个键、写法不对，
     expect(reason(JSON.stringify({ status: 'ok', reason: null, data: JSON.parse(AMOUNTS).data }))).toContain('缺了外层字段')
   })
 
-  it('data 多一个、少一个键；cost_basis 是唯一可以没有的键', () => {
+  it('data 多一个、少一个键都拒收；cost_basis 也必须出现（Judge C12 的 P3-1）', () => {
     expect(JSON.parse(AMOUNTS).data.cost_basis).toBe('moving_weighted_avg_incl_fees')
+    expect(Object.keys(JSON.parse(AMOUNTS).data).sort()).toEqual(['as_of', 'cost_basis', 'currency', 'format', 'holdings', 'ratio_page_sha256', 'scale', 'total_market_value'])
     expect(reason(mut((x) => (x.data.shares = '100.00')))).toContain('字段不是规定的那几个')
     expect(reason(mut((x) => delete x.data.total_market_value))).toContain('字段不是规定的那几个')
-    expect(parseAmounts(mut((x) => delete x.data.cost_basis)).ok).toBe(true)
+    // 少的是 cost_basis 也一样：整份拒收（data 这一层不再有"少一个键也收"的地方）
+    expect(reason(mut((x) => delete x.data.cost_basis))).toContain('字段不是规定的那几个')
+    // 每个键各删一次，没有一个能过
+    for (const k of Object.keys(JSON.parse(AMOUNTS).data)) expect([k, parseAmounts(mut((x) => delete x.data[k])).ok]).toEqual([k, false])
   })
 
-  it('cost_basis：认识的代号、不认识的代号、空，都收（不整份拒收）；不是字符串才算写法不对', () => {
-    for (const v of ['moving_weighted_avg_incl_fees', 'diluted_cost_v9', '', null]) expect([v, reason(mut((x) => (x.data.cost_basis = v)))]).toEqual([v, ''])
-    for (const v of [5, true, { a: 1 }, ['moving_weighted_avg_incl_fees']]) expect(reason(mut((x) => (x.data.cost_basis = v)))).toContain('成本口径')
-    const kind = (f: (x: Record<string, any>) => void) => {
-      const r = pairAmounts(ratioDoc(), amountsDoc(mut(f)))
-      if (!r.ok) throw new Error(r.reason)
-      return r.paired.costBasis
+  it('cost_basis 的值必须是 moving_weighted_avg_incl_fees：别的代号、空、不是字符串，整份拒收；原因里没有代号原文', () => {
+    expect(reason(mut((x) => (x.data.cost_basis = 'moving_weighted_avg_incl_fees')))).toBe('')
+    const bad = ['diluted_cost_v9', 'MOVING_WEIGHTED_AVG_INCL_FEES', ' moving_weighted_avg_incl_fees', 'moving_weighted_avg_incl_fees ', 'moving_weighted_avg', '', null, 5, true, { a: 1 }, ['moving_weighted_avg_incl_fees']]
+    for (const v of bad) {
+      const r = reason(mut((x) => (x.data.cost_basis = v)))
+      expect([v, r.includes('成本口径')]).toEqual([v, true])
+      expect([v, r.includes('整份没有保存')]).toEqual([v, true])
+      expect(r).not.toMatch(/diluted|moving|MOVING/)
     }
-    expect(kind(() => undefined)).toBe('mwa_incl_fees')
-    expect(kind((x) => (x.data.cost_basis = 'diluted_cost_v9'))).toBe('unknown')
-    expect(kind((x) => (x.data.cost_basis = 'MOVING_WEIGHTED_AVG_INCL_FEES'))).toBe('unknown')
-    expect(kind((x) => delete x.data.cost_basis)).toBe('unknown')
-    expect(kind((x) => (x.data.cost_basis = null))).toBe('unknown')
+    // 通过了核对的金额版，口径只会是认识的那一种
+    const r = pairAmounts(ratioDoc(), amountsDoc())
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.paired.costBasis).toBe('mwa_incl_fees')
   })
 
   it('行多一个、少一个键', () => {
@@ -329,7 +333,7 @@ describe('C12 持仓页的金额', () => {
     for (const x of [...screen.getAllByTestId('amount-mv'), ...screen.getAllByTestId('amount-cost')]) expect(x.className).not.toMatch(/pnl/)
   })
 
-  it('成本口径：按 cost_basis 的代号写一句，点开有详细解释；不认识的代号、没有这个键写通用说明，代号原文不上屏', () => {
+  it('成本口径：按 cost_basis 的代号写一句，点开有详细解释；页面兜底的通用说明不猜算法，代号原文不上屏', () => {
     showHoldings(paired())
     const d = screen.getByTestId('cost-basis')
     const mwa = COST_BASIS_NOTES.mwa_incl_fees
@@ -337,16 +341,16 @@ describe('C12 持仓页的金额', () => {
     expect(d.querySelector('summary')!.textContent).toContain(mwa.summary)
     expect(d.textContent).toContain(mwa.detail)
     expect(document.body.textContent).not.toContain('moving_weighted_avg_incl_fees')
-    for (const f of [(x: Record<string, any>) => (x.data.cost_basis = 'diluted_cost_v9'), (x: Record<string, any>) => delete x.data.cost_basis]) {
+    // 不认识的口径过不了核对（上面"白名单"一节），到不了页面。页面的兜底说明仍在：直接给它一个 unknown 看文字
+    {
       cleanup()
-      const r = pairAmounts(ratioDoc(), amountsDoc(mut(f)))
+      const r = pairAmounts(ratioDoc(), amountsDoc())
       if (!r.ok) throw new Error(r.reason)
-      showHoldings({ kind: 'ok', paired: r.paired })
+      showHoldings({ kind: 'ok', paired: { ...r.paired, costBasis: 'unknown' } })
       const g = screen.getByTestId('cost-basis')
       expect(g.querySelector('summary')!.textContent).toContain(COST_BASIS_NOTES.unknown.summary)
       expect(g.textContent).toContain(COST_BASIS_NOTES.unknown.detail)
       expect(g.textContent).not.toContain('不扣分红')
-      expect(document.body.textContent).not.toContain('diluted_cost_v9')
     }
     // 两种说明都提醒和券商不同
     for (const k of ['mwa_incl_fees', 'unknown'] as const) expect(COST_BASIS_NOTES[k].summary).toContain('券商')
@@ -549,6 +553,23 @@ describe('C12 会话：金额版另取、严格核对、只进加密缓存、24 
     expect(s.state.amounts).toBeNull()
     expect(plat.store.names()).not.toContain('amounts')
     expect(s.state.amountsNote).toContain('只显示占比')
+  })
+
+  it('网关发来的金额版缺 cost_basis、或口径是别的代号：整份拒收，手上原来那份也清掉，不落地', async () => {
+    for (const f of [(x: Record<string, any>) => delete x.data.cost_basis, (x: Record<string, any>) => (x.data.cost_basis = 'diluted_cost_v9')]) {
+      gw = await fakeGateway(EXAMPLE.OK, clock)
+      const t: Transport = (r) => gw.transport(r)
+      plat = memoryPlatform(t, () => now.getTime())
+      gw.amounts.capable = true
+      const s = await paired()
+      expect(plat.store.names()).toContain('amounts')
+      gw.amounts.raw = mut(f, gw.amounts.raw!)
+      await s.syncNow()
+      expect(s.state.amounts).toBeNull()
+      expect(plat.store.names()).not.toContain('amounts')
+      expect(s.state.amountsNote).toContain('只显示占比')
+      expect(s.state.amountsNote).not.toMatch(/diluted|moving/)
+    }
   })
 
   it('哈希算在补齐后的完整字节上：网关只对去掉补齐的 JSON 算哈希，不保存', async () => {
