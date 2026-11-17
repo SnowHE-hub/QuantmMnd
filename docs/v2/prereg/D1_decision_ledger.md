@@ -1436,3 +1436,17 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 2. **R-2 动态导入。** 导出包本来不需要动态导入。包边界测试加一条：导出包源码里只要出现 `importlib`、`__import__` 或 `import_module`，就判定失败，不再去猜字符串参数里写的是什么。方法自检补上 Judge 复现用的写法（函数里 `import importlib` 再 `importlib.import_module("quantmind.agents.llm_client")`），以及 `__import__('urllib3')`、`from importlib import import_module`。
 3. **R-3 `read_jsonl` 只按 `\n` 切行（事后改动 18）。** 补一条测试：记录的字符串值里带 U+2028、U+0085（`json.dumps(..., ensure_ascii=False)` 原样写出），断言整条读回；换成 `splitlines()` 会把这条记录切断。
 4. **小提醒。** 28.7 新测试源码里直接写进去的 5 个 U+FEFF 字符改成 `﻿` 转义，值不变，避免编辑器或格式化工具悄悄删掉它们。
+
+### 28.9 补充与更正：包边界测试再收紧（exec、eval、builtins、subprocess 等；先做 NFKC 归一）；测试源码里不留看不见的字面字符；更正 28.8 的模块数（2026-11-17，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》末尾“复核（9531e01）”的 S-1 到 S-4。只改测试，导出包不改。
+
+1. **S-1 再收紧动态执行和取内置对象的入口。** 包边界测试在语法树上加一条规则，导出包源码里出现下列任一就判失败：
+   - 名字 `exec`、`eval`、`compile`、`vars`、`globals`、`__import__`、`builtins`、`__builtins__`（只看裸名字；`re.compile` 是属性，不算）；`getattr` 的第一个参数是 `builtins` 或 `__builtins__`；
+   - 导入 `builtins`、`runpy`、`pkgutil`、`zipimport`、`ctypes`、`marshal`；
+   - `subprocess`：只允许“第一个参数是以字符串 `"git"` 开头的字面列表”这一种调用（现有的 `__main__.py` 取版本号就是这样）；`from subprocess import …` 一律不许。
+   改之前核对过：导出包 6 个源文件里，上面这些名字、导入一处都没有；`compile` 只以 `re.compile` 的形式出现（3 个文件各 3 处）；`subprocess` 只有 `__main__.py` 那一处 `["git", …]`。所以导出包一行都不用改，也没有误伤。
+2. **S-2 先做 NFKC 归一。** `_banned_in` 开头先对源码做 NFKC 归一，再跑全部规则：Python 会把标识符里的全角字母归一（`__ｉmport__` 就是 `__import__`），规则要看归一之后的样子。核对过：导出包里没有归一后会变成 ASCII 字母或数字的字符，中文全角标点归一成半角也拼不出新的命中。
+3. **S-3 测试源码里不留看不见的字面字符。** `test_28_8_read_jsonl_splits_on_newline_only` 里 3 个直接写进去的 U+2028、U+2029 改成转义。再加一条测试，扫描 `test_mobile_export.py` 自己：除了普通空格和制表符，不许出现任何控制字符、格式字符、行和段分隔符、非普通空格。
+4. **S-4 更正 28.8 第 1 条的模块数。** 28.8 写“已装的包加标准库，共 1627 个”，这个数不对。实际是 685 个（在空目录里用 `-I` 运行）到 687 个（在仓库目录里运行）。1627 是因为扫描脚本放在草稿目录 `~/c3_scratch` 里运行，Python 把脚本所在目录放进了 `sys.path`，草稿目录里的几百个脚本也被算成了顶层模块（同一种跑法现在得到 1646 个，草稿目录又多了文件）。28.8 的结论不受影响：在干净的环境里重做，最早的子串规则会拦、28.7 的规则放过的，仍然只有 `websocket`、`websockets`（9531e01 之后是 0 个）。28.8 原文不改。
+5. **测试计划**：Judge 复现用的 B01（`getattr(builtins, "__imp" + "ort__")`）、B02（`exec("import websockets")`）、B03（`pkgutil.resolve_name`）、B04（全角 `__ｉmport__`）写进方法自检，并作为变异必须被杀死；`subprocess` 的合法写法照收，`[sys.executable, "-c", …]` 这类拦下；`re.compile`、`fullmatch`、`llm_quota` 仍不命中。
