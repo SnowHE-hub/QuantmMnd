@@ -1338,6 +1338,7 @@ def test_baseline_lets_a_later_cron_run_rotate_out_older_backups(world):
     lines = _bfile(tmp).read_text().splitlines()                                                # P3-2：记写入时间和目的地
     assert lines[0] == "baseline=2026-11-17" and lines[1].startswith("written_at=2") and lines[2] == f"dest=gdrivecrypt:{DESTP}"
     assert lines[3] == "reasons=salt_changed" and _bfile(tmp).stat().st_mode & 0o777 == 0o600
+    assert lines[4] == f"ok_sha256={_ok_sha(tmp, '2026-11-17')}"                               # 第 15.1 节：绑定到那一份备份的 OK
     r = _run(tmp, "--date", "2026-11-18", "--keep", "2")
     assert r.returncode == 0, r.stderr
     assert _days(tmp) == ["2026-11-17", "2026-11-18"] and _state(tmp)["pruned"] == ["2026-11-16"]
@@ -1511,3 +1512,115 @@ def test_reset_codes_are_not_repeated(world):
     assert r.returncode == 9
     assert _state(tmp)["reset"] == ["salt_changed"]
     assert r.stderr.count("重置迹象（和 2026-11-1") == 2                                          # 日志里两份各记一次
+
+
+# ---------------------------------------------------------------------------- 第 15 节：N7、N8、N9
+def _ok_sha(tmp: Path, day: str) -> str:
+    """那一份备份的 OK 记号（解密后）的 sha256：--accept-reset 写进基线文件的 ok_sha256。"""
+    return hashlib.sha256(_plain(tmp, day)["OK"]).hexdigest()
+
+
+def test_judge_f1_forged_baseline_today_cannot_skip_the_comparison_in_accept_reset(world):
+    """N7 F1：伪造的基线写成今天，站长照日志提示跑 --accept-reset、准备回答 no：必须弹提示、列出 salt_changed，
+    回答 no 就退出码 9，一份不删（原来不弹提示就删掉了 11-15、11-16）。"""
+    tmp = world
+    _salted_pair(tmp)
+    _write_bfile(tmp, f"baseline=2026-11-17\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\n")
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "1").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "1", answer="no\n")
+    assert r.returncode == 9, r.stderr
+    prompt = r.stderr.split("现在的数据有下面这些变化", 1)[1]
+    assert "salt_changed" in prompt and "2026-11-15 2026-11-16" in prompt
+    assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17"] and _state(tmp)["pruned"] == []
+
+
+def test_judge_g2_forged_baseline_today_is_replaced_by_a_real_one_only_after_yes(world):
+    """N7 G2：同样的伪造，keep 9：--accept-reset 也要弹提示；站长回答 yes 之后，基线文件是新写的，带今天那份的 ok_sha256。"""
+    tmp = world
+    _salted_pair(tmp)
+    _write_bfile(tmp, f"baseline=2026-11-17\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\n")
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "9").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "9")
+    assert r.returncode == 0, r.stderr
+    assert "salt_changed" in r.stderr.split("现在的数据有下面这些变化", 1)[1]
+    assert f"ok_sha256={_ok_sha(tmp, '2026-11-17')}" in _bfile(tmp).read_text().splitlines()
+
+
+@pytest.mark.parametrize("ok_line", ["", "ok_sha256=" + "0" * 64 + "\n"])
+def test_judge_f2_forged_baseline_on_the_first_new_salt_backup_is_refused(world, ok_line):
+    """N7 F2：换盐那天退出码 9 拦下了，但新盐备份已经传上去；第二天伪造基线写成那一天。没有 ok_sha256，或者写错：
+    baseline_invalid，退出码 9，一份不删（原来能过所有检查，11-15、11-16、11-17 全被删）。"""
+    tmp = world
+    _salted_pair(tmp)
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "1").returncode == 9
+    _write_bfile(tmp, f"baseline=2026-11-17\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\n{ok_line}")
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "1")
+    assert r.returncode == 9, r.stderr
+    assert "baseline_invalid" in _state(tmp)["reset"] and _state(tmp)["pruned"] == []
+    assert "标识" in r.stderr
+    assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18"]
+
+
+def test_judge_j1_a_new_reset_after_the_baseline_is_still_caught(world):
+    """N8 J1：确认（keep 2，基线 11-17）之后，11-18 又换了一次盐：上一份就是基线当天那份，必须照样比对：退出码 9，11-16、11-17 都不删。"""
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "2").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "2")
+    assert r.returncode == 9 and "salt_changed" in _state(tmp)["reset"], r.stderr
+    assert _days(tmp) == ["2026-11-16", "2026-11-17", "2026-11-18"] and _state(tmp)["pruned"] == []
+
+
+def test_judge_y2_a_partial_folder_cannot_be_the_baseline(world):
+    """N8 Y2（F3）：基线写成一个残缺目录（没有 OK）的日期：baseline_invalid，退出码 9，一份不删。"""
+    tmp = world
+    _salted_pair(tmp)
+    _prev(tmp, "2026-11-17", ok=False)
+    _write_bfile(tmp, f"baseline=2026-11-17\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\nok_sha256={'1' * 64}\n")
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "1")
+    assert r.returncode == 9 and "baseline_invalid" in _state(tmp)["reset"]
+    assert {"2026-11-15", "2026-11-16", "2026-11-17"} <= set(_days(tmp)) and _state(tmp)["pruned"] == []
+
+
+def test_judge_y2_an_invalid_backup_cannot_be_the_baseline_even_with_its_ok_hash(world):
+    """N8 Y2（F4）：基线写成一份无效备份（OK 和目录对不上）的日期，ok_sha256 就填那份 OK 的 sha256：
+    有无效备份时优先报退出码 6，但 reset 里必须有 baseline_invalid，一份不删。"""
+    tmp = world
+    _salted_pair(tmp)
+    bad = _prev(tmp, "2026-11-17", {"salt/views.salt": b"x", "holdings/holdings.sqlite": b"y"})
+    (bad / "holdings/holdings.sqlite").unlink()
+    _write_bfile(tmp, f"baseline=2026-11-17\nwritten_at=x\ndest=gdrivecrypt:{DESTP}\nok_sha256={_ok_sha(tmp, '2026-11-17')}\n")
+    r = _run(tmp, "--date", "2026-11-18", "--keep", "1")
+    assert r.returncode == 6, r.stderr
+    st = _state(tmp)
+    assert "baseline_invalid" in st["reset"] and st["invalid"] == ["2026-11-17"] and st["pruned"] == []
+
+
+def test_a_second_accept_reset_on_the_same_day_asks_again_without_calling_the_real_baseline_invalid(world):
+    """N7 第 1 条的代价（Judge 的 Y1 方向）：同一天第二次 --accept-reset 不借用刚写的基线，要再答一次 yes；
+    但那份基线是真的（带对得上的 ok_sha256），提示里只能有 salt_changed，不能把它说成 baseline_invalid。"""
+    tmp = world
+    assert _run(tmp, "--date", "2026-11-16", "--keep", "2").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2").returncode == 0
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2", answer="no\n")
+    assert r.returncode == 9, r.stderr
+    listed = [ln.strip() for ln in r.stderr.split("现在的数据有下面这些变化", 1)[1].splitlines()[1:] if ln.startswith("  ")]
+    assert listed == ["salt_changed"], listed
+    assert "已有的基线 2026-11-17 不用来跳过比对" in r.stderr
+
+
+def test_judge_g1_the_will_delete_prompt_also_names_older_backups_left_for_later(world):
+    """N9 G1：keep 2，11-14、11-15、11-16 三份旧备份，换盐后确认：提示里“会马上删掉”那一行也要说剩下的 11-16 以后会不经比对就删掉。"""
+    tmp = world
+    _seed(tmp, "2026-11-14", "2026-11-15", "2026-11-16")
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "2").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "2", answer="no\n")
+    assert r.returncode == 9
+    assert re.search(r"^输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-14 2026-11-15；"
+                     r"另外 2026-11-16 以后轮换时会不经比对就删掉$", r.stderr, re.M), r.stderr

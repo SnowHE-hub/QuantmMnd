@@ -160,6 +160,6 @@ Write-Host "  公钥证书：$certPath（只有公钥，可以留着做 B3 的�
 Write-Host "  签名证书的 SHA-256 指纹：$fp"
 Write-Host ''
 Write-Host '现在就做（装机清单 A1、A3）：' -ForegroundColor Yellow
-Write-Host '  1. 把 keystore 离线备份（U 盘或加密盘，不放云盘），记下文件位置和备份位置。keystore 丢了，已装的应用只能卸载重装。'
+Write-Host '  1. 把 keystore 离线备份：不要把明文放云盘；按 D14 放两份 U 盘，另在单独的 crypt 远端放一份加密副本（见 docs/v2/sensitive_crypt_backup.md 第 12 节）。记下文件位置和备份位置。keystore 丢了，已装的应用只能卸载重装。'
 Write-Host '  2. 口令只记在你自己的密码管理器或纸上，不写进任何文件、仓库、对话。'
 Write-Host '  3. 记下上面的指纹：B3 里 apksigner verify --print-certs 显示的签名证书指纹必须与它相同。'

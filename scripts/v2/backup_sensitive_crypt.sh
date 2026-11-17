@@ -215,6 +215,7 @@ else log "开始：类别 ${ITEMS[*]} → $DEST/$DAY（保留 $KEEP 份）；今
 if [ -f "$BFILE" ]; then
   b=$(sed -n 's/^baseline=//p' "$BFILE" | head -n 1)
   bdest=$(sed -n 's/^dest=//p' "$BFILE" | head -n 1)
+  bok=$(sed -n 's/^ok_sha256=//p' "$BFILE" | head -n 1)            # 写基线时那一份备份的 OK 的 sha256（第 15.1 节），分类之后核对
   if ! valid_day "$b"; then BASELINE_BAD="基线文件 $BFILE 里的日期格式不对"
   elif [ "$bdest" != "$DEST" ]; then BASELINE_BAD="基线文件 $BFILE 记的目的地不是这次的 $DEST"
   elif [[ "$b" > "$TODAY" ]]; then BASELINE_BAD="基线日期 $b 晚于今天 $TODAY"
@@ -585,11 +586,20 @@ if [ -n "$BASELINE" ]; then
   elif ! printf '%s\n' ${complete[@]+"${complete[@]}"} | grep -qxF -- "$BASELINE"; then
     BASELINE_BAD="基线日期 $BASELINE 不是任何一份现存有效备份的日期（多半是站长手动删掉了基线当天的备份，或者基线文件被手工改过）。确认现在的数据是对的之后，在终端里运行 --accept-reset 重新确认"
     BASELINE=""
+  elif [ "${bok:-}" != "$(sha256sum < "$TMP/ok_$BASELINE" | cut -d' ' -f1)" ]; then
+    # 绑定到那一份备份本身（第 15.1 节）：只写日期的伪造过不了这一关。这不是防伪：同一个用户也能读到那份 OK、算出 sha256
+    BASELINE_BAD="基线文件记的那份备份的标识（ok_sha256）和 $BASELINE 现在的 OK 记号对不上：不是 --accept-reset 写的，或者那份备份被换过。确认现在的数据是对的之后，在终端里运行 --accept-reset 重新确认"
+    BASELINE=""
   fi
 fi
 if [ -n "$BASELINE_BAD" ]; then
   RESET+=("baseline_invalid")
   log "基线文件不对，不用它：$BASELINE_BAD"
+fi
+# --accept-reset 不借用已有的基线来跳过比对（第 15.1 节）：每次都和上一份、以及每一份要删的比，有迹象就要站长输入 yes
+if [ "$ACCEPT" = 1 ] && [ -n "$BASELINE" ]; then
+  log "--accept-reset：已有的基线 $BASELINE 不用来跳过比对，上一份和每一份要删的都照常比"
+  BASELINE=""
 fi
 # 先查完、再删（第 11.3 节 b）：上一份和每一份要删的都比一遍；早于站长确认的基线的不比
 checked=()
@@ -614,7 +624,16 @@ if [ ${#RESET[@]} -gt 0 ]; then
     echo "和以前的有效备份比，现在的数据有下面这些变化（只列类别和路径）："
     printf '  %s\n' "${RESET[@]}"
     if [ ${#cands[@]} -gt 0 ]; then
-      echo "输入 yes 之后会马上删掉这些备份（删了不能恢复）：${cands[*]}"
+      later=()                                                   # 这次删完还剩下、早于今天这条基线的旧备份（第 15.3 节）
+      for d in ${complete[@]+"${complete[@]}"}; do
+        [[ "$d" < "$DAY" ]] || continue
+        case " ${cands[*]} " in *" $d "*) ;; *) later+=("$d") ;; esac
+      done
+      if [ ${#later[@]} -gt 0 ]; then
+        echo "输入 yes 之后会马上删掉这些备份（删了不能恢复）：${cands[*]}；另外 ${later[*]} 以后轮换时会不经比对就删掉"
+      else
+        echo "输入 yes 之后会马上删掉这些备份（删了不能恢复）：${cands[*]}"
+      fi
     else
       echo "输入 yes 之后不会删任何备份（还没到 keep 的份数）；但确认之后，早于基线 $DAY 的备份以后轮换时会不经比对就删掉"
     fi
@@ -623,7 +642,8 @@ if [ ${#RESET[@]} -gt 0 ]; then
   ans=""
   read -r ans || true
   [ "$ans" = yes ] || fail 9 "--accept-reset：站长没有输入 yes，什么都没改"
-  printf 'baseline=%s\nwritten_at=%s\ndest=%s\nreasons=%s\n' "$DAY" "$(TZ=Australia/Sydney date -Iseconds)" "$DEST" "${RESET[*]}" > "$BFILE.tmp"
+  printf 'baseline=%s\nwritten_at=%s\ndest=%s\nreasons=%s\nok_sha256=%s\n' "$DAY" "$(TZ=Australia/Sydney date -Iseconds)" "$DEST" "${RESET[*]}" \
+    "$(sha256sum < "$TMP/today_OK" | cut -d' ' -f1)" > "$BFILE.tmp"
   mv "$BFILE.tmp" "$BFILE"
   BASELINE=$DAY
   log "站长确认了这些变化（${RESET[*]}）：以 $DAY 这份为新的基线，更早的备份照常按 keep 轮换"
