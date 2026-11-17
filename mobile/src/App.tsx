@@ -7,7 +7,7 @@ import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Card, Group, PageHead, Row, SecTitle } from './components/layout'
-import { BannerReport, Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
+import { BannerReport, Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, keepDates, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
 import { offlineSpec } from './components/status'
 import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
@@ -460,12 +460,14 @@ export function Shell({
               </>
             ) : null}
             <dt>上次同步</dt>
-            <dd className="num m-0 text-right text-ink">{lastSync ? `北京 ${beijingMdhm(lastSync)} · 本地 ${hm(lastSync, localZone)}` : '没有同步成功过'}</dd>
+            <dd className="num m-0 text-right text-ink" data-testid="status-last-sync">
+              {keepDates(lastSync ? `北京 ${beijingMdhm(lastSync)} · 本地 ${hm(lastSync, localZone)}` : '没有同步成功过')}
+            </dd>
           </dl>
           {statusNotes.map((b) => (
             <p key={b.id} className="m-0" data-testid="status-note" data-note={b.id}>
-              <span className="text-ink">{b.title}</span>
-              {b.text ? <>：{b.text}</> : null}
+              <span className="text-ink">{keepDates(b.title)}</span>
+              {b.text ? <>：{keepDates(b.text)}</> : null}
             </p>
           ))}
         </Sheet>

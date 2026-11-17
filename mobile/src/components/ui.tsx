@@ -153,6 +153,24 @@ export interface BannerSpec {
 
 const BANNER_ICON = { alert: IconAlert, cross: IconCross, offline: IconOffline, clock: IconClock }
 
+/**
+ * 日期整块不折行（复核 R1）："11-30""2026-11-30""11-26 07:12"各包一层 whitespace-nowrap，
+ * 窄的弹层、横幅里不会在"11-"和"30"之间断开。只加外层 span，文字一字不改；不是字符串的原样返回。
+ */
+const DATE_RE = /((?:\d{4}-)?\d{2}-\d{2}(?: \d{2}:\d{2})?)/
+export function keepDates(node: ReactNode): ReactNode {
+  if (typeof node !== 'string' || !DATE_RE.test(node)) return node
+  return node.split(DATE_RE).map((part, i) =>
+    i % 2 === 1 ? (
+      <span key={i} className="whitespace-nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  )
+}
+
 /** 一条横幅。警告：琥珀浅底；错误：卡片底加 1.5px 的 err 描边，不反白 */
 export function Banner({ spec }: { spec: BannerSpec }) {
   const [rawOpen, setRawOpen] = useState(false)
@@ -166,9 +184,9 @@ export function Banner({ spec }: { spec: BannerSpec }) {
       </span>
       <div className="min-w-0 flex-1">
         <div data-testid="banner-title" className={`text-t4 font-medium ${tone}`}>
-          {spec.title}
+          {keepDates(spec.title)}
         </div>
-        {spec.text ? <div className="mt-0.5 text-t5 text-sub">{spec.text}</div> : null}
+        {spec.text ? <div className="mt-0.5 text-t5 text-sub">{keepDates(spec.text)}</div> : null}
         {spec.raw ? (
           <Button variant="text" data-testid="banner-raw" onClick={() => setRawOpen(true)} className="-mb-2 -ml-2">
             查看原因

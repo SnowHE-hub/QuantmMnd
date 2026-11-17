@@ -325,3 +325,38 @@ describe('P3-14c（D21）：陈旧横幅和"补记"不再矛盾', () => {
     for (const r of screen.getAllByTestId('card-record')) expect(r.textContent).toBe('补记')
   })
 })
+
+describe('R1（复核后）：系统状态弹层和横幅里的日期不在中间折行', () => {
+  const DATE = /(\d{4}-)?\d{2}-\d{2}( \d{2}:\d{2})?/g
+  /** el 里的每个日期，都整个落在一个 whitespace-nowrap 的元素里 */
+  function datesKeptWhole(el: HTMLElement): [string, boolean][] {
+    const text = el.textContent ?? ''
+    const dates = text.match(DATE) ?? []
+    const whole = Array.from(el.querySelectorAll('.whitespace-nowrap')).map((x) => x.textContent ?? '')
+    return dates.map((d) => [d, whole.some((w) => w.includes(d))])
+  }
+  it('陈旧又离线：弹层每条提示、"上次同步"和页面横幅里的日期都不折行；文字不变', async () => {
+    render(<App />)
+    scenario('陈旧（电脑关机）')
+    await go('今日', 'sub-todo')
+    const banner = screen.getByTestId('stale-bar')
+    expect(banner.textContent).toBe('这是 11-25 的内容，不是今天的今天应该看到 11-30。现在记录会标为补记。')
+    const bannerDates = datesKeptWhole(banner)
+    expect(bannerDates.length).toBe(2)
+    expect(bannerDates).toEqual(bannerDates.map(([d]) => [d, true]))
+    fireEvent.click(screen.getByTestId('status-btn'))
+    const notes = screen.getAllByTestId('status-note')
+    expect(notes.map((n) => n.textContent)).toEqual(['这是 11-25 的内容，不是今天的：今天应该看到 11-30。现在记录会标为补记。', '离线：最后同步 11-26 07:12。'])
+    let n = 0
+    for (const note of notes) {
+      const ds = datesKeptWhole(note)
+      n += ds.length
+      expect(ds).toEqual(ds.map(([d]) => [d, true]))
+    }
+    expect(n).toBe(3)
+    const last = screen.getByTestId('status-last-sync')
+    const ls = datesKeptWhole(last)
+    expect(ls.length).toBeGreaterThan(0)
+    expect(ls).toEqual(ls.map(([d]) => [d, true]))
+  })
+})
