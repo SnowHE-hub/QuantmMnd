@@ -253,6 +253,9 @@ try {
       }
     }
     const SHOWN = /持仓总市值\s*[0-9][0-9,]*\.[0-9]{2}/
+    // 隐藏时的 Money 是 <span aria-label="金额已隐藏">****</span>：WebView 交给无障碍树的是读屏标签"金额已隐藏"，
+    // 不是 **** 这四个字符（模拟器上导出过界面核对，交接后预登记 8.2）。两种写法都认，都必须紧跟在"持仓总市值"后面
+    const MASKED = /持仓总市值\s*(\*\*\*\*|金额已隐藏)/
     // 金额是读完缓存之后才知道的：先等"持仓总市值"这一行出来，再多等 8 秒，看确认框会不会自己跳出来
     t = await waitText(/持仓总市值/, 20000)
     let asked = false
@@ -261,7 +264,7 @@ try {
       await sleep(1000)
     }
     t = allText()
-    check('H0 网关有金额：今日页的总市值默认是 ****，打开应用不要求确认是本人', !asked && /持仓总市值/.test(t) && /\*\*\*\*/.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null, asked ? '确认框自己跳出来了' : '')
+    check('H0 网关有金额：今日页的总市值默认是 ****，打开应用不要求确认是本人', !asked && MASKED.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null, asked ? '确认框自己跳出来了' : '')
     const eye = eyeButton('显示金额')
     if (!eye) throw new Error('今日页上找不到"显示金额"按钮')
     sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
@@ -280,7 +283,7 @@ try {
     if (eye2) sh(`input tap ${Math.round(eye2.x)} ${Math.round(eye2.y)}`)
     await sleep(1500)
     t = allText()
-    check('H0c 再点眼睛藏回去：又是 ****', /\*\*\*\*/.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null)
+    check('H0c 再点眼睛藏回去：又是 ****', MASKED.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null)
   }
   await tap('账本')
   await tap('我的持仓')
@@ -302,6 +305,20 @@ try {
     check('H1b 旧网关：只显示比例，写明没有金额；没有市值、成本、盈亏', /没有金额/.test(t) && !/总市值|市值|股数|成本|盈亏|本金/.test(t))
   }
   check('H1c 我的持仓页的窗口带 SECURE', secureFlag() === true)
+  if (amountsOn) {
+    // D19（主控裁决补充四）：持仓页点眼睛把金额藏起来，不解除禁截图。藏起来、核对、再点回来（后面几步要看金额）
+    const eyeAt = (label) => screenText().filter((n) => n.text === label && n.y > 0).pop() ?? null
+    await scrollTo(/^隐藏金额$/) // 金额块在比例版下面，可能要往下滑才在屏幕里
+    let e = eyeAt('隐藏金额')
+    if (e) sh(`input tap ${Math.round(e.x)} ${Math.round(e.y)}`)
+    await sleep(1500)
+    t = allText()
+    const hiddenNow = /总市值\s*(\*\*\*\*|金额已隐藏)/.test(t) && eyeAt('显示金额') !== null
+    check('H1g 持仓页点眼睛藏起金额：窗口仍带 SECURE（D19）', e !== null && hiddenNow && secureFlag() === true, e === null ? '找不到"隐藏金额"按钮' : hiddenNow ? '' : '点了眼睛，金额没有藏起来')
+    e = eyeAt('显示金额')
+    if (e) sh(`input tap ${Math.round(e.x)} ${Math.round(e.y)}`)
+    await sleep(1500)
+  }
   const v = vault()
   const plainHold = sh(`run-as ${PKG} sh -c 'cat files/vault/holdings.bin 2>/dev/null | grep -c -a 600000; true'`).trim()
   check('H1d vault 里多了 holdings.bin，是密文', v.includes('holdings.bin') && plainHold === '0', `${v.join(' ')}；明文命中 ${plainHold}`)

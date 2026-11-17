@@ -399,9 +399,8 @@ describe('C12 持仓页的金额', () => {
     expect(mwa.summary).toBe('成本按移动加权平均（含买入费用，不扣分红），与券商摊薄口径不同')
     expect(d.querySelector('summary')!.textContent).toContain(mwa.summary)
     expect(d.textContent).toContain(mwa.detail)
-    // 成本精度（mobile_holdings.md 9.2、9.8 第 5 条；Judge C12 的 P3-5）：约 1.36% 的行差 1 分，写在详细解释里
-    expect(mwa.detail).toContain('约 1.36% 的行')
-    expect(mwa.detail).toContain('差 1 分')
+    // 成本精度（mobile_holdings.md 9.2、9.8 第 5 条；Judge C12 的 P3-5）：写在详细解释里，Judge 报告的原句整句出现
+    expect(mwa.detail).toContain('约 1.36% 的行会差 1 分')
     expect(mwa.detail).toContain('仿真数据')
     expect(COST_BASIS_NOTES.unknown.detail).not.toContain('1.36')
     expect(document.body.textContent).not.toContain('moving_weighted_avg_incl_fees')
