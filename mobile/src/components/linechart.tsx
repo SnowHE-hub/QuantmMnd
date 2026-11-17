@@ -393,12 +393,12 @@ export function ChartTable({ dates, series, format = defaultFormat, testId = 'nu
   return (
     <details data-testid={testId} className="mt-2">
       <summary className="inline-flex min-h-11 min-w-11 cursor-pointer select-none items-center text-t4 text-accent">查看数字</summary>
-      <div data-scroll className="mt-1 max-h-[240px] overflow-y-auto">
+      <div data-scroll className="mt-1 max-h-[240px] overflow-x-auto overflow-y-auto">
         <table className="num w-full border-collapse text-t5">
           <thead>
             <tr>
               {['日期', ...series.map((s) => s.name)].map((h, k) => (
-                <th key={`${k}-${h}`} className={`sticky top-0 bg-surface py-1 font-normal text-sub ${k === 0 ? 'text-left' : 'text-right'}`}>
+                <th key={`${k}-${h}`} className={`sticky top-0 whitespace-nowrap bg-surface py-1 pl-2 font-normal text-sub first:pl-0 ${k === 0 ? 'text-left' : 'text-right'}`}>
                   {h}
                 </th>
               ))}
@@ -407,11 +407,11 @@ export function ChartTable({ dates, series, format = defaultFormat, testId = 'nu
           <tbody>
             {order.map((i) => (
               <tr key={dates[i]} className="border-t border-line">
-                <td className="py-1.5 text-left text-sub">{md(dates[i])}</td>
+                <td className="whitespace-nowrap py-1.5 text-left text-sub">{md(dates[i])}</td>
                 {series.map((s) => {
                   const v = s.values[i]
                   return (
-                    <td key={s.key} className="py-1.5 text-right text-ink">
+                    <td key={s.key} className="whitespace-nowrap py-1.5 pl-2 text-right text-ink">
                       {isNum(v) ? format(v) : '—'}
                     </td>
                   )
@@ -441,6 +441,7 @@ export function SeriesChart({
   label,
   head,
   rows,
+  tableKeys,
   testId = 'chart',
 }: {
   dates: string[]
@@ -453,6 +454,8 @@ export function SeriesChart({
   label?: string
   head?: string[]
   rows?: ReadoutRow[]
+  /** "查看数字"里列哪些系列（按给的顺序）；不给就全列。例如纸面"全部"只列三档账户和基准（规格 5.2） */
+  tableKeys?: string[]
   testId?: string
 }) {
   const [active, setActive] = useState<number | null>(null)
@@ -492,7 +495,7 @@ export function SeriesChart({
           <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} tickFormat={tickFormat} label={label} valueFormat={valueFormat} testId={testId} />
         </div>
       ) : null}
-      <ChartTable dates={dates} series={series} format={valueFormat} testId={`${testId}-numbers`} />
+      <ChartTable dates={dates} series={tableKeys ? tableKeys.map((k) => series.find((s) => s.key === k)).filter((s): s is ChartSeries => s !== undefined) : series} format={valueFormat} testId={`${testId}-numbers`} />
     </div>
   )
 }

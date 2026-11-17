@@ -270,6 +270,14 @@ describe('A9：查看数字', () => {
       expect(Array.from(r.querySelectorAll('td')).slice(1).map((c) => c.textContent)).toEqual(SERIES.map((s) => fmt(s.values[k] as number)))
     })
   })
+  it('只列指定的系列（按给的顺序）；日期和数字不折行', () => {
+    chart({ tableKeys: ['a2', 'bm', 'nope'] })
+    const t = screen.getByTestId('demo-numbers')
+    expect(Array.from(t.querySelectorAll('thead th')).map((h) => h.textContent)).toEqual(['日期', '二档', '基准'])
+    expect(Array.from(t.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map((c) => c.textContent)).toEqual([DATES[N - 1].slice(5), fmt(last(SERIES[2])), fmt(last(SERIES[3]))])
+    for (const c of Array.from(t.querySelectorAll('th, td'))) expect(c.className).toContain('whitespace-nowrap')
+    expect(t.querySelector('[data-scroll]')!.className).toContain('overflow-x-auto')
+  })
   it('空值写"—"', () => {
     render(<ChartTable dates={['2026-11-24', '2026-11-25']} series={[{ key: 'x', name: '甲', color: 's1', style: 'solid', values: [null, 1.01] }]} format={fmt} testId="t" />)
     expect(Array.from(screen.getByTestId('t').querySelectorAll('tbody td')).map((c) => c.textContent)).toEqual(['11-25', '1.0100', '11-24', '—'])
