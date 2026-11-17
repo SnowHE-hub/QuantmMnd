@@ -3006,10 +3006,10 @@ def test_p29_currency_code_before_or_after_a_suffixed_code(cur):
     _passes(f"x{cur}:600519.SH")
     _passes(f"600519.SH {cur}X")
     _passes(f"600519.SH {cur}_1")
-    if cur in ("RMB", "CNY", "USD", "HKD"):
-        _blocks(f"600519.SH {cur.lower()}")
-    else:
-        _passes(f"600519.SH {cur.lower()}")                                                   # 第 4 条那些只认大写：try、cad、sek 是普通的英文词
+    _blocks(f"600519.SH {cur.lower()}")                                                       # 29.8.3 起小写、混写的也认（落在边界上时）
+    _blocks(f"600519.SH {cur.capitalize()}。")
+    _passes(f"600519.SH {cur.lower()}x")
+    _passes(f"600519.SH {cur.lower()}_1")
 
 
 @pytest.mark.parametrize("sym", P29_CUR_SYMBOLS)
@@ -3036,7 +3036,7 @@ def test_p29_every_currency_unit_after_a_suffixed_code_blocks(unit):
 @pytest.mark.parametrize("text", ["000002.SZ 万科A", "000002.SZ 万科A · 留意风险", "300014.SZ 亿纬锂能", "002878.SZ 元隆雅图", "603886.SH 元祖股份",
                                   "600309.SH 万华化学", "600233.SH 圆通速递", "600519.SH 元祖", "300750.SZ 万向钱潮", "600519.SH 块状", "600519.SH 美元债",
                                   "600519.SH 人民币贬值受益", "600519.SH 股价上涨", "600519.SH 股票", "600519.SH 手续费", "600519.SH 份额", "600519.SH 张数",
-                                  "600519.SH USDT", "600519.SH try again", "600519.SH 的元", "600519.SH · 元器件",
+                                  "600519.SH USDT", "600519.SH retry again", "600519.SH 的元", "600519.SH · 元器件",
                                   "600519.SH、300750.SZ 等", "600519.SH 点", "600519.SH 天"])
 def test_p29_names_and_words_after_a_code_are_not_currency_units(text):
     """29.2：中文单位后面要是边界。29.7.3 起股、手、份、张落在边界上也拦（`600519.SH 股` 挪到 test_p29_p3_3_），不在边界上的照旧放过。"""
@@ -3393,3 +3393,110 @@ def test_p29_p3_10_csi_is_not_a_listed_stock_but_still_passes_the_gate():
     assert pv.find_violation({"ticker": "932000.CSI"}) is None
     assert set(pv._EXCHANGE_FIRST) == {"SH", "SZ", "BJ", "CSI"}                                 # 表的名字和结构不变（29.6 第 1 条）
     assert all(pv.is_listed_code(d, x) for d, x in P29_LISTED) and {x for _, x in P29_LISTED} == {"SH", "SZ", "BJ"}
+
+
+# ============================================================================ 事后改动 29.8：主控 11-17 的裁定和第二轮（每类至少一个在 09423f7 上失败的测试）
+# ---------------------------------------------------------------------------- 29.8.2：代码和单位之间隔着标点、冒号
+P29_R2_PUNCT_BLOCK = ["holding:600519.SH:元", "holding:600519.SH:CNY", "600519.SH-元", "600519.SH(元)", "600519.SH（元）", "600519.SH:元", "600519.SH，元",
+                      "600519.SH 。元", "600519.SH.元", "600519.SH：万元", "600519.SH / 元", "600519.SH — 亿", "600519.SH（股）", "持仓 600519.SH：手",
+                      "600519.SH=元", "600519.SH ~ 万", "600519.SH|元", "600519.SH，（元）", "600519.SH: $", "holding:600519.SH:万股", "600519.sz（元）",
+                      "000001.SH：元", "600519.SH「元」", "600519.SH、块钱", "position:600519.SH:USD", "600519.SH - 人民币"]
+P29_R2_PUNCT_PASS = ["holding:300131.SZ:2026-11-13", "tushare:stk_managers:002079.SZ:万继云:审计负责人", "600519.SH，万科A", "600519.SH、元祖股份", "600519.SH · 买入",
+                     "600519.SH：手续费", "贵州茅台（600519.SH）元", "贵州茅台（600519.SH）股", "平安银行(000001.SZ)万", "600519.SH，，，元", "600519.SH（（（元）",
+                     "600519.SH。元旦后复牌", "600519.SH（万得全A成分）", "2026-11-06:paper_diagnosis:000510.SZ:止损卖出", "600519.SH、300750.SZ 等",
+                     "seen:freeze:1234567890123456:2026-11-06:paper_orders:600000.SH:buy", "600519.SH：张江高科同板块", "600519.SH（*ST示例）"]
+
+
+@pytest.mark.parametrize("text", P29_R2_PUNCT_BLOCK)
+def test_p29_r2_unit_after_punctuation_or_a_colon_blocks(text):
+    """Judge 探针里 09423f7 仍放过的第一类：用标点、冒号把单位和代码隔开。"""
+    _blocks(text)
+    _blocks_code(text)
+
+
+@pytest.mark.parametrize("text", P29_R2_PUNCT_PASS)
+def test_p29_r2_punctuation_gap_does_not_reach_names_ids_or_closed_brackets(text):
+    """闭括号不算间隔（事后改动 28 的“名称（代码.后缀）”后面接什么都不看）；分隔符最多 2 个；单位照旧要落在边界上。"""
+    _passes(text)
+
+
+# ---------------------------------------------------------------------------- 29.8.3：补充的单位
+P29_R2_WORD_UNITS = ["w", "k", "kw", "mil", "million", "millions", "billion", "billions", "thousand", "yuan", "yen", "dollar", "dollars", "bucks"]
+
+
+@pytest.mark.parametrize("unit", P29_R2_WORD_UNITS)
+def test_p29_r2_english_magnitude_and_currency_words_after_a_code_block(unit):
+    for text in (f"600519.SH {unit}", f"600519.SH {unit.upper()}", f"持仓 300750.SZ {unit}。", f"600519.SH ({unit})", f"000001.SH {unit}",
+                 f"600519.sz {unit.capitalize()}，"):
+        _blocks(text)
+        _blocks_code(text)
+    _passes(f"600519.SH {unit}x")
+    _passes(f"600519.SH {unit}_1")
+    _passes(f"600519.SH {unit}线")
+
+
+@pytest.mark.parametrize("text", ["600519.SH 千", "600519.SH 百", "600519.SH 千。", "持仓 600519.SH 百）", "600519.SH 元RMB", "600519.SH 元A", "600519.SH 元1",
+                                  "600519.SH 万2", "600519.SH 亿x", "600519.SH eur", "600519.SH Eur", "600519.SH try again", "600519.SH 美元B"])
+def test_p29_r2_more_units_and_ascii_after_a_chinese_unit_block(text):
+    _blocks(text)
+    _blocks_code(text)
+
+
+@pytest.mark.parametrize("text", ["600519.SH K线", "600519.SH k线图", "600519.SH w底", "600519.SH W底", "600519.SH EURX", "600519.SH EUR_1", "600519.SH USDT",
+                                  "600519.SH 千方百计", "600519.SH 百联股份", "600519.SH 千禾味业", "000002.SZ 万科A", "600519.SH 股A", "600519.SH kwh",
+                                  "600519.SH milk", "600519.SH yuanbao", "600519.SH week"])
+def test_p29_r2_words_that_only_start_like_a_unit_pass(text):
+    _passes(text)
+
+
+# ---------------------------------------------------------------------------- 29.8.4：不带后缀的数后面隔着标点接单位
+@pytest.mark.parametrize("text", ["600519(元)", "600519（元）", "600519 。元", "600519 - 元", "600519. 元", "000001（万）", "300750：万元", "20261113（元）",
+                                  "600519，股。", "关注 600519 / 元", "600519（k）", "600000 -- 块"])
+def test_p29_r2_bare_numbers_with_punctuation_before_the_unit_block(text):
+    """老问题（09423f7 和 df2ff1b 上都放过）：号段形状、以 0 开头、日期形状的数，隔着标点接单位。"""
+    _blocks(text)
+
+
+@pytest.mark.parametrize("text", ["600519，000858", "中航成飞(302132)", "关注 302132 的走势", "600519（贵州茅台）", "20261106。元旦前", "600519、万科A", "12345%，同比",
+                                  "localhost:12345", "/x/12345678/y", "600519）元", "300750 宁德时代", "pillars-v4-2026-10-25", "600519：手续费"])
+def test_p29_r2_bare_codes_dates_and_ids_still_pass(text):
+    _passes(text)
+
+
+# ---------------------------------------------------------------------------- 29.8.1：裁定里不改代码的几项，各钉一条
+def test_p29_r2_margin_evidence_id_generator_writes_a_dashed_date(tmp_path):
+    """主控 11-17：29.7.2 的编号例外只认 YYYY-MM-DD。生成 margin 证据编号的代码（Line A 的 flow_snapshot）改了日期格式的话，
+    这条测试先失败，而不是冻结时那一段悄悄记 missing。"""
+    import re as _re
+    from types import SimpleNamespace
+
+    from quantmind.line_a.harness.tools_more import ResearchTools
+    days = pd.bdate_range("2026-09-21", "2026-10-26")
+    pd.DataFrame({"ts_code": ["002079.SZ"] * len(days), "trade_date": [d.strftime("%Y%m%d") for d in days],
+                  "rzye": [1.0e8 + i for i in range(len(days))]}).to_parquet(tmp_path / "margin.parquet")
+    stub = SimpleNamespace(lake=tmp_path, as_of="20261027", _event_rows=lambda *a, **k: pd.DataFrame())
+    ev = ResearchTools.flow_snapshot(stub, "002079.SZ")["margin"]["evidence_id"]
+    assert ev == "tushare:margin:002079.SZ:2026-10-26" and _re.fullmatch(r"tushare:margin:\d{6}\.SZ:\d{4}-\d{2}-\d{2}", ev)
+    _passes(ev)
+    assert pv.find_violation({"items": [{"evidence_ids": [ev]}]}) is None
+    _blocks_code("tushare:margin:002079.SZ:20261026")                                          # 8 位日期不在例外里（裁定：不收）
+
+
+@pytest.mark.parametrize("text", ["合计 600519", "利润 300750", "资产 600519", "净利润：600519", "total 600519", "收益=300750"])
+def test_p29_r2_added_labels_stay_out_of_the_bare_code_rule(text):
+    """主控 11-17（已知边界）：29.7.8 新加的标签不进 25.4。真实文本里“利润、合计 + 号段形状的 6 位数”是公司的公开财务数据。"""
+    _passes(text)
+
+
+@pytest.mark.parametrize("text", ["资金面 600519.SH", "资金流 600519.SH", "融资融券 600519.SH", "000001.SH", "600519.sh", "600519.SH 元的仓位", "600519.SH 元买入",
+                                  "600519.SH 美元等值", "600519.SH 港币计价", "600519.SH 人民币现金", "600519.SH 共计元", "600519.SHCNY"])
+def test_p29_r2_forms_ruled_as_not_amounts_or_left_alone_pass(text):
+    """29.8.6：没有金额的写法放过是对的；单位字后面紧跟中文的和“代码 名称”分不开。"""
+    _passes(text)
+
+
+def test_p29_r2_recommended_wording_for_generated_text():
+    """主控 11-17：“主力资金 + 代码 + 净流出”会被遮或拒；推荐写法过闸、不被遮。"""
+    _blocks("主力资金 300750.SZ 净流出")
+    for text in ("主力资金净流出（300750.SZ）", "宁德时代（300750.SZ）主力资金净流出", "北向资金净买入：贵州茅台（600519.SH）"):
+        _passes(text)
