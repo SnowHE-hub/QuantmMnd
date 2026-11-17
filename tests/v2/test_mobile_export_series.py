@@ -43,6 +43,7 @@ from quantmind.v2.mobile_export.__main__ import run_export
 
 LONG = [str(d.date()) for d in pd.bdate_range("2023-01-02", "2027-04-30")]          # 比 test_mobile_export 的日历长：够 60 日窗口和 600 天的账本
 LEDGER_DAYS = [d for d in LONG if "2026-10-28" <= d <= D]                           # 8 个交易日
+NEXT = LONG[LONG.index(D) + 1]                                                      # 数据日的下一个交易日
 BASE = {"aum_1e5": 123400.0, "aum_1e6": 1234000.0, "aum_1e7": 12340000.0}           # 起始规模：只许做除数，不许出现在导出里
 FACTORS = {"aum_1e5": [1.0, 0.99874, 1.01236, 0.9954, 0.9811, 0.99, 1.0045, 0.95],
            "aum_1e6": [1.0, 1.0, 0.98, 0.97, 0.99, 1.02, 1.01, 0.9],
@@ -318,7 +319,8 @@ def test_range_guard_refuses_anything_that_is_not_a_ratio():
 
 @pytest.mark.parametrize("label", ["meta_base_wrong", "summary_account", "summary_control", "tier_dates", "ledger_older", "no_ledger", "no_index",
                                    "index_gap", "bad_trades", "daily_older", "summary_dd", "summary_control_dd", "summary_full",
-                                   "summary_full_missing", "summary_full_extra", "key_newline", "first_day_trade", "first_day_level"])
+                                   "summary_full_missing", "summary_full_extra", "key_newline", "first_day_trade", "first_day_level",
+                                   "ledger_newer", "ledger_as_of_not_a_date", "daily_newer"])
 def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(world, label):
     led = world.data_root / "ledger"
     pcp = world.data_root / "v2/paper_control" / D / "paper_control.json"
@@ -334,6 +336,14 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
         df.to_parquet(led / "formal_aum_1e7/daily.parquet")
     elif label == "ledger_older":
         (led / "formal_aum_1e6/meta.json").write_text(json.dumps({"aum": BASE["aum_1e6"], "as_of": PREV}), encoding="utf-8")
+    elif label == "ledger_newer":                  # 增补 D3（Judge P3-J）：补导出旧的一天，账本已经走到了下一天
+        (led / "formal_aum_1e6/meta.json").write_text(json.dumps({"aum": BASE["aum_1e6"], "as_of": NEXT}), encoding="utf-8")
+    elif label == "ledger_as_of_not_a_date":
+        (led / "formal_aum_1e6/meta.json").write_text(json.dumps({"aum": BASE["aum_1e6"], "as_of": 12345}), encoding="utf-8")
+    elif label == "daily_newer":                   # meta 说是数据日，每日净值却多出了下一天
+        df = pd.read_parquet(led / "formal_aum_1e5/daily.parquet")
+        extra = df.iloc[[-1]].assign(date=pd.Timestamp(NEXT))
+        pd.concat([df, extra], ignore_index=True).to_parquet(led / "formal_aum_1e5/daily.parquet")
     elif label == "no_ledger":
         (led / "formal_aum_1e7/meta.json").unlink()
     elif label == "no_index":
@@ -376,7 +386,10 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
                       "满仓沪深 300 这条线和上面的数字对不上，为免误导，这张图暂时不画")
     level = "纸面账户开账当天的净值不等于起始规模，净值图的起点定不到 1，这张图暂时不画"
     want = {"ledger_older": f"纸面账户的账本只更新到 {PREV}，还没有到 {D}，净值图暂时不画", "no_ledger": "没有找到纸面账户的账本，净值图暂时不画",
-            "no_index": "今天的指数行情还没有到，净值图暂时不画", "tier_dates": "三档纸面账户的日期对不齐，净值图暂时不画",
+            "no_index": "电脑上没有指数行情的数据，净值图暂时不画", "tier_dates": "三档纸面账户的日期对不齐，净值图暂时不画",
+            "ledger_newer": "纸面账户的账本日期和这次的数据日对不上，净值图暂时不画",
+            "ledger_as_of_not_a_date": "纸面账户的账本日期和这次的数据日对不上，净值图暂时不画",
+            "daily_newer": "纸面账户的每日净值和这次的数据日对不上，净值图暂时不画",
             "summary_account": last, "summary_control": last, "meta_base_wrong": level, "index_gap": series.PAPER_ERROR, "bad_trades": series.PAPER_ERROR,
             "daily_older": f"纸面账户的每日净值还没有更新到 {D}，净值图暂时不画", "summary_dd": dd, "summary_control_dd": dd, "summary_full": full,
             "summary_full_missing": full, "summary_full_extra": full, "key_newline": "没有找到纸面账户的账本，净值图暂时不画",
@@ -384,10 +397,15 @@ def test_paper_series_is_withheld_with_a_reason_and_the_summary_is_untouched(wor
     note = pp["data"]["series_note"]
     assert note == want[label]                                          # 增补 C1：逐字是写给用户的那一句
     assert_reads_like_a_sentence_for_the_user(note)
-    # 出错（不是“缺”）的两种：类型名不给用户看，记在站长那棵树里；别的情形 ops/health.json 里没有这一句
-    logged = [n for n in doc(world, "ops/health.json")["notes"] if n.startswith("图表数据出错")]
-    assert logged == ({"index_gap": ["图表数据出错：净值图 ValueError"]}.get(label, []) if label != "bad_trades" else logged) and (
-        label != "bad_trades" or (len(logged) == 1 and logged[0].startswith("图表数据出错：净值图 ") and "987654" not in logged[0]))
+    assert "别的日子" not in note and "还没有到" not in note.replace(f"还没有到 {D}", "")          # 增补 D3：不说“只更新到 下一天，还没有到 数据日”
+    # 出错（不是“缺”）的两种：类型名只进 run_export 的结果（导出日志）；ops/health.json 里只多一句固定的人话。别的情形两处都没有
+    health_notes = [n for n in doc(world, "ops/health.json")["notes"] if "图表" in n]
+    if label in ("index_gap", "bad_trades"):
+        assert len(res["chart_errors"]) == 1 and res["chart_errors"][0].startswith("净值图 ") and "987654" not in res["chart_errors"][0]
+        assert label != "index_gap" or res["chart_errors"] == ["净值图 ValueError"]
+        assert health_notes == [series.CHART_ERRORS_NOTE]
+    else:
+        assert res["chart_errors"] == [] and health_notes == []
 
 
 def test_paper_series_when_the_snapshot_is_stale_or_the_summary_is_missing(world):
@@ -603,9 +621,10 @@ def test_no_quote_file_means_no_prices_and_everything_else_is_unchanged(tmp_path
     res = export(paths)
     assert res["statuses"] == {"ok": 17, "missing": 2} and res["blocked"] == []
     d = stock(paths, "600109.SH")["data"]
-    assert d["prices"] is None and d["prices_note"] == "今天的行情还没有到，走势图暂时不画" and d["pillars"] is not None
+    assert d["prices"] is None and d["prices_note"] == "电脑上没有个股行情或复权因子的数据，走势图暂时不画" and d["pillars"] is not None
     pp = paper(paths)
-    assert pp["status"] == "ok" and pp["data"]["series"] is None and pp["data"]["series_note"] == "今天的指数行情还没有到，净值图暂时不画"
+    assert pp["status"] == "ok" and pp["data"]["series"] is None and pp["data"]["series_note"] == "电脑上没有指数行情的数据，净值图暂时不画"
+    assert "今天" not in d["prices_note"] + pp["data"]["series_note"] and res["chart_errors"] == []        # 增补 D4：整个文件不在，不是“今天的还没有到”
     assert not [n for n in doc(paths, "ops/health.json")["notes"] if "图表" in n]            # “缺”不算出错，不往站长那里记
 
 
@@ -721,8 +740,11 @@ def test_progress_is_calendar_only_no_model_outputs_are_opened(world, tmp_path):
 # ---------------------------------------------------------------------------- 隐私闸
 def test_every_fixed_note_and_the_new_blocks_pass_the_privacy_gate(world):
     assert find_violation({"x": build.NO_PRICES}) is None and "不读行情" not in build.NO_PRICES and "新版手机" in series.PRICES_NOTE
-    for name in ("BLOCKED", "OUT_OF_RANGE", "FALLBACK", "PAPER_ERROR", "PRICES_ERROR", "PROGRESS_ERROR"):
+    for name in ("BLOCKED", "OUT_OF_RANGE", "FALLBACK", "PAPER_ERROR", "PRICES_ERROR", "PROGRESS_ERROR", "PROGRESS_BLOCKED", "PROGRESS_OUT_OF_RANGE",
+                 "PROGRESS_FALLBACK"):
         assert_reads_like_a_sentence_for_the_user(getattr(series, name))
+    for name in ("PROGRESS_BLOCKED", "PROGRESS_OUT_OF_RANGE", "PROGRESS_FALLBACK"):                  # 增补 D4：进度条不说“这张图”
+        assert getattr(series, name).startswith("进度条") and "这张图" not in getattr(series, name)
     assert_reads_like_a_sentence_for_the_user(build.NO_PRICES)
     for name in ("PAPER_NOTE", "FULL_INDEX_NAME", "PRICES_NOTE", "PROGRESS_NOTE", "BLOCKED", "OUT_OF_RANGE"):
         assert find_violation({"x": getattr(series, name)}) is None, name
@@ -920,10 +942,11 @@ def test_a_stock_the_series_step_never_reached_keeps_an_accurate_note(world, mon
     def boom(*a, **k):
         raise RuntimeError("x")
     monkeypatch.setattr(series, "_stocks", boom)
-    export(world)
+    res = export(world)
     d = stock(world, "600109.SH")["data"]
-    assert d["prices"] is None and d["prices_note"] == build.NO_PRICES == "这只票的走势图今天没有生成，暂时不画"
-    assert [n for n in doc(world, "ops/health.json")["notes"] if n.startswith("图表数据出错")] == ["图表数据出错：走势图 整步 RuntimeError"]
+    assert d["prices"] is None and d["prices_note"] == build.NO_PRICES == "这只票的走势图这次没有生成，暂时不画"
+    assert res["chart_errors"] == ["走势图 整步 RuntimeError"]                                    # 增补 D1：类型名只在结果（导出日志）里
+    assert [n for n in doc(world, "ops/health.json")["notes"] if "图表" in n] == [series.CHART_ERRORS_NOTE]
 
 
 # ---------------------------------------------------------------------------- 增补 C：给用户的话、站长的日志、上限、并列最深
@@ -931,14 +954,15 @@ def test_every_reason_in_the_source_is_written_for_the_user():
     """增补 C1（Judge P3-D）：series.py 里每一句会显示给用户的原因，都是“发生了什么，这张图暂时不画”。"""
     text = (Path(series.__file__)).read_text(encoding="utf-8")
     reasons = re.findall(r'Unavailable\(f?"([^"]+)"\)', text)
-    assert len(reasons) >= 19 and len(set(reasons)) == len(reasons)
+    assert len(reasons) >= 21 and len(set(reasons)) == len(reasons)
     for r in reasons:
         assert_reads_like_a_sentence_for_the_user(r.replace("{shown}", PREV).replace("{ctx.d}", D))
         assert "{" not in r.replace("{shown}", "").replace("{ctx.d}", "")
-    # 异常类型名只出现在记给站长的那几行里；给用户的话没有一句是拼出来的
+        assert "今天" not in r                                                    # 增补 D4：快照落后时“今天”不是数据日
+    # 异常类型名只出现在进导出日志的那几行里（_log、log.append）；给用户的话没有一句是拼出来的
     for line in text.splitlines():
         if "__name__" in line:
-            assert "_log(log, f" in line or "log.append(f" in line, line
+            assert "_log(log, " in line or "log.append(f" in line, line
         if re.search(r"\bnote = f\"|\bfailed = f\"", line):
             raise AssertionError(line)
 
@@ -954,18 +978,29 @@ def test_health_notes_are_untouched_unless_something_actually_broke(world, monke
     assert with_series["notes"] == without["notes"] and with_series["data"] == without["data"] and with_series["status"] == without["status"]
 
 
-def test_error_log_for_the_station_master_is_capped_and_never_carries_messages(world, monkeypatch):
+def test_error_log_for_the_station_master_is_capped_and_never_carries_messages(monkeypatch):
+    """增补 D1（Judge P2-1）：出错清单（类型名）只是 attach 的返回值，最多 20 处、不带异常消息；ops/health.json 只多一句固定的人话。
+    （测试名沿用增补 C 的，内容按 D1 改写：“记给站长的”现在指电脑上的导出日志。）"""
+    log = [f"走势图 60000{i % 10}.SH KeyError" for i in range(25)]
+    assert series._capped(log) == log[:20] + ["另有 5 处"] and series._capped(log[:20]) == log[:20] and series._capped([]) == []
     raw = {"ops": {"health.json": {"notes": ["原有的一句"]}}}
     series._log_errors(raw, [])
     assert raw["ops"]["health.json"]["notes"] == ["原有的一句"]
-    series._log_errors(raw, [f"走势图 60000{i % 10}.SH KeyError" for i in range(25)])
-    note = raw["ops"]["health.json"]["notes"][-1]
-    assert note.startswith("图表数据出错：走势图 600000.SH KeyError；") and note.count("KeyError") == 20 and note.endswith("；另有 5 处")
-    assert find_violation(raw) is None
-    series._log_errors(raw, ["净值图 规模 30万元"])                     # 过不了隐私闸的一句不记
-    assert len(raw["ops"]["health.json"]["notes"]) == 2
+    series._log_errors(raw, log)
+    assert raw["ops"]["health.json"]["notes"] == ["原有的一句", series.CHART_ERRORS_NOTE]
+    note = series.CHART_ERRORS_NOTE
+    assert find_violation({"note": note}) is None and not re.search(r"[0-9A-Za-z_]", note) and "电脑上的导出日志" in note    # 没有类型名、代码、处数
     series._log_errors({}, ["净值图 X"])                               # 没有那个文件：不出错
     series._log_errors({"ops": {"health.json": {"notes": None}}}, ["净值图 X"])
+    # 经过 attach：25 只票都出错，返回 20 处加“另有 5 处”，健康文件只多那一句
+    monkeypatch.setattr(series, "stock_frames", lambda ctx, tickers: {})
+    monkeypatch.setattr(series, "stock_prices", lambda ctx, t, frame: {}["987654"])
+    raw = {"research": {f"stock_{i}.json": {"status": "ok", "data": {"ticker": f"6000{i:02d}.SH", "prices": None}} for i in range(25)},
+           "ops": {"health.json": {"notes": []}}}
+    errs = series.attach(SimpleNamespace(), raw)
+    assert errs == [f"走势图 6000{i:02d}.SH KeyError" for i in range(20)] + ["另有 5 处"]
+    assert raw["ops"]["health.json"]["notes"] == [series.CHART_ERRORS_NOTE]
+    assert all(d["data"]["prices_note"] == series.PRICES_ERROR for d in raw["research"].values())
 
 
 def _block_of(n: int) -> dict:
@@ -1038,13 +1073,56 @@ def test_any_error_in_one_block_leaves_the_snapshot_and_the_other_blocks_alone(w
         note = {"paper": pp["series_note"], "stock": st["prices_note"], "progress": sb["progress_note"]}[broken]
         assert note == {"paper": series.PAPER_ERROR, "stock": series.PRICES_ERROR, "progress": series.PROGRESS_ERROR}[broken]
         assert_reads_like_a_sentence_for_the_user(note)              # 给用户的话里没有异常类型名
-    # 类型名（只有类型名，没有异常消息）记在站长那棵树里
-    logged = [n for n in doc(world, "ops/health.json")["notes"] if n.startswith("图表数据出错")]
-    assert len(logged) == 1 and "RuntimeError" in logged[0] and "987654" not in logged[0] and "/home" not in logged[0]
-    where = {"paper_series": "净值图 RuntimeError", "_paper": "净值图 整步 RuntimeError", "stock_frames": "走势图 读行情 RuntimeError",
-             "stock_prices": "走势图 000001.SZ RuntimeError；走势图 600000.SH RuntimeError；走势图 600109.SH RuntimeError", "_stocks": "走势图 整步 RuntimeError",
-             "progress": "进度条 ENS20 RuntimeError；进度条 ENS63 RuntimeError", "_scoreboard": "进度条 整步 RuntimeError"}[victim]
-    assert logged[0] == "图表数据出错：" + where
+    # 增补 D1（Judge P2-1）：类型名（只有类型名，没有异常消息）只在 run_export 的结果里，导出目录下任何文件都没有
+    where = {"paper_series": ["净值图 RuntimeError"], "_paper": ["净值图 整步 RuntimeError"], "stock_frames": ["走势图 读行情 RuntimeError"],
+             "stock_prices": ["走势图 000001.SZ RuntimeError", "走势图 600000.SH RuntimeError", "走势图 600109.SH RuntimeError"],
+             "_stocks": ["走势图 整步 RuntimeError"], "progress": ["进度条 ENS20 RuntimeError", "进度条 ENS63 RuntimeError"],
+             "_scoreboard": ["进度条 整步 RuntimeError"]}[victim]
+    assert res["chart_errors"] == where
+    assert_no_type_name_in_any_exported_file(world.out_root)
+    assert [n for n in doc(world, "ops/health.json")["notes"] if "图表" in n] == [series.CHART_ERRORS_NOTE]
+
+
+TYPE_NAME = re.compile(r"\w*(?:Error|Exception)")
+
+
+def assert_no_type_name_in_any_exported_file(root: Path) -> None:
+    """导出目录下的每一个文件（ops/、latest.json、清单都算）都搜不到异常类型名：ops/ 会原样显示在站长的手机上。"""
+    files = all_bytes(root)
+    assert any(k.endswith("health.json") for k in files)
+    for rel, b in files.items():
+        hit = TYPE_NAME.search(b.decode("utf-8", errors="replace"))
+        assert hit is None, (rel, hit.group(0) if hit else None)
+
+
+def test_no_exception_type_name_reaches_the_phone_even_when_all_three_blocks_break(world, monkeypatch, capsys):
+    """增补 D1（Judge P2-1）：三块同时出错。导出目录下的所有文件里没有类型名；结果里有；命令行打到标准输出（电脑上的导出日志）的那一行里也有。"""
+    def boom(*a, **k):
+        raise ZeroDivisionError("987654.32 /home/x")
+    for victim in ("paper_series", "stock_prices", "progress"):
+        monkeypatch.setattr(series, victim, boom)
+    res = export(world)
+    assert res["published"] and res["blocked"] == [] and core.verify_snapshot(world.out_root / D)["ok"]
+    assert res["chart_errors"] == ["净值图 ZeroDivisionError", "进度条 ENS20 ZeroDivisionError", "进度条 ENS63 ZeroDivisionError",
+                                   "走势图 000001.SZ ZeroDivisionError", "走势图 600000.SH ZeroDivisionError", "走势图 600109.SH ZeroDivisionError"]
+    assert_no_type_name_in_any_exported_file(world.out_root)
+    health = doc(world, "ops/health.json")
+    assert [n for n in health["notes"] if "图表" in n] == [series.CHART_ERRORS_NOTE] and find_violation(health) is None
+    # 命令行：run 把结果整行打印到标准输出（qmm-export.service 记进电脑上的导出日志）；last_run.json 在导出目录里，不带类型名
+    from quantmind.v2.mobile_export import __main__ as mx
+    real = mx.run_export
+    monkeypatch.setattr(mx, "run_export", lambda paths, **kw: real(paths, cal=Calendar(LONG), clock=lambda: LATER, data_date=D))
+    monkeypatch.setattr(mx, "git_head", lambda: None)
+    for k, v in {"QM_MOBILE_EXPORT": "1", "QM_MOBILE_EXPORT_ROOT": world.out_root, "QM_MOBILE_EXPORT_DATA_ROOT": world.data_root,
+                 "QM_MOBILE_EXPORT_CLAUDE_ROOT": world.claude_root, "QM_MOBILE_EXPORT_LOG_DIR": world.log_dir, "QM_MOBILE_EXPORT_LAKE": world.lake,
+                 "QM_MOBILE_EXPORT_ALLOW_ROOT": world.out_root.parent.parent}.items():
+        monkeypatch.setenv(k, str(v))
+    capsys.readouterr()
+    assert mx.main(["run"]) in (0, 3)
+    out = capsys.readouterr().out
+    assert json.loads(out.strip().splitlines()[-1])["chart_errors"] == res["chart_errors"] and "ZeroDivisionError" in out
+    assert (world.out_root / "last_run.json").is_file()
+    assert_no_type_name_in_any_exported_file(world.out_root)
 
 
 def test_one_bad_stock_does_not_take_the_others_down(world, monkeypatch):
@@ -1055,10 +1133,98 @@ def test_one_bad_stock_does_not_take_the_others_down(world, monkeypatch):
             raise KeyError("987654.32")
         return real(ctx, t, frame)
     monkeypatch.setattr(series, "stock_prices", picky)
-    export(world)
+    res = export(world)
     assert stock(world, "600000.SH")["data"]["prices"] is None and stock(world, "600000.SH")["data"]["prices_note"] == series.PRICES_ERROR
-    assert [n for n in doc(world, "ops/health.json")["notes"] if n.startswith("图表数据出错")] == ["图表数据出错：走势图 600000.SH KeyError"]
+    assert res["chart_errors"] == ["走势图 600000.SH KeyError"]
     assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60 and stock(world, "000001.SZ")["data"]["prices"]["n_points"] == 59
+
+
+# ---------------------------------------------------------------------------- 增补 D：d9 的误判、措辞、契约文档、两段防御代码
+def test_series_source_has_no_braces_that_the_export_d9_check_would_read_as_code_first():
+    """增补 D2（Judge P2-2）：export-d9 用这个正则禁“代码在前、名称在后”的拼法；series.py 走势图那一行的 f-string 被它误判过。"""
+    text = Path(series.__file__).read_text(encoding="utf-8")
+    assert not re.search(r"\{[^{}]*ticker[^{}]*\}\s*\{[^{}]*name[^{}]*\}", text)
+    assert not re.search(r"\(\s*pub\[\"ticker\"\]\s*,\s*pub\[\"name\"\]\s*\)", text)
+
+
+def test_progress_rows_say_progress_bar_not_this_chart_when_a_check_stops_them(world, monkeypatch):
+    """增补 D4（Judge P3-K）：进度条被数值检查、隐私检查拦下，或原因过不了隐私闸时，说“进度条”，不说“这张图”。"""
+    def notes(now):
+        export(world, now=now)
+        return [(r["progress"], r["progress_note"]) for r in doc(world, "judge/scoreboard.json")["data"]["rows"]]
+    real_check, real_progress = series.check_block, series.progress
+
+    def no_progress(key, b):
+        if key == "progress":
+            raise series.Unavailable(series.OUT_OF_RANGE)
+        return real_check(key, b)
+    monkeypatch.setattr(series, "check_block", no_progress)
+    assert notes(NOW) == [(None, series.PROGRESS_OUT_OF_RANGE)] * 2 and paper(world)["data"]["series"] is not None
+    monkeypatch.setattr(series, "check_block", real_check)
+    monkeypatch.setattr(series, "progress", lambda cal, d, o: real_progress(cal, d, o) | {"unit": "规模 30万元"})
+    assert notes(datetime(2026, 11, 6, 19, 0, tzinfo=UTC)) == [(None, series.PROGRESS_BLOCKED)] * 2
+    monkeypatch.setattr(series, "progress", real_progress)
+    monkeypatch.setattr(series, "PROGRESS_NOTE", "规模 30万元")
+    got = notes(datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
+    assert [n for _, n in got] == [series.PROGRESS_FALLBACK] * 2 and all(p is not None for p, _ in got)
+    for n in (series.PROGRESS_OUT_OF_RANGE, series.PROGRESS_BLOCKED, series.PROGRESS_FALLBACK):
+        assert n.startswith("进度条") and "这张图" not in n
+        assert_reads_like_a_sentence_for_the_user(n)
+    assert series._note("规模 30万元") == series.FALLBACK                     # 净值图、走势图仍是“这张图暂时不画”
+
+
+def test_no_paper_control_for_the_data_day_names_the_day_instead_of_today(tmp_path):
+    """增补 D4：快照落后时“今天”不是数据日，所以写出数据日。"""
+    ctx = SimpleNamespace(d=D, paths=SimpleNamespace(data_root=tmp_path, lake=tmp_path))
+    with pytest.raises(series.Unavailable) as e:
+        series.paper_series(ctx)
+    assert str(e.value) == f"{D} 还没有纸面对照的结果，净值图暂时不画"
+    assert_reads_like_a_sentence_for_the_user(str(e.value))
+
+
+def test_contract_doc_has_every_fixed_reason_and_no_stale_wording():
+    """增补 D5（Judge P3-L）：series.py 的每一句原因都在契约文档里逐字出现；契约文档里没有已经不用的说法。"""
+    repo = Path(series.__file__).resolve().parents[3]
+    text = (repo / "docs/v2/mobile_export_series.md").read_text(encoding="utf-8")
+    src_text = Path(series.__file__).read_text(encoding="utf-8")
+    reasons = [r.replace("{shown}", "<日期>").replace("{ctx.d}", "<数据日>") for r in re.findall(r'Unavailable\(f?"([^"]+)"\)', src_text)]
+    fixed = [getattr(series, k) for k in ("BLOCKED", "OUT_OF_RANGE", "FALLBACK", "PAPER_ERROR", "PRICES_ERROR", "PROGRESS_ERROR", "PROGRESS_BLOCKED",
+                                          "PROGRESS_OUT_OF_RANGE", "PROGRESS_FALLBACK", "CHART_ERRORS_NOTE")]
+    for r in [*reasons, *fixed, build.NO_PRICES]:
+        assert r in text, r
+    for stale in ("这部分", "没有写出", "记在 `ops/health.json`", "图表数据出错", "今天的指数行情", "今天的行情", "今天还没有", "只更新到 别的日子"):
+        assert stale not in text, stale
+
+
+def test_odd_object_names_are_not_copied_into_the_export_log(world, monkeypatch):
+    """增补 D6（Judge P3-M，变异 Z10）：进度条那一处的对象名要先查；不能当键用的对象名记成“某个对象”。"""
+    real = series._scoreboard
+
+    def odd(ctx, doc, log=None):
+        rows = doc["data"]["rows"]
+        rows[0]["object"], rows[1]["object"] = {"名字": "ENS20\n第二行"}, ["x" * 50]            # 查常数时就出错（不能当字典的键）
+        return real(ctx, doc, log)
+    monkeypatch.setattr(series, "_scoreboard", odd)
+    res = export(world)
+    assert res["chart_errors"] == ["进度条 某个对象 TypeError", "进度条 某个对象 TypeError"]
+    assert all(r["progress_note"] == series.PROGRESS_ERROR for r in doc(world, "judge/scoreboard.json")["data"]["rows"])
+    assert_no_type_name_in_any_exported_file(world.out_root)
+
+
+def test_failing_to_add_the_health_sentence_does_not_stop_the_export(world, monkeypatch):
+    """增补 D6（Judge P3-M，变异 Z11）：往 ops/health.json 加那句话的一步出错时，导出照常发布，出错清单照常返回。"""
+    def broken(raw, log):
+        raise RuntimeError("x")
+
+    def boom(*a, **k):
+        raise ValueError("987654.32")
+    monkeypatch.setattr(series, "_log_errors", broken)
+    monkeypatch.setattr(series, "paper_series", boom)
+    res = export(world)
+    assert res["published"] and res["blocked"] == [] and core.verify_snapshot(world.out_root / D)["ok"]
+    assert res["chart_errors"] == ["净值图 ValueError"] and paper(world)["data"]["series_note"] == series.PAPER_ERROR
+    assert not [n for n in doc(world, "ops/health.json")["notes"] if "图表" in n]
+    assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60
 
 
 def test_same_clock_same_bytes_and_sources_are_not_written(world, tmp_path):

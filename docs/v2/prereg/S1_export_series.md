@@ -460,3 +460,20 @@ C1 里“异常类型名改记在 `ops/health.json` 的 `notes` 里”这一条*
 ### D8. 增补 D 的事后记录（代码提交时补，只增不删）
 
 （写代码时发现要改的、实际的时间和结果记在这里。）
+
+1. **时间。** 增补 D 的预登记提交 `2f96335` 在 2026-11-17 13:04:39。之后才开始改 `series.py`（13:05 前后；没有单独记首次修改的时间戳，文件的 mtime 只留最后一次）。13:10:33 第一次经 `heavy_run` 排队跑测试时代码已经写好；变异脚本 `~/c3_scratch/s5_mut.py` 在 13:19:06 创建。代码提交在同一天下午，见本条所在提交的时间。
+2. **和 D1 写的不一样的一处：出错清单不是经 `build_trees` 的新参数传出来，而是放在 `Ctx` 新加的字段 `chart_errors` 上。** 原因：`tests/v2/test_mobile_export.py` 有一条测试把 `build.build_trees` 换成只收一个参数的函数（`lambda ctx: ...`），`run_export` 多传一个参数会改变那条测试的行为；那个测试文件 export-d9 等分支也在改，不宜去动。`Ctx` 本来就是收集导出过程信息的可变对象（`dropped` 同理）。对外效果和 D1 一样：`run_export` 的结果里有 `chart_errors`，导出目录下的文件里没有。`build_trees` 的签名不变。
+3. `build.py` 另动了一处：`import series` 那一行的行尾注释挪到上一行。ruff 对这一行报 I001（`b24fde6` 上就有这条报警），改了才全绿。
+4. 契约文档：原来就没有列出的几句原因（“起始规模读不出来”“决策账本的校验没有通过”、进度条的三句）这次补进表里，因为 D5 的新测试要求 `series.py` 的每一句原因都在契约文档里逐字出现。
+5. **用例名单比对第一次出现“消失 1 条”。** 我把增补 C 的 `test_error_log_for_the_station_master_is_capped_and_never_carries_messages` 改写时换了名字。改回旧名（内容按 D1 改写，文档字符串里注明）后重跑回归，消失 0 条。
+6. 第一次 heavy 运行（单元 `qm-ser_s5b`，13:5x）跑到变异那一步时，我的变异脚本有一处打印语句的正则写错，跑完第一个变异就崩了；源码由脚本的 `finally` 恢复，临时工作树已删。修好后在单元 `qm-ser_s5c`（14:18–15:02）重跑了回归和全部变异，结果以这一次为准。
+7. **heavy_run 之外跑过的：** 13:17 和 13:25 前后，各一次单进程（不开 xdist）只跑改动和新增的 61 条 series 测试，峰值内存约 200 MB，30 秒；另有一次只跑 `test_mobile_export.py` 里的 2 条（`last_run`、`marker_file`）。都是轻任务，不在禁跑时段。回归、新测试在 `b24fde6` 上的验证、变异都经 `heavy_run`。
+8. **新测试在 `b24fde6` 上的结果**（把新的测试文件放到 `b24fde6` 的代码上跑，临时 detached 工作树）：41 条失败、128 条通过、2 条跳过。新增的 10 个用例（含 `withheld` 的三个新参数）和沿用旧名改写的 `test_error_log_for_the_station_master_is_capped_and_never_carries_messages`（那次运行时它用的是新名字）在 `b24fde6` 上全部失败；改写过的其余旧用例里另有 30 条失败（文字、`chart_errors`、`ops/health.json` 那句话是这一轮才有的）。P3-M 那两条在 `b24fde6` 上失败的原因只是结果里没有 `chart_errors`；有说服力的证据见第 10 条：新代码上通过，加上 Z10、Z11 之后各只有它一条变红。
+9. **回归**（五个文件加 `test_decision_views.py`，junit 逐条比对）：`b24fde6` 472 passed、2 skipped；现在 482 passed、2 skipped。新增失败 0，消失的用例 0，新增 10 条。真实 lake 的两条（`QM_SERIES_REAL_LAKE=1`，只读）2 passed。
+10. **变异 113 个：111 个变红，0 个存活，1 个不适用，1 个重复。**
+    - 前任 `ser_mut4.py` 的 75 个：75 个变红（其中 M13b、M13c、M20、N14、Y02、Y07、Y08 按新代码改写）。
+    - Judge `r4_mutate.py` 的 Z 系列 8 个：7 个变红（Z01、Z06、Z11、Z12 按新代码改写），Z02（“那句不过隐私闸”）不适用：那句话已经不在了。Z10 只被 `test_odd_object_names_are_not_copied_into_the_export_log` 拦下，Z11 只被 `test_failing_to_add_the_health_sentence_does_not_stop_the_export` 拦下。
+    - Judge `j5_mutate.py` 的 J01–J09：8 个变红（J06、J07 按新代码改写），J04 改写后和 Y07 完全相同，算重复。
+    - 这一轮新增 W01–W21：21 个全部变红。包括类型名写回 `ops/health.json`、那句话带类型名或处数、结果里不带清单、清单写进 `last_run.json`、日期矛盾的三种旧写法、进度条的三句改回“这张图”、三句“今天”改回去、走势图那一行改回会被 d9 正则误判的写法（只被 D2 的新测试拦下）。
+    - 结果文件：`~/c3_scratch/s5_out/mut_result_all.json`，日志 `mut.log`。
+11. 试合并在本提交之后做（要有提交才能合并），结果写在交给 Judge 的报告里。

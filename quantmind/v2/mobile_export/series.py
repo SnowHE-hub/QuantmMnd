@@ -8,7 +8,8 @@
 规矩：
 - 出函数的只有比值、百分比、期数、日期。纸面账本的净值和成交额在这里读进来只为了归一化，不往外带；
 - 每个数过范围检查（隐私闸看不见裸数字），每一块写进宿主文件之前自己先过一遍隐私闸；
-- 任何一部分出任何错：这部分是空，写一句原因（只写异常类型），宿主文件和整份快照不受影响。
+- 任何一部分出任何错：这部分是空，写一句给用户看的原因，宿主文件和整份快照不受影响。异常类型名只进 attach 的返回值
+  （run_export 的结果，命令行打到电脑上的导出日志），不进任何导出文件（增补 D1）。
 """
 from __future__ import annotations
 
@@ -41,14 +42,22 @@ PAPER_NOTE = "净值是相对各档起始规模的指数（起点 1.0000），�
 FULL_INDEX_NAME = "满仓沪深 300（首笔成交日开盘买入，扣佣金和滑点；价格指数，不含分红）"
 PRICES_NOTE = "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位。走势图要新版手机才显示"
 PROGRESS_NOTE = "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；有效段数由判定报告给出，这里只是日历"
-# 以下都是写给用户看的原因（增补 C1）：说发生了什么、这张图为什么暂时不画。不带程序的词，不带异常类型名；技术细节记在 ops/health.json 里
+# 以下都是写给用户看的原因（增补 C1）：说发生了什么、这张图为什么暂时不画。不带程序的词，不带异常类型名；
+# 技术细节（只有类型名）只进 attach 的返回值，即电脑上的导出日志（增补 D1）
 BLOCKED = "这张图的内容没有通过导出前的隐私检查，暂时不画"          # 不写“这一块”：“一块”会被隐私闸当成金额
 OUT_OF_RANGE = "这张图的数据没有通过导出前的数值检查，暂时不画"
 FALLBACK = "这张图暂时不画"                         # 原因文字自己过不了隐私闸时换成这一句
 PAPER_ERROR = "生成净值图时出了错，这张图暂时不画"
 PRICES_ERROR = "生成走势图时出了错，这张图暂时不画"
 PROGRESS_ERROR = "计算进度时出了错，进度条暂时不画"
-MAX_LOGGED = 20                                     # ops/health.json 里最多记多少处出错
+# 进度条不是“图”：被检查拦下、原因过不了隐私闸时用它自己的三句（增补 D4）
+PROGRESS_BLOCKED = "进度条的内容没有通过导出前的隐私检查，暂时不画"
+PROGRESS_OUT_OF_RANGE = "进度条的数据没有通过导出前的数值检查，暂时不画"
+PROGRESS_FALLBACK = "进度条暂时不画"
+_FOR_PROGRESS = {BLOCKED: PROGRESS_BLOCKED, OUT_OF_RANGE: PROGRESS_OUT_OF_RANGE}
+# 有出错时 ops/health.json 里只加这一句（增补 D1）：ops/ 会原样显示在站长的手机上，所以不带类型名、代码、对象名、处数
+CHART_ERRORS_NOTE = "部分图表生成时出了错，暂时不画；详情见电脑上的导出日志"
+MAX_LOGGED = 20                                     # 返回的出错清单最多列多少处，超出的合成一条“另有 N 处”
 
 
 class Unavailable(Exception):  # noqa: N818  不是错误：这部分给不出来，带一句写给页面的原因
@@ -142,9 +151,9 @@ def sample_indices(n: int, max_points: int = MAX_POINTS) -> tuple[list[int], int
     return keep, math.ceil((n - 1) / (m - 1))
 
 
-def _note(text: str | None) -> str | None:
+def _note(text: str | None, fallback: str = FALLBACK) -> str | None:
     """原因文字自己也过一遍隐私闸：过不了就换成固定的一句，不让一句原因把宿主文件整份拖下去。"""
-    return text if text is None or find_violation({"note": text}) is None else FALLBACK
+    return text if text is None or find_violation({"note": text}) is None else fallback
 
 
 def _has_data(doc) -> bool:
@@ -168,9 +177,9 @@ def paper_series(ctx) -> dict:
     from quantmind.v2.forward import paper_control as pcm
     pc = src.read_json(ctx.paths.data_root / "v2/paper_control" / ctx.d / "paper_control.json")
     if not isinstance(pc, dict) or not isinstance(pc.get("tiers"), dict) or not pc["tiers"]:
-        raise Unavailable("今天还没有纸面对照的结果，净值图暂时不画")
-    if not (ctx.paths.lake / "index_daily.parquet").is_file():
-        raise Unavailable("今天的指数行情还没有到，净值图暂时不画")
+        raise Unavailable(f"{ctx.d} 还没有纸面对照的结果，净值图暂时不画")          # 不说“今天”：快照落后时，看的那天不是数据日（增补 D4）
+    if not (ctx.paths.lake / "index_daily.parquet").is_file():                  # 整个指数行情文件不在，不只是缺当天
+        raise Unavailable("电脑上没有指数行情的数据，净值图暂时不画")
     alias = tier_alias(pc["tiers"])
     idx = read_index(ctx.paths.lake)
     exec_cfg = yaml.safe_load(pcm.FORMAL.read_text(encoding="utf-8"))["execution"]
@@ -183,8 +192,10 @@ def paper_series(ctx) -> dict:
             raise Unavailable("没有找到纸面账户的账本，净值图暂时不画")
         as_of = meta.get("as_of")
         if as_of != ctx.d:
-            shown = as_of if isinstance(as_of, str) and DATE_RE.match(as_of) else "别的日子"
-            raise Unavailable(f"纸面账户的账本只更新到 {shown}，还没有到 {ctx.d}，净值图暂时不画")
+            shown = as_of if isinstance(as_of, str) and DATE_RE.match(as_of) else None
+            if shown is not None and shown < ctx.d:                             # 账本还没跟上数据日
+                raise Unavailable(f"纸面账户的账本只更新到 {shown}，还没有到 {ctx.d}，净值图暂时不画")
+            raise Unavailable("纸面账户的账本日期和这次的数据日对不上，净值图暂时不画")      # 晚于数据日（补导出旧的一天），或读不出日期（增补 D3）
         base = float(meta["aum"])                                   # 起始规模：只用来做除数，不往外带
         if not math.isfinite(base) or base <= 0:
             raise Unavailable("纸面账户的起始规模读不出来，净值图暂时不画")
@@ -196,8 +207,10 @@ def paper_series(ctx) -> dict:
         ctl = pcm.replay(daily.index, base, flows, idx, exec_cfg)
         acct, ctrl = daily["equity"].astype(float) / base, ctl["equity"].astype(float) / base
         days = [str(x.date()) for x in daily.index]
-        if not days or days[-1] != ctx.d:
+        if not days or days[-1] < ctx.d:
             raise Unavailable(f"纸面账户的每日净值还没有更新到 {ctx.d}，净值图暂时不画")
+        if days[-1] != ctx.d:                                                   # 每日净值走到了数据日之后（增补 D3）
+            raise Unavailable("纸面账户的每日净值和这次的数据日对不上，净值图暂时不画")
         if dates is None:
             dates = days
         elif days != dates:
@@ -252,7 +265,7 @@ def _paper(ctx, doc, log: list | None = None) -> None:
         block, note = _checked(paper_series(ctx), "series"), PAPER_NOTE
     except Unavailable as ex:
         note = str(ex)
-    except Exception as ex:  # noqa: BLE001  给用户的话里不带异常；类型名记给站长（异常消息可能带内容，不记）
+    except Exception as ex:  # noqa: BLE001  给用户的话里不带异常；类型名只进导出日志（异常消息可能带内容，不记）
         note = PAPER_ERROR
         _log(log, f"净值图 {type(ex).__name__}")
     doc["data"]["series"], doc["data"]["series_note"] = block, _note(note)
@@ -285,7 +298,7 @@ def stock_frames(ctx, tickers: list[str]) -> dict:
     """这几只票在窗口里的复权收盘。返回 {代码: DataFrame(date 字符串, adj)}；一次读完所有票。"""
     lake = ctx.paths.lake
     if not (lake / "daily.parquet").is_file() or not (lake / "adj_factor.parquet").is_file():
-        raise Unavailable("今天的行情还没有到，走势图暂时不画")
+        raise Unavailable("电脑上没有个股行情或复权因子的数据，走势图暂时不画")          # 整个文件不在（增补 D4）
     i = ctx.cal.index(ctx.d)
     days = set(ctx.cal.days[max(0, i - STOCK_WINDOW + 1):i + 1])      # 到数据日为止：之后的行情不带出去
     px = _read_rows(lake / "daily.parquet", ["ts_code", "trade_date", "close"], tickers)
@@ -347,7 +360,7 @@ def _stocks(ctx, research: dict, log: list | None = None) -> None:
             note = str(ex)
         except Exception as ex:  # noqa: BLE001
             note = PRICES_ERROR
-            _log(log, f"走势图 {doc['data']['ticker']} {type(ex).__name__}")
+            _log(log, "走势图 " + doc["data"]["ticker"] + " " + type(ex).__name__)       # 不用花括号拼：export-d9 的“代码在前”检查会误判（增补 D2）
         doc["data"]["prices"], doc["data"]["prices_note"] = block, _note(note)
 
 
@@ -388,12 +401,12 @@ def _scoreboard(ctx, doc, log: list | None = None) -> None:
                 raise Unavailable("没有读到这个对象的预登记常数，进度条暂时不画")
             block, note = _checked(progress(ctx.cal, ctx.d, o), "progress"), PROGRESS_NOTE
         except Unavailable as ex:
-            note = str(ex)
+            note = _FOR_PROGRESS.get(str(ex), str(ex))                          # 被检查拦下时说“进度条”，不说“这张图”（增补 D4）
         except Exception as ex:  # noqa: BLE001
             note = PROGRESS_ERROR
-            name = row.get("object")
+            name = row.get("object")                                            # 进电脑上的日志：一处一条，不合规的对象名不照抄
             _log(log, f"进度条 {name if wl.text(40)(name) is not wl.DROP else '某个对象'} {type(ex).__name__}")
-        row["progress"], row["progress_note"] = block, _note(note)
+        row["progress"], row["progress_note"] = block, _note(note, PROGRESS_FALLBACK)
 
 
 # ---------------------------------------------------------------------------- 入口
@@ -402,18 +415,26 @@ def _log(log: list | None, text: str) -> None:
         log.append(text)
 
 
+def _capped(log: list) -> list[str]:
+    """返回给导出日志的出错清单：最多 MAX_LOGGED 处，超出的合成一条“另有 N 处”。"""
+    return log[:MAX_LOGGED] + ([f"另有 {len(log) - MAX_LOGGED} 处"] if len(log) > MAX_LOGGED else [])
+
+
 def _log_errors(raw: dict, log: list) -> None:
-    """出错的技术细节（只有异常类型名）记给站长：ops/health.json 的 notes 里加一句（增补 C1）。没有出错时那个文件一个字节不变。"""
+    """有出错时，ops/health.json 的 notes 里只加一句固定的人话（增补 D1）：ops/ 会原样显示在站长的手机上，
+    所以不带类型名、代码、对象名、处数；细节在 attach 的返回值里。没有出错时那个文件一个字节不变。"""
     if not log:
         return
     doc = raw.get("ops", {}).get("health.json")
-    text = "图表数据出错：" + "；".join(log[:MAX_LOGGED]) + (f"；另有 {len(log) - MAX_LOGGED} 处" if len(log) > MAX_LOGGED else "")
-    if isinstance(doc, dict) and isinstance(doc.get("notes"), list) and find_violation({"note": text}) is None:
-        doc["notes"].append(text)
+    if isinstance(doc, dict) and isinstance(doc.get("notes"), list):
+        doc["notes"].append(CHART_ERRORS_NOTE)
 
 
-def attach(ctx, raw: dict) -> None:
-    """往已经生成好的文件里加图表用的序列。三块互不影响；任何一块整个出错，别的照常。"""
+def attach(ctx, raw: dict) -> list[str]:
+    """往已经生成好的文件里加图表用的序列。三块互不影响；任何一块整个出错，别的照常。
+
+    返回出错清单（每处一条，只有类型名，不带异常消息；“缺”不算出错）。它只给导出日志用，不写进任何导出文件（增补 D1）。
+    """
     log: list = []
     for name, step in (("净值图", lambda: _paper(ctx, raw.get("judge", {}).get("paper_summary.json"), log)),
                        ("进度条", lambda: _scoreboard(ctx, raw.get("judge", {}).get("scoreboard.json"), log)),
@@ -422,5 +443,6 @@ def attach(ctx, raw: dict) -> None:
             step()
         except Exception as ex:  # noqa: BLE001  这一层只兜底：里面每一块自己已经写了原因
             log.append(f"{name} 整步 {type(ex).__name__}")
-    with contextlib.suppress(Exception):                 # 记不上不能影响导出
+    with contextlib.suppress(Exception):                 # 加不上那句话不能影响导出
         _log_errors(raw, log)
+    return _capped(log)

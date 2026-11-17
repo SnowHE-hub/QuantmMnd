@@ -56,6 +56,7 @@ class Ctx:
     dropped: list = field(default_factory=list)      # 白名单丢掉的字段（只有位置和键名）
     user: dict | None = None                         # 站长自己的链 users/u01/（增补 W）；没有这条链时是 None
     log_start: str | None = None                     # cron.log 第一行的日期（悉尼）：对账里“未知”的下限
+    chart_errors: list = field(default_factory=list)  # 图表序列出错的清单（只有异常类型名）：只给导出日志，不进任何导出文件（S1 增补 D1）
 
     @property
     def gen(self) -> str:
@@ -419,7 +420,7 @@ SRC_PILLARS = "当日的四维评分文件（夜间生产算好的，不是冻�
 COMPOSITE_NOTE = "四维合成分是等权占位，未经验证"
 DIRECTION_NOTE = "方向是常规解读，不是已验证的预测方向"
 NO_RAW_VALUE = "子项的原值没有导出：导出不读子项的单位表，分不出哪些原值是价位，所以一律只给子项分、方向和贡献"
-NO_PRICES = "这只票的走势图今天没有生成，暂时不画"
+NO_PRICES = "这只票的走势图这次没有生成，暂时不画"
 NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
 NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
 NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
@@ -807,15 +808,17 @@ def users_decisions(ctx: Ctx) -> dict:
 
 
 def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
-    """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。"""
+    """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。图表序列出错的清单放在 ctx.chart_errors（只给导出日志）。"""
     research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
                      "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx)},
            "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
-    from quantmind.v2.mobile_export import series         # 图表用的序列（S1）：只往已有文件里加可选字段；出错不影响宿主文件
-    series.attach(ctx, raw)
+    # 图表用的序列（S1）：只往已有文件里加可选字段；出错不影响宿主文件。出错清单只给导出日志（增补 D1）
+    from quantmind.v2.mobile_export import series
+
+    ctx.chart_errors = list(series.attach(ctx, raw) or [])
     trees: dict = {}
     blocked = []
     for t, docs in raw.items():

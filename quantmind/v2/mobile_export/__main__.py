@@ -32,7 +32,10 @@ def git_head() -> str | None:
 
 def run_export(paths: src.Paths, *, cal: Calendar | None = None, clock: Callable[[], datetime] = utcnow, data_date: str | None = None,
                dry_run: bool = False, code_version: str | None = None) -> dict:
-    """导出一次。开关由调用方（命令行）判断；这里只管生成和发布。"""
+    """导出一次。开关由调用方（命令行）判断；这里只管生成和发布。
+
+    结果里的 chart_errors：图表序列出错的地方（只有异常类型名）。命令行把整个结果打印到标准输出，即电脑上的导出日志；不写进导出目录。
+    """
     paths.check()
     cal = cal or src.load_calendar(paths)
     now = clock()
@@ -40,7 +43,8 @@ def run_export(paths: src.Paths, *, cal: Calendar | None = None, clock: Callable
     trees, blocked = build.build_trees(ctx)
     statuses = Counter(d["status"] for docs in trees.values() for d in docs.values())
     res = {"data_date": ctx.d, "expected_data_date": ctx.e, "statuses": dict(statuses), "blocked": blocked,
-           "not_ok": sorted(f"{t}/{p}:{d['status']}" for t, docs in trees.items() for p, d in docs.items() if d["status"] != "ok")}
+           "not_ok": sorted(f"{t}/{p}:{d['status']}" for t, docs in trees.items() for p, d in docs.items() if d["status"] != "ok"),
+           "chart_errors": ctx.chart_errors}
     if dry_run:
         return res | {"published": False, "dry_run": True}
     meta = {"expected_data_date": ctx.e, "generated_at": ctx.gen, "code_version": code_version}
