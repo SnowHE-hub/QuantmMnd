@@ -820,10 +820,11 @@ describe('T6、C12：micro 字号和琥珀的使用范围', () => {
   }
   const files = walk(join(root, 'src')).map((f) => ({ rel: f.replace(/\\/g, '/').split('/src/')[1], code: readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '') }))
 
-  it('T6：text-micro 只出现在底部导航（App.tsx）和 Tag（components/ui.tsx）里；批次 1 没有图表刻度', () => {
+  it('T6：text-micro 只出现在底部导航（App.tsx）、Tag（components/ui.tsx）和图表刻度（components/linechart.tsx，批次 2.1 起）里', () => {
     const users = files.filter((f) => f.code.includes('text-micro')).map((f) => [f.rel, f.code.split('text-micro').length - 1])
     expect(users).toEqual([
       ['App.tsx', 1],
+      ['components/linechart.tsx', 1],
       ['components/ui.tsx', 1],
     ])
   })

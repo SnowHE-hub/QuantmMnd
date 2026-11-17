@@ -1,0 +1,364 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ChartTable, LineChart, Readout, SeriesChart, nearestIndex, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
+
+// 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
+// 预登记见 docs/design_r2_batch2_1_prereg.md 第 5 节。数据全部是这里合成的，不是任何真实账户。
+
+const root = join(__dirname, '..')
+
+// jsdom 没有 PointerEvent：用 MouseEvent 补一个，好让 clientX 传得进去
+beforeAll(() => {
+  if (!('PointerEvent' in window)) {
+    class PE extends MouseEvent {
+      constructor(type: string, init?: MouseEventInit) {
+        super(type, init)
+      }
+    }
+    Object.defineProperty(window, 'PointerEvent', { value: PE, configurable: true })
+  }
+})
+afterEach(() => vi.useRealTimers())
+
+/** 合成的交易日：从 2026-08-26 起，跳过周末 */
+function days(n: number): string[] {
+  const out: string[] = []
+  const d = new Date(Date.UTC(2026, 7, 26))
+  while (out.length < n) {
+    const w = d.getUTCDay()
+    if (w !== 0 && w !== 6) out.push(d.toISOString().slice(0, 10))
+    d.setUTCDate(d.getUTCDate() + 1)
+  }
+  return out
+}
+/** 合成的归一化净值：起点 1，按固定步长起伏（确定的，不用随机数） */
+function walk(n: number, drift: number, wave: number, phase: number): number[] {
+  return Array.from({ length: n }, (_, i) => Math.round((1 + drift * i + wave * Math.sin(i / 5 + phase)) * 10000) / 10000)
+}
+const N = 12
+const DATES = days(N)
+const SERIES: ChartSeries[] = [
+  { key: 'a1', name: '一档', color: 's1', style: 'solid', values: walk(N, 0.002, 0.004, 0), endDot: true },
+  { key: 'c1', name: '一档对照', color: 's1', style: 'dash', values: walk(N, -0.0005, 0.003, 1) },
+  { key: 'a2', name: '二档', color: 's2', style: 'solid', values: walk(N, 0.0015, 0.005, 2), endDot: true },
+  { key: 'bm', name: '基准', color: 's-neutral', style: 'thin', values: walk(N, -0.001, 0.002, 3) },
+]
+const fmt = (v: number) => v.toFixed(4)
+const last = (s: ChartSeries) => s.values[s.values.length - 1] as number
+
+function chart(props: Partial<Parameters<typeof SeriesChart>[0]> = {}) {
+  return render(<SeriesChart dates={DATES} series={SERIES} baseline={1} valueFormat={fmt} width={348} testId="demo" {...props} />)
+}
+const svg = () => screen.getByTestId('demo-svg') as unknown as SVGSVGElement
+const plot = () => screen.getByTestId('demo-plot')
+const readoutDate = () => screen.getByTestId('demo-readout-date').textContent
+const readoutValue = (key: string) => screen.getByTestId(`demo-readout-${key}`).textContent
+
+describe('A1：坐标', () => {
+  it('x 刻度：首、尾和两个三等分点，去重', () => {
+    expect(xTickIndices(60)).toEqual([0, 20, 39, 59])
+    expect(xTickIndices(12)).toEqual([0, 4, 7, 11])
+    expect(xTickIndices(3)).toEqual([0, 1, 2])
+    expect(xTickIndices(2)).toEqual([0, 1])
+    expect(xTickIndices(1)).toEqual([0])
+  })
+  it('y 刻度：4 到 5 条，等步长，取整，覆盖全部数据；可以强制包含 1.0', () => {
+    for (const vals of [[0.9871, 1.0431], [1.012, 1.019], [0.95, 1.31], [-2.66, 0]]) {
+      const { y, ticks } = yScale(vals, 8, 180)
+      expect(ticks.length).toBeGreaterThanOrEqual(4)
+      expect(ticks.length).toBeLessThanOrEqual(5)
+      const steps = ticks.slice(1).map((t, i) => +(t - ticks[i]).toFixed(10))
+      expect(new Set(steps).size).toBe(1)
+      const [d0, d1] = y.domain()
+      expect(d0).toBeLessThanOrEqual(Math.min(...vals))
+      expect(d1).toBeGreaterThanOrEqual(Math.max(...vals))
+      // 刻度落在域的两端（nice 过）
+      expect(ticks[0]).toBeCloseTo(d0, 10)
+      expect(ticks[ticks.length - 1]).toBeCloseTo(d1, 10)
+      // 往下是数值变小：上沿对最大值
+      expect(y(d1)).toBe(8)
+      expect(y(d0)).toBe(180)
+    }
+    const { y } = yScale([1.012, 1.03], 8, 180, [1])
+    expect(y.domain()[0]).toBeLessThanOrEqual(1)
+  })
+  it('手指吸附到最近的下标，越界时取两端', () => {
+    // 绘图区左 38、右 340，12 个点
+    expect(nearestIndex(38, 12, 38, 340)).toBe(0)
+    expect(nearestIndex(340, 12, 38, 340)).toBe(11)
+    expect(nearestIndex(38 + (302 / 11) * 4.4, 12, 38, 340)).toBe(4)
+    expect(nearestIndex(38 + (302 / 11) * 4.6, 12, 38, 340)).toBe(5)
+    expect(nearestIndex(-50, 12, 38, 340)).toBe(0)
+    expect(nearestIndex(999, 12, 38, 340)).toBe(11)
+  })
+})
+
+describe('A2–A5：一张图', () => {
+  it('A2：恰好一组 y 刻度，在左边；x 刻度 4 个，首个左对齐、末个右对齐', () => {
+    chart()
+    const axes = svg().querySelectorAll('[data-axis="y"]')
+    expect(axes).toHaveLength(1)
+    const labels = Array.from(axes[0].querySelectorAll('text'))
+    expect(labels.length).toBeGreaterThanOrEqual(4)
+    for (const t of labels) {
+      expect(t.getAttribute('text-anchor')).toBe('end')
+      expect(+t.getAttribute('x')!).toBeLessThan(38)
+    }
+    const x = Array.from(svg().querySelectorAll('[data-axis="x"] text'))
+    expect(x.map((t) => t.textContent)).toEqual(['08-26', '09-01', '09-04', '09-10'])
+    expect(x.map((t) => t.getAttribute('text-anchor'))).toEqual(['start', 'middle', 'middle', 'end'])
+    // 网格是 line 色 1px 实线，参考线 1.0 是 axis 色
+    for (const g of Array.from(svg().querySelectorAll('[data-grid]'))) {
+      expect(g.getAttribute('class')).toContain('stroke-line')
+      expect(g.getAttribute('stroke-width')).toBe('1')
+      expect(g.getAttribute('stroke-dasharray')).toBeNull()
+    }
+    const base = svg().querySelector('[data-baseline]')!
+    expect(base.getAttribute('class')).toContain('stroke-axis')
+  })
+
+  it('A3：线宽和颜色：实线 2、虚线 1.5 加 5 4、细线 1；虚线和同一档的实线同色；画图顺序是细线和虚线在实线下面', () => {
+    chart()
+    const paths = Array.from(svg().querySelectorAll('path[data-series]'))
+    expect(paths.map((p) => p.getAttribute('data-series'))).toEqual(['c1', 'bm', 'a1', 'a2'])
+    const by = (k: string) => paths.find((p) => p.getAttribute('data-series') === k)!
+    expect([by('a1').getAttribute('stroke-width'), by('a1').getAttribute('stroke-dasharray')]).toEqual(['2', null])
+    expect([by('c1').getAttribute('stroke-width'), by('c1').getAttribute('stroke-dasharray')]).toEqual(['1.5', '5 4'])
+    expect([by('bm').getAttribute('stroke-width'), by('bm').getAttribute('stroke-dasharray')]).toEqual(['1', null])
+    expect(by('a1').getAttribute('class')).toContain('stroke-s1')
+    expect(by('c1').getAttribute('class')).toContain('stroke-s1')
+    expect(by('a2').getAttribute('class')).toContain('stroke-s2')
+    expect(by('bm').getAttribute('class')).toContain('stroke-s-neutral')
+    for (const p of paths) expect(p.getAttribute('fill')).toBe('none')
+  })
+
+  it('A4：线尾圆点只给标了的系列；半径不小于 4（直径 8），外圈 2px surface', () => {
+    chart()
+    const dots = Array.from(svg().querySelectorAll('circle[data-dot="end"]'))
+    expect(dots.map((d) => d.getAttribute('data-series'))).toEqual(['a1', 'a2'])
+    for (const d of dots) {
+      expect(+d.getAttribute('r')!).toBeGreaterThanOrEqual(4)
+      expect(d.getAttribute('class')).toContain('stroke-surface')
+      expect(d.getAttribute('stroke-width')).toBe('2')
+    }
+    expect(dots[0].getAttribute('class')).toContain('fill-s1')
+  })
+
+  it('A5（G11）：图里的文字和读数行的文字，颜色类只来自 ink、sub、faint；系列色只画线和点', () => {
+    const { container } = chart()
+    const TEXT_COLOR = /\b(?:text|fill)-(ink|sub|faint)\b/
+    for (const t of Array.from(container.querySelectorAll('svg text'))) {
+      const c = t.getAttribute('class') ?? ''
+      expect([t.textContent, TEXT_COLOR.test(c), /\b(?:text|fill)-s(\d|-neutral)\b/.test(c)]).toEqual([t.textContent, true, false])
+    }
+    const readout = screen.getByTestId('demo-readout')
+    for (const el of Array.from(readout.querySelectorAll('*'))) {
+      if (el.closest('svg')) continue
+      expect([el.tagName, /\btext-s(\d|-neutral)\b/.test(el.getAttribute('class') ?? '')]).toEqual([el.tagName, false])
+    }
+    // 读数里的数值是 ink
+    expect(screen.getByTestId('demo-readout-a1').className).toContain('text-ink')
+    expect(container.innerHTML).not.toMatch(/\b(text|fill)-s[1-4]\b[^"]*"[^>]*>[^<]*\d/)
+  })
+})
+
+describe('A6、A7、A8：读数和十字线', () => {
+  it('A6：没有触摸时读数是最后一天，写"· 最新"；数值等于各系列最后一个数；系列前的线段和图里那条同色同样式', () => {
+    chart()
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    for (const s of SERIES) expect(readoutValue(s.key)).toBe(fmt(last(s)))
+    for (const s of SERIES) {
+      const sw = screen.getByTestId('demo-readout').querySelector(`[data-swatch="${s.key}"] line`)!
+      const path = svg().querySelector(`path[data-series="${s.key}"]`)!
+      expect([s.key, sw.getAttribute('class'), sw.getAttribute('stroke-width'), sw.getAttribute('stroke-dasharray')]).toEqual([
+        s.key,
+        path.getAttribute('class'),
+        path.getAttribute('stroke-width'),
+        path.getAttribute('stroke-dasharray'),
+      ])
+    }
+    expect(svg().querySelector('[data-testid="demo-crosshair"]')).toBeNull()
+  })
+
+  it('A7：按下、滑动时十字线吸附到最近的日期，读数跟着变；松手后停在那一天，3 秒后回到最新', () => {
+    vi.useFakeTimers()
+    chart()
+    const xs = svg().getAttribute('data-xs')!.split(',').map((v) => +v)
+    expect(xs).toHaveLength(N)
+    fireEvent.pointerDown(plot(), { clientX: xs[3] + 2 })
+    expect(readoutDate()).toBe(`${DATES[3].slice(5)} 周一`)
+    for (const s of SERIES) expect(readoutValue(s.key)).toBe(fmt(s.values[3] as number))
+    const ch = screen.getByTestId('demo-crosshair')
+    expect(+ch.getAttribute('x1')!).toBeCloseTo(xs[3], 1)
+    expect(ch.getAttribute('class')).toContain('stroke-faint')
+    expect(ch.getAttribute('stroke-width')).toBe('1')
+    // 带环的圆点：标了线尾圆点的系列各一个
+    const rings = Array.from(svg().querySelectorAll('circle[data-dot="active"]'))
+    expect(rings.map((r) => r.getAttribute('data-series'))).toEqual(['a1', 'a2'])
+    for (const r of rings) expect(+r.getAttribute('r')!).toBeGreaterThanOrEqual(4)
+    fireEvent.pointerMove(plot(), { clientX: xs[8] - 3 })
+    expect(readoutDate()).toBe(`${DATES[8].slice(5)} 周一`)
+    fireEvent.pointerUp(plot(), { clientX: xs[8] - 3 })
+    act(() => vi.advanceTimersByTime(2900))
+    expect(readoutDate()).toBe(`${DATES[8].slice(5)} 周一`)
+    act(() => vi.advanceTimersByTime(200))
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    expect(svg().querySelector('[data-testid="demo-crosshair"]')).toBeNull()
+  })
+
+  it('A8：svg 可以聚焦；左右方向键一格一格移动，到头停住；Esc 回到最新', () => {
+    chart()
+    expect(svg().getAttribute('tabindex')).toBe('0')
+    fireEvent.keyDown(svg(), { key: 'ArrowLeft' })
+    expect(readoutDate()).toBe(`${DATES[N - 2].slice(5)} 周三`)
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(svg(), { key: 'ArrowLeft' })
+    expect(readoutDate()).toBe(`${DATES[0].slice(5)} 周三`)
+    fireEvent.keyDown(svg(), { key: 'ArrowRight' })
+    expect(readoutDate()).toBe(`${DATES[1].slice(5)} 周四`)
+    fireEvent.keyDown(svg(), { key: 'Escape' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(svg(), { key: 'ArrowRight' })
+    expect(readoutDate()).toBe('09-10 周四')
+  })
+
+  it('读数可以把一组系列并成一行（账户 + 对照），表头是 faint', () => {
+    render(
+      <Readout
+        dates={DATES}
+        series={SERIES}
+        index={null}
+        head={['账户', '对照']}
+        rows={[
+          { key: 'r1', name: '一档', cells: ['a1', 'c1'] },
+          { key: 'r2', name: '基准', cells: ['bm'] },
+        ]}
+        format={fmt}
+        testId="ro"
+      />,
+    )
+    const ro = screen.getByTestId('ro')
+    expect(within(ro).getByTestId('ro-head').className).toContain('text-faint')
+    expect(within(ro).getAllByTestId(/^ro-row-/).map((r) => r.textContent)).toEqual([`一档${fmt(last(SERIES[0]))}${fmt(last(SERIES[1]))}`, `基准${fmt(last(SERIES[3]))}`])
+    // 对照那一格前面是虚线段
+    expect(ro.querySelector('[data-swatch="c1"] line')!.getAttribute('stroke-dasharray')).toBe('5 4')
+  })
+})
+
+describe('A9：查看数字', () => {
+  it('默认收起；行数 = 数据点数；最新的在第一行；表头固定；表体最高 240、内部滚动；每一格等于数据', () => {
+    chart()
+    const t = screen.getByTestId('demo-numbers') as HTMLDetailsElement
+    expect(t.tagName).toBe('DETAILS')
+    expect(t.open).toBe(false)
+    const summary = t.querySelector('summary')!
+    expect(summary.textContent).toBe('查看数字')
+    expect(summary.className).toMatch(/min-h-11/)
+    expect(summary.className).toMatch(/min-w-11/)
+    const box = t.querySelector('[data-scroll]')!
+    expect(box.className).toContain('max-h-[240px]')
+    expect(box.className).toContain('overflow-y-auto')
+    for (const th of Array.from(t.querySelectorAll('thead th'))) expect(th.className).toContain('sticky')
+    expect(Array.from(t.querySelectorAll('thead th')).map((h) => h.textContent)).toEqual(['日期', ...SERIES.map((s) => s.name)])
+    const rows = Array.from(t.querySelectorAll('tbody tr'))
+    expect(rows).toHaveLength(N)
+    expect(rows[0].querySelector('td')!.textContent).toBe(DATES[N - 1].slice(5))
+    expect(rows[N - 1].querySelector('td')!.textContent).toBe(DATES[0].slice(5))
+    rows.forEach((r, i) => {
+      const k = N - 1 - i
+      expect(Array.from(r.querySelectorAll('td')).slice(1).map((c) => c.textContent)).toEqual(SERIES.map((s) => fmt(s.values[k] as number)))
+    })
+  })
+  it('空值写"—"', () => {
+    render(<ChartTable dates={['2026-11-24', '2026-11-25']} series={[{ key: 'x', name: '甲', color: 's1', style: 'solid', values: [null, 1.01] }]} format={fmt} testId="t" />)
+    expect(Array.from(screen.getByTestId('t').querySelectorAll('tbody td')).map((c) => c.textContent)).toEqual(['11-25', '1.0100', '11-24', '—'])
+  })
+})
+
+describe('A10、A11：无障碍、交互约束和边界', () => {
+  it('A10：role=img，aria-label 是一句摘要；绘图区 touch-pan-y；没有浮动提示框；没有动画类', () => {
+    const { container } = chart()
+    expect(svg().getAttribute('role')).toBe('img')
+    const label = svg().getAttribute('aria-label')!
+    expect(label).toContain(`一档最新 ${fmt(last(SERIES[0]))}`)
+    expect(label).toContain('逐日数字见下方查看数字')
+    cleanupAndRender()
+    expect(screen.getByTestId('demo-svg').getAttribute('aria-label')).toBe('自定义摘要')
+    expect(screen.getByTestId('demo-plot').getAttribute('class')).toContain('touch-pan-y')
+    expect(container.querySelector('[role="tooltip"]')).toBeNull()
+    expect(document.body.innerHTML).not.toMatch(/\banimate-|\btransition\b|\btransition-/)
+  })
+  function cleanupAndRender() {
+    document.body.innerHTML = ''
+    chart({ label: '自定义摘要' })
+  }
+
+  it('A11：空值断线（路径分成两段）；只有 1 个点时不画图，只有读数和表', () => {
+    render(<LineChart dates={DATES.slice(0, 5)} series={[{ key: 'g', name: '甲', color: 's1', style: 'solid', values: [1, 1.01, null, 1.02, 1.03] }]} active={null} onActive={() => undefined} width={348} testId="gap" />)
+    const d = screen.getByTestId('gap-svg').querySelector('path[data-series="g"]')!.getAttribute('d')!
+    expect(d.match(/M/g)).toHaveLength(2)
+    document.body.innerHTML = ''
+    render(<SeriesChart dates={['2026-11-25']} series={[{ key: 'g', name: '甲', color: 's1', style: 'solid', values: [1.0123], endDot: true }]} valueFormat={fmt} width={348} testId="one" />)
+    expect(screen.queryByTestId('one-svg')).toBeNull()
+    expect(screen.getByTestId('one-readout-date').textContent).toBe('11-25 周三 · 最新')
+    expect(screen.getByTestId('one-readout-g').textContent).toBe('1.0123')
+  })
+})
+
+describe('A12（G13）：依赖', () => {
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> }
+  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string; integrity?: string; license?: string }> }
+  it('两个版本写死，不带 ^ ~；没有整个 d3 或别的图表库；这一批还没有 haptics', () => {
+    expect(pkg.dependencies['d3-scale']).toBe('4.0.3')
+    expect(pkg.dependencies['d3-shape']).toBe('3.2.1')
+    const all = { ...pkg.dependencies, ...pkg.devDependencies }
+    for (const v of Object.values(all)) expect(v).not.toMatch(/^[\^~]/)
+    for (const bad of ['d3', 'recharts', 'echarts', 'chart.js', 'uplot', 'd3-selection', 'd3-transition', 'd3-axis', '@capacitor/haptics']) expect([bad, bad in all]).toEqual([bad, false])
+  })
+  it('lock 里两个包和规格 5.7 列的传递依赖都有版本和 integrity，许可都是 ISC', () => {
+    expect(lock.packages['node_modules/d3-scale'].version).toBe('4.0.3')
+    expect(lock.packages['node_modules/d3-shape'].version).toBe('3.2.1')
+    for (const n of ['d3-scale', 'd3-shape', 'd3-array', 'd3-path', 'd3-interpolate', 'd3-format', 'd3-time', 'd3-time-format', 'd3-color', 'internmap']) {
+      const p = lock.packages[`node_modules/${n}`]
+      expect([n, Boolean(p?.version), /^sha512-/.test(p?.integrity ?? ''), p?.license]).toEqual([n, true, true, 'ISC'])
+    }
+  })
+  it('应用代码只从这两个包里拿 scaleLinear 和 line；不引用 d3 的其他包', () => {
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const n of readdirSync(dir)) {
+        const p = join(dir, n)
+        if (statSync(p).isDirectory()) walk(p, out)
+        else if (/\.tsx?$/.test(n) && !/\.d\.ts$/.test(n)) out.push(p)
+      }
+      return out
+    }
+    const imports = walk(join(root, 'src')).flatMap((f) => Array.from(readFileSync(f, 'utf8').matchAll(/import\s+\{([^}]*)\}\s+from\s+'(d3[^']*)'/g)).map((m) => `${m[2]}:${m[1].split(',').map((x) => x.trim()).filter((x) => x && !x.startsWith('type ')).join(',')}`))
+    expect(imports.sort()).toEqual(["d3-scale:scaleLinear", "d3-shape:line"])
+  })
+})
+
+describe('A13、A14：深浅两套；演示页不进正式包', () => {
+  it('A13：图用到的颜色令牌在浅色块和深色块里都有定义', () => {
+    const css = readFileSync(join(root, 'src', 'styles', 'index.css'), 'utf8')
+    const src = readFileSync(join(root, 'src', 'components', 'linechart.tsx'), 'utf8')
+    const used = new Set(Array.from(src.matchAll(/\b(?:stroke|fill|text|bg)-(s[1-4]|s-neutral|line|axis|faint|surface|ink|sub)\b/g)).map((m) => m[1]))
+    for (const t of ['s1', 's2', 's3', 's4', 's-neutral', 'line', 'axis', 'faint', 'surface', 'ink']) expect([t, used.has(t)]).toEqual([t, true])
+    const dark = css.slice(css.indexOf('prefers-color-scheme: dark'))
+    const light = css.slice(0, css.indexOf('prefers-color-scheme: dark'))
+    for (const t of used) expect([t, light.includes(`--${t}:`), dark.includes(`--${t}:`)]).toEqual([t, true, true])
+  })
+  it('A14：src 下除了 demo/ 自己，没有文件引用 demo/', () => {
+    const hits: string[] = []
+    const walk = (dir: string) => {
+      for (const n of readdirSync(dir)) {
+        const p = join(dir, n)
+        if (statSync(p).isDirectory()) {
+          if (n !== 'demo') walk(p)
+        } else if (/demo\//.test(readFileSync(p, 'utf8').replace(/\/\/.*$/gm, ''))) hits.push(p)
+      }
+    }
+    walk(join(root, 'src'))
+    expect(hits).toEqual([])
+  })
+})

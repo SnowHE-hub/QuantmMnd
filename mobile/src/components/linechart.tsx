@@ -1,0 +1,498 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { scaleLinear, type ScaleLinear } from 'd3-scale'
+import { line } from 'd3-shape'
+import { md, weekday } from '../util/time'
+
+// 图表基础件（设计第二轮批次 2.1；规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
+// 只用 d3 的 scaleLinear 和 line 两个纯函数，SVG 由 React 直接画。颜色一律是令牌类名（stroke-s1、fill-faint……），
+// 深浅两套跟着 CSS 变量走，JS 里不读颜色。没有入场动画，没有浮动提示框：读数就在图的上方（图例即读数）。
+// 页面上暂时不放图：2.2 接上后端导出的序列时再接进纸面页（外部评审 7.3：示例数据由导出代码生成）。
+
+export type SeriesColor = 's1' | 's2' | 's3' | 's4' | 's-neutral'
+/** 实线（账户）、同色虚线（对照）、细线（基准） */
+export type LineStyle = 'solid' | 'dash' | 'thin'
+
+export interface ChartSeries {
+  key: string
+  /** 来自数据的名字，用文本节点插入（5.6 第 7 条） */
+  name: string
+  color: SeriesColor
+  style: LineStyle
+  /** 和 dates 等长；null 是空点，线在这里断开 */
+  values: (number | null)[]
+  /** 线尾圆点（只给账户线） */
+  endDot?: boolean
+}
+
+export const STROKE: Record<SeriesColor, string> = { s1: 'stroke-s1', s2: 'stroke-s2', s3: 'stroke-s3', s4: 'stroke-s4', 's-neutral': 'stroke-s-neutral' }
+const FILL: Record<SeriesColor, string> = { s1: 'fill-s1', s2: 'fill-s2', s3: 'fill-s3', s4: 'fill-s4', 's-neutral': 'fill-s-neutral' }
+/** 线宽：账户 2、对照 1.5（虚线 5 4）、基准 1 */
+export const LINE_WIDTH: Record<LineStyle, number> = { solid: 2, dash: 1.5, thin: 1 }
+const DASH: Record<LineStyle, string | undefined> = { solid: undefined, dash: '5 4', thin: undefined }
+/** 圆点半径 4（直径 8），外圈 2px surface */
+export const DOT_R = 4
+
+/** 版式：左边距放 y 刻度（宽 38），下面一条放 x 刻度 */
+export const PAD = { left: 38, right: 8, top: 8, xAxis: 18 }
+/** 刻度文字：micro、faint（文字只用文字色，5.6 第 3 条） */
+const TICK = 'num fill-faint text-micro'
+const DEFAULT_WIDTH = 348
+
+const defaultFormat = (v: number) => v.toFixed(4)
+const defaultTick = (v: number) => v.toFixed(2)
+const isNum = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
+
+// ---------------------------------------------------------------------------- 坐标
+
+/** x 轴刻度的下标：首、尾和两个三等分点，去重 */
+export function xTickIndices(n: number): number[] {
+  if (n <= 0) return []
+  const last = n - 1
+  return Array.from(new Set([0, Math.round(last / 3), Math.round((2 * last) / 3), last])).sort((a, b) => a - b)
+}
+
+/**
+ * 一个 y 轴：取整刻度 4 到 5 条，等步长，刻度落在域的两端。top 是绘图区上沿（对最大值），bottom 是下沿。
+ * include：一定要落在域里的值（例如净值的 1.0、回撤的 0）。
+ */
+export function yScale(values: (number | null)[], top: number, bottom: number, include: number[] = []): { y: ScaleLinear; ticks: number[] } {
+  const all = [...values.filter(isNum), ...include]
+  let lo = all.length ? Math.min(...all) : 0
+  let hi = all.length ? Math.max(...all) : 1
+  if (lo === hi) {
+    const pad = Math.abs(lo) * 0.01 || 0.01
+    lo -= pad
+    hi += pad
+  }
+  const fit = (c: number) => {
+    const y = scaleLinear().domain([lo, hi]).range([bottom, top]).nice(c)
+    const ticks = y.ticks(c)
+    const [d0, d1] = y.domain()
+    const ends = ticks.length > 0 && Math.abs(ticks[0] - d0) < 1e-9 && Math.abs(ticks[ticks.length - 1] - d1) < 1e-9
+    return { y, ticks, ok: ends && ticks.length >= 4 && ticks.length <= 5 }
+  }
+  for (const c of [4, 3, 5, 2, 6]) {
+    const r = fit(c)
+    if (r.ok) return { y: r.y, ticks: r.ticks }
+  }
+  const r = fit(4)
+  return { y: r.y, ticks: r.ticks }
+}
+
+/** 手指的横坐标吸附到最近的日期下标（不需要对准哪条线）；越界取两端 */
+export function nearestIndex(px: number, n: number, left: number, right: number): number {
+  if (n <= 1 || right <= left) return 0
+  const i = Math.round(((px - left) / (right - left)) * (n - 1))
+  return Math.max(0, Math.min(n - 1, i))
+}
+
+function dayText(date: string): string {
+  const w = weekday(date)
+  return w ? `${md(date)} ${w}` : md(date)
+}
+
+/** 读屏的一句话摘要：各系列最新值，再说一句逐日数字在哪 */
+export function chartSummary(series: ChartSeries[], format: (v: number) => string = defaultFormat): string {
+  const parts = series.map((s) => {
+    const v = [...s.values].reverse().find(isNum)
+    return `${s.name}最新 ${v === undefined ? '—' : format(v)}`
+  })
+  return `${parts.join('，')}。逐日数字见下方查看数字`
+}
+
+// ---------------------------------------------------------------------------- 图例的小线段
+
+/** 系列名前的一小段线：和图里那条线同色、同线宽、同虚实（不是色块） */
+export function LineSwatch({ s }: { s: ChartSeries }) {
+  return (
+    <svg aria-hidden data-swatch={s.key} width="16" height="8" className="mr-1.5 inline-block shrink-0 align-middle">
+      <line x1="0" y1="4" x2="16" y2="4" className={STROKE[s.color]} strokeWidth={LINE_WIDTH[s.style]} strokeDasharray={DASH[s.style]} />
+    </svg>
+  )
+}
+
+// ---------------------------------------------------------------------------- 一张图
+
+export function LineChart({
+  dates,
+  series,
+  active,
+  onActive,
+  onRelease,
+  height = 172,
+  width,
+  baseline,
+  tickFormat = defaultTick,
+  label,
+  valueFormat = defaultFormat,
+  testId = 'chart',
+}: {
+  dates: string[]
+  series: ChartSeries[]
+  /** 十字线所在的下标；null 是没有触摸（不画十字线） */
+  active: number | null
+  onActive: (i: number | null) => void
+  /** 手指离开 */
+  onRelease?: () => void
+  /** 绘图区的高（不含 x 刻度那一条） */
+  height?: number
+  /** 不给就量容器的宽 */
+  width?: number
+  /** 参考线（净值的 1.0、涨跌幅的 0）：axis 色；也一定落在 y 轴的域里 */
+  baseline?: number
+  tickFormat?: (v: number) => string
+  /** 读屏的一句话摘要；不给就由各系列最新值拼出 */
+  label?: string
+  valueFormat?: (v: number) => string
+  testId?: string
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const pressed = useRef(false)
+  const [measured, setMeasured] = useState(DEFAULT_WIDTH)
+  useLayoutEffect(() => {
+    if (width !== undefined || !box.current) return
+    const el = box.current
+    const read = () => setMeasured(el.clientWidth || DEFAULT_WIDTH)
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [width])
+  const W = width ?? measured
+  const n = dates.length
+  const left = PAD.left
+  const right = W - PAD.right
+  const top = PAD.top
+  const bottom = PAD.top + height
+  const x = scaleLinear().domain([0, Math.max(1, n - 1)]).range([left, right])
+  const { y, ticks } = yScale(
+    series.flatMap((s) => s.values),
+    top,
+    bottom,
+    baseline === undefined ? [] : [baseline],
+  )
+  const path = line<number | null>()
+    .defined((v) => isNum(v))
+    .x((_, i) => x(i))
+    .y((v) => y(v as number))
+  // 画图顺序：网格 → 参考线 → 虚线、细线 → 实线 → 线尾圆点 → 十字线（规格 5.2）
+  const ordered = [...series.filter((s) => s.style !== 'solid'), ...series.filter((s) => s.style === 'solid')]
+  const xs = dates.map((_, i) => x(i))
+
+  const pick = (e: ReactPointerEvent<SVGRectElement>) => {
+    const r = svgRef.current?.getBoundingClientRect()
+    onActive(nearestIndex(e.clientX - (r?.left ?? 0), n, left, right))
+  }
+  const down = (e: ReactPointerEvent<SVGRectElement>) => {
+    pressed.current = true
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+    } catch {
+      // 合成事件或不支持时没有指针捕获，照常工作
+    }
+    pick(e)
+  }
+  const move = (e: ReactPointerEvent<SVGRectElement>) => {
+    if (pressed.current) pick(e)
+  }
+  const up = () => {
+    if (!pressed.current) return
+    pressed.current = false
+    onRelease?.()
+  }
+  const key = (e: KeyboardEvent<SVGSVGElement>) => {
+    const base = active ?? n - 1
+    if (e.key === 'ArrowLeft') onActive(Math.max(0, base - 1))
+    else if (e.key === 'ArrowRight') onActive(Math.min(n - 1, base + 1))
+    else if (e.key === 'Escape') onActive(null)
+    else return
+    e.preventDefault()
+  }
+
+  const lastIndex = (s: ChartSeries) => {
+    for (let i = s.values.length - 1; i >= 0; i--) if (isNum(s.values[i])) return i
+    return -1
+  }
+  const xt = xTickIndices(n)
+
+  return (
+    <div ref={box} className="w-full">
+      <svg
+        ref={svgRef}
+        role="img"
+        aria-label={label ?? chartSummary(series, valueFormat)}
+        tabIndex={0}
+        onKeyDown={key}
+        data-testid={`${testId}-svg`}
+        data-xs={xs.map((v) => v.toFixed(2)).join(',')}
+        width={W}
+        height={bottom + PAD.xAxis}
+        className="block touch-pan-y select-none outline-none focus-visible:outline-accent"
+      >
+        <g data-axis="y">
+          {ticks.map((t) => (
+            <text key={t} x={left - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" className={TICK}>
+              {tickFormat(t)}
+            </text>
+          ))}
+        </g>
+        {ticks
+          .filter((t) => baseline === undefined || Math.abs(t - baseline) > 1e-9)
+          .map((t) => (
+            <line key={t} data-grid x1={left} x2={right} y1={y(t)} y2={y(t)} className="stroke-line" strokeWidth="1" />
+          ))}
+        {baseline !== undefined ? <line data-baseline x1={left} x2={right} y1={y(baseline)} y2={y(baseline)} className="stroke-axis" strokeWidth="1" /> : null}
+        {ordered.map((s) => (
+          <path
+            key={s.key}
+            data-series={s.key}
+            d={path(s.values) ?? ''}
+            fill="none"
+            className={STROKE[s.color]}
+            strokeWidth={LINE_WIDTH[s.style]}
+            strokeDasharray={DASH[s.style]}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        ))}
+        {series
+          .filter((s) => s.endDot && lastIndex(s) >= 0)
+          .map((s) => {
+            const i = lastIndex(s)
+            return <circle key={s.key} data-dot="end" data-series={s.key} cx={x(i)} cy={y(s.values[i] as number)} r={DOT_R} className={`${FILL[s.color]} stroke-surface`} strokeWidth="2" />
+          })}
+        {active !== null && active >= 0 && active < n ? (
+          <>
+            <line data-testid={`${testId}-crosshair`} x1={x(active)} x2={x(active)} y1={top} y2={bottom} className="stroke-faint" strokeWidth="1" />
+            {series
+              .filter((s) => s.endDot && isNum(s.values[active]))
+              .map((s) => (
+                <circle key={s.key} data-dot="active" data-series={s.key} cx={x(active)} cy={y(s.values[active] as number)} r={DOT_R} className={`${FILL[s.color]} stroke-surface`} strokeWidth="2" />
+              ))}
+          </>
+        ) : null}
+        <g data-axis="x">
+          {xt.map((i, k) => (
+            <text key={i} x={x(i)} y={bottom + PAD.xAxis - 4} textAnchor={k === 0 ? 'start' : k === xt.length - 1 ? 'end' : 'middle'} className={TICK}>
+              {md(dates[i])}
+            </text>
+          ))}
+        </g>
+        {/* 触摸区域是整个绘图区；竖向滑动仍然滚动页面 */}
+        <rect
+          data-testid={`${testId}-plot`}
+          x={left}
+          y={top}
+          width={Math.max(0, right - left)}
+          height={height}
+          fill="transparent"
+          className="touch-pan-y"
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          onLostPointerCapture={up}
+        />
+      </svg>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------- 读数（图例即读数）
+
+export interface ReadoutRow {
+  key: string
+  name: string
+  /** 这一行各列是哪个系列的数（例如账户、对照） */
+  cells: string[]
+}
+
+/**
+ * 常驻读数行：日期 + "· 最新"（或选中的那天），每个系列前是一小段线，名字和数值都是 ink，表头 faint。
+ * 数字不用系列色。index 为 null 时是最后一天。
+ */
+export function Readout({
+  dates,
+  series,
+  index,
+  head,
+  rows,
+  format = defaultFormat,
+  testId = 'readout',
+}: {
+  dates: string[]
+  series: ChartSeries[]
+  index: number | null
+  head?: string[]
+  rows?: ReadoutRow[]
+  format?: (v: number) => string
+  testId?: string
+}) {
+  const i = index ?? dates.length - 1
+  const byKey = new Map(series.map((s) => [s.key, s]))
+  const list: ReadoutRow[] = rows ?? series.map((s) => ({ key: s.key, name: s.name, cells: [s.key] }))
+  const cols = Math.max(1, ...list.map((r) => r.cells.length), head?.length ?? 0)
+  const grid = { gridTemplateColumns: `minmax(0, 1fr) repeat(${cols}, auto)` }
+  const value = (k: string): ReactNode => {
+    const s = byKey.get(k)
+    const v = s?.values[i]
+    return isNum(v) ? format(v) : '—'
+  }
+  return (
+    <div data-testid={testId} className="num text-t5">
+      <div data-testid={`${testId}-date`} className="text-sub">
+        {dates.length ? dayText(dates[i]) : '—'}
+        {index === null ? ' · 最新' : ''}
+      </div>
+      {head ? (
+        <div data-testid={`${testId}-head`} className="mt-1 grid gap-x-4 text-faint" style={grid}>
+          <span />
+          {Array.from({ length: cols }, (_, k) => (
+            <span key={k} className="text-right">
+              {head[k] ?? ''}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {list.map((r) => {
+        const first = byKey.get(r.cells[0])
+        return (
+          <div key={r.key} data-testid={`${testId}-row-${r.key}`} className="mt-0.5 grid items-center gap-x-4 text-ink" style={grid}>
+            <span className="flex min-w-0 items-center">
+              {first ? <LineSwatch s={first} /> : null}
+              <span className="truncate">{r.name}</span>
+            </span>
+            {Array.from({ length: cols }, (_, k) => {
+              const ck = r.cells[k]
+              const s = ck ? byKey.get(ck) : undefined
+              return (
+                <span key={k} className="flex items-center justify-end">
+                  {s && k > 0 ? <LineSwatch s={s} /> : null}
+                  {ck ? (
+                    <span data-testid={`${testId}-${ck}`} className="text-ink">
+                      {value(ck)}
+                    </span>
+                  ) : null}
+                </span>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------- 查看数字
+
+/** 表格视图：默认收起；最新的在上；表头固定；表体最高 240、内部滚动。图上的每个数都能在这里读到 */
+export function ChartTable({ dates, series, format = defaultFormat, testId = 'numbers' }: { dates: string[]; series: ChartSeries[]; format?: (v: number) => string; testId?: string }) {
+  const order = dates.map((_, i) => i).reverse()
+  return (
+    <details data-testid={testId} className="mt-2">
+      <summary className="inline-flex min-h-11 min-w-11 cursor-pointer select-none items-center text-t4 text-accent">查看数字</summary>
+      <div data-scroll className="mt-1 max-h-[240px] overflow-y-auto">
+        <table className="num w-full border-collapse text-t5">
+          <thead>
+            <tr>
+              {['日期', ...series.map((s) => s.name)].map((h, k) => (
+                <th key={`${k}-${h}`} className={`sticky top-0 bg-surface py-1 font-normal text-sub ${k === 0 ? 'text-left' : 'text-right'}`}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {order.map((i) => (
+              <tr key={dates[i]} className="border-t border-line">
+                <td className="py-1.5 text-left text-sub">{md(dates[i])}</td>
+                {series.map((s) => {
+                  const v = s.values[i]
+                  return (
+                    <td key={s.key} className="py-1.5 text-right text-ink">
+                      {isNum(v) ? format(v) : '—'}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  )
+}
+
+// ---------------------------------------------------------------------------- 组合：读数 + 图 + 查看数字
+
+/** 手指离开后，读数停在那一天这么久，再回到最新 */
+export const HOLD_MS = 3000
+
+export function SeriesChart({
+  dates,
+  series,
+  baseline,
+  height,
+  width,
+  valueFormat = defaultFormat,
+  tickFormat,
+  label,
+  head,
+  rows,
+  testId = 'chart',
+}: {
+  dates: string[]
+  series: ChartSeries[]
+  baseline?: number
+  height?: number
+  width?: number
+  valueFormat?: (v: number) => string
+  tickFormat?: (v: number) => string
+  label?: string
+  head?: string[]
+  rows?: ReadoutRow[]
+  testId?: string
+}) {
+  const [active, setActive] = useState<number | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const wrap = useRef<HTMLDivElement>(null)
+  const clear = () => {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
+  }
+  useEffect(() => clear, [])
+  const onActive = useCallback((i: number | null) => {
+    clear()
+    setActive(i)
+  }, [])
+  const onRelease = useCallback(() => {
+    clear()
+    timer.current = setTimeout(() => {
+      timer.current = null
+      setActive(null)
+    }, HOLD_MS)
+  }, [])
+  // 点图外：回到最新
+  useEffect(() => {
+    if (active === null) return
+    const outside = (e: Event) => {
+      if (wrap.current && e.target instanceof Node && !wrap.current.contains(e.target)) onActive(null)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [active, onActive])
+
+  return (
+    <div ref={wrap} data-testid={testId}>
+      <Readout dates={dates} series={series} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
+      {dates.length >= 2 ? (
+        <div className="mt-2">
+          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} tickFormat={tickFormat} label={label} valueFormat={valueFormat} testId={testId} />
+        </div>
+      ) : null}
+      <ChartTable dates={dates} series={series} format={valueFormat} testId={`${testId}-numbers`} />
+    </div>
+  )
+}
