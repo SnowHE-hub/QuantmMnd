@@ -790,6 +790,32 @@ PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3",   # �
 
 
 PKG_DYNAMIC = ("importlib", "__import__", "import_module")              # 动态导入的入口（事后改动 28.8）
+PKG_EXEC_NAMES = ("exec", "eval", "compile", "vars", "globals", "__import__", "builtins", "__builtins__")   # 28.9：裸名字出现就算（re.compile 是属性，不算）
+PKG_EXEC_MODULES = ("builtins", "runpy", "pkgutil", "zipimport", "ctypes", "marshal")                   # 28.9：导入就算
+
+
+def _exec_and_subprocess(tree) -> list:
+    """28.9：(a) 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__ 出现就算，属性 .__builtins__、.__import__ 也算；
+    (b) subprocess 只许“subprocess.<函数>(第一个参数是以 "git" 开头的字面列表, ...)”；改名导入、from subprocess import、别的用法都算。"""
+    import ast
+    hits, ok_attr = [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess":
+            a0 = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "args"), None)
+            if isinstance(a0, ast.List) and a0.elts and isinstance(a0.elts[0], ast.Constant) and a0.elts[0].value == "git":
+                ok_attr.add(id(node.func))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in PKG_EXEC_NAMES:
+            hits.append(("exec_name", node.id))
+        elif isinstance(node, ast.Attribute) and node.attr in ("__builtins__", "__import__"):
+            hits.append(("exec_attr", node.attr))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "subprocess" and id(node) not in ok_attr:
+            hits.append(("subprocess", node.attr))
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "subprocess":
+            hits.append(("subprocess", "from"))
+        elif isinstance(node, ast.Import) and any(a.name == "subprocess" and a.asname for a in node.names):
+            hits.append(("subprocess", "as"))
+    return hits
 
 
 def _module_pieces(m: str) -> set:
@@ -805,14 +831,19 @@ def _module_pieces(m: str) -> set:
 def _banned_in(text: str) -> list:
     """两条（事后改动 28.5、28.7）：(a) 导入语句里的模块名，任何一段、或一段里按 _ 拆开去掉末尾数字的任何一小段，是禁用的名字（或前缀 quantmind.v2.api、连写名字表）；(b) 源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）。"""
     import ast
+    import unicodedata
+    text = unicodedata.normalize("NFKC", text)                          # 28.9：Python 会把标识符里的全角字母归一，规则看归一之后的样子
     hits = []
-    for node in ast.walk(ast.parse(text)):
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
         mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
         for m in mods:
             pieces = _module_pieces(m)
             hits += [("import", m, b) for b in PKG_BANNED + PKG_BANNED_MODULES
                      if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
+            hits += [("exec_import", m) for b in PKG_EXEC_MODULES if m == b or m.startswith(b + ".")]
+    hits += _exec_and_subprocess(tree)
     hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
     hits += [("dynamic", x) for x in PKG_DYNAMIC if x in text]          # 28.8：导出包不需要动态导入，出现就算违规，不去猜字符串参数
     return hits
@@ -843,6 +874,26 @@ def test_package_does_not_import_holdings_or_the_api():
              "import importlib.util\n", "exec(\"importlib\")\n"]
     for bad in r28_8:
         assert _banned_in(bad), bad
+    # 28.9：Judge 复现用的 B01–B04，以及同类写法；全角字母用转义写
+    r28_9 = ["def _p():\n    import builtins\n    return getattr(builtins, \"__imp\" + \"ort__\")(\"quantmind.agents.llm_client\")\n",
+             "def _p():\n    exec(\"import websockets\")\n",
+             "def _p():\n    import pkgutil\n    return pkgutil.resolve_name(\"quantmind.v2.llm_keys\")\n",
+             "def _p():\n    return __\uff49mport__(\"urllib3\")\n",
+             "def _p():\n    return \uff49mportlib.\uff49mport_module(\"json\")\n",
+             "x = eval(\"__imp\" + \"ort__(\\'urllib3\\')\")\n", "import runpy\nrunpy.run_module(\"urllib3\")\n",
+             "exec(compile(\"import urllib3\", \"x\", \"exec\"))\n", "f = vars(builtins)[\"_\" + \"_import__\"]\n",
+             "f = __builtins__[\"__imp\" + \"ort__\"]\n", "g = globals()\n", "import zipimport\n", "import ctypes\n", "import marshal\n",
+             "import subprocess, sys\nsubprocess.run([sys.executable, \"-c\", \"import urllib3\"])\n",
+             "import subprocess\nsubprocess.run(\"git status\", shell=True)\n", "import subprocess\nrun = subprocess.run\n",
+             "from subprocess import run\nrun([\"git\", \"status\"])\n", "import subprocess as sp\nsp.run([\"python\"])\n",
+             "import subprocess\nsubprocess.run([\"bash\", \"-c\", \"git status\"])\n", "x = sys.__builtins__\n"]
+    for bad in r28_9:
+        assert _banned_in(bad), bad
+    # 28.9 之后仍然照收的写法：re.compile（属性）、取版本号的 subprocess（第一个参数是以 "git" 开头的字面列表）
+    for ok in ("import re\nR = re.compile(r\"^a\\Z\")\n",
+               "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True)\n",
+               "import subprocess\nr = subprocess.run(args=[\"git\", \"log\"])\n", "y = x.compile_flags\n", "evaluated = 1\n"):
+        assert _banned_in(ok) == [], ok
     # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
     for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
                "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
@@ -1701,11 +1752,24 @@ def test_28_7_lone_cr_line_endings(tmp_path):
 def test_28_8_read_jsonl_splits_on_newline_only(tmp_path):
     """R-3：只按 \n 切行（事后改动 18）。字符串值里的 U+2028、U+2029、U+0085、\r、\x0c 原样写出（ensure_ascii=False），整条读回；
     换成 splitlines() 会把这些记录切断、丢掉。"""
-    rows = [{"note": "行分隔符 在中间", "i": 0}, {"note": "段分隔符 在中间", "i": 1}, {"note": "下一行\x85在中间", "i": 2},
+    rows = [{"note": "行分隔符\u2028在中间", "i": 0}, {"note": "段分隔符\u2029在中间", "i": 1}, {"note": "下一行\x85在中间", "i": 2},
             {"note": "换页\x0c和回车\r也在中间", "i": 3}]
     p = tmp_path / "actions.jsonl"
     body = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
-    assert " " in body and "\x85" in body                           # 确实是原样写出，不是转义
+    assert "\u2028" in body and "\x85" in body                           # 确实是原样写出，不是转义
     p.write_bytes(body.encode("utf-8"))
     assert src.read_jsonl(p) == rows
     assert len(body.splitlines()) > len(rows)                             # 对照：splitlines() 会多切出几段
+
+
+def test_28_9_test_source_has_no_invisible_literals():
+    """28.9（S-3）：本测试文件里除了普通空格和制表符，不许有任何看不见的字面字符（控制字符、格式字符如 BOM、行和段分隔符、非普通空格）。
+    这类字符要写成转义：编辑器、格式化工具、diff 可能把它们悄悄删掉或当成换行，测试就失效了。"""
+    import unicodedata
+    bad = []
+    for i, line in enumerate(Path(__file__).read_text(encoding="utf-8").split("\n"), 1):
+        for ch in line:
+            cat = unicodedata.category(ch)
+            if (cat in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn") and ch != "\t") or (cat == "Zs" and ch != " "):
+                bad.append((i, f"U+{ord(ch):04X}"))
+    assert bad == [], bad
