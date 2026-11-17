@@ -482,3 +482,68 @@ K9、K10 都测得到，不需要别的手段兜底。
 - 回归：四个文件，和 406d6ac 的 165 条逐条比对（用 `-o addopts=""` 收集用例名，Judge 的做法），新增失败 0、消失的用例 0。
 - 试合并：临时工作树里把 `v2/app-amounts` 1064f14 合进来，用 Judge 的 `resolve_merge.py` 解决，跑六个文件。跑完 `merge --abort`，删掉临时工作树。
 - 重测试经 `heavy_run.sh`，悉尼 11:15 之前跑完；拿到锁太晚就不跑，排到 12:35 以后。
+
+## 19. 第 18 节的结果（代码提交 5d434c1 之后补记，2026-11-17）
+
+重测试经 `heavy_run.sh`（4G）跑了一轮：悉尼 07:27:53–07:35:30，不在 00:30–05:00 和 11:15–12:35 里。输出在 `~/c3_scratch/gwd7_q/`。跑的是待提交的工作树，回归全过之后才提交（5d434c1），提交后工作树状态为空，所以 5d434c1 的内容就是被测的内容。预登记 d819c00（06:48）只加了 42 行、没删任何一行，早于代码提交（07:32）。
+
+### 19.1 新测试先在 406d6ac 上失败
+
+独立工作树检出 406d6ac，只把新的测试文件拷过去，跑三条：**3 failed**。
+
+- `test_gw_d7_the_response_deadline_starts_after_100_continue`：断言失败，“连接被关了，没有响应”，就是 Judge 探针看到的现象。
+- `test_gw_d7_k9_k10_default_limits_are_pinned`：缺省值里少了 `response_max_s: 600.0`。
+- `test_gw_d7_the_size_based_deadline_is_capped`：在 406d6ac 上是构造 `Limits(response_max_s=…)` 时抛 `TypeError`，也就是在“没有这个参数”这一层就失败了，没有走到行为。它能不能区分“有上限 / 没上限”，由变异 C1 证明（19.2）。
+
+Judge 的 `probe_r5.py`（只读使用，跑前后 sha256 相同；2026-11-17 12:59 另跑，轻量，只在 127.0.0.1）：
+
+| 代码 | `100 Continue` 后上传 1.5 秒、响应时限 1 秒 |
+|---|---|
+| 406d6ac（临时工作树，跑完已删） | 连接关闭，没有响应（`gw.calls = 1`） |
+| 5d434c1 | `HTTP/1.1 200 OK`（`gw.calls = 1`） |
+
+### 19.2 变异（独立工作树 `~/c3_scratch/gwd7_q_mut`：d819c00 加待提交的改动，和开发工作树的改动逐字节相同；跑完已还原并删除）
+
+原代码上这些变异要用到的 8 条测试全部通过。每个变异只改一处（K1 两处）：
+
+| # | 变异 | 结果 | 失败的测试 |
+|---|---|---|---|
+| C1 | 去掉上限（不取 `min`） | 杀死 | `test_gw_d7_the_size_based_deadline_is_capped` |
+| C2 | 上限的缺省值改成 6000 | 杀死 | `test_gw_d7_k9_k10_default_limits_are_pinned` |
+| E1 | `100 Continue` 之后不清零 | 杀死 | `test_gw_d7_the_response_deadline_starts_after_100_continue` |
+| K1 | 写截止不按请求重置 | 杀死 | `test_gw_d7_k1_…`、`…per_response_and_still_cuts_a_trickling_reader` |
+| R1 | 不按字节数放宽 | 杀死 | `…a_large_response_gets_more_time_by_its_size`、`…is_capped`、`…per_response…` |
+| R2 | 里面取较小的那个 | 杀死 | 同 R1 |
+| R3 | 字节数不按响应清零 | 杀死 | `…per_response…` |
+| N1 | 去掉写响应的总时限 | 杀死 | `…a_trickling_reader_is_cut_at_the_response_deadline`、`…is_capped`、`…per_response…` |
+| J4 | 写之前不重设超时 | 杀死 | `test_gw_d7_j4_…` |
+| R5 | 每次写都从头起算 | **存活**（`test_mobile_gw_transport.py` 全部 42 条通过） | 和 18.4 的预计一致 |
+
+共 10 个，杀死 9 个。R5 的说法以 18.4 为准：改完之后 `100-continue` 场景两边都是 200，剩下的区别只是响应头和响应体两次写之间的几十微秒。
+
+### 19.3 回归
+
+- 四个文件（`test_mobile_gateway.py` 全文件、transport、deploy、install_prep）：**167 passed，0 failed**（150 秒）。
+- 和 406d6ac 逐条比：基线用 `-o addopts=""` 收集到 165 条，清单和 Judge 的 `ids_406d6ac.txt` 逐字节相同。消失的用例 0；基线里有、现在没通过 0；新增 2 条（`…is_capped`、`…starts_after_100_continue`），都通过。
+- 改过的已有测试只有一条：`test_gw_d7_k9_k10_default_limits_are_pinned` 多钉一个 `response_max_s = 600`。
+
+### 19.4 和 `v2/app-amounts` 1064f14 试合并
+
+临时工作树里把 1064f14 合进 5d434c1：
+
+- 冲突的文件只有 `quantmind/v2/mobile_gw/__main__.py`，冲突标记一组，在 `serve()` 开头；`mobile_gateway.md`、`app.py`、`test_mobile_gateway.py` 自动合并。
+- Judge 的 `resolve_merge.py` 原样能用（`resolved`）：解决后没有冲突标记，建服务器的只有一行 `srv = Server((host, port), make_handler(gw))`，`transport.py` 不导入 `socket`。
+- 六个文件：**228 passed，0 failed**（165 秒）。按文件：gateway 105、transport 42、deploy 15、install_prep 14、amounts 29、holdings 23。Judge 在 406d6ac 上是 226，多的 2 条就是本轮新加的。
+- 跑完 `git merge --abort`，临时工作树状态为空，已删除。
+
+### 19.5 P3-c
+
+按 18.3 接受，没有改代码和测试。
+
+### 19.6 没做到的地方
+
+- R5 仍然存活（见 18.4、19.2）。
+- 上限那条新测试在 406d6ac 上是在构造参数这一层失败的，行为上的区分靠变异 C1（见 19.1）。
+- 600 秒上限和每秒 32 KiB 的最低速率都只在本机回环上测了逻辑，没有在真的慢速网络上测过。
+- 回显盲区（关掉 0.5 秒以后又打开）按 P3-c 接受，没有补。
+- 4.1a 的计划任务仍然没有实测（约束不允许建计划任务）。
