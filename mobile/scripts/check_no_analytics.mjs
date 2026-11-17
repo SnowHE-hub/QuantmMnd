@@ -17,7 +17,8 @@ import { inflateRawSync } from 'node:zlib'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 // 运行时依赖的白名单。加任何一个新依赖都要先改这里，等于要人看一眼。
-const ALLOWED_RUNTIME = new Set(['@capacitor/android', '@capacitor/core', 'react', 'react-dom'])
+// d3-scale、d3-shape：设计第二轮批次 2.1 的图表（规格 5.7，用户 2026-11-17 批准）；只是纯函数，没有网络请求
+const ALLOWED_RUNTIME = new Set(['@capacitor/android', '@capacitor/core', 'd3-scale', 'd3-shape', 'react', 'react-dom'])
 
 // npm 包名里的片段
 const NPM_BLOCK = [
