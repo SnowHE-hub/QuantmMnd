@@ -7,7 +7,8 @@
 
 默认关闭（第 9.2 节）：进程可转储就拦，不管它是不是经入口启动的——uvicorn 模块:app、python -c 导入 app 这类没有经过 main() 的进程同样拦。
 唯一的例外是进程内显式放行，而且只对没有任何入口调用过 harden 的进程有效；放行只有两处：tests/conftest.py 的夹具（pytest 进程自己不能变成不可转储）
-和 frontend/scripts/assistant_mock_backend.py（先检查库路径不是个人持仓库）。开关只是本模块的一个变量：没有环境变量、命令行参数、配置项能动它，
+和 frontend/scripts/assistant_mock_backend.py（先检查：只接受合成库——库文件在临时目录 tempfile.gettempdir() 之下，并且带
+quantmind/v2/holdings/synthetic.py 写入的合成库标记；两条有一条不满足就退出、不放行、不建 sqlite 连接（位置不对时文件完全不碰，标记只读 100 字节的库头），见 docs/v2/nodump_desktop_api.md 第 11 节）。开关只是本模块的一个变量：没有环境变量、命令行参数、配置项能动它，
 生产代码里不许出现它的名字（tests/v2/test_nodump_gate.py 扫整个工作树）。
 """
 from __future__ import annotations
