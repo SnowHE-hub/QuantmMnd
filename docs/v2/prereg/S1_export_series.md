@@ -477,3 +477,54 @@ C1 里“异常类型名改记在 `ops/health.json` 的 `notes` 里”这一条*
     - 这一轮新增 W01–W21：21 个全部变红。包括类型名写回 `ops/health.json`、那句话带类型名或处数、结果里不带清单、清单写进 `last_run.json`、日期矛盾的三种旧写法、进度条的三句改回“这张图”、三句“今天”改回去、走势图那一行改回会被 d9 正则误判的写法（只被 D2 的新测试拦下）。
     - 结果文件：`~/c3_scratch/s5_out/mut_result_all.json`，日志 `mut.log`。
 11. 试合并在本提交之后做（要有提交才能合并），结果写在交给 Judge 的报告里。
+
+## 增补 E：导出包里其余几处异常类型名（2026-11-17 下午，主控裁定本轮一起修；先于代码提交；只增不删）
+
+依据：交接 5bb0f75 时我列出的两处范围外问题，主控裁定一起修，原则和 D1 相同：**异常类型名、异常消息一律不进任何可能下发到手机的文件，只进电脑上的导出日志。** 这一份增补单独先提交；提交之前只读了源码、网关和客户端，没有写任何代码、测试或变异脚本。
+
+### E1. 先把整个 `mobile_export` 包扫了一遍（只读）
+
+在 `build.py`、`sources.py`、`core.py`、`whitelist.py`、`__main__.py` 里找 `__name__`、`{ex}`、`str(ex)`、`traceback`、拼进路径的 f-string。会写进导出目录的、带异常类型名的有四处（不算 `series.py`，它在 D1 已经改了）：
+
+| 位置 | 现在写进哪里 | 现在的文字 |
+|---|---|---|
+| `build.py` `stock_docs` 里一只票出错（约 603 行） | `research/stock_<代码>.json` 的 `reason` | 这只票的个股详情没有生成出来（<类型>），别的票不受影响 |
+| `build.py` `read_pillars` 读评分文件出错（约 539 行） | `research/stocks.json` 的 `pillars_reason`，以及各只票四维拆解的原因 | 四维评分文件读不了（<类型>） |
+| `build.py` `make_ctx` 读态势标签出错（约 89 行，在 218 行用） | `ops/health.json` 的 `steps[regime].reason` | 读取态势标签出错（<类型>） |
+| `__main__.py` 整次导出失败（约 108 行） | 输出根目录的 `last_run.json` 的 `error` | <类型> |
+
+另外看过、不改的：`PillarShapeError` 的消息是四维的中文名（代码自己给的），不是异常文字；`core.py` 里的错误清单只在 `verify` 的输出里，不写进导出目录；`sources.py` 读链的错误是固定句子；没有找到把路径拼进导出文字的地方。
+
+### E2. 前三处：改成固定的人话，类型名进出错清单
+
+- `Ctx` 再加一个字段 `export_errors`（列表），`run_export` 的结果里再加一个键 `export_errors`，和 `chart_errors` 一样：只有类型名，命令行打到标准输出（电脑上的导出日志），不进任何导出文件。最多 20 条，超出的合成“另有 N 处”。
+- 新文字：
+  - 个股：“这只股票的数据生成时出了错，暂时不显示；别的票不受影响”。清单里记“个股详情 <代码> <类型>”。
+  - 四维评分：“四维评分文件读不出来，四维拆解暂时不显示”。清单里记“四维评分 <类型>”。
+  - 态势标签：`ops/health.json` 那一步的原因写“读取态势标签时出了错，详情见电脑上的导出日志”。清单里记“态势标签 <类型>”。`judge/regime.json` 的原因本来就是固定的一句，不动。
+- `tests/v2/test_mobile_export.py` 里有三条断言写的是旧文字（含类型名），改成新文字并断言类型名在 `export_errors` 里。这个文件 export-d9 也在改，只动这三处断言，改完照样试合并。
+
+### E3. `last_run.json`：查过，网关不下发它，也不转发 `error`
+
+- `mobile_gw/app.py`：能读文件的路由只有 `/m/v1/sync/g/<日>/<代>/<树>/<文件>.json`（从 `_gen/<日>/<代>/` 下的四棵树里读）和 `index.json`，够不到输出根目录的 `last_run.json`。`h_latest` 读 `last_run.json`，但只把 `finished_at`、`rc`、`published`、`unchanged`、`data_date` 五个键放进 `last_export`，而且只给站长；`error` 不转发。app-amounts（1064f14）的 `h_latest` 也是这五个键。
+- 两个客户端仓库（`D:\qm_mobile\mobile\src`、`D:\qm_mobile_design\mobile\src`）里没有读 `last_run` 或 `last_export` 的代码。
+- 所以按主控给的分支处理：**不改 `last_run.json` 的内容**，在契约文档里写明它“只留在电脑上”，`error` 字段不经网关；再加一条测试钉住：
+  - 让 `last_run.json` 的 `error` 是一个类型名，站长调 `/m/v1/sync/latest`：`last_export` 里没有 `error` 键，整个响应里搜不到这个类型名；
+  - 几种想直接取 `last_run.json` 的路径（树下、`_gen` 下、根下、带 `..`）都拿不到它（404 或 403），响应里也没有类型名。
+- 这条测试写在 `test_mobile_export_series.py` 里（借 `test_mobile_gateway.py` 的 `Env`），不往 export-d9、app-amounts 都在改的网关测试文件里加。
+
+### E4. 全目录测试
+
+新加一条：分别注入①一只票的个股详情出错、②评分文件读不了、③态势标签读不了、④图表三块出错，再加四种同时出错，每次都用 `run_export` 正常发布，然后导出目录下的**每一个**文件都匹配不到 `\w*(?:Error|Exception)`；`export_errors`、`chart_errors` 里能找到对应的类型名；给用户和站长看的那几句话逐字是新文字。整次导出失败只留下 `last_run.json`，它按 E3 处理，不算在这条测试的范围里（测试里写明）。
+
+### E5. 测试、回归、变异、试合并
+
+- 新测试和改过的断言先在 `5bb0f75` 上跑，要失败。
+- 回归：五个文件加 `test_decision_views.py`，和 `5bb0f75`（482 passed、2 skipped）逐条比对，新增失败 0、消失 0。
+- 变异：D 轮的 113 个照跑；新增针对这一轮的：个股、四维评分、态势标签三处各改回带类型名；三处的类型名不进 `export_errors`；`export_errors` 不进结果；`h_latest` 把 `error` 也转发出去（改网关源码，只为了证明那条测试拦得住）；`export_errors` 不设上限。
+- 试合并：export-d9 9531e01、app-amounts 1064f14，各自在临时 detached 工作树里合并，跑合并后的 `test_mobile_*.py` 和 `test_decision_views.py`，全部通过；跑完 abort、删工作树。
+- 重测试都经 `heavy_run`，00:30 之前跑完。
+
+### E6. 增补 E 的事后记录（代码提交时补，只增不删）
+
+（写代码时发现要改的、实际的时间和结果记在这里。）
