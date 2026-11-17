@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -109,6 +110,30 @@ def all_output(w) -> bytes:
     return out
 
 
+def leaked(canary: str, blob: bytes) -> bool:
+    """金丝雀在 blob 里出现没有（W23.6）。只由数字组成的金丝雀（股数、本金……）只在前后都不紧挨 ASCII 字母或数字时才算：
+    产物里有随机盐算的摘要、pv: 编号、哈希，这些十六进制串里会偶然截出 9300 这样的片段，而它们前后紧挨的必然是十六进制字符。
+    金额真的漏出来时前后是 JSON 标点、空格、负号、小数点或中文，照样算。带小数点的数、中文按子串比（十六进制串里不可能有）。"""
+    c = canary.encode("utf-8")
+    if not canary.isdigit():
+        return c in blob
+    return re.search(rb"(?<![0-9A-Za-z])" + re.escape(c) + rb"(?![0-9A-Za-z])", blob) is not None
+
+
+def test_numeric_canary_counts_only_as_a_standalone_number():
+    """W23.6：嵌在十六进制串里的片段不算；JSON 的数、字符串里的数、带小数的数、中文旁边的数都算。"""
+    h64 = "3cce12e0d8ed6fc41ccd7b60ab350b7fcc3b0c0546120239885a52ca8afdafc9"
+    for hexrun in ("d43793000555e324", "9300ee0555e3246a", "a75adf88b3989300", "1293000000000000", h64[:30] + "9300" + h64[34:], "9300" + h64[4:], h64[:60] + "9300"):
+        for blob in (hexrun, f'"pv:0123456789abcdef:{hexrun}"',f'{{"digest": "{hexrun}"}}', f"view:diagnosis_ratio:2026-10-23:{hexrun}"):
+            assert "9300" in blob and not leaked("9300", blob.encode()), blob
+    for blob in ('{"shares": 9300}', '{"shares":9300,', '"9300"', "[9300]", "9300", "9300.0", "持有 9300 股", "9300股", "共9300", "x=9300;", "-9300", "q 9300\n"):
+        assert leaked("9300", blob.encode("utf-8")), blob
+    assert leaked("16180", b'{"unrealized_pnl": -16180.33}') and leaked("853492", b'"market_value":853492.57') and leaked("987654", b"987654.32")
+    assert not leaked("16180", b"161800") and not leaked("31400", b"231400") and not leaked("9300", b"93000")    # 别的数，不是这个金丝雀
+    assert leaked("27.17", b"x27.17y") and leaked("0.0189", b"-0.01890") and leaked("金丝雀", "a金丝雀b".encode())   # 非纯数字：照旧按子串
+    assert not leaked("27.17", h64.encode()) and not leaked("金丝雀", h64.encode())
+
+
 # ---------------------------------------------------------------------------- 开关和目标目录
 def test_disabled_by_default_opens_nothing(world, monkeypatch):
     monkeypatch.delenv("QM_MOBILE_HOLDINGS")
@@ -178,7 +203,7 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
     assert json.loads(d["page_raw"]) == page and d["page_raw"].encode("utf-8") == vw.page_bytes(page)
     blob = all_output(world) + capsys.readouterr().out.encode("utf-8") + json.dumps(st, ensure_ascii=False).encode("utf-8")
     for c in CANARY:
-        assert c.encode("utf-8") not in blob, c                          # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
+        assert not leaked(c, blob), c                                    # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
     for word in (b"shares", b"cost", b"market_value", b"capital", b"pnl", b"price", b"account", b"reason", b"rule_id", b"numbers", b"amount",
                  b"unrealized", b"levels", b"take_profit"):                   # hr-2 只有规则编号：没有规则的说明、数、价位、浮动比例（W21）
         assert word not in d["page_raw"].encode("utf-8") and (word == b"reason" or word not in raw), word
@@ -260,7 +285,7 @@ def test_event_failure_means_nothing_is_published(world):
         raise RuntimeError(f"账户 {account} 持有 31400 股")              # 异常消息里带着内容
     rc, st = go(diagnose=leaky)
     blob = json.dumps(st, ensure_ascii=False) + (world["file"].parent / "last_run.json").read_text()
-    assert rc == 3 and st["error"] == "RuntimeError" and "31400" not in blob and ACCOUNT not in blob
+    assert rc == 3 and st["error"] == "RuntimeError" and not leaked("31400", blob.encode("utf-8")) and ACCOUNT not in blob
 
 
 def test_default_wiring_calls_the_inner_diagnose_not_the_route(world, monkeypatch):
