@@ -211,16 +211,17 @@ describe('W3、W4、W5、W7、W8', () => {
     }
   })
 
-  it('W4：没实现的不占位', async () => {
-    for (const label of LABELS) {
-      cleanup()
-      await eachPage(label, (page) => {
-        // 唯一的例外：设置页原样引用了"没收到数据"那条通知的文案（通知的三句不许改，settings.test.tsx 要求页面上逐字引用），里面有"还没有"
-        const text = renderedText().split(DEADMAN_TEXT).join('')
-        for (const w of ['还没有', '没有实现', '暂未', '敬请期待']) expect([label, page, w, text.includes(w)]).toEqual([label, page, w, false])
-      })
-    }
-    cleanup()
+  // W4 按示例场景拆开（Judge P3-13）：原来一条用例走完全部场景要 2 秒左右，机器忙时超过 5 秒的默认超时；
+  // 超时后没停下的循环还会接着渲染、清理页面，把紧接着的 W5 也带坏。拆开后每条约 0.1 秒，断言一条不少
+  it.each(LABELS)('W4：没实现的不占位（%s）', async (label) => {
+    await eachPage(label, (page) => {
+      // 唯一的例外：设置页原样引用了"没收到数据"那条通知的文案（通知的三句不许改，settings.test.tsx 要求页面上逐字引用），里面有"还没有"
+      const text = renderedText().split(DEADMAN_TEXT).join('')
+      for (const w of ['还没有', '没有实现', '暂未', '敬请期待']) expect([label, page, w, text.includes(w)]).toEqual([label, page, w, false])
+    })
+  })
+
+  it('W4：今日页没有"复盘"子页；决策日志没有"过程乘结果"', async () => {
     render(<App />)
     // 今日页没有"复盘"子页；决策日志没有"过程乘结果"
     expect(screen.queryByTestId('sub-review')).toBeNull()
