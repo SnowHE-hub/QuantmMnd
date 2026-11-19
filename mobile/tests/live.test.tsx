@@ -478,6 +478,35 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(unlockCalls).toBe(0)
   })
 
+  it('P3-1：同步之后名单是满的；钟往回拨、快照按过期清掉之后在设置页保存：原生的名单不变（不写空名单）', async () => {
+    const first = mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
+    const dates = [...rem.dates()]
+    const followups = [...rem.followups()]
+    expect(dates.length).toBeGreaterThan(0)
+    expect(followups.length).toBeGreaterThan(0)
+    first.unmount()
+    // 断网，钟往回拨两小时：缓存按过期处理、快照清掉，手上没有日历
+    gw.flags.down = true
+    now = new Date(now.getTime() - 2 * 3600 * 1000)
+    mountC4()
+    await settleUntil(() => screen.queryByTestId('today') !== null)
+    expect(screen.queryAllByTestId('today-card')).toHaveLength(0)
+    rem.calls.length = 0
+    openSettings()
+    await settle()
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.click(screen.getByTestId('reminders-save'))
+    await settle()
+    const arg = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { dates?: string[]; followups?: string[] }
+    expect(arg.dates).toBeUndefined()
+    expect(arg.followups).toBeUndefined()
+    expect(rem.dates()).toEqual(dates)
+    expect(rem.followups()).toEqual(followups)
+  })
+
   it.each(['repair', 'wipe'] as const)('%s：确认之后密钥、缓存、待发、使用计数、提醒设置全部清掉，回到配对页并写明电脑那边还要吊销', async (which) => {
     await rem.configure({ enabled: true, reminder: '07:40', deadman: '09:00' })
     mountC4()

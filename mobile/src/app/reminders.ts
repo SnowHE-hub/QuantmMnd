@@ -48,7 +48,7 @@ function calendarOf(bundle: Bundle): TradingCalendar | null {
 /**
  * 应有数据的日子（应到规则所在时区的日期）：每个交易日的数据在它之后第 day_offset 天早上到。
  * 只给今天前一天起的，最多 n 个。原生薄层按这份名单决定哪天提醒；周末和节假日之后的早上不在名单里。
- * 手机上没有日历时返回空名单，原生一侧按"每天都提醒"处理。
+ * 手机上没有日历时返回空名单（原生一侧对空名单按"每天都提醒"处理，所以空名单不交给原生，见 alarmLists）。
  */
 export function dueLocalDates(bundle: Bundle, now: Date, n = 60): string[] {
   const cal = calendarOf(bundle)
@@ -59,6 +59,19 @@ export function dueLocalDates(bundle: Bundle, now: Date, n = 60): string[] {
     .map((d) => addDays(d, offset))
     .filter((d) => d >= from)
     .slice(0, n)
+}
+
+/**
+ * 交给原生薄层的两份名单（Judge 复核客户端 P3 与 D15/D16 的 P3-1）。
+ * 应有数据的日子是空的，说明手上没有日历（钟往回拨、缓存过期被清掉又没联网……），判断不了哪天该有数据：
+ * 这时两份都不交（undefined），原生保留原来的。交一份空名单过去，原生会按"每天都是应有数据的日子"处理，
+ * 周末节假日误报"系统可能缺席"，补提醒的名单也被清空。
+ * 应有数据的日子不空就两份都交：补提醒的名单可以合法地是空的（例如应到规则的偏移是 0）。
+ * 清空本机走的是 clear，不经过这里。
+ */
+export function alarmLists(dates: string[], followups: string[] | undefined): { dates: string[] | undefined; followups: string[] | undefined } {
+  if (dates.length === 0) return { dates: undefined, followups: undefined }
+  return { dates, followups }
 }
 
 /**

@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
-import { dueLocalDates, followUpLocalDates, hasTodaysData } from './app/reminders'
+import { alarmLists, dueLocalDates, followUpLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
@@ -715,7 +715,8 @@ export function LiveApp({
     void (async () => {
       try {
         const st = await reminders.status()
-        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, dueLocalDates(b, at), followUpLocalDates(b, at))
+        const l = alarmLists(dueLocalDates(b, at), followUpLocalDates(b, at))
+        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, l.dates, l.followups)
         if (hasTodaysData(b, at)) await reminders.noteFresh()
       } catch {
         // 提醒设置失败不影响看内容

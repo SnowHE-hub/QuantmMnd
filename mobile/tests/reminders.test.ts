@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_REMINDERS, dueLocalDates, followUpLocalDates, hasTodaysData, minutesToHm, settingsError, validHm } from '../src/app/reminders'
+import { DEFAULT_REMINDERS, alarmLists, dueLocalDates, followUpLocalDates, hasTodaysData, minutesToHm, settingsError, validHm } from '../src/app/reminders'
 import { DEADMAN_TEXT, NOTIFY_TITLE, PUBLIC_TEXT, REMINDER_TEXT, reminderText } from '../src/copy/words'
 import { EMPTY_BUNDLE } from '../src/data/snapshot'
 import { EXAMPLE } from '../src/fixtures'
@@ -270,5 +270,31 @@ describe('本地提醒：内存实现（测试用）和没有原生薄层的环�
   it('没有原生薄层：不可用，什么都不做', async () => {
     expect(noReminders.available).toBe(false)
     expect((await noReminders.configure({ enabled: true, reminder: '07:40', deadman: '09:00' })).enabled).toBe(false)
+  })
+})
+
+describe('P3-1（Judge 复核客户端 P3 与 D15/D16）：算出空名单时不覆盖原生已有的名单', () => {
+  const now = new Date(NOW_OK)
+  it('应有数据的日子是空的（手上没有日历）：两份名单都不交（undefined），原生保留原来的', () => {
+    expect(alarmLists([], [])).toEqual({ dates: undefined, followups: undefined })
+    expect(alarmLists([], ['2026-11-30:2026-11-28'])).toEqual({ dates: undefined, followups: undefined })
+    expect(alarmLists(dueLocalDates(EMPTY_BUNDLE, now), followUpLocalDates(EMPTY_BUNDLE, now))).toEqual({ dates: undefined, followups: undefined })
+    expect(alarmLists(dueLocalDates(withFile(EXAMPLE.OK, `${P}/judge/calendar.json`, null), now), [])).toEqual({ dates: undefined, followups: undefined })
+  })
+  it('应有数据的日子不空：两份都交；补提醒的名单可以合法地是空的（应到规则偏移为 0），照样交', () => {
+    const d = dueLocalDates(EXAMPLE.OK, now)
+    const f = followUpLocalDates(EXAMPLE.OK, now)
+    expect(d.length).toBeGreaterThan(0)
+    expect(alarmLists(d, f)).toEqual({ dates: d, followups: f })
+    expect(alarmLists(['2026-11-28'], [])).toEqual({ dates: ['2026-11-28'], followups: [] })
+    expect(alarmLists(['2026-11-28'], undefined)).toEqual({ dates: ['2026-11-28'], followups: undefined })
+  })
+  it('交给内存实现：没有日历时保存，原来的两份名单都还在', async () => {
+    const r = memoryReminders(undefined, true)
+    await r.configure({ enabled: true, reminder: '07:40', deadman: '09:00' }, ['2026-11-28'], ['2026-11-30:2026-11-28'])
+    const l = alarmLists([], [])
+    await r.configure({ enabled: true, reminder: '07:40', deadman: '09:00' }, l.dates, l.followups)
+    expect(r.dates()).toEqual(['2026-11-28'])
+    expect(r.followups()).toEqual(['2026-11-30:2026-11-28'])
   })
 })

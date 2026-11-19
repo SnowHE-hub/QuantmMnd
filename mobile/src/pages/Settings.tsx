@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { selfCheckText, type SelfCheckResult } from '../app/selfCheck'
-import { DEFAULT_REMINDERS, settingsError, type ReminderSettings } from '../app/reminders'
+import { DEFAULT_REMINDERS, alarmLists, settingsError, type ReminderSettings } from '../app/reminders'
 import { beijingDate, summarize, type UsageLog } from '../app/usage'
 import { FixedStatement } from '../components/FixedStatement'
 import { PageHead, Row, SecTitle } from '../components/layout'
@@ -60,7 +60,9 @@ function RemindersBlock({ reminders, dates, followups }: { reminders: Reminders;
       return
     }
     try {
-      let s = await reminders.configure(draft, dates(), followups?.())
+      // 手上没有日历时不交名单（P3-1）：原生保留原来的，不会把空名单当成"每天都提醒"
+      const l = alarmLists(dates(), followups?.())
+      let s = await reminders.configure(draft, l.dates, l.followups)
       // 打开提醒而系统还不让发通知：这时才问一次
       if (draft.enabled && !s.notificationsAllowed) s = await reminders.requestPermission()
       setSt(s)
