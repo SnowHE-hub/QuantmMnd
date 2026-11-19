@@ -555,4 +555,21 @@ describe('Judge P3-4：演示页的类名不进正式 CSS', () => {
     const globs = Array.from(content.matchAll(/'([^']+)'/g)).map((m) => m[1])
     expect(globs).toEqual(['./index.html', './src/**/*.{ts,tsx}', '!./src/demo/**'])
   })
+  it('演示页只用应用里已经有的类名（tailwind 不扫 src/demo/，自己独有的类名在开发服务器上也不会生成样式）', () => {
+    const demo = readFileSync(join(root, 'src', 'demo', 'ChartDemo.tsx'), 'utf8')
+    const used = new Set(Array.from(demo.matchAll(/className="([^"]+)"/g)).flatMap((m) => m[1].split(/\s+/)))
+    let app = readFileSync(join(root, 'index.html'), 'utf8')
+    const walk = (dir: string) => {
+      for (const n of readdirSync(dir)) {
+        const f = join(dir, n)
+        if (statSync(f).isDirectory()) {
+          if (n !== 'demo') walk(f)
+        } else if (/\.tsx?$/.test(n)) app += readFileSync(f, 'utf8')
+      }
+    }
+    walk(join(root, 'src'))
+    const esc = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const missing = Array.from(used).filter((c) => !new RegExp(`(?<![\\w-])${esc(c)}(?![\\w-])`).test(app))
+    expect(missing).toEqual([])
+  })
 })
