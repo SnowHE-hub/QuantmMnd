@@ -4,7 +4,8 @@
 // 字号只有 t1–t5 加 micro 六项（fontSize 也是整个换掉）；字重只有 400、500（font-medium）、600（t1、t2 自带）。
 const v = (name) => `var(--${name})`
 export default {
-  content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // src/demo/ 是开发用的演示页，不进正式包；它的类名也不该进正式 CSS（Judge P3-4）
+  content: ['./index.html', './src/**/*.{ts,tsx}', '!./src/demo/**'],
   theme: {
     colors: {
       transparent: 'transparent',

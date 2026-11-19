@@ -547,3 +547,12 @@ describe('Judge P3-3：y 刻度在极端区间也是 4–5 条', () => {
     expect(bad.slice(0, 10)).toEqual([])
   })
 })
+
+describe('Judge P3-4：演示页的类名不进正式 CSS', () => {
+  it('Tailwind 的 content 排除 src/demo/', () => {
+    const cfg = readFileSync(join(root, 'tailwind.config.js'), 'utf8')
+    const content = /^\s*content:\s*\[([^\]]*)\]/m.exec(cfg)![1]
+    const globs = Array.from(content.matchAll(/'([^']+)'/g)).map((m) => m[1])
+    expect(globs).toEqual(['./index.html', './src/**/*.{ts,tsx}', '!./src/demo/**'])
+  })
+})
