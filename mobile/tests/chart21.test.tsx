@@ -375,3 +375,53 @@ describe('A13、A14：深浅两套；演示页不进正式包', () => {
     expect(hits).toEqual([])
   })
 })
+
+describe('Judge P2-1：读数的列对齐（整个读数共用一套列宽）', () => {
+  it('表头和每一行都直接放进同一个 grid（行外层是 display: contents），每行的格数相同；基准那一行的数在"账户"列', () => {
+    render(
+      <Readout
+        dates={DATES}
+        series={SERIES}
+        index={null}
+        head={['账户', '对照']}
+        rows={[
+          { key: 'r1', name: '一档', cells: ['a1', 'c1'] },
+          { key: 'r2', name: '二档', cells: ['a2'] },
+          { key: 'r3', name: '基准', cells: ['bm'] },
+        ]}
+        format={fmt}
+        testId="ro"
+      />,
+    )
+    const ro = screen.getByTestId('ro')
+    const grids = ro.querySelectorAll('[data-readout-grid]')
+    expect(grids).toHaveLength(1)
+    const grid = grids[0] as HTMLElement
+    expect(grid.className).toMatch(/(^|\s)grid(\s|$)/)
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 1fr) repeat(2, auto)')
+    const wrappers = [within(ro).getByTestId('ro-head'), ...within(ro).getAllByTestId(/^ro-row-/)]
+    expect(Array.from(grid.children)).toEqual(wrappers)
+    for (const w of wrappers) {
+      expect(w.className).toMatch(/(^|\s)contents(\s|$)/)
+      // 名字一格 + 两列数
+      expect([w.getAttribute('data-testid'), w.children.length]).toEqual([w.getAttribute('data-testid'), 3])
+      // 不再各行自己一个 grid
+      expect(w.className).not.toMatch(/(^|\s)grid(\s|$)/)
+      expect(w.getAttribute('style')).toBeNull()
+    }
+    // 每个数值格最近的 grid 祖先就是这一个
+    for (const k of ['a1', 'c1', 'a2', 'bm']) expect(within(ro).getByTestId(`ro-${k}`).closest('[data-readout-grid]')).toBe(grid)
+    // 基准的数落在第 2 格（账户列），第 3 格是空的
+    const bm = within(ro).getByTestId('ro-row-r3')
+    expect(bm.children[1].textContent).toBe(fmt(last(SERIES[3])))
+    expect(bm.children[2].textContent).toBe('')
+  })
+  it('不给表头时也一样：一个 grid，各行格数相同', () => {
+    chart()
+    const ro = screen.getByTestId('demo-readout')
+    const grid = ro.querySelector('[data-readout-grid]') as HTMLElement
+    const rows = within(ro).getAllByTestId(/^demo-readout-row-/)
+    expect(Array.from(grid.children)).toEqual(rows)
+    for (const r of rows) expect([r.className.includes('contents'), r.children.length]).toEqual([true, 2])
+  })
+})

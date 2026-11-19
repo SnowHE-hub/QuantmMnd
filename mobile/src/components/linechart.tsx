@@ -346,41 +346,45 @@ export function Readout({
         {dates.length ? dayText(dates[i]) : '—'}
         {index === null ? ' · 最新' : ''}
       </div>
-      {head ? (
-        <div data-testid={`${testId}-head`} className="mt-1 grid gap-x-4 text-faint" style={grid}>
-          <span />
-          {Array.from({ length: cols }, (_, k) => (
-            <span key={k} className="text-right">
-              {head[k] ?? ''}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {list.map((r) => {
-        const first = byKey.get(r.cells[0])
-        return (
-          <div key={r.key} data-testid={`${testId}-row-${r.key}`} className="mt-0.5 grid items-center gap-x-4 text-ink" style={grid}>
-            <span className="flex min-w-0 items-center">
-              {first ? <LineSwatch s={first} /> : null}
-              <span className="truncate">{r.name}</span>
-            </span>
-            {Array.from({ length: cols }, (_, k) => {
-              const ck = r.cells[k]
-              const s = ck ? byKey.get(ck) : undefined
-              return (
-                <span key={k} className="flex items-center justify-end">
-                  {s && k > 0 ? <LineSwatch s={s} /> : null}
-                  {ck ? (
-                    <span data-testid={`${testId}-${ck}`} className="text-ink">
-                      {value(ck)}
-                    </span>
-                  ) : null}
-                </span>
-              )
-            })}
+      {/* 整个读数只用一个 grid：表头和每一行的外层是 display: contents，单元格直接排进这一个 grid，
+          所以同一列在每一行都一样宽，表头和数值上下对齐（Judge P2-1）。不用 subgrid：目标 WebView 是 chrome87 */}
+      <div data-readout-grid className="mt-1 grid items-center gap-x-4 gap-y-0.5" style={grid}>
+        {head ? (
+          <div data-testid={`${testId}-head`} className="contents text-faint">
+            <span />
+            {Array.from({ length: cols }, (_, k) => (
+              <span key={k} className="text-right">
+                {head[k] ?? ''}
+              </span>
+            ))}
           </div>
-        )
-      })}
+        ) : null}
+        {list.map((r) => {
+          const first = byKey.get(r.cells[0])
+          return (
+            <div key={r.key} data-testid={`${testId}-row-${r.key}`} className="contents text-ink">
+              <span className="flex min-w-0 items-center">
+                {first ? <LineSwatch s={first} /> : null}
+                <span className="truncate">{r.name}</span>
+              </span>
+              {Array.from({ length: cols }, (_, k) => {
+                const ck = r.cells[k]
+                const s = ck ? byKey.get(ck) : undefined
+                return (
+                  <span key={k} className="flex items-center justify-end">
+                    {s && k > 0 ? <LineSwatch s={s} /> : null}
+                    {ck ? (
+                      <span data-testid={`${testId}-${ck}`} className="text-ink">
+                        {value(ck)}
+                      </span>
+                    ) : null}
+                  </span>
+                )
+              })}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
