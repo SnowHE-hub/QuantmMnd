@@ -77,8 +77,38 @@ export function yScale(values: (number | null)[], top: number, bottom: number, i
     const r = fit(c)
     if (r.ok) return { y: r.y, ticks: r.ticks }
   }
-  const r = fit(4)
-  return { y: r.y, ticks: r.ticks }
+  // d3 的几种刻度数都凑不出 4–5 条（它的步长只有 1、2、5 乘 10 的幂）：手算（Judge P3-3）
+  const t = niceTicks(lo, hi)
+  return { y: scaleLinear().domain([t[0], t[t.length - 1]]).range([bottom, top]), ticks: t }
+}
+
+/**
+ * 手算 4–5 条取整刻度：从细到粗试 1、2、2.5、5 乘 10 的幂，取第一个刻度数不超过 5 的步长；
+ * 不足 4 条时上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条。
+ * 刻度值按"整数 × 尾数 ÷ 10 的幂"算，免得出现 0.30000000000000004 这种尾巴。
+ */
+export function niceTicks(lo: number, hi: number): number[] {
+  const span = hi - lo
+  const MANT = [10, 20, 25, 50]
+  let e = Math.floor(Math.log10(span / 5)) - 1
+  for (let guard = 0; guard < 40; guard++, e++) {
+    for (const m of MANT) {
+      // 步长 = m × 10^(e − 1)
+      const val = (k: number) => (e - 1 >= 0 ? k * m * Math.pow(10, e - 1) : (k * m) / Math.pow(10, 1 - e))
+      const step = val(1)
+      let a = Math.floor(lo / step + 1e-9)
+      let b = Math.ceil(hi / step - 1e-9)
+      if (b - a + 1 > 5) continue
+      let up = true
+      while (b - a + 1 < 4) {
+        if (up || (lo >= 0 && val(a - 1) < 0)) b++
+        else a--
+        up = !up
+      }
+      return Array.from({ length: b - a + 1 }, (_, i) => val(a + i))
+    }
+  }
+  return [lo, lo + span / 3, lo + (2 * span) / 3, hi]
 }
 
 /** 手指的横坐标吸附到最近的日期下标（不需要对准哪条线）；越界取两端 */

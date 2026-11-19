@@ -489,3 +489,61 @@ describe('Judge P3-2：竖向滑动不会选中某天；pointercancel 立即回�
     expect(readoutDate()).toBe(`${DATES[6].slice(5)} 周四`)
   })
 })
+
+describe('Judge P3-3：y 刻度在极端区间也是 4–5 条', () => {
+  /** 一组值的刻度是否合格：4–5 条、等步长、取整（步长是 1、2、2.5、5 乘 10 的幂）、覆盖数据、刻度落在域的两端 */
+  function problems(vals: number[], include: number[] = []): string | null {
+    const { y, ticks } = yScale(vals, 8, 180, include)
+    const [d0, d1] = y.domain()
+    const all = [...vals, ...include]
+    const lo = Math.min(...all)
+    const hi = Math.max(...all)
+    if (ticks.length < 4 || ticks.length > 5) return `条数 ${ticks.length}`
+    const step = ticks[1] - ticks[0]
+    if (!(step > 0)) return '步长不是正数'
+    // 容差：步长的百万分之一，加上数值本身的浮点误差（1000 附近、步长 1e-9 这种区间，浮点就只有这么准）
+    const tol = (v: number) => step * 1e-6 + Math.abs(v) * 1e-14
+    for (let i = 2; i < ticks.length; i++) if (Math.abs(ticks[i] - ticks[i - 1] - step) > tol(ticks[i])) return '步长不等'
+    const p = Math.pow(10, Math.floor(Math.log10(step) + 1e-9))
+    const m = step / p
+    if (![1, 2, 2.5, 5, 10].some((k) => Math.abs(m - k) < 1e-3)) return `步长不取整 ${step}`
+    if (d0 > lo + tol(lo) || d1 < hi - tol(hi)) return '没覆盖数据'
+    if (Math.abs(ticks[0] - d0) > tol(d0) || Math.abs(ticks[ticks.length - 1] - d1) > tol(d1)) return '刻度不在两端'
+    if (y(d1) !== 8 || y(d0) !== 180) return '范围不对'
+    return null
+  }
+  it('很窄、跨零、全相等、全是 0、很宽、很小的负区间', () => {
+    const cases: [number[], number[]?][] = [
+      [[1.00001, 1.00002]],
+      [[1.00001, 1.00002], [1]],
+      [[-0.3, 0.7]],
+      [[-0.0004, 0.0009]],
+      [[1, 1, 1]],
+      [[1, 1, 1], [1]],
+      [[0, 0]],
+      [[0, 0], [0]],
+      [[-5, -5]],
+      [[0, 1e6]],
+      [[-1e6, 3e5]],
+      [[-0.0001, 0]],
+      [[-2.66, 0], [0]],
+      [[0.9871, 1.0431], [1]],
+      [[99.99, 100.01]],
+    ]
+    for (const [vals, inc] of cases) expect([vals, inc, problems(vals, inc)]).toEqual([vals, inc, null])
+  })
+  it('按起点和宽度扫过几千组区间，每组都合格', () => {
+    const bad: string[] = []
+    const starts = [-1000, -3.7, -1, -0.013, 0, 0.0004, 0.98, 1, 7, 123.4, 9999]
+    const mults = [1, 1.1, 1.3, 1.5, 1.7, 2, 2.2, 2.5, 3, 3.3, 3.7, 4, 4.5, 5, 6, 7, 8, 9]
+    for (const lo of starts)
+      for (let e = -6; e <= 6; e++)
+        for (const k of mults)
+          for (const inc of [[], [0], [1]]) {
+            const vals = [lo, lo + k * Math.pow(10, e)]
+            const p = problems(vals, inc)
+            if (p) bad.push(`${vals.join('~')} 含 ${inc.join(',') || '无'}：${p}`)
+          }
+    expect(bad.slice(0, 10)).toEqual([])
+  })
+})
