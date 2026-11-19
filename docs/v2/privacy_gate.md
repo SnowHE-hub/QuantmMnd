@@ -240,7 +240,7 @@ B10 拦下的例子：`资金，853492 点`（隔着逗号）、`资金` 后面�
 - 29.8.4：`test_p29_r2_bare_numbers_with_punctuation_before_the_unit_block`（12 个，`09423f7` 上 11 个失败）、`test_p29_r2_bare_codes_dates_and_ids_still_pass`（13 个）；
 - 29.8.1 的裁定各钉一条：`test_p29_r2_margin_evidence_id_generator_writes_a_dashed_date`（小的假 lake 调 Line A 的 `flow_snapshot`）、`test_p29_r2_added_labels_stay_out_of_the_bare_code_rule`（6 个）、`test_p29_r2_forms_ruled_as_not_amounts_or_left_alone_pass`（12 个）、`test_p29_r2_recommended_wording_for_generated_text`；这几条锁的是现状，在 `09423f7` 上也通过；
 - 29.8.8：`test_p29_r2_magnitude_scrub_after_a_colon_or_equals_takes_the_code`（10 个）：在 `09423f7`、`2cde443` 上都通过，变异 M03 下 10 个全失败。
-- 变异：`mutate.py` 53 个（29.7 的 38 个加 29.8.2 到 29.8.4 的 15 个）。在 `2cde443` 上 52 个被杀、M03 存活（见预登记 29.8.8）；补测试之后在 `baa1888` 上的结果见《决策账本》说明 2.14。
+- 变异：`mutate.py` 53 个（29.7 的 38 个加 29.8.2 到 29.8.4 的 15 个）。在 `2cde443` 上 52 个被杀、M03 存活（见预登记 29.8.8）；补测试之后在 `baa1888` 上 53 个全部被杀（《决策账本》说明 2.14）。
 
 事后改动 29.7（`tests/v2/test_decision_ledger.py`，名字带 `p29_p3_`，26 个测试函数，参数展开后 270 条；其中 217 条（加上改了参数的旧测试共 222 条）在 `7e359c1` 的代码上失败，每条 P3 至少一条；变异 38 个全部有测试抓住，`~/c3_scratch/p29fix/mutate.py`）：
 - P3-1：`test_p29_p3_1_scrub_takes_the_number_together_with_the_magnitude_unit`（25 个写法，值和冻结形状的整棵树）、`test_p29_p3_1_exact_scrub_results_and_what_stays`、`test_p29_p3_1_invisible_and_fullwidth_forms_leave_no_number`、`test_p29_p3_1_unit_table_has_the_compound_units_longest_first`；
