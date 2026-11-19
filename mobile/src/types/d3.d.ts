@@ -1,6 +1,7 @@
 // d3-scale 4.0.3、d3-shape 3.2.1 里用到的那几个函数的类型（设计第二轮批次 2.1，规格 5.7）。
 // 没有装 @types/d3-scale、@types/d3-shape（不在批准下载的范围里），这里只声明实际用到的部分：
-// scaleLinear 的 domain、range、nice、ticks 和取值；line 的 x、y、defined 和生成路径。
+// scaleLinear 的 domain、range 和取值；line 的 x、y、defined 和生成路径。
+// 批次 2.2（D22）起刻度不再由 d3 的 nice 决定，nice、ticks 的声明随之去掉。
 
 declare module 'd3-scale' {
   export interface ScaleLinear {
@@ -9,8 +10,6 @@ declare module 'd3-scale' {
     domain(d: [number, number]): ScaleLinear
     range(): [number, number]
     range(r: [number, number]): ScaleLinear
-    nice(count?: number): ScaleLinear
-    ticks(count?: number): number[]
   }
   export function scaleLinear(): ScaleLinear
 }

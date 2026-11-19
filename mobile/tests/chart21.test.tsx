@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { scaleLinear } from 'd3-scale'
 import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
@@ -599,16 +598,16 @@ describe('Judge P3-4：演示页的类名不进正式 CSS', () => {
 describe('Judge P3-6：niceTicks 的补格（直接调用）', () => {
   it('第一档合适的步长只出 2 条时补到 4 条：非负数据只往上补，不补出负刻度', () => {
     // 尾数只给 10、50（相邻差 5 倍）：0–4.2 用步长 1 是 6 条，太多；步长 5 只有 0、5 两条，要补
-    expect(niceTicks(0, 4.2, [10, 50])).toEqual([0, 5, 10, 15])
+    expect(niceTicks(0, 4.2, undefined, [10, 50])).toEqual([0, 5, 10, 15])
     // 往下补会到 −5：数据都不小于 0，改成往上补
-    expect(niceTicks(0.1, 4.2, [10, 50])).toEqual([0, 5, 10, 15])
+    expect(niceTicks(0.1, 4.2, undefined, [10, 50])).toEqual([0, 5, 10, 15])
     // 往下补到 0 可以（不是负数）
-    expect(niceTicks(5.1, 9.8, [10, 50])).toEqual([0, 5, 10, 15])
+    expect(niceTicks(5.1, 9.8, undefined, [10, 50])).toEqual([0, 5, 10, 15])
   })
   it('有负数时上下交替补：先往上一格，再往下一格', () => {
-    expect(niceTicks(-4.9, -0.2, [10, 50])).toEqual([-10, -5, 0, 5])
+    expect(niceTicks(-4.9, -0.2, undefined, [10, 50])).toEqual([-10, -5, 0, 5])
     // 只差一格的时候只往上补
-    expect(niceTicks(-2.1, 2.1, [10, 50])).toEqual([-5, 0, 5, 10])
+    expect(niceTicks(-2.1, 2.1, undefined, [10, 50])).toEqual([-5, 0, 5, 10])
   })
   it('默认尾数（10、20、25、50）下补格走不到：结果总是紧贴数据的那一档（首尾就是 floor、ceil 出来的刻度）', () => {
     const loose: string[] = []
@@ -634,56 +633,162 @@ describe('Judge P3-6：niceTicks 的补格（直接调用）', () => {
   })
 })
 
-describe('Judge P3-7：yScale 用的是默认尾数（1、2、2.5、5）', () => {
-  const MANTS = [1, 2, 2.5, 5, 10]
-  /** 步长按 1、2、2.5、5 × 10 的幂取最近的那个（去掉相减的浮点误差），并返回它和最近候选的相对偏差 */
-  function snap(d: number): { step: number; off: number } {
-    const p10 = Math.pow(10, Math.floor(Math.log10(d)))
-    const step = MANTS.map((m) => m * p10).reduce((a, b) => (Math.abs(b - d) < Math.abs(a - d) ? b : a))
-    return { step, off: Math.abs(step - d) / step }
-  }
-  it('扫一批区间：d3 凑不出 4–5 条、走手算的那些，首尾刻度就是按默认步长对数据 floor、ceil 出来的两个（紧贴数据，没有补格）', () => {
-    // 判断 d3 这一步凑不凑得出来：照 yScale 里的做法试 4、3、5、2、6 几种刻度数
-    const d3ok = (a: number, b: number) =>
-      [4, 3, 5, 2, 6].some((c) => {
-        const y = scaleLinear().domain([a, b]).range([180, 8]).nice(c)
-        const t = y.ticks(c)
-        const [d0, d1] = y.domain()
-        return t.length >= 4 && t.length <= 5 && Math.abs(t[0] - d0) < 1e-9 && Math.abs(t[t.length - 1] - d1) < 1e-9
-      })
-    const bad: string[] = []
-    let fallback = 0
-    for (const lo of [-1000, -3.7, -1, -0.013, 0, 0.0004, 0.98, 1, 7, 123.4]) {
-      for (let e = -5; e <= 5; e++) {
-        for (const k of [1, 1.1, 1.5, 2, 2.5, 3, 3.3, 4, 4.5, 5, 6, 7, 8, 9]) {
-          for (const inc of [[], [0], [1]]) {
-            const hi = lo + k * Math.pow(10, e)
-            const all = [lo, hi, ...inc]
-            const a = Math.min(...all)
-            const b = Math.max(...all)
-            if (Math.abs(a) / (b - a) > 1e5 || d3ok(a, b)) continue
-            fallback++
-            const { ticks } = yScale([lo, hi], 8, 180, inc)
-            const { step, off } = snap(ticks[1] - ticks[0])
-            const tol = step * 1e-6 + Math.max(Math.abs(a), Math.abs(b)) * 1e-13
-            const tight = Math.abs(ticks[0] - Math.floor(a / step + 1e-9) * step) <= tol && Math.abs(ticks[ticks.length - 1] - Math.ceil(b / step - 1e-9) * step) <= tol
-            if (off > 1e-6 || !tight || ticks.length < 4 || ticks.length > 5) bad.push(`${a}~${b}: ${ticks.join(',')}`)
-          }
-        }
+describe('D22：y 刻度紧贴数据；步长不超过标签的小数位；d3 的 nice 不再决定刻度', () => {
+  const MANTS = [1, 2, 2.5, 5]
+  /** 步长取最近的 {1, 2, 2.5, 5} × 10^k，返回尾数、步长和偏差 */
+  function snap(d: number): { m: number; step: number; off: number } {
+    let best = { m: 1, step: 1, off: Infinity }
+    for (let e = -14; e <= 14; e++)
+      for (const m of MANTS) {
+        const step = m * Math.pow(10, e)
+        const off = Math.abs(step - d) / step
+        if (off < best.off) best = { m, step, off }
       }
+    return best
+  }
+  /** 这个步长写出来要几位小数 */
+  const need = (m: number, step: number) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + (m === 2.5 ? 1 : 0))
+  /** 比这个步长细一档、并且小数位允许的步长；没有就是 null */
+  function finer(m: number, step: number, dec: number): { m: number; step: number } | null {
+    let cm = m
+    let cs = step
+    for (let i = 0; i < 4; i++) {
+      const k = MANTS.indexOf(cm)
+      if (k === 0) {
+        cm = 5
+        cs = cs / 2
+      } else {
+        cs = (cs / cm) * MANTS[k - 1]
+        cm = MANTS[k - 1]
+      }
+      if (need(cm, cs) <= dec) return { m: cm, step: cs }
+      if (need(cm, cs) > dec + 1) return null
     }
-    // 扫描里确实有不少区间要走手算，这条用例才有意义
-    expect(fallback).toBeGreaterThan(20)
-    expect(bad.slice(0, 5)).toEqual([])
-  })
-  it('d3 凑不出 4–5 条、要手算的区间：−1000 到 0 是步长 250 的五条（只有尾数 2.5 给得出来）', () => {
-    expect(yScale([-1000, -999.999999], 8, 180, [0]).ticks).toEqual([-1000, -750, -500, -250, 0])
+    return null
+  }
+  const tightCount = (a: number, b: number, step: number) => Math.ceil(b / step - 1e-9) - Math.floor(a / step + 1e-9) + 1
+  /** 一组的问题；没有就是 null */
+  function problems(vals: number[], include: number[], dec: number): string | null {
+    const { y, ticks } = yScale(vals, 8, 180, include, dec)
+    const all = [...vals, ...include]
+    let a = Math.min(...all)
+    let b = Math.max(...all)
+    if (a === b) {
+      const pad = Math.abs(a) * 0.01 || 0.01
+      a -= pad
+      b += pad
+    }
+    if (ticks.length < 4 || ticks.length > 5) return `条数 ${ticks.length}`
+    const { m, step, off } = snap(ticks[1] - ticks[0])
+    const tol = step * 1e-6 + Math.max(Math.abs(a), Math.abs(b)) * 1e-13
+    if (off > 1e-6) return `步长不取整 ${ticks[1] - ticks[0]}`
+    for (let i = 2; i < ticks.length; i++) if (Math.abs(ticks[i] - ticks[i - 1] - step) > tol) return '步长不等'
+    if (need(m, step) > dec) return `步长 ${step} 要的小数位比标签多`
+    const [d0, d1] = y.domain()
+    if (Math.abs(d0 - ticks[0]) > tol || Math.abs(d1 - ticks[ticks.length - 1]) > tol) return '域不是首尾刻度'
+    const lo = Math.floor(a / step + 1e-9) * step
+    const hi = Math.ceil(b / step - 1e-9) * step
+    if (tightCount(a, b, step) >= 4) {
+      if (Math.abs(ticks[0] - lo) > tol || Math.abs(ticks[ticks.length - 1] - hi) > tol) return `没紧贴 ${ticks.join(',')}`
+    } else {
+      if (ticks.length !== 4) return '补格不是正好补到 4 条'
+      if (ticks[0] > a + tol || ticks[3] < b - tol) return '没包住数据'
+      if (a >= 0 && ticks[0] < -tol) return '非负数据补出了负刻度'
+    }
+    const f = finer(m, step, dec)
+    if (f && tightCount(a, b, f.step) <= 5) return `不是最细的步长（${f.step} 也行）`
+    return null
+  }
+
+  it('D1：具体例子', () => {
+    // 净值 0.9604–1.0402 含 1.0：两位小数时 0.025 不能用，0.02 紧贴是 6 条，只能 0.05 再补一档（D22 允许）
+    expect(yScale([0.9604, 1.0402], 8, 180, [1], 2).ticks).toEqual([0.95, 1, 1.05, 1.1])
+    expect(yScale([0.9604, 1.0402], 8, 180, [1], 3).ticks).toEqual([0.95, 0.975, 1, 1.025, 1.05])
+    expect(yScale([-3.7, 4.3], 8, 180, [], 2).ticks).toEqual([-5, -2.5, 0, 2.5, 5])
+    expect(yScale([-3.7, 4.3], 8, 180, [], 1).ticks).toEqual([-5, -2.5, 0, 2.5, 5])
+    // 整数标签：2.5 不能用，2 紧贴是 6 条，只能 5 再补一档
+    expect(yScale([-3.7, 4.3], 8, 180, [], 0).ticks).toEqual([-5, 0, 5, 10])
     expect(yScale([-1000, 0], 8, 180).ticks).toEqual([-1000, -750, -500, -250, 0])
+    expect(yScale([-1000, -999.999999], 8, 180, [0]).ticks).toEqual([-1000, -750, -500, -250, 0])
+    // 默认是两位小数
+    expect(yScale([0.9604, 1.0402], 8, 180, [1]).ticks).toEqual([0.95, 1, 1.05, 1.1])
   })
-  it('源码：niceTicks 只在 yScale 里调用一次，只传两个参数（不传测试用的尾数）', () => {
+
+  it('D2：扫描几千组区间，标签 0–3 位小数，每组都紧贴、步长合格、是最细的', () => {
+    const bad: string[] = []
+    let n = 0
+    for (const lo of [-1000, -3.7, -1, -0.013, 0, 0.0004, 0.98, 1, 7, 123.4, 0.9604])
+      for (let e = -5; e <= 6; e++)
+        for (const k of [1, 1.1, 1.5, 2, 2.5, 3, 3.3, 4, 4.5, 5, 6, 7, 8, 9])
+          for (const inc of [[], [0], [1]])
+            for (const dec of [0, 1, 2, 3]) {
+              const vals = [lo, lo + k * Math.pow(10, e)]
+              const all = [...vals, ...inc]
+              if (Math.abs(Math.min(...all)) / (Math.max(...all) - Math.min(...all)) > 1e7) continue
+              n++
+              const p = problems(vals, inc, dec)
+              if (p) bad.push(`${vals.join('~')} 含 ${inc.join(',') || '无'}，${dec} 位：${p}`)
+            }
+    expect(n).toBeGreaterThan(5000)
+    expect(bad.slice(0, 8)).toEqual([])
+  })
+
+  it('D3：原有的极端区间在 0–3 位小数下都合格', () => {
+    const cases: [number[], number[]][] = [
+      [[1.00001, 1.00002], []],
+      [[1.00001, 1.00002], [1]],
+      [[-0.3, 0.7], []],
+      [[-0.0004, 0.0009], []],
+      [[1, 1, 1], []],
+      [[1, 1, 1], [1]],
+      [[0, 0], []],
+      [[0, 0], [0]],
+      [[-5, -5], []],
+      [[0, 1e6], []],
+      [[-1e6, 3e5], []],
+      [[-0.0001, 0], []],
+      [[-2.66, 0], [0]],
+      [[0.9871, 1.0431], [1]],
+      [[99.99, 100.01], []],
+    ]
+    for (const [vals, inc] of cases) for (const dec of [0, 1, 2, 3]) expect([vals, inc, dec, problems(vals, inc, dec)]).toEqual([vals, inc, dec, null])
+  })
+
+  it('D4：图上的刻度标签：默认两位小数、互不相同；tickDecimals=0 时是整数', () => {
+    render(<LineChart dates={DATES.slice(0, 4)} series={[{ key: 'n', name: '甲', color: 's1', style: 'solid', values: [0.9604, 1.0, 1.0402, 1.01] }]} active={null} onActive={() => undefined} width={348} baseline={1} testId="d4" />)
+    const labels = Array.from(screen.getByTestId('d4-svg').querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
+    expect(labels).toEqual(['0.95', '1.00', '1.05', '1.10'])
+    document.body.innerHTML = ''
+    render(
+      <LineChart
+        dates={DATES.slice(0, 4)}
+        series={[{ key: 'p', name: '乙', color: 's1', style: 'solid', values: [-3.7, 1, 4.3, 2] }]}
+        active={null}
+        onActive={() => undefined}
+        width={348}
+        baseline={0}
+        tickDecimals={0}
+        tickFormat={(v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(0)}%`}
+        testId="d4"
+      />,
+    )
+    const pct = Array.from(screen.getByTestId('d4-svg').querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
+    expect(pct).toEqual(['−5%', '0%', '+5%', '+10%'])
+    // 两位小数的默认格式下，标签互不相同、都是两位小数
+    document.body.innerHTML = ''
+    chart()
+    const def = Array.from(svg().querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent!)
+    expect(new Set(def).size).toBe(def.length)
+    for (const l of def) expect(l).toMatch(/^-?\d+\.\d{2}$/)
+  })
+
+  it('D5：源码里 d3 只用来映射：没有 .nice(、.ticks(；niceTicks 只在 yScale 里调用一次，不带第四个参数（测试用的尾数）', () => {
     const src = readFileSync(join(root, 'src', 'components', 'linechart.tsx'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '')
-    const calls = Array.from(src.matchAll(/\bniceTicks\(([^)]*)\)/g)).map((m) => m[1].trim())
-    // 一个是函数定义的参数表，一个是 yScale 里的调用
-    expect(calls.filter((c) => !c.includes(':'))).toEqual(['lo, hi'])
+    expect(src).not.toMatch(/\.nice\(/)
+    expect(src).not.toMatch(/\.ticks\(/)
+    const calls = Array.from(src.matchAll(/\bniceTicks\(([^)]*)\)/g))
+      .map((m) => m[1].trim())
+      .filter((c) => !c.includes(':'))
+    expect(calls).toEqual(['lo, hi, decimals'])
   })
 })

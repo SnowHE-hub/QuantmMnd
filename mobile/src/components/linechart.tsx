@@ -41,7 +41,6 @@ const TICK = 'num fill-faint text-micro'
 const DEFAULT_WIDTH = 348
 
 const defaultFormat = (v: number) => v.toFixed(4)
-const defaultTick = (v: number) => v.toFixed(2)
 const isNum = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v)
 
 // ---------------------------------------------------------------------------- 坐标
@@ -54,10 +53,12 @@ export function xTickIndices(n: number): number[] {
 }
 
 /**
- * 一个 y 轴：取整刻度 4 到 5 条，等步长，刻度落在域的两端。top 是绘图区上沿（对最大值），bottom 是下沿。
+ * 一个 y 轴（D22）：刻度紧贴数据，取整，4 到 5 条，等步长；域就是首尾两个刻度。top 是绘图区上沿（对最大值），bottom 是下沿。
  * include：一定要落在域里的值（例如净值的 1.0、回撤的 0）。
+ * decimals：这张图刻度标签的小数位数（默认 2，和默认的标签格式一致）。不会选需要更多小数位的步长，标签格式不因刻度而变。
+ * d3 只用来做映射（scaleLinear），刻度不再由 d3 的 nice 决定。
  */
-export function yScale(values: (number | null)[], top: number, bottom: number, include: number[] = []): { y: ScaleLinear; ticks: number[] } {
+export function yScale(values: (number | null)[], top: number, bottom: number, include: number[] = [], decimals = 2): { y: ScaleLinear; ticks: number[] } {
   const all = [...values.filter(isNum), ...include]
   let lo = all.length ? Math.min(...all) : 0
   let hi = all.length ? Math.max(...all) : 1
@@ -66,36 +67,28 @@ export function yScale(values: (number | null)[], top: number, bottom: number, i
     lo -= pad
     hi += pad
   }
-  const fit = (c: number) => {
-    const y = scaleLinear().domain([lo, hi]).range([bottom, top]).nice(c)
-    const ticks = y.ticks(c)
-    const [d0, d1] = y.domain()
-    const ends = ticks.length > 0 && Math.abs(ticks[0] - d0) < 1e-9 && Math.abs(ticks[ticks.length - 1] - d1) < 1e-9
-    return { y, ticks, ok: ends && ticks.length >= 4 && ticks.length <= 5 }
-  }
-  for (const c of [4, 3, 5, 2, 6]) {
-    const r = fit(c)
-    if (r.ok) return { y: r.y, ticks: r.ticks }
-  }
-  // d3 的几种刻度数都凑不出 4–5 条（它的步长只有 1、2、5 乘 10 的幂）：手算（Judge P3-3）
-  const t = niceTicks(lo, hi)
+  const t = niceTicks(lo, hi, decimals)
   return { y: scaleLinear().domain([t[0], t[t.length - 1]]).range([bottom, top]), ticks: t }
 }
 
 /**
- * 手算 4–5 条取整刻度：从细到粗试 1、2、2.5、5 乘 10 的幂，取第一个刻度数不超过 5 的步长；
- * 不足 4 条时上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条。
+ * 取整刻度（D22）：从细到粗试 1、2、2.5、5 乘 10 的幂，取第一个"紧贴数据时刻度数不超过 5"的步长，
+ * 首尾就是按这个步长对数据 floor、ceil 的结果。
+ * decimals：标签的小数位数；需要更多小数位的步长跳过（两位小数时 0.025 不用；整数标签时 2.5 不用）。不传就不限制。
+ * 凑不出 4 条时上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条；这时允许多出一档（D22）。
  * 刻度值按"整数 × 尾数 ÷ 10 的幂"算，免得出现 0.30000000000000004 这种尾巴。
- *
- * 补格是兜底：默认的尾数 10、20、25、50 相邻两档最多差 2 倍，某一档出 6 条以上时下一档至少还有 4 条，
- * 所以默认情况下走不到补格。mantissas 只给测试用（例如 [10, 50]，相邻差 5 倍），好让补格这一支能被直接测到；应用里不传。
+ * mantissas 只给测试用（例如 [10, 50]，好让补格一定走到）；应用里不传。
  */
-export function niceTicks(lo: number, hi: number, mantissas: number[] = [10, 20, 25, 50]): number[] {
+export function niceTicks(lo: number, hi: number, decimals?: number, mantissas: number[] = [10, 20, 25, 50]): number[] {
   const span = hi - lo
   let e = Math.floor(Math.log10(span / 5)) - 1
-  for (let guard = 0; guard < 40; guard++, e++) {
+  // 步长至少是 10^(−decimals)：更细的写不出来，不用试
+  if (decimals !== undefined) e = Math.max(e, -decimals)
+  for (let guard = 0; guard < 60; guard++, e++) {
     for (const m of mantissas) {
-      // 步长 = m × 10^(e − 1)
+      // 步长 = m × 10^(e − 1)；写出来要的小数位 = max(0, 1 − e)，m 末尾有 0 时少一位
+      const places = e - 1 >= 0 ? 0 : 1 - e - (m % 10 === 0 ? 1 : 0)
+      if (decimals !== undefined && places > decimals) continue
       const val = (k: number) => (e - 1 >= 0 ? k * m * Math.pow(10, e - 1) : (k * m) / Math.pow(10, 1 - e))
       const step = val(1)
       let a = Math.floor(lo / step + 1e-9)
@@ -156,7 +149,8 @@ export function LineChart({
   height = 172,
   width,
   baseline,
-  tickFormat = defaultTick,
+  tickDecimals = 2,
+  tickFormat = (v: number) => v.toFixed(tickDecimals),
   label,
   valueFormat = defaultFormat,
   testId = 'chart',
@@ -174,6 +168,8 @@ export function LineChart({
   width?: number
   /** 参考线（净值的 1.0、涨跌幅的 0）：axis 色；也一定落在 y 轴的域里 */
   baseline?: number
+  /** 刻度标签的小数位数（默认 2）。给了 tickFormat 时要给和它一致的位数：y 轴不会选需要更多小数位的步长（D22） */
+  tickDecimals?: number
   tickFormat?: (v: number) => string
   /** 读屏的一句话摘要；不给就由各系列最新值拼出 */
   label?: string
@@ -207,6 +203,7 @@ export function LineChart({
     top,
     bottom,
     baseline === undefined ? [] : [baseline],
+    tickDecimals,
   )
   const path = line<number | null>()
     .defined((v) => isNum(v))
@@ -501,6 +498,7 @@ export function SeriesChart({
   height,
   width,
   valueFormat = defaultFormat,
+  tickDecimals,
   tickFormat,
   label,
   head,
@@ -514,6 +512,8 @@ export function SeriesChart({
   height?: number
   width?: number
   valueFormat?: (v: number) => string
+  /** 刻度标签的小数位数，见 LineChart */
+  tickDecimals?: number
   tickFormat?: (v: number) => string
   label?: string
   head?: string[]
@@ -556,7 +556,7 @@ export function SeriesChart({
       <Readout dates={dates} series={series} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
       {dates.length >= 2 ? (
         <div className="mt-2">
-          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} tickFormat={tickFormat} label={label} valueFormat={valueFormat} testId={testId} />
+          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} tickDecimals={tickDecimals} tickFormat={tickFormat} label={label} valueFormat={valueFormat} testId={testId} />
         </div>
       ) : null}
       <ChartTable dates={dates} series={tableKeys ? tableKeys.map((k) => series.find((s) => s.key === k)).filter((s): s is ChartSeries => s !== undefined) : series} format={valueFormat} testId={`${testId}-numbers`} />
