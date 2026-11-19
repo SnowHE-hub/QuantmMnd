@@ -59,10 +59,13 @@ async function pairThroughUi() {
   fireEvent.click(screen.getByTestId('pair-submit'))
   await settle(80)
   // 整套测试一起跑、机器忙的时候 80 毫秒不一定够走完同步（C12 起同步末尾多一步金额）：
-  // 等到假网关连续 3 次查看都没有新请求，再往下
+  // 等到假网关连续 3 次查看都没有新请求，再往下。
+  // P3-15（合入客户端后在两个克隆同时跑全量时复现过）：只看"没有新请求"不够，同步途中手机自己在算的时候也没有请求，
+  // 机器忙时这段空档会超过 60 毫秒。所以还要等快照落了地（同步成功的标志），最多仍是 3 秒
+  const synced = () => plat.store.names().includes('snapshot')
   let last = -1
   let still = 0
-  for (let i = 0; i < 150 && still < 3; i++) {
+  for (let i = 0; i < 150 && (still < 3 || !synced()); i++) {
     const n = gw.requests.length
     still = n === last ? still + 1 : 0
     last = n

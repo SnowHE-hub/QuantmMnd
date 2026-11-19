@@ -182,7 +182,8 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     const f = flaky(inner)
     const parkedStore = memList<Parked>()
     f.failAct(2, () => relay(404))
-    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [200] }))
     await tick(5)
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
@@ -202,7 +203,8 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     const f = flaky(inner)
     const parkedStore = memList<Parked>()
     f.failAct(STUCK_AFTER, () => new GatewayError(422, '卡片编号或所见版本的格式不对', null, true))
-    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [200] }))
     await tick(5)
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
@@ -1190,7 +1192,8 @@ describe('Judge C4 I-1：带代号的 401（unauthenticated、replay）不算被
     const parkedStore = memList<Parked>()
     let revoked = 0
     f.failAct(STUCK_AFTER, () => new GatewayError(401, code === 'replay' ? '这个请求已经用过了' : '签名不对', code, true))
-    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [10], onRevoked: () => void (revoked += 1) }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { parkedStore, retryDelaysMs: [200], onRevoked: () => void (revoked += 1) }))
     await tick(5)
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })

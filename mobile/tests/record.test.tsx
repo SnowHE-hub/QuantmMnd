@@ -253,11 +253,16 @@ describe('记录器', () => {
     const inner = gw('2026-11-27T10:00:00+08:00')
     const order: string[] = []
     let failSeen = 2
+    // 第二次回执失败之前先停在这道闸上，由测试放行：这样"重发窗口已经过去、动作仍然没发"能在确定的时刻检查，
+    // 不靠机器快慢（P3-15：两个克隆同时跑全量时，原来那句"提交之后只有一次失败"曾因为第二次重发已经发生而失败）
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
     const g: Gateway = {
       seen: async (r) => {
         if (failSeen > 0) {
           failSeen -= 1
           order.push('seen-failed')
+          if (failSeen === 0) await gate
           throw new GatewayError(503, '网关内部出错')
         }
         order.push('seen-confirmed')
@@ -275,14 +280,18 @@ describe('记录器', () => {
     await act(async () => {
       await result.current.commit(merged(), { did: '照做' })
     })
-    // 回执失败：动作没有发出，留在待发队列里并且落地
-    expect(order).toEqual(['seen-failed'])
+    // 回执失败：动作没有发出
+    expect(order[0]).toBe('seen-failed')
+    expect(order).not.toContain('act-sent')
+    // 等到第二次回执也已经发出（第一个重发窗口确实过去了），它停在闸上；再过 30 毫秒复查：仍然只有两次失败，动作没发
+    await until(() => expect(order).toEqual(['seen-failed', 'seen-failed']))
     const waiting = result.current.records[merged().item_id][0]
     expect(waiting.state).toBe('queued')
     expect((saved[saved.length - 1] as { kind: string }[]).map((x) => x.kind)).toEqual(['seen', 'act'])
     expect(inner.log).toHaveLength(0)
 
-    // 动作必须排在回执确认之后；前面两次回执失败本身说明两个重发窗口都已经过去，动作在这期间一直没发（P3-15：不再固定等 100 毫秒）
+    // 放行：第二次失败，再过一个窗口回执确认，之后动作才发。动作必须排在回执确认之后
+    release()
     await until(() => expect(order).toEqual(['seen-failed', 'seen-failed', 'seen-confirmed', 'act-sent']))
     const done = result.current.records[merged().item_id][0]
     expect(done.state === 'sent' && done.receipt.timing).toBe('late')
@@ -525,7 +534,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     const saved: unknown[][] = []
     const persist = { load: async () => [], save: async (items: unknown[]) => void saved.push(items) }
     f.fail(2, netDown)
-    const { result } = renderHook(() => useRecorder(f.g, true, { persist, retryDelaysMs: [15] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { persist, retryDelaysMs: [200] }))
     await tick(5)
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
@@ -555,7 +565,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     const inner = gw(T)
     const f = flakyGateway(inner)
     f.fail(1, netDown, true)
-    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [15] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [200] }))
     await act(async () => {
       await result.current.commit(merged(), { did: '照做' })
     })
@@ -577,7 +588,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     const inner = gw(T)
     const f = flakyGateway(inner)
     f.fail(1, make)
-    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [15] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [200] }))
     await act(async () => {
       await result.current.commit(single(), { did: '不照做' })
     })
@@ -612,7 +624,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     const inner = gw(T)
     const f = flakyGateway(inner)
     f.fail(2, netDown)
-    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [40] }))
+    // P3-15：提交之后要立刻检查"还在待发"这个中间状态，重发间隔放到 200 毫秒，机器再忙，提交那一下也不会慢到重发已经发生
+    const { result } = renderHook(() => useRecorder(f.g, true, { retryDelaysMs: [200] }))
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
       await result.current.commit(merged(), { did: '不照做' })
