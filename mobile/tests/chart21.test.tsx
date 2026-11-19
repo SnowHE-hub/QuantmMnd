@@ -811,14 +811,14 @@ describe('Judge P3-8：stepDecimals 是数据单位下的小数位；给了 tick
   const pctInt = (v: number) => `${Math.round(v)}%`
 
   it('checkTickLabels：重复、或读出来的数和刻度值不成比例（四舍五入弄错）都算不通过；读不出数的只查是否重复', () => {
-    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.97', '1.00'])).toBe(false)
-    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.98', '1.00'])).toBe(false)
-    expect(checkTickLabels([0, 0.5, 1], ['0%', '1%', '1%'])).toBe(false)
-    expect(checkTickLabels([0.96, 1, 1.04, 1.08], ['0.96', '1.00', '1.04', '1.08'])).toBe(true)
+    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.97', '1.00'])).toBe('bad')
+    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.98', '1.00'])).toBe('bad')
+    expect(checkTickLabels([0, 0.5, 1], ['0%', '1%', '1%'])).toBe('bad')
+    expect(checkTickLabels([0.96, 1, 1.04, 1.08], ['0.96', '1.00', '1.04', '1.08'])).toBe('full')
     // 乘 100 显示的百分比、带符号（U+2212 负号）也能反推
-    expect(checkTickLabels([-0.04, 0, 0.04, 0.08], ['−4%', '0%', '+4%', '+8%'])).toBe(true)
-    expect(checkTickLabels([1, 2, 3], ['低', '中', '高'])).toBe(true)
-    expect(checkTickLabels([1, 2, 3], ['低', '低', '高'])).toBe(false)
+    expect(checkTickLabels([-0.04, 0, 0.04, 0.08], ['−4%', '0%', '+4%', '+8%'])).toBe('full')
+    expect(checkTickLabels([1, 2, 3], ['低', '中', '高'])).toBe('dup-only')
+    expect(checkTickLabels([1, 2, 3], ['低', '低', '高'])).toBe('bad')
   })
 
   it('反例一：整数百分比格式但忘了给 stepDecimals —— 类型上编译不过；强行绕过时标签重复，图上标成 bad 并在开发态报错', () => {
@@ -894,21 +894,51 @@ describe('Judge P3-10：SeriesChart 带 tickFormat 和 stepDecimals 往下传', 
 
 describe('Judge P3-11：checkTickLabels 不误报千分位、"万"单位、日期', () => {
   it('千分位和不带千分位混排：去掉逗号再反推，0、500、1,000、1,500 通过；去掉逗号后对不上的仍不通过', () => {
-    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,500'])).toBe(true)
-    expect(checkTickLabels([0, 500, 1000, 1500], ['¥0', '¥500', '¥1,000', '¥1,500'])).toBe(true)
-    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,600'])).toBe(false)
+    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,500'])).toBe('full')
+    expect(checkTickLabels([0, 500, 1000, 1500], ['¥0', '¥500', '¥1,000', '¥1,500'])).toBe('full')
+    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,600'])).toBe('bad')
   })
   it('后缀不一致（"万"混排）、日期：只查是否重复，不做反推', () => {
-    expect(checkTickLabels([0, 5000, 10000, 15000], ['0', '5000', '1.0万', '1.5万'])).toBe(true)
-    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-25', '11-26', '11-27'])).toBe(true)
-    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-24', '11-26', '11-27'])).toBe(false)
-    expect(checkTickLabels([0, 5000, 10000], ['0', '1.0万', '1.0万'])).toBe(false)
+    expect(checkTickLabels([0, 5000, 10000, 15000], ['0', '5000', '1.0万', '1.5万'])).toBe('dup-only')
+    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-25', '11-26', '11-27'])).toBe('dup-only')
+    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-24', '11-26', '11-27'])).toBe('bad')
+    expect(checkTickLabels([0, 5000, 10000], ['0', '1.0万', '1.0万'])).toBe('bad')
   })
   it('符号和数字之间有空格的读不出数字，只查重复', () => {
-    expect(checkTickLabels([-1, 0, 1], ['- 1', '0', '1'])).toBe(true)
+    expect(checkTickLabels([-1, 0, 1], ['- 1', '0', '1'])).toBe('dup-only')
   })
   it('前后缀里有数字的（一个标签里不止一个数）拆不开，只查重复，即使各标签的后缀一样', () => {
     // 后缀都是"（2024）"：要是把它当成后缀、只读前面的 10、20、40，会和刻度 10、20、30 对不上而误报
-    expect(checkTickLabels([10, 20, 30], ['10（2024）', '20（2024）', '40（2024）'])).toBe(true)
+    expect(checkTickLabels([10, 20, 30], ['10（2024）', '20（2024）', '40（2024）'])).toBe('dup-only')
+  })
+})
+
+describe('Judge P3-14：checkTickLabels 返回走的是哪条路，写在 data-tick-path 上', () => {
+  const svgOf = (id: string) => screen.getByTestId(`${id}-svg`)
+  it('两位小数的净值、带正负号的整数百分比走 full；"0"和"4%"混排走 dup-only；长度不足 2 也只查重复', () => {
+    expect(checkTickLabels([0.96, 0.98, 1, 1.02, 1.04], ['0.96', '0.98', '1.00', '1.02', '1.04'])).toBe('full')
+    expect(checkTickLabels([-4, 0, 4, 8], ['−4%', '0%', '+4%', '+8%'])).toBe('full')
+    expect(checkTickLabels([-4, 0, 4, 8], ['-4%', '0%', '4%', '8%'])).toBe('full')
+    expect(checkTickLabels([0, 4, 8], ['0', '4%', '8%'])).toBe('dup-only')
+    expect(checkTickLabels([1], ['1.00'])).toBe('dup-only')
+  })
+  it('图上：默认净值格式和整数百分比格式的图，data-tick-check 是 ok、data-tick-path 是 full', () => {
+    chart()
+    expect([svg().getAttribute('data-tick-check'), svg().getAttribute('data-tick-path')]).toEqual(['ok', 'full'])
+    document.body.innerHTML = ''
+    const pct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(0)}%`
+    render(<SeriesChart dates={DATES.slice(0, 4)} series={[{ key: 'w', name: '丁', color: 's1', style: 'solid', values: [-3.7, 1, 4.3, 2] }]} tickFormat={pct} stepDecimals={0} width={348} testId="p14" />)
+    expect([svgOf('p14').getAttribute('data-tick-check'), svgOf('p14').getAttribute('data-tick-path')]).toEqual(['ok', 'full'])
+  })
+  it('图上：格式不一致（0 写成"0"、其余带"%"）走 dup-only，检查仍是 ok；有重复时两个属性都是 bad', () => {
+    const mixed = (v: number) => (v === 0 ? '0' : `${v.toFixed(0)}%`)
+    const series: ChartSeries[] = [{ key: 'm', name: '戊', color: 's1', style: 'solid', values: [0, 3, 7.5, 2] }]
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} tickFormat={mixed} stepDecimals={0} testId="p14b" />)
+    expect([svgOf('p14b').getAttribute('data-tick-check'), svgOf('p14b').getAttribute('data-tick-path')]).toEqual(['ok', 'dup-only'])
+    document.body.innerHTML = ''
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} tickFormat={() => '同一个'} stepDecimals={0} testId="p14c" />)
+    expect([svgOf('p14c').getAttribute('data-tick-check'), svgOf('p14c').getAttribute('data-tick-path')]).toEqual(['bad', 'bad'])
+    err.mockRestore()
   })
 })

@@ -181,19 +181,21 @@ function labelParts(label: string): { pre: string; num: number; suf: string } | 
  * 同一张图的刻度标签检查（P3-8）：标签互不相同；读得出数字的，读出来的数要和刻度值成正比、等间距
  * （反推回刻度值一致；0.975 写成"0.97"或"0.98"这种四舍五入弄错的会被发现）。
  * 读不出数字的标签、各标签前后缀不一致的（"万"混排、日期），只查是否重复（P3-11）。
+ * 返回走的是哪条路（P3-14）：'full' 读出了数字并且反推一致；'dup-only' 只查了重复、没有重复；'bad' 有重复或反推对不上。
  */
-export function checkTickLabels(ticks: number[], labels: string[]): boolean {
-  if (new Set(labels).size !== labels.length) return false
+export type TickPath = 'full' | 'dup-only' | 'bad'
+export function checkTickLabels(ticks: number[], labels: string[]): TickPath {
+  if (new Set(labels).size !== labels.length) return 'bad'
   const parts = labels.map(labelParts)
-  if (ticks.length < 2 || parts.some((x) => x === null)) return true
+  if (ticks.length < 2 || parts.some((x) => x === null)) return 'dup-only'
   // 各标签的前缀、后缀不一致（例如 5000 和 1.0万 混排）：数字的单位不一样，没法反推，只查重复（P3-11）
   const ps = parts as { pre: string; num: number; suf: string }[]
-  if (ps.some((x) => x.pre !== ps[0].pre || x.suf !== ps[0].suf)) return true
+  if (ps.some((x) => x.pre !== ps[0].pre || x.suf !== ps[0].suf)) return 'dup-only'
   const v = ps.map((x) => x.num)
   const last = ticks.length - 1
   const k = (v[last] - v[0]) / (ticks[last] - ticks[0])
-  if (!Number.isFinite(k) || k === 0) return false
-  return v.every((n, i) => Math.abs(n - (v[0] + k * (ticks[i] - ticks[0]))) <= 1e-9 * Math.max(1, Math.abs(n)))
+  if (!Number.isFinite(k) || k === 0) return 'bad'
+  return v.every((n, i) => Math.abs(n - (v[0] + k * (ticks[i] - ticks[0]))) <= 1e-9 * Math.max(1, Math.abs(n))) ? 'full' : 'bad'
 }
 
 // ---------------------------------------------------------------------------- 一张图
@@ -262,7 +264,8 @@ export function LineChart({
   )
   const fmt = tickFormat ?? ((v: number) => v.toFixed(stepDecimals))
   const labels = ticks.map(fmt)
-  const tickOk = checkTickLabels(ticks, labels)
+  const tickPath = checkTickLabels(ticks, labels)
+  const tickOk = tickPath !== 'bad'
   useEffect(() => {
     // 开发构建里报出来：标签重复或和刻度值对不上，多半是 tickFormat 和 stepDecimals 不一致（P3-8）
     if (!tickOk && import.meta.env.DEV) console.error(`[LineChart ${testId}] 刻度标签重复或和刻度值对不上：${labels.join(' / ')}。检查 tickFormat 和 stepDecimals（数据单位下的小数位）是否一致`)
@@ -347,6 +350,7 @@ export function LineChart({
         data-testid={`${testId}-svg`}
         data-xs={xs.map((v) => v.toFixed(2)).join(',')}
         data-tick-check={tickOk ? 'ok' : 'bad'}
+        data-tick-path={tickPath}
         width={W}
         height={bottom + PAD.xAxis}
         className="block touch-pan-y select-none outline-none focus-visible:outline-accent"
