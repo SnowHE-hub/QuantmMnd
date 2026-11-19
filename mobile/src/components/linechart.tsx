@@ -397,7 +397,7 @@ export function ChartTable({ dates, series, format = defaultFormat, testId = 'nu
   return (
     <details data-testid={testId} className="mt-2">
       <summary className="inline-flex min-h-11 min-w-11 cursor-pointer select-none items-center text-t4 text-accent">查看数字</summary>
-      <div data-scroll className="mt-1 max-h-[240px] overflow-x-auto overflow-y-auto">
+      <div data-scroll className="mt-1 max-h-[240px] overflow-x-auto overflow-y-auto pr-2 [scrollbar-gutter:stable]">
         <table className="num w-full border-collapse text-t5">
           <thead>
             <tr>

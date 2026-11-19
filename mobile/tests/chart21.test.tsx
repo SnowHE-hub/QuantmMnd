@@ -425,3 +425,12 @@ describe('Judge P2-1：读数的列对齐（整个读数共用一套列宽）', 
     for (const r of rows) expect([r.className.includes('contents'), r.children.length]).toEqual([true, 2])
   })
 })
+
+describe('Judge P3-1：表格纵向滚动时滚动条不盖住最右边的表头', () => {
+  it('滚动容器留出滚动条的位置（scrollbar-gutter: stable）并有右内边距', () => {
+    chart()
+    const box = screen.getByTestId('demo-numbers').querySelector('[data-scroll]')!
+    expect(box.className).toContain('[scrollbar-gutter:stable]')
+    expect(box.className).toMatch(/(^|\s)pr-2(\s|$)/)
+  })
+})
