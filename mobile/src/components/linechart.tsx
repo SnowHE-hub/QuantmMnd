@@ -164,23 +164,32 @@ export function LineSwatch({ s }: { s: ChartSeries }) {
  */
 export type TickOptions = { tickFormat?: undefined; stepDecimals?: number } | { tickFormat: (v: number) => string; stepDecimals: number }
 
-/** 从标签里读出数字（"−4%""+0.25""1.00 元"）；读不出返回 null */
-function labelNumber(label: string): number | null {
-  const m = /^[^\d+\-−]*([+\-−]?)(\d+(?:\.\d+)?)/.exec(label)
-  if (!m) return null
-  const v = parseFloat(m[2])
-  return m[1] === '-' || m[1] === '−' ? -v : v
+/**
+ * 把标签拆成"前缀、数字、后缀"（"−4%""+0.25""¥1,500""1.00 元"）。千分位逗号先去掉（P3-11）。
+ * 前缀、后缀里都不能有数字（一个标签里有两个数，比如日期 11-24，就拆不开）；
+ * 前缀里带正负号的（"- 1" 这种符号和数字之间有空格）也算拆不开。拆不开返回 null。
+ */
+function labelParts(label: string): { pre: string; num: number; suf: string } | null {
+  const s = label.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+  const m = /^(\D*?)([+\-−]?)(\d+(?:\.\d+)?)(\D*)$/.exec(s)
+  if (!m || /[+\-−]/.test(m[1])) return null
+  const v = parseFloat(m[3])
+  return { pre: m[1], num: m[2] === '-' || m[2] === '−' ? -v : v, suf: m[4] }
 }
 
 /**
  * 同一张图的刻度标签检查（P3-8）：标签互不相同；读得出数字的，读出来的数要和刻度值成正比、等间距
- * （反推回刻度值一致；0.975 写成"0.97"或"0.98"这种四舍五入弄错的会被发现）。读不出数字的标签只查是否重复。
+ * （反推回刻度值一致；0.975 写成"0.97"或"0.98"这种四舍五入弄错的会被发现）。
+ * 读不出数字的标签、各标签前后缀不一致的（"万"混排、日期），只查是否重复（P3-11）。
  */
 export function checkTickLabels(ticks: number[], labels: string[]): boolean {
   if (new Set(labels).size !== labels.length) return false
-  const nums = labels.map(labelNumber)
-  if (ticks.length < 2 || nums.some((n) => n === null)) return true
-  const v = nums as number[]
+  const parts = labels.map(labelParts)
+  if (ticks.length < 2 || parts.some((x) => x === null)) return true
+  // 各标签的前缀、后缀不一致（例如 5000 和 1.0万 混排）：数字的单位不一样，没法反推，只查重复（P3-11）
+  const ps = parts as { pre: string; num: number; suf: string }[]
+  if (ps.some((x) => x.pre !== ps[0].pre || x.suf !== ps[0].suf)) return true
+  const v = ps.map((x) => x.num)
   const last = ticks.length - 1
   const k = (v[last] - v[0]) / (ticks[last] - ticks[0])
   if (!Number.isFinite(k) || k === 0) return false

@@ -881,3 +881,34 @@ describe('Judge P3-9：stepDecimals 的默认格式和往下传', () => {
     expect(yLabels('g10')).toEqual(['-4', '0', '4', '8'])
   })
 })
+
+describe('Judge P3-10：SeriesChart 带 tickFormat 和 stepDecimals 往下传', () => {
+  it('整数百分比格式 + stepDecimals={0}：刻度标签正好是 −4%、0%、+4%、+8%', () => {
+    const pct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(0)}%`
+    render(<SeriesChart dates={DATES.slice(0, 4)} series={[{ key: 'w', name: '丁', color: 's1', style: 'solid', values: [-3.7, 1, 4.3, 2] }]} tickFormat={pct} stepDecimals={0} width={348} testId="p10" />)
+    const labels = Array.from(screen.getByTestId('p10-svg').querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
+    expect(labels).toEqual(['−4%', '0%', '+4%', '+8%'])
+    expect(screen.getByTestId('p10-svg').getAttribute('data-tick-check')).toBe('ok')
+  })
+})
+
+describe('Judge P3-11：checkTickLabels 不误报千分位、"万"单位、日期', () => {
+  it('千分位和不带千分位混排：去掉逗号再反推，0、500、1,000、1,500 通过；去掉逗号后对不上的仍不通过', () => {
+    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,500'])).toBe(true)
+    expect(checkTickLabels([0, 500, 1000, 1500], ['¥0', '¥500', '¥1,000', '¥1,500'])).toBe(true)
+    expect(checkTickLabels([0, 500, 1000, 1500], ['0', '500', '1,000', '1,600'])).toBe(false)
+  })
+  it('后缀不一致（"万"混排）、日期：只查是否重复，不做反推', () => {
+    expect(checkTickLabels([0, 5000, 10000, 15000], ['0', '5000', '1.0万', '1.5万'])).toBe(true)
+    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-25', '11-26', '11-27'])).toBe(true)
+    expect(checkTickLabels([1, 2, 3, 4], ['11-24', '11-24', '11-26', '11-27'])).toBe(false)
+    expect(checkTickLabels([0, 5000, 10000], ['0', '1.0万', '1.0万'])).toBe(false)
+  })
+  it('符号和数字之间有空格的读不出数字，只查重复', () => {
+    expect(checkTickLabels([-1, 0, 1], ['- 1', '0', '1'])).toBe(true)
+  })
+  it('前后缀里有数字的（一个标签里不止一个数）拆不开，只查重复，即使各标签的后缀一样', () => {
+    // 后缀都是"（2024）"：要是把它当成后缀、只读前面的 10、20、40，会和刻度 10、20、30 对不上而误报
+    expect(checkTickLabels([10, 20, 30], ['10（2024）', '20（2024）', '40（2024）'])).toBe(true)
+  })
+})
