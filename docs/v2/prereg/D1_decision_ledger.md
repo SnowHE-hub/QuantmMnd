@@ -1450,3 +1450,19 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 3. **S-3 测试源码里不留看不见的字面字符。** `test_28_8_read_jsonl_splits_on_newline_only` 里 3 个直接写进去的 U+2028、U+2029 改成转义。再加一条测试，扫描 `test_mobile_export.py` 自己：除了普通空格和制表符，不许出现任何控制字符、格式字符、行和段分隔符、非普通空格。
 4. **S-4 更正 28.8 第 1 条的模块数。** 28.8 写“已装的包加标准库，共 1627 个”，这个数不对。实际是 685 个（在空目录里用 `-I` 运行）到 687 个（在仓库目录里运行）。1627 是因为扫描脚本放在草稿目录 `~/c3_scratch` 里运行，Python 把脚本所在目录放进了 `sys.path`，草稿目录里的几百个脚本也被算成了顶层模块（同一种跑法现在得到 1646 个，草稿目录又多了文件）。28.8 的结论不受影响：在干净的环境里重做，最早的子串规则会拦、28.7 的规则放过的，仍然只有 `websocket`、`websockets`（9531e01 之后是 0 个）。28.8 原文不改。
 5. **测试计划**：Judge 复现用的 B01（`getattr(builtins, "__imp" + "ort__")`）、B02（`exec("import websockets")`）、B03（`pkgutil.resolve_name`）、B04（全角 `__ｉmport__`）写进方法自检，并作为变异必须被杀死；`subprocess` 的合法写法照收，`[sys.executable, "-c", …]` 这类拦下；`re.compile`、`fullmatch`、`llm_quota` 仍不命中。
+
+### 28.10 包边界测试从禁用表改为白名单；subprocess 钉死成现有的一种写法；说明文字补齐（2026-11-20，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》末尾“复核（0022c81）”的 U-1 到 U-3；主控裁定采用 Judge 建议的白名单一次收口，不再补禁用表。只改测试，导出包不改。
+
+1. **为什么改成白名单。** 28.5 到 28.9 一直在补禁用表，每一轮复核都能找到新的绕过写法：这一轮是从 `sys.modules` 取内置模块、从函数的 `__globals__` 取 `__import__`、`pickle.loads` 反序列化时导入模块、`os.system` 在子进程里导入。Python 能拿到导入或执行能力的路子列不完，禁用表补不完。导出包实际用到的东西是一个很小的固定集合，所以反过来只许用这些，表外的一律判失败；以后真要新增，改表，并在预登记里记一笔。28.5 到 28.9 的禁用规则保留，作为第二道检查。
+2. **白名单的内容**（2026-11-20 对导出包 6 个源文件逐个统计，按 NFKC 归一之后的语法树）：
+   - **导入**（按全名，`from a import b` 记作 `a.b`）：`__future__.annotations`、`argparse`、`collections.Counter`、`collections.abc.Callable`、`dataclasses.dataclass`、`dataclasses.field`、`datetime.UTC`、`datetime.datetime`、`hashlib`、`json`、`math`、`os`、`pandas`、`pathlib.Path`、`re`、`secrets`、`subprocess`、`sys`、`time`、`yaml`、`zoneinfo.ZoneInfo`；`quantmind.v2.research_root`；`quantmind.v2.decision_ledger` 下的 `chain.GENESIS`、`chain.record_hash`、`freeze.tier_alias`、`privacy`、`privacy.find_violation`、`privacy.scrub`、`report.did_valid`、`report.merged_did`、`timing.Calendar`、`timing.close_of`、`timing.iso`、`timing.parse_ts`、`timing.utcnow`、`users`；`quantmind.v2.mobile_export` 下的 `build`、`core`、`core.envelope`、`core.gate`、`core.with_staleness`、`sources`、`whitelist`。
+   - **双下划线的属性**：只有 `__name__`。**双下划线的名字**：`__file__`、`__name__`。
+   - **`sys.` 的属性**：`stderr`。**`os.` 的属性**：`O_CREAT`、`O_EXCL`、`O_RDONLY`、`O_WRONLY`、`chmod`、`close`、`environ`、`fsync`、`getpid`、`open`、`path`、`readlink`、`rename`、`replace`、`symlink`、`write`；**`os.path.` 的属性**：`basename`、`join`、`realpath`。
+   - **内建名字**（不论是调用还是只引用）：`BaseException`、`Exception`、`FileNotFoundError`、`KeyError`、`LookupError`、`OSError`、`RuntimeError`、`SystemExit`、`ValueError`、`__name__`、`any`、`bool`、`bytes`、`dict`、`enumerate`、`float`、`frozenset`、`hasattr`、`int`、`isinstance`、`len`、`list`、`max`、`min`、`next`、`object`、`open`、`print`、`property`、`round`、`set`、`sorted`、`str`、`sum`、`tuple`、`type`。`getattr`、`setattr`、`vars`、`globals`、`eval`、`exec`、`compile`、`__import__` 都不在表里。28.9 第 1 条说的“`getattr` 的第一个参数是 `builtins`”从此由“`getattr` 不在内建名字白名单里”覆盖（28.9 时是靠禁 `builtins`、`__builtins__` 这两个名字顺带覆盖的，代码里没有单独的判断）。
+   - `os`、`sys`、`subprocess`、`builtins` 不许改名导入（`import os as x`），否则改名之后的属性访问逃过上面的检查。
+   - 表要“刚好够用”：测试同时核对导出包实际用到的集合与表相等，表里不许有用不到的项，避免以后悄悄放宽。
+3. **U-2 subprocess 钉死。** 只许 `__main__.py` 现在这一种：`subprocess.run(["git", "-C", <表达式>, "rev-parse", "--short", "HEAD"], <关键字参数>)`，列表恰好 6 项、除第 3 项外都是这几个字面量，关键字参数只许 `capture_output`、`text`、`check`，而且值是常量。`["git", "-c", "alias.x=!…", "x"]` 这类判失败。
+4. **U-3** `_banned_in` 的说明文字改写，覆盖 28.5（导入语句加完整单词）、28.7（按下划线拆段、连写名字表）、28.8（动态导入）、28.9（NFKC 归一、执行入口、subprocess）和本条的白名单，并写明 `getattr` 由什么覆盖。
+5. **测试计划**：Judge 的 C01（`sys.modules["buil" + "tins"]`）、C02（`(lambda: 0).__globals__`）、C03（`pickle.loads`）、C04（`os.system`）写在函数里都必须被杀死，并写进方法自检；B01–B05、Z01–Z03 仍然被杀死；新测试先在 0022c81 上对 C01–C04 失败。
