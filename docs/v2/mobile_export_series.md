@@ -214,3 +214,19 @@
 - **个股详情**：`pct` 画折线，y 轴是百分比，画 0 线。`marks` 在对应日期画竖线或圆点，用 `sections` 区分（盘前候选、纸面委托、大脑标记）。x 轴按 `dates` 的下标等距排（停牌日不留空），或者按日期排并把缺口断开，二选一并写明。`complete` 为假时写“截至 <through>”。不要写“价格”二字，写“涨跌幅（相对 60 个交易日前）”。
 - **记分牌**：一条横向轨道，长度是 `total`。`matured` 画实心，`elapsed` 画浅色（已经过去但标签还没到期的那一截），`looks[].at` 处画刻度，标 `K = k` 和 `due`；`min_periods` 处画一个不同样式的小刻度。旁边写“第 `elapsed` 期 / 共 `total` 期，已到期 `matured` 期；下一个看点 `next_look.due`”。ENS63 的 `due` 现在都是空（日历够不着），写“日期待定”。
 - 三块都可能是 `null`：这时不画图，把 `*_note` 原样显示出来。
+
+## 9. 出错信息的去处（整个导出，预登记增补 E）
+
+原则：**异常类型名、异常消息一律不进任何可能下发到手机的文件，只进电脑上的导出日志。** `judge/`、`research/`、`ops/` 三棵树都会经网关原样下发。
+
+| 出错的地方 | 导出文件里写的（给人看） | 类型名去哪里 |
+|---|---|---|
+| 图表三块（见第 2 节末尾） | 各自的 `*_note`；`ops/health.json` 多一句“部分图表生成时出了错，暂时不画；详情见电脑上的导出日志” | `run_export` 结果的 `chart_errors` |
+| 一只票的个股详情（`build.py` `stock_docs`） | `research/stock_<代码>.json` 的 `reason`：“这只股票的数据生成时出了错，暂时不显示；别的票不受影响” | `export_errors`：“个股详情 <代码> <类型>” |
+| 当日四维评分文件读不出来（`read_pillars`） | `research/stocks.json` 的 `pillars_reason` 和各只票的 `pillars_reason`：“四维评分文件读不出来，四维拆解暂时不显示” | `export_errors`：“四维评分 <类型>” |
+| 态势标签读不出来（`make_ctx`） | `ops/health.json` 那一步的 `reason`：“读取态势标签时出了错，详情见电脑上的导出日志”；`judge/regime.json` 照旧是“读取态势标签时出错” | `export_errors`：“态势标签 <类型>” |
+| 整次导出失败（`__main__.py`） | 不发布，导出目录下的快照不变 | 标准错误一行“导出出错，没有发布：<类型>”；输出根目录的 `last_run.json` 的 `error` |
+
+- `chart_errors`、`export_errors` 都只有类型名，不带异常消息；各自最多 20 条，超出的合成一条“另有 N 处”；没有出错时是空列表。命令行 `run` 把整个结果打印到标准输出，`qmm-export.service`（和 `scripts/v2/mobile_export.sh`）把它记进电脑上的导出日志。
+- **`last_run.json` 只留在电脑上。** 它在输出根目录，不在任何一代快照里；网关能读文件的路由只到 `_gen/<日>/<代>/` 下的四棵树，够不到它。网关的 `/m/v1/sync/latest` 会读它，但只把 `finished_at`、`rc`、`published`、`unchanged`、`data_date` 五个键放进 `last_export`（只给站长），**不转发 `error`**。客户端没有读它的代码。测试 `test_last_run_json_stays_on_the_computer_and_the_gateway_never_forwards_its_error` 钉住这两点。以后谁要把 `error` 也转发出去，要先把它换成固定的人话。
+- 测试 `test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks` 在上面前四种情形各注入一次异常、再四种同时注入，导出目录下每一个文件都搜不到 `\w*(?:Error|Exception)`，也搜不到记下的任何类型名和异常消息里的金丝雀；`test_exception_type_names_in_the_export_package_only_go_to_the_export_log` 扫整个 `mobile_export` 包的源码，取类型名的地方只能进出错清单、导出日志或 `last_run.json`。

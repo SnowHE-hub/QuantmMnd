@@ -57,6 +57,7 @@ class Ctx:
     user: dict | None = None                         # 站长自己的链 users/u01/（增补 W）；没有这条链时是 None
     log_start: str | None = None                     # cron.log 第一行的日期（悉尼）：对账里“未知”的下限
     chart_errors: list = field(default_factory=list)  # 图表序列出错的清单（只有异常类型名）：只给导出日志，不进任何导出文件（S1 增补 D1）
+    export_errors: list = field(default_factory=list)  # 导出别处出错的清单（只有异常类型名），去处同上（S1 增补 E2）
 
     @property
     def gen(self) -> str:
@@ -85,8 +86,9 @@ def make_ctx(paths: src.Paths, cal: Calendar, now: datetime, data_date: str | No
         ctx.user = src.read_chain(paths.ledger_dir / "users" / us.OWNER)
     try:
         ctx.regime = src.regime_day(paths, d)
-    except Exception as ex:  # noqa: BLE001  读坏了的文件不能挡住其余的导出；只记类型，不记内容
+    except Exception as ex:  # noqa: BLE001  读坏了的文件不能挡住其余的导出；只记类型，不记内容；类型名只进导出日志（S1 增补 E2）
         ctx.regime_error = type(ex).__name__
+        ctx.export_errors.append("态势标签 " + type(ex).__name__)
     return ctx
 
 
@@ -215,7 +217,7 @@ def health(ctx: Ctx) -> dict:
                            reason=None if ok else f"有步骤出错：{'、'.join(bad) or '总退出码不是 0'}", detail={"rc": man.get("rc"), "steps": rcs, "n_manifests": len(ms)}))
 
     if ctx.regime_error:
-        steps.append(_step(ctx, "regime", "市场态势", "failed", reason=f"读取态势标签出错（{ctx.regime_error}）"))
+        steps.append(_step(ctx, "regime", "市场态势", "failed", reason=REGIME_ERROR))
     elif ctx.regime is None:
         steps.append(_step(ctx, "regime", "市场态势", "missing", reason="没有当日的态势标签"))
     else:
@@ -518,6 +520,12 @@ def _split(v) -> list[str]:
     return [x for x in v.split(",") if x] if isinstance(v, str) else []
 
 
+# 出错时给人看的固定句子（S1 增补 E2）：ops/、research/ 都会原样显示在手机上，所以不带异常类型名和消息；类型名记进 ctx.export_errors
+PILLARS_ERROR = "四维评分文件读不出来，四维拆解暂时不显示"
+STOCK_ERROR = "这只股票的数据生成时出了错，暂时不显示；别的票不受影响"
+REGIME_ERROR = "读取态势标签时出了错，详情见电脑上的导出日志"
+
+
 def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
     """当日评分文件里这几只票的四维拆解。返回 {"status", "reason", "rows": {代码: 行}}。
 
@@ -535,8 +543,9 @@ def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
         import pandas as pd
         sc = pd.read_parquet(p, columns=cols)
         sc = sc.loc[[t for t in tickers if t in sc.index]]
-    except Exception as ex:  # noqa: BLE001  只记类型
-        return {"status": "failed", "reason": f"四维评分文件读不了（{type(ex).__name__}）", "rows": {}}
+    except Exception as ex:  # noqa: BLE001  只记类型，只进导出日志
+        ctx.export_errors.append("四维评分 " + type(ex).__name__)
+        return {"status": "failed", "reason": PILLARS_ERROR, "rows": {}}
     rows = {}
     for t, r in sc.iterrows():
         rec = {k: (None if v is None or (isinstance(v, float) and v != v) else v) for k, v in r.items()}
@@ -600,8 +609,9 @@ def stock_docs(ctx: Ctx, research: dict) -> dict:
     for t in sorted(by):
         try:
             doc, entry = _stock_doc(ctx, t, by[t], pil, system)
-        except Exception as ex:  # noqa: BLE001  一只票出错不能挡住别的票和整份快照（Judge B5 的 C1）；只记类型
-            doc = ctx.env("missing", SRC_FREEZE + "；" + SRC_PILLARS, reason=f"这只票的个股详情没有生成出来（{type(ex).__name__}），别的票不受影响")
+        except Exception as ex:  # noqa: BLE001  一只票出错不能挡住别的票和整份快照（Judge B5 的 C1）；只记类型，只进导出日志
+            ctx.export_errors.append("个股详情 " + t + " " + type(ex).__name__)
+            doc = ctx.env("missing", SRC_FREEZE + "；" + SRC_PILLARS, reason=STOCK_ERROR)
             entry = {"ticker": t, "name": None, "file": stock_file(t), "sections": [sec for sec, _c in by[t]], "has_pillars": False}
         out[stock_file(t)] = doc
         index.append(entry)
@@ -616,7 +626,8 @@ def _stock_doc(ctx: Ctx, t: str, cards: list, pil: dict, system: list) -> tuple[
     try:
         block, why, thin = _pillar_block(rec, pil)
     except PillarShapeError as ex:
-        block, why, thin = None, f"评分文件里这只票“{ex}”一维的驱动子项格式不对，四维拆解没有给出", []
+        dim = next((cn for cn in PILLAR_CN.values() if cn == str(ex)), "某")         # 只认四维的中文名，不照抄异常消息（S1 增补 E1）
+        block, why, thin = None, f"评分文件里这只票“{dim}”一维的驱动子项格式不对，四维拆解没有给出", []
         rec = None
     flags = [f for sec, c in cards if sec == "premarket" for f in (c["detail"].get("risk_flags") or [])]
     brain = [{"action": c["action"], "rationale": c["rationale"], "item_id": c["item_id"]} for sec, c in cards if sec == "brain"]
@@ -819,6 +830,7 @@ def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
     from quantmind.v2.mobile_export import series
 
     ctx.chart_errors = list(series.attach(ctx, raw) or [])
+    ctx.export_errors = series._capped(ctx.export_errors)
     trees: dict = {}
     blocked = []
     for t, docs in raw.items():

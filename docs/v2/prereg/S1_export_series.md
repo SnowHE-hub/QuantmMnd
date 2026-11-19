@@ -528,3 +528,14 @@ C1 里“异常类型名改记在 `ops/health.json` 的 `notes` 里”这一条*
 ### E6. 增补 E 的事后记录（代码提交时补，只增不删）
 
 （写代码时发现要改的、实际的时间和结果记在这里。）
+
+1. **时间。** 增补 E 的预登记提交 `a51b74f` 在 2026-11-17 15:19:25。之后才开始改 `build.py`；15:23:22 第一次单进程轻跑新测试时代码已经写好。中途额度用完停了两天多，11-20 02:18 回来时工作树和停下时一样（`git status` 只有这一轮改的 5 个文件，没有临时工作树），在禁跑时段里只生成了变异脚本 `~/c3_scratch/s6_mut.py`（02:18:45，由 `s6_make_mut.py` 从 `s5_mut.py` 生成，多一个网关文件、W04 按新代码改写、追加 E01–E11），等到 05:05 之后才经 `heavy_run`（单元 `qm-ser_s6a`，05:13–06:10）跑重测试。代码提交在 11-20 早上。
+2. **和 E 写的不一样、或 E 没写到的：**
+   - E1 表里没有列出的一处也改了：`_stock_doc` 里 `PillarShapeError` 那句原因原来是 `f"…“{ex}”…"`，消息虽然是代码自己给的四维中文名，但仍是照抄异常消息。改成只认 `PILLAR_CN` 里的名字（不在里面写“某”），文字不变。新的源码扫描测试据此不放过任何 `{ex}`、`str(ex)`。
+   - 源码扫描测试放过的几类：`_log`、`log.append`、`export_errors.append`、`ctx.regime_error`（只在进程里用）、`finish(…error=type(e).__name__)`（`last_run.json`，见 E3）、`file=sys.stderr` 的打印（导出日志）、`Unavailable` 的消息（本来就是写给用户的那句）。
+   - `test_mobile_export.py` 的三处断言（`test_no_score_file…`、`test_b6_c1…`、`test_b7_j23…`）按 E2 改了；其中 `test_b7_j23` 只改了第 1471 行那一句（export-d9 在这一行后面追加内容，尽量少动它的上下文）。
+3. **轻跑。** 11-17 15:23 前后两次单进程轻跑（新加和改过的十来条测试，峰值约 220 MB，十几秒）。其余都经 `heavy_run`。
+4. **新测试在 `5bb0f75` 上的结果**（两个改过的测试文件放到 `5bb0f75` 的代码上跑）：13 条失败、262 条通过、2 条跳过。新增 8 个用例里 7 个失败（全目录测试的 5 个情形、上限、源码扫描）；`test_mobile_export.py` 改过的 6 个用例全部失败。**例外一条：** `test_last_run_json_stays_on_the_computer_and_the_gateway_never_forwards_its_error` 在 `5bb0f75` 上通过。它钉住的是网关原来就有的行为（E3 查明 `last_run.json` 不下发、`error` 不转发），按主控的要求加的是一条“守住现状”的测试，不是修复。证明它有用的是变异 E08：把 `h_latest` 改成也转发 `error`，只有它一条变红。
+5. **回归**（五个文件加 `test_decision_views.py`，junit 逐条比对）：`5bb0f75` 482 passed、2 skipped；现在 490 passed、2 skipped。新增失败 0，消失的用例 0，新增 8 条。真实 lake 的两条（只读）2 passed。
+6. **变异 124 个：122 个变红，0 个存活，1 个不适用（Z02，同 D8），1 个重复（J04 = Y07，同 D8）。** D 轮的 113 个原样重跑（W04 按新代码改写），结果和 D8 一致；E01–E11 全部变红：三处 reason 又带类型名、三处不进 `export_errors`、结果不带 `export_errors`、网关转发 `error`（E08，只被 E3 那条测试拦下）、不设上限（E09，只被上限测试拦下）、清单带异常消息、四维那句照抄异常消息（E11，只被源码扫描拦下）。结果文件 `~/c3_scratch/s6_out/mut_result_all.json`、`mut.log`。
+7. 试合并在本提交之后做，结果写在交回的报告里。

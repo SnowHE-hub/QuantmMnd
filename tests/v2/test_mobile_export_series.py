@@ -1227,6 +1227,115 @@ def test_failing_to_add_the_health_sentence_does_not_stop_the_export(world, monk
     assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60
 
 
+# ---------------------------------------------------------------------------- 增补 E：导出包里其余几处异常类型名
+@pytest.mark.parametrize("what", ["stock_doc", "pillars", "regime", "charts", "all"])
+def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(world, monkeypatch, what):
+    """增补 E4：各种注入异常的情形下，导出目录下每一个文件都搜不到异常类型名和异常消息；类型名只在 run_export 的结果（导出日志）里。
+
+    整次导出失败时只留下 last_run.json，它的 error 是类型名，只留在电脑上（增补 E3，另有一条测试钉住网关不转发），不在这条测试的范围里。
+    """
+    def boom(*a, **k):
+        raise ZeroDivisionError("987654.32 金丝雀账户甲 /home/x")
+    parts = {"stock_doc", "pillars", "regime", "charts"} if what == "all" else {what}
+    if "stock_doc" in parts:
+        real = build._stock_doc
+
+        def flaky(ctx, t, *a):
+            if t == "600109.SH":
+                raise LookupError("987654.32 /home/x")
+            return real(ctx, t, *a)
+        monkeypatch.setattr(build, "_stock_doc", flaky)
+    if "pillars" in parts:
+        next((world.data_root / "v2/pillars/scores").rglob(f"{D}.parquet")).write_bytes(b"not a parquet 987654.32 /home/x")
+    if "regime" in parts:
+        monkeypatch.setattr(src, "regime_day", boom)
+    if "charts" in parts:
+        for victim in ("paper_series", "stock_prices", "progress"):
+            monkeypatch.setattr(series, victim, boom)
+    res = export(world)
+    assert res["published"] and res["blocked"] == [] and core.verify_snapshot(world.out_root / D)["ok"]
+    logged = res["export_errors"] + res["chart_errors"]
+    assert logged and all("987654" not in x and "/home" not in x for x in logged)
+    assert_no_type_name_in_any_exported_file(world.out_root)
+    blob = text_blob(world.out_root).decode("utf-8", errors="replace")
+    for name in {x.split()[-1] for x in logged}:                     # 每个记下的类型名（包括不以 Error 结尾的，比如 pyarrow 的 ArrowInvalid）都不在任何文件里
+        assert name not in blob, name
+    assert "987654" not in blob and "/home/x" not in blob and "金丝雀账户甲" not in blob
+    want = []                                                         # 顺序：态势标签（make_ctx）、四维评分、个股详情
+    if "regime" in parts:
+        want.append("态势标签 ZeroDivisionError")
+        step = {s["id"]: s for s in doc(world, "ops/health.json")["data"]["steps"]}["regime"]
+        assert step["status"] == "failed" and step["reason"] == build.REGIME_ERROR == "读取态势标签时出了错，详情见电脑上的导出日志"
+        assert doc(world, "judge/regime.json")["status"] == "failed"
+    if "pillars" in parts:
+        pe = [x for x in res["export_errors"] if x.startswith("四维评分 ")]
+        assert len(pe) == 1 and len(pe[0].split()) == 2
+        want += pe
+        assert doc(world, "research/stocks.json")["data"]["pillars_reason"] == build.PILLARS_ERROR == "四维评分文件读不出来，四维拆解暂时不显示"
+        assert stock(world, "600000.SH")["data"]["pillars_reason"] == build.PILLARS_ERROR
+    if "stock_doc" in parts:
+        want.append("个股详情 600109.SH LookupError")
+        s = stock(world, "600109.SH")
+        assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR == "这只股票的数据生成时出了错，暂时不显示；别的票不受影响"
+    assert res["export_errors"] == want
+    assert (res["chart_errors"] != []) is ("charts" in parts)
+    for sentence in (build.REGIME_ERROR, build.PILLARS_ERROR, build.STOCK_ERROR):
+        assert find_violation({"x": sentence}) is None and not re.search(r"[A-Za-z_/]", sentence)
+
+
+def test_export_errors_are_capped_like_the_chart_errors(world, monkeypatch):
+    """增补 E2：export_errors 最多 20 条，超出的合成一条“另有 N 处”。"""
+    real = build.make_ctx
+
+    def noisy(*a, **k):
+        ctx = real(*a, **k)
+        ctx.export_errors.extend(f"个股详情 6000{i:02d}.SH KeyError" for i in range(25))
+        return ctx
+    monkeypatch.setattr(build, "make_ctx", noisy)
+    res = export(world)
+    assert res["export_errors"] == [f"个股详情 6000{i:02d}.SH KeyError" for i in range(20)] + ["另有 5 处"]
+
+
+def _body(r) -> str:
+    return r.body.decode("utf-8", errors="replace") if isinstance(r.body, bytes) else str(r.body)
+
+
+def test_last_run_json_stays_on_the_computer_and_the_gateway_never_forwards_its_error(tmp_path):
+    """增补 E3：整次导出失败时 last_run.json 的 error 是类型名。网关够不到这个文件，h_latest 也只转发五个键，不转发 error。"""
+    from test_mobile_gateway import Env
+    e = Env(tmp_path)
+    core.write_last_run(e.world.out_root, {"schema": core.SCHEMA, "started_at": "x", "finished_at": "2026-11-06T18:00:00Z", "rc": 1,
+                                           "error": "ZeroDivisionError", "published": False, "unchanged": False, "data_date": None})
+    assert json.loads((e.world.out_root / "last_run.json").read_bytes())["error"] == "ZeroDivisionError"
+    r = e.call("GET", "/m/v1/sync/latest")
+    assert r.status == 200 and sorted(r.json["data"]["last_export"]) == ["data_date", "finished_at", "published", "rc", "unchanged"]
+    assert r.json["data"]["last_export"]["rc"] == 1 and "ZeroDivisionError" not in _body(r)
+    for t in (e.g + "/ops/last_run.json", e.g + "/judge/last_run.json", e.g + "/me/last_run.json", e.g + "/ops/../../../last_run.json",
+              e.g + "/ops/..%2F..%2F..%2Flast_run.json", "/m/v1/sync/last_run.json", "/m/v1/sync/g/last_run.json", "/m/v1/last_run.json", "/last_run.json"):
+        r = e.call("GET", t)
+        assert r.status in (400, 403, 404), (t, r.status)
+        assert "ZeroDivisionError" not in _body(r), t
+
+
+def test_exception_type_names_in_the_export_package_only_go_to_the_export_log():
+    """增补 E1：mobile_export 包里每一处取异常类型名的地方，都只进出错清单、导出日志（stdout/stderr）或电脑上的 last_run.json。"""
+    allowed = ("_log(log, ", "log.append(f", "export_errors.append(", "ctx.regime_error = type(ex).__name__", "finish(1, error=type(e).__name__)",
+               "finish(2, error=type(e).__name__)", 'print(f"导出出错，没有发布：{type(e).__name__}"', 'if __name__ == "__main__":')
+    pkg = Path(series.__file__).parent
+    seen = 0
+    for p in sorted(pkg.glob("*.py")):
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if "__name__" in line or "__qualname__" in line or "__class__" in line:
+                assert any(a in line for a in allowed), f"{p.name}:{i}: {line.strip()}"
+                seen += 1
+            if re.search(r"\{(ex|e|exc)\}|str\((ex|e|exc)\)|traceback|format_exc", line):
+                ok = ("note = str(ex)" in line or "failed = str(ex)" in line or "_FOR_PROGRESS.get(str(ex)" in line   # Unavailable：消息就是写给用户的那句
+                      or "in PILLAR_CN.values() if cn == str(ex)" in line                                        # 只认四维的中文名
+                      or "file=sys.stderr" in line)                                                              # 命令行打到电脑上的导出日志
+                assert ok, f"{p.name}:{i}: {line.strip()}"
+    assert seen >= 10
+
+
 def test_same_clock_same_bytes_and_sources_are_not_written(world, tmp_path):
     before = {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in (tmp_path / "prod").rglob("*") if p.is_file()}
     export(world)

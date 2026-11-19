@@ -1284,9 +1284,10 @@ def test_no_score_file_that_day_is_missing_and_an_older_one_is_not_substituted(w
     assert s["data"]["wrong_if"]["stock"]["veto"] is None and s["data"]["wrong_if"]["stock"]["veto_note"]
     assert doc(world, "research/stocks.json")["data"]["pillars_status"] == "missing"
     p.write_bytes(b"not a parquet")
-    export(world, now=datetime(2026, 11, 6, 18, 30, tzinfo=UTC))
+    res = export(world, now=datetime(2026, 11, 6, 18, 30, tzinfo=UTC))
     s = doc(world, "research/stock_600109_sh.json")["data"]
-    assert s["pillars"] is None and s["pillars_reason"].startswith("四维评分文件读不了（")
+    assert s["pillars"] is None and s["pillars_reason"] == build.PILLARS_ERROR == "四维评分文件读不出来，四维拆解暂时不显示"     # 不带类型名（S1 增补 E2）
+    assert len(res["export_errors"]) == 1 and res["export_errors"][0].startswith("四维评分 ")
 
 
 def test_cards_without_a_ticker_get_no_stock_file(tmp_path):
@@ -1395,7 +1396,8 @@ def test_b6_c1_any_error_in_one_stock_marks_only_that_file_missing(world, monkey
     res = export(world)
     assert res["published"]
     s = doc(world, "research/stock_600109_sh.json")
-    assert s["status"] == "missing" and s["data"] is None and s["reason"] == "这只票的个股详情没有生成出来（KeyError），别的票不受影响"
+    assert s["status"] == "missing" and s["data"] is None and s["reason"] == build.STOCK_ERROR                 # 不带类型名（S1 增补 E2）
+    assert res["export_errors"] == ["个股详情 600109.SH KeyError"]                                                # 类型名只在导出日志里
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
     assert {x["ticker"] for x in doc(world, "research/stocks.json")["data"]["stocks"]} == {"000001.SZ", "600000.SH", "600109.SH"}
 
@@ -1468,5 +1470,5 @@ def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, 
     _scores_with(world, "600109.SH", industry_sw_l1="炸")
     assert export(world)["published"]
     s = doc(world, "research/stock_600109_sh.json")
-    assert s["status"] == "missing" and s["reason"] == f"这只票的个股详情没有生成出来（{exc.__name__}），别的票不受影响"
+    assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR and exc.__name__ not in json.dumps(s, ensure_ascii=False)
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
