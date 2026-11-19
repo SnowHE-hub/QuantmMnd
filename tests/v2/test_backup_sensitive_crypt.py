@@ -1624,3 +1624,25 @@ def test_judge_g1_the_will_delete_prompt_also_names_older_backups_left_for_later
     assert r.returncode == 9
     assert re.search(r"^输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-14 2026-11-15；"
                      r"另外 2026-11-16 以后轮换时会不经比对就删掉$", r.stderr, re.M), r.stderr
+
+
+# ---------------------------------------------------------------------------- 第 16 节：N11
+def test_judge_h4_accept_reset_compares_backups_before_an_older_valid_baseline(world):
+    """N11（Judge 探针 H4，杀变异 K2）：已有的基线是更早的一份有效备份（11-17，不是今天）时，--accept-reset 也不借用它：
+    基线之前的 11-15、11-16，以及基线当天的 11-17，都照样比对，迹象都列出来；回答 no 就退出码 9，一份不删。"""
+    tmp = world
+    _seed(tmp, "2026-11-15", "2026-11-16")
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-17", "--keep", "9").returncode == 9
+    assert _run_tty(tmp, "--accept-reset", "--date", "2026-11-17", "--keep", "9").returncode == 0
+    assert _bfile(tmp).read_text().startswith("baseline=2026-11-17\n")
+    assert _run(tmp, "--date", "2026-11-18", "--keep", "9").returncode == 0
+    (tmp / "src/ledger/views/.salt").write_bytes(secrets.token_bytes(32))
+    assert _run(tmp, "--date", "2026-11-19", "--keep", "9").returncode == 9
+    r = _run_tty(tmp, "--accept-reset", "--date", "2026-11-19", "--keep", "1", answer="no\n")
+    assert r.returncode == 9, r.stderr
+    assert "已有的基线 2026-11-17 不用来跳过比对" in r.stderr
+    for d in ("2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18"):                          # 基线之前、基线当天、之后：都比了
+        assert f"重置迹象（和 {d} 那份比）：盐和 {d} 那份的不一样" in r.stderr, d
+    assert re.search(r"^输入 yes 之后会马上删掉这些备份（删了不能恢复）：2026-11-15 2026-11-16 2026-11-17 2026-11-18$", r.stderr, re.M)
+    assert _days(tmp) == ["2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"] and _state(tmp)["pruned"] == []
