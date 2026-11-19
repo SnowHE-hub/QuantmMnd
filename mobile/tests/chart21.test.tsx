@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ChartTable, LineChart, Readout, SeriesChart, nearestIndex, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
+import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
 // 预登记见 docs/design_r2_batch2_1_prereg.md 第 5 节。数据全部是这里合成的，不是任何真实账户。
@@ -105,6 +105,11 @@ describe('A2–A5：一张图', () => {
     for (const t of labels) {
       expect(t.getAttribute('text-anchor')).toBe('end')
       expect(+t.getAttribute('x')!).toBeLessThan(38)
+    }
+    // 不管有没有标 data-axis：svg 里的每个文字要么是 x 刻度，要么在左边距（宽 38）里，右边不许有第二组刻度（Judge P2-2，变异 B6）
+    for (const t of Array.from(svg().querySelectorAll('text'))) {
+      const inX = t.closest('[data-axis="x"]') !== null
+      expect([t.textContent, inX || +t.getAttribute('x')! < PAD.left]).toEqual([t.textContent, true])
     }
     const x = Array.from(svg().querySelectorAll('[data-axis="x"] text'))
     expect(x.map((t) => t.textContent)).toEqual(['08-26', '09-01', '09-04', '09-10'])
