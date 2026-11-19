@@ -81,6 +81,8 @@ describe('D16 示例场景"含持仓金额"：今日页默认隐藏，持仓页�
     const v = within(row).getByTestId('today-amount-value')
     expect(v.textContent).toBe(HIDDEN)
     expect(v.getAttribute('aria-label')).toBe('金额已隐藏')
+    // P3-16：显示 **** 时这一行不写"元"
+    expect(row.textContent).not.toContain('元')
     expect(within(row).getAllByTestId('example-tag')).toHaveLength(1)
     const eye = within(row).getByTestId('amounts-eye')
     expect(eye.getAttribute('aria-pressed')).toBe('true')
@@ -99,8 +101,11 @@ describe('D16 示例场景"含持仓金额"：今日页默认隐藏，持仓页�
     expect(lastAsked()).toBe(true)
     await settle()
     expect(screen.getByTestId('today-amount-value').textContent).toBe('88,888.88')
+    // P3-16 的对照：显示着金额时写"元"；藏回去以后不写
+    expect(screen.getByTestId('today-amount').textContent).toContain('88,888.88元')
     expect(window.localStorage.getItem(TODAY_SHOW_KEY)).toBe('1')
     fireEvent.click(within(screen.getByTestId('today-amount')).getByTestId('amounts-eye'))
+    expect(screen.getByTestId('today-amount').textContent).not.toContain('元')
     expect(screen.getByTestId('today-amount-value').textContent).toBe(HIDDEN)
     expect(amountAnywhere()).toBeNull()
     expect(lastAsked()).toBe(false)
@@ -228,6 +233,8 @@ describe('D16 联网：今日页隐藏着不用确认本人；点眼睛之后要
     expect(screen.getByTestId('gate-bar').textContent).toContain('你取消了确认')
     // 眼睛还在，状态是"显示中"（等确认）：点它就是藏回去
     expect(eye().getAttribute('aria-pressed')).toBe('false')
+    // P3-16：眼睛是"显示"、但两道门没过，盖成 **** 的这一行也不写"元"
+    expect(screen.getByTestId('today-amount').textContent).not.toContain('元')
     fireEvent.click(eye())
     await settle(60)
     expect(window.localStorage.getItem(TODAY_SHOW_KEY)).toBe('0')
@@ -244,6 +251,8 @@ describe('D16 联网：今日页隐藏着不用确认本人；点眼睛之后要
     await settle(200)
     expect(lastAsked()).toBe(true)
     expect(value()).toBe(HIDDEN)
+    // P3-16：禁止截图还没确认打开（masked），这一行也不写"元"
+    expect(screen.getByTestId('today-amount').textContent).not.toContain('元')
     expect(amountAnywhere()).toBeNull()
     // 禁止截图确认打开之后才画
     secure.state = 'ok'
