@@ -147,7 +147,7 @@ function ReminderRules() {
         <li className={li}>锁屏上只显示"{NOTIFY_TITLE}：{PUBLIC_TEXT}"，不带条数；解锁之后才看得到条数。</li>
         <li className={li}>到"没收到数据时提醒我"的时间，今天的数据仍然没有同步到，发"{NOTIFY_TITLE}：{DEADMAN_TEXT}"。</li>
         <li className={li} data-testid="reminders-followup">
-          周五（或节前最后一个交易日）的待决定项，到下一个交易日早上还有没决定的，再提醒一次，还是上面那一句。条数按手机上次数的算：周末在手机上记完了，就不再提醒。
+          周五（或节前最后一个交易日）的待决定项，到下一个交易日早上还有没决定的，再提醒一次，还是上面那一句。条数按手机上一次数出来的算：周末在手机上记完了，就不再提醒。
         </li>
       </ul>
       <div data-testid="reminders-when-not" className="mt-2 font-medium text-ink">什么时候不提醒</div>

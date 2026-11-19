@@ -130,6 +130,7 @@ describe('设置页：本地提醒和死人开关', () => {
     expect(line).toContain('周五（或节前最后一个交易日）的待决定项')
     expect(line).toContain('下一个交易日早上还有没决定的，再提醒一次')
     expect(line).toContain('记完了，就不再提醒')
+    expect(line).toContain('条数按手机上一次数出来的算')
     // 这一行在"什么时候提醒"下面，不带任何数字、代码、金额
     expect(line).not.toMatch(/[0-9]/)
   })
