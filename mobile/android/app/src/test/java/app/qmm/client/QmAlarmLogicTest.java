@@ -244,7 +244,9 @@ public class QmAlarmLogicTest {
         assertFalse(QmAlarmLogic.shouldFire(QmAlarmLogic.KIND_DEADMAN, true, at(2026, 11, 28, 9, 0), SYD, DATES_W, FOLLOW, at(2026, 11, 28, 7, 35), "", 2, countedSat));
         // 死人开关不看补提醒的名单：名单里有今天也不因此发
         assertFalse(QmAlarmLogic.shouldFire(QmAlarmLogic.KIND_DEADMAN, true, at(2026, 11, 30, 9, 0), SYD, DATES_W, "2026-11-30:2026-11-28", 0L, "", 2, countedSat));
-        // 不认识的种类、关着：不发
+        // 不认识的种类、关着：不发。在死人开关本来会响的时刻（应到日 09:00、还没同步到当天的数据）也不发
+        assertFalse(QmAlarmLogic.shouldFire("other", true, at(2026, 11, 28, 9, 0), SYD, DATES_W, FOLLOW, at(2026, 11, 27, 7, 35), "", 2, countedSat));
+        assertFalse(QmAlarmLogic.shouldFire("", true, at(2026, 11, 28, 9, 0), SYD, DATES_W, FOLLOW, at(2026, 11, 27, 7, 35), "", 2, countedSat));
         assertFalse(QmAlarmLogic.shouldFire("other", true, mon, SYD, DATES_W, FOLLOW, freshSat, "", 2, countedSat));
         assertFalse(QmAlarmLogic.shouldFire(null, true, mon, SYD, DATES_W, FOLLOW, freshSat, "", 2, countedSat));
         assertFalse(QmAlarmLogic.shouldFire(QmAlarmLogic.KIND_REMINDER, false, mon, SYD, DATES_W, FOLLOW, freshSat, "", 2, countedSat));

@@ -17,7 +17,7 @@ import { LiveApp } from '../src/App'
 import { UNLOCK_VALID_MS, useUnlock } from '../src/app/unlock'
 import { useRecorder } from '../src/data/recorder'
 import { EXAMPLE } from '../src/fixtures'
-import { patchFile } from '../src/fixtures/build'
+import { patchFile, withFile } from '../src/fixtures/build'
 import { followUpLocalDates } from '../src/app/reminders'
 import { parseUsage } from '../src/app/usage'
 import { memoryReminders } from '../src/native/reminders'
@@ -505,6 +505,24 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     expect(arg.followups).toBeUndefined()
     expect(rem.dates()).toEqual(dates)
     expect(rem.followups()).toEqual(followups)
+  })
+
+  it('P3-1：同步成功了但这一份没有交易日历（日历文件缺了）：同步之后也不把空名单交给原生，原来的名单还在', async () => {
+    await rem.configure({ enabled: true, reminder: '07:40', deadman: '09:00' }, ['2026-11-28'], ['2026-11-30:2026-11-28'])
+    gw = await fakeGateway(withFile(EXAMPLE.OK, `${P}/judge/calendar.json`, null), clock)
+    plat = memoryPlatform(gw.transport, () => now.getTime(), unlocker)
+    rem.calls.length = 0
+    mountC4()
+    await settle()
+    await pairThroughUi()
+    await waitFor(() => expect(ops()).toContain('configure'), { timeout: 5000 })
+    await settle(80)
+    const arg = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { dates?: string[]; followups?: string[] }
+    expect(arg.dates).toBeUndefined()
+    expect(arg.followups).toBeUndefined()
+    expect(rem.dates()).toEqual(['2026-11-28'])
+    expect(rem.followups()).toEqual(['2026-11-30:2026-11-28'])
+    expect(await rem.status()).toMatchObject({ enabled: true, reminder: '07:40', deadman: '09:00' })
   })
 
   it.each(['repair', 'wipe'] as const)('%s：确认之后密钥、缓存、待发、使用计数、提醒设置全部清掉，回到配对页并写明电脑那边还要吊销', async (which) => {
