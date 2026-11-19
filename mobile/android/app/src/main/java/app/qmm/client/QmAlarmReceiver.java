@@ -116,11 +116,9 @@ public class QmAlarmReceiver extends BroadcastReceiver {
                 String fired = sp.getString("fired_" + kind, "");
                 int pending = sp.getInt(K_PENDING, -1);
                 long pendingAt = sp.getLong(K_PENDING_AT, 0L);
-                // 提醒：平常的那一次，或者 D15 的补提醒（周五的待决定项到下一个交易日早上还没决定完）
-                boolean fire = QmAlarmLogic.KIND_REMINDER.equals(kind)
-                        ? QmAlarmLogic.shouldRemind(on, now, tz, dates, fresh, fired, pending, pendingAt)
-                                || QmAlarmLogic.shouldFollowUp(on, now, tz, sp.getString(K_FOLLOWUPS, ""), fresh, fired, pending, pendingAt)
-                        : QmAlarmLogic.shouldNotify(on, now, tz, dates, fresh, fired);
+                // 提醒：平常的那一次，或者 D15 的补提醒（周五的待决定项到下一个交易日早上还没决定完）；死人开关只看 shouldNotify。
+                // 判断在 QmAlarmLogic.shouldFire 里（纯 Java，JVM 测试核对行为），这里只读设置
+                boolean fire = QmAlarmLogic.shouldFire(kind, on, now, tz, dates, sp.getString(K_FOLLOWUPS, ""), fresh, fired, pending, pendingAt);
                 if (fire && post(ctx, kind, pending)) {
                     sp.edit().putString("fired_" + kind, QmAlarmLogic.localDate(now, tz)).apply();
                 }

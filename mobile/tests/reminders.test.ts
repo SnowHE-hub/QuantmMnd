@@ -153,16 +153,24 @@ describe('D15 补提醒的日子：隔了周末或节假日之后的第一个交
   it('原生一侧：提醒到点时走"平常的提醒，或者补提醒"；名单只收 "日子:应到日" 这一种写法；文案没有新增', () => {
     const dir = join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'app', 'qmm', 'client')
     const recv = readFileSync(join(dir, 'QmAlarmReceiver.java'), 'utf8')
-    expect(recv).toMatch(/KIND_REMINDER\.equals\(kind\)\s*\?\s*QmAlarmLogic\.shouldRemind\([^;]*?\|\|\s*QmAlarmLogic\.shouldFollowUp\(on, now, tz, sp\.getString\(K_FOLLOWUPS, ""\), fresh, fired, pending, pendingAt\)\s*:\s*QmAlarmLogic\.shouldNotify\(/)
+    // P3-3：判断在 QmAlarmLogic.shouldFire（JVM 测试核对"提醒 = 平常的或补提醒；死人开关不看补提醒的名单"）；接收器只读设置、调用它
+    expect(recv).toContain('boolean fire = QmAlarmLogic.shouldFire(kind, on, now, tz, dates, sp.getString(K_FOLLOWUPS, ""), fresh, fired, pending, pendingAt);')
+    expect(recv).not.toMatch(/QmAlarmLogic\.should(Remind|FollowUp|Notify)\(/)
     const plugin = readFileSync(join(dir, 'QmAlarmPlugin.java'), 'utf8')
+    // 插件的写法校验在 QmAlarmLogic.datesCsv / followupsCsv（JVM 测试核对行为），插件自己不写正则
     expect(plugin).toContain('call.getArray("followups")')
-    expect(plugin).toContain('e.putString(QmAlarmReceiver.K_FOLLOWUPS, sb.toString())')
+    expect(plugin).toContain('e.putString(QmAlarmReceiver.K_FOLLOWUPS, QmAlarmLogic.followupsCsv(strings(follow)))')
+    expect(plugin).toContain('e.putString(QmAlarmReceiver.K_DATES, QmAlarmLogic.datesCsv(strings(dates)))')
+    expect(plugin).not.toContain('.matches(')
     const logic = readFileSync(join(dir, 'QmAlarmLogic.java'), 'utf8')
-    // Java 里认的写法，就是这边交过去的写法
-    const javaRe = /item\.matches\("([^"]+)"\)/.exec(logic)![1].replace(/\\\\/g, '\\')
+    // Java 里认的写法（接收器读名单、插件收名单是同一个常量），就是这边交过去的写法
+    expect(logic).toContain('if (!item.matches(FOLLOW_FORMAT)) continue;')
+    expect(logic).toContain('return joinValid(items, FOLLOW_FORMAT);')
+    const javaRe = /static final String FOLLOW_FORMAT = "([^"]+)";/.exec(logic)![1].replace(/\\\\/g, '\\')
     const re = new RegExp(`^${javaRe}$`)
     for (const x of followUpLocalDates(EXAMPLE.OK, now)) expect([x, re.test(x)]).toEqual([x, true])
-    expect(plugin).toContain(`d.matches("${/item\.matches\("([^"]+)"\)/.exec(logic)![1]}")`)
+    const dateRe = new RegExp(`^${/static final String DATE_FORMAT = "([^"]+)";/.exec(logic)![1].replace(/\\\\/g, '\\')}$`)
+    for (const x of dueLocalDates(EXAMPLE.OK, now)) expect([x, dateRe.test(x)]).toEqual([x, true])
     // 通知的文案还是那三句：补提醒不加新文案
     expect([...logic.matchAll(/static final String TEXT_[A-Z]+ = /g)]).toHaveLength(3)
   })
@@ -214,8 +222,10 @@ describe('本地提醒：文案（主控裁决 D2；C11 起提醒写条数）', 
     const src = java('QmAlarmReceiver.java')
     expect(src).toContain('.setContentTitle(QmAlarmLogic.TITLE)')
     expect(src).toContain('.setContentText(QmAlarmLogic.textFor(kind, pending))')
-    // 提醒走 shouldRemind（要有今天数的待决定条数），死人开关仍走 shouldNotify
-    expect(src).toMatch(/KIND_REMINDER\.equals\(kind\)\s*\?\s*QmAlarmLogic\.shouldRemind\(/)
+    // 提醒走 shouldRemind（要有今天数的待决定条数）或补提醒，死人开关仍走 shouldNotify：都在 QmAlarmLogic.shouldFire 里（JVM 测试核对行为）
+    expect(src).toContain('QmAlarmLogic.shouldFire(kind, on, now, tz, dates, ')
+    expect(java('QmAlarmLogic.java')).toMatch(/if \(KIND_REMINDER\.equals\(kind\)\) \{\s*return shouldRemind\(/)
+    expect(java('QmAlarmLogic.java')).toMatch(/if \(KIND_DEADMAN\.equals\(kind\)\) return shouldNotify\(/)
     expect(java('QmAlarmLogic.java')).toContain('String.format(java.util.Locale.ROOT, TEXT_REMINDER, pending)')
     // C11.1：正文两处——完整版（带条数）和锁屏上的公开版本（不带条数）；通知设为 VISIBILITY_PRIVATE
     expect(src.match(/setContentTitle\(/g)).toHaveLength(2)

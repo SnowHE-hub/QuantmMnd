@@ -1,6 +1,7 @@
 package app.qmm.client;
 
 import java.util.Calendar;
+import java.util.List;
 import java.util.TimeZone;
 
 /**
@@ -29,6 +30,12 @@ final class QmAlarmLogic {
     static final String TEXT_DEADMAN = "到现在还没有同步到今天的数据，系统可能缺席。请打开查看";
     /** C11.1：锁屏上显示的公开版本（通知设为 VISIBILITY_PRIVATE）。提醒的公开版本不带条数 */
     static final String TEXT_PUBLIC = "有待决定事项";
+
+    /** 两份名单的写法：应有数据的日子是 yyyy-MM-dd；补提醒的日子是 "日子:应到日"。插件收名单、接收器读名单用的是同一个 */
+    static final String DATE_FORMAT = "\\d{4}-\\d{2}-\\d{2}";
+    static final String FOLLOW_FORMAT = "\\d{4}-\\d{2}-\\d{2}:\\d{4}-\\d{2}-\\d{2}";
+    /** 一份名单最多收这么多项（应用只给 60 个，留一倍余量） */
+    static final int MAX_LIST = 120;
 
     private QmAlarmLogic() {}
 
@@ -141,7 +148,7 @@ final class QmAlarmLogic {
     static String followUpAnchor(String today, String followCsv) {
         if (followCsv == null || followCsv.isEmpty()) return "";
         for (String item : followCsv.split(",")) {
-            if (!item.matches("\\d{4}-\\d{2}-\\d{2}:\\d{4}-\\d{2}-\\d{2}")) continue;
+            if (!item.matches(FOLLOW_FORMAT)) continue;
             if (item.substring(0, 10).equals(today)) return item.substring(11);
         }
         return "";
@@ -177,5 +184,41 @@ final class QmAlarmLogic {
         if (lastFreshMs < from) return false;                         // 那批数据没有同步到：不知道有几条
         if (pendingMs < from) return false;                           // 条数是更早数的，不是这一批的
         return pending > 0;                                           // 都决定了：不打扰
+    }
+
+    /**
+     * 接收器到点时的判断（Judge 复核客户端 P3 与 D15/D16 的 P3-3：从接收器里挪出来，好在 JVM 里测行为）。
+     * 提醒：平常的那一次，或者 D15 的补提醒；死人开关：只看 shouldNotify，不看补提醒的名单；别的种类不发。
+     */
+    static boolean shouldFire(String kind, boolean enabled, long nowMs, TimeZone tz, String datesCsv, String followCsv,
+                              long lastFreshMs, String lastFired, int pending, long pendingMs) {
+        if (KIND_REMINDER.equals(kind)) {
+            return shouldRemind(enabled, nowMs, tz, datesCsv, lastFreshMs, lastFired, pending, pendingMs)
+                    || shouldFollowUp(enabled, nowMs, tz, followCsv, lastFreshMs, lastFired, pending, pendingMs);
+        }
+        if (KIND_DEADMAN.equals(kind)) return shouldNotify(enabled, nowMs, tz, datesCsv, lastFreshMs, lastFired);
+        return false;
+    }
+
+    /** 插件收到的"应有数据的日子"：只存 yyyy-MM-dd，别的一概不存；最多 MAX_LIST 项（按收到的位置数）。逗号连起来 */
+    static String datesCsv(List<String> items) {
+        return joinValid(items, DATE_FORMAT);
+    }
+
+    /** 插件收到的"补提醒的日子"（D15）：只存 "日子:应到日" 这一种写法；最多 MAX_LIST 项。逗号连起来 */
+    static String followupsCsv(List<String> items) {
+        return joinValid(items, FOLLOW_FORMAT);
+    }
+
+    private static String joinValid(List<String> items, String format) {
+        if (items == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size() && i < MAX_LIST; i++) {
+            String d = items.get(i);
+            if (d == null || !d.matches(format)) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(d);
+        }
+        return sb.toString();
     }
 }

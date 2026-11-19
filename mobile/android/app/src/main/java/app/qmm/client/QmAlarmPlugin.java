@@ -16,6 +16,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONException;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.TimeZone;
 
 /**
@@ -30,7 +32,12 @@ import java.util.TimeZone;
         permissions = {@Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})})
 public class QmAlarmPlugin extends Plugin {
 
-    private static final int MAX_DATES = 120;
+    /** JSArray 读成字符串列表（只读前 MAX_LIST 项，后面的反正不存）。读不了抛 JSONException，由调用方 reject */
+    private static List<String> strings(JSArray a) throws JSONException {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < a.length() && i < QmAlarmLogic.MAX_LIST; i++) out.add(a.getString(i));
+        return out;
+    }
 
     @PluginMethod
     public void configure(PluginCall call) {
@@ -40,38 +47,25 @@ public class QmAlarmPlugin extends Plugin {
                 .putBoolean(QmAlarmReceiver.K_ENABLED, Boolean.TRUE.equals(call.getBoolean("enabled", false)))
                 .putInt("minute_" + QmAlarmLogic.KIND_REMINDER, reminder)
                 .putInt("minute_" + QmAlarmLogic.KIND_DEADMAN, deadman);
+        // 写法校验在 QmAlarmLogic 里（纯 Java，JVM 测试核对行为）：只收规定的写法，最多 MAX_LIST 项。不给就保留原来的
         JSArray dates = call.getArray("dates");
         if (dates != null) {
-            StringBuilder sb = new StringBuilder();
             try {
-                for (int i = 0; i < dates.length() && i < MAX_DATES; i++) {
-                    String d = dates.getString(i);
-                    if (d == null || !d.matches("\\d{4}-\\d{2}-\\d{2}")) continue;      // 只收日期，别的一概不存
-                    if (sb.length() > 0) sb.append(',');
-                    sb.append(d);
-                }
+                e.putString(QmAlarmReceiver.K_DATES, QmAlarmLogic.datesCsv(strings(dates)));
             } catch (JSONException ex) {
                 call.reject("dates 的写法不对");
                 return;
             }
-            e.putString(QmAlarmReceiver.K_DATES, sb.toString());
         }
-        // D15：补提醒的日子，每项 "日子:应到日"。不给就保留原来的
+        // D15：补提醒的日子，每项 "日子:应到日"
         JSArray follow = call.getArray("followups");
         if (follow != null) {
-            StringBuilder sb = new StringBuilder();
             try {
-                for (int i = 0; i < follow.length() && i < MAX_DATES; i++) {
-                    String d = follow.getString(i);
-                    if (d == null || !d.matches("\\d{4}-\\d{2}-\\d{2}:\\d{4}-\\d{2}-\\d{2}")) continue;   // 只收这一种写法
-                    if (sb.length() > 0) sb.append(',');
-                    sb.append(d);
-                }
+                e.putString(QmAlarmReceiver.K_FOLLOWUPS, QmAlarmLogic.followupsCsv(strings(follow)));
             } catch (JSONException ex) {
                 call.reject("followups 的写法不对");
                 return;
             }
-            e.putString(QmAlarmReceiver.K_FOLLOWUPS, sb.toString());
         }
         e.apply();
         QmAlarmReceiver.arm(getContext());
