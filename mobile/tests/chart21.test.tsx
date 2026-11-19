@@ -13,8 +13,12 @@ const root = join(__dirname, '..')
 beforeAll(() => {
   if (!('PointerEvent' in window)) {
     class PE extends MouseEvent {
-      constructor(type: string, init?: MouseEventInit) {
+      pointerType: string
+      pointerId: number
+      constructor(type: string, init?: MouseEventInit & { pointerType?: string; pointerId?: number }) {
         super(type, init)
+        this.pointerType = init?.pointerType ?? ''
+        this.pointerId = init?.pointerId ?? 1
       }
     }
     Object.defineProperty(window, 'PointerEvent', { value: PE, configurable: true })
@@ -432,5 +436,56 @@ describe('Judge P3-1：表格纵向滚动时滚动条不盖住最右边的表头
     const box = screen.getByTestId('demo-numbers').querySelector('[data-scroll]')!
     expect(box.className).toContain('[scrollbar-gutter:stable]')
     expect(box.className).toMatch(/(^|\s)pr-2(\s|$)/)
+  })
+})
+
+describe('Judge P3-2：竖向滑动不会选中某天；pointercancel 立即回到最新', () => {
+  const xsOf = () => svg().getAttribute('data-xs')!.split(',').map((v) => +v)
+  it('手指按下不选中；竖向移动不选中；横向移动超过 6px 才选中', () => {
+    chart()
+    const xs = xsOf()
+    fireEvent.pointerDown(plot(), { clientX: xs[3], clientY: 50, pointerType: 'touch' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    expect(svg().querySelector('[data-testid="demo-crosshair"]')).toBeNull()
+    fireEvent.pointerMove(plot(), { clientX: xs[3] + 2, clientY: 70, pointerType: 'touch' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    // 已经判成竖向滚动：之后再横着动也不选
+    fireEvent.pointerMove(plot(), { clientX: xs[3] + 30, clientY: 72, pointerType: 'touch' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    fireEvent.pointerCancel(plot(), { pointerType: 'touch' })
+    // 新的一次：横向移动 10px
+    fireEvent.pointerDown(plot(), { clientX: xs[5], clientY: 50, pointerType: 'touch' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    fireEvent.pointerMove(plot(), { clientX: xs[5] + 10, clientY: 52, pointerType: 'touch' })
+    expect(readoutDate()).toBe(`${DATES[5].slice(5)} 周三`)
+    fireEvent.pointerMove(plot(), { clientX: xs[8], clientY: 60, pointerType: 'touch' })
+    expect(readoutDate()).toBe(`${DATES[8].slice(5)} 周一`)
+  })
+  it('选中之后浏览器发 pointercancel：立即回到最新，不等 3 秒', () => {
+    vi.useFakeTimers()
+    chart()
+    const xs = xsOf()
+    fireEvent.pointerDown(plot(), { clientX: xs[2], clientY: 50, pointerType: 'touch' })
+    fireEvent.pointerMove(plot(), { clientX: xs[2] + 12, clientY: 50, pointerType: 'touch' })
+    expect(readoutDate()).toBe(`${DATES[2].slice(5)} 周五`)
+    fireEvent.pointerCancel(plot(), { pointerType: 'touch' })
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+    expect(svg().querySelector('[data-testid="demo-crosshair"]')).toBeNull()
+  })
+  it('手指点一下（不移动）照样选中那一天，松手后停 3 秒', () => {
+    vi.useFakeTimers()
+    chart()
+    const xs = xsOf()
+    fireEvent.pointerDown(plot(), { clientX: xs[4], clientY: 50, pointerType: 'touch' })
+    fireEvent.pointerUp(plot(), { clientX: xs[4] + 1, clientY: 51, pointerType: 'touch' })
+    expect(readoutDate()).toBe(`${DATES[4].slice(5)} 周二`)
+    act(() => vi.advanceTimersByTime(3100))
+    expect(readoutDate()).toBe('09-10 周四 · 最新')
+  })
+  it('鼠标照旧按下就选中', () => {
+    chart()
+    const xs = xsOf()
+    fireEvent.pointerDown(plot(), { clientX: xs[6], clientY: 50, pointerType: 'mouse' })
+    expect(readoutDate()).toBe(`${DATES[6].slice(5)} 周四`)
   })
 })

@@ -31,6 +31,8 @@ export const LINE_WIDTH: Record<LineStyle, number> = { solid: 2, dash: 1.5, thin
 const DASH: Record<LineStyle, string | undefined> = { solid: undefined, dash: '5 4', thin: undefined }
 /** 圆点半径 4（直径 8），外圈 2px surface */
 export const DOT_R = 4
+/** 手指横向移动超过这么多 px 才开始选日期（区分横向选日期和竖向滚动页面） */
+export const SLOP = 6
 
 /** 版式：左边距放 y 刻度（宽 38），下面一条放 x 刻度 */
 export const PAD = { left: 38, right: 8, top: 8, xAxis: 18 }
@@ -148,7 +150,8 @@ export function LineChart({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
-  const pressed = useRef(false)
+  /** 这一次按下的状态：起点；pending 是手指刚按下、还没判出方向；select 在选日期；scroll 是竖向滚动，不选 */
+  const gesture = useRef<{ x: number; y: number; mode: 'pending' | 'select' | 'scroll' } | null>(null)
   const [measured, setMeasured] = useState(DEFAULT_WIDTH)
   useLayoutEffect(() => {
     if (width !== undefined || !box.current) return
@@ -185,22 +188,47 @@ export function LineChart({
     const r = svgRef.current?.getBoundingClientRect()
     onActive(nearestIndex(e.clientX - (r?.left ?? 0), n, left, right))
   }
-  const down = (e: ReactPointerEvent<SVGRectElement>) => {
-    pressed.current = true
+  const capture = (e: ReactPointerEvent<SVGRectElement>) => {
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId)
     } catch {
       // 合成事件或不支持时没有指针捕获，照常工作
     }
-    pick(e)
+  }
+  // 手指、触控笔：按下时先不选（Judge P3-2）。横向移动超过 SLOP 并且横向大于竖向才开始选；先竖向动了就是滚动页面，
+  // 这一次不再选。手指不动、直接抬起算点一下，选中那一天。鼠标照旧按下就选。
+  const down = (e: ReactPointerEvent<SVGRectElement>) => {
+    const touchLike = e.pointerType === 'touch' || e.pointerType === 'pen'
+    gesture.current = { x: e.clientX, y: e.clientY, mode: touchLike ? 'pending' : 'select' }
+    if (!touchLike) {
+      capture(e)
+      pick(e)
+    }
   }
   const move = (e: ReactPointerEvent<SVGRectElement>) => {
-    if (pressed.current) pick(e)
+    const g = gesture.current
+    if (!g) return
+    if (g.mode === 'pending') {
+      const dx = Math.abs(e.clientX - g.x)
+      const dy = Math.abs(e.clientY - g.y)
+      if (dx > SLOP && dx > dy) {
+        g.mode = 'select'
+        capture(e)
+      } else if (dy > SLOP) g.mode = 'scroll'
+    }
+    if (g.mode === 'select') pick(e)
   }
-  const up = () => {
-    if (!pressed.current) return
-    pressed.current = false
-    onRelease?.()
+  const up = (e: ReactPointerEvent<SVGRectElement>) => {
+    const g = gesture.current
+    if (!g) return
+    gesture.current = null
+    if (g.mode === 'pending') pick(e)
+    if (g.mode === 'pending' || g.mode === 'select') onRelease?.()
+  }
+  // 浏览器把这一下判成滚动、或者别的原因中断：立即回到最新，不进 3 秒停留
+  const cancel = () => {
+    gesture.current = null
+    onActive(null)
   }
   const key = (e: KeyboardEvent<SVGSVGElement>) => {
     const base = active ?? n - 1
@@ -292,7 +320,7 @@ export function LineChart({
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
-          onPointerCancel={up}
+          onPointerCancel={cancel}
           onLostPointerCapture={up}
         />
       </svg>
