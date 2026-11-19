@@ -86,13 +86,15 @@ export function yScale(values: (number | null)[], top: number, bottom: number, i
  * 手算 4–5 条取整刻度：从细到粗试 1、2、2.5、5 乘 10 的幂，取第一个刻度数不超过 5 的步长；
  * 不足 4 条时上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条。
  * 刻度值按"整数 × 尾数 ÷ 10 的幂"算，免得出现 0.30000000000000004 这种尾巴。
+ *
+ * 补格是兜底：默认的尾数 10、20、25、50 相邻两档最多差 2 倍，某一档出 6 条以上时下一档至少还有 4 条，
+ * 所以默认情况下走不到补格。mantissas 只给测试用（例如 [10, 50]，相邻差 5 倍），好让补格这一支能被直接测到；应用里不传。
  */
-export function niceTicks(lo: number, hi: number): number[] {
+export function niceTicks(lo: number, hi: number, mantissas: number[] = [10, 20, 25, 50]): number[] {
   const span = hi - lo
-  const MANT = [10, 20, 25, 50]
   let e = Math.floor(Math.log10(span / 5)) - 1
   for (let guard = 0; guard < 40; guard++, e++) {
-    for (const m of MANT) {
+    for (const m of mantissas) {
       // 步长 = m × 10^(e − 1)
       const val = (k: number) => (e - 1 >= 0 ? k * m * Math.pow(10, e - 1) : (k * m) / Math.pow(10, 1 - e))
       const step = val(1)

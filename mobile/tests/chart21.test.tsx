@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
+import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
 // 预登记见 docs/design_r2_batch2_1_prereg.md 第 5 节。数据全部是这里合成的，不是任何真实账户。
@@ -592,5 +592,43 @@ describe('Judge P3-4：演示页的类名不进正式 CSS', () => {
     const esc = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const missing = Array.from(used).filter((c) => !new RegExp(`(?<![\\w-])${esc(c)}(?![\\w-])`).test(app))
     expect(missing).toEqual([])
+  })
+})
+
+describe('Judge P3-6：niceTicks 的补格（直接调用）', () => {
+  it('第一档合适的步长只出 2 条时补到 4 条：非负数据只往上补，不补出负刻度', () => {
+    // 尾数只给 10、50（相邻差 5 倍）：0–4.2 用步长 1 是 6 条，太多；步长 5 只有 0、5 两条，要补
+    expect(niceTicks(0, 4.2, [10, 50])).toEqual([0, 5, 10, 15])
+    // 往下补会到 −5：数据都不小于 0，改成往上补
+    expect(niceTicks(0.1, 4.2, [10, 50])).toEqual([0, 5, 10, 15])
+    // 往下补到 0 可以（不是负数）
+    expect(niceTicks(5.1, 9.8, [10, 50])).toEqual([0, 5, 10, 15])
+  })
+  it('有负数时上下交替补：先往上一格，再往下一格', () => {
+    expect(niceTicks(-4.9, -0.2, [10, 50])).toEqual([-10, -5, 0, 5])
+    // 只差一格的时候只往上补
+    expect(niceTicks(-2.1, 2.1, [10, 50])).toEqual([-5, 0, 5, 10])
+  })
+  it('默认尾数（10、20、25、50）下补格走不到：结果总是紧贴数据的那一档（首尾就是 floor、ceil 出来的刻度）', () => {
+    const loose: string[] = []
+    for (const lo of [-1000, -3.7, -1, -0.013, 0, 0.0004, 0.98, 1, 7, 123.4]) {
+      for (let e = -5; e <= 5; e++) {
+        for (const k of [1, 1.1, 1.5, 2, 2.5, 3, 3.3, 4, 4.5, 5, 6, 7, 8, 9]) {
+          const hi = lo + k * Math.pow(10, e)
+          // 起点比跨度大十万倍以上时，浮点本身已经分不清刻度（例如 1000 附近、步长 1e-6），这种区间只在上面那条扫描里查条数
+          if (Math.abs(lo) / (hi - lo) > 1e5) continue
+          const t = niceTicks(lo, hi)
+          // 步长按 1、2、2.5、5 × 10 的幂取最近的那个，去掉相减带来的浮点误差
+          const d = t[1] - t[0]
+          const p10 = Math.pow(10, Math.floor(Math.log10(d)))
+          const step = [1, 2, 2.5, 5, 10].map((m) => m * p10).reduce((a, b) => (Math.abs(b - d) < Math.abs(a - d) ? b : a))
+          const tol = step * 1e-6 + Math.max(Math.abs(lo), Math.abs(hi)) * 1e-13
+          const tightLo = Math.floor(lo / step + 1e-9) * step
+          const tightHi = Math.ceil(hi / step - 1e-9) * step
+          if (t.length < 4 || t.length > 5 || Math.abs(t[0] - tightLo) > tol || Math.abs(t[t.length - 1] - tightHi) > tol) loose.push(`${lo}~${hi}: ${t.join(',')}`)
+        }
+      }
+    }
+    expect(loose.slice(0, 5)).toEqual([])
   })
 })
