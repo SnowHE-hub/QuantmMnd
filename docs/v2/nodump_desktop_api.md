@@ -412,3 +412,20 @@ Judge 原来的 13 个里没有重跑的：G01、G02、G06、G07、G08。G01、G
      - L1a：去掉 `O_NONBLOCK`；
      - L1b：去掉 `S_ISREG` 检查。
    - 回归：同一组 19 个文件中本分支有的 18 个，经 `heavy_run.sh` 跑，与 `873e544` 上的 557 项逐条比对，新增失败 0，消失的用例 0。
+
+### 11.8 L-1 到 L-3 的实现记录（随代码提交追加）
+
+- `quantmind/v2/holdings/synthetic.py` 的 `is_marked()`：`os.open(path, O_RDONLY | O_NONBLOCK)` → `os.fstat`，不是普通文件就返回 `False`、不读 → 是普通文件才 `os.read(fd, 100)`；
+  任何一步出 `OSError` 都返回 `False`，文件描述符在 `finally` 里关掉。判断标记的那一行（长度、魔数、`application_id`）没有变。替身后端的 `check_env()` 没有改：
+  FIFO 路径存在、位置在临时目录下，于是走到 `is_marked()`，拿到 `False` 之后按“没有标记”退出。
+- **临时目录取决于 `TMPDIR`（L-3）**：替身后端和合成库模块所说的“临时目录”是 `tempfile.gettempdir()`，它依次看环境变量 `TMPDIR`、`TEMP`、`TMP`，都没有才用 `/tmp`
+  （WSL 里通常就是 `/tmp`；pytest 的 `tmp_path` 在它下面）。把 `TMPDIR` 设成家目录，家目录就算“临时目录”，位置这一条就挡不住家目录下的文件了。这时还有两道检查：
+  库必须带合成库标记，而标记只有 `synthetic.create()` 新建的库才有，`create()` 又不能给已有的库补标记，所以复制来的真实库没有标记；
+  个人持仓目录（`~/.local/share/quantmind/personal/`）之下的路径在查位置之前就被拒绝，与 `TMPDIR` 无关。这两点也写进了替身后端和 `synthetic.py` 的模块说明。
+- 测试（`tests/v2/test_nodump_gate.py`，4 条新测试）：
+  - `test_is_marked_refuses_a_fifo_without_blocking`
+  - `test_mock_backend_refuses_a_fifo_quickly`
+  - `test_is_marked_reads_only_the_100_byte_header`
+  - `test_mock_backend_with_tmpdir_at_home_still_needs_the_marker_and_refuses_the_personal_dir`
+
+  `run_py` 和 `_mock` 加了可选的 `timeout` 参数，默认仍是 55 秒。

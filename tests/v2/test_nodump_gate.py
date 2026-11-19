@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -392,10 +393,10 @@ def test_no_other_v2_route_takes_input_the_gate_does_not_look_at(monkeypatch, tm
 
 
 # ---------------------------------------------------------------------------- 子进程：真的 main()、真的 prctl
-def run_py(code: str, tmp_path: Path, extra_env: dict | None = None) -> list[str]:
+def run_py(code: str, tmp_path: Path, extra_env: dict | None = None, timeout: float = 55) -> list[str]:
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1",
            "QM_V2_HOLDINGS_DB": str(tmp_path / "absent.sqlite")} | (extra_env or {})
-    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=tmp_path, timeout=55)
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=tmp_path, timeout=timeout)
     lines = [x for x in r.stdout.splitlines() if x.startswith("RESULT")]
     assert len(lines) == 1, (r.stdout[-500:], r.stderr[-1200:])
     return lines[0].split()[1:]
@@ -550,8 +551,8 @@ def _mock_env(tmp_path) -> tuple[Path, dict]:
     return temp, {"QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant"), "TMPDIR": str(temp)}
 
 
-def _mock(tmp_path, env, db) -> list[str]:
-    return run_py(MOCK_RUN, tmp_path, env | {"QM_V2_HOLDINGS_DB": str(db)})
+def _mock(tmp_path, env, db, timeout: float = 55) -> list[str]:
+    return run_py(MOCK_RUN, tmp_path, env | {"QM_V2_HOLDINGS_DB": str(db)}, timeout=timeout)
 
 
 def _marked(p) -> bool:
@@ -662,6 +663,73 @@ def test_synthetic_generator_marks_only_new_databases_under_the_temp_directory(t
     assert not synthetic.is_marked(temp) and not synthetic.is_marked(temp / "absent")       # 目录、不存在的路径
     src = {p.name for p in (REPO / "quantmind").rglob("*.py") if "application_id" in p.read_text(encoding="utf-8")}
     assert src == {"synthetic.py"}                                                          # 正式代码里只有这个模块碰 application_id
+
+
+# ---------------------------------------------------------------------------- 第 11.7 节：L-1（FIFO）、L-2（只读 100 字节）、L-3（TMPDIR）
+IS_MARKED_RUN = "import os\nfrom quantmind.v2.holdings import synthetic\nprint('RESULT', synthetic.is_marked(os.environ['QM_PROBE']), flush=True)\n"
+RCHAR_RUN = ("import os\nfrom quantmind.v2.holdings import synthetic\n"
+             "def rchar():\n"                                                    # 本进程经系统调用实际读入的字节数（/proc/self/io）
+             "    fd = os.open('/proc/self/io', os.O_RDONLY)\n"
+             "    try:\n        data = os.read(fd, 4096)\n    finally:\n        os.close(fd)\n"
+             "    return int(data.split(b'rchar:')[1].split()[0])\n"
+             "a = rchar()\nb = rchar()\nr = synthetic.is_marked(os.environ['QM_PROBE'])\nc = rchar()\n"
+             "print('RESULT', r, (c - b) - (b - a), flush=True)\n")                # 扣掉读 /proc/self/io 本身的开销
+
+
+def test_is_marked_refuses_a_fifo_without_blocking(tmp_path, synth):
+    """L-1：临时目录里的 FIFO。没有写端时 is_marked 很快返回 False（子进程 10 秒超时，修复前会卡住）；
+    有写端、管道里是一个带标记的库头时也返回 False（不是普通文件就不读）。"""
+    from quantmind.v2.holdings import synthetic
+    temp, env = _mock_env(tmp_path)
+    fifo = temp / "fifo.sqlite"
+    os.mkfifo(fifo)
+    t0 = time.monotonic()
+    assert run_py(IS_MARKED_RUN, tmp_path, env | {"QM_PROBE": str(fifo)}, timeout=10) == ["False"]
+    assert time.monotonic() - t0 < 10
+    head = synth("good.sqlite").read_bytes()[:100]
+    assert synthetic.is_marked(temp / "good.sqlite")
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)                                           # 测试自己占住写端，往管道里放一个带标记的库头
+    try:
+        assert os.write(fd, head) == 100
+        assert not synthetic.is_marked(fifo)
+    finally:
+        os.close(fd)
+
+
+def test_mock_backend_refuses_a_fifo_quickly(tmp_path):
+    """L-1：库路径是临时目录里的 FIFO：替身后端很快退出、开关没动、没有 sqlite 连接（子进程 15 秒超时，修复前会卡住）。"""
+    temp, env = _mock_env(tmp_path)
+    fifo = temp / "fifo.sqlite"
+    os.mkfifo(fifo)
+    t0 = time.monotonic()
+    assert _mock(tmp_path, env, fifo, timeout=15) == ["exit", "False", "True", "1", "0"]
+    assert time.monotonic() - t0 < 15
+
+
+def test_is_marked_reads_only_the_100_byte_header(tmp_path, synth):
+    """L-2：4 MB 的文件，前 100 字节是合成库头（带标记、不带标记各一个）。子进程里按 /proc/self/io 的 rchar 量 is_marked 实际读入的字节数：
+    100 字节左右（读 /proc/self/io 本身的开销已扣掉，余下几个字节是计数位数的变化）。读整个文件、或者带缓冲一次读进几 KB，都会超出。"""
+    assert Path("/proc/self/io").exists()
+    temp, env = _mock_env(tmp_path)
+    head = synth("good.sqlite").read_bytes()[:100]
+    marked, plain = temp / "big_marked.sqlite", temp / "big_plain.sqlite"
+    marked.write_bytes(head + bytes(4 << 20))
+    plain.write_bytes(head[:68] + bytes(4) + head[72:] + bytes(4 << 20))
+    for p, want in ((marked, "True"), (plain, "False")):
+        r, n = run_py(RCHAR_RUN, tmp_path, env | {"QM_PROBE": str(p)}, timeout=30)
+        assert r == want and 100 <= int(n) <= 120, (p.name, r, n)
+
+
+def test_mock_backend_with_tmpdir_at_home_still_needs_the_marker_and_refuses_the_personal_dir(tmp_path, make_ref):
+    """L-3：临时目录跟着 TMPDIR 走。子进程的 TMPDIR 设成它的 HOME（tmp_path），家目录就成了“临时目录”：
+    个人目录下的路径照样先被拒绝（只是字符串，不创建、不碰）；家目录下普通方式建的、没有标记的库照样被拒绝。"""
+    env = {"QM_V2_ASSISTANT_DIR": str(tmp_path / "assistant"), "TMPDIR": str(tmp_path)}
+    personal = tmp_path / ".local/share/quantmind/personal/holdings.sqlite"
+    assert _mock(tmp_path, env, personal) == REFUSED_UNTOUCHED
+    assert not (tmp_path / ".local").exists()
+    plain = tmp_path / "home_plain.sqlite"
+    HoldingsStore(plain, refdata=make_ref()).create_account("主账户", "均衡", capital=88888)
+    assert _mock(tmp_path, env, plain) == ["exit", "False", "True", "1", "0"]
 
 
 def test_gate_module_is_small_and_has_no_output():

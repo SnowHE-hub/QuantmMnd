@@ -4,12 +4,18 @@
 
 标记记在 SQLite 文件头的 application_id（文件第 68–71 字节，大端）。持仓库的正式代码（store.py）从不写这个字段，真实库里它是 0。
 核对标记只读文件开头的 100 个字节（SQLite 的库头，没有任何表的内容），不建 sqlite 连接，所以“核对”本身不会把持仓读进内存。
+打开用 O_NONBLOCK，打开后先 fstat：不是普通文件（FIFO、目录、设备……）就判为没有标记，一个字节都不读，所以 FIFO 不会让它卡住（第 11.7 节 L-1）。
 
 create() 只在临时目录下、只在路径还不存在时建库，所以不能拿它给一个已有的库补标记。
+
+“临时目录”是 tempfile.gettempdir()：依次看环境变量 TMPDIR、TEMP、TMP，都没有才是 /tmp。把 TMPDIR 设成家目录，家目录就成了“临时目录”；
+这时库仍然必须带标记（只有 create() 新建的库才有），替身后端另有一条检查先拒绝个人持仓目录之下的路径（第 11.7 节 L-3）。
 """
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 import tempfile
 from pathlib import Path
 
@@ -31,12 +37,19 @@ def in_temp(path) -> bool:
 
 
 def is_marked(path) -> bool:
-    """库文件带不带合成库标记。只读文件头，不建 sqlite 连接；读不了、太短、不是 SQLite 文件都算没有。"""
+    """库文件带不带合成库标记。只读文件头的 100 个字节，不建 sqlite 连接；读不了、不是普通文件、太短、不是 SQLite 文件都算没有。"""
     try:
-        with open(path, "rb") as f:
-            head = f.read(_HEADER_BYTES)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)              # 非阻塞：FIFO 没有写端也不会卡在 open 上
     except OSError:
         return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):                     # 不是普通文件：不读
+            return False
+        head = os.read(fd, _HEADER_BYTES)                              # 普通文件：一次只读库头的 100 个字节
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
     return len(head) == _HEADER_BYTES and head[:16] == _MAGIC and int.from_bytes(head[68:72], "big") == APPLICATION_ID
 
 

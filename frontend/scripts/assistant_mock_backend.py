@@ -20,7 +20,9 @@ GET /api/__mock__/assistant/info → {"mock": true, "fixture", "outbound_calls",
 harness.llm.read_key 与 httpx.post（harness.llm 唯一的外发入口）都换成直接报错的函数——就算有代码绕开 transport 也发不出去。
 只接受合成库（docs/v2/nodump_desktop_api.md 第 11 节）：这个进程不关内存转储而放行个人持仓路由，所以库文件必须在临时目录下，并且带
 quantmind/v2/holdings/synthetic.py 的合成库标记；两条有一条不满足就退出，库不会被打开。路径还不存在时这里现建一个空的合成库。
-不在临时目录下的、或者别处复制来的没有标记的库都不能用，要在临时目录下重新建。
+不在临时目录下的、或者别处复制来的没有标记的库都不能用，要在临时目录下重新建。库路径不是普通文件（FIFO、目录等）也退出，不会卡住。
+“临时目录”是 tempfile.gettempdir()，跟着环境变量 TMPDIR（其次 TEMP、TMP，都没有才是 /tmp）走：把 TMPDIR 设成家目录，家目录就算临时目录；
+这时库仍然必须带合成库标记，个人持仓目录之下的路径仍然先被上面那条检查拒绝（第 11.7 节 L-3）。
 
 用法（WSL，工作树根目录）：
   QM_V2_HOLDINGS_DB=<临时目录下的合成库，不存在时自动新建> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=. python frontend/scripts/assistant_mock_backend.py --port 8791
