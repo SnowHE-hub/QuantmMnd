@@ -787,23 +787,107 @@ def test_no_internal_details_outside_ops(world):
 PKG_BANNED = ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai", "assistant", "llm")
 PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3",   # 拆不开的连写模块名：只用于导入规则（事后改动 28.7）
                       "websocket", "websockets")                          # 28.8：对环境里全部顶层模块自查后补上的两个联网库
-
-
 PKG_DYNAMIC = ("importlib", "__import__", "import_module")              # 动态导入的入口（事后改动 28.8）
 PKG_EXEC_NAMES = ("exec", "eval", "compile", "vars", "globals", "__import__", "builtins", "__builtins__")   # 28.9：裸名字出现就算（re.compile 是属性，不算）
 PKG_EXEC_MODULES = ("builtins", "runpy", "pkgutil", "zipimport", "ctypes", "marshal")                   # 28.9：导入就算
 
+# ---- 28.10：白名单。导出包现在确实用到的东西（2026-11-20 统计），表外的一律判失败；表要刚好够用（见 test_28_10_whitelists_are_exactly_what_the_package_uses）
+PKG_ALLOWED_IMPORTS = frozenset({
+    "__future__.annotations", "argparse", "collections.Counter", "collections.abc.Callable", "dataclasses.dataclass", "dataclasses.field",
+    "datetime.UTC", "datetime.datetime", "hashlib", "json", "math", "os", "pandas", "pathlib.Path", "re", "secrets", "subprocess", "sys", "time",
+    "yaml", "zoneinfo.ZoneInfo", "quantmind.v2.research_root",
+    "quantmind.v2.decision_ledger.chain.GENESIS", "quantmind.v2.decision_ledger.chain.record_hash", "quantmind.v2.decision_ledger.freeze.tier_alias",
+    "quantmind.v2.decision_ledger.privacy", "quantmind.v2.decision_ledger.privacy.find_violation", "quantmind.v2.decision_ledger.privacy.scrub",
+    "quantmind.v2.decision_ledger.report.did_valid", "quantmind.v2.decision_ledger.report.merged_did",
+    "quantmind.v2.decision_ledger.timing.Calendar", "quantmind.v2.decision_ledger.timing.close_of", "quantmind.v2.decision_ledger.timing.iso",
+    "quantmind.v2.decision_ledger.timing.parse_ts", "quantmind.v2.decision_ledger.timing.utcnow", "quantmind.v2.decision_ledger.users",
+    "quantmind.v2.mobile_export.build", "quantmind.v2.mobile_export.core", "quantmind.v2.mobile_export.core.envelope", "quantmind.v2.mobile_export.core.gate",
+    "quantmind.v2.mobile_export.core.with_staleness", "quantmind.v2.mobile_export.sources", "quantmind.v2.mobile_export.whitelist"})
+PKG_ALLOWED_DUNDER_ATTRS = frozenset({"__name__"})
+PKG_ALLOWED_DUNDER_NAMES = frozenset({"__file__", "__name__"})
+PKG_ALLOWED_SYS = frozenset({"stderr"})
+PKG_ALLOWED_OS = frozenset({"O_CREAT", "O_EXCL", "O_RDONLY", "O_WRONLY", "chmod", "close", "environ", "fsync", "getpid", "open", "path", "readlink",
+                            "rename", "replace", "symlink", "write"})
+PKG_ALLOWED_OS_PATH = frozenset({"basename", "join", "realpath"})
+PKG_ALLOWED_BUILTINS = frozenset({
+    "BaseException", "Exception", "FileNotFoundError", "KeyError", "LookupError", "OSError", "RuntimeError", "SystemExit", "ValueError", "__name__",
+    "any", "bool", "bytes", "dict", "enumerate", "float", "frozenset", "hasattr", "int", "isinstance", "len", "list", "max", "min", "next", "object",
+    "open", "print", "property", "round", "set", "sorted", "str", "sum", "tuple", "type"})          # getattr、setattr、vars、globals、eval、exec、compile、__import__ 都不在表里
+PKG_NO_ALIAS = ("os", "sys", "subprocess", "builtins")                  # 改名导入之后的属性访问会逃过 sys./os. 的检查
+GIT_REV_PARSE = ("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
+GIT_KEYWORDS = frozenset({"capture_output", "text", "check"})
+
+
+def _is_git_rev_parse(node) -> bool:
+    """subprocess 唯一许可的写法（事后改动 28.10）：subprocess.run(["git", "-C", <表达式>, "rev-parse", "--short", "HEAD"], 关键字参数)，
+    列表恰好 6 项，关键字只许 capture_output、text、check 且值是常量。"""
+    import ast
+    f = node.func
+    if not (isinstance(f, ast.Attribute) and f.attr == "run" and isinstance(f.value, ast.Name) and f.value.id == "subprocess"):
+        return False
+    if len(node.args) != 1 or not isinstance(node.args[0], ast.List) or len(node.args[0].elts) != len(GIT_REV_PARSE):
+        return False
+    for want, got in zip(GIT_REV_PARSE, node.args[0].elts):
+        if want is not None and not (isinstance(got, ast.Constant) and got.value == want):
+            return False
+    return all(k.arg in GIT_KEYWORDS and isinstance(k.value, ast.Constant) for k in node.keywords)
+
+
+def _usage(tree) -> dict:
+    """语法树里实际用到的：导入的全名（from a import b 记作 a.b）、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）、
+    改名导入的 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法。"""
+    import ast
+    import builtins
+    names = set(dir(builtins))
+    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess")}
+    ok_func = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for x in n.names:
+                u["imports"].add(x.name)
+                if x.asname and x.name.split(".")[0] in PKG_NO_ALIAS:
+                    u["alias"].add(x.name)
+        elif isinstance(n, ast.ImportFrom):
+            mod = "." * n.level + (n.module or "")
+            for x in n.names:
+                u["imports"].add(f"{mod}.{x.name}" if mod else x.name)
+        elif isinstance(n, ast.Attribute):
+            if n.attr.startswith("__") and n.attr.endswith("__"):
+                u["dunder_attrs"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "sys":
+                u["sys"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "os":
+                u["os"].add(n.attr)
+            if isinstance(n.value, ast.Attribute) and n.value.attr == "path" and isinstance(n.value.value, ast.Name) and n.value.value.id == "os":
+                u["os_path"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "subprocess" and id(n) not in ok_func:
+                u["subprocess"].add(n.attr)
+        elif isinstance(n, ast.Name):
+            if n.id.startswith("__") and n.id.endswith("__"):
+                u["dunder_names"].add(n.id)
+            if isinstance(n.ctx, ast.Load) and n.id in names:
+                u["builtins"].add(n.id)
+    return u
+
+
+PKG_WHITELISTS = (("imports", PKG_ALLOWED_IMPORTS), ("dunder_attrs", PKG_ALLOWED_DUNDER_ATTRS), ("dunder_names", PKG_ALLOWED_DUNDER_NAMES),
+                  ("sys", PKG_ALLOWED_SYS), ("os", PKG_ALLOWED_OS), ("os_path", PKG_ALLOWED_OS_PATH), ("builtins", PKG_ALLOWED_BUILTINS))
+
+
+def _outside_whitelist(tree) -> list:
+    """28.10：表外的一律算违规；改名导入 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法也算。"""
+    u = _usage(tree)
+    hits = [(f"not_allowed_{k}", x) for k, allowed in PKG_WHITELISTS for x in sorted(u[k] - allowed)]
+    hits += [("alias", x) for x in sorted(u["alias"])] + [("subprocess", x) for x in sorted(u["subprocess"])]
+    return hits
+
 
 def _exec_and_subprocess(tree) -> list:
-    """28.9：(a) 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__ 出现就算，属性 .__builtins__、.__import__ 也算；
-    (b) subprocess 只许“subprocess.<函数>(第一个参数是以 "git" 开头的字面列表, ...)”；改名导入、from subprocess import、别的用法都算。"""
+    """28.9（第二道检查）：(a) 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__ 出现就算，属性 .__builtins__、.__import__ 也算；
+    (b) subprocess 只许 _is_git_rev_parse 那一种写法（28.10 起收紧）；改名导入、from subprocess import、别的用法都算。"""
     import ast
-    hits, ok_attr = [], set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess":
-            a0 = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "args"), None)
-            if isinstance(a0, ast.List) and a0.elts and isinstance(a0.elts[0], ast.Constant) and a0.elts[0].value == "git":
-                ok_attr.add(id(node.func))
+    hits = []
+    ok_attr = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in PKG_EXEC_NAMES:
             hits.append(("exec_name", node.id))
@@ -829,12 +913,24 @@ def _module_pieces(m: str) -> set:
 
 
 def _banned_in(text: str) -> list:
-    """两条（事后改动 28.5、28.7）：(a) 导入语句里的模块名，任何一段、或一段里按 _ 拆开去掉末尾数字的任何一小段，是禁用的名字（或前缀 quantmind.v2.api、连写名字表）；(b) 源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）。"""
+    """导出包的包边界检查：返回违规的清单，空清单才算干净。先对源码做 NFKC 归一（28.9：Python 会把标识符里的全角字母归一），再在语法树和文字上跑：
+
+    一、白名单（28.10，主防线）：导入的全名、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）都只许导出包现在用到的那些；
+        os/sys/subprocess/builtins 不许改名导入；subprocess 只许 _is_git_rev_parse 那一种写法。getattr、setattr、vars、globals 不在内建名字白名单里，
+        所以“getattr(builtins, ...)”一类由白名单覆盖（28.9 时靠禁 builtins、__builtins__ 两个裸名字顺带覆盖，没有单独的判断）。
+    二、禁用规则（28.5 到 28.9，第二道）：
+        28.5 导入语句里模块名的任何一段是禁用名字，或源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）；
+        28.7 模块名每段再按 _ 拆开、去掉末尾数字后比（llm_keys、mobile_holdings、urllib3），另加连写名字表；
+        28.8 出现 importlib、__import__、import_module 就算（动态导入）；连写名字表补 websocket、websockets；
+        28.9 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__，属性 .__builtins__、.__import__，导入 builtins、runpy、pkgutil、
+             zipimport、ctypes、marshal，以及不合许可形状的 subprocess。
+    """
     import ast
     import unicodedata
-    text = unicodedata.normalize("NFKC", text)                          # 28.9：Python 会把标识符里的全角字母归一，规则看归一之后的样子
+    text = unicodedata.normalize("NFKC", text)
     hits = []
     tree = ast.parse(text)
+    hits += _outside_whitelist(tree)
     for node in ast.walk(tree):
         mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
@@ -845,7 +941,7 @@ def _banned_in(text: str) -> list:
             hits += [("exec_import", m) for b in PKG_EXEC_MODULES if m == b or m.startswith(b + ".")]
     hits += _exec_and_subprocess(tree)
     hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
-    hits += [("dynamic", x) for x in PKG_DYNAMIC if x in text]          # 28.8：导出包不需要动态导入，出现就算违规，不去猜字符串参数
+    hits += [("dynamic", x) for x in PKG_DYNAMIC if x in text]
     return hits
 
 
@@ -889,15 +985,55 @@ def test_package_does_not_import_holdings_or_the_api():
              "import subprocess\nsubprocess.run([\"bash\", \"-c\", \"git status\"])\n", "x = sys.__builtins__\n"]
     for bad in r28_9:
         assert _banned_in(bad), bad
-    # 28.9 之后仍然照收的写法：re.compile（属性）、取版本号的 subprocess（第一个参数是以 "git" 开头的字面列表）
+    # 28.10：Judge 的 C01–C04（写在函数里），以及同类绕过；subprocess 只许取版本号那一种
+    r28_10 = ["def _p():\n    import sys\n    return getattr(sys.modules[\"buil\" + \"tins\"], \"__imp\" + \"ort__\")(\"quantmind.agents.llm_client\")\n",
+              "def _p():\n    return (lambda: 0).__globals__[\"__buil\" + \"tins__\"][\"__imp\" + \"ort__\"](\"urllib3\")\n",
+              "def _p():\n    import pickle\n    return pickle.loads(b\"cquantmind.v2.llm_keys\\nload_keys\\n.\")\n",
+              "def _p():\n    import os, sys\n    os.system(sys.executable + \" -c 'import urllib3'\")\n",
+              "def _p():\n    import operator, sys\n    return operator.attrgetter(\"__imp\" + \"ort__\")(sys.modules[\"buil\" + \"tins\"])(\"json\")\n",
+              "def _p():\n    import sys\n    return sys.modules[\"buil\" + \"tins\"].__dict__[\"__imp\" + \"ort__\"](\"json\")\n",
+              "def _p():\n    import os\n    return os.popen(\"python -c 1\")\n",
+              "def _p():\n    return ().__class__.__base__.__subclasses__()\n",
+              "def _p(code):\n    import types\n    return types.FunctionType(code, {})\n",
+              "def _p():\n    return type(__loader__)(\"x\", \"y\").load_module()\n",
+              "import os as o\no.system(\"true\")\n", "from os import system\nsystem(\"true\")\n", "import os\nf = getattr(os, \"sys\" + \"tem\")\n",
+              "import sys as s\nm = s.modules\n", "import os\nos.execv(\"/bin/sh\", [\"sh\"])\n", "x = setattr\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-c\", \"alias.x=!python -c 'import urllib3'\", \"x\"])\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], shell=True)\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\", \"--exec-path=/tmp\"])\n",
+              "import subprocess\nsubprocess.check_output([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"])\n",
+              "import subprocess\nr = subprocess.run(args=[\"git\", \"log\"])\n"]
+    for bad in r28_10:
+        assert _banned_in(bad), bad
+    # 照收的写法：re.compile（属性）、取版本号的 subprocess（__main__.py 现在的那一种）
     for ok in ("import re\nR = re.compile(r\"^a\\Z\")\n",
                "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True)\n",
-               "import subprocess\nr = subprocess.run(args=[\"git\", \"log\"])\n", "y = x.compile_flags\n", "evaluated = 1\n"):
+               "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True, check=False)\n",
+               "y = x.compile_flags\n", "evaluated = 1\n"):
         assert _banned_in(ok) == [], ok
     # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
     for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
                "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
         assert _banned_in(ok) == [], ok
+
+
+def test_28_10_whitelists_are_exactly_what_the_package_uses():
+    """28.10：白名单要刚好够用。导出包实际用到的集合与表相等：表里不许有用不到的项（以后不会悄悄放宽），也不许有表外的用法。"""
+    import ast
+    import unicodedata
+    total = {k: set() for k, _ in PKG_WHITELISTS}
+    extra = []
+    for p in sorted((REPO / "quantmind/v2/mobile_export").glob("*.py")):
+        u = _usage(ast.parse(unicodedata.normalize("NFKC", p.read_text(encoding="utf-8"))))
+        for k, _ in PKG_WHITELISTS:
+            total[k] |= u[k]
+        extra += [(p.name, k, sorted(u[k])) for k in ("alias", "subprocess") if u[k]]
+    for k, allowed in PKG_WHITELISTS:
+        assert total[k] == set(allowed), (k, sorted(total[k] - allowed), sorted(allowed - total[k]))
+    assert extra == []
+    main = ast.parse((REPO / "quantmind/v2/mobile_export/__main__.py").read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and "subprocess" in ast.unparse(n.func)]
+    assert len(calls) == 1 and _is_git_rev_parse(calls[0])                # 现有的那一处取版本号，正好是许可的形状
 
 
 def test_28_5_day_steps_ignores_a_bom(tmp_path):
