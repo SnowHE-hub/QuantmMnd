@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { scaleLinear } from 'd3-scale'
 import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
@@ -630,5 +631,59 @@ describe('Judge P3-6：niceTicks 的补格（直接调用）', () => {
       }
     }
     expect(loose.slice(0, 5)).toEqual([])
+  })
+})
+
+describe('Judge P3-7：yScale 用的是默认尾数（1、2、2.5、5）', () => {
+  const MANTS = [1, 2, 2.5, 5, 10]
+  /** 步长按 1、2、2.5、5 × 10 的幂取最近的那个（去掉相减的浮点误差），并返回它和最近候选的相对偏差 */
+  function snap(d: number): { step: number; off: number } {
+    const p10 = Math.pow(10, Math.floor(Math.log10(d)))
+    const step = MANTS.map((m) => m * p10).reduce((a, b) => (Math.abs(b - d) < Math.abs(a - d) ? b : a))
+    return { step, off: Math.abs(step - d) / step }
+  }
+  it('扫一批区间：d3 凑不出 4–5 条、走手算的那些，首尾刻度就是按默认步长对数据 floor、ceil 出来的两个（紧贴数据，没有补格）', () => {
+    // 判断 d3 这一步凑不凑得出来：照 yScale 里的做法试 4、3、5、2、6 几种刻度数
+    const d3ok = (a: number, b: number) =>
+      [4, 3, 5, 2, 6].some((c) => {
+        const y = scaleLinear().domain([a, b]).range([180, 8]).nice(c)
+        const t = y.ticks(c)
+        const [d0, d1] = y.domain()
+        return t.length >= 4 && t.length <= 5 && Math.abs(t[0] - d0) < 1e-9 && Math.abs(t[t.length - 1] - d1) < 1e-9
+      })
+    const bad: string[] = []
+    let fallback = 0
+    for (const lo of [-1000, -3.7, -1, -0.013, 0, 0.0004, 0.98, 1, 7, 123.4]) {
+      for (let e = -5; e <= 5; e++) {
+        for (const k of [1, 1.1, 1.5, 2, 2.5, 3, 3.3, 4, 4.5, 5, 6, 7, 8, 9]) {
+          for (const inc of [[], [0], [1]]) {
+            const hi = lo + k * Math.pow(10, e)
+            const all = [lo, hi, ...inc]
+            const a = Math.min(...all)
+            const b = Math.max(...all)
+            if (Math.abs(a) / (b - a) > 1e5 || d3ok(a, b)) continue
+            fallback++
+            const { ticks } = yScale([lo, hi], 8, 180, inc)
+            const { step, off } = snap(ticks[1] - ticks[0])
+            const tol = step * 1e-6 + Math.max(Math.abs(a), Math.abs(b)) * 1e-13
+            const tight = Math.abs(ticks[0] - Math.floor(a / step + 1e-9) * step) <= tol && Math.abs(ticks[ticks.length - 1] - Math.ceil(b / step - 1e-9) * step) <= tol
+            if (off > 1e-6 || !tight || ticks.length < 4 || ticks.length > 5) bad.push(`${a}~${b}: ${ticks.join(',')}`)
+          }
+        }
+      }
+    }
+    // 扫描里确实有不少区间要走手算，这条用例才有意义
+    expect(fallback).toBeGreaterThan(20)
+    expect(bad.slice(0, 5)).toEqual([])
+  })
+  it('d3 凑不出 4–5 条、要手算的区间：−1000 到 0 是步长 250 的五条（只有尾数 2.5 给得出来）', () => {
+    expect(yScale([-1000, -999.999999], 8, 180, [0]).ticks).toEqual([-1000, -750, -500, -250, 0])
+    expect(yScale([-1000, 0], 8, 180).ticks).toEqual([-1000, -750, -500, -250, 0])
+  })
+  it('源码：niceTicks 只在 yScale 里调用一次，只传两个参数（不传测试用的尾数）', () => {
+    const src = readFileSync(join(root, 'src', 'components', 'linechart.tsx'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '')
+    const calls = Array.from(src.matchAll(/\bniceTicks\(([^)]*)\)/g)).map((m) => m[1].trim())
+    // 一个是函数定义的参数表，一个是 yScale 里的调用
+    expect(calls.filter((c) => !c.includes(':'))).toEqual(['lo, hi'])
   })
 })
