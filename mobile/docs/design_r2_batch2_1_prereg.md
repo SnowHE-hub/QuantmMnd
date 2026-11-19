@@ -81,3 +81,18 @@
 - `npm run build`；`check:words`、`check:sdk`。
 - 构建体积：应用代码还没引用图表件，打包器会把它们去掉，所以 2.1 的 `dist` 体积应当几乎不变，把数字写进交回。G14 的"增加 ≤ 30 KB"在 2.2 把图接进页面时才真正测得到。
 - 红线：`git diff 03f20d6 -- src/contract src/net src/native src/platform src/app/session.ts src/data/recorder.ts src/data/amounts.ts` 为空；`isSensitive` 由 S2 测试守着。
+
+## 8. Judge 复核后的修订（2026-11-20，只增不删）
+
+依据：《设计第二轮批次 2.1 · Judge 验收》（有条件通过）。两条 P2、四条 P3 全部修，每条补测试；每条测试先在 `0bf3e14` 上跑出失败（P2-2 用变异 B6 证明），再修。
+
+| # | 问题 | 改法 | 测试 |
+|---|---|---|---|
+| P2-1 | 读数行每行一个独立的 grid，列宽各算各的，表头和数值不在一列上 | 整个读数只用一个 grid（列模板 `minmax(0,1fr) repeat(N, auto)`）。日期占满一行（`col-span-full`）；表头和每一行的外层用 `display: contents`，单元格直接放进同一个 grid，所以同一列的宽度一样。不用 `subgrid`（目标 WebView 是 chrome87，不支持） | jsdom：每个表头格、数值格最近的 grid 祖先是同一个元素，行的外层是 `contents`。浏览器 360 宽和 412 宽，深浅两套：表头“账户”“对照”的右边缘和下面各行数值的右边缘相差 ≤ 1px；“基准”的数值落在“账户”列 |
+| P2-2 | G2 的测试抓不住不带 `data-axis` 的第二组 y 刻度（变异 B6） | 只改测试。A2 加一条：svg 里每个 `text` 要么在 `[data-axis=x]` 里，要么 `x < PAD.left` | 在当前实现上做变异 B6（右侧加一组不带 `data-axis` 的刻度），A2 变红；去掉变异后通过 |
+| P3-1 | 深色下表格纵向滚动时，滚动条盖住最右边表头的一角 | 滚动容器加 `scrollbar-gutter: stable` 和右内边距 `pr-2` | 类名断言；浏览器里量：最右边表头的右边缘离滚动容器内容区右边缘 ≥ 8px |
+| P3-2 | 竖向滑动时，按下就选中了某天，浏览器随后发 `pointercancel`，读数停 3 秒 | 触摸笔（`pointerType` 是 `touch` 或 `pen`）按下时只记下起点，不选中；横向移动超过 6px、并且横向位移大于竖向时才开始选中。鼠标照旧按下就选中。`pointercancel` 时立即回到最新，不进 3 秒停留 | 触摸按下：读数不变；竖向移动 20px：读数不变；横向移动 10px：选中。选中之后来一个 `pointercancel`：立即回到“最新”（不等 3 秒）。鼠标按下仍然立即选中（原有 A7 不改） |
+| P3-3 | `yScale` 在几种刻度数都凑不出 4–5 条时退回 `fit(4)`，条数可能不在 4–5 之间 | 回退改成手算：从小到大试取整步长（1、2、2.5、5 乘 10 的幂），取第一个刻度数不超过 5 的步长；不足 4 条时往下、往上交替补一格，直到 4 条。刻度值用 `toPrecision(12)` 去掉浮点尾巴 | 极端区间：很窄（1.00001–1.00002）、跨零、全相等（含全是 0）、很宽（0–1e6）、很小的负区间；外加一组按数量级和起点扫过的区间（几千组）。每组都要求 4–5 条、等步长、覆盖数据、刻度在域的两端 |
+| P3-4 | Tailwind 扫到 `src/demo/`，演示页的类名进了正式 CSS | `tailwind.config.js` 的 `content` 加 `'!./src/demo/**'` | 配置断言；构建后核对：只在演示页出现的类名在 `dist` 的 CSS 里搜不到 |
+
+验证照旧：每个提交 `tsc -b --force`；全量 `vitest`（LF 工作树和 `autocrlf=true` 新克隆）；`npm run build`；`check:words`、`check:sdk`；红线零改动。
