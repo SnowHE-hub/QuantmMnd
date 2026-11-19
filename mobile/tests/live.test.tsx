@@ -221,7 +221,8 @@ describe('联网模式：时钟偏差和吊销', () => {
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('提交'))
-    await settle(80)
+    // P3-15：等到卡片上真的出现了电脑拒绝的原因，不固定等 80 毫秒
+    await waitFor(() => expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').textContent).toContain('手机时间与电脑相差过大'), { timeout: 5000 })
     const r = within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt')
     // 时间不对是可以重试的失败：记录留在待发队列里，不丢
     expect(r.dataset.state).toBe('queued')
@@ -1023,11 +1024,15 @@ describe('Judge C4 I-3：需处理的记录也报出来', () => {
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('提交'))
-    await settle(100)
+    // P3-15：不再固定等 100、150 毫秒，等到动作真的又发了一次再点下一次（机器忙时同步慢，固定等待会让三次点击挤在一次同步里）
+    const acts = () => gw.requests.filter((r) => r.method === 'POST' && r.path === '/m/v1/me/actions').length
+    await waitFor(() => expect(acts()).toBeGreaterThanOrEqual(1), { timeout: 5000 })
     for (let i = 0; i < 3; i++) {
+      const before = acts()
       tab('我')
       fireEvent.click(screen.getByTestId('sync-now'))
-      await settle(150)
+      if (i < 2) await waitFor(() => expect(acts()).toBeGreaterThan(before), { timeout: 5000 })
+      else await settle(150)
     }
     tab('今日')
     await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })

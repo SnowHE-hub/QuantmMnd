@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { CACHE_TTL_MS, Session, type SessionState } from '../src/app/session'
 import { TodayCard } from '../src/components/TodayCard'
@@ -23,6 +23,18 @@ const single = (): UiCard => cards()[1]
 const KNOWN = knownFromBundle(EXAMPLE.OK)
 const mock = () => new MockGateway(() => KNOWN, () => new Date(T))
 const tick = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
+
+/**
+ * 等到条件成立再断言（P3-15）：不靠固定的毫秒数，机器忙、重发链走得慢时也不会提前断言。最长等 timeout 毫秒。
+ * 成立以后再等 settleMs、把同样的断言再查一遍，防止"多发、多试"在等待结束之后才冒出来；settleMs 为 0 时不复查（用于转瞬即逝的中间状态）。
+ */
+async function until(check: () => void, settleMs = 30, timeout = 5000) {
+  await waitFor(check, { timeout, interval: 5 })
+  if (settleMs > 0) {
+    await tick(settleMs)
+    check()
+  }
+}
 const ENC = new TextEncoder()
 
 /** 一个可以按次数安排失败的网关 */
@@ -179,8 +191,7 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     expect(e1.state).toBe('queued')
     expect(e1.state === 'queued' ? e1.retry : '').toContain('连接异常')
     expect(result.current.parked).toEqual([])
-    await tick(80)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
     expect(parkedStore.cur()).toEqual([])
@@ -200,7 +211,7 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     expect(e1.state).toBe('queued')
     expect(e1.state === 'queued' ? e1.retry : '').toContain('连接异常')
     expect(result.current.parked).toEqual([])
-    await tick(120)
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('stuck'))
     const e2 = result.current.records[single().item_id][0]
     expect(e2.state).toBe('stuck')
     expect(result.current.parked.map((p) => p.kind)).toEqual(['stuck'])
@@ -212,8 +223,7 @@ describe('BL-2：不是网关自己答复的 3xx、4xx 不算被拒', () => {
     await act(async () => {
       result.current.retryParked(e2.req.idem)
     })
-    await tick(20)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     expect(result.current.parked).toEqual([])
   })
 
@@ -363,7 +373,7 @@ describe('问题 4：队头不能永远堵着', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(150)
+    await until(() => expect(result.current.parked).toHaveLength(1))
     expect(f.sent).toHaveLength(STUCK_AFTER)
     expect(result.current.parked).toHaveLength(1)
     expect(result.current.parked[0].kind).toBe('stuck')
@@ -378,7 +388,7 @@ describe('问题 4：队头不能永远堵着', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(150)
+    await until(() => expect(result.current.parked).toHaveLength(1))
     expect(f.sent).toHaveLength(0)
     expect(result.current.parked).toHaveLength(1)
     expect(result.current.parked[0].kind).toBe('stuck')
@@ -394,15 +404,14 @@ describe('问题 4：队头不能永远堵着', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(80)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     // 第二条：又连不上一次。间隔如果没有从头算，要等 3 秒
     f.failAct(1, () => new Error('network'))
     await act(async () => {
       await result.current.commit(merged(), { did: '照做' })
     })
-    await tick(150)
-    expect(result.current.records[merged().item_id][0].state).toBe('sent')
+    // 最多等 1.5 秒：间隔没从头算时要 3 秒才重发，等不到（P3-15）
+    await until(() => expect(result.current.records[merged().item_id][0].state).toBe('sent'), 30, 1500)
     expect(result.current.parked).toEqual([])
   })
 
@@ -426,13 +435,14 @@ describe('问题 4：队头不能永远堵着', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(150)
-    expect(result.current.parked).toHaveLength(1)
+    await until(() => expect(result.current.parked).toHaveLength(1))
     const idem = result.current.parked[0].req.idem
     broken = false
     act(() => result.current.retryParked(idem))
-    await tick(50)
-    expect(result.current.parked).toEqual([])
+    await until(() => {
+      expect(result.current.parked).toEqual([])
+      expect(result.current.records[single().item_id][0].state).toBe('sent')
+    })
     expect(parkedStore.cur()).toEqual([])
     const e = result.current.records[single().item_id][0]
     expect(e.state).toBe('sent')
@@ -486,8 +496,7 @@ describe('问题 5：写盘失败不能吞掉', () => {
     })
     expect(result.current.saveFailed).toBe(true)
     expect(persist.cur()).toEqual([])
-    await tick(120)
-    expect(result.current.saveFailed).toBe(false)
+    await until(() => expect(result.current.saveFailed).toBe(false))
     expect(persist.cur().map((x) => x.kind)).toEqual(['seen', 'act'])
   })
 
@@ -512,10 +521,9 @@ describe('问题 5：写盘失败不能吞掉', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(5)
-    expect(result.current.saveFailed).toBe(true)
-    await tick(100)
-    expect(result.current.saveFailed).toBe(false)
+    // 写盘失败是中间状态，隔 15 毫秒就会重试写成：等到它出现即可，不复查
+    await until(() => expect(result.current.saveFailed).toBe(true), 0)
+    await until(() => expect(result.current.saveFailed).toBe(false))
     expect(parkedStore.cur()).toHaveLength(1)
   })
 })
@@ -867,8 +875,7 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
     await s.syncNow()
     expect(s.state.sync.online).toBe(false)
     gw.flags.down = false
-    await new Promise((r) => setTimeout(r, 400))
-    expect(s.state.sync.online).toBe(true)
+    await until(() => expect(s.state.sync.online).toBe(true))
     expect(s.state.sync.n_synced).toBe(2)
     expect(gw.requests.length).toBeGreaterThan(n0)
     s.dispose()
@@ -877,41 +884,55 @@ describe('会话：缓存期限、吊销竞态、同步失败自动重试', () =
   it('问题 7：一直连不上时间隔逐次拉长，不打转；dispose 之后不再试', async () => {
     const s = await paired([30, 120])
     let tries = 0
+    const at: number[] = []
     const orig = hook
     hook = async (req) => {
-      if (req.url.endsWith('/sync/latest')) tries += 1
+      if (req.url.endsWith('/sync/latest')) {
+        tries += 1
+        at.push(performance.now())
+      }
       return orig(req)
     }
     gw.flags.down = true
     await s.syncNow()
-    await new Promise((r) => setTimeout(r, 90))
-    // 第一次手动 + 30 毫秒后的一次自动；再下一次要等 120 毫秒（间隔拉长了，不是每 30 毫秒一次）
-    expect(tries).toBe(2)
+    // 第一次手动；30 毫秒后自动再试一次；再下一次要等 120 毫秒（间隔拉长了，不是每 30 毫秒一次）。
+    // P3-15：不再"固定等 90 毫秒数次数"，改成等到第三次，量两次自动重试前的间隔。计时器只会晚到、不会早到，
+    // 机器越忙间隔只会越长；间隔没拉长时第二段一定不到 120 毫秒
+    await until(() => expect(tries).toBeGreaterThanOrEqual(3), 0)
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(25)
+    expect(at[2] - at[1]).toBeGreaterThanOrEqual(110)
     s.dispose()
+    const n = tries
     await new Promise((r) => setTimeout(r, 250))
-    expect(tries).toBe(2)
+    expect(tries).toBe(n)
   })
 
   it('问题 7：同步成功一次之后退避从头算：下一次失败仍按最短的间隔再试（变异 B7c）', async () => {
     const s = await paired([30, 5000])
     let tries = 0
+    const at: number[] = []
     const orig = hook
     hook = async (req) => {
-      if (req.url.endsWith('/sync/latest')) tries += 1
+      if (req.url.endsWith('/sync/latest')) {
+        tries += 1
+        at.push(performance.now())
+      }
       return orig(req)
     }
     // 先失败一次，30 毫秒后自动再试并成功
     gw.flags.down = true
     await s.syncNow()
     gw.flags.down = false
-    await new Promise((r) => setTimeout(r, 120))
-    expect(tries).toBe(2)
-    expect(s.state.sync.online).toBe(true)
-    // 再失败：成功之后失败次数清零，所以还是 30 毫秒后再试，不是 5 秒
+    await until(() => {
+      expect(tries).toBe(2)
+      expect(s.state.sync.online).toBe(true)
+    })
+    // 再失败：成功之后失败次数清零，所以还是 30 毫秒后再试，不是 5 秒。
+    // P3-15：等到第四次（最多 2 秒），并量第三次到第四次的间隔：没清零时这一段是 5 秒，等不到
     gw.flags.down = true
     await s.syncNow()
-    await new Promise((r) => setTimeout(r, 150))
-    expect(tries).toBe(4)
+    await until(() => expect(tries).toBe(4), 30, 2000)
+    expect(at[3] - at[2]).toBeLessThan(1000)
     s.dispose()
   })
 
@@ -1157,9 +1178,8 @@ describe('C4 变异检查：发件箱', () => {
     release()
     await tick(10)
     rerender({ on: true })
-    await tick(80)
+    await until(() => expect(f.sent).toHaveLength(2))
     expect(f.sent.map((r) => r.idem)[0]).toBe(old.req.idem)
-    expect(f.sent).toHaveLength(2)
   })
 })
 
@@ -1178,7 +1198,7 @@ describe('Judge C4 I-1：带代号的 401（unauthenticated、replay）不算被
     const e1 = result.current.records[single().item_id][0]
     expect(e1.state).toBe('queued')
     expect(e1.state === 'queued' ? e1.retry : '').toContain('不当作对记录的拒绝')
-    await tick(120)
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('stuck'))
     const e2 = result.current.records[single().item_id][0]
     expect(e2.state).toBe('stuck')
     expect(parkedStore.cur().map((p) => p.kind)).toEqual(['stuck'])
@@ -1188,8 +1208,7 @@ describe('Judge C4 I-1：带代号的 401（unauthenticated、replay）不算被
     await act(async () => {
       result.current.retryParked(e2.req.idem)
     })
-    await tick(20)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
   })
 

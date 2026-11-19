@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ActionRequest } from '../src/contract/types'
 import { TodayCard } from '../src/components/TodayCard'
@@ -191,6 +191,18 @@ function slowGateway(inner: MockGateway, order: string[]): Gateway {
 
 const tick = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
 
+/**
+ * 等到条件成立再断言（P3-15）：不靠固定的毫秒数，机器忙、重发链走得慢时也不会提前断言。最长等 timeout 毫秒。
+ * 成立以后再等 settleMs、把同样的断言再查一遍，防止"多发、多试"在等待结束之后才冒出来；settleMs 为 0 时不复查（用于转瞬即逝的中间状态）。
+ */
+async function until(check: () => void, settleMs = 30, timeout = 5000) {
+  await waitFor(check, { timeout, interval: 5 })
+  if (settleMs > 0) {
+    await tick(settleMs)
+    check()
+  }
+}
+
 describe('记录器', () => {
   it('请求体只有契约里的字段，没有任何时间字段，没有自由文字', async () => {
     const g = gw(T)
@@ -270,8 +282,8 @@ describe('记录器', () => {
     expect((saved[saved.length - 1] as { kind: string }[]).map((x) => x.kind)).toEqual(['seen', 'act'])
     expect(inner.log).toHaveLength(0)
 
-    await tick(100)
-    expect(order).toEqual(['seen-failed', 'seen-failed', 'seen-confirmed', 'act-sent'])
+    // 动作必须排在回执确认之后；前面两次回执失败本身说明两个重发窗口都已经过去，动作在这期间一直没发（P3-15：不再固定等 100 毫秒）
+    await until(() => expect(order).toEqual(['seen-failed', 'seen-failed', 'seen-confirmed', 'act-sent']))
     const done = result.current.records[merged().item_id][0]
     expect(done.state === 'sent' && done.receipt.timing).toBe('late')
     expect(done.state === 'sent' && done.receipt.seen).toBe(true)
@@ -300,7 +312,7 @@ describe('记录器', () => {
     expect(sent).toEqual([])
     expect(result.current.records[single().item_id][0].state).toBe('queued')
     down = false
-    await tick(60)
+    await until(() => expect(sent).toEqual([single().item_id]))
     const e = result.current.records[single().item_id][0]
     expect(sent).toEqual([single().item_id])
     expect(e.state === 'sent' && e.receipt.seen).toBe(true)
@@ -354,8 +366,7 @@ describe('记录器', () => {
       await result.current.commit(merged(), { did: '照做' })
       await result.current.commit(cards()[2], { did: '不照做' })
     })
-    await tick(120)
-    expect(results).toEqual([true, true, true])
+    await until(() => expect(results).toEqual([true, true, true]))
   })
 
   it('再记一条：两条都保留', async () => {
@@ -395,8 +406,7 @@ describe('记录器', () => {
     })
     expect(order).toEqual([])
     act(() => rerender({ online: true }))
-    await tick(120)
-    expect(order).toEqual([`seen-confirmed:${single().item_id}`, `act-sent:${single().item_id}`, `seen-confirmed:${merged().item_id}`, `act-sent:${merged().item_id}`])
+    await until(() => expect(order).toEqual([`seen-confirmed:${single().item_id}`, `act-sent:${single().item_id}`, `seen-confirmed:${merged().item_id}`, `act-sent:${merged().item_id}`]))
     expect(result.current.queued).toBe(0)
     const p = result.current.records[single().item_id][0]
     const m = result.current.records[merged().item_id][0]
@@ -411,7 +421,8 @@ describe('记录器', () => {
       await result.current.commit(single(), { did: '照做' })
     })
     act(() => rerender({ online: true }))
-    await tick(20)
+    // 等第一条发出去再断网（中间状态，不复查）
+    await until(() => expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1), 0)
     act(() => rerender({ online: false }))
     await act(async () => {
       await result.current.commit(single(), { did: '不照做' })
@@ -419,8 +430,7 @@ describe('记录器', () => {
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
     expect(result.current.queued).toBe(1)
     act(() => rerender({ online: true }))
-    await tick(20)
-    expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(2)
+    await until(() => expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(2))
     expect(inner.log.filter((l) => l.kind === 'seen')).toHaveLength(1)
     expect(result.current.queued).toBe(0)
   })
@@ -450,8 +460,7 @@ describe('记录器', () => {
     expect(result.current.queued).toBe(4)
     g.revoked = true
     act(() => rerender({ online: true }))
-    await tick(30)
-    expect(told).toBe(1)
+    await until(() => expect(told).toBe(1))
     expect(result.current.queued).toBe(0)
     expect(g.log).toHaveLength(0)
     await act(async () => {
@@ -530,7 +539,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     expect(last[0].req!.idem).toBe(e1.req.idem)
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(0)
 
-    await tick(80)
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     const e2 = result.current.records[single().item_id][0]
     expect(e2.state).toBe('sent')
     expect(result.current.records[single().item_id]).toHaveLength(1)
@@ -551,7 +560,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
       await result.current.commit(merged(), { did: '照做' })
     })
     expect(result.current.records[merged().item_id][0].state).toBe('queued')
-    await tick(60)
+    await until(() => expect(result.current.records[merged().item_id][0].state).toBe('sent'))
     const e = result.current.records[merged().item_id][0]
     expect(e.state === 'sent' && e.receipt.replay).toBe(true)
     expect(e.state === 'sent' && e.receipt.n).toBe(30)
@@ -574,8 +583,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     })
     expect(result.current.records[single().item_id][0].state).toBe('queued')
     expect(result.current.queued).toBe(1)
-    await tick(60)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
     expect(inner.log.filter((l) => l.kind === 'act')).toHaveLength(1)
   })
@@ -612,8 +620,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     // 第二条进队时会顺带再试一次队头，但轮不到它自己
     expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id, single().item_id])
     expect(result.current.records[merged().item_id][0].state).toBe('queued')
-    await tick(120)
-    expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id, single().item_id, single().item_id, merged().item_id])
+    await until(() => expect(f.sent.map((r) => r.item_id)).toEqual([single().item_id, single().item_id, single().item_id, merged().item_id]))
     expect(inner.log.filter((l) => l.kind === 'act').map((l) => (l.body as ActionRequest).item_id)).toEqual([single().item_id, merged().item_id])
   })
 
@@ -625,8 +632,8 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(120)
-    expect(f.sent.length).toBe(2)
+    // 第二次在 10 毫秒后；第三次要等 1 秒：等到第二次，再过 100 毫秒复查仍是 2 次（P3-15）
+    await until(() => expect(f.sent.length).toBe(2), 100)
   })
 
   it('重开应用后读回来的待发记录，编号和内容都不变', async () => {
@@ -643,7 +650,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     const original = first.result.current.records[single().item_id][0].req
     first.unmount()
     const second = renderHook(() => useRecorder(f.g, true, { persist }))
-    await tick(40)
+    await until(() => expect(second.result.current.records[single().item_id][0].state).toBe('sent'))
     const e = second.result.current.records[single().item_id][0]
     expect(e.state).toBe('sent')
     expect(e.req).toEqual(original)
@@ -674,8 +681,7 @@ describe('发送失败：不丢记录，不换幂等编号（后端 Judge B2 的
     expect(result.current.records[single().item_id][0].state).toBe('queued')
     g.revoked = true
     act(() => rerender({ online: true }))
-    await tick(30)
-    expect(result.current.records).toEqual({})
+    await until(() => expect(result.current.records).toEqual({}))
     expect(result.current.queued).toBe(0)
   })
 })
@@ -729,7 +735,7 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
     // 同步成功了一次，服务器这时已经能定截止时刻
     inner.calendarDown = false
     rerender({ k: 's2' })
-    await tick(30)
+    await until(() => expect(result.current.records[single().item_id][0].state).toBe('sent'))
     const e2 = result.current.records[single().item_id][0]
     expect(e2.state).toBe('sent')
     expect(f.sent).toHaveLength(2)
@@ -747,8 +753,8 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
       await result.current.commit(single(), { did: '照做' })
     })
     rerender({ k: 's2' })
-    await tick(80)
-    expect(f.sent).toHaveLength(2)
+    // 同步后只再试一次：等到第二次，再过 80 毫秒复查仍是 2 次（重发间隔 5 毫秒，要是又按间隔重发，早就多了）
+    await until(() => expect(f.sent).toHaveLength(2), 80)
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
     expect(result.current.records[single().item_id][0].state).toBe('queued')
   })
@@ -779,9 +785,10 @@ describe('后端 B3 的重发规则（mobile_gateway.md 4.2、4.4）', () => {
     await act(async () => {
       await result.current.commit(single(), { did: '照做' })
     })
-    await tick(100)
-    expect(result.current.records[single().item_id][0].state).toBe('sent')
-    expect(f.sent).toHaveLength(3)
+    await until(() => {
+      expect(result.current.records[single().item_id][0].state).toBe('sent')
+      expect(f.sent).toHaveLength(3)
+    })
     expect(new Set(f.sent.map((r) => r.idem)).size).toBe(1)
   })
 
