@@ -72,36 +72,52 @@ export function yScale(values: (number | null)[], top: number, bottom: number, i
 }
 
 /**
- * 取整刻度（D22）：从细到粗试 1、2、2.5、5 乘 10 的幂，取第一个"紧贴数据时刻度数不超过 5"的步长，
- * 首尾就是按这个步长对数据 floor、ceil 的结果。
+ * 取整刻度（D22、D22a）：刻度紧贴数据，首尾就是按所选步长对数据 floor、ceil 的结果，4–5 条。优先级：
+ *   1. 标准尾数 1、2、2.5、5 乘 10 的幂，从细到粗取第一个紧贴时不超过 5 条的步长；够 4 条就用它；
+ *   2. 不够 4 条（相邻两档跳得太大，例如两位小数下 0.02 是 6 条、0.05 只有 3 条）：再从细到粗试尾数 4
+ *      （0.04、0.4、4、40……），取第一个紧贴时不超过 5 条的；够 4 条就用它；
+ *   3. 还不行：用第 1 步的标准步长，上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条，这时允许多出一档。
  * decimals：标签的小数位数；需要更多小数位的步长跳过（两位小数时 0.025 不用；整数标签时 2.5 不用）。不传就不限制。
- * 凑不出 4 条时上下交替补一格（数据都不小于 0 时不补到 0 以下），直到 4 条；这时允许多出一档（D22）。
  * 刻度值按"整数 × 尾数 ÷ 10 的幂"算，免得出现 0.30000000000000004 这种尾巴。
- * mantissas 只给测试用（例如 [10, 50]，好让补格一定走到）；应用里不传。
+ * mantissas 只给测试用，替换第 1 步的标准尾数（例如 [10, 50]，好让补格一定走到）；应用里不传。
  */
 export function niceTicks(lo: number, hi: number, decimals?: number, mantissas: number[] = [10, 20, 25, 50]): number[] {
   const span = hi - lo
-  let e = Math.floor(Math.log10(span / 5)) - 1
+  let e0 = Math.floor(Math.log10(span / 5)) - 1
   // 步长至少是 10^(−decimals)：更细的写不出来，不用试
-  if (decimals !== undefined) e = Math.max(e, -decimals)
-  for (let guard = 0; guard < 60; guard++, e++) {
-    for (const m of mantissas) {
-      // 步长 = m × 10^(e − 1)；写出来要的小数位 = max(0, 1 − e)，m 末尾有 0 时少一位
-      const places = e - 1 >= 0 ? 0 : 1 - e - (m % 10 === 0 ? 1 : 0)
-      if (decimals !== undefined && places > decimals) continue
-      const val = (k: number) => (e - 1 >= 0 ? k * m * Math.pow(10, e - 1) : (k * m) / Math.pow(10, 1 - e))
-      const step = val(1)
-      let a = Math.floor(lo / step + 1e-9)
-      let b = Math.ceil(hi / step - 1e-9)
-      if (b - a + 1 > 5) continue
-      let up = true
-      while (b - a + 1 < 4) {
-        if (up || (lo >= 0 && val(a - 1) < 0)) b++
-        else a--
-        up = !up
+  if (decimals !== undefined) e0 = Math.max(e0, -decimals)
+  /** 从细到粗，在给定的尾数里找第一个紧贴时不超过 5 条的步长 */
+  const first = (mants: number[]) => {
+    for (let guard = 0, e = e0; guard < 60; guard++, e++) {
+      for (const m of mants) {
+        // 步长 = m × 10^(e − 1)；写出来要的小数位 = max(0, 1 − e)，m 末尾有 0 时少一位
+        const places = e - 1 >= 0 ? 0 : 1 - e - (m % 10 === 0 ? 1 : 0)
+        if (decimals !== undefined && places > decimals) continue
+        const ee = e
+        const val = (k: number) => (ee - 1 >= 0 ? k * m * Math.pow(10, ee - 1) : (k * m) / Math.pow(10, 1 - ee))
+        const step = val(1)
+        const a = Math.floor(lo / step + 1e-9)
+        const b = Math.ceil(hi / step - 1e-9)
+        if (b - a + 1 <= 5) return { a, b, val }
       }
-      return Array.from({ length: b - a + 1 }, (_, i) => val(a + i))
     }
+    return null
+  }
+  const ticks = (a: number, b: number, val: (k: number) => number) => Array.from({ length: b - a + 1 }, (_, i) => val(a + i))
+  const std = first(mantissas)
+  if (std && std.b - std.a + 1 >= 4) return ticks(std.a, std.b, std.val)
+  // D22a：标准尾数紧贴凑不出 4 条，先试尾数 4
+  const four = first([40])
+  if (four && four.b - four.a + 1 >= 4) return ticks(four.a, four.b, four.val)
+  if (std) {
+    let { a, b } = std
+    let up = true
+    while (b - a + 1 < 4) {
+      if (up || (lo >= 0 && std.val(a - 1) < 0)) b++
+      else a--
+      up = !up
+    }
+    return ticks(a, b, std.val)
   }
   return [lo, lo + span / 3, lo + (2 * span) / 3, hi]
 }
