@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ChartTable, LineChart, PAD, Readout, SeriesChart, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
+import { ChartTable, LineChart, PAD, Readout, SeriesChart, checkTickLabels, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
 // 预登记见 docs/design_r2_batch2_1_prereg.md 第 5 节。数据全部是这里合成的，不是任何真实账户。
@@ -52,7 +52,7 @@ const SERIES: ChartSeries[] = [
 const fmt = (v: number) => v.toFixed(4)
 const last = (s: ChartSeries) => s.values[s.values.length - 1] as number
 
-function chart(props: Partial<Parameters<typeof SeriesChart>[0]> = {}) {
+function chart(props: Partial<Omit<Parameters<typeof SeriesChart>[0], 'tickFormat' | 'stepDecimals'>> = {}) {
   return render(<SeriesChart dates={DATES} series={SERIES} baseline={1} valueFormat={fmt} width={348} testId="demo" {...props} />)
 }
 const svg = () => screen.getByTestId('demo-svg') as unknown as SVGSVGElement
@@ -767,7 +767,7 @@ describe('D22：y 刻度紧贴数据；步长不超过标签的小数位；d3 �
     for (const [vals, inc] of cases) for (const dec of [0, 1, 2, 3]) expect([vals, inc, dec, problems(vals, inc, dec)]).toEqual([vals, inc, dec, null])
   })
 
-  it('D4：图上的刻度标签：默认两位小数、互不相同；tickDecimals=0 时是整数', () => {
+  it('D4：图上的刻度标签：默认两位小数、互不相同；stepDecimals=0 时是整数', () => {
     render(<LineChart dates={DATES.slice(0, 4)} series={[{ key: 'n', name: '甲', color: 's1', style: 'solid', values: [0.9604, 1.0, 1.0402, 1.01] }]} active={null} onActive={() => undefined} width={348} baseline={1} testId="d4" />)
     const labels = Array.from(screen.getByTestId('d4-svg').querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
     expect(labels).toEqual(['0.96', '1.00', '1.04', '1.08'])
@@ -780,7 +780,7 @@ describe('D22：y 刻度紧贴数据；步长不超过标签的小数位；d3 �
         onActive={() => undefined}
         width={348}
         baseline={0}
-        tickDecimals={0}
+        stepDecimals={0}
         tickFormat={(v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(0)}%`}
         testId="d4"
       />,
@@ -803,5 +803,81 @@ describe('D22：y 刻度紧贴数据；步长不超过标签的小数位；d3 �
       .map((m) => m[1].trim())
       .filter((c) => !c.includes(':'))
     expect(calls).toEqual(['lo, hi, decimals'])
+  })
+})
+
+describe('Judge P3-8：stepDecimals 是数据单位下的小数位；给了 tickFormat 就必须给它；刻度标签互不相同、能反推回刻度值', () => {
+  const yLabels = (id: string) => Array.from(screen.getByTestId(`${id}-svg`).querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
+  const pctInt = (v: number) => `${Math.round(v)}%`
+
+  it('checkTickLabels：重复、或读出来的数和刻度值不成比例（四舍五入弄错）都算不通过；读不出数的只查是否重复', () => {
+    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.97', '1.00'])).toBe(false)
+    expect(checkTickLabels([0.95, 0.975, 1], ['0.95', '0.98', '1.00'])).toBe(false)
+    expect(checkTickLabels([0, 0.5, 1], ['0%', '1%', '1%'])).toBe(false)
+    expect(checkTickLabels([0.96, 1, 1.04, 1.08], ['0.96', '1.00', '1.04', '1.08'])).toBe(true)
+    // 乘 100 显示的百分比、带符号（U+2212 负号）也能反推
+    expect(checkTickLabels([-0.04, 0, 0.04, 0.08], ['−4%', '0%', '+4%', '+8%'])).toBe(true)
+    expect(checkTickLabels([1, 2, 3], ['低', '中', '高'])).toBe(true)
+    expect(checkTickLabels([1, 2, 3], ['低', '低', '高'])).toBe(false)
+  })
+
+  it('反例一：整数百分比格式但忘了给 stepDecimals —— 类型上编译不过；强行绕过时标签重复，图上标成 bad 并在开发态报错', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const series: ChartSeries[] = [{ key: 'p', name: '甲', color: 's1', style: 'solid', values: [-0.3, 0.1, 0.6, 0.2] }]
+    render(
+      // @ts-expect-error 给了 tickFormat 就必须同时给 stepDecimals（P3-8 的类型绑定）
+      <LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} baseline={0} tickFormat={pctInt} testId="r1" />,
+    )
+    // 默认 stepDecimals 是 2：选到 0.5 的步长，−0.5、0、0.5、1 按整数百分比都写成 0% 或 1%
+    expect(yLabels('r1')).toEqual(['0%', '0%', '1%', '1%'])
+    expect(new Set(yLabels('r1')).size).toBeLessThan(yLabels('r1').length)
+    expect(screen.getByTestId('r1-svg').getAttribute('data-tick-check')).toBe('bad')
+    expect(err).toHaveBeenCalled()
+    err.mockClear()
+    document.body.innerHTML = ''
+    // 正确：标签是整数百分比、数据单位也是百分比 → stepDecimals 0
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} baseline={0} tickFormat={pctInt} stepDecimals={0} testId="r1" />)
+    expect(yLabels('r1')).toEqual(['-1%', '0%', '1%', '2%'])
+    expect(screen.getByTestId('r1-svg').getAttribute('data-tick-check')).toBe('ok')
+    expect(err).not.toHaveBeenCalled()
+    err.mockRestore()
+  })
+
+  it('反例二：数据是 0.031 这样的小数、标签乘 100 显示整数百分比 —— stepDecimals 按数据单位是 2；误给 0 会把刻度拉到 0–300%', () => {
+    const series: ChartSeries[] = [{ key: 'q', name: '乙', color: 's1', style: 'solid', values: [0, 0.012, 0.031, 0.02] }]
+    const fmt = (v: number) => `${Math.round(v * 100)}%`
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} baseline={0} tickFormat={fmt} stepDecimals={2} testId="r2" />)
+    expect(yLabels('r2')).toEqual(['0%', '1%', '2%', '3%', '4%'])
+    expect(screen.getByTestId('r2-svg').getAttribute('data-tick-check')).toBe('ok')
+    document.body.innerHTML = ''
+    // 照"标签的小数位"去理解、误给 0：步长至少是 1（数据单位），也就是 100%
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} baseline={0} tickFormat={fmt} stepDecimals={0} testId="r2" />)
+    expect(yLabels('r2')).toEqual(['0%', '100%', '200%', '300%'])
+  })
+
+  it('SeriesChart 同样：给了 tickFormat 就必须给 stepDecimals（类型）', () => {
+    render(
+      // @ts-expect-error 给了 tickFormat 就必须同时给 stepDecimals
+      <SeriesChart dates={DATES} series={SERIES} tickFormat={(v: number) => v.toFixed(1)} width={348} testId="r3" />,
+    )
+    expect(screen.getByTestId('r3-svg')).toBeTruthy()
+  })
+
+  it('默认格式下每张图都检查过：演示数据是 ok', () => {
+    chart()
+    expect(svg().getAttribute('data-tick-check')).toBe('ok')
+  })
+})
+
+describe('Judge P3-9：stepDecimals 的默认格式和往下传', () => {
+  const yLabels = (id: string) => Array.from(screen.getByTestId(`${id}-svg`).querySelectorAll('[data-axis="y"] text')).map((t) => t.textContent)
+  const series: ChartSeries[] = [{ key: 'z', name: '丙', color: 's1', style: 'solid', values: [-3.7, 1, 4.3, 2] }]
+  it('G9：LineChart 只给 stepDecimals={0}、不给 tickFormat：默认标签跟着是整数，不是写死两位小数', () => {
+    render(<LineChart dates={DATES.slice(0, 4)} series={series} active={null} onActive={() => undefined} width={348} stepDecimals={0} testId="g9" />)
+    expect(yLabels('g9')).toEqual(['-4', '0', '4', '8'])
+  })
+  it('G10：SeriesChart 给 stepDecimals={0}：往下传到图上，刻度是整数步长、标签是整数', () => {
+    render(<SeriesChart dates={DATES.slice(0, 4)} series={series} stepDecimals={0} width={348} testId="g10" />)
+    expect(yLabels('g10')).toEqual(['-4', '0', '4', '8'])
   })
 })

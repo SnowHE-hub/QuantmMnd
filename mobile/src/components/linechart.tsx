@@ -154,6 +154,39 @@ export function LineSwatch({ s }: { s: ChartSeries }) {
   )
 }
 
+// ---------------------------------------------------------------------------- 刻度标签
+
+/**
+ * 刻度怎么写（P3-8）。stepDecimals 是刻度值在**数据单位**下最多几位小数，也就是步长下限 10^(−stepDecimals)；
+ * 它不是标签的小数位。例：数据是 0.031、标签乘 100 写成整数百分比时，刻度要落在 0.01 的整数倍上，stepDecimals 是 2。
+ * 不给 tickFormat 时，stepDecimals 可选（默认 2），默认标签是 toFixed(stepDecimals)；
+ * 给了 tickFormat 就必须同时给 stepDecimals（类型上不给就编译不过），由调用方保证两者一致。
+ */
+export type TickOptions = { tickFormat?: undefined; stepDecimals?: number } | { tickFormat: (v: number) => string; stepDecimals: number }
+
+/** 从标签里读出数字（"−4%""+0.25""1.00 元"）；读不出返回 null */
+function labelNumber(label: string): number | null {
+  const m = /^[^\d+\-−]*([+\-−]?)(\d+(?:\.\d+)?)/.exec(label)
+  if (!m) return null
+  const v = parseFloat(m[2])
+  return m[1] === '-' || m[1] === '−' ? -v : v
+}
+
+/**
+ * 同一张图的刻度标签检查（P3-8）：标签互不相同；读得出数字的，读出来的数要和刻度值成正比、等间距
+ * （反推回刻度值一致；0.975 写成"0.97"或"0.98"这种四舍五入弄错的会被发现）。读不出数字的标签只查是否重复。
+ */
+export function checkTickLabels(ticks: number[], labels: string[]): boolean {
+  if (new Set(labels).size !== labels.length) return false
+  const nums = labels.map(labelNumber)
+  if (ticks.length < 2 || nums.some((n) => n === null)) return true
+  const v = nums as number[]
+  const last = ticks.length - 1
+  const k = (v[last] - v[0]) / (ticks[last] - ticks[0])
+  if (!Number.isFinite(k) || k === 0) return false
+  return v.every((n, i) => Math.abs(n - (v[0] + k * (ticks[i] - ticks[0]))) <= 1e-9 * Math.max(1, Math.abs(n)))
+}
+
 // ---------------------------------------------------------------------------- 一张图
 
 export function LineChart({
@@ -165,12 +198,12 @@ export function LineChart({
   height = 172,
   width,
   baseline,
-  tickDecimals = 2,
-  tickFormat = (v: number) => v.toFixed(tickDecimals),
+  stepDecimals = 2,
+  tickFormat,
   label,
   valueFormat = defaultFormat,
   testId = 'chart',
-}: {
+}: TickOptions & {
   dates: string[]
   series: ChartSeries[]
   /** 十字线所在的下标；null 是没有触摸（不画十字线） */
@@ -184,9 +217,6 @@ export function LineChart({
   width?: number
   /** 参考线（净值的 1.0、涨跌幅的 0）：axis 色；也一定落在 y 轴的域里 */
   baseline?: number
-  /** 刻度标签的小数位数（默认 2）。给了 tickFormat 时要给和它一致的位数：y 轴不会选需要更多小数位的步长（D22） */
-  tickDecimals?: number
-  tickFormat?: (v: number) => string
   /** 读屏的一句话摘要；不给就由各系列最新值拼出 */
   label?: string
   valueFormat?: (v: number) => string
@@ -219,8 +249,15 @@ export function LineChart({
     top,
     bottom,
     baseline === undefined ? [] : [baseline],
-    tickDecimals,
+    stepDecimals,
   )
+  const fmt = tickFormat ?? ((v: number) => v.toFixed(stepDecimals))
+  const labels = ticks.map(fmt)
+  const tickOk = checkTickLabels(ticks, labels)
+  useEffect(() => {
+    // 开发构建里报出来：标签重复或和刻度值对不上，多半是 tickFormat 和 stepDecimals 不一致（P3-8）
+    if (!tickOk && import.meta.env.DEV) console.error(`[LineChart ${testId}] 刻度标签重复或和刻度值对不上：${labels.join(' / ')}。检查 tickFormat 和 stepDecimals（数据单位下的小数位）是否一致`)
+  })
   const path = line<number | null>()
     .defined((v) => isNum(v))
     .x((_, i) => x(i))
@@ -300,14 +337,15 @@ export function LineChart({
         onKeyDown={key}
         data-testid={`${testId}-svg`}
         data-xs={xs.map((v) => v.toFixed(2)).join(',')}
+        data-tick-check={tickOk ? 'ok' : 'bad'}
         width={W}
         height={bottom + PAD.xAxis}
         className="block touch-pan-y select-none outline-none focus-visible:outline-accent"
       >
         <g data-axis="y">
-          {ticks.map((t) => (
+          {ticks.map((t, i) => (
             <text key={t} x={left - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" className={TICK}>
-              {tickFormat(t)}
+              {labels[i]}
             </text>
           ))}
         </g>
@@ -514,23 +552,20 @@ export function SeriesChart({
   height,
   width,
   valueFormat = defaultFormat,
-  tickDecimals,
+  stepDecimals,
   tickFormat,
   label,
   head,
   rows,
   tableKeys,
   testId = 'chart',
-}: {
+}: TickOptions & {
   dates: string[]
   series: ChartSeries[]
   baseline?: number
   height?: number
   width?: number
   valueFormat?: (v: number) => string
-  /** 刻度标签的小数位数，见 LineChart */
-  tickDecimals?: number
-  tickFormat?: (v: number) => string
   label?: string
   head?: string[]
   rows?: ReadoutRow[]
@@ -538,6 +573,8 @@ export function SeriesChart({
   tableKeys?: string[]
   testId?: string
 }) {
+  // 原样往下传：给了 tickFormat 就连同 stepDecimals 一起传（类型上已经保证给了）
+  const tick: TickOptions = tickFormat ? { tickFormat, stepDecimals: stepDecimals as number } : { stepDecimals }
   const [active, setActive] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const wrap = useRef<HTMLDivElement>(null)
@@ -572,7 +609,7 @@ export function SeriesChart({
       <Readout dates={dates} series={series} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
       {dates.length >= 2 ? (
         <div className="mt-2">
-          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} tickDecimals={tickDecimals} tickFormat={tickFormat} label={label} valueFormat={valueFormat} testId={testId} />
+          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} {...tick} label={label} valueFormat={valueFormat} testId={testId} />
         </div>
       ) : null}
       <ChartTable dates={dates} series={tableKeys ? tableKeys.map((k) => series.find((s) => s.key === k)).filter((s): s is ChartSeries => s !== undefined) : series} format={valueFormat} testId={`${testId}-numbers`} />
