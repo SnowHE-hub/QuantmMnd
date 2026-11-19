@@ -289,6 +289,21 @@ describe('C12 金额版白名单：多一个键、少一个键、写法不对，
       expect([name, JSON.parse(moved)]).toEqual([name, JSON.parse(AMOUNTS)])
       expect([name, reason(moved)]).toEqual([name, expect.stringContaining('JSON 之后')])
     }
+    // 中间单独一个回车、换行、制表符（字符串之外）：JSON.parse 都解得开，也要拒收（Judge 复核客户端 P3 与 D15/D16 的 P3-2：
+    // 以前没有"单独一个 \r"的用例，hasStrayWhitespace 不认 \r 的变异 JM1 能存活）
+    for (const [name, ws] of [['回车', '\r'], ['换行', '\n'], ['制表符', '\t'], ['回车换行', '\r\n']] as const) {
+      for (const [where, body] of [
+        ['逗号之后', json.replace(',"data":', ',' + ws + '"data":')],
+        ['冒号之后', json.replace('"status":', '"status":' + ws)],
+        ['} 之前', json.slice(0, -1) + ws + '}'],
+      ] as const) {
+        const moved = body + ' '.repeat(pad - ws.length)
+        expect([name, where, body !== json, bytes(moved)]).toEqual([name, where, true, 1600])
+        expect([name, where, JSON.parse(moved)]).toEqual([name, where, JSON.parse(AMOUNTS)])
+        expect([name, where, reason(moved)]).toEqual([name, where, expect.stringContaining('JSON 之后')])
+        expect([name, where, paddingProblem(moved, 3) !== null]).toEqual([name, where, true])
+      }
+    }
     // 前面换成制表符、换行也不行（原来就拒收，这里钉住）
     for (const ws of ['\t', '\n', '\r\n']) expect([ws, reason(ws + json + ' '.repeat(pad - ws.length))]).not.toEqual([ws, ''])
     // 字符串里面的空格不算补齐：文字里带空格、带转义的引号和反斜杠，照收
