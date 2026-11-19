@@ -222,3 +222,61 @@ D19 原文："持仓页（个人页）：眼睛隐藏金额不解除禁截图…
 2. 代码一个提交：`check_c5` H0/H0c 的判断、H1g；`check_secure` 的持仓页两步；`tests/d19.test.tsx`；`Holdings.tsx` 那一句和 `c12.test.tsx` 的核对；README 里对应的说明。
 3. 每个提交（包括前任的 8 个）单独导出、单独跑 `tsc -b`。新测试先在 `69040af` 的导出副本上跑出失败。变异：H0 的判断改回只认 `****`（设备脚本，靠模拟器上的结果说话，不做自动变异）；持仓页眼睛藏起来就不算个人内容；今日页有个人卡时只看总市值；成本精度那句改回旧写法。
 4. 全量单元测试、`tsc`、禁用词、`check:sdk`、网页构建、两个调试包、原生单测；模拟器上依次跑 `check_secure`、`check_c5`（金额开、关各一次）、`check_alarm`、`check_live`。前任的变异（R1 到 R8、D15、D16）在新的副本上整套重跑一遍。
+
+## 9. 增补：Judge 复核（客户端 P3 与 D15/D16，2026-11-20）之后的修复（写这一批代码之前提交）
+
+依据：Judge《客户端 P3 与 D15D16》报告（有条件通过）第 3 节 P2-1、第 7 节 P3-1 到 P3-3。主控要求这四项全部修。第 1 到 8 节不变。
+
+### 9.1 P2-1：快速"藏起→显示"时 `useSecureScreen` 沿用旧确认
+
+**更正第 8.3 节的一句话**："点眼睛的那一刻不会有一帧金额画在没有 SECURE 的窗口里"不成立。`result` 只记了"为哪一种要求（true/false）拿到的"，没记"为哪一次请求拿到的"。要求 true→false→true、而 false 的回话还没到时，钩子看到 `result.for === true`（第一次 true 的旧确认），同步返回 `ok`；随后原生执行排在前面的 `setSecure(false)`，把标志清掉，金额在没有 SECURE 的窗口上停留到下一个 `setSecure(true)` 生效为止（Judge 在模拟器上测到约 16.6 ms）。这段代码自 C2 起没变；持仓↔纸面、有个人卡的今日页↔裁判来回切同样受影响。
+
+**改法**（只动 `src/native/privacyScreen.ts`，`isSensitive`、`useUnlock`、各页面的门不动）：
+
+- 每次 `request` 带一个全局递增的序号；钩子用一个 ref 记下"自己最近一次发出的请求序号"（在 effect 里发请求时更新）；`result` 改成记 `{ seq, for, state }`。
+- 钩子只在 `result.seq` 等于"自己最近一次发出的请求"、并且 `result.for === sensitive` 时才认这个结果；否则返回 `pending`。要求刚变回 true 的那一次渲染里，最近一次发出的是 false 的请求，旧的 true 结果序号对不上，所以是 `pending`；新的 true 请求排在 false 之后（请求链按发出顺序交给原生），它的回话到达时原生已经执行过 false 再执行 true，读回的 `enabled` 才是真实状态。
+- 不需要保护（`sensitive` 为 false）和不在安卓里时照旧直接返回 `ok`。
+
+为什么够：金额（以及任何个人内容）只在门是 `ok` 时画；`ok` 只能来自"最近一次请求、并且是 true 的请求"的回话，这次回话之前所有排在前面的 false 都已经在原生执行完，回话里读回的是执行完之后的真实标志。所以从这次回话到下一次要求变化之间，窗口一定带 SECURE；要求一变（下一次渲染），钩子马上回到 `pending`。
+
+**测试**（新文件 `tests/secure_race.test.tsx`，真的钩子 + 可以手动放行回话的原生替身，按 Judge 的 JR1、JR2 写）：
+
+1. 钩子层：true(ok) → false → true，false 的回话没到时：重新要求 true 的那一次渲染是 `pending`；放行 false（原生标志变 false）之后仍是 `pending`；放行 true 之后才 `ok`。
+2. 外壳层（联网外壳 + 假网关开金额）：今日页 显示→藏起→显示，第二次点在原生回话之前：原生标志为 false 的整段时间里 DOM 里没有金额；最后放行 true 之后金额才出现。
+3. 外壳层，页面快速切换：我的持仓 → 纸面 → 我的持仓，回到持仓时纸面的 false 还没回话：标志为 false 的整段时间里没有持仓内容（金额、持仓行）。
+4. 外壳层：有个人持仓卡的今日页 → 裁判 → 今日，同样：标志为 false 的整段时间里没有个人卡。
+5. 每一步都核对"原生标志为 false 时，DOM 里没有个人内容"这一条不变量。
+
+这几条先在 `e98bef0` 上跑出失败（1、2 Judge 已经跑出，3、4 我自己跑），再改代码。变异：结果不核对序号（回到原来）；序号在发请求之前就更新为"新的"（等于没用）；回话不按序号过滤。
+
+设备：再跑 `check_secure`；另外用 Judge 的 `race_device.mjs`（只读使用，不改）在模拟器上跑修好的示例包，核对隔 5 ms 那一档不再露出。
+
+### 9.2 P3-1：算出空名单时不覆盖原生已有的名单
+
+现状：时钟往回拨超过 1 分钟、或者缓存过了 24 小时被清掉又没联网，这时在设置页点保存，`dueLocalDates` 拿不到日历，算出空名单交给原生；原生把空名单当成"每天都是应有数据的日子"，周末节假日的死人开关误报，补提醒的名单也被清空。
+
+改法：`src/app/reminders.ts` 加一个函数 `alarmLists(dates, followups)`：应有数据的日子是空的（说明手上没有日历，判断不了），两份名单都不交（`undefined`，原生保留原来的）；不空就两份都交（补提醒的名单可以合法地是空的，例如应到规则的偏移是 0）。设置页保存、同步之后交名单两处都走它。清空本机（`clear`）是另一条路，不受影响。
+
+测试：函数本身；设置页在没有日历时保存，交给原生的 `dates`、`followups` 都是 `undefined`，替身里原来的名单还在；联网外壳同步之后名单是满的，把钟往回拨、快照被清掉之后到设置页保存，替身里的名单不变。先在 `e98bef0` 上跑出失败。变异：空名单照样交；只看补提醒的名单是否为空。
+
+### 9.3 P3-2：字符串之外单独一个 `\r`
+
+`c12.test.tsx` 补齐位置那条测试加上 JSON 中间（逗号后）单独一个 `\r`、总长不变，要拒收。这条在 `e98bef0` 上通过（代码是对的）；用 Judge 的 JM1 变异（`hasStrayWhitespace` 不认 `\r`）证明它有用：补之前存活，补之后报警。
+
+### 9.4 P3-3：插件的写法校验和接收器的判断改成 JVM 能测的纯 Java
+
+- `QmAlarmLogic` 加 `datesCsv(List<String>)`、`followupsCsv(List<String>)`：只收规定的写法（`yyyy-MM-dd`、`yyyy-MM-dd:yyyy-MM-dd`），最多 120 项，用逗号连起来。插件把 `JSArray` 读成 `List<String>`（读不了照旧 `reject`），再交给这两个函数，自己不再写正则。
+- `QmAlarmLogic` 加 `shouldFire(kind, …)`：提醒走"`shouldRemind` 或 `shouldFollowUp`"，死人开关走 `shouldNotify`，别的 kind 不发。接收器只读设置、调用它。
+- JVM 测试（`QmAlarmLogicTest`）：两份名单的写法校验（对的、错的、带空格、多一段、空项、超过 120 项、`null` 项）；`shouldFire` 在补提醒的日子发提醒、不发死人开关；未知 kind 不发。vitest 里的源码文本测试相应改成核对"插件调用 `followupsCsv`、接收器调用 `shouldFire`"。
+- 先在 `e98bef0` 上：新 JVM 测试编译不过（函数不存在）。变异（在 JVM 里跑）：`followupsCsv` 不核对写法；`shouldFire` 不调 `shouldFollowUp`；超过 120 项不截。
+- gradle：先删掉旧的 JUnit XML、跑一次原样的对照，确认 gradle 真的在跑（XML 里的条数和失败数），再跑变异。`gradlew.bat` 用全路径。
+
+### 9.5 提交和验证
+
+1. 这份增补。
+2. P2-1（`privacyScreen.ts`、`tests/secure_race.test.tsx`、README 里那句安全论证）。
+3. P3-1（`app/reminders.ts`、`pages/Settings.tsx`、`App.tsx`、测试）。
+4. P3-2（`tests/c12.test.tsx`）。
+5. P3-3（三个 Java 文件、`QmAlarmLogicTest.java`、`tests/reminders.test.ts`）。
+
+每个提交单独跑 `tsc -b`。全量单元测试、`tsc`、禁用词、`check:sdk`、网页构建、两个调试包、原生单测；模拟器上跑 `check_secure`、`check_c5`（开、关）、`check_alarm`、`check_live`，以及 Judge 的 `race_device.mjs`。重测试和模拟器避开悉尼 11:15–12:35。
