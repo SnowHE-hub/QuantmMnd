@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
-import { dueLocalDates, hasTodaysData } from './app/reminders'
+import { alarmLists, dueLocalDates, followUpLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
@@ -15,7 +15,7 @@ import type { HoldingsRatioDoc, SyncState } from './contract/types'
 import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
 import { holdingsView, parseHoldings } from './data/holdings'
 import { pairAmounts, parseAmounts, type AmountsDoc } from './data/amounts'
-import { readHidden, writeHidden } from './components/money'
+import { readHidden, readTodayShown, writeHidden, writeTodayShown } from './components/money'
 import type { AmountsView } from './pages/Holdings'
 import type { GoTo, TodayAmount } from './pages/Today'
 import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
@@ -148,7 +148,7 @@ export function Shell({
   /** "我"页下半部分 */
   mePanel: (o: { queued: number }) => ReactNode
   /** "我"标签下的设置页 */
-  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[]; unfinished: Unfinished }) => ReactNode
+  settings: (o: { queued: number; usage: UsageLogView; dates: () => string[]; followups: () => string[]; unfinished: Unfinished }) => ReactNode
   /** 使用计数落在哪里；不给就不记 */
   usageStore?: UsageStore | null
   /** 使用计数用的钟；不给就是手机的钟 */
@@ -176,7 +176,7 @@ export function Shell({
     const p = pairAmounts(holdDoc, amountsDoc)
     return p.ok ? { kind: 'ok', paired: p.paired } : { kind: 'unpaired', reason: p.reason }
   }, [amountsDoc, holdDoc, hold.amountsNote])
-  // C12："眼睛"：默认显示，选择记在本机，重启后保持
+  // C12："眼睛"：持仓页默认显示，选择记在本机，重启后保持
   const [amountsHidden, setAmountsHidden] = useState(() => readHidden())
   const toggleHidden = useCallback(() => {
     setAmountsHidden((h) => {
@@ -184,9 +184,17 @@ export function Shell({
       return !h
     })
   }, [])
-  // 今日页那一处总市值：只在金额已经和比例版对上时有；显示着（没被眼睛藏起来）就算个人内容
-  const todayAmount: TodayAmount | undefined = amountsView.kind === 'ok' ? { total: amountsView.paired.total, hidden: amountsHidden, onToggle: toggleHidden } : undefined
-  const todayAmountShown = todayAmount !== undefined && !amountsHidden
+  // D16：今日页那一处总市值另记一个标记，默认隐藏（****），点眼睛才显示；它不跟持仓页的眼睛走
+  const [todayShown, setTodayShown] = useState(() => readTodayShown())
+  const toggleToday = useCallback(() => {
+    setTodayShown((v) => {
+      writeTodayShown(!v)
+      return !v
+    })
+  }, [])
+  // 今日页那一处总市值：只在金额已经和比例版对上时有；显示着（点开了眼睛）就算个人内容，隐藏着不算
+  const todayAmount: TodayAmount | undefined = amountsView.kind === 'ok' ? { total: amountsView.paired.total, hidden: !todayShown, onToggle: toggleToday } : undefined
+  const todayAmountShown = todayAmount !== undefined && todayShown
   useEffect(() => {
     if (overAge || hold.overAge || hold.amountsOverAge) onOverAge?.()
   })
@@ -239,7 +247,8 @@ export function Shell({
   const usage = useUsage(usageStore, clock.phone.ok ? clock.phone.days : null, usageClock)
 
   // 个人层的页面要过两道：禁止截图确认已经打开；指纹或锁屏密码确认是本人。任何一道没过，个人内容都不画。
-  // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；用眼睛藏起来就不是
+  // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；藏着就不是。D16 起缺省是藏着，所以打开今日页不用先确认本人
+  // D19：今日页只看屏幕上有没有个人内容（个人持仓卡、显示着的总市值）；我的持仓始终是个人内容，那里的眼睛不进这里的任何输入
   // 个股详情叠在标签上时，算不算个人内容只看从哪里进来的（持仓行、个人持仓卡：算；候选、公开卡片：不算），不看底下被盖住的那一页
   const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)
   const secure = useSecureScreen(sensitive)
@@ -409,6 +418,7 @@ export function Shell({
                 queued,
                 usage,
                 dates: () => dueLocalDates(bundle, now),
+                followups: () => followUpLocalDates(bundle, now),
                 unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length },
               })
             )}
@@ -684,7 +694,8 @@ export function LiveApp({
     void (async () => {
       try {
         const st = await reminders.status()
-        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, dueLocalDates(b, at))
+        const l = alarmLists(dueLocalDates(b, at), followUpLocalDates(b, at))
+        await reminders.configure({ enabled: st.enabled, reminder: st.reminder, deadman: st.deadman }, l.dates, l.followups)
         if (hasTodaysData(b, at)) await reminders.noteFresh()
       } catch {
         // 提醒设置失败不影响看内容
@@ -791,10 +802,11 @@ export function LiveApp({
       localZone={localZone}
       usageStore={session.usage}
       usageClock={clock}
-      settings={({ queued, usage, dates, unfinished }) => (
+      settings={({ queued, usage, dates, followups, unfinished }) => (
         <Settings
           reminders={reminders}
           dates={dates}
+          followups={followups}
           usage={usage}
           now={now}
           live

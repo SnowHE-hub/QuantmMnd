@@ -77,10 +77,14 @@ function Top({ model, now, sync, stale, localZone, pending }: { model: TodayMode
 }
 
 /** 今日页那一处总市值。只在金额已经和比例版对上、并且个人内容的两道门都过了时给 */
+/** C12：今日页那一处总市值。只在金额已经和比例版对上时给；D16 起缺省隐藏。显示着而个人内容的两道门还没过时，Today 自己把它盖成 ****（masked） */
 export interface TodayAmount {
   total: string | null
+  /** 眼睛的状态。D16：今日页缺省是隐藏 */
   hidden: boolean
   onToggle: () => void
+  /** 个人内容的两道门还没过：金额位置画 ****，眼睛照常可点（点了就藏回去） */
+  masked?: boolean
 }
 
 /** 总市值一行（主控对 Q1 的裁定：保留，行高 52，不放大）。没有金额数据时整行不出现 */
@@ -92,8 +96,9 @@ function AmountRow({ amount }: { amount: TodayAmount }) {
         <ExampleTag />
       </span>
       <span className="flex items-center gap-1 text-t4">
-        <Money value={amount.total} hidden={amount.hidden} testId="today-amount-value" />
-        {amount.hidden ? null : <span className="text-sub">元</span>}
+        {/* D16：缺省是 ****；两道门没过时（masked）也画 **** */}
+        <Money value={amount.total} hidden={amount.hidden || amount.masked === true} testId="today-amount-value" />
+        {amount.hidden || amount.masked === true ? null : <span className="text-sub">元</span>}
         <EyeButton hidden={amount.hidden} onToggle={amount.onToggle} />
       </span>
     </div>
@@ -197,7 +202,8 @@ export function Today({
   const shownCards = showMore ? cards : cards.slice(0, MAX_CARDS)
   const f = model.frame
   const incomplete = model.sectionRows.length > 0
-  const amt = secure === 'ok' ? amount : undefined
+  // D16（客户端 c78aa62）：两道门没过时不再整行拿掉，而是盖成 ****（masked），眼睛照常可点
+  const amt = amount === undefined || secure === 'ok' ? amount : { ...amount, masked: true }
 
   // 陈旧横幅的后半句跟着卡上的入口走（D21）：有"补记"的写补记，有禁用的"数据未更新"的写更新后才能记
   const lateCards = cards.some((c) => c.noRecord === null && !c.recordable.can && c.stateKnown)

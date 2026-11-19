@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -511,10 +511,12 @@ describe('S2：isSensitive 的函数体与基线逐字相同', () => {
     }
   })
 
-  it('S1：规格 0.3 列出的文件相对基线没有改动', () => {
+  it('S1：规格 0.3 列出的文件和客户端 c78aa62 一致（设计分支不改它们）', () => {
     let out: string
     try {
-      out = execFileSync('git', ['diff', '--stat', '69040af', '--', 'src/contract', 'src/net', 'src/native', 'src/platform', 'src/app/session.ts', 'src/data/recorder.ts', 'src/data/amounts.ts'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      // 合入客户端 c78aa62 之后（主控 11-20）：这几个路径以客户端分支 Judge 复核过的版本为准（P2-1 的 privacyScreen、D16 的 amounts 等），
+      // 设计分支自己不改它们：和 c78aa62 比必须没有差别
+      out = execFileSync('git', ['diff', '--stat', 'c78aa62', '--', 'src/contract', 'src/net', 'src/native', 'src/platform', 'src/app/session.ts', 'src/data/recorder.ts', 'src/data/amounts.ts'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     } catch {
       return
     }
@@ -765,7 +767,7 @@ describe('S9、S11：金额', () => {
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
   })
 
-  it('S9：今日页显示着总市值时要求禁截图；那一行高 52、不放大', async () => {
+  it('S9：今日页显示着总市值时要求禁截图；那一行高 52、不放大（合入客户端 c78aa62 后：D16 默认隐藏、隐藏时按 D19 不禁截图，点眼睛显示之后才禁）', async () => {
     render(<App />)
     scenario('含持仓金额')
     await go('今日', 'sub-todo')
@@ -774,6 +776,12 @@ describe('S9、S11：金额', () => {
     expect(row.querySelector('.text-t1, .text-t2')).toBeNull()
     expect(row.textContent).toContain('持仓总市值')
     expect(row.textContent).toContain('示例')
+    // D16：默认是 ****；屏幕上没有个人内容，按 D19 不禁截图
+    expect(screen.getByTestId('today-amount-value').textContent).toBe('****')
+    expect(secure.calls[secure.calls.length - 1]).toBe(false)
+    // 点眼睛显示：显示着总市值时要求禁截图（原来的断言）
+    fireEvent.click(within(row).getByTestId('amounts-eye'))
+    await waitFor(() => expect(screen.getByTestId('today-amount-value').textContent).not.toBe('****'))
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
   })
 

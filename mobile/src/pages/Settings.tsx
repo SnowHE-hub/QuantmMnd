@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { selfCheckText, type SelfCheckResult } from '../app/selfCheck'
-import { DEFAULT_REMINDERS, settingsError, type ReminderSettings } from '../app/reminders'
+import { DEFAULT_REMINDERS, alarmLists, settingsError, type ReminderSettings } from '../app/reminders'
 import { beijingDate, summarize, type UsageLog } from '../app/usage'
 import { FixedStatement } from '../components/FixedStatement'
 import { Group, Row, SecTitle } from '../components/layout'
@@ -25,7 +25,7 @@ export const SHARE_STOP = 0.4
 const pct = (x: number) => `${Math.round(x * 100)}%`
 const minutes = (ms: number) => `${Math.round(ms / 60000)} 分钟`
 
-function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () => string[] }) {
+function RemindersBlock({ reminders, dates, followups }: { reminders: Reminders; dates: () => string[]; followups?: () => string[] }) {
   const [st, setSt] = useState<ReminderStatus | null>(null)
   const [draft, setDraft] = useState<ReminderSettings>(DEFAULT_REMINDERS)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -59,7 +59,9 @@ function RemindersBlock({ reminders, dates }: { reminders: Reminders; dates: () 
       return
     }
     try {
-      let s = await reminders.configure(draft, dates())
+      // 手上没有日历时不交名单（P3-1）：原生保留原来的，不会把空名单当成"每天都提醒"
+      const l = alarmLists(dates(), followups?.())
+      let s = await reminders.configure(draft, l.dates, l.followups)
       // 打开提醒而系统还不让发通知：这时才问一次
       if (draft.enabled && !s.notificationsAllowed) s = await reminders.requestPermission()
       setSt(s)
@@ -144,12 +146,15 @@ function ReminderRules() {
         <li className={li}>手机同步到今天的数据之后，在本地数出还要你决定几条（已经在手机上记下的不算），有待决定才发，通知里写条数，例如"{NOTIFY_TITLE}：{reminderText(3)}"。</li>
         <li className={li}>锁屏上只显示"{NOTIFY_TITLE}：{PUBLIC_TEXT}"，不带条数；解锁之后才看得到条数。</li>
         <li className={li}>到"没收到数据时提醒我"的时间，今天的数据仍然没有同步到，发"{NOTIFY_TITLE}：{DEADMAN_TEXT}"。</li>
+        <li className={li} data-testid="reminders-followup">
+          周五（或节前最后一个交易日）的待决定项，到下一个交易日早上还有没决定的，再提醒一次，还是上面那一句。条数按手机上次数的算：周末在手机上记完了，就不再提醒。
+        </li>
       </ul>
       <div data-testid="reminders-when-not" className="mt-2 font-medium text-ink">什么时候不提醒</div>
       <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
         <li className={li}>0 条待决定：到点就不提醒。</li>
         <li className={li}>到提醒时间还没同步到今天的数据：不知道有几条，这一条不发，由"没收到数据"那一条管；同步到了，那一条就不发。</li>
-        <li className={li}>周末和节假日之后的早上没有新数据，两条都不发。</li>
+        <li className={li}>周末和节假日当天的早上没有新数据，两条都不发；节后第一个交易日的早上，没有待决定的也不发，"没收到数据"那一条也不发。</li>
       </ul>
       <div data-testid="reminders-limits" className="mt-2 font-medium text-ink">可能收不到的情况</div>
       <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
@@ -302,6 +307,7 @@ function DeviceBlock({ deviceId, unfinished, onForget }: { deviceId: string | nu
 export function Settings({
   reminders,
   dates,
+  followups,
   usage,
   now,
   live,
@@ -318,6 +324,8 @@ export function Settings({
   reminders: Reminders
   /** 给原生薄层的"应有数据的日子"，保存设置时一并带上 */
   dates: () => string[]
+  /** 补提醒的日子（D15）。不给就保留原生一侧已有的 */
+  followups?: () => string[]
   usage: UsageLog
   now: Date
   /** 联网模式（已配对）。示例模式下没有设备，也没有可清空的东西 */
@@ -353,7 +361,7 @@ export function Settings({
     <div data-testid="settings">
       <PageBanner />
       <SecTitle>提醒</SecTitle>
-      <RemindersBlock reminders={reminders} dates={dates} />
+      <RemindersBlock reminders={reminders} dates={dates} followups={followups} />
 
       <SecTitle>使用情况</SecTitle>
       <UsageBlock usage={usage} now={now} />

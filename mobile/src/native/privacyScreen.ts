@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
 // 禁止截图和录屏（安卓的 FLAG_SECURE）。
@@ -24,16 +24,19 @@ const PrivacyScreen = registerPlugin<PrivacyScreenPlugin>('PrivacyScreen')
 export type SecureState = 'ok' | 'pending' | 'failed'
 
 // 请求按发出的顺序排队交给原生，后发的不会被先发的结果盖掉。
+// 每次请求带一个递增的序号（Judge 复核客户端 P3 与 D15/D16 的 P2-1）：钩子只认"自己最近一次发出的那个请求"的回话。
 let chain: Promise<unknown> = Promise.resolve()
+let lastSeq = 0
 
-function request(enabled: boolean): Promise<boolean> {
+function request(enabled: boolean): { seq: number; done: Promise<boolean> } {
+  const seq = ++lastSeq
   const run = async () => {
     const r = await PrivacyScreen.setSecure({ enabled })
     return r.enabled
   }
   const p = chain.then(run, run)
   chain = p.catch(() => undefined)
-  return p
+  return { seq, done: p }
 }
 
 /**
@@ -43,19 +46,26 @@ function request(enabled: boolean): Promise<boolean> {
  */
 export function useSecureScreen(sensitive: boolean): SecureState {
   const native = Capacitor.isNativePlatform()
-  // 记下结果是针对哪一次要求的。要求变了而新的确认还没回来时，一律当作还没确认。
-  const [result, setResult] = useState<{ for: boolean; state: SecureState } | null>(null)
+  // 结果记着是哪一次请求（序号）、为哪一种要求拿到的。只认"这个钩子最近一次发出的请求"的回话：
+  // 要求 true→false→true 来回切、false 的回话还没到时，第一次 true 的旧确认不算数——排在后面的 false
+  // 还会把原生的标志清掉。最近一次请求的回话到达时，排在它前面的请求都已经在原生执行完，读回的是真实状态。
+  const [result, setResult] = useState<{ seq: number; for: boolean; state: SecureState } | null>(null)
+  // 最近一次发出的请求序号。在 effect 里发请求时更新；要求刚变的那一次渲染里它还是上一次请求的序号，
+  // 所以旧结果对不上，返回 pending
+  const issued = useRef(0)
 
   useEffect(() => {
     if (!native) return
     let alive = true
-    request(sensitive).then(
+    const { seq, done } = request(sensitive)
+    issued.current = seq
+    done.then(
       (enabled) => {
-        if (alive) setResult({ for: sensitive, state: !sensitive || enabled ? 'ok' : 'failed' })
+        if (alive) setResult({ seq, for: sensitive, state: !sensitive || enabled ? 'ok' : 'failed' })
       },
       () => {
         // 关不掉保护没有害处；开不了保护就不能显示个人内容。
-        if (alive) setResult({ for: sensitive, state: sensitive ? 'failed' : 'ok' })
+        if (alive) setResult({ seq, for: sensitive, state: sensitive ? 'failed' : 'ok' })
       },
     )
     return () => {
@@ -64,5 +74,5 @@ export function useSecureScreen(sensitive: boolean): SecureState {
   }, [native, sensitive])
 
   if (!native || !sensitive) return 'ok'
-  return result !== null && result.for === sensitive ? result.state : 'pending'
+  return result !== null && result.seq === issued.current && result.for === sensitive ? result.state : 'pending'
 }

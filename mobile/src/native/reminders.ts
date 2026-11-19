@@ -13,8 +13,8 @@ export interface ReminderStatus extends ReminderSettings {
 
 export interface Reminders {
   available: boolean
-  /** dates 不给就保留原生一侧已有的名单 */
-  configure(s: ReminderSettings, dates?: string[]): Promise<ReminderStatus>
+  /** dates、followups 不给就保留原生一侧已有的名单。followups 是补提醒的日子（D15），每项 "日子:应到日" */
+  configure(s: ReminderSettings, dates?: string[], followups?: string[]): Promise<ReminderStatus>
   noteFresh(): Promise<void>
   /** C11：今天在本地数出来的待决定条数。0 条到点就不提醒 */
   notePending(n: number): Promise<void>
@@ -33,7 +33,7 @@ interface Raw {
 }
 
 interface QmAlarmPlugin {
-  configure(o: { enabled: boolean; reminder: string | null; deadman: string | null; dates?: string[] }): Promise<Raw>
+  configure(o: { enabled: boolean; reminder: string | null; deadman: string | null; dates?: string[]; followups?: string[] }): Promise<Raw>
   noteFresh(): Promise<void>
   notePending(o: { n: number }): Promise<void>
   status(): Promise<Raw>
@@ -49,7 +49,8 @@ function fromRaw(r: Raw): ReminderStatus {
 
 export const nativeReminders: Reminders = {
   available: Capacitor.isNativePlatform(),
-  configure: async (s, dates) => fromRaw(await QmAlarm.configure({ enabled: s.enabled, reminder: s.reminder, deadman: s.deadman, ...(dates ? { dates } : {}) })),
+  configure: async (s, dates, followups) =>
+    fromRaw(await QmAlarm.configure({ enabled: s.enabled, reminder: s.reminder, deadman: s.deadman, ...(dates ? { dates } : {}), ...(followups ? { followups } : {}) })),
   noteFresh: () => QmAlarm.noteFresh(),
   notePending: (k) => QmAlarm.notePending({ n: k }),
   status: async () => fromRaw(await QmAlarm.status()),
@@ -75,17 +76,20 @@ export function memoryReminders(now: () => number = () => Date.now(), allowed = 
   let st: ReminderStatus = { ...OFF, notificationsAllowed: allowed }
   const calls: { op: string; arg?: unknown }[] = []
   let dates: string[] = []
-  const r: Reminders & { calls: typeof calls; dates: () => string[]; allow: (v: boolean) => void } = {
+  let followups: string[] = []
+  const r: Reminders & { calls: typeof calls; dates: () => string[]; followups: () => string[]; allow: (v: boolean) => void } = {
     available: true,
     calls,
     dates: () => dates,
+    followups: () => followups,
     allow: (v) => {
       allowed = v
     },
-    configure: async (s, d) => {
-      calls.push({ op: 'configure', arg: { ...s, dates: d } })
+    configure: async (s, d, f) => {
+      calls.push({ op: 'configure', arg: { ...s, dates: d, ...(f ? { followups: f } : {}) } })
       st = { ...st, ...s }
       if (d) dates = d
+      if (f) followups = f
       return st
     },
     noteFresh: async () => {
@@ -105,6 +109,7 @@ export function memoryReminders(now: () => number = () => Date.now(), allowed = 
       calls.push({ op: 'clear' })
       st = { ...OFF, notificationsAllowed: st.notificationsAllowed }
       dates = []
+      followups = []
     },
   }
   return r

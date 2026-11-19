@@ -73,7 +73,7 @@ export function signOf(s: string): -1 | 0 | 1 {
 
 /**
  * 显示用：加千分位；带符号时正数写 +、负数写 −（全角减号，读屏读"负"）。只改写法，不改数值。
- * 例：display("-11111.11", true) = "−11,111.11"；display("101234.55") = "101,234.55"
+ * 例：display("-11111.11", true) = "−11,111.11"；display("88888.88") = "88,888.88"
  */
 export function display(s: string, signed = false): string {
   const neg = s.startsWith('-')

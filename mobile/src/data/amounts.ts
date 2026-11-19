@@ -29,10 +29,10 @@ export interface AmountsData {
   holdings: AmountRow[]
   total_market_value: string | null
   /**
-   * 成本口径的代号（后端 0b5ef6a 起固定是 moving_weighted_avg_incl_fees）。页面按代号写说明；
-   * 不认识的代号、没有这个键（7fc2b94 那一版）都显示通用说明，不整份拒收。代号原文不显示。
+   * 成本口径的代号。ha-1 里固定是 moving_weighted_avg_incl_fees（mobile_holdings.md 9.2 节：改口径要升版本号）。
+   * 必须出现、必须是这个值，否则整份拒收（Judge C12 的 P3-1）。代号原文不显示。
    */
-  cost_basis?: string | null
+  cost_basis: typeof COST_BASIS_MWA
 }
 
 /** 成本口径：移动加权平均成本，含买入费用，不扣分红（mobile_holdings.md 9.2 节） */
@@ -71,8 +71,7 @@ export function hasAmountsCapability(header: string | undefined): boolean {
 
 const FILE_KEYS = ['as_of', 'data', 'generated_at', 'reason', 'schema_version', 'source', 'status']
 const GATEWAY_KEYS = ['data', 'reason', 'status']
-const DATA_KEYS = ['as_of', 'currency', 'format', 'holdings', 'ratio_page_sha256', 'scale', 'total_market_value']
-const DATA_KEYS_WITH_BASIS = [...DATA_KEYS, 'cost_basis'].sort()
+const DATA_KEYS = ['as_of', 'cost_basis', 'currency', 'format', 'holdings', 'ratio_page_sha256', 'scale', 'total_market_value']
 const ROW_KEYS = ['cost', 'market_value', 'ticker', 'unrealized_pnl']
 const TICKER_RE = /^[0-9]{6}\.(SH|SZ|BJ)$/
 const DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
@@ -90,10 +89,11 @@ const signed = (x: unknown) => x === null || isAmount(x)
 
 /** 金额版 data 的核对。返回 null 表示通过，否则是原因（原因里不带任何金额） */
 export function checkAmountsData(d: unknown): string | null {
-  // cost_basis 是唯一可以没有的键（7fc2b94 那一版没有）：别的键多一个、少一个都不行
-  if (!isObj(d) || !(sameKeys(d, DATA_KEYS) || sameKeys(d, DATA_KEYS_WITH_BASIS))) return '金额版的字段不是规定的那几个'
-  // 值是字符串（或空）就收：认识的代号写对应的说明，不认识的写通用说明（不整份拒收）。不是字符串算写法不对
-  if ('cost_basis' in d && !strOrNull(d.cost_basis)) return '金额版的成本口径写法不对'
+  // 八个键一个不能多、一个不能少（cost_basis 也必须出现）
+  if (!isObj(d) || !sameKeys(d, DATA_KEYS)) return '金额版的字段不是规定的那几个'
+  // 成本口径在 ha-1 里是固定的：改口径要升版本号（mobile_holdings.md 9.2 节）。所以 ha-1 带着别的代号、空、不是字符串，
+  // 都说明电脑那边和这一版手机对不上，整份拒收，不拿一个口径不明的成本给人看。原因里不带代号原文
+  if (d.cost_basis !== COST_BASIS_MWA) return '金额版的成本口径不是这一版手机认识的那一种'
   if (d.format !== AMOUNTS_FORMAT) return '金额版的版本不是 ha-1，这一版手机不认'
   if (d.currency !== 'CNY' || d.scale !== 2) return '金额版的币种或精度不对'
   if (typeof d.as_of !== 'string' || !DATE_RE.test(d.as_of)) return '金额版的日期写法不对'
@@ -119,9 +119,29 @@ export function checkAmountsData(d: unknown): string | null {
   return null
 }
 
-/** 定长补齐的核对：JSON 之后只能是 ASCII 空格，UTF-8 字节数恰好 1024 + 192 × 行数。返回 null 表示对 */
+/** JSON 文本里，字符串之外有没有空白（空格、制表符、换行、回车）。后端写的是紧凑写法，一个也没有 */
+function hasStrayWhitespace(json: string): boolean {
+  let inString = false
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') return true
+  }
+  return false
+}
+
+/**
+ * 定长补齐的核对：补齐只能是 JSON 之后的 ASCII 空格，UTF-8 字节数恰好 1024 + 192 × 行数。返回 null 表示对。
+ * 空白只许出现在 JSON 之后（Judge C12 的 P3-2）：JSON 前面、JSON 中间（字符串之外）有空白，总长凑得再准也拒收。
+ */
 export function paddingProblem(raw: string, rows: number): string | null {
-  if (!raw.replace(/ +$/, '').endsWith('}')) return '末尾补齐的不全是空格'
+  const body = raw.replace(/ +$/, '')
+  if (!body.endsWith('}')) return '末尾补齐的不全是空格'
+  // 字符串之外一个空白都没有，也就包括了"JSON 前面没有空格"（外层已经解析成对象，所以这时开头一定是 {）
+  if (hasStrayWhitespace(body)) return '的空白不全在 JSON 之后（补齐只能补在末尾）'
   if (new TextEncoder().encode(raw).length !== PAD_BASE + PAD_ROW * rows) return '的长度不是规定的定长'
   return null
 }
@@ -173,7 +193,7 @@ export interface PairedAmounts {
   rows: AmountRow[]
   total: string | null
   as_of: string
-  /** 成本口径：认识的代号，或者 unknown（页面写通用说明） */
+  /** 成本口径。通过了核对的金额版只会是 mwa_incl_fees；unknown 只留给页面兜底 */
   costBasis: CostBasisKind
 }
 

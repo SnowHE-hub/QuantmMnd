@@ -8,8 +8,10 @@
 //   今日页有个人持仓卡时、我的持仓、决策日志：带 SECURE，截屏全黑；
 //   纸面账本、裁判、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
 // 后端 v1 的快照里没有个人持仓卡，所以用示例场景"含个人持仓卡"来验证今日页那一条。
-// C12：示例场景"含持仓金额"：今日页显示着总市值时禁止截图；点"眼睛"藏起来之后可以截图（藏起来之后页面上没有金额）。
+// C12、D16：示例场景"含持仓金额"：今日页的总市值默认藏着（****，页面上没有金额），可以截图；点"眼睛"显示之后禁止截图；
+//   再点一次藏回去，又可以截图。
 // C11.1：从持仓行进入的个股详情，禁止截图保持开着。
+// D19：同一个场景里的我的持仓，点眼睛把金额藏起来之后仍禁止截图（持仓页是个人页，眼睛不解除禁截图）。
 // 任何一项不符，退出码为 1。
 //
 // 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug.apk>]
@@ -175,21 +177,52 @@ check('从含个人持仓卡的今日页切到裁判', false)
 await tab('今日')
 check('回到今日页（含个人持仓卡）', true)
 
-// C12：含持仓金额的示例场景：今日页显示着总市值，要禁止截图；点"眼睛"藏起来之后不再算个人内容
+// C12、D16（主控裁决补充三）：含持仓金额的示例场景。今日页的总市值默认藏着（****），不算个人内容，可以截图；
+// 点"眼睛"显示之后算个人内容，要禁止截图；再点一次藏回去，又可以截图
 await pickScenario('含持仓金额')
-check('今日页（含持仓金额，显示着总市值）', true)
+// WebView 把按钮的无障碍名（aria-label）放在 text 或 content-desc 里，版本不同位置不同，两处都看
+const eyeButton = (label) => nodes().filter((n) => n.desc === label || n.text === label).pop()
+const shownOnScreen = () => /持仓总市值\s*[0-9][0-9,]*\.[0-9]{2}/.test(nodes().map((n) => n.text).join('\n'))
+if (!eyeButton('显示金额') || shownOnScreen()) throw new Error('今日页的总市值默认不是藏着的（找不到"显示金额"按钮，或者屏幕上有金额）')
+check('今日页（含持仓金额，总市值默认藏着）', false)
 {
-  const eye = nodes().filter((n) => n.desc === '隐藏金额' || n.text === '隐藏金额').pop()
-  // WebView 把按钮的无障碍名（aria-label）放在 text 或 content-desc 里，版本不同位置不同，两处都看
-  if (!eye) throw new Error('屏幕上找不到"隐藏金额"按钮')
+  const eye = eyeButton('显示金额')
   sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
   await sleep(1500)
+  if (!eyeButton('隐藏金额')) throw new Error('点了眼睛，总市值没有显示出来（找不到"隐藏金额"按钮）')
 }
-check('今日页（含持仓金额，点眼睛藏起来之后）', false)
+check('今日页（含持仓金额，点眼睛显示之后）', true)
 {
-  const eye = nodes().filter((n) => n.desc === '显示金额' || n.text === '显示金额').pop()
-  if (eye) sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
-  await sleep(800)
+  const eye = eyeButton('隐藏金额')
+  sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+  await sleep(1500)
+  if (!eyeButton('显示金额')) throw new Error('再点眼睛，总市值没有藏回去')
+}
+check('今日页（含持仓金额，再点眼睛藏回去之后）', false)
+// D19（主控裁决补充四）：持仓页是个人页，眼睛把金额藏起来不解除禁截图
+await tab('账本')
+await tapText('我的持仓')
+check('我的持仓（含持仓金额，显示着金额）', true)
+{
+  // 金额块在比例版下面：往下滑到"隐藏金额"按钮出现在屏幕里（不在屏幕里的元素 bounds 是全 0）
+  let eye = null
+  for (let i = 0; i < 8 && !eye; i++) {
+    eye = nodes().filter((n) => (n.desc === '隐藏金额' || n.text === '隐藏金额') && n.y > 0).pop() ?? null
+    if (!eye) {
+      sh('input swipe 500 1600 500 900 300')
+      await sleep(700)
+    }
+  }
+  if (!eye) throw new Error('我的持仓页上找不到"隐藏金额"按钮')
+  sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+  await sleep(1500)
+  if (!eyeButton('显示金额')) throw new Error('我的持仓页点了眼睛，金额没有藏起来')
+}
+check('我的持仓（含持仓金额，点眼睛藏起来之后）', true)
+{
+  const eye = eyeButton('显示金额')
+  sh(`input tap ${Math.round(eye.x)} ${Math.round(eye.y)}`)
+  await sleep(1200)
 }
 
 // 空场景：今日页没有任何卡
