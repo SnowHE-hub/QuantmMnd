@@ -131,7 +131,8 @@ async function scrollTo(text) {
   const h = Number((/(\d+)x(\d+)/.exec(sh('wm size')) ?? [])[2] ?? 2400)
   for (let i = 0; i < 14; i++) {
     const hit = screenText().filter((n) => n.text === text).pop()
-    if (hit && hit.y < h * 0.6) return
+    // P2-11 S-6：设置页短，滑不到屏幕上 60% 以内；在底部标签栏以上（不超过屏幕高的 82%）就算找到
+    if (hit && hit.y > 0 && hit.y < h * 0.82) return
     sh(`input swipe 500 ${Math.round(h * 0.6)} 500 ${Math.round(h * (hit ? 0.45 : 0.3))} 300`)
     await sleep(800)
   }
@@ -347,7 +348,8 @@ try {
   // 保存成功不出提示（规格 4.10）；“死人开关”是界面禁词，页面上叫“没收到数据时提醒我”
   t = await waitText(/待决定提醒/, 10000)
   check('A1 设置页里有待决定提醒和“没收到数据时提醒我”', /待决定提醒/.test(t) && /没收到数据时提醒我/.test(t))
-  const box = screenText().filter((n) => /CheckBox|Switch/.test(n.cls))[0]
+  // P2-11 S-6：模拟器上开关是 android.widget.ToggleButton（文字“待决定提醒 今天有待决定的事才提醒”）
+  const box = screenText().filter((n) => /CheckBox|Switch|ToggleButton/.test(n.cls))[0]
   if (!box) throw new Error('找不到“待决定提醒”的开关')
   sh(`input tap ${Math.round(box.x)} ${Math.round(box.y)}`)
   await sleep(2500)

@@ -70,6 +70,33 @@ function screenText() {
   }
 }
 const allText = () => screenText().map((n) => n.text).join('\n')
+
+// P2-11 S-5：顶部只画最重的一条横幅（规格 3.9、D30），被压住的提示在顶栏的“系统状态”弹层里。
+// 打开弹层（点读屏名以“系统状态”开头的按钮，等“知道了”出现），读出全部文字，再点“知道了”关上
+async function statusSheetText() {
+  const btn = screenText().filter((n) => n.text.startsWith('系统状态')).pop()
+  if (!btn) return ''
+  for (let k = 0; k < 2; k++) {
+    sh(`input tap ${Math.round(btn.x)} ${Math.round(btn.y)}`)
+    for (let i = 0; i < 8; i++) {
+      await sleep(600)
+      const nodes = screenText()
+      const ok = nodes.filter((n) => n.text.trim() === '知道了').pop()
+      if (ok) {
+        const text = nodes.map((n) => n.text).join('\n')
+        sh(`input tap ${Math.round(ok.x)} ${Math.round(ok.y)}`)
+        await sleep(800)
+        return text
+      }
+    }
+  }
+  return ''
+}
+/** 先看页面上的横幅，没有再看系统状态弹层 */
+async function bannerOrStatus(re, pageText) {
+  if (re.test(pageText)) return pageText
+  return statusSheetText()
+}
 // 批次 3：今日页有内容的标志。第二轮起没有“合并 N 条”这句；概览卡写“项待决定”，下面是“需要你决定”或“今天没有需要你做的事”，
 // 数据不是今天的时候小标题写“MM-DD 的待决定（不是今天的）”或“MM-DD 没有待决定的事”
 const CONTENT = /项待决定|需要你决定|今天没有需要你做的事|的待决定（不是今天的）|没有待决定的事/
@@ -244,7 +271,11 @@ try {
   await restart()
   t = await waitText(/联系不上家里的电脑|配对这台手机/, 15000)
   check('C1 断网后重开：不用重新配对', !/配对这台手机/.test(t))
-  check('C2 直接看到缓存，并标出离线', CONTENT.test(t) && /联系不上家里的电脑/.test(t))
+  {
+    // 离线提示可能被“数据不是今天的”压住，在系统状态弹层里（“离线：最后同步 …”）
+    const where = await bannerOrStatus(/联系不上家里的电脑|离线/, t)
+    check('C2 直接看到缓存，并标出离线（顶部横幅或系统状态弹层）', CONTENT.test(t) && /联系不上家里的电脑|离线/.test(where), where ? '' : '横幅和系统状态弹层里都没有')
+  }
   check('C3 这次重开没有任何请求到达网关', wslCount(audit) === n1)
   sh('svc wifi enable')
   sh('svc data enable')
@@ -253,8 +284,12 @@ try {
   // ---- F 时钟偏差 ----
   setClockOffset(20 * 60 * 1000)
   await restart()
-  t = await waitText(/手机时间与电脑相差过大/, 20000)
-  check('F1 手机时间拨快 20 分钟：提示手机时间与电脑相差过大', /手机时间与电脑相差过大/.test(t))
+  // D30 起两条同时成立时顶部是“手机时间不准”；之前的包里它在系统状态弹层里。两种都认
+  t = await waitText(/手机时间不准|手机时间与电脑相差过大/, 12000)
+  {
+    const where = await bannerOrStatus(/手机时间不准|手机时间与电脑相差过大/, t)
+    check('F1 手机时间拨快 20 分钟：提示手机时间不准（顶部横幅或系统状态弹层）', /手机时间不准|手机时间与电脑相差过大/.test(where), where ? '' : '横幅和系统状态弹层里都没有')
+  }
   check('F2 这时没有清掉任何东西', vault().includes('snapshot.bin') && !/配对这台手机/.test(t))
 
   // ---- G0 缓存 24 小时：进程一直活着（Judge C3 的 BL-1） ----
@@ -327,10 +362,12 @@ try {
   }
   // 第二轮起决策日志是按天的时间线：每天一行“N 条 · 按时”或“N 条 · M 条结果可见后”，没有记录的写“没有记录”。
   // 来源（“来源：…”）收进页脚的 ⓘ，不在页面上；二乘二表不再显示（W4）
-  t = await waitText(/\d+ 条 · |没有记录/, 20000)
-  check('I1 设了锁屏密码并输对之后，决策日志显示出来', /\d+ 条 · |没有记录/.test(t) && !/需要解锁|没有设置锁屏密码或指纹/.test(t), t.replace(/\s+/g, ' ').slice(0, 80))
+  // P2-11 S-5：每天那一行在无障碍树里是读屏句“MM-DD 周X · 待决定 N · 已记录 N · 结果可见前 N · 结果可见后 N”；
+  // 看得见的“N 条 · …”是 aria-hidden，读不到
+  t = await waitText(/已记录 \d+|没有记录/, 20000)
+  check('I1 设了锁屏密码并输对之后，决策日志显示出来', /已记录 \d+|没有记录/.test(t) && !/需要解锁|没有设置锁屏密码或指纹/.test(t), t.replace(/\s+/g, ' ').slice(0, 80))
   check('I2 决策日志没有示例数据的标记', !/示例/.test(t))
-  check('I3 重新导出之后，刚才在手机上补记的那几条出现在决策日志里（结果可见后）', /[1-9]\d* 条结果可见后/.test(t), (/([1-9]\d* 条结果可见后)/.exec(t) ?? [])[1] ?? '')
+  check('I3 重新导出之后，刚才在手机上补记的那几条出现在决策日志里（结果可见后）', /已记录 [1-9]\d* · 结果可见前 \d+ · 结果可见后 [1-9]\d*/.test(t), (/(已记录 \d+ · 结果可见前 \d+ · 结果可见后 \d+)/.exec(t) ?? [])[1] ?? '')
   check('I4 决策日志页的窗口带 SECURE', secureFlag() === true)
   await tap('今日')
   sh(`locksettings clear --old ${PIN}`)

@@ -240,10 +240,19 @@ try {
   await scrollTo(/首个看点之前没有前瞻数/)
   t = allText()
   check('S2 档位空着并写原因', /首个看点之前没有前瞻数/.test(t))
-  await scrollTo(/没有机器可读来源的对象/)
-  await scrollTo(/态势 v4/)
-  t = allText()
-  check('S3 列出没有机器可读来源的对象', /态势 v4/.test(t))
+  // P2-11 S-4：没有机器可读来源的对象收在“还有 N 个对象没有可读的结论”那一行点开的弹层里
+  {
+    await scrollTo(/^还有 \d+ 个对象没有可读的结论/)
+    const row = screenText().filter((n) => /^还有 \d+ 个对象没有可读的结论/.test(n.text) && n.y > 0).pop()
+    if (!row) throw new Error('记分牌上找不到“还有 N 个对象没有可读的结论”')
+    sh(`input tap ${Math.round(row.x)} ${Math.round(row.y)}`)
+    t = await waitText(/知道了/, 6000)
+    const ok = screenText().filter((n) => n.text.trim() === '知道了').pop()
+    check('S3 列出没有机器可读来源的对象（在弹层里）', /态势 v4/.test(t))
+    if (ok) sh(`input tap ${Math.round(ok.x)} ${Math.round(ok.y)}`)
+    else sh('input keyevent 4')
+    await sleep(800)
+  }
 
   // ---- R2 复盘：第二轮起导航里没有复盘页了（今日只剩 待办 / 候选），这一条去掉 ----
   await tap('今日')
@@ -314,12 +323,14 @@ try {
     await sleep(500)
     sh('input keyevent 66')
   }
-  t = await waitText(/诊断动作/, 20000)
-  check('H1 输对锁屏密码之后显示比例版：代码、名称、占比、持有天数、诊断动作', /代码/.test(t) && /占比/.test(t) && /持有天数/.test(t) && /诊断动作/.test(t) && /600000\.SH/.test(t))
+  // P2-11 S-4：表头现在是“名称 / 市值 / 占比 / 浮动盈亏”；每行写“600000.SH 占 75.0% … 持有 11 天”
+  t = await waitText(/600000\.SH/, 20000)
+  check('H1 输对锁屏密码之后显示持仓：名称、代码、占比、持有天数', /名称/.test(t) && /600000\.SH/.test(t) && /占 \d/.test(t) && /持有 \d+ 天/.test(t))
   if (amountsOn) {
     // C12：新网关打开了金额版：比例版下面多一块金额（总市值、每行市值、成本、浮动盈亏），没有股数、本金
     t = await waitText(/总市值/, 8000)
-    check('H1b 金额版并上了：有总市值、市值、成本、浮动盈亏，没有股数和本金', /总市值/.test(t) && /浮动盈亏/.test(t) && /成本口径/.test(t) && !/股数|本金/.test(t))
+    // P2-11 S-4：“成本口径”现在是页脚的“成本怎么算”
+    check('H1b 金额版并上了：有总市值、市值、成本、浮动盈亏，没有股数和本金', /总市值/.test(t) && /浮动盈亏/.test(t) && /成本怎么算/.test(t) && !/股数|本金/.test(t))
   } else {
     // 旧网关（没有能力标记）：只显示比例，写一句没有金额；页面上没有金额数字的位置
     check('H1b 旧网关：只显示比例，写明没有金额；没有市值、成本、盈亏', /没有金额/.test(t) && !/总市值|市值|股数|成本|盈亏|本金/.test(t))
@@ -333,7 +344,8 @@ try {
     if (e) sh(`input tap ${Math.round(e.x)} ${Math.round(e.y)}`)
     await sleep(1500)
     t = allText()
-    const hiddenNow = /总市值\s*(\*\*\*\*|金额已隐藏)/.test(t) && eyeAt('显示金额') !== null
+    // P2-11 S-4：“总市值（元）”和金额之间隔着眼睛按钮，金额在下一个节点：看按钮换成“显示金额”、并且出现“金额已隐藏”
+    const hiddenNow = /金额已隐藏/.test(t) && eyeAt('显示金额') !== null && eyeAt('隐藏金额') === null
     check('H1g 持仓页点眼睛藏起金额：窗口仍带 SECURE（D19）', e !== null && hiddenNow && secureFlag() === true, e === null ? '找不到"隐藏金额"按钮' : hiddenNow ? '' : '点了眼睛，金额没有藏起来')
     e = eyeAt('显示金额')
     if (e) sh(`input tap ${Math.round(e.x)} ${Math.round(e.y)}`)
@@ -358,7 +370,11 @@ try {
   await tap('对账')
   // 第二轮起汇总写成大字“N / 20”加“天按时”两段
   t = await waitText(/天按时/, 8000)
-  check('R1 对账：最近 20 个交易日，汇总"N / 20 天按时"', /\d+ \/ 20/.test(t) && /天按时/.test(t), (/(\d+ \/ 20)/.exec(t) ?? [])[1] ?? '')
+  // P2-11 S-4：“N / 20 天按时”拆成了三个节点：去掉空白和换行再匹配
+  {
+    const flat = t.replace(/\s+/g, '')
+    check('R1 对账：最近 20 个交易日，汇总"N / 20 天按时"', /\d+\/20天按时/.test(flat), (/(\d+\/20天按时)/.exec(flat) ?? [])[1] ?? '')
+  }
 
   // ---- H2 电脑上的比例版没了，再同步 ----
   writeFileSync(ctlPath, 'holdings_gone')
@@ -366,8 +382,9 @@ try {
   check('H2a 同步做完', await syncNowAndWait())
   await tap('持仓')
   await tap('我的持仓')
-  t = await waitText(/还没有生成/, 15000)
-  check('H2 电脑上没有持仓（相当于重启后还没生成）：按缺失写原因', /还没有生成/.test(t) && !/600000\.SH/.test(t))
+  // P2-11 S-4：缺失时页面写“这部分内容暂时没有”（电脑写的原因在“查看电脑上的原话”里）
+  t = await waitText(/这部分内容暂时没有/, 15000)
+  check('H2 电脑上没有持仓（相当于重启后还没生成）：按缺失写原因', /这部分内容暂时没有/.test(t) && !/600000\.SH/.test(t))
   writeFileSync(ctlPath, 'holdings')
   await sleep(3000)
   check('H2c 再同步做完', await syncNowAndWait())

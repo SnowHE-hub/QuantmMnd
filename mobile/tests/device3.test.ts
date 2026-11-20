@@ -123,7 +123,7 @@ describe('示例测试包怎么来', () => {
     const at = [
       "run('示例包', 'npm run build:example')",
       "run('同步示例包进安卓工程', 'npx cap sync android', { env: { QM_WEBDIR: 'dist-example' } })",
-      "run('打调试包', 'gradlew.bat :app:assembleClientDebug'",
+      'run(\'打调试包\', `"${GRADLEW}" --offline :app:assembleClientDebug`',
       'copyFileSync(APK, EXAMPLE_APK)',
       'const restored = restoreLive()',
     ].map((x) => s.indexOf(x))
@@ -142,7 +142,7 @@ describe('P3-57：装机验证的测试应用怎么来（build_probe_apk.mjs）'
     const at = [
       "run('验证包', 'npm run build:probe')",
       "run('同步验证包进安卓工程', 'npx cap sync android', { env: { QM_WEBDIR: 'dist-probe' } })",
-      'gradlew.bat :app:assembleProbeDebug ${gradleProps.join',
+      '`"${GRADLEW}" --offline :app:assembleProbeDebug ${gradleProps.join',
       'copyFileSync(APK, PROBE_APK)',
       'const restored = restoreLive()',
     ].map((x) => s.indexOf(x))
@@ -166,6 +166,75 @@ describe('P3-57：装机验证的测试应用怎么来（build_probe_apk.mjs）'
     const inside = runProbe('--probe-ca', join(root, 'package.json'))
     expect([inside.status, inside.stdout]).toEqual([2, ''])
     expect(inside.stderr).toContain('不能放在仓库里')
+  })
+})
+
+describe('P2-11：模拟器验收后的改动（预登记第 27 节）', () => {
+  it('S-1：两个构建脚本调 Gradle 用全路径（Windows 上 gradlew.bat）并加 --offline；不再有裸的 gradlew.bat', () => {
+    for (const f of ['build_example_apk.mjs', 'build_probe_apk.mjs']) {
+      const s = code(read(join(DEV, f)))
+      expect([f, s.includes("const GRADLEW = join(root, 'android', process.platform === 'win32' ? 'gradlew.bat' : 'gradlew')")]).toEqual([f, true])
+      expect([f, (s.match(/"\$\{GRADLEW\}" --offline :app:assemble/g) ?? []).length]).toEqual([f, 1])
+      expect([f, /run\([^)]*'gradlew\.bat/.test(s)]).toEqual([f, false])
+    }
+  })
+
+  it('S-2：check_secure 找按钮时认“目标加空格”开头的文字和读屏名（行按钮带右侧值，如“版本 0.1.0”）', () => {
+    const s = code(script('check_secure'))
+    expect(s).toContain("n.text === text || n.text.startsWith(text + ' ') || n.desc === text || n.desc.startsWith(text + ' ')")
+  })
+
+  it('S-3：check_secure 冷启动在设备端循环采样，判定首帧即带 SECURE', () => {
+    const s = code(script('check_secure'))
+    const at = s.indexOf('am start -n ${ACT} >/dev/null 2>&1; for i in $(seq 1 60); do dumpsys window windows')
+    expect(at).toBeGreaterThan(0)
+    expect(s).toContain("echo QM_SAMPLE_END; done")
+    expect(s).toContain('const coldOk = samples.length > 0 && samples[0] === true && leading >= 1')
+    // 不再从电脑这头一次次 adb 往返采样
+    expect(s).not.toMatch(/for \(let i = 0; i < 30; i\+\+\) \{\s*const f = secureFlag\(\)/)
+  })
+
+  it('S-4：check_c5 六处照新界面', () => {
+    const s = code(script('check_c5'))
+    expect(s).toContain('/^还有 \\d+ 个对象没有可读的结论/')
+    expect(s).toContain("check('S3 列出没有机器可读来源的对象（在弹层里）', /态势 v4/.test(t))")
+    expect(s).toContain('t = await waitText(/600000\\.SH/, 20000)')
+    expect(s).toMatch(/\/名称\/\.test\(t\) && \/600000\\\.SH\/\.test\(t\) && \/占 \\d\/\.test\(t\) && \/持有 \\d\+ 天\/\.test\(t\)/)
+    expect(s).toContain('/成本怎么算/.test(t)')
+    expect(s).toContain("const hiddenNow = /金额已隐藏/.test(t) && eyeAt('显示金额') !== null && eyeAt('隐藏金额') === null")
+    expect(s).toContain("const flat = t.replace(/\\s+/g, '')")
+    expect(s).toContain('/\\d+\\/20天按时/.test(flat)')
+    expect(s).toContain('t = await waitText(/这部分内容暂时没有/, 15000)')
+    expect(s).not.toMatch(/waitText\(\/诊断动作\/|\/成本口径\/|waitText\(\/还没有生成\/|scrollTo\(\/态势 v4\/\)/)
+  })
+
+  it('S-5：check_live 的离线和时钟提示先看横幅、再看系统状态弹层；决策日志看每天那一行的读屏句', () => {
+    const s = code(script('check_live'))
+    expect(s).toContain('async function statusSheetText()')
+    expect(s).toContain("screenText().filter((n) => n.text.startsWith('系统状态')).pop()")
+    expect(s).toContain("nodes.filter((n) => n.text.trim() === '知道了').pop()")
+    expect(s).toContain('const where = await bannerOrStatus(/联系不上家里的电脑|离线/, t)')
+    expect(s).toContain('const where = await bannerOrStatus(/手机时间不准|手机时间与电脑相差过大/, t)')
+    expect(s).toContain('t = await waitText(/已记录 \\d+|没有记录/, 20000)')
+    expect(s).toContain('/已记录 [1-9]\\d* · 结果可见前 \\d+ · 结果可见后 [1-9]\\d*/.test(t)')
+    expect(s).not.toMatch(/条结果可见后\/\.test|\\d\+ 条 · \|没有记录/)
+  })
+
+  it('S-6：check_alarm 认 ToggleButton；“清空这台手机”在底部标签栏以上就算找到', () => {
+    const s = code(script('check_alarm'))
+    expect(s).toContain('/CheckBox|Switch|ToggleButton/.test(n.cls)')
+    expect(s).toContain('if (hit && hit.y > 0 && hit.y < h * 0.82) return')
+    expect(s).not.toContain('if (hit && hit.y < h * 0.6) return')
+  })
+
+  it('读屏句和弹层里的字在界面源码里', () => {
+    const decisions = read(join(root, 'src', 'pages', 'Decisions.tsx'))
+    expect(decisions).toContain('· 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · 结果可见后 ${day.late}')
+    expect(read(join(root, 'src', 'pages', 'Scoreboard.tsx'))).toContain('个对象没有可读的结论')
+    expect(read(join(root, 'src', 'components', 'status.tsx'))).toContain("missing: '这部分内容暂时没有'")
+    expect(read(join(root, 'src', 'components', 'ui.tsx'))).toContain("ok = '知道了'")
+    expect(read(join(root, 'src', 'components', 'ui.tsx'))).toContain("stale: '系统状态：数据不是今天的'")
+    expect(read(join(root, 'src', 'pages', 'Holdings.tsx'))).toContain('left="成本怎么算"')
   })
 })
 

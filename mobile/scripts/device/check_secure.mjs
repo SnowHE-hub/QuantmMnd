@@ -88,8 +88,9 @@ function nodes() {
 
 let size = null
 async function tapText(text, fallback) {
+  // P2-11 S-2：设置页的行按钮读屏名带右侧值（例如“版本 0.1.0”）：文字等于目标、或以“目标加一个空格”开头都算；读屏名同样
   const hit = nodes()
-    .filter((n) => n.text === text)
+    .filter((n) => n.text === text || n.text.startsWith(text + ' ') || n.desc === text || n.desc.startsWith(text + ' '))
     .pop()
   if (hit) {
     sh(`input tap ${Math.round(hit.x)} ${Math.round(hit.y)}`)
@@ -146,20 +147,22 @@ if (!nodes().some((n) => n.text.startsWith('示例场景'))) {
 // ---- 冷启动：窗口一出现就要带 SECURE ----
 sh(`am force-stop ${PKG}`)
 await sleep(500)
-adb(['shell', `am start -n ${ACT}`])
-// 窗口一出现就连续采样。期望：一开始带 SECURE；网页加载完、确认首页只有公开卡片之后才变成不带。
-// 所以不带 SECURE 的采样只能出现在带 SECURE 的采样之后，不能出现在最前面。
-const samples = []
-for (let i = 0; i < 30; i++) {
-  const f = secureFlag()
-  if (f !== null) samples.push(f)
-  await sleep(120)
-}
+// P2-11 S-3：在设备端循环细采样。一条 adb shell 里先启动，紧接着循环取本应用窗口的 fl= 那一行，每次之间输出分隔符；
+// 从电脑这头一次次 adb 往返太慢，会错过最早的几帧。
+// 期望：第一份采到窗口的样本就带 SECURE（首帧即带）；网页确认首页只有公开卡片之后才变成不带。
+// 所以不带 SECURE 的样本只能出现在带 SECURE 的样本之后，不能出现在最前面。
+const coldRaw = sh(
+  `am start -n ${ACT} >/dev/null 2>&1; for i in $(seq 1 60); do dumpsys window windows | grep -A40 '${ACT}}:' | grep -m1 ' fl='; echo QM_SAMPLE_END; done`,
+)
+const samples = coldRaw
+  .split('QM_SAMPLE_END')
+  .map((b) => (/\bfl=/.test(b) ? /\bSECURE\b/.test(b.slice(b.indexOf('fl='))) : null))
+  .filter((x) => x !== null)
 const lead = samples.findIndex((x) => !x)
 const leading = lead < 0 ? samples.length : lead
-const coldOk = samples.length > 0 && leading >= 1
+const coldOk = samples.length > 0 && samples[0] === true && leading >= 1
 results.push({ name: '冷启动', wantSecure: true, samples: samples.length, leadingSecure: leading, ok: coldOk })
-console.log(`${coldOk ? '符合' : '不符'}  冷启动：窗口出现后采样 ${samples.length} 次，最前面连续 ${leading} 次带 SECURE（内容画出来之前就已经禁止截图）`)
+console.log(`${coldOk ? '符合' : '不符'}  冷启动：设备端采样 ${samples.length} 次，首帧${samples[0] === true ? '带' : '不带'} SECURE，最前面连续 ${leading} 次带（内容画出来之前就已经禁止截图）`)
 await sleep(2500)
 
 // ---- 逐页 ----

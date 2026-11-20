@@ -5,7 +5,7 @@
 // 步骤（任何一步失败就停下，退出码非 0）：
 //   1. npm run build:probe                         → dist-probe/
 //   2. QM_WEBDIR=dist-probe npx cap sync android    → 安卓工程里的网页资源是验证包
-//   3. gradlew :app:assembleProbeDebug -PqmProbeCa=… → app-probe-debug.apk
+//   3. <android>/gradlew(.bat) --offline :app:assembleProbeDebug -PqmProbeCa=… → app-probe-debug.apk
 //   4. 复制成 app-probe-debug-probe.apk，原名那份删掉
 //   5. 把安卓工程里的网页资源换回联网包：dist/ 在就 npx cap copy android；不在就删掉 assets/public，
 //      免得下一次打正式应用误带验证页（会提示先 npm run build）。第 3 步失败时也照样做这一步。
@@ -32,6 +32,8 @@ const OUT = join(root, 'android', 'app', 'build', 'outputs', 'apk', 'probe', 'de
 const APK = join(OUT, 'app-probe-debug.apk')
 const PROBE_APK = join(OUT, 'app-probe-debug-probe.apk')
 const PUBLIC = join(root, 'android', 'app', 'src', 'main', 'assets', 'public')
+// P2-11 S-1：Gradle 用全路径（Windows 上是 gradlew.bat），并且离线构建（依赖都已在本机缓存里）
+const GRADLEW = join(root, 'android', process.platform === 'win32' ? 'gradlew.bat' : 'gradlew')
 
 function refuse(msg) {
   console.error(msg)
@@ -80,7 +82,7 @@ let ok = run('验证包', 'npm run build:probe')
 ok = ok && run('同步验证包进安卓工程', 'npx cap sync android', { env: { QM_WEBDIR: 'dist-probe' } })
 if (ok) {
   rmSync(APK, { force: true })
-  ok = run('打测试应用', `gradlew.bat :app:assembleProbeDebug ${gradleProps.join(' ')}`, { cwd: join(root, 'android'), env: { JAVA_HOME: javaHome } })
+  ok = run('打测试应用', `"${GRADLEW}" --offline :app:assembleProbeDebug ${gradleProps.join(' ')}`, { cwd: join(root, 'android'), env: { JAVA_HOME: javaHome } })
   ok = ok && existsSync(APK)
   if (ok) {
     copyFileSync(APK, PROBE_APK)
