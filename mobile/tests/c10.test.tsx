@@ -164,6 +164,8 @@ describe('C10 图形和数字一致', () => {
     const want: [string, (k: string) => string][] = [
       ['账户收益', (k) => pct(d.tiers[k].account_ret)],
       ['对照收益', (k) => pct(d.tiers[k].control_ret)],
+      // 主控 D25：满仓沪深 300（示例文件带这个键）
+      ['满仓沪深 300', (k) => pct(d.tiers[k].full_hs300_ret ?? null)],
       ['账户减对照', (k) => pct(d.tiers[k].account_minus_control)],
       ['账户最大回撤', (k) => pct(d.tiers[k].account_max_dd)],
       ['对照最大回撤', (k) => pct(d.tiers[k].control_max_dd)],

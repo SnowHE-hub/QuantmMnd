@@ -306,7 +306,8 @@ describe('C10.1 审美建议（Judge 第 8 节）', () => {
     const card = screen.getByTestId('paper-compare')
     expect(card.querySelector('.text-t1, .text-t2')).toBeNull()
     const cells = Array.from(card.querySelectorAll('td[data-tier]'))
-    expect(cells).toHaveLength(18)
+    // 主控 D25：示例文件（合成导出）带 full_hs300_ret，多一行“满仓沪深 300”：7 行 × 3 档
+    expect(cells).toHaveLength(21)
     expect(new Set(cells.map((c) => c.className)).size).toBe(1)
     expect(within(card).getByTestId('paper-table').className).toContain('text-t4')
     const page = screen.getByTestId('paper').textContent!

@@ -393,3 +393,36 @@ describe('P3-22：满仓指数的短名', () => {
     expect(screen.getByTestId('paper-chart-readout-row-fi').textContent).toBe('满仓中证 5001.0104')
   })
 })
+
+describe('主控 D25：对比表的“满仓沪深 300”一行', () => {
+  const rowCells = () => {
+    const tr = screen.getByTestId('paper-table').querySelector('[data-row="满仓沪深 300"]')
+    return tr ? Array.from(tr.querySelectorAll('td[data-tier]')).map((c) => c.textContent) : null
+  }
+  const rows = () => Array.from(screen.getByTestId('paper-table').querySelectorAll('tbody tr')).map((r) => r.getAttribute('data-row'))
+  it('短样例：一档、二档 +1.04%，三档“—”；行在“对照收益”下面', () => {
+    show(withPaper(sample('short')))
+    expect(rowCells()).toEqual(['+1.04%', '+1.04%', '—'])
+    expect(rows().slice(0, 3)).toEqual(['账户收益', '对照收益', '满仓沪深 300'])
+    expect(rows()).toHaveLength(7)
+  })
+  it('旧文件（没有这个键）：没有这一行，表是 6 行；三档都是 null：同样没有', () => {
+    const d = sample('short')
+    for (const k of TIERS) delete d.tiers[k].full_hs300_ret
+    show(withPaper(d))
+    expect(rowCells()).toBeNull()
+    expect(rows()).toHaveLength(6)
+    document.body.innerHTML = ''
+    const n = sample('short')
+    for (const k of TIERS) n.tiers[k].full_hs300_ret = null
+    show(withPaper(n))
+    expect(rowCells()).toBeNull()
+  })
+  it('值不合规（大于 99）：整份纸面文件校验失败，页面进失败态，不显示表', () => {
+    const d = sample('short')
+    d.tiers.paper_a.full_hs300_ret = 100
+    show(withPaper(d))
+    expect(screen.getByTestId('paper').dataset.view).not.toBe('ok')
+    expect(screen.queryByTestId('paper-table')).toBeNull()
+  })
+})

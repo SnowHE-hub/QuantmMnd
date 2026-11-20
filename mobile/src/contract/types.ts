@@ -98,6 +98,8 @@ export interface PaperTier {
   n: number | null
   start: string | null
   end: string | null
+  /** 满仓沪深 300 的区间收益（主控 D25）；旧文件没有，这一档没有成交时是 null */
+  full_hs300_ret?: number | null
 }
 
 export interface PaperSummary {

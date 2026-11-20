@@ -291,6 +291,12 @@ describe('2.0：隐私闸和改动范围', () => {
       '      progress_note: optional(anyValue),\n'
     expect(now.split(rowNew).length).toBe(2)
     now = now.replace(rowNew, '')
+    // 3b. 纸面档位里的 full_hs300_ret（主控 D25 批准的已知新增）
+    const tierNew =
+      '  // 满仓沪深 300 的区间收益（主控 D25）：可以没有、可以是 null；是数时 −0.99 到 99（和序列块里满仓指数净值 0.01 到 100 对应）。between 定义在后面，这里内联\n' +
+      "  full_hs300_ret: optional(nullable((x, p) => (typeof x === 'number' && Number.isFinite(x) && x >= -0.99 && x <= 99 ? null : `${p} 不是 −0.99 到 99 之间的数`))),\n"
+    expect(now.split(tierNew).length).toBe(2)
+    now = now.replace(tierNew, '')
     // 4. 末尾"图表三块"一整段
     const cut = now.indexOf('\n// ============================================================================ 图表三块')
     expect(cut).toBeGreaterThan(0)
@@ -300,5 +306,34 @@ describe('2.0：隐私闸和改动范围', () => {
     const [added, deleted] = git(['diff', '--numstat', CLIENT, '--', 'src/contract/types.ts']).trim().split('\t')
     expect(Number(added)).toBeGreaterThan(0)
     expect(deleted).toBe('0')
+  })
+})
+
+describe('主控 D25：纸面档位的 full_hs300_ret（宿主校验）', () => {
+  const tiers = () => clone(S1.paper_short.tiers) as Record<string, Record<string, unknown>>
+  const check = (t: Record<string, Record<string, unknown>>) => vPaperSummary({ tiers: t, tier_note: null }, 'data')
+  it('合成导出的 tiers 原样通过；没有这个键（旧文件）、是 null 都通过', () => {
+    expect(check(tiers())).toBeNull()
+    const old = tiers()
+    for (const k of Object.keys(old)) delete old[k].full_hs300_ret
+    expect(check(old)).toBeNull()
+    const nul = tiers()
+    nul.paper_a.full_hs300_ret = null
+    expect(check(nul)).toBeNull()
+    const edge = tiers()
+    edge.paper_a.full_hs300_ret = -0.99
+    edge.paper_b.full_hs300_ret = 99
+    expect(check(edge)).toBeNull()
+  })
+  it.each([
+    ['是文字', '1%'],
+    ['是 NaN', Number.NaN],
+    ['是 Infinity', Number.POSITIVE_INFINITY],
+    ['小于 −0.99', -1],
+    ['大于 99', 100],
+  ] as [string, unknown][])('坏样例：%s，整份文件不收', (_, v) => {
+    const t = tiers()
+    t.paper_b.full_hs300_ret = v
+    expect(check(t)).toMatch(/full_hs300_ret/)
   })
 })

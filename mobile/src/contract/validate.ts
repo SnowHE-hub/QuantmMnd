@@ -121,6 +121,8 @@ const paperTier = obj({
   n: nullable(num),
   start: nullable(str),
   end: nullable(str),
+  // 满仓沪深 300 的区间收益（主控 D25）：可以没有、可以是 null；是数时 −0.99 到 99（和序列块里满仓指数净值 0.01 到 100 对应）。between 定义在后面，这里内联
+  full_hs300_ret: optional(nullable((x, p) => (typeof x === 'number' && Number.isFinite(x) && x >= -0.99 && x <= 99 ? null : `${p} 不是 −0.99 到 99 之间的数`))),
 })
 // 图表序列 series、series_note（导出 S1；批次 2.2 的 2.0、主控 D23）：宿主这里任何值都收，块自己的校验在下面的 vPaperSeries。
 // 块坏了只当没有数据（paperSeriesOf 返回 null），宿主文件照常显示

@@ -97,6 +97,8 @@ export function Paper({ bundle, clock, sync, localZone, syncing = false }: { bun
                 <tbody>
                   {row('账户收益', (k) => pct(d.tiers[k].account_ret))}
                   {row('对照收益', (k) => pct(d.tiers[k].control_ret))}
+                  {/* 主控 D25：至少一档有数才出这一行；旧文件没有这个键、或三档都是 null 时不出 */}
+                  {names.some((k) => typeof d.tiers[k].full_hs300_ret === 'number') ? row('满仓沪深 300', (k) => pct(d.tiers[k].full_hs300_ret ?? null)) : null}
                   {row('账户减对照', (k) => pct(d.tiers[k].account_minus_control))}
                   {row('账户最大回撤', (k) => pct(d.tiers[k].account_max_dd))}
                   {row('对照最大回撤', (k) => pct(d.tiers[k].control_max_dd))}

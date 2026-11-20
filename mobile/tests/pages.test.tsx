@@ -36,7 +36,10 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     // 负号用 −（U+2212）
     expect(cell('账户最大回撤', 'paper_a')).toBe('−6.16%')
     expect(cell('平均仓位', 'paper_a')).toBe('50%')
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(6)
+    // 主控 D25：示例文件带 full_hs300_ret，多一行“满仓沪深 300”（在对照收益下面）
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(7)
+    expect(cell('满仓沪深 300', 'paper_a')).toBe('+1.04%')
+    expect(cell('满仓沪深 300', 'paper_c')).toBe('—')
     expect(screen.getByTestId('paper-compare').textContent).toContain('8 个交易日')
     // 全页唯一的常驻说明：短窗口只作描述
     expect(screen.getByTestId('paper-note').textContent).toBe('时间还短，这些数只作描述，不用来下结论。')
@@ -62,7 +65,7 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     expect(screen.getByTestId('paper').dataset.view).toBe('stale')
     expect(screen.getByTestId('stale-bar').textContent).toContain('这是 11-25 的内容，不是今天的')
     expect(screen.getByTestId('stale-bar').dataset.banner).toBe('warn')
-    expect(screen.getByTestId('paper-table').querySelectorAll('tbody tr')).toHaveLength(6)
+    expect(screen.getByTestId('paper-table').querySelectorAll('tbody tr')).toHaveLength(7)
   })
 
   it('缺失、失败、内层不合结构：只有横幅和"电脑上的原话"，不显示数字', () => {
