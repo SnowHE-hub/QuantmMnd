@@ -351,7 +351,9 @@ describe('A12（G13）：依赖', () => {
       return out
     }
     const imports = walk(join(root, 'src')).flatMap((f) => Array.from(readFileSync(f, 'utf8').matchAll(/import\s+\{([^}]*)\}\s+from\s+'(d3[^']*)'/g)).map((m) => `${m[2]}:${m[1].split(',').map((x) => x.trim()).filter((x) => x && !x.startsWith('type ')).join(',')}`))
-    expect(imports.sort()).toEqual(["d3-scale:scaleLinear", "d3-shape:line"])
+    // 2.2 起回撤窄带（components/drawdown.tsx）也从这两个包拿同样两个函数：按"包:函数"去重后比
+    expect([...new Set(imports)].sort()).toEqual(["d3-scale:scaleLinear", "d3-shape:line"])
+    expect(imports.length).toBeGreaterThan(0)
   })
 })
 

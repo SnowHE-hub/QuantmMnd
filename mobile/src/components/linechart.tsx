@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { scaleLinear, type ScaleLinear } from 'd3-scale'
 import { line } from 'd3-shape'
 import { md, weekday } from '../util/time'
@@ -6,7 +6,7 @@ import { md, weekday } from '../util/time'
 // 图表基础件（设计第二轮批次 2.1；规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
 // 只用 d3 的 scaleLinear 和 line 两个纯函数，SVG 由 React 直接画。颜色一律是令牌类名（stroke-s1、fill-faint……），
 // 深浅两套跟着 CSS 变量走，JS 里不读颜色。没有入场动画，没有浮动提示框：读数就在图的上方（图例即读数）。
-// 页面上暂时不放图：2.2 接上后端导出的序列时再接进纸面页（外部评审 7.3：示例数据由导出代码生成）。
+// 2.2 起纸面页接上了后端导出的序列（components/paperchart.tsx）。D24：横轴可以按交易日序号排（positions）。
 
 export type SeriesColor = 's1' | 's2' | 's3' | 's4' | 's-neutral'
 /** 实线（账户）、同色虚线（对照）、细线（基准） */
@@ -22,6 +22,8 @@ export interface ChartSeries {
   values: (number | null)[]
   /** 线尾圆点（只给账户线） */
   endDot?: boolean
+  /** 这个系列在读数和查看数字里的写法；不给用整张图的 valueFormat（例如净值图里的回撤要带 %） */
+  format?: (v: number) => string
 }
 
 export const STROKE: Record<SeriesColor, string> = { s1: 'stroke-s1', s2: 'stroke-s2', s3: 'stroke-s3', s4: 'stroke-s4', 's-neutral': 'stroke-s-neutral' }
@@ -45,11 +47,57 @@ const isNum = (v: number | null | undefined): v is number => typeof v === 'numbe
 
 // ---------------------------------------------------------------------------- 坐标
 
-/** x 轴刻度的下标：首、尾和两个三等分点，去重 */
-export function xTickIndices(n: number): number[] {
+/**
+ * x 轴刻度的下标：首、尾和两个三等分点，去重。
+ * 给了横向位置（D24 的交易日序号）时，三等分点按位置算：取位置离三等分点最近的那个点。
+ */
+export function xTickIndices(n: number, positions?: number[] | null): number[] {
   if (n <= 0) return []
   const last = n - 1
-  return Array.from(new Set([0, Math.round(last / 3), Math.round((2 * last) / 3), last])).sort((a, b) => a - b)
+  const pos = usablePositions(positions, n)
+  if (!pos) return Array.from(new Set([0, Math.round(last / 3), Math.round((2 * last) / 3), last])).sort((a, b) => a - b)
+  const span = pos[last] - pos[0]
+  const near = (t: number) => {
+    let best = 0
+    for (let i = 1; i < n; i++) if (Math.abs(pos[i] - t) < Math.abs(pos[best] - t)) best = i
+    return best
+  }
+  return Array.from(new Set([0, near(pos[0] + span / 3), near(pos[0] + (2 * span) / 3), last])).sort((a, b) => a - b)
+}
+
+/**
+ * D24：横轴按交易日序号排。返回每个日期在交易日历里的序号（两点间距 = 中间隔了几个交易日，周末节假日不占位）。
+ * 日历缺失、或者有日期不在日历里，返回 null：调用方退回按下标等距，不另外提示。
+ */
+export function tradingOrdinals(dates: readonly string[], days: readonly string[] | null | undefined): number[] | null {
+  if (!days || days.length === 0) return null
+  const at = new Map<string, number>()
+  days.forEach((d, i) => at.set(d, i))
+  const out: number[] = []
+  for (const d of dates) {
+    const i = at.get(d)
+    if (i === undefined) return null
+    out.push(i)
+  }
+  return out
+}
+
+/** 位置能用：和点数一样多、都是有限数、严格递增；否则按下标等距 */
+export function usablePositions(positions: number[] | null | undefined, n: number): number[] | null {
+  if (!positions || positions.length !== n || n < 2) return null
+  for (let i = 0; i < n; i++) if (!Number.isFinite(positions[i]) || (i > 0 && !(positions[i] > positions[i - 1]))) return null
+  return positions
+}
+
+/** 一张图的横坐标：第 i 个点在哪里（像素）。positions 不能用时按下标等距 */
+export function xOf(n: number, left: number, right: number, positions?: number[] | null): (i: number) => number {
+  const pos = usablePositions(positions, n)
+  if (!pos) {
+    const x = scaleLinear().domain([0, Math.max(1, n - 1)]).range([left, right])
+    return (i) => x(i)
+  }
+  const x = scaleLinear().domain([pos[0], pos[n - 1]]).range([left, right])
+  return (i) => x(pos[i])
 }
 
 /**
@@ -129,8 +177,23 @@ export function nearestIndex(px: number, n: number, left: number, right: number)
   return Math.max(0, Math.min(n - 1, i))
 }
 
+/** 按各点的横坐标吸附到最近的一个（D24 不等距时用）；一样近取右边那个，和等距时的四舍五入一致 */
+export function nearestOf(px: number, xs: number[]): number {
+  let best = 0
+  for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - px) <= Math.abs(xs[best] - px)) best = i
+  return best
+}
+
+/** 格式对、日子也真有（2026-02-30 这种不算；P3-17：不经 Date 滚成别的日子） */
+function realDate(date: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!m) return false
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]
+}
+
 function dayText(date: string): string {
-  const w = weekday(date)
+  const w = realDate(date) ? weekday(date) : ''
   return w ? `${md(date)} ${w}` : md(date)
 }
 
@@ -198,45 +261,11 @@ export function checkTickLabels(ticks: number[], labels: string[]): TickPath {
   return v.every((n, i) => Math.abs(n - (v[0] + k * (ticks[i] - ticks[0]))) <= 1e-9 * Math.max(1, Math.abs(n))) ? 'full' : 'bad'
 }
 
-// ---------------------------------------------------------------------------- 一张图
+// ---------------------------------------------------------------------------- 宽度和手势（净值图和回撤窄带共用）
 
-export function LineChart({
-  dates,
-  series,
-  active,
-  onActive,
-  onRelease,
-  height = 172,
-  width,
-  baseline,
-  stepDecimals = 2,
-  tickFormat,
-  label,
-  valueFormat = defaultFormat,
-  testId = 'chart',
-}: TickOptions & {
-  dates: string[]
-  series: ChartSeries[]
-  /** 十字线所在的下标；null 是没有触摸（不画十字线） */
-  active: number | null
-  onActive: (i: number | null) => void
-  /** 手指离开 */
-  onRelease?: () => void
-  /** 绘图区的高（不含 x 刻度那一条） */
-  height?: number
-  /** 不给就量容器的宽 */
-  width?: number
-  /** 参考线（净值的 1.0、涨跌幅的 0）：axis 色；也一定落在 y 轴的域里 */
-  baseline?: number
-  /** 读屏的一句话摘要；不给就由各系列最新值拼出 */
-  label?: string
-  valueFormat?: (v: number) => string
-  testId?: string
-}) {
+/** 量容器的宽；给了 width 就用它 */
+export function useChartWidth(width?: number): [RefObject<HTMLDivElement | null>, number] {
   const box = useRef<HTMLDivElement>(null)
-  const svgRef = useRef<SVGSVGElement>(null)
-  /** 这一次按下的状态：起点；pending 是手指刚按下、还没判出方向；select 在选日期；scroll 是竖向滚动，不选 */
-  const gesture = useRef<{ x: number; y: number; mode: 'pending' | 'select' | 'scroll' } | null>(null)
   const [measured, setMeasured] = useState(DEFAULT_WIDTH)
   useLayoutEffect(() => {
     if (width !== undefined || !box.current) return
@@ -248,40 +277,17 @@ export function LineChart({
     ro.observe(el)
     return () => ro.disconnect()
   }, [width])
-  const W = width ?? measured
-  const n = dates.length
-  const left = PAD.left
-  const right = W - PAD.right
-  const top = PAD.top
-  const bottom = PAD.top + height
-  const x = scaleLinear().domain([0, Math.max(1, n - 1)]).range([left, right])
-  const { y, ticks } = yScale(
-    series.flatMap((s) => s.values),
-    top,
-    bottom,
-    baseline === undefined ? [] : [baseline],
-    stepDecimals,
-  )
-  const fmt = tickFormat ?? ((v: number) => v.toFixed(stepDecimals))
-  const labels = ticks.map(fmt)
-  const tickPath = checkTickLabels(ticks, labels)
-  const tickOk = tickPath !== 'bad'
-  useEffect(() => {
-    // 开发构建里报出来：标签重复或和刻度值对不上，多半是 tickFormat 和 stepDecimals 不一致（P3-8）
-    if (!tickOk && import.meta.env.DEV) console.error(`[LineChart ${testId}] 刻度标签重复或和刻度值对不上：${labels.join(' / ')}。检查 tickFormat 和 stepDecimals（数据单位下的小数位）是否一致`)
-  })
-  const path = line<number | null>()
-    .defined((v) => isNum(v))
-    .x((_, i) => x(i))
-    .y((v) => y(v as number))
-  // 画图顺序：网格 → 参考线 → 虚线、细线 → 实线 → 线尾圆点 → 十字线（规格 5.2）
-  const ordered = [...series.filter((s) => s.style !== 'solid'), ...series.filter((s) => s.style === 'solid')]
-  const xs = dates.map((_, i) => x(i))
+  return [box, width ?? measured]
+}
 
-  const pick = (e: ReactPointerEvent<SVGRectElement>) => {
-    const r = svgRef.current?.getBoundingClientRect()
-    onActive(nearestIndex(e.clientX - (r?.left ?? 0), n, left, right))
-  }
+/** 这一次按下的状态：起点；pending 是手指刚按下、还没判出方向；select 在选日期；scroll 是竖向滚动，不选 */
+export type Gesture = { x: number; y: number; mode: 'pending' | 'select' | 'scroll' } | null
+
+/**
+ * 选日期的手势。手指、触控笔：按下时先不选（Judge P3-2）。横向移动超过 SLOP 并且横向大于竖向才开始选；先竖向动了就是滚动页面，
+ * 这一次不再选。手指不动、直接抬起算点一下，选中那一天。鼠标照旧按下就选。pick 拿事件里的 clientX 去选日期。
+ */
+export function scrubHandlers(gesture: MutableRefObject<Gesture>, pick: (e: ReactPointerEvent<SVGRectElement>) => void, onActive: (i: number | null) => void, onRelease?: () => void) {
   const capture = (e: ReactPointerEvent<SVGRectElement>) => {
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -289,8 +295,6 @@ export function LineChart({
       // 合成事件或不支持时没有指针捕获，照常工作
     }
   }
-  // 手指、触控笔：按下时先不选（Judge P3-2）。横向移动超过 SLOP 并且横向大于竖向才开始选；先竖向动了就是滚动页面，
-  // 这一次不再选。手指不动、直接抬起算点一下，选中那一天。鼠标照旧按下就选。
   const down = (e: ReactPointerEvent<SVGRectElement>) => {
     const touchLike = e.pointerType === 'touch' || e.pointerType === 'pen'
     gesture.current = { x: e.clientX, y: e.clientY, mode: touchLike ? 'pending' : 'select' }
@@ -324,6 +328,86 @@ export function LineChart({
     gesture.current = null
     onActive(null)
   }
+  return { down, move, up, cancel }
+}
+
+// ---------------------------------------------------------------------------- 一张图
+
+export function LineChart({
+  dates,
+  series,
+  active,
+  onActive,
+  onRelease,
+  height = 172,
+  width,
+  baseline,
+  stepDecimals = 2,
+  tickFormat,
+  label,
+  valueFormat = defaultFormat,
+  positions,
+  testId = 'chart',
+}: TickOptions & {
+  dates: string[]
+  series: ChartSeries[]
+  /** D24：各点的横向位置（交易日序号，见 tradingOrdinals）；不给、null 或不能用时按下标等距 */
+  positions?: number[] | null
+  /** 十字线所在的下标；null 是没有触摸（不画十字线） */
+  active: number | null
+  onActive: (i: number | null) => void
+  /** 手指离开 */
+  onRelease?: () => void
+  /** 绘图区的高（不含 x 刻度那一条） */
+  height?: number
+  /** 不给就量容器的宽 */
+  width?: number
+  /** 参考线（净值的 1.0、涨跌幅的 0）：axis 色；也一定落在 y 轴的域里 */
+  baseline?: number
+  /** 读屏的一句话摘要；不给就由各系列最新值拼出 */
+  label?: string
+  valueFormat?: (v: number) => string
+  testId?: string
+}) {
+  const svgRef = useRef<SVGSVGElement>(null)
+  const gesture = useRef<Gesture>(null)
+  const [box, W] = useChartWidth(width)
+  const n = dates.length
+  const left = PAD.left
+  const right = W - PAD.right
+  const top = PAD.top
+  const bottom = PAD.top + height
+  const pos = usablePositions(positions, n)
+  const x = xOf(n, left, right, pos)
+  const { y, ticks } = yScale(
+    series.flatMap((s) => s.values),
+    top,
+    bottom,
+    baseline === undefined ? [] : [baseline],
+    stepDecimals,
+  )
+  const fmt = tickFormat ?? ((v: number) => v.toFixed(stepDecimals))
+  const labels = ticks.map(fmt)
+  const tickPath = checkTickLabels(ticks, labels)
+  const tickOk = tickPath !== 'bad'
+  useEffect(() => {
+    // 开发构建里报出来：标签重复或和刻度值对不上，多半是 tickFormat 和 stepDecimals 不一致（P3-8）
+    if (!tickOk && import.meta.env.DEV) console.error(`[LineChart ${testId}] 刻度标签重复或和刻度值对不上：${labels.join(' / ')}。检查 tickFormat 和 stepDecimals（数据单位下的小数位）是否一致`)
+  })
+  const path = line<number | null>()
+    .defined((v) => isNum(v))
+    .x((_, i) => x(i))
+    .y((v) => y(v as number))
+  // 画图顺序：网格 → 参考线 → 虚线、细线 → 实线 → 线尾圆点 → 十字线（规格 5.2）
+  const ordered = [...series.filter((s) => s.style !== 'solid'), ...series.filter((s) => s.style === 'solid')]
+  const xs = dates.map((_, i) => x(i))
+
+  const pick = (e: ReactPointerEvent<SVGRectElement>) => {
+    const r = svgRef.current?.getBoundingClientRect()
+    const px = e.clientX - (r?.left ?? 0)
+    onActive(pos ? nearestOf(px, xs) : nearestIndex(px, n, left, right))
+  }
+  const { down, move, up, cancel } = scrubHandlers(gesture, pick, onActive, onRelease)
   const key = (e: KeyboardEvent<SVGSVGElement>) => {
     const base = active ?? n - 1
     if (e.key === 'ArrowLeft') onActive(Math.max(0, base - 1))
@@ -337,7 +421,7 @@ export function LineChart({
     for (let i = s.values.length - 1; i >= 0; i--) if (isNum(s.values[i])) return i
     return -1
   }
-  const xt = xTickIndices(n)
+  const xt = xTickIndices(n, pos)
 
   return (
     <div ref={box} className="w-full">
@@ -462,7 +546,7 @@ export function Readout({
   const value = (k: string): ReactNode => {
     const s = byKey.get(k)
     const v = s?.values[i]
-    return isNum(v) ? format(v) : '—'
+    return isNum(v) ? (s?.format ?? format)(v) : '—'
   }
   return (
     <div data-testid={testId} className="num text-t5">
@@ -540,7 +624,7 @@ export function ChartTable({ dates, series, format = defaultFormat, testId = 'nu
                   const v = s.values[i]
                   return (
                     <td key={s.key} className="whitespace-nowrap py-1.5 pl-2 text-right text-ink">
-                      {isNum(v) ? format(v) : '—'}
+                      {isNum(v) ? (s.format ?? format)(v) : '—'}
                     </td>
                   )
                 })}
@@ -571,10 +655,19 @@ export function SeriesChart({
   head,
   rows,
   tableKeys,
+  extra = [],
+  positions,
+  below,
   testId = 'chart',
 }: TickOptions & {
   dates: string[]
   series: ChartSeries[]
+  /** 只进读数和查看数字、不画在图上的系列（例如净值图读数里的回撤） */
+  extra?: ChartSeries[]
+  /** D24：各点的横向位置（交易日序号）；不给按下标等距 */
+  positions?: number[] | null
+  /** 画在图下面、和图共用十字线的东西（回撤窄带）；拿到的是当前选中的下标和改它的两个回调 */
+  below?: (o: { active: number | null; onActive: (i: number | null) => void; onRelease: () => void }) => ReactNode
   baseline?: number
   height?: number
   width?: number
@@ -586,6 +679,7 @@ export function SeriesChart({
   tableKeys?: string[]
   testId?: string
 }) {
+  const all = [...series, ...extra]
   // 原样往下传：给了 tickFormat 就连同 stepDecimals 一起传（类型上已经保证给了）
   const tick: TickOptions = tickFormat ? { tickFormat, stepDecimals: stepDecimals as number } : { stepDecimals }
   const [active, setActive] = useState<number | null>(null)
@@ -619,13 +713,14 @@ export function SeriesChart({
 
   return (
     <div ref={wrap} data-testid={testId}>
-      <Readout dates={dates} series={series} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
+      <Readout dates={dates} series={[...series, ...extra]} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
       {dates.length >= 2 ? (
         <div className="mt-2">
-          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} {...tick} label={label} valueFormat={valueFormat} testId={testId} />
+          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} {...tick} label={label} valueFormat={valueFormat} positions={positions} testId={testId} />
+          {below ? below({ active, onActive, onRelease }) : null}
         </div>
       ) : null}
-      <ChartTable dates={dates} series={tableKeys ? tableKeys.map((k) => series.find((s) => s.key === k)).filter((s): s is ChartSeries => s !== undefined) : series} format={valueFormat} testId={`${testId}-numbers`} />
+      <ChartTable dates={dates} series={tableKeys ? tableKeys.map((k) => all.find((s) => s.key === k)).filter((s): s is ChartSeries => s !== undefined) : series} format={valueFormat} testId={`${testId}-numbers`} />
     </div>
   )
 }

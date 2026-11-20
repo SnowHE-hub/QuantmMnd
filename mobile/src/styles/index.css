@@ -135,3 +135,8 @@ details > summary::-webkit-details-marker { display: none; }
   .press { transition: none; }
   .press:active:not(:disabled) { transform: none; }
 }
+
+/* 回撤窄带（批次 2.2，规格 5.6-10）：平时是浅色填充；系统开了高对比度时改用 45° 斜线纹理（纹理定义在 components/drawdown.tsx，id 是 qm-dd-hatch） */
+@media (forced-colors: active) {
+  [data-dd-area] { fill: url(#qm-dd-hatch); fill-opacity: 1; }
+}
