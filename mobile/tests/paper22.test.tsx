@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { shortName } from '../src/components/paperchart'
 import { PAD } from '../src/components/linechart'
 import type { Bundle } from '../src/data/snapshot'
@@ -14,6 +14,22 @@ import { NOW_OK, ONLINE, P, ZONE, clockOf } from './helpers'
 // 样例是 S1 导出代码在合成世界里导出的（tests/data/s1_synth，见第 11.4、13.2 节），不是任何真实账户。
 
 const root = join(__dirname, '..')
+
+// jsdom 没有 PointerEvent：用 MouseEvent 补一个，好让 clientX 传得进去（和 chart21、chart22 一样）
+beforeAll(() => {
+  if (!('PointerEvent' in window)) {
+    class PE extends MouseEvent {
+      pointerType: string
+      pointerId: number
+      constructor(type: string, init?: MouseEventInit & { pointerType?: string; pointerId?: number }) {
+        super(type, init)
+        this.pointerType = init?.pointerType ?? ''
+        this.pointerId = init?.pointerId ?? 1
+      }
+    }
+    Object.defineProperty(window, 'PointerEvent', { value: PE, configurable: true })
+  }
+})
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any
 const S1 = JSON.parse(readFileSync(join(root, 'tests', 'data', 's1_synth', 's1_blocks.json'), 'utf8')) as Record<string, J>
@@ -483,5 +499,60 @@ describe('主控 D26：横轴先用序列块自带的 td，再用日历，再退
     show(emptyCalendar(withPaper(d)))
     g = gaps()
     expect(g.every((v) => Math.abs(v - g[0]) < 0.02)).toBe(true)
+  })
+})
+
+describe('复核 480c82f 的 P3-24、P3-25、P3-26', () => {
+  it('P3-24：读数里的名字不截断（窄屏换行，最多两行）', () => {
+    show(withPaper(sample('short')))
+    const names = Array.from(screen.getByTestId('paper-chart-readout').querySelectorAll('[data-readout-name]'))
+    expect(names.length).toBeGreaterThanOrEqual(4)
+    for (const n of names) {
+      expect(n.className).not.toContain('truncate')
+      expect(n.className).toContain('break-words')
+      expect(n.className).toContain('line-clamp-2')
+    }
+    expect(names.map((n) => n.textContent)).toContain('满仓沪深 300')
+  })
+
+  it('P3-25：画了图就不再显示说明那一行（样例本身有 series_note）', () => {
+    const d = sample('short')
+    expect(typeof d.series_note).toBe('string')
+    show(withPaper(d))
+    expect(screen.getByTestId('paper-nav')).toBeTruthy()
+    expect(screen.queryByTestId('paper-series-note')).toBeNull()
+  })
+
+  it('P3-25：页面上窄带跟着净值图的十字线（同一个下标、同一个横坐标）', () => {
+    show(withPaper(sample('short')))
+    const x = xs(navSvg())
+    for (const k of TIERS) expect(screen.queryByTestId(`paper-dd-${k}-crosshair`)).toBeNull()
+    fireEvent.pointerDown(screen.getByTestId('paper-chart-plot'), { clientX: x[2] })
+    expect(Number(screen.getByTestId('paper-chart-crosshair').getAttribute('x1'))).toBeCloseTo(x[2], 1)
+    for (const k of TIERS) expect(Number(screen.getByTestId(`paper-dd-${k}-crosshair`).getAttribute('x1'))).toBeCloseTo(x[2], 1)
+    // 反过来：在窄带上按，净值图的十字线和读数跟着走
+    fireEvent.pointerDown(screen.getByTestId('paper-dd-paper_b-plot'), { clientX: x[5] })
+    expect(Number(screen.getByTestId('paper-chart-crosshair').getAttribute('x1'))).toBeCloseTo(x[5], 1)
+    expect(screen.getByTestId('paper-chart-readout-date').textContent).toContain('11-04')
+  })
+
+  it('P3-25：页面上每块窄带面积的填充不透明度是 0.14（字面量，不拿常量比）', () => {
+    show(withPaper(sample('short')))
+    const areas = Array.from(screen.getByTestId('paper-dd').querySelectorAll('[data-dd-area]'))
+    expect(areas).toHaveLength(3)
+    for (const a of areas) expect(a.getAttribute('fill-opacity')).toBe('0.14')
+  })
+
+  it('P3-26：三档的满仓指数都是 null：全部视图写一句为什么，没有满仓指数线；有一档不是 null 时没有这句', () => {
+    const d = sample('short')
+    for (const k of TIERS) d.series.tiers[k].full_index = null
+    show(withPaper(d))
+    expect(screen.getByTestId('paper-nav-index-note').textContent).toBe('三档都还没有成交，没有满仓指数线')
+    expect(navSvg().querySelector('path[data-series^="fi:"]')).toBeNull()
+    pick('paper_a')
+    expect(screen.queryByTestId('paper-nav-index-note')).toBeNull()
+    document.body.innerHTML = ''
+    show(withPaper(sample('short')))
+    expect(screen.queryByTestId('paper-nav-index-note')).toBeNull()
   })
 })

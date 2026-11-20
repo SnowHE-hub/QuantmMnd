@@ -583,7 +583,8 @@ export function Readout({
             <div key={r.key} data-testid={`${testId}-row-${r.key}`} className="contents text-ink">
               <span className="flex min-w-0 items-center">
                 {first ? <LineSwatch s={first} /> : null}
-                <span className="truncate">{r.name}</span>
+                {/* 名字不截断（P3-24）：窄屏上换行，最多两行；数值列宽度不变 */}
+                <span data-readout-name className="line-clamp-2 min-w-0 break-words">{r.name}</span>
               </span>
               {Array.from({ length: cols }, (_, k) => {
                 const ck = r.cells[k]

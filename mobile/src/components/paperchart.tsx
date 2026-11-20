@@ -158,6 +158,12 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
           )}
         />
       </div>
+      {v === 'all' && fi.def === null ? (
+        // P3-26：三档的满仓指数都是 null（契约：这一档没有成交时是 null），不画线，也写一句为什么
+        <p data-testid="paper-nav-index-note" className="mb-0 mt-2 text-t5 text-sub">
+          三档都还没有成交，没有满仓指数线
+        </p>
+      ) : null}
     </div>
   )
 }
