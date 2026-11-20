@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SecureState } from '../src/native/privacyScreen'
 
@@ -6,7 +7,8 @@ import type { SecureState } from '../src/native/privacyScreen'
 vi.mock('../src/native/privacyScreen', () => ({ useSecureScreen: (): SecureState => 'ok' }))
 
 import App from '../src/App'
-import { backDepth, resetBackStack } from '../src/app/backstack'
+import { backDepth, handleBack, hasPlaceholder, resetBackStack, useBackLayer } from '../src/app/backstack'
+import { Sheet } from '../src/components/ui'
 
 // 设计第二轮 · 批次 3：系统返回键（批次 1 遗留 P3-5；规格 6.5、M7；批次 3 预登记第 3 节）。
 // jsdom 里用 history.back() 模拟系统返回键：它异步派发 popstate，等一下再看。
@@ -69,26 +71,31 @@ describe('P3-5：系统返回键', () => {
     await pressBack(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByTestId('stock-title')).toBeTruthy()
     expect(backDepth()).toBe(1)
+    // 系统返回用掉了占位；还有一层（详情），要立刻补回一格
+    expect(hasPlaceholder()).toBe(true)
     await pressBack(() => expect(screen.queryByTestId('stock-title')).toBeNull())
     expect(screen.getAllByTestId('candidate').length).toBeGreaterThan(0)
     expect(backDepth()).toBe(0)
   })
 
-  it('详情里的弹层用“知道了”关掉：只消掉弹层那一层，详情还在，历史停在详情那一层', async () => {
+  it('详情里的弹层用“知道了”关掉：只从层栈里拿掉弹层，详情还在，历史里仍是那一格占位（预登记 18）', async () => {
     render(<App />)
     fireEvent.click(screen.getByTestId('sub-candidates'))
     fireEvent.click(screen.getAllByTestId('candidate')[0])
-    const stockState = window.history.state
+    const len = window.history.length
     fireEvent.click(screen.getByTestId('composite-info'))
-    expect(window.history.state).not.toEqual(stockState)
+    // 再开一层不再压历史
+    expect(window.history.length).toBe(len)
+    expect(backDepth()).toBe(2)
     fireEvent.click(within(screen.getByRole('dialog')).getByTestId('sheet-ok'))
-    // 关弹层时自己退掉的那一格：历史回到详情那一层；这一次 back 引起的 popstate 不能把详情也关掉
-    await waitFor(() => expect(window.history.state).toEqual(stockState), { timeout: 5000 })
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 50))
+      await Promise.resolve()
     })
     expect(screen.getByTestId('stock-title')).toBeTruthy()
     expect(backDepth()).toBe(1)
+    expect(hasPlaceholder()).toBe(true)
+    // 再按返回：退出详情
+    await pressBack(() => expect(screen.queryByTestId('stock-title')).toBeNull())
   })
 
   it('用页面上的返回按钮退出详情：那一层也消掉，之后按返回不会把别的东西关掉', async () => {
@@ -108,5 +115,156 @@ describe('P3-5：系统返回键', () => {
     expect(backDepth()).toBe(0)
     await pressBackNoop()
     expect(screen.getByTestId('scoreboard')).toBeTruthy()
+  })
+})
+
+/** 一个能在同一次渲染里把弹层 A 换成弹层 B 的小组件（Judge P2-7 的情形） */
+function Swap() {
+  const [which, setWhich] = useState<'A' | 'B' | null>('A')
+  return (
+    <>
+      {which === 'A' ? (
+        <Sheet key="A" title="A" onClose={() => setWhich(null)} testId="sheet-a">
+          <button type="button" data-testid="to-b" onClick={() => setWhich('B')}>
+            换成 B
+          </button>
+        </Sheet>
+      ) : null}
+      {which === 'B' ? <Sheet key="B" title="B" onClose={() => setWhich(null)} testId="sheet-b">
+          <p>B</p>
+        </Sheet> : null}
+      <span data-testid="which">{which ?? 'none'}</span>
+    </>
+  )
+}
+
+/** 外层带着内层一起卸掉（P3-44 的情形） */
+function Inner() {
+  useBackLayer(() => undefined)
+  return <span data-testid="inner" />
+}
+function Outer() {
+  useBackLayer(() => undefined)
+  return <Inner />
+}
+function Host() {
+  const [on, setOn] = useState(true)
+  return (
+    <>
+      {on ? <Outer /> : null}
+      <button type="button" data-testid="unmount" onClick={() => setOn(false)}>
+        卸掉
+      </button>
+    </>
+  )
+}
+
+describe('P2-7、P3-44：历史里恰好一格占位', () => {
+  it('同一次渲染里关 A 开 B，然后按返回：B 被关掉', async () => {
+    render(<Swap />)
+    fireEvent.click(screen.getByTestId('to-b'))
+    expect(screen.getByTestId('which').textContent).toBe('B')
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(backDepth()).toBe(1)
+    expect(hasPlaceholder()).toBe(true)
+    await pressBack(() => expect(screen.getByTestId('which').textContent).toBe('none'))
+    expect(backDepth()).toBe(0)
+  })
+
+  it('严格模式（开发时的二次挂载）里打开弹层，按返回能关掉', async () => {
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('paper-info'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(backDepth()).toBe(1)
+    await pressBack(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(backDepth()).toBe(0)
+  })
+
+  it('非最上面的一层带着上面一层一起卸掉：层栈清空，占位只退一次，历史回到打开前那一格', async () => {
+    const before = window.history.state
+    render(<Host />)
+    expect(backDepth()).toBe(2)
+    expect(hasPlaceholder()).toBe(true)
+    fireEvent.click(screen.getByTestId('unmount'))
+    expect(backDepth()).toBe(0)
+    await waitFor(() => expect(window.history.state).toEqual(before), { timeout: 5000 })
+    expect(hasPlaceholder()).toBe(false)
+  })
+
+  it('handleBack()（给 @capacitor/app 的 backButton 用）：有层时关最上面一层、返回 true；没有层时返回 false', async () => {
+    render(<Swap />)
+    expect(screen.getByTestId('which').textContent).toBe('A')
+    let r = false
+    act(() => {
+      r = handleBack()
+    })
+    expect(r).toBe(true)
+    expect(screen.getByTestId('which').textContent).toBe('none')
+    expect(backDepth()).toBe(0)
+    expect(handleBack()).toBe(false)
+    await waitFor(() => expect(hasPlaceholder()).toBe(false))
+  })
+})
+
+/** 两个并排的层，下面那层可以单独卸掉（P3-44：非最上面一层卸载） */
+function TwoLayers() {
+  const [a, setA] = useState(true)
+  const [b, setB] = useState(true)
+  return (
+    <>
+      {a ? <Named name="a" onBack={() => setA(false)} /> : null}
+      {b ? <Named name="b" onBack={() => setB(false)} /> : null}
+      <button type="button" data-testid="drop-a" onClick={() => setA(false)}>
+        卸掉 a
+      </button>
+    </>
+  )
+}
+function Named({ name, onBack }: { name: string; onBack: () => void }) {
+  useBackLayer(onBack)
+  return <span data-testid={`layer-${name}`} />
+}
+
+describe('P2-7、P3-44：补充', () => {
+  it('下面那层单独卸掉：层栈只剩上面那层，占位还在；按返回关的是上面那层', async () => {
+    render(<TwoLayers />)
+    expect(backDepth()).toBe(2)
+    fireEvent.click(screen.getByTestId('drop-a'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(backDepth()).toBe(1)
+    expect(hasPlaceholder()).toBe(true)
+    await pressBack(() => expect(screen.queryByTestId('layer-b')).toBeNull())
+    expect(backDepth()).toBe(0)
+  })
+
+  it('关掉最后一层、自己退占位的 popstate 还没到时又开了一层：那次 popstate 不算系统返回，新开的不被关', async () => {
+    render(<App />)
+    tab('持仓')
+    fireEvent.click(screen.getByTestId('paper-info'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByTestId('sheet-ok'))
+    await act(async () => {
+      await Promise.resolve() // 微任务里已经退了占位，popstate 还没到
+    })
+    fireEvent.click(screen.getByTestId('paper-info'))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60))
+    })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(backDepth()).toBe(1)
+    expect(hasPlaceholder()).toBe(true)
+    // 之后真按一次返回：要关掉这个弹层（不能被前面那次自己退的记账吃掉）
+    await pressBack(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
