@@ -267,15 +267,16 @@ print("RESULT " + json.dumps({"rc": rc, "st": st, "touched": list(_touched)}, en
 
 
 def test_ratio_output_is_byte_identical_across_two_processes_after_scrubbing(tmp_path, shm, db):
-    """W23.8（Judge P-2）：同一流程在两个新进程里各跑一次（同一个固定时钟 NOW、同一个 PYTHONHASHSEED、同一个假库；盐照旧随机），
+    """W23.8（Judge P-2）：同一流程在两个新进程里各跑一次（同一个固定时钟 NOW、同一个假库；盐照旧随机），
     产物、账本、标准输出、状态拼起来删掉已知随机字段之后必须逐字节相同。上面那条只认 16 位以上十六进制和 ISO 时间戳；
-    这条认任何每次不同的东西：uuid4、epoch 浮点、耗时秒数、短十六进制、pid、端口号。"""
+    这条认任何每次不同的东西：uuid4、epoch 浮点、耗时秒数、短十六进制、pid、端口号。
+    W23.9（Judge R-1）：两个进程用不同的 PYTHONHASHSEED（1、2），集合这类按哈希排的迭代顺序写进产物也能抓到。"""
     blobs = []
     for i in (1, 2):
         w = {"out": shm / f"r{i}/out", "led": tmp_path / f"r{i}/led"}
         (tmp_path / f"r{i}/home").mkdir(parents=True)
         (shm / f"r{i}").mkdir(mode=0o700)
-        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / f"r{i}/home"), "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1",
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / f"r{i}/home"), "PYTHONHASHSEED": str(i), "PYTHONDONTWRITEBYTECODE": "1",
                "QM_V2_HOLDINGS_DB": str(db), "QM_MOBILE_HOLDINGS_DIR": str(w["out"]), "QM_DECISION_LEDGER_DIR": str(w["led"]),
                "QM_MOBILE_HOLDINGS": "1", "QM_DECISION_VIEW_LOG": "1"}
         code = _TWICE.replace("__REPO__", repr(str(REPO))).replace("__TESTS__", repr(str(REPO / "tests/v2")))
