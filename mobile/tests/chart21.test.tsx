@@ -327,12 +327,13 @@ describe('A10、A11：无障碍、交互约束和边界', () => {
 describe('A12（G13）：依赖', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> }
   const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string; integrity?: string; license?: string }> }
-  it('两个版本写死，不带 ^ ~；没有整个 d3 或别的图表库；这一批还没有 haptics', () => {
+  it('两个版本写死，不带 ^ ~；没有整个 d3 或别的图表库', () => {
     expect(pkg.dependencies['d3-scale']).toBe('4.0.3')
     expect(pkg.dependencies['d3-shape']).toBe('3.2.1')
     const all = { ...pkg.dependencies, ...pkg.devDependencies }
     for (const v of Object.values(all)) expect(v).not.toMatch(/^[\^~]/)
-    for (const bad of ['d3', 'recharts', 'echarts', 'chart.js', 'uplot', 'd3-selection', 'd3-transition', 'd3-axis', '@capacitor/haptics']) expect([bad, bad in all]).toEqual([bad, false])
+    // 批次 3 起加了 @capacitor/haptics 8.0.2（主控已批，G13 在 haptics3.test.tsx 里核对），不再列在这里
+    for (const bad of ['d3', 'recharts', 'echarts', 'chart.js', 'uplot', 'd3-selection', 'd3-transition', 'd3-axis']) expect([bad, bad in all]).toEqual([bad, false])
   })
   it('lock 里两个包和规格 5.7 列的传递依赖都有版本和 integrity，许可都是 ISC', () => {
     expect(lock.packages['node_modules/d3-scale'].version).toBe('4.0.3')
