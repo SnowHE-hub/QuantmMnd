@@ -96,8 +96,8 @@ RC_MAX_CASES = 1020
 ARMS = {
     "RC": Arm("RC", "claude", "claude-sonnet-5-5", "CLAUDE_API_KEY", "usd", 75.0, "2026-11-15T06:00:00+08:00", 0.114, "high",
               max_cases=RC_MAX_CASES),
-    "RG": Arm("RG", "glm", "glm-5.3-flash", "GLM_API_KEY", "tokens", 15_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
-    "RGX": Arm("RGX", "glm", "glm-5.3-flashx", "GLM_API_KEY", "tokens", 3_000_000 * 0.99, "2026-11-28T00:00:00+08:00", 18_750),
+    "RG": Arm("RG", "glm", "glm-5.3-flash", "GLM_API_KEY", "tokens", 15_000_000 * 0.99, "2026-11-22T00:00:00+08:00", 18_750),
+    "RGX": Arm("RGX", "glm", "glm-5.3-flashx", "GLM_API_KEY", "tokens", 3_000_000 * 0.99, "2026-11-22T00:00:00+08:00", 18_750),
 }
 MAX_CONSEC_ERRORS = 3
 
