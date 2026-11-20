@@ -171,12 +171,13 @@ describe('Judge C5 I-6：每一页顶上都有"没记成的记录"提示（个�
     fireEvent.change(screen.getByTestId('pair-code'), { target: { value: gw.code } })
     fireEvent.change(screen.getByTestId('pair-name'), { target: { value: '测试机' } })
     fireEvent.click(screen.getByTestId('pair-submit'))
-    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 5000 })
+    // P3-23：两份克隆并发时，配对加首次同步在这里等过 5 秒以上（v25 那轮的唯一失败）。用例本身给了 15 秒，里面的等待放到 10 秒
+    await waitFor(() => expect(document.body.textContent).toContain('合并 30 条'), { timeout: 10_000 })
     await gw.setBundle(EXAMPLE.STALE)
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('提交'))
-    await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(screen.getByTestId('parked-bar')).toBeTruthy(), { timeout: 10_000 })
     const tab = (n: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(n))
     const seen: Record<string, boolean> = {}
     const look = (name: string) => (seen[name] = screen.queryByTestId('parked-bar') !== null)
