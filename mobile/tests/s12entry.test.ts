@@ -124,32 +124,27 @@ describe('P3-56：装机验证页只在带验证页的包里', () => {
   })
 
   it('App.tsx 里每一处用到验证页（Probe、probeAvailable、“验证”标签）都在 __QM_PROBE__ 的分支里', () => {
-    const app = read('src/App.tsx')
-    const lines = app.split(/\r?\n/)
+    // 先统一成 LF 再按行看（CRLF 检出时行尾带 \r，和 P2-9 同类）
+    const lines = read('src/App.tsx').replace(/\r\n/g, '\n').split('\n')
+    // 验证包的独立一页：if (__QM_PROBE__ && hasProbe) { … } 整块都在守卫里
+    const start = lines.findIndex((l) => l.includes('if (__QM_PROBE__ && hasProbe) {'))
+    expect(start).toBeGreaterThan(0)
+    const end = lines.findIndex((l, i) => i > start && l === '  }')
+    expect(end).toBeGreaterThan(start)
+    const block = lines.slice(start, end + 1).join('\n')
+    expect(block).toContain('<Probe autoRun />')
+    expect(block).toContain('data-testid="probe-app"')
     const bad = lines
-      .map((l, i) => [l, i + 1] as const)
+      .map((l, i) => [l, i] as const)
       .filter(([l]) => !/^\s*(\/\/|\*|\/\*)/.test(l) && !l.startsWith('import '))
       .filter(([l]) => /<Probe\b|probeAvailable\(|text: '验证'/.test(l) && !/^\s*probe: \[\{ id: 'probe', text: '验证' \}\],$/.test(l))
       .filter(([l]) => !l.includes('__QM_PROBE__'))
-      .map(([l, n]) => `${n}: ${l.trim()}`)
-    // 验证包的独立一页（<Probe autoRun /> 在 if (__QM_PROBE__ && hasProbe) 块里）单独核对
-    const standalone = app.indexOf('if (__QM_PROBE__ && hasProbe) {')
-    expect(standalone).toBeGreaterThan(0)
-    const block = app.slice(standalone, app.indexOf('\n  }', standalone))
-    expect(block).toContain('<Probe autoRun />')
-    expect(block).toContain('data-testid="probe-app"')
-    expect(bad.filter((b) => !b.includes('<Probe autoRun />') || !lineInBlock(app, b, standalone))).toEqual([])
+      .filter(([, i]) => i < start || i > end)
+      .map(([l, i]) => `${i + 1}: ${l.trim()}`)
+    expect(bad).toEqual([])
   })
 
   it('capacitor.config 多认 dist-probe', () => {
     expect(read('capacitor.config.ts')).toContain("const WEB_DIRS = ['dist', 'dist-example', 'dist-probe']")
   })
 })
-
-/** 某一行（“行号: 内容”）是不是落在从 start 起的那个 if 块里 */
-function lineInBlock(app: string, entry: string, start: number): boolean {
-  const n = Number(entry.split(':')[0])
-  const offset = app.split(/\r?\n/).slice(0, n - 1).join('\n').length
-  const end = app.indexOf('\n  }', start)
-  return offset >= start && offset <= end
-}
