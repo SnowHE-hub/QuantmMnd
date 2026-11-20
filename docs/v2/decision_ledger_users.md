@@ -305,6 +305,27 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
 
 脚本和输出在仓库外：`~/c3_scratch/p29h_{heavy,phase2,rest,final}.sh`（`p29h_heavy.sh` 跑了 11-17 的复制、重放和回归；后面几个跑 11-20 的部分）、`~/c3_scratch/p29h/{replay.sh,replay2.sh,reg.sh,cmp_all.py,corpus.py,probe_leak.py,cmp_junit.py}`、`~/c3_scratch/p29fix/out/{replay_r1b,replay_r2,replay_r3,replay_r3x,cmp_all.r3,probe_leak.r3,exp1,mut_r2,mut_r3}.*`、`~/c3_scratch/p29fix/reg/junit_{new2,new3}.xml`、账本副本 `~/c3_scratch/p29fix/led/{orig2,orig3}`。
 
+### 2.15 事后改动 29.9：主控 11-20 的裁定和第三轮（生产影响的核对）
+
+规则见预登记 29.9 和《隐私闸对照表》第 3 节。提交顺序：预登记 `1d2d2c1`（11-20 07:47:08）→ 代码和测试 `da76c5d`（11-20 12:12:24）。29.8.8 的 `baa1888` 只改测试：`privacy.py` 在 `2cde443`、`baa1888` 上是同一个 blob `63fc96d`（`git diff 2cde443 baa1888 -- privacy.py` 0 行）。所以那一轮沿用 `2cde443` 的 verify 和重放。`da76c5d` 的 `privacy.py` 是 `c773361`。对照 `7e359c1`。
+
+- **四个对照集**（在提交前的工作区上量，内容和 `da76c5d` 相同，作为预登记 29.9.1 的验收）：真实文本、lake 误伤集、D9 标题集、Line A 抽查，新增误拦都是 0，脱敏差异都是 0。见对照表第 5 节。
+- **回归**（`tests/v2` 全量，真正的 git 检出，11-20 15:17）：`da76c5d` 4624 条全过（0 失败、0 错误、0 跳过，592 s）。
+  - 对 `7e359c1`：新增失败 0。
+  - 对 `baa1888`：新增失败 0，多出 42 条（29.9 的新测试），少了 5 条。少的 5 条正是预登记 29.9.1 写明要从 `test_p29_r2_forms_ruled_as_not_amounts_or_left_alone_pass` 挪走的 5 个参数。
+- **变异**（`p29fix/mutate.py` 59 个：29.8 的 53 个加 29.9 的 6 个）：**59 个全部被杀**，不改代码的对照通过。改动前的版本留在 `mutate_r2.py`。
+- **生产账本只读副本上的 verify**：副本是 11-20 15:17 复制的 `orig4`，主链 89 条（前 75 条和 05:01 的副本相同），回放链 33 条。复制前确认没有生产任务在跑，复制前后核对了生产目录。`7e359c1`、`da76c5d` 的 `verify`、`verify --replay-chain` 都是 ok、errors 空，主链 head 相同。
+- **13 天冻结重放**（r4，时钟 11-15，代码版本 `3127911`、`df2ff1b` 各一遍）：退出码逐日相同（13 天都是 3），两份账本目录 45 个文件**逐字节相同**（65 条记录，1788601 字节，2895 个条目，42 处“〔已隐去〕”），逐字段差异 0。
+- **15 天冻结重放**（r4x，加 11-16、11-17，时钟 11-19）：15 天退出码逐日相同，53 个文件逐字节相同（75 条记录，2060483 字节，3315 个条目，46 处“〔已隐去〕”）。
+- 两次重放生产账本几个文件的修改时间、大小前后相同。
+- **生产上 11-18、11-19 两个决策日（如实记录，接 2.14）**：
+  - 11-20 15:17 的副本里，11-20 11:20 的生产运行补上了 11-18 的冻结（4 段 ok、1 段 missing），11-19 记了 5 段 missing。
+  - 12:41 生产又起了一个补跑（`daily_shadow.sh 2026-11-19 2026-11-18`），到 15:17 已结束；主链的修改时间仍是 11:20，这次补跑没有写账本。
+  - 这次的单元在 12:41 碰到这个补跑，按脚本规则停下，等生产空闲两分钟后才复制账本、开跑。
+  - r4x 仍只到 11-17：那是 2.14 定下的 15 天集合，11-18 的冻结是补的，这次没有加进重放。
+
+脚本和输出在仓库外：`~/c3_scratch/p29h_{cmp4,b2,b_inner,waitprod}.sh`、`~/c3_scratch/p29h_mutfix3.py`，输出 `~/c3_scratch/p29fix/out/{cmp_all.r4,probe_leak.r4,mut_r4,replay_r4,replay_r4x}.*`、`p29fix/reg/junit_new4.xml`，账本副本 `~/c3_scratch/p29fix/led/orig4`。
+
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
 | 增补 | 内容 | 现在的样子 |
