@@ -11,6 +11,7 @@
 import type { Bundle } from '../data/snapshot'
 import { addB5, candidateDetail } from './b5'
 import { exCode } from './codes'
+import PAPER_S1 from './paper_s1.json'
 
 type J = null | boolean | number | string | J[] | { [k: string]: J }
 
@@ -180,31 +181,12 @@ export function makeBundle(o: Opts): Bundle {
     )
   }
   put('judge', 'regime.json', e('ok', { state: 'S3', state_name: '震荡轮动', raw_state: 'S3', raw_state_name: '震荡轮动', warmup: false, days_in_state: 7, rule_version: 'ex' }))
-  const tier = (a: number, c: number, dd: number, cdd: number, ex: number): J => ({
-    account_ret: a,
-    control_ret: c,
-    account_minus_control: Math.round((a - c) * 1e6) / 1e6,
-    account_max_dd: dd,
-    control_max_dd: cdd,
-    avg_exposure: ex,
-    pool_ew_ret: null,
-    full_hs300_ret: null,
-    n_days: 12,
-    n: 12,
-    start: '2026-11-09',
-    end: D,
-    first_trade: '2026-11-09',
-  })
+  // 纸面对照（批次 2.2，预登记 12.3）：换成 S1 导出代码在合成世界里导出的 data（tiers、tier_note、series、series_note 一起换，
+  // 见 tests/data/s1_synth 和 paper_s1.json）。不是任何真实账户。已知限制：导出的日期截至 2026-11-06，早于示例的数据日（主控已接受）
   put(
     'judge',
     'paper_summary.json',
-    e(
-      'ok',
-      { tiers: { paper_a: tier(0.0123, 0.0101, -0.021, -0.018, 0.62), paper_b: tier(0.0117, 0.0101, -0.022, -0.018, 0.61), paper_c: tier(0.0098, 0.0101, -0.024, -0.018, 0.58) }, tier_note: '三档纸面账户用化名，按规模从小到大排' },
-      null,
-      [],
-      ['纸面账户是模拟账户，不是任何人的真实账户；窗口很短，只作描述，不作结论'],
-    ),
+    e('ok', PAPER_S1 as unknown as J, null, [], ['纸面账户是模拟账户，不是任何人的真实账户；窗口很短，只作描述，不作结论']),
   )
 
   // ---- research/ ----

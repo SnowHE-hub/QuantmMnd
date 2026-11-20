@@ -183,7 +183,7 @@ describe('12.3：其他验收', () => {
       ['二档', 'false'],
       ['三档', 'false'],
     ])
-    for (const b of seg) expect(b.className).toContain('h-11')
+    for (const b of seg) expect(b.className).toContain('min-h-11')
   })
 
   it('G10：查看数字的行数等于点数；全部列日期、三档账户和满仓指数，单档列日期、账户、对照、满仓指数、回撤；最新的在上', () => {

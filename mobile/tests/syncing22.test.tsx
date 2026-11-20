@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import type { SecureState } from '../src/native/privacyScreen'
 // 禁止截图的原生调用换成替身（一律当作已确认打开）
 vi.mock('../src/native/privacyScreen', () => ({ useSecureScreen: (): SecureState => 'ok' }))
 
-import { Shell } from '../src/App'
+import App, { Shell } from '../src/App'
 import { MockGateway } from '../src/data/gateway'
 import { EXAMPLE } from '../src/fixtures'
 import { patchFile } from '../src/fixtures/build'
@@ -59,5 +59,22 @@ describe('同步时净值卡变淡（Shell → Paper）', () => {
     const shell = live.slice(live.indexOf('<Shell'), live.indexOf('/>', live.indexOf('<Shell')))
     expect(shell).toContain('syncing={state.syncing}')
     expect(src.match(/syncing=\{syncing\}/g)).toHaveLength(1)
+  })
+})
+
+describe('示例模式的纸面文件（预登记 12.3）', () => {
+  it('示例场景的纸面 data 就是合成导出的 paper_short（tiers、tier_note、series、series_note 一起换）', () => {
+    const ex = JSON.parse(readFileSync(join(root, 'src', 'fixtures', 'paper_s1.json'), 'utf8')) as unknown
+    expect(ex).toEqual(S1.paper_short)
+    const doc = JSON.parse(EXAMPLE.OK.files[`${P}/judge/paper_summary.json`]) as { data: unknown }
+    expect(doc.data).toEqual(S1.paper_short)
+  })
+  it('示例模式下净值卡标题旁有“示例”标签，图照常画', () => {
+    render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('持仓'))
+    const nav = screen.getByTestId('paper-nav')
+    expect(within(nav).getByTestId('example-tag').textContent).toBe('示例')
+    expect(screen.getByTestId('paper-chart-svg')).toBeTruthy()
+    expect(nav.className).not.toContain('opacity-50')
   })
 })

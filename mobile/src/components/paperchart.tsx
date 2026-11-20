@@ -132,7 +132,7 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
             aria-pressed={w === v}
             data-view={w}
             onClick={() => setView(w)}
-            className={`seg-cell h-11 min-w-11 flex-1 rounded-inner text-t4 ${w === v ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub'}`}
+            className={`seg-cell min-h-11 min-w-11 flex-1 rounded-inner text-t4 ${w === v ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub'}`}
           >
             {w === 'all' ? '全部' : TIER_NAME[w]}
           </button>

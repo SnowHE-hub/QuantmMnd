@@ -29,14 +29,15 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     render(<Paper {...props(EXAMPLE.OK)} />)
     const table = screen.getByTestId('paper-table')
     expect(within(table).getAllByRole('columnheader').map((x) => x.textContent)).toEqual(['指标', '一档', '二档', '三档'])
-    expect(cell('账户收益', 'paper_a')).toBe('+1.23%')
-    expect(cell('对照收益', 'paper_a')).toBe('+1.01%')
-    expect(cell('账户减对照', 'paper_a')).toBe('+0.22%')
+    // 批次 2.2 起示例的纸面文件是 S1 导出代码在合成世界里导出的（src/fixtures/paper_s1.json）：数跟着换
+    expect(cell('账户收益', 'paper_a')).toBe('−5.00%')
+    expect(cell('对照收益', 'paper_a')).toBe('+0.27%')
+    expect(cell('账户减对照', 'paper_a')).toBe('−4.80%')
     // 负号用 −（U+2212）
-    expect(cell('账户最大回撤', 'paper_a')).toBe('−2.10%')
-    expect(cell('平均仓位', 'paper_a')).toBe('62%')
+    expect(cell('账户最大回撤', 'paper_a')).toBe('−6.16%')
+    expect(cell('平均仓位', 'paper_a')).toBe('50%')
     expect(table.querySelectorAll('tbody tr')).toHaveLength(6)
-    expect(screen.getByTestId('paper-compare').textContent).toContain('12 个交易日')
+    expect(screen.getByTestId('paper-compare').textContent).toContain('8 个交易日')
     // 全页唯一的常驻说明：短窗口只作描述
     expect(screen.getByTestId('paper-note').textContent).toBe('时间还短，这些数只作描述，不用来下结论。')
     const t = screen.getByTestId('paper').textContent!
@@ -47,8 +48,12 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     expect(info).toContain('不能当成三份独立的证据')
     expect(info).toContain('纸面账户是模拟账户，不是任何人的真实账户')
     expect(findAmounts(info)).toEqual([])
-    // 没有执行按钮：页面上只有 ⓘ 和页脚的“数据说明”两个看说明的入口
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('data-testid'))).toEqual(['paper-info', 'raw-words'])
+    // 没有执行按钮：页面上只有 ⓘ 和页脚的“数据说明”两个看说明的入口，加上批次 2.2 净值卡的分段控件（只切视图，带 aria-pressed）
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.getAttribute('data-testid')).filter((x) => x !== null)).toEqual(['paper-info', 'raw-words'])
+    const seg = buttons.filter((b) => b.getAttribute('data-testid') === null)
+    expect(seg.map((b) => b.textContent)).toEqual(['全部', '一档', '二档', '三档'])
+    for (const b of seg) expect(b.hasAttribute('aria-pressed')).toBe(true)
     expect(document.querySelectorAll('[data-btn="primary"]')).toHaveLength(0)
   })
 
@@ -78,7 +83,7 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
       expect(screen.queryByTestId('paper-compare')).toBeNull()
       expect(screen.getByTestId('error-state')).toBeTruthy()
       expect(screen.getByTestId('error-bar').textContent).toContain('不显示旧内容')
-      expect(screen.getByTestId('paper').textContent).not.toContain('+1.23%')
+      expect(screen.getByTestId('paper').textContent).not.toContain('−5.00%')
       cleanup()
     }
   })
@@ -100,7 +105,7 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     })
     render(<Paper {...props(b)} />)
     expect(cell('账户收益', 'paper_a')).toBe('—')
-    expect(cell('账户收益', 'paper_b')).toBe('+1.17%')
+    expect(cell('账户收益', 'paper_b')).toBe('−10.00%')
   })
 
   it('离线：写明最后同步时刻', () => {

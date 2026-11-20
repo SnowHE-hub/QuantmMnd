@@ -24,6 +24,13 @@ import { NOW_OK, ONLINE, P, ZONE, clockOf, phoneAt } from './helpers'
 
 const root = join(__dirname, '..')
 const props = (b: Bundle, now = NOW_OK) => ({ bundle: b, clock: clockOf(b, now), sync: ONLINE, localZone: ZONE })
+/**
+ * 批次 2.2 起示例的纸面文件换成合成导出（src/fixtures/paper_s1.json），三档的“账户减对照”都是负数。
+ * 这里要查正负两种写法，由合成样例改出一个正数：三档的账户减对照改成 +0.0012（只在这条测试里）
+ */
+const SIGNED = patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
+  ;(d.data as { tiers: Record<string, Record<string, unknown>> }).tiers.paper_c.account_minus_control = 0.0012
+})
 
 beforeEach(() => cleanup())
 
@@ -133,8 +140,8 @@ describe('C10.1 图形（Judge C-1、C-2、C-5，建议 4、5、6）', () => {
   })
 
   it('纸面的正负不再画条：对比表里看符号，正数带 +、负数带 −，全部 ink 色；中性色和轨道的对比度不小于 3:1', () => {
-    render(<Paper {...props(EXAMPLE.OK)} />)
-    const d = (JSON.parse(EXAMPLE.OK.files[`${P}/judge/paper_summary.json`]) as { data: PaperSummary }).data
+    render(<Paper {...props(SIGNED)} />)
+    const d = (JSON.parse(SIGNED.files[`${P}/judge/paper_summary.json`]) as { data: PaperSummary }).data
     const names = Object.keys(d.tiers).sort()
     const cells = Array.from(screen.getByTestId('paper-table').querySelectorAll('tr[data-row="账户减对照"] td[data-tier]'))
     const vals = names.map((k) => d.tiers[k].account_minus_control as number)

@@ -11,6 +11,7 @@ import { holdingsView, parseHoldings } from '../src/data/holdings'
 import type { Bundle } from '../src/data/snapshot'
 import { EXAMPLE } from '../src/fixtures'
 import { exampleHoldings } from '../src/fixtures/b5'
+import { patchFile } from '../src/fixtures/build'
 import { exCode } from '../src/fixtures/codes'
 import { Candidates } from '../src/pages/Candidates'
 import { Decisions } from '../src/pages/Decisions'
@@ -29,6 +30,13 @@ import { NOW_OK, ONLINE, P, ZONE, clockOf, modelOf, phoneAt } from './helpers'
 const root = join(__dirname, '..')
 const props = (b: Bundle, now = NOW_OK) => ({ bundle: b, clock: clockOf(b, now), sync: ONLINE, localZone: ZONE })
 const data = <T,>(b: Bundle, tree: string, name: string) => (JSON.parse(b.files[`${P}/${tree}/${name}`]) as { data: T }).data
+/**
+ * 批次 2.2 起示例的纸面文件换成合成导出（src/fixtures/paper_s1.json），三档的“账户减对照”都是负数。
+ * 这里要查正负两种写法，由合成样例改出一个正数：三档的账户减对照改成 +0.0012（只在这条测试里）
+ */
+const SIGNED = patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
+  ;(d.data as { tiers: Record<string, Record<string, unknown>> }).tiers.paper_c.account_minus_control = 0.0012
+})
 // 图形是内联 SVG：长度是 rect 的 width（百分比），位置是 x
 const widthOf = (el: Element) => parseFloat(el.getAttribute('width') ?? 'NaN')
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
@@ -149,8 +157,8 @@ describe('C10 图形和数字一致', () => {
   })
 
   it('纸面：三档合成一张对比表，六行每一格都等于文件里的数；全部同一字号、全部 ink 色，不用红绿、不用 ▲▼（设计第二轮，规格 4.4）', () => {
-    const d = data<PaperSummary>(EXAMPLE.OK, 'judge', 'paper_summary.json')
-    render(<Paper {...props(EXAMPLE.OK)} />)
+    const d = data<PaperSummary>(SIGNED, 'judge', 'paper_summary.json')
+    render(<Paper {...props(SIGNED)} />)
     const names = Object.keys(d.tiers).sort()
     const table = screen.getByTestId('paper-table')
     const want: [string, (k: string) => string][] = [
@@ -301,10 +309,12 @@ describe('C10 图形和数字一致', () => {
       expect(imgs.length).toBeGreaterThanOrEqual(min)
       for (const x of imgs) expect((x.getAttribute('aria-label') ?? '').length).toBeGreaterThan(2)
     }
-    // 纸面页这一批没有图形（净值折线在批次 2）：数字在表里，表头有档名
+    // 纸面页：批次 2.2 起有净值图和三条回撤窄带，每个都有读屏标签；对比表照旧，表头有档名
     cleanup()
     render(<Paper {...props(EXAMPLE.OK)} />)
-    expect(screen.queryAllByRole('img')).toHaveLength(0)
+    const imgs = screen.getAllByRole('img')
+    expect(imgs).toHaveLength(4)
+    for (const x of imgs) expect((x.getAttribute('aria-label') ?? '').length).toBeGreaterThan(2)
     expect(within(screen.getByTestId('paper-table')).getAllByRole('columnheader').length).toBe(4)
   })
 })
