@@ -143,7 +143,7 @@ describe('C11.1 B-2：决策日志按结构化字段拼"名称（代码.后缀�
     let b = withFile(EXAMPLE.OK, `${P}/me/decisions.json`, real('decisions'))
     b = withFile(b, `${P}/research/stocks.json`, real('stocks'))
     render(<Decisions bundle={b} clock={clockOf(b, NOW_OK)} sync={ONLINE} localZone={ZONE} secure="ok" records={{}} />)
-    for (const d of screen.getAllByTestId('decision-day')) fireEvent.click(within(d).getAllByRole('button')[0])
+    // 批次 3（3.1）：有记录的日子直接列出时间线，不用再点开
     const text = screen.getAllByTestId('decision-item').map((x) => x.textContent!).join('\n')
     expect(text).toContain('浦发银行（600000.SH） · 买入')
     expect(text).toContain('平安银行（000001.SZ） · 卖出')

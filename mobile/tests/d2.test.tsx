@@ -161,8 +161,7 @@ describe('W1：渲染出来的文字里没有界面禁词（每个示例场景�
     await go('记录', 'sub-log')
     let details = 0
     for (const day of screen.getAllByTestId('decision-day')) {
-      const head = within(day).getAllByRole('button')[0]
-      if (head.getAttribute('aria-expanded') === 'false') fireEvent.click(head)
+      // 批次 3（3.1）：有记录的日子直接列出时间线，不用再点开
       for (const it of within(day).queryAllByTestId('decision-item')) {
         fireEvent.click(within(it).getByTestId('decision-detail'))
         expect([screen.getByTestId('decision-detail-sheet').getAttribute('data-raw'), bannedIn(renderedText())]).toEqual([null, []])

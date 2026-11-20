@@ -37,8 +37,6 @@ const data = <T,>(b: Bundle, tree: string, name: string) => (JSON.parse(b.files[
 const SIGNED = patchFile(EXAMPLE.OK, `${P}/judge/paper_summary.json`, (d) => {
   ;(d.data as { tiers: Record<string, Record<string, unknown>> }).tiers.paper_c.account_minus_control = 0.0012
 })
-// 图形是内联 SVG：长度是 rect 的 width（百分比），位置是 x
-const widthOf = (el: Element) => parseFloat(el.getAttribute('width') ?? 'NaN')
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
 // 设计第二轮：分数条（ScoreBar）和构成条（SegBar）是 span/div，长度写在 style 上
 const styleW = (el: Element) => parseFloat((el as HTMLElement).style.width)
@@ -278,21 +276,17 @@ describe('C10 图形和数字一致', () => {
     expect(parts[4]).toMatchObject({ key: '__rest', label: '其余 4 只', value: 14 + 15 + 16 + 17 })
   })
 
-  it('决策日志：每天的进度条 = 结果可见前已记 / 已记录，旁边写的分数相同', () => {
+  it('决策日志（批次 3 时间线，规格 4.6 删掉了每天的进度条）：每天头部的条数和“按时 / 结果可见后”与文件一致', () => {
     const d = data<UsersDecisions>(EXAMPLE.OK, 'me', 'decisions.json')
     render(<Decisions {...props(EXAMPLE.OK)} secure="ok" records={{}} />)
     const days = screen.getAllByTestId('decision-day')
     expect(days).toHaveLength(d.days.length)
     days.forEach((el, i) => {
       const x = d.days[i]
-      expect(within(el).getByTestId('day-progress-text').textContent).toBe(`${x.before_visible}/${x.recorded}`)
-      if (x.recorded > 0) {
-        const bar = within(el).getByTestId('day-progress')
-        expect(bar.tagName.toLowerCase()).toBe('svg')
-        expect([Number(bar.getAttribute('data-value')), Number(bar.getAttribute('data-max'))]).toEqual([x.before_visible, x.recorded])
-        expect(near(widthOf(bar.querySelector('[data-bar]')!), (x.before_visible / x.recorded) * 100)).toBe(true)
-        expect(bar.getAttribute('aria-label')).toBe(`结果可见前已记 ${x.before_visible}/${x.recorded}`)
-      }
+      expect(within(el).queryByTestId('day-progress')).toBeNull()
+      const sum = within(el).getByTestId('day-summary').textContent
+      expect(sum).toBe(x.recorded === 0 ? '没有记录' : x.late > 0 ? `${x.recorded} 条 · ${x.late} 条结果可见后` : `${x.recorded} 条 · 按时`)
+      expect(within(el).queryAllByTestId('decision-item')).toHaveLength(x.recorded === 0 ? 0 : x.items.length)
     })
   })
 

@@ -232,7 +232,8 @@ describe('C10.1 示例代码（Judge C-4）', () => {
     expect((await screen.findAllByTestId('holding-row')).length).toBe(3)
     check('持仓')
     tab('记录')
-    for (const d of await screen.findAllByTestId('decision-day')) fireEvent.click(within(d).getAllByRole('button')[0])
+    // 批次 3（3.1）：有记录的日子直接列出时间线，不用再点开
+    await screen.findAllByTestId('decision-day')
     expect(screen.getAllByTestId('decision-item').length).toBeGreaterThan(1)
     check('决策日志')
     expect(seen).toBeGreaterThan(15)

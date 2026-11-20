@@ -281,15 +281,15 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('decisions').textContent).not.toMatch(/\blate\b/)
   })
 
-  it('点开一天：每条一行动作、名称、证伪条件；序号和校验码只在"详情"弹层里', () => {
+  it('有记录的日子直接列出（批次 3 时间线）：每条一行动作、名称、证伪条件；序号和校验码只在"详情"弹层里', () => {
     render(<Decisions {...p(EXAMPLE.OK)} />)
-    fireEvent.click(within(screen.getAllByTestId('decision-day')[0]).getAllByRole('button')[0])
     const items = screen.getAllByTestId('decision-item')
     expect(items).toHaveLength(2)
     const a = items[0].textContent!
     expect(a).toContain('不照做')
     expect(a).toContain('跌破 20 日均线就算我错')
-    expect(a).toContain('信心中')
+    // 批次 3（3.1）：信心改成三个点，读屏读“信心：中”
+    expect(within(items[0]).getByTestId('confidence-dots').getAttribute('aria-label')).toBe('信心：中')
     expect(a).not.toContain('7f2a91c0')
     expect(a).not.toContain('第 143 条')
     const d0 = sheetText('decision-detail', items[0])
@@ -299,7 +299,7 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(d0).not.toContain('不参与打分')
     const b = items[1].textContent!
     expect(b).toContain('没写什么情况算错')
-    expect(b).not.toContain('信心')
+    expect(within(items[1]).queryByTestId('confidence-dots')).toBeNull()
     expect(b).toContain('部分照做 50%')
     expect(sheetText('decision-detail', items[1])).toContain('没能确认看到的版本')
     // 结果栏：没到期就不显示，也不写"未到期"
@@ -380,7 +380,8 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.queryByTestId('decision-summary')).toBeNull()
     const s = screen.getByTestId('decisions').textContent!
     for (const name of ['好过程好结果', '好过程坏结果', '坏过程好结果', '坏过程坏结果']) expect(s).not.toContain(name)
-    expect(s).not.toContain('%')
+    // 批次 3（3.1）起条目直接列出，“部分照做 50%”这个动作标签会出现；除此之外不出现比率
+    expect(s.replace(/部分照做 \d+%/g, '')).not.toContain('%')
   })
 
   it('没有任何记录', () => {

@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { DecisionDay, DecisionItem, SyncState, UsersDecisions } from '../contract/types'
 import { vUsersDecisions } from '../contract/validate'
-import { EmptyTrack, Progress } from '../components/charts'
-import { IconChevronDown, IconChevronRight, IconCross } from '../components/icons'
+import { IconChevronRight, IconCross } from '../components/icons'
 import { Card, DocView, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
 import { ReceiptBlock, didText } from '../components/TodayCard'
@@ -18,7 +17,7 @@ import { stockIndex } from '../data/stocks'
 import { beijingMdhm, md, parseTs, weekday } from '../util/time'
 
 // 记录 · 决策日志（产品方案 5.7）。读用户树的 decisions.json。
-// 批次 1 只做新令牌、新顶栏和文字（规格 4.14.1 日志几行）；时间线版式属于批次 3。
+// 批次 3（3.1）：时间线版式（规格 4.6）。有记录的日子直接列出，没有记录的日子一行；每条整行可点，详情弹层里才有序号和哈希。
 // 序号、校验码、记在哪条账本只在每条记录的"详情"弹层里。没实现的"过程乘结果"不占位。
 // 这一页有个人的决定：禁止截图没有确认打开时不显示内容。
 
@@ -29,34 +28,58 @@ export function ledgerName(chain: string): string {
   return shown(chain)
 }
 
+/** 信心点（规格 4.6）：直径 6、间距 4；低 1、中 2、高 3 个实心 ink，其余空心 1px faint；没填不画 */
+export function ConfidenceDots({ c }: { c: DecisionItem['confidence'] }) {
+  if (!c) return null
+  const n = c === '高' ? 3 : c === '中' ? 2 : 1
+  return (
+    <span role="img" aria-label={`信心：${c}`} data-testid="confidence-dots" data-n={n} className="inline-flex shrink-0 items-center gap-1">
+      {[0, 1, 2].map((k) => (
+        <span key={k} data-dot={k < n ? 'on' : 'off'} className={`inline-block h-1.5 w-1.5 rounded-full ${k < n ? 'bg-ink' : 'border border-faint'}`} />
+      ))}
+    </span>
+  )
+}
+
+/** 时间线的一行（规格 4.6）：整行是按钮，左边 2px 竖线；点开“详情”弹层（序号和哈希只在这里） */
 function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => string | null }) {
   const [open, setOpen] = useState(false)
   const falsify = it.falsify_code ? (FALSIFY_OPTIONS.find((o) => o.code === it.falsify_code)?.text ?? null) : null
   const late = it.timing === 'late'
   return (
-    <div data-testid="decision-item" className="border-t border-line py-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 text-t4 text-ink">
-          <Tag kind="fill" className="mr-1.5">
-            {didText(it.did, it.fraction)}
-          </Tag>
-          {/* 按结构化字段自己拼"名称（代码.后缀） · 动作"，拿不到才回退到后端的标题 */}
-          <WithExample text={decisionTitle(it, nameOf)} />
-        </div>
-        <Button variant="text" data-testid="decision-detail" aria-label="详情" onClick={() => setOpen(true)} className="-my-2.5 -mr-2 shrink-0">
-          详情
-        </Button>
-      </div>
-      <div className="mt-0.5 text-t5 text-sub">
-        {falsify ? `${falsify}就算我错` : '没写什么情况算错'}
-        {it.confidence ? ` · 信心${it.confidence}` : ''}
-        {late ? (
-          <>
-            {' '}
-            <Tag kind="warn">结果可见后</Tag>
-          </>
-        ) : null}
-      </div>
+    <div data-testid="decision-item">
+      <button
+        type="button"
+        data-testid="decision-detail"
+        aria-label={`详情：${didText(it.did, it.fraction)} ${decisionTitle(it, nameOf)}`}
+        onClick={() => setOpen(true)}
+        className="flex min-h-14 w-full items-center gap-2 border-l-2 border-line py-2 pl-3 text-left"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 text-t4 text-ink">
+              <Tag kind="fill" className="mr-1.5">
+                {didText(it.did, it.fraction)}
+              </Tag>
+              {/* 按结构化字段自己拼"名称（代码.后缀） · 动作"，拿不到才回退到后端的标题 */}
+              <WithExample text={decisionTitle(it, nameOf)} />
+            </span>
+            <ConfidenceDots c={it.confidence} />
+          </span>
+          <span className="mt-0.5 block text-t5 text-sub">
+            {falsify ? `${falsify}就算我错` : '没写什么情况算错'}
+            {late ? (
+              <>
+                {' '}
+                <Tag kind="warn">结果可见后</Tag>
+              </>
+            ) : null}
+          </span>
+        </span>
+        <span aria-hidden className="shrink-0 text-faint">
+          <IconChevronRight size={18} />
+        </span>
+      </button>
       {open ? (
         <Sheet title="详情" onClose={() => setOpen(false)} testId="decision-detail-sheet">
           <p className="m-0">{late ? '结果可见后记的，不计入主指标。' : `记录的时点：${shown(it.timing)}。`}</p>
@@ -110,42 +133,28 @@ function SessionRecord({ e, expectedN }: { e: RecordEntry; expectedN?: number })
   )
 }
 
+/** 一天一张卡（规格 4.6）：有记录直接列出时间线；没有记录的日子只有一行 */
 function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) => string | null }) {
-  const [open, setOpen] = useState(false)
   const date = `${md(day.decision_date)} ${weekday(day.decision_date)}`
   const line = `${date} · 待决定 ${day.pending} · 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · 结果可见后 ${day.late}`
   return (
     <Card testId="decision-day">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="block min-h-11 w-full text-left">
+      <div className="flex items-center justify-between gap-2" data-testid="day-head">
         <span className="sr-only">{line}</span>
-        <span aria-hidden className="flex items-center justify-between gap-2">
-          <span className="num text-t3 font-medium text-ink">{date}</span>
-          <span className="flex items-center gap-1 text-t5 text-sub">
-            {day.recorded === 0 ? '没有记录' : `${day.recorded} 条 · `}
-            {day.recorded === 0 ? null : day.late > 0 ? <Tag kind="warn">{day.late} 条结果可见后</Tag> : '按时'}
-            {open ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
-          </span>
+        <span aria-hidden className="num text-t3 font-medium text-ink">
+          {date}
         </span>
-        <span aria-hidden className="num mt-2 flex items-baseline justify-between text-t5">
-          <span className="text-sub">结果可见前已记</span>
-          <span className="text-ink" data-testid="day-progress-text">
-            {day.before_visible}/{day.recorded}
-          </span>
+        <span aria-hidden data-testid="day-summary" className="flex items-center gap-1 text-t5 text-sub">
+          {day.recorded === 0 ? '没有记录' : `${day.recorded} 条 · `}
+          {day.recorded === 0 ? null : day.late > 0 ? <Tag kind="warn">{day.late} 条结果可见后</Tag> : '按时'}
         </span>
-        <span className="mt-1.5 block">
-          {day.recorded > 0 ? <Progress done={day.before_visible} total={day.recorded} label={`结果可见前已记 ${day.before_visible}/${day.recorded}`} testId="day-progress" /> : <EmptyTrack label="这一天没有记录" />}
-        </span>
-      </button>
-      {open ? (
-        day.items.length > 0 ? (
-          <div className="mt-2.5">
-            {day.items.map((it) => (
-              <Item key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />
-            ))}
-          </div>
-        ) : (
-          <p className="mb-0 mt-2.5 text-t5 text-sub">这一天没有记录。</p>
-        )
+      </div>
+      {day.recorded > 0 && day.items.length > 0 ? (
+        <div className="mt-2" data-testid="day-timeline">
+          {day.items.map((it) => (
+            <Item key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />
+          ))}
+        </div>
       ) : null}
     </Card>
   )
