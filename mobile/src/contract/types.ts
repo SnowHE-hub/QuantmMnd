@@ -136,6 +136,8 @@ export interface PaperSeries {
   sampled_every: number
   extra_points: number
   max_points: number
+  /** 主控 D26：每个点距第一个点相隔几个交易日（从 0 起、严格递增、与 dates 等长）。可选；不合规时取块函数会去掉它 */
+  td?: number[]
 }
 
 // ---- research/ ----
@@ -515,6 +517,8 @@ export interface StockPrices {
   through: string
   complete: boolean
   marks: PriceMark[]
+  /** 主控 D26：同 PaperSeries.td */
+  td?: number[]
 }
 
 /** judge/scoreboard.json 的一行：只有预登记写定的常数 */

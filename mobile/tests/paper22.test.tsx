@@ -438,3 +438,50 @@ describe('主控 D25：对比表的“满仓沪深 300”一行', () => {
     expect(screen.queryByTestId('paper-table')).toBeNull()
   })
 })
+
+describe('主控 D26：横轴先用序列块自带的 td，再用日历，再退回等距', () => {
+  /** 日历盖不住序列：从示例日历里去掉样例的 8 个日期（日历本身仍可用，页面照常显示） */
+  const emptyCalendar = (b: Bundle) =>
+    patchFile(b, CAL, (d) => {
+      const drop = new Set<string>(S1.paper_short.series.dates)
+      ;(d.data as J).days = ((d.data as J).days as string[]).filter((x) => !drop.has(x))
+    })
+  const gaps = () => {
+    const x = xs(navSvg())
+    return x.slice(1).map((v, i) => v - x[i])
+  }
+  it('日历盖不住，但 td 合规：间距按 td 排，回撤窄带同样', () => {
+    const d = sample('short')
+    d.series.td = [0, 1, 2, 3, 4, 5, 6, 10] // 手工加的合成 td：最后一点隔 4 个交易日
+    show(emptyCalendar(withPaper(d)))
+    const g = gaps()
+    const unit = g[0]
+    expect(g.slice(0, 6).every((v) => Math.abs(v - unit) < 0.02)).toBe(true)
+    expect(g[6]).toBeCloseTo(unit * 4, 1)
+    expect(xs(screen.getByTestId('paper-dd-paper_a-svg'))).toEqual(xs(navSvg()))
+  })
+  it('td 和日历给的间距不同：以 td 为准', () => {
+    const d = sample('short')
+    d.series.td = [0, 2, 4, 6, 8, 10, 12, 14]
+    show(withPaper(d)) // 示例日历里这 8 天是连续的交易日（间距都一样）
+    const g = gaps()
+    expect(g.every((v) => Math.abs(v - g[0]) < 0.02)).toBe(true)
+    // 再给一个不等距的 td，确认确实在用 td 而不是日历
+    document.body.innerHTML = ''
+    d.series.td = [0, 1, 2, 3, 4, 5, 6, 20]
+    show(withPaper(d))
+    const h = gaps()
+    expect(h[6]).toBeCloseTo(h[0] * 14, 0)
+  })
+  it('td 不合规：丢掉 td，退回日历（这里日历给的是等距）；日历也盖不住时退回下标等距', () => {
+    const d = sample('short')
+    d.series.td = [1, 2, 3, 4, 5, 6, 7, 30]
+    show(withPaper(d))
+    let g = gaps()
+    expect(g.every((v) => Math.abs(v - g[0]) < 0.02)).toBe(true)
+    document.body.innerHTML = ''
+    show(emptyCalendar(withPaper(d)))
+    g = gaps()
+    expect(g.every((v) => Math.abs(v - g[0]) < 0.02)).toBe(true)
+  })
+})

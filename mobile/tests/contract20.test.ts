@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { findViolation } from '../src/contract/privacy'
 import type { PaperSummary, ScoreRow, StockDoc } from '../src/contract/types'
-import { paperSeriesOf, rowProgressOf, stockPricesOf, vPaperSeries, vPaperSummary, vScoreProgress, vScoreboard, vStockDoc, vStockPrices } from '../src/contract/validate'
+import { paperSeriesOf, rowProgressOf, stockPricesOf, tdOf, vPaperSeries, vPaperSummary, vScoreProgress, vScoreboard, vStockDoc, vStockPrices } from '../src/contract/validate'
 import { parseDoc } from '../src/data/snapshot'
 import { APP_TIMEOUT } from './timeouts'
 
@@ -335,5 +335,48 @@ describe('主控 D25：纸面档位的 full_hs300_ret（宿主校验）', () => 
     const t = tiers()
     t.paper_b.full_hs300_ret = v
     expect(check(t)).toMatch(/full_hs300_ret/)
+  })
+})
+
+describe('主控 D26：序列块自带的交易日序号 td（不合规只丢 td，块照收）', () => {
+  const series = () => clone(S1.paper_short.series) as Record<string, unknown> & { dates: string[] }
+  const prices = () => clone((S1.stocks as Record<string, { prices: Record<string, unknown> & { dates: string[] } }>)['688000.SH'].prices)
+  // 合成样例里本来没有 td（导出还没出新版），这里手工加：短样例 8 个交易日连续，td 就是 0..7
+  const goodTd = (n: number) => Array.from({ length: n }, (_, i) => i)
+  it('合规的 td 原样保留（纸面、个股都是）；tdOf 认得合规的', () => {
+    const s = series()
+    s.td = [0, 1, 2, 3, 4, 5, 6, 8]
+    const got = paperSeriesOf(paperHost(s) as unknown as PaperSummary)
+    expect(got.problem).toBeNull()
+    expect(got.block!.td).toEqual([0, 1, 2, 3, 4, 5, 6, 8])
+    const p = prices()
+    p.td = goodTd(p.dates.length)
+    expect(stockPricesOf(stockHost(p) as unknown as StockDoc).block!.td).toEqual(goodTd(p.dates.length))
+    expect(tdOf([0, 2, 5], 3)).toEqual([0, 2, 5])
+  })
+  it('没有 td：块里也没有', () => {
+    expect(paperSeriesOf(paperHost(series()) as unknown as PaperSummary).block!.td).toBeUndefined()
+  })
+  const BAD: [string, (n: number) => unknown][] = [
+    ['长度不等', (n) => goodTd(n - 1)],
+    ['不从 0 开始', (n) => goodTd(n).map((v) => v + 1)],
+    ['不严格递增（有相等的）', (n) => goodTd(n).map((v, i) => (i === 2 ? 1 : v))],
+    ['有小数', (n) => goodTd(n).map((v, i) => (i === 3 ? 2.5 : v))],
+    ['有负数', (n) => goodTd(n).map((v, i) => (i === 1 ? -1 : v))],
+    ['不是数组', () => '0,1,2'],
+  ]
+  it.each(BAD)('坏样例：%s，只丢 td，块照收、没有 problem（纸面和个股）', (_, make) => {
+    const s = series()
+    s.td = make(s.dates.length)
+    const got = paperSeriesOf(paperHost(s) as unknown as PaperSummary)
+    expect(got.problem).toBeNull()
+    expect(got.block).not.toBeNull()
+    expect('td' in got.block!).toBe(false)
+    expect(got.block!.dates).toEqual(s.dates)
+    const p = prices()
+    p.td = make(p.dates.length)
+    const gp = stockPricesOf(stockHost(p) as unknown as StockDoc)
+    expect(gp.problem).toBeNull()
+    expect('td' in gp.block!).toBe(false)
   })
 })

@@ -59,7 +59,8 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
   const present = knownTiers(block)
   const [view, setView] = useState<View>('all')
   const v: View = view !== 'all' && !present.includes(view) ? 'all' : view
-  const positions = tradingOrdinals(block.dates, calendar)
+  // 横轴位置（D26 → D24 → 等距）：块里有合规的 td 用它（取块函数已经丢掉不合规的）；否则按快照的交易日历算；再不行由图表件退回下标等距
+  const positions = block.td ?? tradingOrdinals(block.dates, calendar)
   const short = shortName(block.full_index_name)
   const fi = fullIndexPlan(block, present)
   const t = block.tiers

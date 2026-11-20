@@ -551,14 +551,36 @@ function chartBlock<T>(x: unknown, note: unknown, check: Check, path: string): C
   return problem ? { block: null, note: n, problem } : { block: x as T, note: n, problem: null }
 }
 
+/**
+ * 主控 D26：序列块自带的交易日序号 td。合规 = 数组、与 dates 等长、全是整数、第一个是 0、严格递增。
+ * 合规返回它；没有或不合规返回 null（不合规只丢掉 td，块照收，横轴退回 D24 的日历或下标等距）
+ */
+export function tdOf(td: unknown, n: number): number[] | null {
+  if (!Array.isArray(td) || td.length !== n || n === 0) return null
+  for (let i = 0; i < n; i++) {
+    const v = td[i] as unknown
+    if (typeof v !== 'number' || !Number.isInteger(v)) return null
+    if (i === 0 ? v !== 0 : !(v > (td[i - 1] as number))) return null
+  }
+  return td as number[]
+}
+
+/** 块里的 td 不合规时返回去掉 td 的副本；合规或没有时原样返回 */
+function withTd<T extends { dates: string[]; td?: number[] }>(b: ChartBlock<T>): ChartBlock<T> {
+  if (!b.block || b.block.td === undefined || tdOf(b.block.td, b.block.dates.length)) return b
+  const copy = { ...b.block }
+  delete copy.td
+  return { ...b, block: copy }
+}
+
 /** 纸面页的净值序列 */
 export function paperSeriesOf(d: PaperSummary): ChartBlock<PaperSeries> {
-  return chartBlock<PaperSeries>(d.series, d.series_note, vPaperSeries, 'data.series')
+  return withTd(chartBlock<PaperSeries>(d.series, d.series_note, vPaperSeries, 'data.series'))
 }
 
 /** 个股详情的涨跌幅 */
 export function stockPricesOf(d: StockDoc): ChartBlock<StockPrices> {
-  return chartBlock<StockPrices>(d.prices, d.prices_note, vStockPrices, 'data.prices')
+  return withTd(chartBlock<StockPrices>(d.prices, d.prices_note, vStockPrices, 'data.prices'))
 }
 
 /** 记分牌一行的进度 */
