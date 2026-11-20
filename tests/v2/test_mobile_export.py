@@ -839,7 +839,25 @@ PKG_ALLOWED_ATTRS = {
     "quantmind.v2.mobile_export.whitelist": frozenset({"CARD", "CONTEXT", "DETAIL", "DROP", "integer", "keep", "num", "record", "text"}),
     "quantmind.v2.research_root": frozenset({"Pick", "claude_root", "memo_usable", "pick"}),
 }
-GIT_REV_PARSE = ("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
+# 28.13（做法 B）：导出包源码里出现过的全部属性名（x.名字 的“名字”，不论左边是模块、对象实例还是表达式），表要刚好够用。
+# 新功能用到新的属性名就改表并在预登记里记一笔；gi_frame、f_globals、unsafe_load、compat、read_pickle 这类现在没用过的一律拦下
+PKG_ALLOWED_ATTR_NAMES = frozenset({
+    "ArgumentParser", "CARD", "CONTEXT", "DATE_RE", "DETAIL", "DROP", "OWNER", "O_CREAT", "O_EXCL", "O_RDONLY", "O_WRONLY", "Paths", "Pattern",
+    "Pick", "REPO", "SCHEMA", "Timestamp", "_CODE6", "_EXCHANGE_FIRST", "__name__", "add", "add_argument", "add_parser", "add_subparsers", "all",
+    "allow_roots", "append", "argmin", "astimezone", "astype", "basename", "batch_state", "between", "build_trees", "cal", "chain", "check", "chmod",
+    "claude_root", "close", "cmd", "compile", "cron_events", "cron_log_start", "d", "data_root", "date", "day_steps", "days", "decode", "dropped",
+    "dry_run", "dumps", "e", "empty", "enabled", "encode", "endswith", "env", "environ", "events", "exists", "extend", "fromtimestamp", "fsync",
+    "gen", "get", "getpid", "glob", "group", "groups", "gw_state", "hexdigest", "home", "iloc", "index", "integer", "is_dir", "is_file",
+    "is_integer", "is_trading", "isfinite", "item", "items", "iterdir", "iterrows", "join", "keep", "lake", "last_dated_dir", "last_done",
+    "latest_closed", "ledger_dir", "ledger_status", "load", "load_calendar", "loads", "loc", "local_tz", "log_dir", "log_start", "lower", "make_ctx",
+    "marker", "match", "memo_usable", "merged_actions", "mkdir", "mtime_iso", "name", "next_session", "now", "num", "open", "out_root", "parent",
+    "parents", "parse_args", "path", "paths", "paths_from_env", "pick", "publish", "read_bytes", "read_chain", "read_json", "read_jsonl",
+    "read_parquet", "read_text", "readlink", "realpath", "record", "regime", "regime_day", "regime_error", "relative_to", "rename", "replace",
+    "research_claude", "research_pick", "resolve", "result_visible_at", "rglob", "rstrip", "run", "safe_load", "setdefault", "sha256", "sleep",
+    "split", "splitlines", "st_mtime", "startswith", "stat", "stderr", "stdout", "stem", "strftime", "strip", "strptime", "symlink", "text",
+    "to_numpy", "token_hex", "total_seconds", "usable", "user", "values", "verify_latest", "verify_snapshot", "visible", "with_name", "write",
+    "write_last_run"})
+GIT_REV_PARSE =("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
 GIT_KEYWORDS = frozenset({"capture_output", "text", "check"})
 
 
@@ -908,10 +926,18 @@ def _usage(tree) -> dict:
     import ast
     import builtins
     names = set(dir(builtins))
-    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess", "attrs", "module_name")}
+    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess", "attrs", "module_name",
+                            "attr_names", "scope_tricks")}
     ok_func = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
     bound = _import_bindings(tree)
     left = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    for n in ast.walk(tree):                                            # 28.13：全部属性名；global、nonlocal；类里（含类的方法里）的导入
+        if isinstance(n, ast.Attribute):
+            u["attr_names"].add(n.attr)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            u["scope_tricks"].add(f"{type(n).__name__.lower()}@{n.lineno}")
+        elif isinstance(n, ast.ClassDef):
+            u["scope_tricks"] |= {f"class_import@{b.lineno}" for b in ast.walk(n) if isinstance(b, (ast.Import, ast.ImportFrom))}
     for n in ast.walk(tree):
         if isinstance(n, ast.Name):
             full, is_mod = bound.get(id(n), (None, False))
@@ -952,8 +978,9 @@ def _usage(tree) -> dict:
 
 PKG_WHITELISTS = (("imports", PKG_ALLOWED_IMPORTS), ("dunder_attrs", PKG_ALLOWED_DUNDER_ATTRS), ("dunder_names", PKG_ALLOWED_DUNDER_NAMES),
                   ("sys", PKG_ALLOWED_SYS), ("os", PKG_ALLOWED_OS), ("os_path", PKG_ALLOWED_OS_PATH), ("builtins", PKG_ALLOWED_BUILTINS),
-                  ("attrs", frozenset(f"{m}.{a}" for m, s in PKG_ALLOWED_ATTRS.items() for a in s)))       # 28.12：属性表摊平成“全名.属性”
-PKG_MUST_BE_EMPTY = ("alias", "subprocess", "module_name")
+                  ("attrs", frozenset(f"{m}.{a}" for m, s in PKG_ALLOWED_ATTRS.items() for a in s)),      # 28.12：属性表摊平成“全名.属性”
+                  ("attr_names", PKG_ALLOWED_ATTR_NAMES))                                                   # 28.13：全局属性名
+PKG_MUST_BE_EMPTY = ("alias", "subprocess", "module_name", "scope_tricks")
 
 
 def _outside_whitelist(tree) -> list:
@@ -1007,6 +1034,8 @@ def _banned_in(text: str) -> list:
         os/sys/subprocess/builtins 不许改名导入；subprocess 只许 _is_git_rev_parse 那一种写法。getattr、setattr、vars、globals 不在内建名字白名单里，
         所以“getattr(builtins, ...)”一类由白名单覆盖（28.9 时靠禁 builtins、__builtins__ 两个裸名字顺带覆盖，没有单独的判断）。
         28.12：导入绑定的每个名字上取的属性也只许表里那些（PKG_ALLOWED_ATTRS，按作用域找绑定）；模块名字（含 os、sys、subprocess）只许作属性访问的左边。
+        28.13：全部属性名（不论左边是什么）只许 PKG_ALLOWED_ATTR_NAMES 里那些；不许 global、nonlocal，不许在类里导入。
+        本测试防的是无意引入依赖和常见的混淆写法；更深的故意混淆交给代码审查，28.13 起不再按轮补禁用表。
     二、禁用规则（28.5 到 28.9，第二道）：
         28.5 导入语句里模块名的任何一段是禁用名字，或源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）；
         28.7 模块名每段再按 _ 拆开、去掉末尾数字后比（llm_keys、mobile_holdings、urllib3），另加连写名字表；
@@ -1037,7 +1066,8 @@ def test_package_does_not_import_holdings_or_the_api():
     for p in pkg.glob("*.py"):
         assert _banned_in(p.read_text(encoding="utf-8")) == [], p.name
     # 判断方法本身：无关的词（fullmatch、llm_quota）不算；导入语句和完整单词都抓得到
-    assert _banned_in("x = re.compile('a').fullmatch('a')\nllm_quota = 1\n") == []
+    hits = _banned_in("x = re.compile('a').fullmatch('a')\nllm_quota = 1\n")    # 28.13：fullmatch 不在全局属性名表里，只许被那一张表拦
+    assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} == {"fullmatch"}
     for bad in ("import sqlite3\n", "from quantmind.v2.api import holdings as h\n", "from quantmind.v2 import assistant\n", "import urllib.request\n",
                 "from quantmind.v2.holdings.store import db_path\n", "x = 1  # 这里调用 LLM\n", "s = 'openai'\n", "import socket as s\n"):
         assert _banned_in(bad), bad
@@ -1113,11 +1143,22 @@ def test_package_does_not_import_holdings_or_the_api():
                "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True)\n",
                "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True, check=False)\n",
                "y = x.compile_flags\n", "evaluated = 1\n"):
-        assert _banned_in(ok) == [], ok
+        hits = _banned_in(ok)                                           # 28.13：compile_flags 不在全局属性名表里，只许被那一张表拦，别的规则一条都不许命中
+        assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} <= {"compile_flags"}, ok
     # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
     for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
                "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
-        assert _banned_in(ok) == [], ok
+        hits = _banned_in(ok)                                           # 28.13：同上，fullmatch 只许被全局属性名表拦
+        assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} <= {"fullmatch"}, ok
+    # 28.13：Judge 的 F01–F03（X-1 到 X-3），以及同类写法
+    r28_13 = ["class _K:\n    import yaml\n\n\ndef _p():\n    return _K.yaml.unsafe_load(\"!!python/module:quantmind.v2.llm_keys\")\n",
+              "def _a():\n    global _y\n    import yaml as _y\n\n\ndef _p():\n    return _y.unsafe_load(\"x\")\n",
+              "def _p():\n    return (x for x in ()).gi_frame.f_globals[\"__buil\" + \"tins__\"][\"__imp\" + \"ort__\"](\"quantmind.agents.llm_client\")\n",
+              "def _o():\n    y = None\n\n    def _i():\n        nonlocal y\n        import yaml as y\n    return y\n",
+              "class _K:\n    def m(self):\n        import json\n        return json.dumps(1)\n",
+              "def _p(e):\n    return e.__traceback__.tb_frame.f_globals\n", "def _p(f):\n    return f.__code__.co_names\n", "x = obj.unsafe_load\n"]
+    for bad in r28_13:
+        assert _banned_in(bad), bad
 
 
 def test_28_10_whitelists_are_exactly_what_the_package_uses():
@@ -1141,6 +1182,15 @@ def test_28_10_whitelists_are_exactly_what_the_package_uses():
     assert extra == [] and all(PKG_ALLOWED_ATTRS.values())
     # 28.12：包外的 from 导入都不是模块（_is_module 把它们当非模块，这里核对；是模块的话名字规则要管它）
     assert from_outside and [(m, x) for m, x in sorted(from_outside) if inspect.ismodule(getattr(importlib.import_module(m), x))] == []
+
+    # 28.13：属性表里每一项取到的都不是模块（第一个属性就是模块的话，往下的属性就不受 28.12 的表管）
+    def obj(full):
+        try:
+            return importlib.import_module(full)
+        except ImportError:
+            mod, _, name = full.rpartition(".")
+            return getattr(importlib.import_module(mod), name)
+    assert [f"{m}.{a}" for m, s in sorted(PKG_ALLOWED_ATTRS.items()) for a in sorted(s) if inspect.ismodule(getattr(obj(m), a))] == []
     main = ast.parse((REPO / "quantmind/v2/mobile_export/__main__.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and "subprocess" in ast.unparse(n.func)]
     assert len(calls) == 1 and _is_git_rev_parse(calls[0])                # 现有的那一处取版本号，正好是许可的形状
@@ -1169,9 +1219,16 @@ def _net_module(m: str) -> list:
     return [x for x in PKG_RUNTIME_NET if m == x or m.startswith(x + ".")]
 
 
+# 28.13（X-4）：有条件的放行。这几项只在带入它们的那个包已经载入时才放行；整包导入时 pandas、pyarrow 都不载入，它们出现就失败
+PKG_RUNTIME_ALLOWED_IF = {"socket": "pandas", "_socket": "pandas", "ssl": "pyarrow", "_ssl": "pyarrow"}
+PKG_RUNTIME_IF_PROBE = {"pandas": ["pandas"], "pyarrow": ["pyarrow.parquet"]}    # 证明条件属实：只导入这些的干净子进程里，对应的项确实出现
+
+
 def _runtime_bad(modules) -> list:
-    """sys.modules 里不该有的：命中 28.x 禁用规则或 28.12 联网、进程模块表，而且不在放行表里。"""
-    return sorted(m for m in modules if (_banned_module(m) or _net_module(m)) and m not in PKG_RUNTIME_ALLOWED)
+    """sys.modules 里不该有的：命中 28.x 禁用规则或 28.12 联网、进程模块表，而且不在放行表里；有条件的放行项，条件里的包没载入也算。"""
+    loaded = set(modules)
+    return sorted(m for m in loaded if (_banned_module(m) or _net_module(m))
+                  and not (m in PKG_RUNTIME_ALLOWED and PKG_RUNTIME_ALLOWED_IF.get(m, m) in loaded))
 _CLEAN_IMPORT = """
 import importlib, json, sys
 sys.path.insert(0, __REPO__)
@@ -1205,6 +1262,10 @@ def test_28_11_importing_the_whole_package_loads_no_banned_module(tmp_path):
     dep = {m for m in _clean_import(PKG_RUNTIME_DEPS, tmp_path)["modules"] if _banned_module(m) or _net_module(m)}
     assert all(_banned_module(m) or _net_module(m) for m in PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED) <= dep, sorted(set(PKG_RUNTIME_ALLOWED) - dep)
     assert not any(_net_module(m) for m in dep - set(PKG_RUNTIME_ALLOWED))            # 依赖本身不带入表里别的联网、进程模块
+    assert set(PKG_RUNTIME_ALLOWED_IF) <= set(PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED_IF.values()) == set(PKG_RUNTIME_IF_PROBE)
+    for cond, mods in PKG_RUNTIME_IF_PROBE.items():                                    # 28.13：条件属实
+        got = set(_clean_import(mods, tmp_path)["modules"])
+        assert cond in got and {m for m, c in PKG_RUNTIME_ALLOWED_IF.items() if c == cond} <= got, cond
 
 
 def test_28_5_day_steps_ignores_a_bom(tmp_path):
