@@ -44,6 +44,13 @@ interface Pick {
   thin: boolean
 }
 
+/** P3-35：样例块的标记段名改成示例票所在名单的段（由合成样例改出；日期不动，每天一个段） */
+function withSection(prices: J, section: string): J {
+  const p = prices as { marks: { date: string }[] } | null
+  if (!p) return null
+  return { ...(p as object), marks: p.marks.map((m) => ({ date: m.date, sections: [section] })) } as J
+}
+
 export function addB5(put: (tree: string, name: string, doc: J) => void, D: string, E: string, gen: string, pillarsFile: boolean): void {
   const e = (status: string, data: J, reason: string | null = null, labels: string[] = [], notes: string[] = []) => env(status, D, E, gen, data, reason, labels, notes)
   // 名单上的票：候选 exCode(50) 到 exCode(59)（示例50 到示例59），大脑 exCode(41)、exCode(42)。
@@ -124,7 +131,8 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
         price_note: '价位层只在持仓诊断里有，公开的个股详情没有',
         mine_note: '我写下的证伪条件在我自己的决策日志里，不在这个文件里',
       },
-      prices: sample.prices,
+      // P3-35：标记的段名改成这只示例票所在名单的段（由合成样例改出；日期不动，每天只留一个段），和“为什么在名单上”一致
+      prices: withSection(sample.prices, s.section),
       prices_note: sample.prices_note,
     }
     put('research', stockFile(s.t), e('ok', data, null, hasPillars ? ['待验证'] : [], ['“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版', '四维合成分是等权占位，未经验证']))
