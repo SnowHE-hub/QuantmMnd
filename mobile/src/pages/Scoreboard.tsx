@@ -1,11 +1,12 @@
 import type { Scoreboard as ScoreboardData, ScoreRow, SyncState } from '../contract/types'
-import { vScoreboard } from '../contract/validate'
+import { rowProgressOf, vScoreboard } from '../contract/validate'
 import { FixedStatement } from '../components/FixedStatement'
 import { Card, DocView, Group, Row, RowSheet } from '../components/layout'
+import { ProgressTrack } from '../components/progress'
 import { Empty, InfoButton, Tag } from '../components/ui'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 
-// 记分 · 记分牌（规格 4.8 的文字和空字段合并；进度轨道属于批次 2，这里没有）。读 judge/scoreboard.json。
+// 记分 · 记分牌（规格 4.8 的文字和空字段合并；批次 2.4 起每个对象加进度轨道，规格 5.5）。读 judge/scoreboard.json。
 // 只显示预登记写定的常数。档位、前瞻数、试验次数都空着时，合成一句"首个看点之前没有前瞻数。"，不填 0，不由页面推断。
 // 没有结论的对象合成一行，点开弹层逐个列出（电脑上的原话）。按对象名排，不按收益排。固定声明原文在首屏。
 // 单位是"期"（每 5 个交易日一期），不是周。
@@ -20,11 +21,13 @@ function horizonText(h: string | null): string {
   return m ? `${m[1]} 日` : (h ?? '—')
 }
 
-function RowCard({ r, d }: { r: ScoreRow; d: ScoreboardData }) {
+function RowCard({ r, d, year }: { r: ScoreRow; d: ScoreboardData; year: string | null }) {
   const bounds = r.look_boundaries ? Object.entries(r.look_boundaries).sort((a, b) => Number(a[0]) - Number(b[0])) : []
   const per = r.segment_weeks
   const looks = (r.looks_at_segments ?? []).map((s) => (per !== null ? s * per : s))
   const allEmpty = r.tier === null && r.forward === null && r.trials === null
+  // 进度块（2.0 的块校验）：不合规只当没有，显示说明
+  const progress = rowProgressOf(r)
   return (
     <Card testId="score-row">
       <div className="flex items-center justify-between gap-2">
@@ -37,6 +40,7 @@ function RowCard({ r, d }: { r: ScoreRow; d: ScoreboardData }) {
           <p className="m-0 num">
             单侧显著性水平 {v(d.alpha_one_sided, 4)}，降级线 z = {v(d.z_downgrade)}。
           </p>
+          <p className="m-0">看点是预登记写定的检查时点，按段数算；作废和顺延由判定报告决定，进度条只是日历。</p>
         </InfoButton>
       </div>
       {allEmpty ? (
@@ -50,6 +54,13 @@ function RowCard({ r, d }: { r: ScoreRow; d: ScoreboardData }) {
           {r.trials !== null ? <span>试验次数 {r.trials}</span> : null}
         </div>
       )}
+      {progress.block ? (
+        <ProgressTrack object={r.object} p={progress.block} year={year} />
+      ) : progress.note ? (
+        <p data-testid="progress-note" className="mb-0 mt-2 text-t5 text-sub">
+          {progress.note}
+        </p>
+      ) : null}
       <details data-testid="score-consts" className="mt-1">
         <summary className="flex min-h-11 cursor-pointer items-center text-t4 text-accent">预登记的常数</summary>
         <dl className="num m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-t5">
@@ -82,7 +93,7 @@ export function Scoreboard({ bundle, clock, sync, localZone }: { bundle: Bundle;
       <DocView doc={doc} sync={sync} localZone={localZone} head={<FixedStatement />}>
         {(d) => (
           <>
-            {d.rows.length === 0 ? <Empty title="预登记里没有任何对象" /> : d.rows.map((r) => <RowCard key={r.object} r={r} d={d} />)}
+            {d.rows.length === 0 ? <Empty title="预登记里没有任何对象" /> : d.rows.map((r) => <RowCard key={r.object} r={r} d={d} year={doc.env?.as_of?.slice(0, 4) ?? null} />)}
             {d.not_available.length > 0 ? (
               <Group testId="not-available">
                 <RowSheet left={`还有 ${d.not_available.length} 个对象没有可读的结论`} title="电脑上的原话" testId="not-available-row" raw>
