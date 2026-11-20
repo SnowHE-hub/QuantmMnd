@@ -173,4 +173,18 @@ describe('轻复核（3bd689b）的 P2-8、P3-45、P3-46', () => {
     show({ b: [queued('b', '2026-11-24:brain:301297.SZ:caution')] })
     expect(screen.getAllByTestId('session-record')).toHaveLength(1)
   })
+
+  it('P3-46 的例外：序号在日志里、但只记上一部分或内容不同的那条照样画，“没记完”“内容不同”不能跟着去掉', () => {
+    const id = '2026-11-24:brain:301297.SZ:caution'
+    // 只记上一部分：这次应记 30 条，回执只有 1 条
+    withExp({ a: [sent('a', id, 143, '7f2a91c0')] }, { [id]: 30 })
+    expect(within(screen.getByTestId('session-record')).getByTestId('session-tag').textContent).toBe('没记完')
+    document.body.innerHTML = ''
+    // 内容不同：重放时账本里是别的选择
+    const e = sent('a', id, 143, '7f2a91c0') as J
+    e.receipt.replay = true
+    e.receipt.did = '不照做'
+    withExp({ a: [e] }, {})
+    expect(within(screen.getByTestId('session-record')).getByTestId('session-tag').textContent).toBe('内容不同')
+  })
 })

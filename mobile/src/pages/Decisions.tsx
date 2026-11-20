@@ -381,7 +381,8 @@ export function Decisions({
             {(() => {
               // P3-46：已经同步进日志的（回执序号等于日志条目的序号）以日志为准，会话那条不再画
               const logged = new Set(d.days.flatMap((x) => x.items.map((it) => it.seq)))
-              const fresh = session.filter((e) => !(e.state === 'sent' && logged.has(e.receipt.seq)))
+              // 只记上一部分、或内容不同的那条照样画：日志里看不出“没记完”，这句提醒不能跟着去掉（Judge S6a、问题 10）
+              const fresh = session.filter((e) => !(e.state === 'sent' && logged.has(e.receipt.seq) && sessionStatus(e, expected[e.req.item_id]) === '已记录'))
               const groups = groupSession(fresh, d.days[0]?.decision_date ?? null)
               const known = new Set(d.days.map((x) => x.decision_date))
               const extra = groups.filter(([date]) => date === null || !known.has(date))
