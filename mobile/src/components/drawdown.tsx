@@ -25,6 +25,8 @@ export const BAND_FILL_OPACITY = 0.14
 export const HATCH_ID = 'qm-dd-hatch'
 const FILL: Record<SeriesColor, string> = { s1: 'fill-s1', s2: 'fill-s2', s3: 'fill-s3', s4: 'fill-s4', 's-neutral': 'fill-s-neutral' }
 const TICK = 'num fill-faint text-micro'
+/** 绘图区上下各留的空（P2-3）：刻度标签垂直居中画在 0 线和最深线上，micro 11px 的半个字高约 5.5，留 7 才不被 svg 裁掉 */
+export const BAND_PAD = 7
 
 /** 共用刻度的下沿：可见序列里最深的回撤向下取整到整数百分比；全是 0（或没有数）时取 −1 */
 export function bandFloor(values: number[]): number {
@@ -117,7 +119,7 @@ function OneBand({
   const n = dates.length
   const left = PAD.left
   const right = W - PAD.right
-  const top = 2
+  const top = BAND_PAD
   const bottom = top + height
   const pos = usablePositions(positions, n)
   const x = xOf(n, left, right, pos)
@@ -153,7 +155,7 @@ function OneBand({
         data-tick-check={tickPath === 'bad' ? 'bad' : 'ok'}
         data-tick-path={tickPath}
         width={W}
-        height={bottom + 2}
+        height={bottom + BAND_PAD}
         className="block touch-pan-y select-none"
       >
         <g data-axis="y">

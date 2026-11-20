@@ -96,7 +96,19 @@ describe('12.2：逐图验收数（刻度标签、刻度检查走完整反推、
       expect(yLabels(svg)).toEqual(['0%', floor])
       expect(svg.getAttribute('data-tick-check')).toBe('ok')
       expect(svg.getAttribute('data-tick-path')).toBe('full')
-      expect(Number(svg.getAttribute('height'))).toBe((view === 'all' ? 28 : 56) + 4)
+      // P2-3：绘图区上下各留 7（BAND_PAD），svg 高 = 绘图区高 + 14
+      expect(Number(svg.getAttribute('height'))).toBe((view === 'all' ? 28 : 56) + 14)
+      // 刻度标签整字落在 svg 里（半个字高按 6 算）：不被裁掉，也不伸到上面的标题里
+      const h = Number(svg.getAttribute('height'))
+      for (const t of Array.from(svg.querySelectorAll('[data-axis="y"] text'))) {
+        const y = Number(t.getAttribute('y'))
+        expect(y - 6).toBeGreaterThanOrEqual(0)
+        expect(y + 6).toBeLessThanOrEqual(h)
+      }
+      // 标题在 svg 外面、排在 svg 前面
+      const title = screen.getByTestId(`paper-dd-${k}-title`)
+      expect(title.contains(svg)).toBe(false)
+      expect(title.compareDocumentPosition(svg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       // 单档时窄带里再画对照回撤的同色虚线；全部时没有
       expect(svg.querySelectorAll(`[data-dd-control="${k}"]`)).toHaveLength(view === 'all' ? 0 : 1)
     }
