@@ -1,4 +1,4 @@
-import { fireEvent, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { phoneExpected, type PhoneExpected } from '../src/contract/calendar'
@@ -82,4 +82,18 @@ export function openCard(card: HTMLElement): void {
     .queryAllByRole('button')
     .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? '')).length
   if (n !== 3) throw new Error(`点开之后应有三个按钮，实际 ${n} 个`)
+}
+
+/**
+ * 示例模式切换示例场景（批次 3 的 3.3 起，调试区在 我 › 设置 › 版本 的最下面）。
+ * 已经在那一页（调试区看得见）就直接点；否则走一遍导航。
+ */
+export function pickScenario(label: string): void {
+  if (!screen.queryByTestId('scenarios')) {
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('我'))
+    const settingsTab = screen.getByTestId('me-settings')
+    if (settingsTab.tagName === 'BUTTON') fireEvent.click(settingsTab)
+    fireEvent.click(screen.getByTestId('settings-row-version'))
+  }
+  fireEvent.click(within(screen.getByTestId('scenarios')).getByText(label))
 }

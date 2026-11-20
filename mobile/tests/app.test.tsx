@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openCard } from './helpers'
+import { openCard, pickScenario } from './helpers'
 import type { SecureState } from '../src/native/privacyScreen'
 
 // 把原生的禁止截图换成可以观察的替身：记下每次要求的是开还是关，并且可以让它"确认不了"。
@@ -20,9 +20,17 @@ const last = () => secure.calls[secure.calls.length - 1]
 // 个人层的页面还要过一道解锁确认（示例模式下总是通过，但结果是异步回来的）
 const settle = () => act(async () => undefined)
 const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name))
-const scenario = (label: string) => {
+/** 示例模式的调试区（批次 3 的 3.3 起在 我 › 设置 › 版本 的最下面） */
+const openDebug = () => {
+  if (screen.queryByTestId('scenarios')) return
   tab('我')
-  fireEvent.click(within(screen.getByTestId('me')).getByText(label))
+  const st = screen.getByTestId('me-settings')
+  if (st.tagName === 'BUTTON') fireEvent.click(st)
+  fireEvent.click(screen.getByTestId('settings-row-version'))
+}
+const scenario = (label: string) => {
+  // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里，走共用的 pickScenario
+  pickScenario(label)
 }
 
 beforeEach(() => {
@@ -184,7 +192,7 @@ describe('离线待发队列：恢复联网后自动补发', () => {
     // 没被电脑确认之前不出现“已记录”（规格 6.4）
     expect(q.textContent).toContain('已保存，待提交')
     expect(q.textContent).not.toContain('已记录')
-    tab('我')
+    openDebug()
     expect(screen.getByTestId('queue-count').textContent).toContain('待提交 2 条')
     await act(async () => {
       fireEvent.click(screen.getByTestId('toggle-online'))
@@ -206,7 +214,7 @@ describe('设备被吊销：清空本地缓存', () => {
     vi.useFakeTimers()
     render(<App />)
     expect(screen.getByTestId('today').textContent).toContain('合并 30 条')
-    tab('我')
+    openDebug()
     fireEvent.click(screen.getByTestId('simulate-revoke'))
     tab('今日')
     openCard(screen.getAllByTestId('today-card')[0])
@@ -228,7 +236,9 @@ describe('设备被吊销：清空本地缓存', () => {
     tab('记录')
     expect(screen.getByTestId('decisions').textContent).not.toContain('示例乙')
     tab('我')
+    fireEvent.click(screen.getByTestId('me-health'))
     expect(screen.getByTestId('health').dataset.view).toBe('missing')
+    openDebug()
     expect(screen.getByTestId('queue-count').textContent).toContain('待提交 0 条')
     vi.useRealTimers()
   })

@@ -551,10 +551,19 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       initialTab={initialTab}
       holdings={holdings}
       settings={({ queued, usage, dates }) => (
-        <Settings reminders={noReminders} dates={dates} usage={usage} now={now} live={false} deviceId={null} queued={queued} build={BUILD} gatewayBase={null} />
-      )}
-      mePanel={({ queued }) => (
-        <>
+        <Settings
+          reminders={noReminders}
+          dates={dates}
+          usage={usage}
+          now={now}
+          live={false}
+          deviceId={null}
+          queued={queued}
+          build={BUILD}
+          gatewayBase={null}
+          debug={
+            // 批次 3（3.3，规格 4.9、4.10）：示例场景的调试区挪到 设置 › 版本 的最下面，只在示例模式有
+            <>
           <SecTitle>示例场景（只用于开发时看各种状态）</SecTitle>
           <div className="mx-gutter mb-3 flex flex-wrap gap-2" data-testid="scenarios" data-diagnostic>
             {SCENARIOS.map((s) => (
@@ -585,8 +594,11 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
             </button>
             <span data-testid="queue-count">待提交 {queued} 条</span>
           </div>
-        </>
+            </>
+          }
+        />
       )}
+      mePanel={() => null}
     />
     </ExampleMode.Provider>
   )
@@ -822,6 +834,7 @@ export function LiveApp({
           gatewayBase={gatewayLabel}
           keyHardware={platform.keyHardware}
           gatewayBases={gatewayList}
+          lastSync={last ? mdhm(last, localZone) : null}
           selfCheck={() =>
             runSelfCheckAll({
               bases: gatewayList.length > 0 ? gatewayList : gatewayLabel ? [gatewayLabel] : [],

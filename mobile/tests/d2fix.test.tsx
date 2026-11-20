@@ -22,7 +22,7 @@ import { Candidates } from '../src/pages/Candidates'
 import { pnlTotal } from '../src/pages/Holdings'
 import { Pairing } from '../src/pages/Pairing'
 import { EXAMPLE } from '../src/fixtures'
-import { NOW_OK, ONLINE, ZONE, clockOf } from './helpers'
+import { NOW_OK, ONLINE, ZONE, clockOf, pickScenario } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
 
 const root = join(__dirname, '..')
@@ -30,8 +30,8 @@ const settle = () => act(async () => undefined)
 const nav = () => screen.getByRole('navigation')
 const tab = (name: string) => fireEvent.click(within(nav()).getByText(name))
 const scenario = (label: string) => {
-  tab('我')
-  fireEvent.click(within(screen.getByTestId('scenarios')).getByText(label))
+  // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里，走共用的 pickScenario
+  pickScenario(label)
 }
 async function go(tabName: string, sub: string | null) {
   tab(tabName)

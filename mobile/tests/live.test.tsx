@@ -474,6 +474,8 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     // 北京 11-26 06:13，不在交易时段
     expect(log['2026-11-26']).toMatchObject({ opens: 1, opensTrading: 0 })
     openSettings()
+    // 批次 3（3.3）：使用情况是二级页
+    fireEvent.click(screen.getByTestId('settings-row-usage'))
     expect(screen.getByTestId('usage').textContent).toContain('最近 7 天打开1 次')
     expect(screen.getByTestId('usage').textContent).toContain('0 次，占 0%')
   })
@@ -485,13 +487,19 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     await waitFor(() => expect(ops()).toContain('noteFresh'), { timeout: 5000 })
     openSettings()
     await settle()
-    expect(screen.getByTestId('device-block').textContent).toContain('d000000000001')
+    // 批次 3（3.3）：设备编号、网关地址、密钥在 版本 二级页；固定声明在 关于与隐私；上次同步在首页
+    expect(screen.getByTestId('settings-last-sync').textContent).not.toContain('没有同步成功过')
+    fireEvent.click(screen.getByTestId('settings-row-version'))
+    expect(screen.getByTestId('build-info').textContent).toContain('d000000000001')
     expect(screen.getByTestId('build-info').textContent).toContain('https://gw.test:8443')
-    expect(screen.getByTestId('fixed-statement').textContent).toContain('没有任何前瞻证据')
     // 装机前清单 D4：签名密钥在不在安全硬件里，在这里给人核对（内存实现不在任何硬件里）
     await waitFor(() => expect(screen.getByTestId('key-hardware').textContent).toBe('没有硬件保护（只在系统软件里）'), { timeout: 5000 })
+    fireEvent.click(screen.getByTestId('settings-back'))
+    fireEvent.click(screen.getByTestId('settings-row-about'))
+    expect(screen.getByTestId('fixed-statement').textContent).toContain('没有任何前瞻证据')
+    fireEvent.click(screen.getByTestId('settings-back'))
+    // 开关即时保存
     fireEvent.click(screen.getByTestId('reminders-enabled'))
-    fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
     const last = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { enabled: boolean; dates: string[] }
     expect(last.enabled).toBe(true)
@@ -520,7 +528,6 @@ describe('联网模式：本地提醒、使用计数、设置页（C4）', () =>
     openSettings()
     await settle()
     fireEvent.click(screen.getByTestId('reminders-enabled'))
-    fireEvent.click(screen.getByTestId('reminders-save'))
     await settle()
     const arg = rem.calls.filter((c) => c.op === 'configure').pop()!.arg as { dates?: string[]; followups?: string[] }
     expect(arg.dates).toBeUndefined()

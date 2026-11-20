@@ -28,7 +28,7 @@ import App from '../src/App'
 import { haptic, setHapticImpl, type HapticKind } from '../src/app/haptics'
 import { ReceiptBlock } from '../src/components/TodayCard'
 import type { RecordEntry } from '../src/data/recorder'
-import { openCard } from './helpers'
+import { openCard, pickScenario } from './helpers'
 
 // 设计第二轮 · 批次 3：触感反馈（规格 6.3、6.4；批次 3 预登记第 1、2 节）。
 
@@ -81,6 +81,8 @@ describe('G13：依赖写死、哈希和 npm 官方一致', () => {
       ['components/money.tsx', 1],
       ['components/paperchart.tsx', 1],
       ['components/ui.tsx', 1],
+      // 批次 3（3.3）：设置页开关和时间保存成功（规格 4.10）
+      ['pages/Settings.tsx', 1],
     ])
   })
 })
@@ -174,8 +176,7 @@ describe('页面上的调用点（示例模式）', () => {
   })
   it('眼睛切换：轻', () => {
     render(<App />)
-    tab('我')
-    fireEvent.click(within(screen.getByTestId('scenarios')).getByText('含持仓金额'))
+    pickScenario('含持仓金额')
     tab('今日')
     calls.length = 0
     fireEvent.click(within(screen.getByTestId('today-amount')).getByTestId('amounts-eye'))

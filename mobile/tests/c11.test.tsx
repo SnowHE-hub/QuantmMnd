@@ -323,9 +323,13 @@ describe('C11 连通自检', () => {
   const settingsProps = { reminders: noReminders, dates: () => [], usage: { log: {}, ok: true } as never, now: new Date(NOW_OK), deviceId: null, queued: 0, build: { commit: 'x', builtAt: 'y' }, gatewayBase: null }
 
   it('设置页：示例模式写明没有可自检的连接；联网模式点"开始自检"，每个地址一条结果，标题写出是哪种情况', async () => {
+    // 批次 3（3.3）：自检在 设置 › 连接，规则在 设置 › 提醒是怎么工作的，地址在 设置 › 版本
     render(<Settings {...settingsProps} live={false} />)
+    fireEvent.click(screen.getByTestId('settings-row-connection'))
     expect(screen.getByTestId('selfcheck-none').textContent).toBe('示例模式没有连接家里的电脑，没有可以自检的连接。')
+    fireEvent.click(screen.getByTestId('settings-back'))
     // 没有原生提醒的环境里也把规则写出来
+    fireEvent.click(screen.getByTestId('settings-row-how'))
     expect(screen.getByTestId('reminders-explain').textContent).toContain('有待决定才发')
     expect(screen.getByTestId('reminders-explain').textContent).toContain('0 条待决定：到点就不提醒')
     cleanup()
@@ -334,11 +338,14 @@ describe('C11 连通自检', () => {
       { kind: 'vpn_off', label: 'Tailscale', base: 'https://100.101.102.103:8443', tailscale: true, vpn: false },
     ]
     render(<Settings {...settingsProps} live gatewayBases={['https://192.168.1.20:8443', 'https://100.101.102.103:8443']} selfCheck={async () => results} />)
+    fireEvent.click(screen.getByTestId('settings-row-connection'))
     fireEvent.click(screen.getByTestId('selfcheck-run'))
     const out = await screen.findAllByTestId('selfcheck-result')
     expect(out.map((x) => x.querySelector('[data-kind]')!.getAttribute('data-kind'))).toEqual(['gateway_down', 'vpn_off'])
     expect(out[0].textContent).toContain('局域网：电脑不在线')
     expect(out[1].textContent).toContain('Tailscale：VPN 没开')
+    fireEvent.click(screen.getByTestId('settings-back'))
+    fireEvent.click(screen.getByTestId('settings-row-version'))
     expect(screen.getByTestId('build-info').textContent).toContain('网关地址（先试）https://192.168.1.20:8443')
     expect(screen.getByTestId('build-info').textContent).toContain('网关地址（再试）https://100.101.102.103:8443')
   })

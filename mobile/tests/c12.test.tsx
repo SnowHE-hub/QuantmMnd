@@ -27,7 +27,7 @@ import { memoryPlatform } from '../src/platform/memory'
 import { display, fromCents, pctOf, signOf, subAmount, sumAmounts, toCents } from '../src/util/fixed'
 import { sha256HexSync, sha256OfText } from '../src/util/sha256'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
-import { NOW_OK, P, phoneAt } from './helpers'
+import { NOW_OK, P, phoneAt, pickScenario } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
 
 // C12：持仓金额显示（裁决补充 D3'；后端 mobile_gateway.md 6.5 节、10 节第 18b 条，mobile_holdings.md 第 9 节）。
@@ -596,8 +596,8 @@ describe('C12 盈亏的颜色', () => {
 // ============================================================================ 3. 眼睛在应用里：今日页一处、两页共用、记在本机
 const tab = (name: string) => fireEvent.click(Array.from(screen.getByRole('navigation').querySelectorAll('button')).find((b) => b.textContent === name)!)
 const scenario = (label: string) => {
-  tab('我')
-  fireEvent.click(screen.getByText(label))
+  // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里，走共用的 pickScenario
+  pickScenario(label)
 }
 
 describe('C12 应用里的金额（示例场景"含持仓金额"）', () => {

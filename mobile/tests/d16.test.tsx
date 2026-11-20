@@ -19,7 +19,7 @@ import { EXAMPLE } from '../src/fixtures'
 import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
-import { NOW_OK, ZONE } from './helpers'
+import { NOW_OK, ZONE, pickScenario } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
 
 // 示例金额版里的每一个数（带千分位和不带的）
@@ -66,8 +66,8 @@ beforeEach(async () => {
 // ============================================================================ 示例场景
 describe('D16 示例场景"含持仓金额"：今日页默认隐藏，持仓页默认显示', () => {
   const scenario = (label: string) => {
-    tab('我')
-    fireEvent.click(screen.getByText(label))
+    // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里，走共用的 pickScenario
+    pickScenario(label)
   }
   const openToday = async () => {
     render(<App />)

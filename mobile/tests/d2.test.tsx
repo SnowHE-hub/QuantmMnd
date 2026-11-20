@@ -28,7 +28,7 @@ import { SCENARIOS } from '../src/fixtures'
 import { exampleAmounts, exampleHoldings } from '../src/fixtures/b5'
 import { Holdings, pnlTotal } from '../src/pages/Holdings'
 import { compactWan, sumAmounts } from '../src/util/fixed'
-import { NOW_OK, P, openCard } from './helpers'
+import { NOW_OK, P, openCard, pickScenario } from './helpers'
 import { IS_SENSITIVE_BASE, cutFn } from './s2guard'
 import { APP_TIMEOUT } from './timeouts'
 
@@ -37,8 +37,8 @@ const settle = () => act(async () => undefined)
 const nav = () => screen.getByRole('navigation')
 const tab = (name: string) => fireEvent.click(within(nav()).getByText(name))
 const scenario = (label: string) => {
-  tab('我')
-  fireEvent.click(within(screen.getByTestId('scenarios')).getByText(label))
+  // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里，走共用的 pickScenario
+  pickScenario(label)
 }
 
 /** 全部页面：底部标签、顶栏上的子页（没有就是 null）、页面的测试编号 */
