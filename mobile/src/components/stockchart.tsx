@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { StockPrices } from '../contract/types'
-import { md, weekday } from '../util/time'
-import { LineChart, tradingOrdinals, useActiveIndex, type ChartSeries } from './linechart'
+import { md } from '../util/time'
+import { LineChart, dayText, tradingOrdinals, useActiveIndex, type ChartSeries } from './linechart'
 import { ExampleTag } from './stock'
 
 // 个股涨跌幅卡（设计第二轮批次 2.3；规格 5.3、4.3，修订 7、9，预登记第 18 节）。
@@ -42,11 +42,6 @@ export function shapeOf(sections: string[]): Shape | null {
   if (sections.includes('paper_orders')) return 'square'
   if (sections.includes('premarket')) return 'circle'
   return null
-}
-
-function dayText(date: string): string {
-  const w = weekday(date)
-  return w ? `${md(date)} ${w}` : md(date)
 }
 
 function Mark({ shape, cx, cy, date }: { shape: Shape; cx: number; cy: number; date: string }): ReactNode {

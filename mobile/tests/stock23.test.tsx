@@ -252,14 +252,37 @@ describe('18.3：其他验收', () => {
 
 describe('示例模式（预登记 18.3）', () => {
   const docOf = (t: string) => (JSON.parse(EXAMPLE.OK.files[`${P}/research/${stockFileOf(t)}`]) as { data: J }).data
-  it('示例个股文件的 prices、prices_note 是三只样例票的块，按名单顺序轮流用', () => {
+  it('示例个股文件的 prices、prices_note 是三只样例票的块，按名单顺序轮流用；标记的段名改成这只票所在名单的段（P3-35，日期不动）', () => {
     const order = ['688000.SH', '300000.SZ', '000000.SZ']
     const tickers = [...Array.from({ length: 10 }, (_, k) => exCode(50 + k)), exCode(41), exCode(42)]
     tickers.forEach((t, k) => {
       const d = docOf(t)
-      expect([t, d.prices]).toEqual([t, S1.stocks[order[k % 3]].prices])
+      const src = S1.stocks[order[k % 3]].prices
+      const section = k < 10 ? 'premarket' : 'brain'
+      expect([t, { ...d.prices, marks: undefined }]).toEqual([t, { ...src, marks: undefined }])
+      expect([t, d.prices.marks]).toEqual([t, src.marks.map((m: J) => ({ date: m.date, sections: [section] }))])
       expect(d.prices_note).toBe(S1.stocks[order[k % 3]].prices_note)
     })
+  })
+
+  it('P3-35：示例 41（大脑标记）图上的标记全是菱形、读数只写“大脑标记”；示例 50（盘前候选）全是圆', () => {
+    const shown = (t: string) =>
+      render(
+        <ExampleMode.Provider value={true}>
+          <StockDetail bundle={EXAMPLE.OK} clock={clockOf(EXAMPLE.OK, NOW_OK)} sync={ONLINE} localZone={ZONE} ticker={t} onBack={() => undefined} />
+        </ExampleMode.Provider>,
+      )
+    shown(exCode(41))
+    const m41 = Array.from(svg().querySelectorAll('[data-mark]')).map((m) => m.getAttribute('data-mark'))
+    expect(m41.length).toBeGreaterThan(0)
+    expect(new Set(m41)).toEqual(new Set(['diamond']))
+    expect(screen.getByTestId('stock-prices-legend').textContent).toBe('◆ 大脑标记')
+    const rowsOn = Array.from(screen.getByTestId('stock-prices-numbers').querySelectorAll('tbody tr')).map((r) => r.children[2].textContent)
+    expect(new Set(rowsOn.filter((x) => x !== '—'))).toEqual(new Set(['大脑标记']))
+    document.body.innerHTML = ''
+    shown(exCode(50))
+    const m50 = Array.from(svg().querySelectorAll('[data-mark]')).map((m) => m.getAttribute('data-mark'))
+    expect(new Set(m50)).toEqual(new Set(['circle']))
   })
   it('示例模式下涨跌幅卡标题旁有“示例”标签，图照常画；页面上不再有“走势没有导出”', () => {
     render(
@@ -271,5 +294,57 @@ describe('示例模式（预登记 18.3）', () => {
     expect(card.querySelector('[data-testid="example-tag"]')!.textContent).toBe('示例')
     expect(svg()).toBeTruthy()
     expect(document.body.textContent).not.toContain('走势没有导出')
+  })
+})
+
+describe('复核 1d2bbed 的 P3-33、P3-34、P3-37', () => {
+  it('P3-33：点图外回到最新（共用钩子 useActiveIndex）', () => {
+    show(withPrices(sample('688000.SH')))
+    const x = xs()
+    fireEvent.pointerDown(screen.getByTestId('stock-chart-plot'), { clientX: x[9] })
+    expect(screen.getByTestId('stock-prices-date').textContent).not.toContain('最新')
+    fireEvent.pointerDown(screen.getByTestId('sec-why'))
+    expect(screen.getByTestId('stock-prices-date').textContent).toContain('最新')
+    expect(screen.queryByTestId('stock-chart-crosshair')).toBeNull()
+  })
+
+  it('P3-33：再次触摸清掉上一次的定时：按下、松开，2 秒后再按下并保持，再过 2 秒仍是第二次按的那天', () => {
+    const p = sample('688000.SH')
+    show(withPrices(p))
+    vi.useFakeTimers()
+    const x = xs()
+    const plot = () => screen.getByTestId('stock-chart-plot')
+    fireEvent.pointerDown(plot(), { clientX: x[9] })
+    fireEvent.pointerUp(plot(), { clientX: x[9] })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    fireEvent.pointerDown(plot(), { clientX: x[20] })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(screen.getByTestId('stock-prices-value').textContent).toBe(pctText(p.pct[20]))
+    expect(screen.getByTestId('stock-prices-date').textContent).not.toContain('最新')
+  })
+
+  it('P3-34：格式对但不存在的日期（改出：最后一天写成 2026-11-31）不配星期，和纸面图一样', () => {
+    const p = sample('688000.SH')
+    p.dates[p.dates.length - 1] = '2026-11-31'
+    p.through = '2026-11-31'
+    show(withPrices(p))
+    expect(screen.getByTestId('stock-prices-date').textContent).toBe('11-31 · 最新')
+  })
+
+  it('P3-37：标记尺寸：菱形 12×12、方形 9×9、圆直径 9', () => {
+    show(withPrices(sample('688000.SH')))
+    const diamond = svg().querySelector('[data-mark="diamond"]')!
+    const nums = (diamond.getAttribute('d')!.match(/-?[\d.]+/g) ?? []).map(Number)
+    const xsD = nums.filter((_, i) => i % 2 === 0)
+    const ysD = nums.filter((_, i) => i % 2 === 1)
+    expect(Math.max(...xsD) - Math.min(...xsD)).toBeCloseTo(12, 6)
+    expect(Math.max(...ysD) - Math.min(...ysD)).toBeCloseTo(12, 6)
+    const square = svg().querySelector('[data-mark="square"]')!
+    expect([square.getAttribute('width'), square.getAttribute('height')]).toEqual(['9', '9'])
+    expect(svg().querySelector('[data-mark="circle"]')!.getAttribute('r')).toBe('4.5')
   })
 })

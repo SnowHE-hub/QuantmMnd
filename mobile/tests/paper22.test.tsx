@@ -155,6 +155,8 @@ describe('12.3：其他验收', () => {
       expect(svg.querySelector(`[data-series="acc:${k}"]`)!.getAttribute('stroke-width')).toBe('2')
     }
     expect(of('fi:')[0].getAttribute('class')).toContain('stroke-s-neutral')
+    // P3-36：面积只对声明了 area 的系列画；净值图一条也没有声明，所以没有面积元素
+    expect(svg.querySelectorAll('[data-area]')).toHaveLength(0)
     expect(of('fi:')[0].getAttribute('stroke-width')).toBe('1')
   })
 

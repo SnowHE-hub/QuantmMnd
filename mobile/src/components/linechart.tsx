@@ -194,7 +194,8 @@ function realDate(date: string): boolean {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]
 }
 
-function dayText(date: string): string {
+/** 读数里的日期：MM-DD，日子真有才配星期（P3-17、P3-34；纸面图和个股卡共用） */
+export function dayText(date: string): string {
   const w = realDate(date) ? weekday(date) : ''
   return w ? `${md(date)} ${w}` : md(date)
 }
