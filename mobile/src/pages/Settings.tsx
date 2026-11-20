@@ -3,12 +3,12 @@ import { selfCheckText, type SelfCheckResult } from '../app/selfCheck'
 import { DEFAULT_REMINDERS, alarmLists, settingsError, type ReminderSettings } from '../app/reminders'
 import { beijingDate, summarize, type UsageLog } from '../app/usage'
 import { FixedStatement } from '../components/FixedStatement'
-import { Group, Row, RowButton, SecTitle } from '../components/layout'
+import { Group, Lead, Row, RowButton, SecTitle } from '../components/layout'
 import { IconChevronLeft } from '../components/icons'
 import { useBackLayer } from '../app/backstack'
 import { haptic } from '../app/haptics'
 import { Bar } from '../components/status'
-import { Button, PageBanner, Sheet } from '../components/ui'
+import { Button, InfoButton, PageBanner, Sheet } from '../components/ui'
 import { shown } from '../copy/display'
 import { ABOUT_LINES, APP_VERSION, DEADMAN_TEXT, NOTIFY_TITLE, PUBLIC_TEXT, reminderText } from '../copy/words'
 import type { ReminderStatus, Reminders } from '../native/reminders'
@@ -35,6 +35,10 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 连着改几下时一次一次按顺序交给原生薄层，免得先发的晚回来、把后改的盖掉
   const chain = useRef<Promise<void>>(Promise.resolve())
+  // P3-52：最新的一份（已经交给保存链的）。每次改动只带改了的那一项，合并到这里，不靠这一次渲染时的 draft
+  const latest = useRef<ReminderSettings>(DEFAULT_REMINDERS)
+  // 用户这次改过没有：系统里的设置晚读回来时，不拿它盖掉用户刚改的
+  const touched = useRef(false)
 
   useEffect(() => {
     if (!reminders.available) return
@@ -43,7 +47,11 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
       if (!alive) return
       setSt(s)
       // 从没设过：钟点先填缺省值，开关是关的，要用户自己打开
-      setDraft({ enabled: s.enabled, reminder: s.reminder ?? DEFAULT_REMINDERS.reminder, deadman: s.deadman ?? DEFAULT_REMINDERS.deadman })
+      const read = { enabled: s.enabled, reminder: s.reminder ?? DEFAULT_REMINDERS.reminder, deadman: s.deadman ?? DEFAULT_REMINDERS.deadman }
+      // 读回来之前用户已经改过：以用户改的为准，不拿读到的盖掉
+      if (touched.current) return
+      latest.current = read
+      setDraft(read)
     })
     return () => {
       alive = false
@@ -78,7 +86,10 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
       setMsg({ ok: false, text: '没有保存成功' })
     }
   }
-  const change = (next: ReminderSettings) => {
+  const change = (patch: Partial<ReminderSettings>) => {
+    const next = { ...latest.current, ...patch }
+    latest.current = next
+    touched.current = true
     setDraft(next)
     setMsg(null)
     chain.current = chain.current.then(() => save(next))
@@ -94,7 +105,7 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
         type="time"
         data-testid={testId}
         value={draft[key] ?? ''}
-        onChange={(e) => change({ ...draft, [key]: e.target.value === '' ? null : e.target.value })}
+        onChange={(e) => change({ [key]: e.target.value === '' ? null : e.target.value })}
         className="num min-h-11 rounded-inner border border-axis bg-surface px-2 text-t4 text-ink"
       />
     </label>
@@ -108,7 +119,7 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
             待决定提醒
             <span className="block text-t5 text-sub">今天有待决定的事才提醒</span>
           </span>
-          <input type="checkbox" role="switch" data-testid="reminders-enabled" checked={draft.enabled} onChange={(e) => change({ ...draft, enabled: e.target.checked })} className="h-6 w-6 accent-accent" />
+          <input type="checkbox" role="switch" data-testid="reminders-enabled" checked={draft.enabled} onChange={(e) => change({ enabled: e.target.checked })} className="h-6 w-6 accent-accent" />
         </label>
         {time('reminder', '提醒时间', 'reminder-time')}
         {time('deadman', '没收到数据时提醒我', 'deadman-time', '到这个时间还没同步到今天的数据就提醒')}
@@ -235,17 +246,28 @@ function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
       {res
         ? res.map((r, i) => {
             const t = selfCheckText(r)
-            return (
-              <Bar key={i} tone={t.tone} testId="selfcheck-result" title={`${r.label ?? '电脑'}：${t.title}`}>
+            const ok = r.kind === 'ok'
+            // P3-51：标题只用用户的话写“在哪里：能不能连上”；连上了不写第二行；地址只在 版本 页
+            return ok ? (
+              <Bar key={i} tone="fix" testId="selfcheck-result">
+                <span data-kind={r.kind}>{whereLabel(r.label)}：能连上</span>
+              </Bar>
+            ) : (
+              <Bar key={i} tone={t.tone} testId="selfcheck-result" title={`${whereLabel(r.label)}：暂时连不上`}>
                 <span data-kind={r.kind}>{t.text}</span>
-                {r.base ? <span data-diagnostic className="num mt-0.5 block text-t5">{r.base}</span> : null}
               </Bar>
             )
           })
         : null}
-      <p className="mx-gutter mb-3 mt-0 px-1 text-t5 text-sub">有两个地址时先试局域网、再试 Tailscale，各报一条。只发一个不带内容的请求，不算同步。</p>
     </div>
   )
+}
+
+/** P3-51：自检结果是哪个地址，用用户的话说 */
+function whereLabel(label: string | undefined): string {
+  if (label === '局域网') return '在家里的网络'
+  if (label === 'Tailscale') return '在外面'
+  return '家里的电脑'
 }
 
 /** 重新配对、清空这台手机（规格 4.10）：两行，点开是底部弹层，写清后果；两个次按钮，不用红色 */
@@ -385,14 +407,18 @@ export function Settings({
           {sub === 'how' ? <ReminderRules /> : null}
           {sub === 'connection' ? (
             <>
+              {/* P3-51（规格 4.14.1）：先试哪个地址的说明收进 ⓘ；具体地址只在 版本 页的诊断区 */}
+              <Lead
+                testId="connection-lead"
+                info={
+                  <InfoButton label="连接说明" title="连接是怎么检查的" testId="connection-info">
+                    <p className="m-0 text-t4 text-ink">有两个地址时先试局域网、再试 Tailscale，各报一条。只发一个不带内容的请求，不算同步。</p>
+                  </InfoButton>
+                }
+              >
+                看这台手机能不能连上家里的电脑。
+              </Lead>
               <SelfCheckBlock run={selfCheck} />
-              <Group>
-                {gatewayBases && gatewayBases.length > 1 ? (
-                  gatewayBases.map((b, i) => <Row key={b} left={i === 0 ? '局域网地址（先试）' : '远程地址（再试）'} right={<span className="num">{b}</span>} />)
-                ) : (
-                  <Row left="地址" right={<span className="num">{gatewayBase ?? '这个安装包里没有'}</span>} />
-                )}
-              </Group>
             </>
           ) : null}
           {sub === 'usage' ? <UsageBlock usage={usage} now={now} /> : null}

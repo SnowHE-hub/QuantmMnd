@@ -342,8 +342,11 @@ describe('C11 连通自检', () => {
     fireEvent.click(screen.getByTestId('selfcheck-run'))
     const out = await screen.findAllByTestId('selfcheck-result')
     expect(out.map((x) => x.querySelector('[data-kind]')!.getAttribute('data-kind'))).toEqual(['gateway_down', 'vpn_off'])
-    expect(out[0].textContent).toContain('局域网：电脑不在线')
-    expect(out[1].textContent).toContain('Tailscale：VPN 没开')
+    // P3-51：标题用用户的话写“在哪里：能不能连上”，原因写在第二行
+    expect(out[0].textContent).toContain('在家里的网络：暂时连不上')
+    expect(out[0].textContent).toContain('联系不上家里的电脑')
+    expect(out[1].textContent).toContain('在外面：暂时连不上')
+    expect(out[1].textContent).toContain('打开 Tailscale 之后再试')
     fireEvent.click(screen.getByTestId('settings-back'))
     fireEvent.click(screen.getByTestId('settings-row-version'))
     expect(screen.getByTestId('build-info').textContent).toContain('网关地址（先试）https://192.168.1.20:8443')

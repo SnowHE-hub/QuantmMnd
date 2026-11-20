@@ -15,6 +15,7 @@ import App from '../src/App'
 import { backDepth, handleBack, resetBackStack } from '../src/app/backstack'
 import { setHapticImpl, type HapticKind } from '../src/app/haptics'
 import { memoryReminders, type Reminders } from '../src/native/reminders'
+import type { SelfCheckResult } from '../src/app/selfCheck'
 import { Settings } from '../src/pages/Settings'
 import { findForbidden } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
@@ -382,5 +383,114 @@ describe('示例场景只在示例模式的版本页里', () => {
     expect(live).not.toContain('data-testid="scenarios"')
     expect((fixture.match(/\bdebug=/g) ?? []).length).toBe(1)
     expect((src.match(/data-testid="scenarios"/g) ?? []).length).toBe(1)
+  })
+})
+
+describe('P3-51：连接页只用用户的话写连接状态，地址只在版本页', () => {
+  const results: SelfCheckResult[] = [
+    { kind: 'gateway_down', label: '局域网', base: 'https://192.168.1.5:8443', tailscale: false, vpn: false },
+    { kind: 'ok', label: 'Tailscale', base: 'https://box.tail.example:8443', tailscale: true, vpn: true },
+  ]
+  const TECHY = ['https://', '192.168', 'tail.example', '局域网', '网关', 'Tailscale', '地址']
+  const bodyText = () => screen.getByTestId('settings').textContent!
+
+  it('自检前后：正文没有地址和技术词；说明在 ⓘ 弹层里；结果标题写“在哪里：能不能连上”', async () => {
+    show(liveProps({ selfCheck: async () => results }))
+    await settle()
+    fireEvent.click(screen.getByTestId('settings-row-connection'))
+    expect(screen.getByTestId('connection-lead').textContent).toBe('看这台手机能不能连上家里的电脑。')
+    expect(TECHY.filter((w) => bodyText().includes(w))).toEqual([])
+    fireEvent.click(screen.getByTestId('connection-info'))
+    const info = screen.getByTestId('connection-info-sheet')
+    expect(info.textContent).toContain('有两个地址时先试局域网、再试 Tailscale，各报一条。')
+    fireEvent.click(within(info).getByTestId('sheet-ok'))
+    expect(screen.queryByTestId('connection-info-sheet')).toBeNull()
+    fireEvent.click(screen.getByTestId('selfcheck-run'))
+    await settle()
+    const out = screen.getAllByTestId('selfcheck-result')
+    expect(out[0].textContent!.startsWith('在家里的网络：暂时连不上')).toBe(true)
+    // 连上了不写第二行
+    expect(out[1].textContent).toBe('在外面：能连上')
+    expect(out[0].textContent).toContain('联系不上家里的电脑')
+    expect(TECHY.filter((w) => bodyText().includes(w))).toEqual([])
+    expect(screen.getByTestId('settings').querySelector('[data-diagnostic]')).toBeNull()
+    // 地址在版本页的诊断区里
+    fireEvent.click(screen.getByTestId('settings-back'))
+    fireEvent.click(screen.getByTestId('settings-row-version'))
+    expect(screen.getByTestId('build-info').textContent).toContain('https://192.168.1.5:8443')
+  })
+
+  it('“Tailscale”只出现在要用户去打开它的那条说明里（VPN 没开）；没有地址时写“家里的电脑”', async () => {
+    const r2: SelfCheckResult[] = [{ kind: 'vpn_off', label: 'Tailscale', base: 'https://100.101.102.103:8443', tailscale: true, vpn: false }]
+    show(liveProps({ selfCheck: async () => r2 }))
+    await settle()
+    fireEvent.click(screen.getByTestId('settings-row-connection'))
+    fireEvent.click(screen.getByTestId('selfcheck-run'))
+    await settle()
+    const res = screen.getByTestId('selfcheck-result')
+    expect(res.textContent).toContain('在外面：暂时连不上')
+    expect(res.textContent).toContain('打开 Tailscale 之后再试')
+    const rest = screen.getByTestId('settings').cloneNode(true) as HTMLElement
+    rest.querySelector('[data-testid="selfcheck-result"]')!.remove()
+    expect(TECHY.filter((w) => rest.textContent!.includes(w))).toEqual([])
+    cleanup()
+    show(liveProps({ selfCheck: async () => [{ kind: 'unconfigured', label: '电脑', tailscale: false, vpn: null }] }))
+    await settle()
+    fireEvent.click(screen.getByTestId('settings-row-connection'))
+    fireEvent.click(screen.getByTestId('selfcheck-run'))
+    await settle()
+    expect(screen.getByTestId('selfcheck-result').textContent).toContain('家里的电脑：暂时连不上')
+  })
+})
+
+describe('P3-52：改动合并在最新交出去的那份上', () => {
+  it('同一个 act 里先拨开关、再改提醒时间：交给原生的配置两项都在；之后只改一项，另一项保持', async () => {
+    const r = memoryReminders(undefined, true)
+    show({ reminders: r })
+    await settle()
+    // 同一次渲染里的两个处理函数（先取出来，中间不重画）：模拟两次改动落在同一次渲染里
+    const propsOf = (el: Element) => (el as unknown as Record<string, { onChange: (e: unknown) => void }>)[Object.keys(el).find((k) => k.startsWith('__reactProps$'))!]
+    const sw = propsOf(screen.getByTestId('reminders-enabled'))
+    const tm = propsOf(screen.getByTestId('reminder-time'))
+    act(() => {
+      sw.onChange({ target: { checked: true } })
+      tm.onChange({ target: { value: '07:15' } })
+    })
+    await settle()
+    const cfg = () => r.calls.filter((c) => c.op === 'configure').map((c) => c.arg as { enabled: boolean; reminder: string; deadman: string })
+    expect(cfg().pop()).toMatchObject({ enabled: true, reminder: '07:15', deadman: '09:00' })
+    expect((screen.getByTestId('reminders-enabled') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('07:15')
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '09:30' } })
+    await settle()
+    expect(cfg().pop()).toMatchObject({ enabled: true, reminder: '07:15', deadman: '09:30' })
+    expect((await r.status()).reminder).toBe('07:15')
+  })
+
+  it('从系统里读回已有的设置后只改一项：其余照读回来的值交出去', async () => {
+    const r = memoryReminders(undefined, true)
+    await r.configure({ enabled: true, reminder: '06:50', deadman: '08:10' })
+    show({ reminders: r })
+    await settle()
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '08:40' } })
+    await settle()
+    expect(r.calls.filter((c) => c.op === 'configure').pop()!.arg).toMatchObject({ enabled: true, reminder: '06:50', deadman: '08:40' })
+  })
+
+  it('系统里的设置晚读回来：用户已经改过的不被盖掉', async () => {
+    const mem = memoryReminders(undefined, true)
+    await mem.configure({ enabled: false, reminder: '06:00', deadman: '08:00' })
+    let release!: () => void
+    const late = new Promise<void>((res) => (release = res))
+    // 读回来的是用户改动之前的那份（原生一侧读到的旧值），晚到
+    const before = await mem.status()
+    const r: Reminders = { ...mem, status: async () => (await late, before) }
+    show({ reminders: r })
+    await settle()
+    fireEvent.change(screen.getByTestId('reminder-time'), { target: { value: '07:20' } })
+    await settle()
+    await act(async () => release())
+    await settle()
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('07:20')
   })
 })
