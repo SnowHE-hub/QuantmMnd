@@ -102,7 +102,7 @@ _PNL_TAIL = re.compile(r"(?<![A-Za-z0-9_])p&l$", re.IGNORECASE)
 _AMOUNT_LABEL_CN = tuple(w for w in _MONEY_BEFORE.pattern.split("|") if w not in _POSITION_CN) + _LABEL_MORE_CN
 _AMOUNT_LABEL_EN = (ENG_MONEY - _POSITION_EN) | _LABEL_MORE_EN
 # 29.7.7：比标签之前先把这些繁体字逐字换成简体（一对一，长度不变）
-_TRAD = str.maketrans("額資餘淨凈義賬帳帐戶頭倉規總產産現證價虧損貸負債錢計潤", "额资余净净义账账账户头仓规总产产现证价亏损贷负债钱计润")
+_TRAD = str.maketrans("額資餘淨凈義賬帳帐戶頭倉規總產産現證價虧損貸負債錢計潤買賣値幣購減", "额资余净净义账账账户头仓规总产产现证价亏损贷负债钱计润买卖值币购减")   # 29.10.1 补 買賣値幣購減
 _CUR_SYMBOLS = tuple("$¥" + _SYM)
 _CUR_WORDS = frozenset(("rmb|cny|usd|hkd|" + _CODES.lower()).split("|"))
 # 29.7.2：冒号编号的例外只给 margin:<代码>:<YYYY-MM-DD>（真实数据里的证据编号 tushare:margin:002079.SZ:2026-10-26）
@@ -115,7 +115,13 @@ _CODE_UNIT = re.compile(rf"\s*(?:(?P<sym>[$¥{_SYM}])|(?P<cn>{'|'.join(_CN_UNITS
                         rf"|(?P<code>(?i:RMB|CNY|USD|HKD)|{_CODES})(?![A-Za-z0-9_]))")
 _UNIT_TAIL = ("左右", "上下", "以上", "以下", "以内", "整", "多", "钱")
 # 29.9.1：中文货币单位后面紧跟这些金额用语也算边界（600519.SH 元的仓位、元买入、美元等值、港币计价、人民币现金）；股手份张、英文单位不加
-_UNIT_TAIL_AMOUNT = ("的", "买", "卖", "等值", "计价", "现金", "仓位", "资金", "市值")
+# 29.10.2：扩大为第 3 条全部中文资金词、29.7.8 的 6 个词、几个动词，加原来的 9 个
+_UNIT_TAIL_AMOUNT_29_9 = ("的", "买", "卖", "等值", "计价", "现金", "仓位", "资金", "市值")
+_UNIT_TAIL_VERBS = ("购入", "建仓", "加仓", "减仓", "价值", "面值", "总市值", "之", "计")
+_UNIT_TAIL_AMOUNT = tuple(sorted(set(_UNIT_TAIL_AMOUNT_29_9 + tuple(_MONEY_BEFORE.pattern.split("|")) + _LABEL_MORE_CN + _UNIT_TAIL_VERBS),
+                                 key=lambda w: (-len(w), w)))
+_UNIT_WINDOW = 16                                                  # 29.10.1：间隔之后取这么多个字繁转简，再认单位和边界
+_BARE_SHARE = re.compile(r"[份张張]")                               # 29.10.4：裸数只隔空白时，第 5、13 条管不到的数量单位
 # 29.7.3：代码后面的数量单位（股、手、份、张），同样要落在边界上：“600519.SH 股价上涨”“手续费”“张江高科”不算
 _SHARE_UNIT = re.compile(r"\s*(?:万股|亿股|千股|百股|万手|萬股|億股|股|手|份|张|張)")
 _SHARE_TAIL = ("左右", "上下", "以上", "以下", "以内", "整")
@@ -183,16 +189,18 @@ def _currency_unit_after_code(t: str, e: int, need_separator: bool = False) -> b
     货币单位（元、万元、块、CNY、RMB 这类，事后改动 29.2；千、百，29.8.3），数量单位（股、手、份、张，29.7.3），
     英文量级和货币词、小写的货币代码（29.8.3）。"""
     p = _unit_gap_end(t, e)
-    if need_separator and not t[e:p].strip():                    # 裸数只隔空白接单位：原有规则把“数 + 单位”整段处理，这里不重复（29.8.4）
-        return False
-    m = _CODE_UNIT.match(t, p)
-    if m and (m.group("cn") is None or _unit_boundary(t, m.end(), _UNIT_TAIL + _UNIT_TAIL_AMOUNT, alnum=True)):
+    w = t[p:p + _UNIT_WINDOW].translate(_TRAD)                    # 单位和用语这一侧也繁转简，一对一，位置不变（29.10.1）
+    if need_separator and not t[e:p].strip():                    # 裸数只隔空白接单位：股、手、元、万这些由第 5、13 条整段处理（29.8.4），
+        m = _BARE_SHARE.match(w)                                 # 份、张那两条管不到，这里补上（29.10.4）
+        return bool(m) and _unit_boundary(w, m.end(), _SHARE_TAIL)
+    m = _CODE_UNIT.match(w)
+    if m and (m.group("cn") is None or _unit_boundary(w, m.end(), _UNIT_TAIL + _UNIT_TAIL_AMOUNT, alnum=True)):
         return True
-    m = _SHARE_UNIT.match(t, p)
-    if m and _unit_boundary(t, m.end(), _SHARE_TAIL):
+    m = _SHARE_UNIT.match(w)
+    if m and _unit_boundary(w, m.end(), _SHARE_TAIL):
         return True
-    m = _WORD_UNIT.match(t, p)
-    return bool(m) and _unit_boundary(t, m.end(), ())
+    m = _WORD_UNIT.match(w)
+    return bool(m) and _unit_boundary(w, m.end(), ())
 
 
 def _suffixed_code_end(t: str, m: re.Match) -> int | None:
@@ -260,19 +268,43 @@ def _codes_before_magnitude(t: str) -> list[tuple[int, int]]:
         p = _GAP.match(t, v).end()
         if p < len(t) and t[p] in _MAGNITUDE and (AMOUNT_RE.match(t, p) or EXTRA_RE.match(t, p)):
             out.append((m.start(), v))
+    for m in _NODOT.finditer(t):                                 # 不带点的 600519SH 万元人民币（29.10.7 第 1 条）
+        p = _GAP.match(t, m.end()).end()
+        if p < len(t) and t[p] in _MAGNITUDE and (AMOUNT_RE.match(t, p) or EXTRA_RE.match(t, p)):
+            out.append((m.start(), m.end()))
     return out
 
 
+def _amount_starts_here(t: str, p: int) -> bool:
+    """从 p 起是金额：只拿 p 起的那一段单独匹配，不受前面紧贴的后缀字母影响（29.10.7 第 2 条：600519.SH1 EUR）。"""
+    seg = t[p:p + 64]
+    return bool(AMOUNT_RE.match(seg) or EXTRA_RE.match(seg))
+
+
 def _codes_glued_to_amount(t: str) -> list[tuple[int, int]]:
-    """只给脱敏用（29.9.2）：6 位数 + “点 + 字母”后面紧贴着数字，从这个数字起是金额（600519.SH1 元、600519.SH5万元）：
-    这个数连“点 + 字母”一起遮。总检查不变（后面的金额本来就命中）。"""
+    """6 位数 + “点 + 字母”（或不带点的 SH、SZ、BJ）后面紧贴着数字，从这个数字起是金额（600519.SH1 元、600519.SH5万元、600519SH1元）：
+    这个数连字母一起遮（29.9.2、29.10.3）。29.10.7 起也进总检查（big_numbers）。"""
     out = []
     for m in _BIG5.finditer(t):
         d = m.group(0)
         x = _GLUED_SUFFIX.match(t, m.end()) if len(d) == 6 and d.isascii() and d.isdigit() else None
-        if x and (AMOUNT_RE.match(t, x.end()) or EXTRA_RE.match(t, x.end())):
+        if x and _amount_starts_here(t, x.end()):
             out.append((m.start(), x.end()))
-    return out
+    for m in _NODOT_GLUED.finditer(t):                          # 不带点的 600519SH1元（29.10.3 第 2 条）
+        if _amount_starts_here(t, m.end()):
+            out.append((m.start(), m.end()))
+    return sorted(out)
+
+
+# 29.10.3 第 2 条：不带点的 600519SH（交易所字母不是十六进制字母，不会撞上哈希）
+_NODOT = re.compile(r"(?<![A-Za-z0-9_./])\d{6}(?i:sh|sz|bj)(?![A-Za-z0-9_])")
+_NODOT_GLUED = re.compile(r"(?<![A-Za-z0-9_./])\d{6}(?i:sh|sz|bj)(?=\d)")
+
+
+def _nodot_amounts(t: str) -> list[tuple[int, int]]:
+    """不带点的 600519SH：前面紧挨金额标签（29.1）或后面紧跟单位（29.2、29.8.2）时照常算金额，位置连字母一起算（29.10.3）。"""
+    return [(m.start(), m.end()) for m in _NODOT.finditer(t)
+            if _amount_label_before_code(t, m.start(), m.end()) or _currency_unit_after_code(t, m.end())]
 
 
 def _money_in_sentence(t: str, start: int, clause_only: bool = False) -> bool:
@@ -378,7 +410,10 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
             if not eng_money(w.group(0)):                        # 冒号或连字符前是英文资金词（NAV:853492、cash-853492）照常算（事后改动 24.1、24.7）
                 continue                                         # 编号里的一段：2026-11-06、pillars-v4-12345、localhost:12345（冒号见 23.7 第 3 条）
         out.append((s, m.end()))
-    return out
+    extra = _nodot_amounts(t)                                    # 不带点的 600519SH 前后是金额写法（29.10.3）；_BIG5 不会匹配到这种写法，不会重叠
+    starts = {s for s, _ in out}
+    extra += [x for x in _codes_glued_to_amount(t) if x[0] not in starts]   # 后缀紧贴金额也进总检查（29.10.7 第 2 条）
+    return sorted(out + extra) if extra else out
 
 
 def amount_hit(text: str) -> bool:
@@ -460,14 +495,16 @@ def scrub(text):
     t = _drop_invisible_next_to_digits(text)
     before_magnitude = _codes_before_magnitude(t)                # 600519.SH 百万元、万元人民币：数字和后面的量级一起遮（29.7.1）
     seen = len(before_magnitude)
-    for s, e in sorted(set(suffixed_amounts(t)) | set(before_magnitude) | set(_bare_unit_amounts(t)) | set(_codes_glued_to_amount(t)),
-                       reverse=True):                            # 先遮带后缀的金额（29）：不然只遮掉“万元”，数字留下；后缀紧贴金额（29.9.2）
+    glued = _codes_glued_to_amount(t)
+    for s, e in sorted(set(suffixed_amounts(t)) | set(before_magnitude) | set(_bare_unit_amounts(t)) | set(glued) | set(_nodot_amounts(t)),
+                       reverse=True):                            # 先遮带后缀的金额（29）：不然只遮掉“万元”，数字留下；后缀紧贴金额（29.9.2）；不带点（29.10.3）
         t = t[:s] + MASK + t[e:]
     t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, t))
     for s, e in reversed(big_numbers(t)):
         t = t[:s] + MASK + t[e:]
-    if seen < len(_codes_before_magnitude(normalize(text))):     # 归一化之后才看得出来的（全角、中间夹着不可见字符）：整段换掉
-        return MASK
+    n = normalize(text)
+    if seen < len(_codes_before_magnitude(n)) or len(glued) < len(_codes_glued_to_amount(n)):
+        return MASK                                              # 归一化之后才看得出来的（全角、中间夹着不可见字符）：整段换掉（29.7.13 第 2 条；29.10.3 第 1 条）
     return MASK if amount_hit(t) else t
 
 
