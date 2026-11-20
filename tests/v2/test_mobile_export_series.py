@@ -1228,7 +1228,20 @@ def test_failing_to_add_the_health_sentence_does_not_stop_the_export(world, monk
 
 
 # ---------------------------------------------------------------------------- 增补 E：导出包里其余几处异常类型名
-@pytest.mark.parametrize("what", ["stock_doc", "pillars", "regime", "charts", "all"])
+FREEZE_CANARY = "FileNotFoundError: [Errno 2] No such file or directory: '/home/lenovo/judge_canary/brain_memo.json'"   # Judge j6_probe 的写法
+
+
+def _set_freeze_reason(paths, reasons: dict) -> None:
+    """改账本 status.json 里几段的冻结原因（冻结任务原样写进去的文字）。"""
+    p = paths.data_root / "v2/decision_ledger/status.json"
+    st = json.loads(p.read_text(encoding="utf-8"))
+    for sec, why in reasons.items():
+        st["sections"].setdefault(sec, {"status": "missing", "at": None})
+        st["sections"][sec] |= {"status": "missing", "reason": why}
+    p.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize("what", ["stock_doc", "pillars", "regime", "charts", "ledger", "all"])
 def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(world, monkeypatch, what):
     """增补 E4：各种注入异常的情形下，导出目录下每一个文件都搜不到异常类型名和异常消息；类型名只在 run_export 的结果（导出日志）里。
 
@@ -1236,7 +1249,9 @@ def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(
     """
     def boom(*a, **k):
         raise ZeroDivisionError("987654.32 金丝雀账户甲 /home/x")
-    parts = {"stock_doc", "pillars", "regime", "charts"} if what == "all" else {what}
+    parts = {"stock_doc", "pillars", "regime", "charts", "ledger"} if what == "all" else {what}
+    if "ledger" in parts:                                             # 增补 F（Judge P2-3）：冻结任务把“类型名: 消息（带路径）”写进了 status.json
+        _set_freeze_reason(world, {"brain": FREEZE_CANARY})
     if "stock_doc" in parts:
         real = build._stock_doc
 
@@ -1261,7 +1276,8 @@ def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(
     for name in {x.split()[-1] for x in logged}:                     # 每个记下的类型名（包括不以 Error 结尾的，比如 pyarrow 的 ArrowInvalid）都不在任何文件里
         assert name not in blob, name
     assert "987654" not in blob and "/home/x" not in blob and "金丝雀账户甲" not in blob
-    want = []                                                         # 顺序：态势标签（make_ctx）、四维评分、个股详情
+    assert "judge_canary" not in blob and "Errno" not in blob and "/home/" not in blob and "No such file" not in blob
+    want = []                                                         # 顺序：态势标签（make_ctx）、四维评分、个股详情、账本冻结（ops/health.json 最后生成）
     if "regime" in parts:
         want.append("态势标签 ZeroDivisionError")
         step = {s["id"]: s for s in doc(world, "ops/health.json")["data"]["steps"]}["regime"]
@@ -1277,9 +1293,83 @@ def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(
         want.append("个股详情 600109.SH LookupError")
         s = stock(world, "600109.SH")
         assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR == "这只股票的数据生成时出了错，暂时不显示；别的票不受影响"
+    if "ledger" in parts:
+        want.append("账本冻结 brain FileNotFoundError")
+        step = {s["id"]: s for s in doc(world, "ops/health.json")["data"]["steps"]}["ledger_freeze"]
+        assert step["reason"] == "3/4 段冻结。brain：" + build.FREEZE_ERROR and build.FREEZE_ERROR == "这一段冻结时出了错，详情见电脑上的日志"
+        assert step["detail"]["sections"]["brain"]["reason"] == build.FREEZE_ERROR
     assert res["export_errors"] == want
     assert (res["chart_errors"] != []) is ("charts" in parts)
     for sentence in (build.REGIME_ERROR, build.PILLARS_ERROR, build.STOCK_ERROR):
+        assert find_violation({"x": sentence}) is None and not re.search(r"[A-Za-z_/]", sentence)
+
+
+def test_judge_j6_probe_a_freeze_error_with_a_path_never_reaches_ops(tmp_path):
+    """增补 F2（Judge P2-3 的复现，j6_probe.py 的场景，只用合成数据）：冻结任务把“类型名: 消息（带路径）”写进 status.json，
+    ops/ 下所有文件里都没有类型名、消息和路径；类型名只进 export_errors。"""
+    w = make_world(tmp_path)
+    _set_freeze_reason(w, {"brain": FREEZE_CANARY})
+    res = run_export(w, cal=Calendar(LONG), clock=lambda: NOW)
+    assert res["published"] and res["blocked"] == [] and res["export_errors"] == ["账本冻结 brain FileNotFoundError"]
+    ops = w.out_root / D / "ops"
+    files = sorted(p for p in ops.rglob("*") if p.is_file())
+    assert any(p.name == "health.json" for p in files)
+    for p in files:
+        s = p.read_text(encoding="utf-8", errors="replace")
+        for bad in ("FileNotFoundError", "Errno", "No such file", "judge_canary", "/home/"):
+            assert bad not in s, (p.name, bad)
+        assert TYPE_NAME.search(s) is None, p.name
+    assert_no_type_name_in_any_exported_file(w.out_root)
+
+
+def _freeze_literals() -> list[str]:
+    """从 decision_ledger/freeze.py 源码里取出 missing(...) 的字符串字面量（f-string 的占位原样留着）。"""
+    from quantmind.v2.decision_ledger import freeze
+    text = Path(freeze.__file__).read_text(encoding="utf-8")
+    return re.findall(r'missing\(f?"([^"]*)"', text)
+
+
+def test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences(world):
+    """增补 F1、F2：status.json 里的冻结原因，只有冻结任务自己的已知句子原样显示（reason 和 detail 两处）；别的一律换成固定的人话，
+    原文只记类型名进 export_errors。白名单要认得 freeze.py 里的每一句字面量。"""
+    sample = {"{d}": D, "{rep.get('as_of')}": PREV, "{memo.get('as_of')}": "None", "{where}": "（claude_root 根）"}
+    known, errors = [], []
+    for lit in _freeze_literals():
+        if "{type(" in lit or "{e}" in lit:
+            errors.append(lit)                                         # “类型名: 消息”：不许原样显示
+            continue
+        s = lit
+        for k, v in sample.items():
+            s = s.replace(k, v)
+        assert "{" not in s, lit                                       # freeze.py 新加了别的占位：先补样例和白名单
+        known.append(s)
+    assert len(known) == 9 and errors == ["{type(e).__name__}: {e}"]
+    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
+    cases = {f"known_{chr(97 + i)}": (s, build.FREEZE_NO_REGIME if s.startswith(build.FREEZE_NO_REGIME + "：") else s) for i, s in enumerate(known)}
+    cases["s_notes"] = ("盘前计划还没有当日态势：备注里有 /home/x 和 ValueError", build.FREEZE_NO_REGIME)
+    cases["s_also_where"] = (f"brain_memo 的 as_of 是 {PREV}，不是 {D}", f"brain_memo 的 as_of 是 {PREV}，不是 {D}")
+    bad = {"b_exc": (FREEZE_CANARY, build.FREEZE_ERROR, "FileNotFoundError"),
+           "b_privacy": ("文字里有金额，不能写进账本：规模 30万元", build.FREEZE_OTHER, "原因不在已知句子里"),         # PrivacyError 的 str(e)
+           "b_lookup": ("'paper_a' 没有持仓诊断", build.FREEZE_OTHER, "原因不在已知句子里"),                          # LookupError 的 str(e)
+           "b_old": ("大脑当天没有运行", build.FREEZE_OTHER, "原因不在已知句子里"),                                      # 旧措辞
+           "b_masked": (f"没有 formal/{D}/report.json（当天正式日报没生成）■", build.FREEZE_OTHER, "原因不在已知句子里"),
+           "b_prefix": (f"没有 {D} 的否决表 /home/x", build.FREEZE_OTHER, "原因不在已知句子里"),                          # 前缀对、后面多了东西
+           "b_asof": (f"report.json 的 as_of 是 /home/x，不是 {D}", build.FREEZE_OTHER, "原因不在已知句子里")}
+    secs = {k: {"status": "missing", "at": None, "reason": v[0]} for k, v in cases.items()} | {k: {"status": "missing", "at": None, "reason": v[0]} for k, v in bad.items()}
+    secs["Bad Key: /home/x"] = {"status": "missing", "at": None, "reason": FREEZE_CANARY}
+    st = {"decision_date": D, "all_ok": False, "n_ok": 0, "n_sections": len(secs), "sections": secs, "chain": {"verify_ok": True}}
+    step = build.ledger_step(ctx, st)
+    det = step["detail"]["sections"]
+    for k, (_raw, shown) in cases.items():
+        assert det[k]["reason"] == shown and f"{k}：{shown}" in step["reason"], k
+    for k, (_raw, shown, _t) in bad.items():
+        assert det[k]["reason"] == shown and f"{k}：{shown}" in step["reason"], k
+    assert det["某段"]["reason"] == build.FREEZE_ERROR and "某段：" + build.FREEZE_ERROR in step["reason"] and "Bad Key" not in json.dumps(step)
+    assert sorted(ctx.export_errors) == sorted([f"账本冻结 {k} {t}" for k, (_r, _s, t) in bad.items()] + ["账本冻结 某段 FileNotFoundError"])
+    out = json.dumps(step, ensure_ascii=False)
+    for leak in ("/home/", "Errno", "30万", "ValueError", "FileNotFoundError", "■", "'paper_a'"):
+        assert leak not in out, leak
+    for sentence in (build.FREEZE_ERROR, build.FREEZE_OTHER, build.FREEZE_NO_REGIME):
         assert find_violation({"x": sentence}) is None and not re.search(r"[A-Za-z_/]", sentence)
 
 

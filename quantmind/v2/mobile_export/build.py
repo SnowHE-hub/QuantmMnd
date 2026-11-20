@@ -144,13 +144,50 @@ def _quota(st: dict | None) -> dict | None:
             "cap_stopped": bool(st.get("cap_stop")), "breach": bool(st.get("breach"))}
 
 
+# 冻结任务（decision_ledger/freeze.py）会写的已知原因（S1 增补 F1）。整句匹配才原样显示；别的（异常的类型名和消息、路径、旧措辞……）
+# 一律换成下面两句固定的人话之一，原文不下发；这是白名单，不是“像不像异常”的黑名单
+_DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+FREEZE_REASONS = tuple(re.compile(p) for p in (
+    rf"\A没有 formal/{_DAY}/report\.json（当天正式日报没生成）\Z",
+    rf"\Areport\.json 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z",
+    rf"\A没有 {_DAY} 的否决表\Z",
+    rf"\A没有 research/daily/{_DAY}/brain_memo\.json（大脑当天没有运行）\Z",
+    rf"\Abrain_memo(?:（[A-Za-z0-9_-]{{1,40}} 根）)? 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z",
+    rf"\A没有 {_DAY} 的四维评分，盘前计划生成不了候选\Z",
+    rf"\A{_DAY} 既没有态势标注也没有四维评分\Z",
+    rf"\A没有 formal/{_DAY}/report\.json，无法确定纸面账户\Z"))
+FREEZE_NO_REGIME = "盘前计划还没有当日态势"            # 原句后面跟着计划里的备注，备注不可控：只显示这半句
+FREEZE_ERROR = "这一段冻结时出了错，详情见电脑上的日志"
+FREEZE_OTHER = "这一段没有冻结，原因见电脑上的日志"
+_EXC_HEAD = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]{0,60}):")      # freeze.py 出错时写“类型名: 消息”
+_SECTION_KEY = re.compile(r"\A[a-z_]{1,20}\Z")
+
+
+def freeze_reason(ctx: Ctx, section, text):
+    """status.json 里一段的冻结原因 → 导出里显示的原因（S1 增补 F1）。不在已知句子里的，原文只记类型名进 ctx.export_errors。"""
+    if text is None:
+        return None
+    if isinstance(text, str):
+        if any(p.match(text) for p in FREEZE_REASONS):
+            return text
+        if text.startswith(FREEZE_NO_REGIME + "："):
+            return FREEZE_NO_REGIME
+    m = _EXC_HEAD.match(text) if isinstance(text, str) else None
+    name = section if isinstance(section, str) and _SECTION_KEY.match(section) else "某段"
+    ctx.export_errors.append("账本冻结 " + name + " " + (m.group(1) if m else "原因不在已知句子里"))
+    return FREEZE_ERROR if m else FREEZE_OTHER
+
+
 def ledger_step(ctx: Ctx, st: dict | None) -> dict:
     if st is None:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason="读不到账本的 status.json")
     secs = st.get("sections") or {}
+    label = {k: k if isinstance(k, str) and _SECTION_KEY.match(k) else "某段" for k in secs}           # 段名显示前也查一遍
+    shown = {k: freeze_reason(ctx, label[k], v.get("reason")) for k, v in secs.items()}          # 两处（reason、detail）用同一份
     detail = {"decision_date": st.get("decision_date"), "n_ok": st.get("n_ok"), "n_sections": st.get("n_sections"), "drift": st.get("drift") or [],
               "any_backfilled": st.get("any_backfilled"), "verify_ok": (st.get("chain") or {}).get("verify_ok"), "run_at": st.get("run_at"),
-              "sections": {k: {a: v.get(a) for a in ("status", "at", "backfilled", "reconstructed", "n_items", "reason")} for k, v in secs.items()}}
+              "sections": {label[k]: {a: v.get(a) for a in ("status", "at", "backfilled", "reconstructed", "n_items")} | {"reason": shown[k]}
+                           for k, v in secs.items()}}
     if st.get("decision_date") != ctx.d:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason=f"账本还没有冻结 {ctx.d}（冻结在夜间生产之后单独运行）",
                      last_available=st.get("decision_date"), detail=detail)
@@ -159,7 +196,7 @@ def ledger_step(ctx: Ctx, st: dict | None) -> dict:
         return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason="账本自己的链校验没有通过", detail=detail)
     bad = sorted(k for k, v in secs.items() if v.get("status") != "ok")
     if not st.get("all_ok"):
-        why = "；".join(f"{k}：{secs[k].get('reason') or '未冻结'}" for k in bad) or "有段没有冻结"
+        why = "；".join(f"{label[k]}：{shown[k] or '未冻结'}" for k in bad) or "有段没有冻结"
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", arrived_at=at, reason=f"{st.get('n_ok')}/{st.get('n_sections')} 段冻结。{why}", detail=detail)
     return _step(ctx, "ledger_freeze", "账本冻结", "ok", arrived_at=at, detail=detail)
 

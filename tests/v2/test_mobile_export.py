@@ -170,7 +170,8 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
         ok = {"status": "ok", "at": iso(FROZEN), "backfilled": False, "reconstructed": False, "n_items": 1}
         _w(led / "status.json", {"run_at": iso(FROZEN), "decision_date": D, "all_ok": False, "n_ok": 3, "n_sections": 4, "any_backfilled": False,
                                  "sections": {"paper_orders": ok, "veto": ok, "premarket": ok,
-                                              "brain": {"status": "missing", "at": iso(FROZEN), "reason": "大脑当天没有运行"}},
+                                              "brain": {"status": "missing", "at": iso(FROZEN),
+                                                        "reason": f"没有 research/daily/{D}/brain_memo.json（大脑当天没有运行）"}},     # freeze.py 的原句（S1 增补 F）
                                  "drift": ["premarket"], "chain": {"n": 5, "verify_ok": True}, "views": {"n": 0}})
     for p in (tmp / "prod").rglob("*"):
         if p.is_file():
@@ -1468,7 +1469,8 @@ def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, 
         return real(rec, fail)
     monkeypatch.setattr(build, "_pillar_block", flaky)
     _scores_with(world, "600109.SH", industry_sw_l1="炸")
-    assert export(world)["published"]
+    assert (res := export(world))["published"]
     s = doc(world, "research/stock_600109_sh.json")
     assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR and exc.__name__ not in json.dumps(s, ensure_ascii=False)
+    assert res["export_errors"] == [f"个股详情 600109.SH {exc.__name__}"]                   # 类型名进了导出日志（S1 增补 F3，Judge P3-N）
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"

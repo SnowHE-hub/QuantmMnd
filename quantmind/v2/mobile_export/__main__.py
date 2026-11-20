@@ -34,8 +34,9 @@ def run_export(paths: src.Paths, *, cal: Calendar | None = None, clock: Callable
                dry_run: bool = False, code_version: str | None = None) -> dict:
     """导出一次。开关由调用方（命令行）判断；这里只管生成和发布。
 
-    结果里的 chart_errors、export_errors：图表序列和导出别处出错的地方（只有异常类型名）。命令行把整个结果打印到标准输出，即电脑上的导出日志；
-    不写进导出目录。整次导出失败时 last_run.json 的 error 是类型名：这个文件只留在电脑上，网关不下发它，也不转发 error（S1 增补 E3）。
+    结果里的 chart_errors、export_errors：图表序列和导出别处出错的地方（只有异常类型名；export_errors 也收账本冻结原因不在已知句子里的段，
+    S1 增补 F）。命令行把整个结果打印到标准输出，即电脑上的导出日志；不写进导出目录。整次导出失败时 last_run.json 的 error 是类型名：
+    这个文件只留在电脑上，网关不下发它，也不转发 error（S1 增补 E3）。
     """
     paths.check()
     cal = cal or src.load_calendar(paths)

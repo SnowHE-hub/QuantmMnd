@@ -215,9 +215,9 @@
 - **记分牌**：一条横向轨道，长度是 `total`。`matured` 画实心，`elapsed` 画浅色（已经过去但标签还没到期的那一截），`looks[].at` 处画刻度，标 `K = k` 和 `due`；`min_periods` 处画一个不同样式的小刻度。旁边写“第 `elapsed` 期 / 共 `total` 期，已到期 `matured` 期；下一个看点 `next_look.due`”。ENS63 的 `due` 现在都是空（日历够不着），写“日期待定”。
 - 三块都可能是 `null`：这时不画图，把 `*_note` 原样显示出来。
 
-## 9. 出错信息的去处（整个导出，预登记增补 E）
+## 9. 出错信息的去处（整个导出，预登记增补 E、F）
 
-原则：**异常类型名、异常消息一律不进任何可能下发到手机的文件，只进电脑上的导出日志。** `judge/`、`research/`、`ops/` 三棵树都会经网关原样下发。
+原则：**异常类型名、异常消息一律不进任何可能下发到手机的文件，只进电脑上的导出日志。** `judge/`、`research/`、`ops/` 三棵树都会经网关原样下发。这条原则既管导出自己出的错，也管从上游原样抄进来的文字（目前唯一的一处是账本冻结的原因，见表里倒数第二行，预登记增补 F）。
 
 | 出错的地方 | 导出文件里写的（给人看） | 类型名去哪里 |
 |---|---|---|
@@ -225,8 +225,10 @@
 | 一只票的个股详情（`build.py` `stock_docs`） | `research/stock_<代码>.json` 的 `reason`：“这只股票的数据生成时出了错，暂时不显示；别的票不受影响” | `export_errors`：“个股详情 <代码> <类型>” |
 | 当日四维评分文件读不出来（`read_pillars`） | `research/stocks.json` 的 `pillars_reason` 和各只票的 `pillars_reason`：“四维评分文件读不出来，四维拆解暂时不显示” | `export_errors`：“四维评分 <类型>” |
 | 态势标签读不出来（`make_ctx`） | `ops/health.json` 那一步的 `reason`：“读取态势标签时出了错，详情见电脑上的导出日志”；`judge/regime.json` 照旧是“读取态势标签时出错” | `export_errors`：“态势标签 <类型>” |
+| 账本冻结某一段没有冻结（上游 `decision_ledger/freeze.py` 写进 `status.json` 的原因，`build.ledger_step` 抄过来） | `ops/health.json` 的 `steps[ledger_freeze].reason`（“3/4 段冻结。<段>：<原因>”）和 `detail.sections.<段>.reason`：原因是冻结任务自己的已知句子（`build.FREEZE_REASONS`，整句匹配）才原样显示；“盘前计划还没有当日态势：<备注>”只显示前半句；别的一律换成“这一段冻结时出了错，详情见电脑上的日志”（原文是“类型名: 消息”的写法）或“这一段没有冻结，原因见电脑上的日志”。段名不合规写“某段” | `export_errors`：“账本冻结 <段> <类型>”，或“账本冻结 <段> 原因不在已知句子里”。原文不记 |
 | 整次导出失败（`__main__.py`） | 不发布，导出目录下的快照不变 | 标准错误一行“导出出错，没有发布：<类型>”；输出根目录的 `last_run.json` 的 `error` |
 
 - `chart_errors`、`export_errors` 都只有类型名，不带异常消息；各自最多 20 条，超出的合成一条“另有 N 处”；没有出错时是空列表。命令行 `run` 把整个结果打印到标准输出，`qmm-export.service`（和 `scripts/v2/mobile_export.sh`）把它记进电脑上的导出日志。
 - **`last_run.json` 只留在电脑上。** 它在输出根目录，不在任何一代快照里；网关能读文件的路由只到 `_gen/<日>/<代>/` 下的四棵树，够不到它。网关的 `/m/v1/sync/latest` 会读它，但只把 `finished_at`、`rc`、`published`、`unchanged`、`data_date` 五个键放进 `last_export`（只给站长），**不转发 `error`**。客户端没有读它的代码。测试 `test_last_run_json_stays_on_the_computer_and_the_gateway_never_forwards_its_error` 钉住这两点。以后谁要把 `error` 也转发出去，要先把它换成固定的人话。
-- 测试 `test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks` 在上面前四种情形各注入一次异常、再四种同时注入，导出目录下每一个文件都搜不到 `\w*(?:Error|Exception)`，也搜不到记下的任何类型名和异常消息里的金丝雀；`test_exception_type_names_in_the_export_package_only_go_to_the_export_log` 扫整个 `mobile_export` 包的源码，取类型名的地方只能进出错清单、导出日志或 `last_run.json`。
+- 账本冻结的原因用白名单，不用“像不像异常”的判断：已知句子是按 `freeze.py` 现在的文字列的，冻结任务的已知句子里本来就有相对路径（例如“没有 formal/<日>/report.json…”），这些原样显示。测试 `test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences` 从 `freeze.py` 源码里取出全部字面量逐条核对白名单；`freeze.py` 以后新加一句而这里没跟上时测试变红，那一句在补进白名单之前显示成固定的人话，不会泄露。
+- 测试 `test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks` 在上面前五种情形（含账本冻结原因是“类型名: 消息（带路径）”）各注入一次、再五种同时注入，导出目录下每一个文件都搜不到 `\w*(?:Error|Exception)`，也搜不到记下的任何类型名和异常消息里的金丝雀；`test_exception_type_names_in_the_export_package_only_go_to_the_export_log` 扫整个 `mobile_export` 包的源码，取类型名的地方只能进出错清单、导出日志或 `last_run.json`。
