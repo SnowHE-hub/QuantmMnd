@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { IconAlert, IconCheck, IconChevronLeft, IconChevronRight, IconClock, IconCross, IconInbox, IconInfo, IconOffline } from './icons'
 import { haptic } from '../app/haptics'
+import { useBackLayer } from '../app/backstack'
 
 // 通用组件（设计第二轮，规格第 3 节）。尺寸、颜色、圆角都来自设计令牌。
 // 规矩：一页最多一种实心按钮、最多一条横幅；一切可点元素的可点区域不小于 44×44；
@@ -59,6 +60,8 @@ export function Sheet({ title, onClose, children, testId = 'sheet', ok = '知道
   const box = useRef<HTMLDivElement | null>(null)
   const close = useRef(onClose)
   close.current = onClose
+  // 系统返回键先关弹层（P3-5、规格 6.5、M7）
+  useBackLayer(() => close.current())
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     box.current?.focus()

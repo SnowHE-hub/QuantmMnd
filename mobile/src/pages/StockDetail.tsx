@@ -12,6 +12,7 @@ import { featureName, shown } from '../copy/display'
 import { load, readDoc, type Bundle, type Clock } from '../data/snapshot'
 import { StockPricesCard } from '../components/stockchart'
 import { stockFileOf, stockIndex } from '../data/stocks'
+import { useBackLayer } from '../app/backstack'
 
 // 个股详情（产品方案 5.2；后端 B5 的 research/stock_<代码>.json）。
 // 批次 1 只做三件事：固定的二级页顶栏（返回、名称、第二行代码）、新令牌、按规格 4.14.1 换文字。
@@ -226,6 +227,8 @@ export function StockDetail({
   status?: SysStatus
   onStatus?: () => void
 }) {
+  // 系统返回键在二级页回上一级（P3-5、规格 6.5）；详情里再打开的弹层叠在上面，先关弹层
+  useBackLayer(onBack)
   const doc = load<StockDoc>(bundle, clock, 'research', stockFileOf(ticker), vStockDoc)
   // D24：横轴用快照里的交易日历（块里没有合规的 td 时）
   const calendar = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCalendar)?.env.data?.days ?? null
