@@ -323,8 +323,13 @@ python -m quantmind.v2.decision_ledger verify                        # 输出多
   - 12:41 生产又起了一个补跑（`daily_shadow.sh 2026-11-19 2026-11-18`），到 15:17 已结束；主链的修改时间仍是 11:20，这次补跑没有写账本。
   - 这次的单元在 12:41 碰到这个补跑，按脚本规则停下，等生产空闲两分钟后才复制账本、开跑。
   - r4x 仍只到 11-17：那是 2.14 定下的 15 天集合，11-18 的冻结是补的，这次没有加进重放。
+- **加做的 16 天冻结重放（r5x，主控 11-20 要求，预登记 29.9.4，单独记录，不改上面 13 天、15 天的数字）**：15 天加 11-18，时钟钉在 2026-11-20T00:00Z。
+  - 账本副本是 11-20 17:54 新复制的 `orig5`：复制前确认没有生产任务在跑，复制前后核对了生产目录。主链 89 条、回放链 33 条，和 15:17 的 `orig4` 完全相同。
+  - verify 两边都是 ok、errors 空，head 相同。
+  - 重放代码版本 `3127911`、`df2ff1b` 各一遍，`7e359c1` 对 `da76c5d`：16 天退出码逐日相同（都是 3），两份账本目录 56 个文件**逐字节相同**（80 条记录，2195549 字节，3529 个条目，46 处“〔已隐去〕”），逐字段差异 0。
+  - 生产账本几个文件的修改时间、大小前后相同。输出 `p29fix/out/replay_r5x.log`，脚本 `~/c3_scratch/p29h_r5.sh`。
 
-脚本和输出在仓库外：`~/c3_scratch/p29h_{cmp4,b2,b_inner,waitprod}.sh`、`~/c3_scratch/p29h_mutfix3.py`，输出 `~/c3_scratch/p29fix/out/{cmp_all.r4,probe_leak.r4,mut_r4,replay_r4,replay_r4x}.*`、`p29fix/reg/junit_new4.xml`，账本副本 `~/c3_scratch/p29fix/led/orig4`。
+脚本和输出在仓库外：`~/c3_scratch/p29h_{cmp4,b2,b_inner,waitprod,r5}.sh`、`~/c3_scratch/p29h_mutfix3.py`，输出 `~/c3_scratch/p29fix/out/{cmp_all.r4,probe_leak.r4,mut_r4,replay_r4,replay_r4x,replay_r5x}.*`、`p29fix/reg/junit_new4.xml`，账本副本 `~/c3_scratch/p29fix/led/{orig4,orig5}`。
 
 ## 3. 没有实现的（口径不变，见增补 W15.7）
 
