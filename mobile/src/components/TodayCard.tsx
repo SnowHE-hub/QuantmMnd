@@ -8,6 +8,7 @@ import { IconClock, IconCross } from './icons'
 import { FALSIFY_OPTIONS } from './RecordSheet'
 import { StockName } from './stock'
 import { Button, CheckMark, Chevron, Sheet, Tag } from './ui'
+import { haptic } from '../app/haptics'
 
 // 今日页的待决定卡（设计第二轮，规格 4.1）。三行：标题和动作标签；一句理由；左边文字按钮、右边主按钮"记录"。
 // 记录流程的数据逻辑（显示回执、编号、撤回倒计时、待发队列、late 判定）不在这里，这里只管怎么画。
@@ -57,6 +58,21 @@ export function didText(did: Did, fraction?: number | null): string {
 }
 
 /**
+ * 记录状态变化时的触感（规格 6.3、6.4）：电脑确认（sent）给成功；离线记下（queued）给轻；被拒（rejected）给警告。
+ * 只在这块挂上以后状态真的变了才给，第一次画出来（例如重开应用时已经是“已记录”）不给；提交那一下（sending）不给
+ */
+function useReceiptHaptic(state: RecordEntry['state']) {
+  const prev = useRef(state)
+  useEffect(() => {
+    if (prev.current === state) return
+    prev.current = state
+    if (state === 'sent') haptic('success')
+    else if (state === 'queued') haptic('light')
+    else if (state === 'rejected') haptic('warning')
+  }, [state])
+}
+
+/**
  * 一条记录现在的状态（规格 6.4、4.14.1）。没被电脑确认之前，不出现"已记录"三个字。
  * 序号、校验码、记在哪条账本不在这里显示（收进决策日志的详情）。
  */
@@ -64,6 +80,7 @@ export function ReceiptBlock({ entry, expectedN, trailing }: { entry: RecordEntr
   const extras = [entry.req.falsify_code ? FALSIFY_OPTIONS.find((o) => o.code === entry.req.falsify_code)?.text : null, entry.req.confidence ? `信心${entry.req.confidence}` : null].filter(Boolean)
   const mine = [didText(entry.req.did, entry.req.fraction), ...extras].join(' · ')
   const bar = 'mt-2.5 flex items-start gap-2 rounded-inner bg-muted px-3 py-2.5 text-t5 text-ink'
+  useReceiptHaptic(entry.state)
 
   if (entry.state === 'sending') {
     return (
@@ -381,7 +398,10 @@ export function TodayCard({
   const disabled = blockedReason !== null && !(canOverride && lateOverride)
   const start = () => {
     if (entry === 'late') setLateOverride(true)
-    if (entry !== 'blocked') setOpen(true)
+    if (entry !== 'blocked') {
+      haptic('light') // 规格 6.3：点“记录”展开
+      setOpen(true)
+    }
   }
   const hasEntries = entries.length > 0
   // 合并卡只记了一部分：服务器的状态写"部分写入"，或者条数自己就对不上。两种都不显示成照做。
@@ -417,6 +437,7 @@ export function TodayCard({
   const drift = card.drift ? <Tag kind="warn">定稿后数据有变</Tag> : null
 
   const pick = (did: Did) => {
+    haptic('light') // 规格 6.3：点三个选项之一
     setAgain(false)
     setOpen(false)
     onPick(card, did)

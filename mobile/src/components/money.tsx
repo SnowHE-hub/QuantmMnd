@@ -1,4 +1,5 @@
 import { compactWan, display, signOf } from '../util/fixed'
+import { haptic } from '../app/haptics'
 
 // 金额的显示（C12，裁决补充 D3'）。
 // - 数值是字符串定点小数，显示只加千分位和符号（util/fixed.ts 的 display），不经过 Number。
@@ -53,7 +54,10 @@ export function EyeButton({ hidden, onToggle }: { hidden: boolean; onToggle: () 
       data-testid="amounts-eye"
       aria-pressed={hidden}
       aria-label={hidden ? '显示金额' : '隐藏金额'}
-      onClick={onToggle}
+      onClick={() => {
+        haptic('light') // 规格 6.3：眼睛切换
+        onToggle()
+      }}
       className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-sub"
     >
       <Eye closed={hidden} />

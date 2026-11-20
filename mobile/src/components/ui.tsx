@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { IconAlert, IconCheck, IconChevronLeft, IconChevronRight, IconClock, IconCross, IconInbox, IconInfo, IconOffline } from './icons'
+import { haptic } from '../app/haptics'
 
 // 通用组件（设计第二轮，规格第 3 节）。尺寸、颜色、圆角都来自设计令牌。
 // 规矩：一页最多一种实心按钮、最多一条横幅；一切可点元素的可点区域不小于 44×44；
@@ -285,7 +286,14 @@ export function TopBar({ titles, current, onSelect, status, onStatus, back }: { 
                 {t.text}
               </h1>
             ) : (
-              <button key={t.id} type="button" data-testid={t.testId} onClick={() => onSelect?.(t.id)} className="inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 font-normal text-faint">
+              <button
+                key={t.id}
+                type="button"
+                data-testid={t.testId}
+                onClick={() => {
+                  haptic('light') // 规格 6.3：顶栏子页切换（当前这一页是标题、不是按钮，点不到这里）
+                  onSelect?.(t.id)
+                }} className="inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 font-normal text-faint">
                 {t.text}
               </button>
             ),

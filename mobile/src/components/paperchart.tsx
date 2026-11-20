@@ -4,6 +4,7 @@ import { md } from '../util/time'
 import { DrawdownBands, ddText, type Band } from './drawdown'
 import { SeriesChart, tradingOrdinals, type ChartSeries, type ReadoutRow, type SeriesColor } from './linechart'
 import { ExampleTag } from './stock'
+import { haptic } from '../app/haptics'
 
 // 纸面净值卡（设计第二轮批次 2.2；规格 5.2、修订 6、修订 7，预登记第 12、13 节）。
 // 只画 paperSeriesOf 给的块（已经过 5.8 的校验）。档位只认 paper_a、paper_b、paper_c 三个键（D23），依次是一档、二档、三档，
@@ -132,7 +133,10 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
             type="button"
             aria-pressed={w === v}
             data-view={w}
-            onClick={() => setView(w)}
+            onClick={() => {
+              if (w !== v) haptic('light') // 规格 6.3：分段控件
+              setView(w)
+            }}
             className={`seg-cell min-h-11 min-w-11 flex-1 rounded-inner text-t4 ${w === v ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub'}`}
           >
             {w === 'all' ? '全部' : TIER_NAME[w]}
