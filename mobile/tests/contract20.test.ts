@@ -21,7 +21,7 @@ function paperHost(series: unknown, note: unknown = S1.paper_short.series_note):
 }
 function stockHost(prices: unknown, note: unknown = '相对窗口第一天的涨跌幅'): Record<string, unknown> {
   return {
-    ticker: '600109.SH',
+    ticker: '688000.SH',
     name: '示例甲',
     decision_date: '2026-11-06',
     on_lists: [],
@@ -104,7 +104,7 @@ function badSeries(label: string, edit: (s: Record<string, any>) => void) {
   expect(got.note).toBe(S1.paper_short.series_note)
 }
 function badPrices(label: string, edit: (p: Record<string, any>) => void) {
-  const p = clone((S1.stocks as Record<string, { prices: unknown }>)['600109.SH'].prices) as Record<string, any>
+  const p = clone((S1.stocks as Record<string, { prices: unknown }>)['688000.SH'].prices) as Record<string, any>
   edit(p)
   const host = stockHost(p)
   expect([label, vStockDoc(host, 'data')]).toEqual([label, null])
@@ -151,6 +151,10 @@ describe('2.0：每一条规则各造一个坏样例：块不收，宿主照常'
     badSeries('n_days 是负数', (s) => (s.n_days = -1))
     badSeries('tiers 不是对象', (s) => (s.tiers = []))
     badSeries('full_index_name 不是文字', (s) => (s.full_index_name = 3))
+    // Judge 2.0 的 P2-2：首尾日期契约里恒为日期，类型写的是 string，校验也要查
+    badSeries('start 不是日期', (s) => (s.start = 20261028))
+    badSeries('end 是对象', (s) => (s.end = {}))
+    badSeries('start 是不像日期的文字', (s) => (s.start = '10-28'))
     badSeries('整块是空对象', (s) => Object.keys(s).forEach((k) => delete s[k]))
   })
   it('个股涨跌幅', () => {
@@ -182,6 +186,8 @@ describe('2.0：每一条规则各造一个坏样例：块不收，宿主照常'
   it('记分牌进度', () => {
     badProgress('elapsed 不是整数', (p) => (p.elapsed = 4.5))
     badProgress('total 超过 100000', (p) => (p.total = 100001))
+    // Judge 2.0 的 P3-18：上面那个其实是被"最后看点不等于 total"拒的；这个只违反期数上限
+    badProgress('elapsed 超过 100000（只违反上限）', (p) => (p.elapsed = 100001))
     badProgress('min_periods 是负数', (p) => (p.min_periods = -1))
     badProgress('matured 大于 elapsed', (p) => (p.matured = p.elapsed + 1))
     badProgress('looks 不递增', (p) => ([p.looks[0].at, p.looks[1].at] = [p.looks[1].at, p.looks[0].at]))
@@ -237,19 +243,61 @@ describe('2.0：null、缺键、说明的处理', () => {
 })
 
 describe('2.0：隐私闸和改动范围', () => {
-  it('合成样例的三块过客户端的金额样式检查（findViolation）', () => {
+  it('合成样例的三块直接过客户端的金额样式检查（findViolation）；客户端读快照的路径（parseDoc）本身不过这道检查，这里只是对样例数据的核对', () => {
     expect(findViolation(S1.paper_short)).toBeNull()
     expect(findViolation(S1.paper_long)).toBeNull()
     expect(findViolation(S1.stocks)).toBeNull()
     expect(findViolation(S1.scoreboard_rows)).toBeNull()
   })
-  it('contract/ 下相对 2540a70 只有 types.ts、validate.ts 有改动', () => {
-    let out: string
-    try {
-      out = execFileSync('git', ['diff', '--name-only', '2540a70', '--', 'src/contract'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch {
-      return
-    }
-    expect(out.trim().split('\n').filter(Boolean).sort()).toEqual(['mobile/src/contract/types.ts', 'mobile/src/contract/validate.ts'])
+
+  /** git 调不起来就让测试失败，不算通过（Judge 2.0 的 P3-19） */
+  const git = (args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // 基准提交写死：2540a70 是 2.0 开工前设计分支的最后一个提交，c78aa62 是合入的客户端版本。先断言它们都在当前历史里
+  const BASE = '2540a70'
+  const CLIENT = 'c78aa62'
+
+  it('contract/ 下相对基准只有 types.ts、validate.ts 动过；已提交的、工作区改动、没 git add 的新文件都算', () => {
+    git(['merge-base', '--is-ancestor', BASE, 'HEAD'])
+    git(['merge-base', '--is-ancestor', CLIENT, 'HEAD'])
+    const ALLOWED = ['mobile/src/contract/types.ts', 'mobile/src/contract/validate.ts']
+    const committed = git(['diff', '--name-only', BASE, '--', 'src/contract']).split('\n').filter(Boolean)
+    expect(committed.filter((f) => !ALLOWED.includes(f))).toEqual([])
+    // 工作区：没 git add 的新文件（??）一个都不许有；改动只许落在这两个文件上
+    const status = git(['status', '--porcelain', '--', 'src/contract']).split('\n').filter(Boolean)
+    expect(status.filter((l) => l.startsWith('??'))).toEqual([])
+    expect(status.map((l) => l.slice(3)).filter((f) => !ALLOWED.includes(f))).toEqual([])
+  })
+
+  it('两个文件里原有的部分和客户端 c78aa62 一字不差（Judge 2.0 的 P2-1）：validate.ts 去掉已知新增的几处就是原文；types.ts 相对原文只有新增、没有删除', () => {
+    const lf = (t: string) => t.replace(/\r\n/g, '\n')
+    const orig = lf(git(['show', `${CLIENT}:./src/contract/validate.ts`]))
+    let now = lf(readFileSync(join(root, 'src', 'contract', 'validate.ts'), 'utf8'))
+    // 1. 开头新加的类型引用
+    const head = "import type { PaperSeries, PaperSummary, ScoreProgress, ScoreRow, StockDoc, StockPrices } from './types'\n\n"
+    expect(now.startsWith(head)).toBe(true)
+    now = now.slice(head.length)
+    // 2. 纸面宿主那一行：换回原来的一行
+    const paperNew =
+      '// 图表序列 series、series_note（导出 S1；批次 2.2 的 2.0、主控 D23）：宿主这里任何值都收，块自己的校验在下面的 vPaperSeries。\n' +
+      '// 块坏了只当没有数据（paperSeriesOf 返回 null），宿主文件照常显示\n' +
+      'export const vPaperSummary = obj({ tiers: dict(paperTier), tier_note: nullable(str), series: optional(anyValue), series_note: optional(anyValue) })\n'
+    expect(now.split(paperNew).length).toBe(2)
+    now = now.replace(paperNew, 'export const vPaperSummary = obj({ tiers: dict(paperTier), tier_note: nullable(str) })\n')
+    // 3. 记分牌一行里新加的两个键和注释
+    const rowNew =
+      '      // 前瞻进度（导出 S1；2.0、D23）：宿主任何值都收，块校验在 vScoreProgress，坏了只当没有数据\n' +
+      '      progress: optional(anyValue),\n' +
+      '      progress_note: optional(anyValue),\n'
+    expect(now.split(rowNew).length).toBe(2)
+    now = now.replace(rowNew, '')
+    // 4. 末尾"图表三块"一整段
+    const cut = now.indexOf('\n// ============================================================================ 图表三块')
+    expect(cut).toBeGreaterThan(0)
+    now = now.slice(0, cut)
+    expect(now).toBe(orig)
+    // types.ts：只有新增，没有删除
+    const [added, deleted] = git(['diff', '--numstat', CLIENT, '--', 'src/contract/types.ts']).trim().split('\t')
+    expect(Number(added)).toBeGreaterThan(0)
+    expect(deleted).toBe('0')
   })
 })

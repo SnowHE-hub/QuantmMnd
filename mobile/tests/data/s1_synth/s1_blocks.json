@@ -1,5 +1,5 @@
 {
- "_source": "合成数据，不是任何真实账户或真实行情：用导出分支 v2/export-series 提交 112cdb1 的测试自带合成世界（tests/v2/test_mobile_export_series.py 的 make_world、write_ledger、write_stocks、add_history）在临时目录导出一次，只取图表三块和它们的说明。paper_long 是同一合成世界换成 300 个交易日的账本（抽点）。生成于 2026-11-20。",
+ "_source": "合成数据，不含任何真实账户或真实行情。生成方法见本文件旁边 gen/ 目录里 assemble_s1_blocks.mjs 的文件头：在导出分支 v2/export-series 提交 112cdb1 的 git archive 副本上，用 S1 测试自带的合成世界（tests/v2/test_mobile_export_series.py 的 make_world、write_ledger、write_stocks、add_history）导出一次（gen/gen_samples.py）；paper_long 是同一合成世界换成 300 个交易日的账本（gen/gen_samples_long.py，净值为脚本里的正弦加线性公式）。只取图表三块和它们的说明。个股键改成号段合法、但交易所没有发过的占位代码 688000.SH、300000.SZ、000000.SZ（合成世界里原来叫 600109.SH、600000.SH、000001.SZ），一看就知道不是真股票；没用 999001.SH 这类不存在的号段，是因为客户端的金额样式检查（照后端隐私闸）只认真实号段形状的 6 位数是代码，999001 会被当成裸大数字拒收。首次生成 2026-11-20，改键 2026-11-20（Judge 2.0 的 P3-21）。",
  "paper_short": {
   "series": {
    "base": 1,
@@ -4067,7 +4067,7 @@
   "series_note": "净值是相对各档起始规模的指数（起点 1.0000），不是金额；回撤是相对此前最高点的百分比"
  },
  "stocks": {
-  "600109.SH": {
+  "688000.SH": {
    "prices": {
     "complete": true,
     "dates": [
@@ -4222,7 +4222,7 @@
    },
    "prices_note": "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位。走势图要新版手机才显示"
   },
-  "600000.SH": {
+  "300000.SZ": {
    "prices": {
     "complete": true,
     "dates": [
@@ -4358,7 +4358,7 @@
    },
    "prices_note": "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位。走势图要新版手机才显示"
   },
-  "000001.SZ": {
+  "000000.SZ": {
    "prices": {
     "complete": false,
     "dates": [

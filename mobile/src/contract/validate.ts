@@ -463,8 +463,9 @@ export const vPaperSeries: Check = (x, p) => {
     dates: ascendingDates,
     tiers: dict(anyValue),
     full_index_name: nullable(str),
-    start: anyValue,
-    end: anyValue,
+    // 契约里首尾日期恒为日期；类型写的是 string，这里就要校验成日期（Judge 2.0 的 P2-2）
+    start: date,
+    end: date,
     n_days: count,
     n_points: count,
     sampled_every: count,
