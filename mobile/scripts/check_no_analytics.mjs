@@ -19,7 +19,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 // 运行时依赖的白名单。加任何一个新依赖都要先改这里，等于要人看一眼。
 // d3-scale、d3-shape：设计第二轮批次 2.1 的图表（规格 5.7，用户 2026-11-17 批准）；只是纯函数，没有网络请求
 // @capacitor/haptics 8.0.2：设计第二轮批次 3 的触感（规格 6.3，主控 11-20 转达已批）；只调系统振动，不联网
-const ALLOWED_RUNTIME = new Set(['@capacitor/android', '@capacitor/core', '@capacitor/haptics', 'd3-scale', 'd3-shape', 'react', 'react-dom'])
+// @capacitor/app 8.1.2：系统返回键（主控 D28，用户 11-21 批准）；只用 backButton 和 minimizeApp，不联网
+const ALLOWED_RUNTIME = new Set(['@capacitor/android', '@capacitor/app', '@capacitor/core', '@capacitor/haptics', 'd3-scale', 'd3-shape', 'react', 'react-dom'])
 
 // npm 包名里的片段
 const NPM_BLOCK = [
