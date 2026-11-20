@@ -814,6 +814,31 @@ PKG_ALLOWED_BUILTINS = frozenset({
     "any", "bool", "bytes", "dict", "enumerate", "float", "frozenset", "hasattr", "int", "isinstance", "len", "list", "max", "min", "next", "object",
     "open", "print", "property", "round", "set", "sorted", "str", "sum", "tuple", "type"})          # getattr、setattr、vars、globals、eval、exec、compile、__import__ 都不在表里
 PKG_NO_ALIAS = ("os", "sys", "subprocess", "builtins")                  # 改名导入之后的属性访问会逃过 sys./os. 的检查
+PKG_MODULE_NAMES = ("os", "sys", "subprocess")                          # 28.12（W-1）：不论本文件有没有导入，这三个名字都只许作属性访问的左边
+# 28.12（W-2）：导入绑定的每个名字（模块，或 from 导入的类、函数）上能取的属性，按导入全名一名一张表；os、sys、os.path 用上面 28.10 的表，subprocess 用形状检查。
+# 只看名字后面的第一个属性：pd.compat._optional 记作 pandas.compat。S1 合入时往对应的表里加项（新名字就加一张表）。
+PKG_ALLOWED_ATTRS = {
+    "argparse": frozenset({"ArgumentParser"}),
+    "datetime.datetime": frozenset({"fromtimestamp", "strptime"}),
+    "hashlib": frozenset({"sha256"}),
+    "json": frozenset({"dumps", "loads"}),
+    "math": frozenset({"isfinite"}),
+    "pandas": frozenset({"Timestamp", "read_parquet"}),
+    "pathlib.Path": frozenset({"home"}),
+    "re": frozenset({"Pattern", "compile"}),
+    "secrets": frozenset({"token_hex"}),
+    "time": frozenset({"sleep"}),
+    "yaml": frozenset({"safe_load"}),
+    "quantmind.v2.decision_ledger.privacy": frozenset({"_CODE6", "_EXCHANGE_FIRST"}),
+    "quantmind.v2.decision_ledger.timing.Calendar": frozenset({"load"}),
+    "quantmind.v2.decision_ledger.users": frozenset({"OWNER", "batch_state", "merged_actions"}),
+    "quantmind.v2.mobile_export.build": frozenset({"REPO", "build_trees", "make_ctx"}),
+    "quantmind.v2.mobile_export.core": frozenset({"SCHEMA", "publish", "verify_latest", "verify_snapshot", "write_last_run"}),
+    "quantmind.v2.mobile_export.sources": frozenset({"DATE_RE", "Paths", "cron_events", "cron_log_start", "day_steps", "enabled", "last_dated_dir", "last_done",
+                                                     "load_calendar", "mtime_iso", "paths_from_env", "read_chain", "read_json", "read_jsonl", "regime_day"}),
+    "quantmind.v2.mobile_export.whitelist": frozenset({"CARD", "CONTEXT", "DETAIL", "DROP", "integer", "keep", "num", "record", "text"}),
+    "quantmind.v2.research_root": frozenset({"Pick", "claude_root", "memo_usable", "pick"}),
+}
 GIT_REV_PARSE = ("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
 GIT_KEYWORDS = frozenset({"capture_output", "text", "check"})
 
@@ -833,14 +858,69 @@ def _is_git_rev_parse(node) -> bool:
     return all(k.arg in GIT_KEYWORDS and isinstance(k.value, ast.Constant) for k in node.keywords)
 
 
+def _is_module(full: str) -> bool:
+    """from 导入的东西是不是模块。quantmind 下按文件判断；包外的 from 导入当作非模块，由 28.12 的相等检查核对它们确实不是模块。"""
+    if not full.startswith("quantmind."):
+        return False
+    p = REPO.joinpath(*full.split("."))
+    return p.with_suffix(".py").is_file() or (p / "__init__.py").is_file()
+
+
+def _import_bindings(tree) -> dict:
+    """28.12：按作用域（模块、函数、类、lambda）找每个名字节点由哪条导入绑定：{id(Name 节点): (导入全名, 是不是模块)}。
+    导入只在它所在的作用域及内层生效，内层的导入覆盖外层的同名绑定（S1 的 series.py 在一个函数里 import pyarrow.compute as pc，另一个函数里 pc 是普通变量）。"""
+    import ast
+    scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+    def direct(scope) -> dict:
+        b, stack = {}, list(ast.iter_child_nodes(scope))
+        while stack:
+            n = stack.pop()
+            if isinstance(n, scopes):
+                continue
+            if isinstance(n, ast.Import):
+                for x in n.names:
+                    b[x.asname or x.name.split(".")[0]] = (x.name if x.asname else x.name.split(".")[0], True)
+            elif isinstance(n, ast.ImportFrom):
+                mod = "." * n.level + (n.module or "")
+                for x in n.names:
+                    full = f"{mod}.{x.name}" if mod else x.name
+                    b[x.asname or x.name] = (full, _is_module(full))
+            stack.extend(ast.iter_child_nodes(n))
+        return b
+
+    out = {}
+    todo = [(tree, {})]
+    while todo:
+        node, env = todo.pop()
+        if isinstance(node, scopes):
+            env = {**env, **direct(node)}
+        if isinstance(node, ast.Name) and node.id in env:
+            out[id(node)] = env[node.id]
+        todo.extend((c, env) for c in ast.iter_child_nodes(node))
+    return out
+
+
 def _usage(tree) -> dict:
     """语法树里实际用到的：导入的全名（from a import b 记作 a.b）、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）、
-    改名导入的 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法。"""
+    改名导入的 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法；28.12 加：导入绑定的名字上取的属性（按导入全名），
+    以及模块名字出现在属性访问左边以外的地方（赋值、放进容器、默认参数、传参、return……）。"""
     import ast
     import builtins
     names = set(dir(builtins))
-    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess")}
+    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess", "attrs", "module_name")}
     ok_func = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
+    bound = _import_bindings(tree)
+    left = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            full, is_mod = bound.get(id(n), (None, False))
+            if (is_mod or n.id in PKG_MODULE_NAMES) and id(n) not in left:
+                u["module_name"].add(f"{n.id}@{n.lineno}")
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and id(n.value) in bound:
+            full = bound[id(n.value)][0]
+            if full not in PKG_MODULE_NAMES:
+                u["attrs"].add(f"{full}.{n.attr}")
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             for x in n.names:
@@ -871,14 +951,16 @@ def _usage(tree) -> dict:
 
 
 PKG_WHITELISTS = (("imports", PKG_ALLOWED_IMPORTS), ("dunder_attrs", PKG_ALLOWED_DUNDER_ATTRS), ("dunder_names", PKG_ALLOWED_DUNDER_NAMES),
-                  ("sys", PKG_ALLOWED_SYS), ("os", PKG_ALLOWED_OS), ("os_path", PKG_ALLOWED_OS_PATH), ("builtins", PKG_ALLOWED_BUILTINS))
+                  ("sys", PKG_ALLOWED_SYS), ("os", PKG_ALLOWED_OS), ("os_path", PKG_ALLOWED_OS_PATH), ("builtins", PKG_ALLOWED_BUILTINS),
+                  ("attrs", frozenset(f"{m}.{a}" for m, s in PKG_ALLOWED_ATTRS.items() for a in s)))       # 28.12：属性表摊平成“全名.属性”
+PKG_MUST_BE_EMPTY = ("alias", "subprocess", "module_name")
 
 
 def _outside_whitelist(tree) -> list:
-    """28.10：表外的一律算违规；改名导入 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法也算。"""
+    """28.10：表外的一律算违规；改名导入 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法也算；28.12：模块名字只许作属性访问的左边。"""
     u = _usage(tree)
     hits = [(f"not_allowed_{k}", x) for k, allowed in PKG_WHITELISTS for x in sorted(u[k] - allowed)]
-    hits += [("alias", x) for x in sorted(u["alias"])] + [("subprocess", x) for x in sorted(u["subprocess"])]
+    hits += [(k, x) for k in PKG_MUST_BE_EMPTY for x in sorted(u[k])]
     return hits
 
 
@@ -924,6 +1006,7 @@ def _banned_in(text: str) -> list:
     一、白名单（28.10，主防线）：导入的全名、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）都只许导出包现在用到的那些；
         os/sys/subprocess/builtins 不许改名导入；subprocess 只许 _is_git_rev_parse 那一种写法。getattr、setattr、vars、globals 不在内建名字白名单里，
         所以“getattr(builtins, ...)”一类由白名单覆盖（28.9 时靠禁 builtins、__builtins__ 两个裸名字顺带覆盖，没有单独的判断）。
+        28.12：导入绑定的每个名字上取的属性也只许表里那些（PKG_ALLOWED_ATTRS，按作用域找绑定）；模块名字（含 os、sys、subprocess）只许作属性访问的左边。
     二、禁用规则（28.5 到 28.9，第二道）：
         28.5 导入语句里模块名的任何一段是禁用名字，或源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）；
         28.7 模块名每段再按 _ 拆开、去掉末尾数字后比（llm_keys、mobile_holdings、urllib3），另加连写名字表；
@@ -1009,6 +1092,22 @@ def test_package_does_not_import_holdings_or_the_api():
               "import subprocess\nr = subprocess.run(args=[\"git\", \"log\"])\n"]
     for bad in r28_10:
         assert _banned_in(bad), bad
+    # 28.12：Judge 的 D01–D03（W-1、W-2），以及同类写法：模块名字离开属性访问的左边、已放行模块上的表外属性、包内模块上取到 os
+    r28_12 = ["def _p():\n    import os\n    o = os\n    o.system(\"python3 -c 'import urllib3'\")\n",
+              "def _p():\n    import yaml\n    return yaml.unsafe_load(\"!!python/module:quantmind.v2.llm_keys\")\n",
+              "def _p():\n    import pandas as pd\n    return pd.compat._optional.import_optional_dependency(\"urllib3\")\n",
+              "def _p(path):\n    import pandas as pd\n    return pd.read_pickle(path)\n",
+              "def _p():\n    import yaml\n    return yaml.load(\"x\", Loader=yaml.UnsafeLoader)\n",
+              "import os\nx = [os][0].system(\"true\")\n", "import os\n\n\ndef _p(o=os):\n    return o.system(\"true\")\n",
+              "import subprocess\ns = subprocess\n", "import sys\n\n\ndef _p():\n    return sys\n", "def _p(f):\n    return f(os)\n",
+              "def _p():\n    from quantmind.v2.mobile_export import core\n    return core.os.system(\"true\")\n",
+              "def _p():\n    from quantmind.v2.mobile_export import build\n    return build.subprocess\n",
+              "def _p():\n    from quantmind.v2.mobile_export import core\n    m = core\n    return m\n",
+              "import json\nj = json.decoder\n", "def _p():\n    import re\n    return re.sre_compile\n"]
+    for bad in r28_12:
+        assert _banned_in(bad), bad
+    # 28.12 的作用域：函数里导入的模块名字只在那个函数里算模块；别的函数里的同名普通变量不算（S1 series.py 的 pc）
+    assert _banned_in("def _a():\n    import re\n    return re.compile('x')\n\n\ndef _b(t):\n    re = t\n    return re.get('k')\n") == []
     # 照收的写法：re.compile（属性）、取版本号的 subprocess（__main__.py 现在的那一种）
     for ok in ("import re\nR = re.compile(r\"^a\\Z\")\n",
                "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True)\n",
@@ -1024,17 +1123,24 @@ def test_package_does_not_import_holdings_or_the_api():
 def test_28_10_whitelists_are_exactly_what_the_package_uses():
     """28.10：白名单要刚好够用。导出包实际用到的集合与表相等：表里不许有用不到的项（以后不会悄悄放宽），也不许有表外的用法。"""
     import ast
+    import importlib
+    import inspect
     import unicodedata
     total = {k: set() for k, _ in PKG_WHITELISTS}
-    extra = []
+    extra, from_outside = [], set()
     for p in sorted((REPO / "quantmind/v2/mobile_export").glob("*.py")):
-        u = _usage(ast.parse(unicodedata.normalize("NFKC", p.read_text(encoding="utf-8"))))
+        tree = ast.parse(unicodedata.normalize("NFKC", p.read_text(encoding="utf-8")))
+        u = _usage(tree)
         for k, _ in PKG_WHITELISTS:
             total[k] |= u[k]
-        extra += [(p.name, k, sorted(u[k])) for k in ("alias", "subprocess") if u[k]]
+        extra += [(p.name, k, sorted(u[k])) for k in PKG_MUST_BE_EMPTY if u[k]]
+        from_outside |= {(n.module, x.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0
+                         and not n.module.startswith(("quantmind.", "__future__")) for x in n.names}
     for k, allowed in PKG_WHITELISTS:
         assert total[k] == set(allowed), (k, sorted(total[k] - allowed), sorted(allowed - total[k]))
-    assert extra == []
+    assert extra == [] and all(PKG_ALLOWED_ATTRS.values())
+    # 28.12：包外的 from 导入都不是模块（_is_module 把它们当非模块，这里核对；是模块的话名字规则要管它）
+    assert from_outside and [(m, x) for m, x in sorted(from_outside) if inspect.ismodule(getattr(importlib.import_module(m), x))] == []
     main = ast.parse((REPO / "quantmind/v2/mobile_export/__main__.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and "subprocess" in ast.unparse(n.func)]
     assert len(calls) == 1 and _is_git_rev_parse(calls[0])                # 现有的那一处取版本号，正好是许可的形状
@@ -1046,7 +1152,26 @@ PKG_RUNTIME_ALLOWED = {
     "urllib.parse": "同上",
     "socket": "pandas 带入：导出包在函数里导入 pandas，运行时会出现；S1 的 forward.paper_control 在模块顶层导入 pandas",
     "_socket": "同上，socket 的 C 扩展",
+    "ssl": "pyarrow 带入（28.12）：pd.read_parquet 的引擎是 pyarrow，运行时会出现；S1 直接导入 pyarrow",
+    "_ssl": "同上，ssl 的 C 扩展",
 }
+# 28.12（W-3）：标准库的联网、进程模块（按前缀）。不在 28.x 的禁用规则里，但出现在 sys.modules 里同样判失败；只有放行表里来历可查的两项（ssl、_ssl）例外
+PKG_RUNTIME_NET = ("http", "ssl", "_ssl", "asyncio", "_asyncio", "smtplib", "ftplib", "imaplib", "poplib", "nntplib", "telnetlib", "xmlrpc",
+                   "urllib.request", "urllib.response", "urllib.robotparser", "socketserver", "multiprocessing", "_multiprocessing",
+                   "concurrent.futures.process", "webbrowser", "wsgiref", "pty")
+PKG_RUNTIME_DEPS = ["pandas", "pyarrow.parquet"]                          # 放行表的来历：只导入这两个的干净子进程里同样命中
+# 旧的运行测试原来的前缀表（28.7、28.8），28.12 起和 _runtime_bad 一起用，只增不减
+PKG_RUN_PREFIXES = ("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant", "fastapi", "sqlite3", "requests", "httpx",
+                    "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver", "websocket", "websockets")
+
+
+def _net_module(m: str) -> list:
+    return [x for x in PKG_RUNTIME_NET if m == x or m.startswith(x + ".")]
+
+
+def _runtime_bad(modules) -> list:
+    """sys.modules 里不该有的：命中 28.x 禁用规则或 28.12 联网、进程模块表，而且不在放行表里。"""
+    return sorted(m for m in modules if (_banned_module(m) or _net_module(m)) and m not in PKG_RUNTIME_ALLOWED)
 _CLEAN_IMPORT = """
 import importlib, json, sys
 sys.path.insert(0, __REPO__)
@@ -1069,16 +1194,17 @@ def _clean_import(mods: list, cwd: Path) -> dict:
 
 def test_28_11_importing_the_whole_package_loads_no_banned_module(tmp_path):
     """28.11：导入导出包的全部模块之后，sys.modules 里不许有命中禁用规则的模块（包括导出包导入的 quantmind 模块再导入的），放行表除外；
-    放行表要有来历：必须是单独导入 pandas 的干净子进程里同样命中规则的模块。"""
+    放行表要有来历：必须是只导入 PKG_RUNTIME_DEPS 的干净子进程里同样命中规则的模块（28.11 时只导入 pandas，28.12 加 pyarrow.parquet）。
+    28.12（W-3）：联网、进程模块表也算，socket 放行了它们照样失败。"""
     pkg = sorted("quantmind.v2.mobile_export" + ("" if p.stem == "__init__" else "." + p.stem) for p in (REPO / "quantmind/v2/mobile_export").glob("*.py"))
     assert {"quantmind.v2.mobile_export", "quantmind.v2.mobile_export.__main__", "quantmind.v2.mobile_export.build"} <= set(pkg)
     res = _clean_import(pkg, tmp_path)
     assert res["root"] == str(REPO / "quantmind/__init__.py")                             # 导入的是本仓库，不是别处装的 quantmind
     assert set(pkg) <= set(res["modules"]) and "quantmind.v2.decision_ledger.privacy" in res["modules"]     # 确实走到了包外的 quantmind 模块
-    bad = sorted((m, _banned_module(m)) for m in res["modules"] if _banned_module(m) and m not in PKG_RUNTIME_ALLOWED)
-    assert bad == []
-    dep = {m for m in _clean_import(["pandas"], tmp_path)["modules"] if _banned_module(m)}
-    assert all(_banned_module(m) for m in PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED) <= dep, sorted(set(PKG_RUNTIME_ALLOWED) - dep)
+    assert _runtime_bad(res["modules"]) == []
+    dep = {m for m in _clean_import(PKG_RUNTIME_DEPS, tmp_path)["modules"] if _banned_module(m) or _net_module(m)}
+    assert all(_banned_module(m) or _net_module(m) for m in PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED) <= dep, sorted(set(PKG_RUNTIME_ALLOWED) - dep)
+    assert not any(_net_module(m) for m in dep - set(PKG_RUNTIME_ALLOWED))            # 依赖本身不带入表里别的联网、进程模块
 
 
 def test_28_5_day_steps_ignores_a_bom(tmp_path):
@@ -1106,11 +1232,7 @@ def hook(ev, args):
 sys.addaudithook(hook)
 from quantmind.v2.mobile_export.__main__ import main
 rc = main(["run"])
-bad = sorted(m for m in sys.modules if m.startswith(("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant",
-                                                     "fastapi", "sqlite3", "requests", "httpx",
-                                                     "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver",   # 这四个：事后改动 28.7
-                                                     "websocket", "websockets")))   # 28.8
-print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
+print("RESULT " + json.dumps({"rc": rc, "touched": touched, "modules": sorted(sys.modules)}))
 """.replace("__EVENTS__", repr(AUDIT_EVENTS))
     home = tmp_path / "home"
     home.mkdir()
@@ -1121,7 +1243,10 @@ print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
     line = next(x for x in r.stdout.splitlines() if x.startswith("RESULT "))
     res = json.loads(line[7:])
-    assert res == {"rc": 3, "touched": [], "bad": []}, r.stderr[-800:]         # 3：真实时钟下合成数据日已经陈旧
+    mods = res.pop("modules")
+    assert "quantmind.v2.mobile_export.__main__" in mods and len(mods) > 300                 # 确实跑过一遍（函数里才导入的 pandas 也载入了）
+    bad = {"old_prefixes": sorted(m for m in mods if m.startswith(PKG_RUN_PREFIXES)), "runtime": _runtime_bad(mods)}   # 28.12（W-4）：跑完之后的全表
+    assert res == {"rc": 3, "touched": []} and bad == {"old_prefixes": [], "runtime": []}, (bad, r.stderr[-800:])   # 3：真实时钟下合成数据日已经陈旧
     out = json.loads(r.stdout.splitlines()[0])
     assert out["published"] and out["data_date"] == D
     assert core.verify_snapshot(world.out_root / D)["ok"]
