@@ -9,7 +9,7 @@ import { ReceiptBlock, didText } from '../components/TodayCard'
 import { Bar, offlineSpec } from '../components/status'
 import { Button, Empty, PageBanner, Sheet, Tag } from '../components/ui'
 import { shown } from '../copy/display'
-import type { Parked, Records } from '../data/recorder'
+import type { Parked, RecordEntry, Records } from '../data/recorder'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import type { SecureState } from '../native/privacyScreen'
 import { WithExample } from '../components/stock'
@@ -65,6 +65,45 @@ function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => st
           <p className="num m-0">
             序号 {it.seq} · 校验码 {it.hash.slice(0, 8)} · 记在{ledgerName(it.chain)}
           </p>
+        </Sheet>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * 刚在手机上记的一条（P3-8）：卡片照旧只写状态（规格 4.14.1），序号和校验码收进“详情”弹层，
+ * 好和电脑那边对上。弹层是用户的话（D21），不标 data-raw。还没发到电脑的，没有序号和校验码，照实说。
+ */
+function SessionRecord({ e, expectedN }: { e: RecordEntry; expectedN?: number }) {
+  const [open, setOpen] = useState(false)
+  const r = e.state === 'sent' ? e.receipt : null
+  const at = r ? parseTs(r.recorded_at) : null
+  const status = e.state === 'sent' ? '已记录' : e.state === 'queued' ? '已保存，待提交' : '正在提交'
+  return (
+    <div data-testid="session-record" className="relative">
+      <ReceiptBlock entry={e} expectedN={expectedN} />
+      <div className="flex justify-end">
+        <Button variant="text" data-testid="session-detail" aria-label="详情" onClick={() => setOpen(true)} className="-mb-2 -mr-2">
+          详情
+        </Button>
+      </div>
+      {open ? (
+        <Sheet title="详情" onClose={() => setOpen(false)} testId="session-detail-sheet">
+          <p className="m-0">你记的：{didText(e.req.did, e.req.fraction)}。状态：{status}。</p>
+          {r ? (
+            <>
+              <p className="num m-0" data-testid="session-detail-ids">
+                序号 {r.seq} · 校验码 {r.hash.slice(0, 8)}
+              </p>
+              {at ? <p className="num m-0">电脑记下的时间：北京 {beijingMdhm(at)}</p> : null}
+              <p className="m-0">同步之后，这条会出现在下面的日志里，序号和校验码相同。</p>
+            </>
+          ) : (
+            <p className="m-0" data-testid="session-detail-ids">
+              还没发到电脑，序号和校验码要等电脑记下以后才有。
+            </p>
+          )}
         </Sheet>
       ) : null}
     </div>
@@ -229,7 +268,7 @@ export function Decisions({
                 <Card testId="session-records">
                   <div className="-mt-2.5">
                     {session.map((e) => (
-                      <ReceiptBlock key={e.req.idem} entry={e} expectedN={expected[e.req.item_id]} />
+                      <SessionRecord key={e.req.idem} e={e} expectedN={expected[e.req.item_id]} />
                     ))}
                   </div>
                 </Card>
