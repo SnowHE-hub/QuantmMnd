@@ -6,6 +6,7 @@ import { COST_BASIS_MWA, PAD_BASE, PAD_ROW } from '../data/amounts'
 // 另有一份示例的持仓比例版（mobile_gateway.md 6.4），只有白名单 hr-1 的五个字段，代码和名称都是编的。
 
 import { DAYS, dumps, env, type J } from './build'
+import STOCK_S1 from './stock_s1.json'
 
 const SRC = '示例快照（fixture），不是系统输出'
 void SRC
@@ -53,7 +54,11 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
     picks.push({ t: exCode(40 + i), name: `示例4${i}`, section: 'brain', title: '大脑标记', ref: 'b2c3d4e5f6071829', action: 'caution', side: 'risk', rationale: null, evidence: 1, detail: {}, inPool: true, thin: false })
   const noFile = `${D} 没有四维评分文件。最近一份是 2026-11-20，不拿它顶替`
   const index: J[] = []
+  let nth = 0
   for (const s of picks) {
+    // 涨跌幅块（批次 2.3，预登记 18.3）：S1 导出代码在合成世界里导出的三只票的块，按名单顺序轮流用；不是任何真实行情。
+    // 已知限制同纸面：样例日期截至 2026-11-06，早于示例的数据日
+    const sample = (STOCK_S1 as unknown as { prices: J; prices_note: string }[])[nth++ % STOCK_S1.length]
     const hasPillars = pillarsFile && s.inPool
     const dims: { [k: string]: J } = {}
     const thin: string[] = []
@@ -118,8 +123,8 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
         price_note: '价位层只在持仓诊断里有，公开的个股详情没有',
         mine_note: '我写下的证伪条件在我自己的决策日志里，不在这个文件里',
       },
-      prices: null,
-      prices_note: '走势没有导出：导出不读行情文件',
+      prices: sample.prices,
+      prices_note: sample.prices_note,
     }
     put('research', stockFile(s.t), e('ok', data, null, hasPillars ? ['待验证'] : [], ['“为什么在名单上”是冻结时的版本；四维拆解是当日评分文件，不是冻结版', '四维合成分是等权占位，未经验证']))
     index.push({ ticker: s.t, name: s.name, file: stockFile(s.t), sections: [s.section], has_pillars: hasPillars })

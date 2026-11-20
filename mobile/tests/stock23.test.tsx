@@ -10,6 +10,7 @@ import { EXAMPLE } from '../src/fixtures'
 import { exampleDays, patchFile } from '../src/fixtures/build'
 import { exCode } from '../src/fixtures/codes'
 import { StockDetail } from '../src/pages/StockDetail'
+import { ExampleMode } from '../src/components/stock'
 import { NOW_OK, ONLINE, P, ZONE, clockOf } from './helpers'
 
 // 设计第二轮 · 批次 2.3：个股涨跌幅图（规格 5.3；预登记第 18 节）。
@@ -246,5 +247,29 @@ describe('18.3：其他验收', () => {
   it('刻度写法：带符号的整数百分比；读数两位小数、负号 U+2212', () => {
     expect([tickPct(-10), tickPct(0), tickPct(5)]).toEqual(['−10%', '0%', '+5%'])
     expect([pctText(-1.5), pctText(0), pctText(15.19)]).toEqual(['−1.50%', '0.00%', '+15.19%'])
+  })
+})
+
+describe('示例模式（预登记 18.3）', () => {
+  const docOf = (t: string) => (JSON.parse(EXAMPLE.OK.files[`${P}/research/${stockFileOf(t)}`]) as { data: J }).data
+  it('示例个股文件的 prices、prices_note 是三只样例票的块，按名单顺序轮流用', () => {
+    const order = ['688000.SH', '300000.SZ', '000000.SZ']
+    const tickers = [...Array.from({ length: 10 }, (_, k) => exCode(50 + k)), exCode(41), exCode(42)]
+    tickers.forEach((t, k) => {
+      const d = docOf(t)
+      expect([t, d.prices]).toEqual([t, S1.stocks[order[k % 3]].prices])
+      expect(d.prices_note).toBe(S1.stocks[order[k % 3]].prices_note)
+    })
+  })
+  it('示例模式下涨跌幅卡标题旁有“示例”标签，图照常画；页面上不再有“走势没有导出”', () => {
+    render(
+      <ExampleMode.Provider value={true}>
+        <StockDetail bundle={EXAMPLE.OK} clock={clockOf(EXAMPLE.OK, NOW_OK)} sync={ONLINE} localZone={ZONE} ticker={T} onBack={() => undefined} />
+      </ExampleMode.Provider>,
+    )
+    const card = screen.getByTestId('stock-prices')
+    expect(card.querySelector('[data-testid="example-tag"]')!.textContent).toBe('示例')
+    expect(svg()).toBeTruthy()
+    expect(document.body.textContent).not.toContain('走势没有导出')
   })
 })
