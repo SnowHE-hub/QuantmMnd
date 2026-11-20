@@ -1466,3 +1466,26 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 3. **U-2 subprocess 钉死。** 只许 `__main__.py` 现在这一种：`subprocess.run(["git", "-C", <表达式>, "rev-parse", "--short", "HEAD"], <关键字参数>)`，列表恰好 6 项、除第 3 项外都是这几个字面量，关键字参数只许 `capture_output`、`text`、`check`，而且值是常量。`["git", "-c", "alias.x=!…", "x"]` 这类判失败。
 4. **U-3** `_banned_in` 的说明文字改写，覆盖 28.5（导入语句加完整单词）、28.7（按下划线拆段、连写名字表）、28.8（动态导入）、28.9（NFKC 归一、执行入口、subprocess）和本条的白名单，并写明 `getattr` 由什么覆盖。
 5. **测试计划**：Judge 的 C01（`sys.modules["buil" + "tins"]`）、C02（`(lambda: 0).__globals__`）、C03（`pickle.loads`）、C04（`os.system`）写在函数里都必须被杀死，并写进方法自检；B01–B05、Z01–Z03 仍然被杀死；新测试先在 0022c81 上对 C01–C04 失败。
+
+### 28.11 包边界测试加传递导入检查：干净子进程里导入整个导出包，`sys.modules` 里不许有禁用模块（2026-11-20，纯文档，早于对应代码）
+
+来由：主控在 28.10 之后的补充要求。28.5 到 28.10 都是对导出包源码的静态检查，只看导出包自己的文件；导出包导入的 `quantmind` 模块（`decision_ledger` 下的 chain、freeze、privacy、report、timing、users，以及 `research_root`）如果在模块顶层导入了持仓、API、LLM 一类的代码，静态检查看不到。
+现有的 `test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code` 在子进程里跑一次 `main(["run"])` 之后查 `sys.modules`，但用的是一张窄的前缀表（没有 `openai`、`anthropic`、`llm`、`assistant`、`socket` 等）。只改测试，导出包不改，那条旧测试也不改。
+
+1. **做法**：新测试起一个干净子进程（`python -I`，只把本仓库根目录插到 `sys.path` 最前面；最小环境变量；工作目录是临时目录），逐个导入导出包目录下的全部模块（按文件列出，含 `__init__`、`__main__`；以后加的模块自动算进来），然后取 `sys.modules` 全表回到父进程判断。
+   同时核对子进程里 `quantmind` 确实来自本仓库，并且确实载入了 `quantmind.v2.decision_ledger` 下的模块（防止导入落空）。
+2. **禁用规则与 28.x 一致**：对 `sys.modules` 里每个模块名，用和导入语句同一条规则判断（28.5 的禁用名字表 + 28.7 的按 `.`、`_` 拆段去末尾数字 + 28.7、28.8 的连写名字表）：
+   `holdings`、`sqlite3`、`quantmind.v2.api`、`fastapi`、`requests`、`httpx`、`urllib`、`socket`、`anthropic`、`openai`、`assistant`、`llm`、`socketserver`、`socketio`、`litellm`、`pysqlite3`、`websocket`、`websockets`。
+   这条规则从 `_banned_in` 里抽成一个函数，两处共用，`_banned_in` 的行为不变。
+3. **放行表**（2026-11-20 实测；每一项写明来历）：
+   - `urllib`、`urllib.parse`：解释器启动时就已载入（`python -I` 的空进程里就有，78 个模块），不是导出包带进来的；
+   - `socket`、`_socket`：pandas 带入。导出包在函数里才导入 pandas，所以单是导入导出包时并不出现；导出包运行时、以及 S1 合入后 `quantmind.v2.forward.paper_control` 在模块顶层导入 pandas 时会出现。
+   实测：导入整个导出包（6 个模块，载入 153 个模块）命中规则的只有 `urllib`、`urllib.parse`；单独导入导出包用到的第三方和标准库模块（含 pandas、yaml）命中的是这两个加 `socket`、`_socket`；pyarrow、pyarrow.parquet、pyarrow.compute 不再多出任何一项；`v2/export-series`（`61b524f`，7 个模块）导入整个包命中的也只有 `urllib`、`urllib.parse`。
+   放行表要有来历：测试另起一个只导入 pandas 的干净子进程，放行表必须是它命中规则的那几项的子集，不许借放行表放过别的模块。
+4. **测试计划**：变异，每个都必须被杀死；在 9115a26 上同样跑一遍作对照：
+   - R1 导出包 `sources.py` 模块顶层加 `import quantmind.v2.holdings.store`（主控举的例子；静态检查也会抓）；
+   - R2 包外传递：`decision_ledger/timing.py` 模块顶层导入 `quantmind.v2.holdings.store`（静态检查看不到）；
+   - R3 包外传递：`decision_ledger/privacy.py` 模块顶层 `import openai`（静态检查和旧的前缀表都看不到，预期在 9115a26 上存活）；
+   - R4 放行表多放一项 `requests`（必须被“放行表要有来历”杀死）；
+   - R5 判断函数一律返回“不禁用”。
+   回归：5 文件、隐私子集、12 文件与 `9115a26` 比，0 新增失败、0 消失。
