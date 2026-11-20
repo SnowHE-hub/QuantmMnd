@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { actionText } from '../data/action'
-import type { PillarDim, StockDoc, StockOnList, SyncState } from '../contract/types'
-import { vStockDoc } from '../contract/validate'
+import type { PillarDim, StockDoc, StockOnList, SyncState, TradingCalendar } from '../contract/types'
+import { stockPricesOf, vCalendar, vStockDoc } from '../contract/validate'
 import { NumbersTable } from '../components/charts'
 import { FixedStatement } from '../components/FixedStatement'
 import { Card, DocView, RawWords, SecTitle } from '../components/layout'
@@ -9,12 +9,13 @@ import { Bar } from '../components/status'
 import { ExampleTag } from '../components/stock'
 import { InfoButton, ScoreBar, Tag, TopBar, type SysStatus } from '../components/ui'
 import { featureName, shown } from '../copy/display'
-import { load, type Bundle, type Clock } from '../data/snapshot'
+import { load, readDoc, type Bundle, type Clock } from '../data/snapshot'
+import { StockPricesCard } from '../components/stockchart'
 import { stockFileOf, stockIndex } from '../data/stocks'
 
 // 个股详情（产品方案 5.2；后端 B5 的 research/stock_<代码>.json）。
 // 批次 1 只做三件事：固定的二级页顶栏（返回、名称、第二行代码）、新令牌、按规格 4.14.1 换文字。
-// "摘要加折叠"的版式和涨跌幅折线属于批次 2。顺序仍是：为什么在名单上 → 评分拆解 → 什么能证明这是错的。
+// 批次 2.3：固定声明下面加涨跌幅卡（规格 5.3）；"摘要加折叠"的整页改版不在 2.3 里。顺序仍是：涨跌幅 → 为什么在名单上 → 评分拆解 → 什么能证明这是错的。
 // 条形只留一种（ScoreBar）：四维分数用强调色，子项贡献用中性色、整页同一把尺；负贡献数值带 −。
 // 电脑写的各种说明不上页面，收进页脚的"电脑上的原话"。没有走势数据时整块不出现。
 
@@ -98,7 +99,7 @@ function Layer({ title, testId, children }: { title: string; testId: string; chi
   )
 }
 
-function Body({ d }: { d: StockDoc }) {
+function Body({ d, calendar }: { d: StockDoc; calendar: readonly string[] | null }) {
   const p = d.pillars
   const s = d.wrong_if.stock
   const dims = p ? [...PILLAR_ORDER.filter((k) => k in p.dims), ...Object.keys(p.dims).filter((k) => !PILLAR_ORDER.includes(k))].map((k) => p.dims[k]) : []
@@ -116,8 +117,11 @@ function Body({ d }: { d: StockDoc }) {
     d.wrong_if.mine_note,
     d.prices_note,
   ].filter((x): x is string => Boolean(x))
+  // 涨跌幅块（2.0 的块校验）：没有或校验不过时整张卡不出现（规格 4.3）
+  const prices = stockPricesOf(d).block
   return (
     <>
+      {prices ? <StockPricesCard block={prices} calendar={calendar} /> : null}
       <div data-testid="sec-why" className="scroll-mt-14">
         <SecTitle>为什么在名单上</SecTitle>
       </div>
@@ -223,6 +227,8 @@ export function StockDetail({
   onStatus?: () => void
 }) {
   const doc = load<StockDoc>(bundle, clock, 'research', stockFileOf(ticker), vStockDoc)
+  // D24：横轴用快照里的交易日历（块里没有合规的 td 时）
+  const calendar = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCalendar)?.env.data?.days ?? null
   const root = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!focus) return
@@ -256,7 +262,7 @@ export function StockDetail({
         />
       </div>
       <DocView doc={doc} sync={sync} localZone={localZone} skipNote={sameAsEqw} head={<FixedStatement />} foot=" · 只读，不是买卖建议">
-        {(d) => <Body d={d} />}
+        {(d) => <Body d={d} calendar={calendar} />}
       </DocView>
     </div>
   )
