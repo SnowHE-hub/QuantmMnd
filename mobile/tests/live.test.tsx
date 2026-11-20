@@ -25,6 +25,7 @@ import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, P, ZONE, findForbidden, openCard } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 let now: Date
 const clock = () => now
@@ -109,7 +110,7 @@ describe('联网模式：配对页', () => {
     expect(gw.requests).toHaveLength(0)
   })
 
-  it('配对成功之后直接同步并进入今日页；配对码不留在页面上', async () => {
+  it('配对成功之后直接同步并进入今日页；配对码不留在页面上', { timeout: APP_TIMEOUT }, async () => {
     mount()
     await settle()
     await pairThroughUi()
@@ -138,7 +139,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     expect(gw.requests.length).toBe(n)
   })
 
-  it('缓存超过 24 小时：不再显示，提示已经清掉', async () => {
+  it('缓存超过 24 小时：不再显示，提示已经清掉', { timeout: APP_TIMEOUT }, async () => {
     const first = mount()
     await settle()
     await pairThroughUi()
@@ -157,7 +158,7 @@ describe('联网模式：持久化之后的冷启动', () => {
     expect(document.body.textContent).not.toContain('合并 30 条')
   })
 
-  it('离线时记下的待发记录：关掉再开还在，恢复联网后自动发出', async () => {
+  it('离线时记下的待发记录：关掉再开还在，恢复联网后自动发出', { timeout: APP_TIMEOUT }, async () => {
     const first = mount()
     await settle()
     await pairThroughUi()

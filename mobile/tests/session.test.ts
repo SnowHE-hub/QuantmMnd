@@ -6,6 +6,7 @@ import { EXAMPLE } from '../src/fixtures'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, P } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // 联网模式的会话：配对、加密缓存、同步、时钟偏差、吊销。
 // 平台用内存实现（行为与原生一致：有效期、清空），网关用进程里的假网关（验签、时钟窗口、吊销）。
@@ -69,7 +70,7 @@ describe('配对', () => {
     expect(await plat.key.has()).toBe(true)
   })
 
-  it('配对码不落地：存储里搜不到它', async () => {
+  it('配对码不落地：存储里搜不到它', { timeout: APP_TIMEOUT }, async () => {
     const s = await paired()
     expect(s.state.phase).toBe('ready')
     for (const name of plat.store.names()) {
@@ -90,7 +91,7 @@ describe('配对', () => {
 })
 
 describe('同步和加密缓存', () => {
-  it('同步成功：内容换上，并整份落地；文件原文逐字节不变', async () => {
+  it('同步成功：内容换上，并整份落地；文件原文逐字节不变', { timeout: APP_TIMEOUT }, async () => {
     const s = await paired()
     expect(s.state.sync).toEqual({ online: true, last_sync_at: '2026-11-25T22:13:00Z', n_synced: 1 })
     expect(Object.keys(s.state.bundle.files).sort()).toEqual(Object.keys(EXAMPLE.OK.files).sort())
@@ -98,7 +99,7 @@ describe('同步和加密缓存', () => {
     expect(plat.store.names().sort()).toEqual(['device', 'holdings', 'snapshot']) // 持仓比例版（后端 B5）另存一份
   })
 
-  it('冷启动：不用重新配对，不联网也能直接看到缓存', async () => {
+  it('冷启动：不用重新配对，不联网也能直接看到缓存', { timeout: APP_TIMEOUT }, async () => {
     await paired()
     const before = gw.requests.length
     gw.flags.down = true
@@ -115,7 +116,7 @@ describe('同步和加密缓存', () => {
     expect(s2.state.bundle.files[`${P}/judge/status.json`]).toBeTruthy()
   })
 
-  it('冷启动之后仍然能用同一把密钥签名：网关认得', async () => {
+  it('冷启动之后仍然能用同一把密钥签名：网关认得', { timeout: APP_TIMEOUT }, async () => {
     await paired()
     const s2 = session()
     await s2.boot()
@@ -142,7 +143,7 @@ describe('同步和加密缓存', () => {
     expect(plat.store.names()).toEqual(['device'])
   })
 
-  it('手机时间被往回拨过：缓存按过期处理', async () => {
+  it('手机时间被往回拨过：缓存按过期处理', { timeout: APP_TIMEOUT }, async () => {
     await paired()
     advance(-2 * 3600 * 1000)
     const s2 = session()
@@ -158,7 +159,7 @@ describe('同步和加密缓存', () => {
     expect(s2.state.phase).toBe('unpaired')
   })
 
-  it('同步下来的内容没通过核对：整份拒收，手机上原来那份和缓存都不动', async () => {
+  it('同步下来的内容没通过核对：整份拒收，手机上原来那份和缓存都不动', { timeout: APP_TIMEOUT }, async () => {
     const s = await paired()
     const cached = await plat.store.get('snapshot')
     gw.flags.tamper = 'regime.json'

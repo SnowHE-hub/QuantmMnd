@@ -18,6 +18,7 @@ import { Reconcile } from '../src/pages/Reconcile'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, ONLINE, P, ZONE, clockOf, openCard } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // 客户端 C6：Judge C5 的 I-5、I-6、I-7、G-1、G-2。
 
@@ -143,7 +144,7 @@ describe('Judge C5 I-5：持仓响应是 ok 时必须带哈希头', () => {
     return s
   }
 
-  it('ok、内容合规、但没有哈希头：不落地、不换上，写明原因', async () => {
+  it('ok、内容合规、但没有哈希头：不落地、不换上，写明原因', { timeout: APP_TIMEOUT }, async () => {
     gw.holdings.noHash = true
     const s = await paired()
     expect(plat.store.names()).not.toContain('holdings')
@@ -151,7 +152,7 @@ describe('Judge C5 I-5：持仓响应是 ok 时必须带哈希头', () => {
     expect(s.state.holdingsNote).toContain('没有带哈希头')
   })
 
-  it('网关的 missing 答复没有哈希头：照收（没有内容）', async () => {
+  it('网关的 missing 答复没有哈希头：照收（没有内容）', { timeout: APP_TIMEOUT }, async () => {
     gw.holdings.raw = null
     const s = await paired()
     const r = parseHoldings(s.state.holdings!.raw)
@@ -161,7 +162,7 @@ describe('Judge C5 I-5：持仓响应是 ok 时必须带哈希头', () => {
 
 // ============================================================================ I-6：每一页顶上都有两条提示
 describe('Judge C5 I-6：每一页顶上都有"没记成的记录"提示（个股详情、裁判也有）', () => {
-  it('有一条被拒的记录：今日（待办、候选、复盘）、个股详情、账本（纸面、持仓）、决策（日志、对账）、裁判、我（健康、设置）都显示', async () => {
+  it('有一条被拒的记录：今日（待办、候选、复盘）、个股详情、账本（纸面、持仓）、决策（日志、对账）、裁判、我（健康、设置）都显示', { timeout: APP_TIMEOUT }, async () => {
     const now = new Date(NOW_OK)
     const gw = await fakeGateway(EXAMPLE.OK, () => now)
     const plat = memoryPlatform(gw.transport, () => now.getTime())

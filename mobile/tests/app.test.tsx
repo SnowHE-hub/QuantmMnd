@@ -14,6 +14,7 @@ vi.mock('../src/native/privacyScreen', () => ({
 
 import App, { isSensitive } from '../src/App'
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
+import { APP_TIMEOUT } from './timeouts'
 
 const last = () => secure.calls[secure.calls.length - 1]
 // 个人层的页面还要过一道解锁确认（示例模式下总是通过，但结果是异步回来的）
@@ -30,7 +31,7 @@ beforeEach(() => {
 })
 
 describe('Judge C-4：哪些页面要求禁止截图', () => {
-  it('今日页有个人持仓卡时要求禁止截图', async () => {
+  it('今日页有个人持仓卡时要求禁止截图', { timeout: APP_TIMEOUT }, async () => {
     render(<App />)
     scenario('含个人持仓卡')
     await settle()

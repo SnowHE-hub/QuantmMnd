@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ChartTable, LineChart, PAD, Readout, SeriesChart, checkTickLabels, nearestIndex, niceTicks, xTickIndices, yScale, type ChartSeries } from '../src/components/linechart'
+import { APP_TIMEOUT } from './timeouts'
 
 // 设计第二轮 · 批次 2.1：图表基础件（规格 5.2 的读数、十字线、表格视图，5.6 通用规定，5.7）。
 // 预登记见 docs/design_r2_batch2_1_prereg.md 第 5 节。数据全部是这里合成的，不是任何真实账户。
@@ -726,7 +727,7 @@ describe('D22：y 刻度紧贴数据；步长不超过标签的小数位；d3 �
     expect(yScale([-1000, -999.999999], 8, 180, [0]).ticks).toEqual([-1000, -750, -500, -250, 0])
   })
 
-  it('D2：扫描几千组区间，标签 0–3 位小数，每组的步长都是按优先级（标准尾数紧贴 → 尾数 4 紧贴 → 补格）该选的那个', () => {
+  it('D2：扫描几千组区间，标签 0–3 位小数，每组的步长都是按优先级（标准尾数紧贴 → 尾数 4 紧贴 → 补格）该选的那个', { timeout: APP_TIMEOUT }, () => {
     const bad: string[] = []
     const by: Record<string, number> = {}
     let n = 0

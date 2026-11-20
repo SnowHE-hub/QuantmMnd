@@ -50,6 +50,7 @@ import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, ZONE } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 const settle = (ms = 30) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
 
@@ -192,7 +193,7 @@ async function opened(bundle: Bundle) {
 }
 
 describe('P2-1 外壳层：原生标志为 false 的任何时刻，屏幕上都没有个人内容', () => {
-  it('今日页 显示→藏起→显示，第二次点在 false 回话之前：金额不画在没有 SECURE 的窗口上', async () => {
+  it('今日页 显示→藏起→显示，第二次点在 false 回话之前：金额不画在没有 SECURE 的窗口上', { timeout: APP_TIMEOUT }, async () => {
     await opened(EXAMPLE.OK)
     const value = () => screen.getByTestId('today-amount-value').textContent
     const eye = () => within(screen.getByTestId('today-amount')).getByTestId('amounts-eye')
@@ -214,7 +215,7 @@ describe('P2-1 外壳层：原生标志为 false 的任何时刻，屏幕上都�
     expect(value()).toBe('88,888.88')
   })
 
-  it('我的持仓 → 纸面 → 我的持仓，回到持仓时纸面的 false 还没回话：持仓内容不画在没有 SECURE 的窗口上', async () => {
+  it('我的持仓 → 纸面 → 我的持仓，回到持仓时纸面的 false 还没回话：持仓内容不画在没有 SECURE 的窗口上', { timeout: APP_TIMEOUT }, async () => {
     await opened(EXAMPLE.OK)
     tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))

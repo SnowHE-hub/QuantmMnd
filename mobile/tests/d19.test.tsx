@@ -23,6 +23,7 @@ import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, ZONE } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 let now: Date
 const clock = () => now
@@ -76,7 +77,7 @@ beforeEach(() => {
 })
 
 describe('D19 今日页：禁截图只看屏幕上有没有个人内容', () => {
-  it('有个人持仓卡：总市值默认藏着（****），页面照样算个人内容（禁止截图、确认本人）；点开再藏回去，仍然算', async () => {
+  it('有个人持仓卡：总市值默认藏着（****），页面照样算个人内容（禁止截图、确认本人）；点开再藏回去，仍然算', { timeout: APP_TIMEOUT }, async () => {
     await opened(EXAMPLE.PERSONAL)
     expect(gw.amountsRequests).toBeGreaterThan(0)
     // 个人持仓卡（示例甲）在屏幕上
@@ -98,7 +99,7 @@ describe('D19 今日页：禁截图只看屏幕上有没有个人内容', () => 
     expect(secure.asked.slice(-5).every((x) => x)).toBe(true)
   })
 
-  it('没有个人持仓卡、总市值藏着：不算个人内容（可以截图），打开不用确认本人', async () => {
+  it('没有个人持仓卡、总市值藏着：不算个人内容（可以截图），打开不用确认本人', { timeout: APP_TIMEOUT }, async () => {
     await opened(EXAMPLE.OK)
     expect(screen.getAllByTestId('today-card').some((c) => c.textContent!.includes('示例甲'))).toBe(false)
     expect(todayValue()).toBe(HIDDEN)
@@ -108,7 +109,7 @@ describe('D19 今日页：禁截图只看屏幕上有没有个人内容', () => 
 })
 
 describe('D19 持仓页：眼睛藏起金额，不解除禁截图', () => {
-  it('持仓页点眼睛藏起来：金额全是 ****，窗口仍要求 SECURE；离开再回来仍然是', async () => {
+  it('持仓页点眼睛藏起来：金额全是 ****，窗口仍要求 SECURE；离开再回来仍然是', { timeout: APP_TIMEOUT }, async () => {
     await opened(EXAMPLE.OK)
     tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))

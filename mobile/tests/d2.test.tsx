@@ -30,6 +30,7 @@ import { Holdings, pnlTotal } from '../src/pages/Holdings'
 import { compactWan, sumAmounts } from '../src/util/fixed'
 import { NOW_OK, P, openCard } from './helpers'
 import { IS_SENSITIVE_BASE, cutFn } from './s2guard'
+import { APP_TIMEOUT } from './timeouts'
 
 const root = join(__dirname, '..')
 const settle = () => act(async () => undefined)
@@ -117,7 +118,8 @@ describe('W1：渲染出来的文字里没有界面禁词（每个示例场景�
       expect([label, page, bannedIn(text)]).toEqual([label, page, []])
     })
     expect(seen.length).toBeGreaterThanOrEqual(PAGES.length)
-  })
+    // P3-23：每个场景都渲染整个 App、走遍每一页；“正常”“含个人持仓卡”在并发负载下最长 5.4、4.4 秒（见 tests/timeouts.ts）
+  }, APP_TIMEOUT)
 
   it('眼睛隐藏金额之后也一样', async () => {
     render(<App />)
@@ -410,7 +412,7 @@ describe('L1、L3、L4、L8、L9', () => {
     }
   })
 
-  it('L9：每页至多一条横幅；正常场景 0 条', async () => {
+  it('L9：每页至多一条横幅；正常场景 0 条', { timeout: APP_TIMEOUT }, async () => {
     for (const label of LABELS) {
       cleanup()
       await eachPage(label, (page) => {

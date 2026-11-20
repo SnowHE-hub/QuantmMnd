@@ -10,6 +10,7 @@ import { exampleHoldings } from '../src/fixtures/b5'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, P } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // 客户端 C7：Judge C5 复核的 F-1、F-3、F-4（F-2 在 build.gradle 里，由构建实测）。
 
@@ -143,7 +144,7 @@ describe('F-3：极深的嵌套不让扫描出错，持仓出错不连带快照'
       expect(s.state.holdingsNote).toContain('结构不对')
     })
 
-    it('取持仓时抛出意料之外的错：快照照常算成功，持仓写明出错', async () => {
+    it('取持仓时抛出意料之外的错：快照照常算成功，持仓写明出错', { timeout: APP_TIMEOUT }, async () => {
       const s = await paired()
       s.syncHoldings = async () => {
         throw new RangeError('意料之外')

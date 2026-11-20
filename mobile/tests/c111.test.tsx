@@ -29,6 +29,7 @@ import { Today } from '../src/pages/Today'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway } from './fakeGateway'
 import { clockOf, modelOf, NOW_OK, ONLINE, P, ZONE } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // C11.1：Judge C11 的三个阻塞项（B-1 合并卡的证据入口、B-2 股票写法按结构化字段拼、B-3 在外面的同步耗时），
 // 主控对 P3 的裁定（反方 N+、锁屏公开版本、主机名、持仓进详情保持禁截图……），测试缺口（C14、C25），审美 5 条。
@@ -207,7 +208,7 @@ describe('C11.1 B-2：决策日志按结构化字段拼"名称（代码.后缀�
 
 // ============================================================================ B-3 一次同步只探一次局域网（网页一侧）
 describe('C11.1 B-3：每次同步开始告诉原生一侧"新的一轮"（在家先走局域网，这一轮只探一次局域网）', () => {
-  it('syncNow 在发第一个请求之前调一次 newRound；每次同步一次', async () => {
+  it('syncNow 在发第一个请求之前调一次 newRound；每次同步一次', { timeout: APP_TIMEOUT }, async () => {
     let now = new Date(NOW_OK)
     const gw = await fakeGateway(EXAMPLE.OK, () => now)
     const plat = memoryPlatform(gw.transport, () => now.getTime())

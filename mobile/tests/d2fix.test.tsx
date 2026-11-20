@@ -23,6 +23,7 @@ import { pnlTotal } from '../src/pages/Holdings'
 import { Pairing } from '../src/pages/Pairing'
 import { EXAMPLE } from '../src/fixtures'
 import { NOW_OK, ONLINE, ZONE, clockOf } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 const root = join(__dirname, '..')
 const settle = () => act(async () => undefined)
@@ -57,7 +58,7 @@ beforeEach(() => {
 })
 
 describe('P2-1：被挤掉的横幅进"系统状态"弹层（规格 3.9）', () => {
-  it('陈旧又离线：页面上只画陈旧一条；"离线"和最后同步的时刻在系统状态弹层里读得到', async () => {
+  it('陈旧又离线：页面上只画陈旧一条；"离线"和最后同步的时刻在系统状态弹层里读得到', { timeout: APP_TIMEOUT }, async () => {
     render(<App />)
     scenario('陈旧（电脑关机）')
     for (const [t, sub] of [

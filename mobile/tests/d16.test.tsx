@@ -20,6 +20,7 @@ import { memoryPlatform } from '../src/platform/memory'
 import type { Unlocker, UnlockResult } from '../src/platform/types'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, ZONE } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // 示例金额版里的每一个数（带千分位和不带的）
 const AMOUNT_TEXTS = ['88,888.88', '66,666.66', '55,555.55', '22,222.22', '33,333.33', '11,111.11', '9,999.99', '88888.88', '66666.66', '55555.55', '22222.22', '33333.33', '11111.11']
@@ -75,7 +76,7 @@ describe('D16 示例场景"含持仓金额"：今日页默认隐藏，持仓页�
     return screen.findByTestId('today-amount')
   }
 
-  it('今日页默认是 ****：整页的文字和属性里没有任何金额，不算个人内容（可以截图），本机什么都没写', async () => {
+  it('今日页默认是 ****：整页的文字和属性里没有任何金额，不算个人内容（可以截图），本机什么都没写', { timeout: APP_TIMEOUT }, async () => {
     const row = await openToday()
     expect(screen.getAllByTestId('today-amount')).toHaveLength(1)
     const v = within(row).getByTestId('today-amount-value')

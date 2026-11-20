@@ -18,6 +18,7 @@ import { Holdings } from '../src/pages/Holdings'
 import { Paper } from '../src/pages/Paper'
 import { StockDetail } from '../src/pages/StockDetail'
 import { NOW_OK, ONLINE, P, ZONE, clockOf, phoneAt } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // C10.1：Judge C10 的条件（C-1 到 C-5）、审美建议 1 到 10、G-1 和 G-2。
 // 每一条都有会失败的测试；变异清单在设计说明里。
@@ -207,7 +208,7 @@ describe('C10.1 示例代码（Judge C-4）', () => {
   }
   const tab = (name: string) => fireEvent.click(Array.from(screen.getByRole('navigation').querySelectorAll('button')).find((b) => b.textContent === name)!)
 
-  it('示例模式下，页面上每个股票代码旁边都有"示例"标签（今日、记录弹层、候选、个股详情、持仓、决策日志）', async () => {
+  it('示例模式下，页面上每个股票代码旁边都有"示例"标签（今日、记录弹层、候选、个股详情、持仓、决策日志）', { timeout: APP_TIMEOUT }, async () => {
     render(<App />)
     let seen = 0
     const check = (where: string) => {

@@ -6,6 +6,7 @@ import { findViolation } from '../src/contract/privacy'
 import type { PaperSummary, ScoreRow, StockDoc } from '../src/contract/types'
 import { paperSeriesOf, rowProgressOf, stockPricesOf, vPaperSeries, vPaperSummary, vScoreProgress, vScoreboard, vStockDoc, vStockPrices } from '../src/contract/validate'
 import { parseDoc } from '../src/data/snapshot'
+import { APP_TIMEOUT } from './timeouts'
 
 // 设计第二轮 · 批次 2.2 · 2.0：契约校验三处（规格 5.8；主控裁定 D23）。预登记见 docs/design_r2_batch2_2_prereg.md 第 11 节。
 // 样例是合成数据：导出分支 112cdb1 的测试自带合成世界导出的图表三块（tests/data/s1_synth/s1_blocks.json 的 _source 写明来源）。
@@ -256,7 +257,7 @@ describe('2.0：隐私闸和改动范围', () => {
   const BASE = '2540a70'
   const CLIENT = 'c78aa62'
 
-  it('contract/ 下相对基准只有 types.ts、validate.ts 动过；已提交的、工作区改动、没 git add 的新文件都算', () => {
+  it('contract/ 下相对基准只有 types.ts、validate.ts 动过；已提交的、工作区改动、没 git add 的新文件都算', { timeout: APP_TIMEOUT }, () => {
     git(['merge-base', '--is-ancestor', BASE, 'HEAD'])
     git(['merge-base', '--is-ancestor', CLIENT, 'HEAD'])
     const ALLOWED = ['mobile/src/contract/types.ts', 'mobile/src/contract/validate.ts']

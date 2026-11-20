@@ -5,6 +5,7 @@ import { sha256Hex } from '../src/net/sign'
 import { SyncError, syncSnapshot } from '../src/net/sync'
 import { EXAMPLE } from '../src/fixtures'
 import { P } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // 同步层的单元测试（Judge C2 的 K-3、K-4）。
 // 这里的假服务器不验签，只管按路径交出字节；每一级的内容和哈希都可以单独改，
@@ -244,7 +245,7 @@ describe('同步：回滚保护', () => {
   it('同一天里更早的一代：拒收', async () => {
     await expect(syncSnapshot(client, { data_date: P, generation: '20261125T190000Z' })).rejects.toMatchObject({ kind: 'rollback' })
   })
-  it('同一代、更新的一代、更新的数据日：接受', async () => {
+  it('同一代、更新的一代、更新的数据日：接受', { timeout: APP_TIMEOUT }, async () => {
     expect((await syncSnapshot(client, { data_date: P, generation: GEN })).nFiles).toBeGreaterThan(0)
     expect((await syncSnapshot(client, { data_date: P, generation: '20261125T170000Z' })).nFiles).toBeGreaterThan(0)
     expect((await syncSnapshot(client, { data_date: '2026-11-24', generation: '20261124T230000Z' })).nFiles).toBeGreaterThan(0)

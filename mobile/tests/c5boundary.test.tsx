@@ -21,11 +21,12 @@ vi.mock('../src/pages/StockDetail', () => ({
 }))
 
 import App from '../src/App'
+import { APP_TIMEOUT } from './timeouts'
 
 const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name))
 
 describe('新页面在错误边界里', () => {
-  it('记分牌、对账、个股详情渲染出错：显示失败，不白屏，换标签照常', () => {
+  it('记分牌、对账、个股详情渲染出错：显示失败，不白屏，换标签照常', { timeout: APP_TIMEOUT }, () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     render(<App />)
     tab('记分')
