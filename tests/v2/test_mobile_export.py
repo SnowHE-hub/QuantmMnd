@@ -857,7 +857,7 @@ PKG_ALLOWED_ATTR_NAMES = frozenset({
     "split", "splitlines", "st_mtime", "startswith", "stat", "stderr", "stdout", "stem", "strftime", "strip", "strptime", "symlink", "text",
     "to_numpy", "token_hex", "total_seconds", "usable", "user", "values", "verify_latest", "verify_snapshot", "visible", "with_name", "write",
     "write_last_run"})
-GIT_REV_PARSE =("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
+GIT_REV_PARSE = ("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
 GIT_KEYWORDS = frozenset({"capture_output", "text", "check"})
 
 
@@ -934,6 +934,8 @@ def _usage(tree) -> dict:
     for n in ast.walk(tree):                                            # 28.13：全部属性名；global、nonlocal；类里（含类的方法里）的导入
         if isinstance(n, ast.Attribute):
             u["attr_names"].add(n.attr)
+        elif isinstance(n, ast.MatchClass):                              # 28.14（Y-1）：case X(名字=...) 运行时会取属性
+            u["attr_names"] |= set(n.kwd_attrs)
         elif isinstance(n, (ast.Global, ast.Nonlocal)):
             u["scope_tricks"].add(f"{type(n).__name__.lower()}@{n.lineno}")
         elif isinstance(n, ast.ClassDef):
@@ -1156,7 +1158,10 @@ def test_package_does_not_import_holdings_or_the_api():
               "def _p():\n    return (x for x in ()).gi_frame.f_globals[\"__buil\" + \"tins__\"][\"__imp\" + \"ort__\"](\"quantmind.agents.llm_client\")\n",
               "def _o():\n    y = None\n\n    def _i():\n        nonlocal y\n        import yaml as y\n    return y\n",
               "class _K:\n    def m(self):\n        import json\n        return json.dumps(1)\n",
-              "def _p(e):\n    return e.__traceback__.tb_frame.f_globals\n", "def _p(f):\n    return f.__code__.co_names\n", "x = obj.unsafe_load\n"]
+              "def _p(e):\n    return e.__traceback__.tb_frame.f_globals\n", "def _p(f):\n    return f.__code__.co_names\n", "x = obj.unsafe_load\n",
+              # 28.14（Y-1）：match 的类模式取属性
+              "def _p():\n    g = (x for x in ())\n    match g:\n        case object(gi_frame=f):\n            pass\n    return f\n",
+              "def _p(m):\n    match m:\n        case object(unsafe_load=f):\n            return f\n"]
     for bad in r28_13:
         assert _banned_in(bad), bad
 
