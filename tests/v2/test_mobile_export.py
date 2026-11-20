@@ -827,7 +827,7 @@ def _is_git_rev_parse(node) -> bool:
         return False
     if len(node.args) != 1 or not isinstance(node.args[0], ast.List) or len(node.args[0].elts) != len(GIT_REV_PARSE):
         return False
-    for want, got in zip(GIT_REV_PARSE, node.args[0].elts):
+    for want, got in zip(GIT_REV_PARSE, node.args[0].elts, strict=True):
         if want is not None and not (isinstance(got, ast.Constant) and got.value == want):
             return False
     return all(k.arg in GIT_KEYWORDS and isinstance(k.value, ast.Constant) for k in node.keywords)
@@ -912,6 +912,12 @@ def _module_pieces(m: str) -> set:
     return out - {""}
 
 
+def _banned_module(m: str) -> list:
+    """一个模块名命中哪些禁用名字（28.5 禁用表 + 28.7 拆段 + 28.7、28.8 连写名字表）。导入语句（_banned_in）和传递导入（28.11）共用这一条。"""
+    pieces = _module_pieces(m)
+    return [b for b in PKG_BANNED + PKG_BANNED_MODULES if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
+
+
 def _banned_in(text: str) -> list:
     """导出包的包边界检查：返回违规的清单，空清单才算干净。先对源码做 NFKC 归一（28.9：Python 会把标识符里的全角字母归一），再在语法树和文字上跑：
 
@@ -935,9 +941,7 @@ def _banned_in(text: str) -> list:
         mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
         for m in mods:
-            pieces = _module_pieces(m)
-            hits += [("import", m, b) for b in PKG_BANNED + PKG_BANNED_MODULES
-                     if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
+            hits += [("import", m, b) for b in _banned_module(m)]
             hits += [("exec_import", m) for b in PKG_EXEC_MODULES if m == b or m.startswith(b + ".")]
     hits += _exec_and_subprocess(tree)
     hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
@@ -1034,6 +1038,47 @@ def test_28_10_whitelists_are_exactly_what_the_package_uses():
     main = ast.parse((REPO / "quantmind/v2/mobile_export/__main__.py").read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and "subprocess" in ast.unparse(n.func)]
     assert len(calls) == 1 and _is_git_rev_parse(calls[0])                # 现有的那一处取版本号，正好是许可的形状
+
+
+# ---- 28.11：传递导入。命中禁用规则、但允许出现在 sys.modules 里的模块，每一项写明来历
+PKG_RUNTIME_ALLOWED = {
+    "urllib": "解释器启动时就已载入（python -I 的空进程里就有），不是导出包带进来的",
+    "urllib.parse": "同上",
+    "socket": "pandas 带入：导出包在函数里导入 pandas，运行时会出现；S1 的 forward.paper_control 在模块顶层导入 pandas",
+    "_socket": "同上，socket 的 C 扩展",
+}
+_CLEAN_IMPORT = """
+import importlib, json, sys
+sys.path.insert(0, __REPO__)
+for m in __MODS__:
+    importlib.import_module(m)
+import quantmind
+print("RESULT " + json.dumps({"modules": sorted(sys.modules), "root": quantmind.__file__}))
+"""
+
+
+def _clean_import(mods: list, cwd: Path) -> dict:
+    """干净子进程（python -I：不读 PYTHON* 环境变量、不加用户 site、不把当前目录放进 sys.path）里导入 mods，返回 sys.modules 全表。"""
+    code = _CLEAN_IMPORT.replace("__REPO__", repr(str(REPO))).replace("__MODS__", repr(mods))
+    r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=cwd, check=False,
+                       env={"PATH": os.environ["PATH"], "HOME": str(cwd)})
+    line = [x for x in r.stdout.splitlines() if x.startswith("RESULT ")]
+    assert r.returncode == 0 and line, r.stderr[-800:]
+    return json.loads(line[0][7:])
+
+
+def test_28_11_importing_the_whole_package_loads_no_banned_module(tmp_path):
+    """28.11：导入导出包的全部模块之后，sys.modules 里不许有命中禁用规则的模块（包括导出包导入的 quantmind 模块再导入的），放行表除外；
+    放行表要有来历：必须是单独导入 pandas 的干净子进程里同样命中规则的模块。"""
+    pkg = sorted("quantmind.v2.mobile_export" + ("" if p.stem == "__init__" else "." + p.stem) for p in (REPO / "quantmind/v2/mobile_export").glob("*.py"))
+    assert {"quantmind.v2.mobile_export", "quantmind.v2.mobile_export.__main__", "quantmind.v2.mobile_export.build"} <= set(pkg)
+    res = _clean_import(pkg, tmp_path)
+    assert res["root"] == str(REPO / "quantmind/__init__.py")                             # 导入的是本仓库，不是别处装的 quantmind
+    assert set(pkg) <= set(res["modules"]) and "quantmind.v2.decision_ledger.privacy" in res["modules"]     # 确实走到了包外的 quantmind 模块
+    bad = sorted((m, _banned_module(m)) for m in res["modules"] if _banned_module(m) and m not in PKG_RUNTIME_ALLOWED)
+    assert bad == []
+    dep = {m for m in _clean_import(["pandas"], tmp_path)["modules"] if _banned_module(m)}
+    assert all(_banned_module(m) for m in PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED) <= dep, sorted(set(PKG_RUNTIME_ALLOWED) - dep)
 
 
 def test_28_5_day_steps_ignores_a_bom(tmp_path):
