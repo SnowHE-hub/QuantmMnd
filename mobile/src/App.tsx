@@ -905,15 +905,24 @@ export function LiveApp({
   )
 }
 
+/**
+ * S12（D20；批次 3 预登记第 22 节）：打开时进哪种模式。装在手机里并且打包时配了网关地址：联网模式（两种包都一样）。
+ * 否则示例包进示例模式；联网包（`npm run build`）没有示例模式，只说明打不开。
+ */
+export type EntryMode = 'live' | 'fixture' | 'noconfig'
+export function entryMode(exampleBuild: boolean, native: boolean, configured: boolean): EntryMode {
+  if (native && configured) return 'live'
+  return exampleBuild ? 'fixture' : 'noconfig'
+}
+
 export default function App() {
   // 测试应用多一个验证标签，并且一打开就停在它上面。正式应用里没有这个标签。
   const [hasProbe] = useState(() => probeAvailable())
-  // 装在手机里并且打包时配了网关地址：联网模式。否则只看示例数据。
-  const [mode, setMode] = useState<'checking' | 'live' | 'fixture'>(() => (Capacitor.isNativePlatform() ? 'checking' : 'fixture'))
+  const [mode, setMode] = useState<'checking' | EntryMode>(() => (Capacitor.isNativePlatform() ? 'checking' : entryMode(__QM_EXAMPLE__, false, false)))
   useEffect(() => {
     let alive = true
     void liveConfigured().then((live) => {
-      if (alive) setMode(live ? 'live' : 'fixture')
+      if (alive) setMode(entryMode(__QM_EXAMPLE__, Capacitor.isNativePlatform(), live))
     })
     return () => {
       alive = false
@@ -935,5 +944,12 @@ export default function App() {
     }
   }, [mode])
   if (mode === 'checking') return <div data-testid="boot" />
-  return mode === 'live' ? <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} gatewayList={gwList} /> : <FixtureApp hasProbe={hasProbe} />
+  if (mode === 'live') return <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} gatewayList={gwList} />
+  // 联网包里这一支是死代码：示例外壳和 fixtures 都不进包
+  if (__QM_EXAMPLE__ && mode === 'fixture') return <FixtureApp hasProbe={hasProbe} />
+  return (
+    <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="no-gateway">
+      <PageHead title="QM" sub="这个安装包里没有家里电脑的地址，打不开。" />
+    </div>
+  )
 }

@@ -223,7 +223,8 @@ function SelfCheckBlock({ run }: { run?: () => Promise<SelfCheckResult[]> }) {
   if (!run) {
     return (
       <p className="mx-gutter mb-3 mt-0 px-1 text-t5 text-sub" data-testid="selfcheck-none">
-        示例模式没有连接家里的电脑，没有可以自检的连接。
+        {/* S12：联网包里总有自检，这句不进包 */}
+        {__QM_EXAMPLE__ ? '示例模式没有连接家里的电脑，没有可以自检的连接。' : '没有可以自检的连接。'}
       </p>
     )
   }
@@ -440,7 +441,7 @@ export function Settings({
               <div data-testid="build-info" data-diagnostic className="mx-gutter mb-3 overflow-hidden rounded-card bg-surface shadow-e1">
                 <Row left="版本" right={<span className="num">{APP_VERSION}</span>} />
                 <Row left="构建" right={<span className="num">{build.commit} · {build.builtAt}</span>} />
-                <Row left="模式" right={live ? '联网（连家里的电脑）' : '示例数据'} />
+                <Row left="模式" right={live ? '联网（连家里的电脑）' : __QM_EXAMPLE__ ? '示例数据' : '没有连接'} />
                 {gatewayBases && gatewayBases.length > 1 ? (
                   gatewayBases.map((b, i) => <Row key={b} left={i === 0 ? '网关地址（先试）' : '网关地址（再试）'} right={<span className="num">{b}</span>} />)
                 ) : (
@@ -474,7 +475,7 @@ export function Settings({
         {live ? <Row left="上次同步" right={<span className="num">{lastSync ?? '没有同步成功过'}</span>} testId="settings-last-sync" /> : null}
         <Row left="待提交的记录" right={<span className="num">{queued} 条</span>} testId="settings-queued" />
         <RowButton left="使用情况" right={`近 7 天 ${opens} 次`} onClick={() => setSub('usage')} testId="settings-row-usage" />
-        {live && onForget ? <DeviceRows unfinished={unfinished ?? { queued, stuck: 0, rejected: 0 }} onForget={onForget} /> : <Row left="示例模式没有配对设备" testId="device-none" />}
+        {live && onForget ? <DeviceRows unfinished={unfinished ?? { queued, stuck: 0, rejected: 0 }} onForget={onForget} /> : <Row left={__QM_EXAMPLE__ ? '示例模式没有配对设备' : '没有配对设备'} testId="device-none" />}
       </Group>
 
       <SecTitle>关于</SecTitle>

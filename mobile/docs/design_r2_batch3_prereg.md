@@ -645,3 +645,25 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
 - 测试环境里 `__QM_EXAMPLE__` 为真，现有的示例测试照旧。
 
 **05:00 以前只写代码和单文件测试；构建和 `check:s12` 排到 05:00 以后。**
+
+### 22.1 S12 实施补记（只增不删）
+
+- 照第 22 节做了。
+  - 新文件：`scripts/check_s12.mjs`、`tests/s12build.test.ts`（没有 `QM_S12` 时整个跳过）、`tests/s12entry.test.ts`（7 条）。
+  - 改动：`vite.config.ts`、`src/vite-env.d.ts`、`package.json`（两个脚本）、`.gitignore`。
+  - 加 `__QM_EXAMPLE__` 守卫的五个文件：`stock.tsx`、`layout.tsx`、`Settings.tsx`、`Holdings.tsx`、`selfCheck.ts`。
+  - `App.tsx` 只改入口：加 `entryMode`，入口改为分三种情况，新增“打不开”那一屏。
+- 联网包里替代的文字：
+  - 自检说明“没有可以自检的连接。”；
+  - 版本页“模式 没有连接”；
+  - “没有配对设备”；
+  - 持仓缺省说明“没有持仓比例版”；
+  - 自检没有地址时“这个安装包里没有家里电脑的地址。”。
+  - 联网包里这几句实际碰不到：联网模式总有自检、总是已配对、总有地址。留着是为了类型和结构不变。
+- `src/demo/ChartDemo.tsx` 里的“示例”标签没有加守卫：它只由 `chart-demo.html` 引用，`vite build` 的入口只有 `index.html`，进不了包。05:00 以后的扫描会核对这一点。
+- 单文件测试全绿：`s12entry`、`app`、`c11`、`settings`、`settings3`、`live`、`d2`、`d2fix`、`pages`、`components`、`c10`、`c101`、`c12`、`d16`、`stock23`、`c111`、`motion3`、`haptics3`、`c5shell`、`chart21`、`backbutton3`。
+- 变异 7 个全部变红：入口不加守卫、入口先看包类型、标签不加守卫、设备行不加守卫、常量恒为真、去掉 fixtures 的无副作用标记、别的页面引用 fixtures。
+- **还没做（构建在禁跑时段之后）：**
+  - 第一次 `npm run check:s12`：联网包、示例包各构建一次，再扫描；
+  - 第 4 类场景名单以示例包里实际搜到的为准；
+  - 两种包的体积。

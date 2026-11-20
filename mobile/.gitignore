@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# S12：示例包只给浏览器预览和扫描对照用，不进仓库
+dist-example/
 *.tsbuildinfo
 *.log
 

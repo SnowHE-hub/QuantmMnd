@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:example": "tsc -b && vite build --mode example --outDir dist-example",
     "test": "vitest run",
     "check:words": "node scripts/check_forbidden_words.mjs",
     "check:sdk": "node scripts/check_no_analytics.mjs",
+    "check:s12": "node scripts/check_s12.mjs",
     "check": "npm run check:words && npm run test && npm run check:sdk"
   },
   "dependencies": {

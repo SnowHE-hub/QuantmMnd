@@ -180,7 +180,8 @@ export function Holdings({
       </div>
     )
   }
-  const v: ViewState = view ?? { kind: 'missing', reason: '这个安装包只看示例数据，没有持仓比例版' }
+  // S12：联网包里不写“示例数据”
+  const v: ViewState = view ?? { kind: 'missing', reason: __QM_EXAMPLE__ ? '这个安装包只看示例数据，没有持仓比例版' : '没有持仓比例版' }
   const shows = v.kind === 'ok' || v.kind === 'stale' || v.kind === 'insufficient'
   const data = shows ? (doc?.data ?? null) : null
   const rows = data?.page.holdings ?? []

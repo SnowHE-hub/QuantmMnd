@@ -91,6 +91,7 @@ export function selfCheckText(r: SelfCheckResult): { title: string; text: string
         tone: 'amber',
       }
     case 'unconfigured':
-      return { title: '没有配置地址', text: '这个安装包里没有家里电脑的地址，只能看示例数据。', tone: 'fix' }
+      // S12：联网包里没有示例模式，不提“示例数据”
+      return { title: '没有配置地址', text: __QM_EXAMPLE__ ? '这个安装包里没有家里电脑的地址，只能看示例数据。' : '这个安装包里没有家里电脑的地址。', tone: 'fix' }
   }
 }

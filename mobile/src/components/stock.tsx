@@ -13,7 +13,8 @@ export const ExampleMode = createContext(false)
 export function ExampleTag({ stacked = false }: { stacked?: boolean }) {
   const on = useContext(ExampleMode)
   if (!on) return null
-  return <Tag testId="example-tag" className={stacked ? 'mt-0.5' : 'ml-1'}>示例</Tag>
+  // S12：联网包里没有示例模式，这枚标签连同“示例”两个字都不进包
+  return __QM_EXAMPLE__ ? <Tag testId="example-tag" className={stacked ? 'mt-0.5' : 'ml-1'}>示例</Tag> : null
 }
 
 /** 文字里有股票代码时，示例模式在后面跟一枚"示例"标签（标题这类由电脑写好的整句用它） */

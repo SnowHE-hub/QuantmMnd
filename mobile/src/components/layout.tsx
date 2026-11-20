@@ -142,7 +142,8 @@ export function Foot({ children, testId = 'page-foot', raw = [] }: { children: R
     <div data-testid={testId} className="mx-gutter mb-2 flex items-center justify-between gap-2 px-1 pt-1 text-t5 text-faint">
       <span className="min-w-0">
         {children}
-        {example ? ' · 示例数据' : null}
+        {/* S12：联网包里这半句不进包 */}
+        {__QM_EXAMPLE__ && example ? ' · 示例数据' : null}
       </span>
       {raw.length > 0 ? (
         <button type="button" aria-label="数据说明" data-testid="raw-words" data-btn="icon" onClick={() => setOpen(true)} className="-my-3 -mr-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-faint">

@@ -44,16 +44,24 @@ function cspPlugin(): Plugin {
   }
 }
 
-export default defineConfig({
+// S12（D20；批次 3 预登记第 22 节）：只有 production 模式（`npm run build`，装机用的联网包）不带示例；
+// 示例包（`npm run build:example`）、开发、测试都带
+const FIXTURES = /[\\/]src[\\/]fixtures[\\/]/
+
+export default defineConfig(({ mode }) => ({
   plugins: [react(), cspPlugin()],
   base: './',
-  define: { __QM_BUILD__: JSON.stringify(buildInfo()) },
+  define: { __QM_BUILD__: JSON.stringify(buildInfo()), __QM_EXAMPLE__: JSON.stringify(mode !== 'production') },
   server: { host: '127.0.0.1', port: 5183, strictPort: true },
   build: {
     // 国行系统 WebView 的版本还没有在真机上读到，产物目标取保守值。
     target: ['chrome87'],
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      // 示例数据的生成器没有副作用：没人引用时整个 fixtures 目录不进包（联网包里就是这样）
+      treeshake: { moduleSideEffects: (id: string) => !FIXTURES.test(id) },
+    },
   },
   test: {
     environment: 'jsdom',
@@ -64,4 +72,4 @@ export default defineConfig({
     // 10 秒留两倍余量；单独跑时最慢的用例在 2.5 秒以内。已知更慢的 29 条另设 15 秒（tests/timeouts.ts）。见预登记 16.6
     testTimeout: 10_000,
   },
-})
+}))
