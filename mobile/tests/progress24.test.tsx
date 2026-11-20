@@ -41,7 +41,9 @@ describe('19.3：ENS20、ENS63（合成导出原样）', () => {
     const c = card('ENS20')
     expect(within(c).getByTestId('progress-readout').textContent).toBe('第 4 期 / 共 64 期')
     expect(part(c, 'matured').getAttribute('width')).toBe('0%')
-    expect(part(c, 'pending').getAttribute('x')).toBe('0%')
+    // 预登记 21（P3-41）：半透明的“已过”段从 0 画起、带圆角，实心段叠在上面
+    expect(part(c, 'pending').getAttribute('x')).toBe('0')
+    expect(part(c, 'pending').getAttribute('rx')).toBe('4')
     expect(part(c, 'pending').getAttribute('width')).toBe(`${(4 / 64) * 100}%`)
     expect(part(c, 'pending').getAttribute('fill-opacity')).toBe('0.35')
     expect(Array.from(c.querySelectorAll('[data-part="look"]')).map((l) => l.getAttribute('x1'))).toEqual(['25%', '50%', '75%', '100%'])
@@ -100,12 +102,14 @@ describe('19.3：ENS20、ENS63（合成导出原样）', () => {
 })
 
 describe('19.3：改出的样例', () => {
-  it('matured = 3、elapsed = 5：实心 3/64，半透明从 3/64 起宽 2/64', () => {
+  it('matured = 3、elapsed = 5：实心宽 3/64；半透明从 0 起宽 5/64，实心叠在上面（预登记 21）', () => {
     show(withProgress((o, p) => (o === 'ENS20' ? { ...p, matured: 3, elapsed: 5 } : p)))
     const c = card('ENS20')
     expect(part(c, 'matured').getAttribute('width')).toBe(`${(3 / 64) * 100}%`)
-    expect(part(c, 'pending').getAttribute('x')).toBe(`${(3 / 64) * 100}%`)
-    expect(part(c, 'pending').getAttribute('width')).toBe(`${(2 / 64) * 100}%`)
+    expect(part(c, 'pending').getAttribute('x')).toBe('0')
+    expect(part(c, 'pending').getAttribute('width')).toBe(`${(5 / 64) * 100}%`)
+    // 实心段画在半透明段后面（叠在上面）
+    expect(part(c, 'pending').compareDocumentPosition(part(c, 'matured')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(c).getByTestId('progress-next').textContent).toBe('已到期 3 期 · 下一个看点 2027-02-24')
   })
   it('next_look 为空：看点都已过', () => {
@@ -176,5 +180,74 @@ describe('示例模式（预登记 19.3）', () => {
     show(EXAMPLE.OK)
     expect(within(card('ENS20')).getAllByTestId('progress-due')[0].textContent).toBe('27-02')
     expect(within(card('ENS63')).getByTestId('progress-track')).toBeTruthy()
+  })
+})
+
+describe('复核 4f4ada8 的 P2-5、P3-38 至 P3-41', () => {
+  it('P2-5：elapsed = 100、matured = 80、total = 64：两段都夹到 100%，读数照写原始期数', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...p, elapsed: 100, matured: 80 } : p)))
+    const c = card('ENS20')
+    expect(part(c, 'pending').getAttribute('width')).toBe('100%')
+    expect(part(c, 'matured').getAttribute('width')).toBe('100%')
+    expect(within(c).getByTestId('progress-readout').textContent).toBe('第 100 期 / 共 64 期')
+    expect(within(c).getByTestId('progress-next').textContent).toContain('已到期 80 期')
+  })
+  it('P2-5：已到期段不超过已过段（改出：matured 比 elapsed 大的块校验不过，这里用 elapsed 超出、matured 在内）', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...p, elapsed: 70, matured: 10 } : p)))
+    const c = card('ENS20')
+    expect(part(c, 'pending').getAttribute('width')).toBe('100%')
+    expect(part(c, 'matured').getAttribute('width')).toBe(`${(10 / 64) * 100}%`)
+  })
+  it('P3-38：刻度位置按 at（改出不等距：10、40、64）', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...p, looks: [{ k: 1, at: 10, due: null }, { k: 2, at: 40, due: null }, { k: 3, at: 64, due: null }], next_look: { k: 1, at: 10, due: null } } : p)))
+    expect(Array.from(card('ENS20').querySelectorAll('[data-part="look"]')).map((l) => l.getAttribute('x1'))).toEqual(['15.625%', '62.5%', '100%'])
+  })
+  it('P3-38：ⓘ 不超过 4 段；最少期数是空心菱形；轨道高 8、圆角 4', () => {
+    show(withProgress())
+    const c = card('ENS20')
+    fireEvent.click(within(c).getByTestId('score-info'))
+    expect(screen.getByRole('dialog').querySelectorAll('p').length).toBeLessThanOrEqual(4)
+    fireEvent.click(within(screen.getByRole('dialog')).getByTestId('sheet-ok'))
+    const d = part(c, 'min').querySelector('path')!
+    expect(d.getAttribute('d')).toBe('M0,0L4,4L0,8L-4,4Z')
+    expect(d.getAttribute('fill')).toBe('none')
+    expect(d.getAttribute('class')).toContain('stroke-ink')
+    expect([part(c, 'track').getAttribute('height'), part(c, 'track').getAttribute('rx')]).toEqual(['8', '4'])
+  })
+  it('P3-38：min_periods > total：不画菱形，也不写它的数字', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...p, min_periods: 80 } : p)))
+    const c = card('ENS20')
+    expect(c.querySelector('[data-part="min"]')).toBeNull()
+    expect(within(c).queryByTestId('progress-min')).toBeNull()
+  })
+  it('P3-39：最少期数等于某个看点（改出：32）：菱形照画，数字不写', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...p, min_periods: 32 } : p)))
+    const c = card('ENS20')
+    expect(c.querySelector('[data-part="min"]')).not.toBeNull()
+    expect(within(c).queryByTestId('progress-min')).toBeNull()
+  })
+  const evenLooks = (n: number, total: number, step: number) => (o: string, p: J) =>
+    o === 'ENS20' ? { ...p, total, looks: Array.from({ length: n }, (_, i) => ({ k: i + 1, at: (i + 1) * step, due: '2027-03-01' })), next_look: { k: 1, at: step, due: '2027-03-01' } } : p
+  it('P3-40：ENS20 原样（间距 74 像素）两行都写', () => {
+    show(withProgress())
+    const c = card('ENS20')
+    expect(within(c).getAllByTestId('progress-at').map((x) => x.textContent)).toEqual(['16', '32', '48', '64'])
+    expect(within(c).getAllByTestId('progress-due')).toHaveLength(4)
+  })
+  it('P3-40：16 个等距看点（360 宽下间距 18.5 像素）：只写期数，16 个都写，不写到期日', () => {
+    show(withProgress(evenLooks(16, 64, 4)))
+    const c = card('ENS20')
+    expect(within(c).getAllByTestId('progress-at').map((x) => x.textContent)).toEqual(Array.from({ length: 16 }, (_, i) => String((i + 1) * 4)))
+    expect(within(c).queryAllByTestId('progress-due')).toHaveLength(0)
+    // 到期日在弹层里照样有
+    fireEvent.click(within(c).getAllByTestId('progress-look')[0])
+    expect(screen.getByTestId('progress-sheet-text').textContent).toContain('2027-03-01')
+  })
+  it('P3-40：看点 1 到 16、total = 64（间距 4.6 像素）：期数隔一个写，最后一个写，不写到期日', () => {
+    show(withProgress((o, p) => (o === 'ENS20' ? { ...evenLooks(16, 16, 1)(o, p), total: 64, looks: [...evenLooks(16, 16, 1)(o, p).looks.slice(0, 15), { k: 16, at: 64, due: null }] } : p)))
+    const c = card('ENS20')
+    const shownAt = within(c).getAllByTestId('progress-at').map((x) => x.textContent)
+    expect(shownAt).toEqual(['1', '', '3', '', '5', '', '7', '', '9', '', '11', '', '13', '', '15', '64'])
+    expect(within(c).queryAllByTestId('progress-due')).toHaveLength(0)
   })
 })

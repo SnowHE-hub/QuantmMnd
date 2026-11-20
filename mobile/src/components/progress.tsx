@@ -34,12 +34,34 @@ export function progressLabel(object: string, p: ScoreProgress): string {
 }
 
 const pct = (v: number, total: number) => `${(v / total) * 100}%`
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+/** 360 宽下轨道最窄的宽度（像素）：刻度文字疏密按它换算，不量容器（P3-40） */
+export const TRACK_MIN_PX = 296
+
+/**
+ * 刻度文字怎么写（P3-39、P3-40）：相邻看点的最小间距 g（按 TRACK_MIN_PX 换算成像素）
+ *   g ≥ 32：期数、到期日两行；16 ≤ g < 32：只写期数；g < 16：期数隔一个写一个（最后一个总写），不写到期日。
+ * 最少期数离最近的看点不到 16 像素（含相等）时不写它的数字，菱形照画。
+ */
+export function labelPlan(p: ScoreProgress): { due: boolean; showAt: (i: number) => boolean; minText: boolean } {
+  const px = (d: number) => (d / p.total) * TRACK_MIN_PX
+  const gaps = p.looks.slice(1).map((l, i) => px(l.at - p.looks[i].at))
+  const g = gaps.length ? Math.min(...gaps) : Infinity
+  const last = p.looks.length - 1
+  const near = p.looks.some((l) => px(Math.abs(l.at - p.min_periods)) < 16)
+  return { due: g >= 32, showAt: (i) => g >= 16 || i % 2 === 0 || i === last, minText: !near }
+}
 
 export function ProgressTrack({ object, p, year }: { object: string; p: ScoreProgress; /** 记分牌文件 as_of 的年份，用来判断跨年 */ year: string | null }) {
   const [open, setOpen] = useState<ProgressLook | null>(null)
   const drawable = p.total > 0
   const ticks = drawable && p.looks.length <= MAX_TICKS
   const last = p.looks.length - 1
+  // P2-5：画图用夹过的值，两段都在轨道里、已到期段不超过已过段；读数照写原始期数
+  const m = clamp(p.matured, 0, p.total)
+  const e = clamp(p.elapsed, m, p.total)
+  const plan = drawable ? labelPlan(p) : null
   return (
     <div data-testid="progress" className="mt-2">
       <div data-testid="progress-readout" className="num text-t5 text-sub">
@@ -49,16 +71,9 @@ export function ProgressTrack({ object, p, year }: { object: string; p: ScorePro
         <div role="img" aria-label={progressLabel(object, p)} data-testid="progress-track" className="mt-1">
           <svg width="100%" height="14" className="block overflow-visible" aria-hidden>
             <rect data-part="track" x="0" y="3" width="100%" height="8" rx="4" className="fill-muted" />
-            <rect data-part="matured" x="0" y="3" width={pct(p.matured, p.total)} height="8" rx="4" className="fill-accent" />
-            <rect
-              data-part="pending"
-              x={pct(p.matured, p.total)}
-              y="3"
-              width={pct(p.elapsed - p.matured, p.total)}
-              height="8"
-              className="fill-accent"
-              fillOpacity={PENDING_OPACITY}
-            />
+            {/* P3-41：半透明的“已过”段从 0 画起、带圆角，实心的“已到期”段叠在上面；已到期为 0 时左端照样是圆角 */}
+            <rect data-part="pending" x="0" y="3" width={pct(e, p.total)} height="8" rx="4" className="fill-accent" fillOpacity={PENDING_OPACITY} />
+            <rect data-part="matured" x="0" y="3" width={pct(m, p.total)} height="8" rx="4" className="fill-accent" />
             {ticks
               ? p.looks.map((l) => <line key={l.at} data-part="look" data-at={l.at} x1={pct(l.at, p.total)} x2={pct(l.at, p.total)} y1="0" y2="14" className="stroke-ink" strokeWidth="1.5" />)
               : null}
@@ -83,14 +98,18 @@ export function ProgressTrack({ object, p, year }: { object: string; p: ScorePro
                     style={end ? { right: 0 } : { left: pct(l.at, p.total) }}
                     className={`absolute top-0 flex min-h-11 min-w-11 flex-col ${end ? 'items-end' : '-translate-x-1/2 items-center'}`}
                   >
-                    <span className="text-micro text-faint">{l.at}</span>
-                    <span data-testid="progress-due" className="text-micro text-sub">
-                      {dueShort(l.due, year)}
+                    <span data-testid="progress-at" className="text-micro text-faint">
+                      {plan?.showAt(i) ? l.at : ''}
                     </span>
+                    {plan?.due ? (
+                      <span data-testid="progress-due" className="text-micro text-sub">
+                        {dueShort(l.due, year)}
+                      </span>
+                    ) : null}
                   </button>
                 )
               })}
-              {p.min_periods <= p.total ? (
+              {p.min_periods <= p.total && plan?.minText ? (
                 // 最少期数：和看点的期数写在同一行（规格 5.5 的示意），菱形在它正上方
                 <span data-testid="progress-min" className="pointer-events-none absolute top-0 -translate-x-1/2 text-micro text-faint" style={{ left: pct(p.min_periods, p.total) }}>
                   {p.min_periods}
