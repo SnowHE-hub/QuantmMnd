@@ -12,6 +12,7 @@
     "check:words": "node scripts/check_forbidden_words.mjs",
     "check:sdk": "node scripts/check_no_analytics.mjs",
     "check:s12": "node scripts/check_s12.mjs",
+    "size": "node scripts/measure_size.mjs",
     "check": "npm run check:words && npm run test && npm run check:sdk"
   },
   "dependencies": {

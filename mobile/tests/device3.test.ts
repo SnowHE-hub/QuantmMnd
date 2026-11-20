@@ -31,7 +31,7 @@ const code = (s: string) => s.replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/g
 describe('语法', () => {
   it('scripts/device 下每个 .mjs 都过 node --check', () => {
     const files = readdirSync(DEV).filter((f) => f.endsWith('.mjs'))
-    expect(files.sort()).toEqual(['build_example_apk.mjs', 'check_alarm.mjs', 'check_c5.mjs', 'check_live.mjs', 'check_secure.mjs', 'check_tls.mjs', 'emulator_guard.mjs'])
+    expect(files.sort()).toEqual(['build_example_apk.mjs', 'build_probe_apk.mjs', 'check_alarm.mjs', 'check_c5.mjs', 'check_live.mjs', 'check_secure.mjs', 'check_tls.mjs', 'emulator_guard.mjs'])
     for (const f of files) {
       const r = spawnSync(process.execPath, ['--check', join(DEV, f)], { encoding: 'utf8' })
       expect([f, r.status, r.stderr]).toEqual([f, 0, ''])
@@ -132,6 +132,40 @@ describe('示例测试包怎么来', () => {
     expect(s).toContain("'app-client-debug-example.apk'")
     expect(s).toContain("run('换回联网包的网页资源', 'npx cap copy android', { env: { QM_WEBDIR: 'dist' } })")
     expect(s).not.toMatch(/qmGwHost/)
+  })
+})
+
+describe('P3-57：装机验证的测试应用怎么来（build_probe_apk.mjs）', () => {
+  const PROBE = join(DEV, 'build_probe_apk.mjs')
+  it('验证包构建 → 带 QM_WEBDIR=dist-probe 同步 → 打 probe 变体 → 复制成带 probe 的名字 → 换回 dist；不传网关地址', () => {
+    const s = code(read(PROBE))
+    const at = [
+      "run('验证包', 'npm run build:probe')",
+      "run('同步验证包进安卓工程', 'npx cap sync android', { env: { QM_WEBDIR: 'dist-probe' } })",
+      'gradlew.bat :app:assembleProbeDebug ${gradleProps.join',
+      'copyFileSync(APK, PROBE_APK)',
+      'const restored = restoreLive()',
+    ].map((x) => s.indexOf(x))
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(s).toContain("const PROBE_APK = join(OUT, 'app-probe-debug-probe.apk')")
+    expect(s).toContain("run('换回联网包的网页资源', 'npx cap copy android', { env: { QM_WEBDIR: 'dist' } })")
+    expect(s).not.toMatch(/qmGwHost/)
+    expect(s).toContain('-PqmProbeCa=')
+  })
+
+  const runProbe = (...a: string[]) => spawnSync(process.execPath, [PROBE, ...a], { encoding: 'utf8', cwd: root })
+
+  it('不给 --probe-ca、文件不存在、证书在仓库里：都在构建之前以退出码 2 拒绝', () => {
+    const none = runProbe()
+    expect([none.status, none.stdout]).toEqual([2, ''])
+    expect(none.stderr).toContain('--probe-ca')
+    const missing = runProbe('--probe-ca', join(root, '不存在的证书.pem'))
+    expect([missing.status, missing.stdout]).toEqual([2, ''])
+    // 仓库里的任意一个现有文件冒充证书：要被拒绝，而且没有开始构建（标准输出里没有任何“== 步骤”）
+    const inside = runProbe('--probe-ca', join(root, 'package.json'))
+    expect([inside.status, inside.stdout]).toEqual([2, ''])
+    expect(inside.stderr).toContain('不能放在仓库里')
   })
 })
 
