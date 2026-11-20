@@ -897,3 +897,44 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
   - 验证包 176,817 字节；
   - 示例包 189,710 字节，比基线 0e4106c 的 185,084 多 4,626 字节，在 20 KB 预算之内。
 - 补记（同日）：在 CRLF 克隆上跑全量时，`s12entry` 里新加的 P3-56 那一条是红的（LF 克隆是绿的，1309 条全过）。原因和 P2-9 同类：按 LF 拼回去算偏移，和带 `\r` 的原文对不上。改成先把整个文件统一成 LF，再按行号判断哪几行落在独立验证页那个 `if` 块里。6 个变异仍然全部变红。
+
+## 26. 复核（1f694fe）后的 P3-57、P3-58（2026-11-21 上午，只增不删；先于实现提交。模拟器验收结果出来之前不改产品代码，这一节只动脚本、测试和文档）
+
+- **P3-57：照 `build_example_apk.mjs` 写 `scripts/device/build_probe_apk.mjs`**，给装机验证的测试应用（probe 变体）用。
+  - 步骤，任何一步失败就停下，退出码非 0：
+    1. `npm run build:probe`，得到 `dist-probe/`；
+    2. 带 `QM_WEBDIR=dist-probe` 跑 `npx cap sync android`；
+    3. `gradlew :app:assembleProbeDebug -PqmProbeCa=<路径>`；
+    4. 把 Gradle 产物 `app-probe-debug.apk` 复制成 `app-probe-debug-probe.apk`，原名那份删掉；
+    5. 把安卓工程里的网页资源换回联网包（`dist/` 在就 `npx cap copy android`，不在就删掉 `assets/public` 并提示）。第 3 步失败时也照样做这一步。
+  - 参数：
+    - `--probe-ca <路径>` 必须给，文件要存在，并且必须在仓库之外（和 Gradle 那边的规矩一致；在仓库里就拒绝，退出码 2）；
+    - 可选 `--probe-host`、`--probe-port`、`--probe-bad-port`，原样转成 `-PqmProbeHost` 等；
+    - 可选 `--java-home`。
+  - 不传网关地址（`-PqmGwHost`），不改应用 ID 或原生配置。
+  - 不在悉尼 00:30–05:00 跑。这一轮写好不跑。
+  - `device3` 加静态检查：
+    - 步骤顺序；
+    - 产物名带 `probe`；
+    - 必须有 `--probe-ca`，并且拒绝仓库里的证书；
+    - 换回 `dist`；
+    - 不传网关地址；
+    - `node --check` 名单加上这个文件。
+- **P3-58：体积统计的口径写死，并做成脚本。**
+  - 统计哪些文件：
+    - 构建产物目录下 `assets/` 里所有 `.js` 文件，不递归，按文件名排序；
+    - CSS 另列一个数，不算进预算；
+    - `index.html` 不算。
+  - 怎么压：Node 自带的 `zlib.gzipSync`，`level: 9`，其余参数用缺省值。每个文件单独压，再把压后的字节数加起来，不是先拼起来再压。
+  - 报：每个包的 JS 原始字节数、JS gzip 字节数、CSS gzip 字节数、文件个数。预算一项写清和哪个基线比、多了多少字节、还剩多少。
+  - 工具是新脚本 `scripts/measure_size.mjs`，`npm run size` 调它，可以用 `--json` 只出 JSON：
+    - 不带参数时量 `dist/`、`dist-example/`、`dist-probe/` 里存在的那几个；
+    - 预算按第 12 节的口径：基线 0e4106c 是 185,084 字节，预算 20,480 字节，比较对象是示例包（和基线同样带示例）。没有示例包时，就拿联网包比，并且写明“口径不同”。
+  - 第 12 节和之前回报的数字都是这个口径（`scratchpad` 里的 `gz.js` 就是同样的算法：只算 JS、9 级、逐个文件压再相加）。以后统一用这个脚本出数。
+  - 新测试 `tests/size3.test.ts`：
+    - 在临时目录里放几个已知内容的 `.js` 和 `.css`，跑脚本，`--json` 出来的数要和测试里自己用 zlib 9 级逐个压出来的和相等；
+    - CSS 不进 JS 合计；
+    - 子目录、`index.html` 不算；
+    - 预算的算术对；
+    - 源码里写死了 `level: 9`。
+- **修完：** 跑相关单文件和 `check:s12`，回报提交号。
