@@ -165,3 +165,16 @@ describe('块是 null 或校验不过', () => {
     }
   })
 })
+
+describe('示例模式（预登记 19.3）', () => {
+  it('示例记分牌的 ENS20、ENS63 两行带着样例的 progress（progress_note 是 null：导出原文里有禁用词，见预登记 19.4）；轨道照常，ENS20 第一个看点写“27-02”', () => {
+    const rows = (JSON.parse(EXAMPLE.OK.files[FILE]) as { data: { rows: J[] } }).data.rows
+    for (const o of ['ENS20', 'ENS63']) {
+      const r = rows.find((x) => x.object === o)
+      expect([o, r.progress, r.progress_note]).toEqual([o, sample(o).progress, null])
+    }
+    show(EXAMPLE.OK)
+    expect(within(card('ENS20')).getAllByTestId('progress-due')[0].textContent).toBe('27-02')
+    expect(within(card('ENS63')).getByTestId('progress-track')).toBeTruthy()
+  })
+})

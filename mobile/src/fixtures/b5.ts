@@ -7,6 +7,7 @@ import { COST_BASIS_MWA, PAD_BASE, PAD_ROW } from '../data/amounts'
 
 import { DAYS, dumps, env, type J } from './build'
 import STOCK_S1 from './stock_s1.json'
+import PROGRESS_S1 from './progress_s1.json'
 
 const SRC = '示例快照（fixture），不是系统输出'
 void SRC
@@ -147,6 +148,10 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
     forward_note: '前瞻数不显示：导出不计算前瞻标签；两次看点之间按预登记也不该显示',
     trials: null,
     trials_note: '未计算',
+    // 进度轨道（批次 2.4，预登记 19.3、19.4）：S1 导出代码在合成世界里导出的 ENS20、ENS63 两行的进度块，按对象名取。
+    // 只带 progress，progress_note 写 null：导出那句说明里有产品禁用词表里的词（已报主控，由导出那边改写），客户端不手改原文
+    progress: (PROGRESS_S1 as unknown as { object: string; progress: J }[]).find((x) => x.object === object)?.progress ?? null,
+    progress_note: null,
   })
   // 记分牌的来源是预登记的常数文件，as_of 照后端写应到日
   put(

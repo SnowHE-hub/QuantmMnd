@@ -1,0 +1,66 @@
+[
+ {
+  "object": "ENS20",
+  "progress": {
+   "elapsed": 4,
+   "looks": [
+    {
+     "at": 16,
+     "due": "2027-02-24",
+     "k": 4
+    },
+    {
+     "at": 32,
+     "due": null,
+     "k": 8
+    },
+    {
+     "at": 48,
+     "due": null,
+     "k": 12
+    },
+    {
+     "at": 64,
+     "due": null,
+     "k": 16
+    }
+   ],
+   "matured": 0,
+   "min_periods": 26,
+   "next_look": {
+    "at": 16,
+    "due": "2027-02-24",
+    "k": 4
+   },
+   "total": 64,
+   "unit": "周频期"
+  }
+ },
+ {
+  "object": "ENS63",
+  "progress": {
+   "elapsed": 4,
+   "looks": [
+    {
+     "at": 52,
+     "due": null,
+     "k": 4
+    },
+    {
+     "at": 104,
+     "due": null,
+     "k": 8
+    }
+   ],
+   "matured": 0,
+   "min_periods": 26,
+   "next_look": {
+    "at": 52,
+    "due": null,
+    "k": 4
+   },
+   "total": 104,
+   "unit": "周频期"
+  }
+ }
+]
