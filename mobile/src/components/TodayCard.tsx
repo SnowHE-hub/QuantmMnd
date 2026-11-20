@@ -73,6 +73,23 @@ function useReceiptHaptic(state: RecordEntry['state']) {
 }
 
 /**
+ * 电脑确认了的一条，是不是真的记完了（决策日志的时间线行也用它，批次 3 预登记第 19 节）：
+ * 合并卡只写进了一部分：不能显示成已记录。用同一个编号重发，电脑会从断点补完。
+ * 写进去几条：响应里的 batch_n、n、items 里不重复的条目数，三样取最小（不重复的条目数不会多于 items 的条数）。
+ * 后端 B4 起动作响应里带着链上第一次写入的 did（mobile_gateway.md 第 12 行）。重放时拿它和这次选的比：
+ * 相同是正常重放；不同就是"同一个编号、内容不同"（用户链模式下服务器返回第一次的结果），账本里记的是响应里那个
+ */
+export function receiptCheck(entry: Extract<RecordEntry, { state: 'sent' }>, expectedN?: number) {
+  const r = entry.receipt
+  const written = Math.min(r.batch_n ?? r.n, r.n, new Set(r.items.map((x) => x.item_id)).size)
+  const need = expectedN !== undefined && expectedN > 1 ? expectedN : 1
+  const partial = written < need
+  const ledgerDid = r.replay && typeof r.did === 'string' ? r.did : null
+  const differs = ledgerDid !== null && ledgerDid !== entry.req.did
+  return { written, need, partial, ledgerDid, differs }
+}
+
+/**
  * 一条记录现在的状态（规格 6.4、4.14.1）。没被电脑确认之前，不出现"已记录"三个字。
  * 序号、校验码、记在哪条账本不在这里显示（收进决策日志的详情）。
  */
@@ -126,15 +143,7 @@ export function ReceiptBlock({ entry, expectedN, trailing }: { entry: RecordEntr
     )
   }
   const r = entry.receipt
-  // 合并卡只写进了一部分：不能显示成已记录。用同一个编号重发，电脑会从断点补完。
-  // 写进去几条：响应里的 batch_n、n、items 里不重复的条目数，三样取最小（不重复的条目数不会多于 items 的条数）。
-  const written = Math.min(r.batch_n ?? r.n, r.n, new Set(r.items.map((x) => x.item_id)).size)
-  const need = expectedN !== undefined && expectedN > 1 ? expectedN : 1
-  const partial = written < need
-  // 后端 B4 起动作响应里带着链上第一次写入的 did（mobile_gateway.md 第 12 行）。重放时拿它和这次选的比：
-  // 相同是正常重放；不同就是"同一个编号、内容不同"（用户链模式下服务器返回第一次的结果），账本里记的是响应里那个
-  const ledgerDid = r.replay && typeof r.did === 'string' ? r.did : null
-  const differs = ledgerDid !== null && ledgerDid !== entry.req.did
+  const { written, need, partial, ledgerDid, differs } = receiptCheck(entry, expectedN)
   if (partial) {
     return (
       <div data-testid="receipt" data-state="partial" className={`num ${bar}`}>

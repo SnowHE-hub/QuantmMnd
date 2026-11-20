@@ -399,7 +399,7 @@ describe('决策日志（读 me/decisions.json）', () => {
     expect(screen.getByTestId('error-state')).toBeTruthy()
   })
 
-  it('刚在手机上记的排在最上面；序号和校验码不上页面', () => {
+  it('这次在手机上记的并进当天时间线（批次 3，预登记第 19 节）、排在日子的最前面；序号和校验码不上页面', () => {
     const c = { item_id: 'pv:3fa9c1d2e4b5a6f7:r01', view_ref: { ref_kind: 'view', ref: '3fa9c1d2e4b5a6f7' } }
     render(
       <Decisions
@@ -416,14 +416,16 @@ describe('决策日志（读 me/decisions.json）', () => {
       />,
     )
     const page = screen.getByTestId('decisions')
-    expect(page.textContent).toContain('刚在手机上记的')
-    const r = screen.getByTestId('receipt')
+    expect(page.textContent).not.toContain('刚在手机上记的')
+    const r = screen.getByTestId('session-record')
     expect(r.dataset.state).toBe('sent')
-    expect(r.textContent).toContain('已记录：照做')
-    expect(r.textContent).toContain('结果可见前')
-    expect(r.textContent).not.toContain('7f2a91c0')
-    // 排在按日列表的前面
-    expect(r.compareDocumentPosition(screen.getAllByTestId('decision-day')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(r.textContent).toContain('照做')
+    expect(within(r).getByTestId('session-tag').textContent).toBe('已记录')
+    expect(page.textContent).not.toContain('7f2a91c0')
+    // pv: 开头的编号分到日志里最新的那一天（11-24），排在那一天时间线的最上面
+    const day0 = screen.getAllByTestId('decision-day')[0]
+    expect(day0.contains(r)).toBe(true)
+    expect(within(day0).getByTestId('day-timeline').firstElementChild).toBe(r)
   })
 })
 

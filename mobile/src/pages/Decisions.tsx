@@ -4,7 +4,7 @@ import { vUsersDecisions } from '../contract/validate'
 import { IconChevronRight, IconCross } from '../components/icons'
 import { Card, DocView, SecTitle } from '../components/layout'
 import { FALSIFY_OPTIONS } from '../components/RecordSheet'
-import { ReceiptBlock, didText } from '../components/TodayCard'
+import { ReceiptBlock, didText, receiptCheck } from '../components/TodayCard'
 import { Bar, offlineSpec } from '../components/status'
 import { Button, Empty, PageBanner, Sheet, Tag } from '../components/ui'
 import { shown } from '../copy/display'
@@ -95,22 +95,46 @@ function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => st
 }
 
 /**
- * 刚在手机上记的一条（P3-8）：卡片照旧只写状态（规格 4.14.1），序号和校验码收进“详情”弹层，
- * 好和电脑那边对上。弹层是用户的话（D21），不标 data-raw。还没发到电脑的，没有序号和校验码，照实说。
+ * 这次在手机上记的一条，并进当天的时间线（规格 4.6；主控 11-21；预登记第 19 节）。
+ * 行和时间线行一样；右端状态标签：还没发到电脑的写“待提交”（警告），电脑确认了的写“已记录”。
+ * 点开是 P3-8 的详情弹层：序号和校验码只在这里（D21：用户的话，不标 data-raw）；还没发到电脑的照实说。
  */
-function SessionRecord({ e, expectedN }: { e: RecordEntry; expectedN?: number }) {
+function SessionRow({ e, nameOf, expectedN }: { e: RecordEntry; nameOf: (ticker: string) => string | null; expectedN?: number }) {
   const [open, setOpen] = useState(false)
   const r = e.state === 'sent' ? e.receipt : null
   const at = r ? parseTs(r.recorded_at) : null
   const status = e.state === 'sent' ? '已记录' : e.state === 'queued' ? '已保存，待提交' : '正在提交'
+  const title = decisionTitle({ item_id: e.req.item_id, title: '' }, nameOf)
+  // 电脑确认了、但合并卡只写进一部分，或者同一个编号内容不同：不能标“已记录”，下面照旧画回执块写明（Judge S6a、问题 10）
+  const check = e.state === 'sent' ? receiptCheck(e, expectedN) : null
+  const odd = check !== null && (check.partial || check.differs)
   return (
-    <div data-testid="session-record" className="relative">
-      <ReceiptBlock entry={e} expectedN={expectedN} />
-      <div className="flex justify-end">
-        <Button variant="text" data-testid="session-detail" aria-label="详情" onClick={() => setOpen(true)} className="-mb-2 -mr-2">
-          详情
-        </Button>
-      </div>
+    <div data-testid="session-record" data-state={e.state}>
+      <button
+        type="button"
+        data-testid="session-detail"
+        aria-label={`详情：${didText(e.req.did, e.req.fraction)} ${title}`}
+        onClick={() => setOpen(true)}
+        className="flex min-h-14 w-full items-center gap-2 border-l-2 border-line py-2 pl-3 text-left"
+      >
+        <span className="min-w-0 flex-1 text-t4 text-ink">
+          <Tag kind="fill" className="mr-1.5">
+            {didText(e.req.did, e.req.fraction)}
+          </Tag>
+          {title ? <WithExample text={title} /> : null}
+        </span>
+        <span data-testid="session-tag" className="shrink-0">
+          {e.state === 'sent' ? odd ? <Tag kind="warn">{check!.partial ? '没记完' : '内容不同'}</Tag> : <Tag>已记录</Tag> : <Tag kind="warn">待提交</Tag>}
+        </span>
+        <span aria-hidden className="shrink-0 text-faint">
+          <IconChevronRight size={18} />
+        </span>
+      </button>
+      {odd ? (
+        <div className="pl-3">
+          <ReceiptBlock entry={e} expectedN={expectedN} />
+        </div>
+      ) : null}
       {open ? (
         <Sheet title="详情" onClose={() => setOpen(false)} testId="session-detail-sheet">
           <p className="m-0">你记的：{didText(e.req.did, e.req.fraction)}。状态：{status}。</p>
@@ -120,7 +144,7 @@ function SessionRecord({ e, expectedN }: { e: RecordEntry; expectedN?: number })
                 序号 {r.seq} · 校验码 {r.hash.slice(0, 8)}
               </p>
               {at ? <p className="num m-0">电脑记下的时间：北京 {beijingMdhm(at)}</p> : null}
-              <p className="m-0">同步之后，这条会出现在下面的日志里，序号和校验码相同。</p>
+              <p className="m-0">同步之后，这条会出现在日志里，序号和校验码相同。</p>
             </>
           ) : (
             <p className="m-0" data-testid="session-detail-ids">
@@ -133,8 +157,44 @@ function SessionRecord({ e, expectedN }: { e: RecordEntry; expectedN?: number })
   )
 }
 
+/** 按天分组，新的日子在前 */
+function groupSession(entries: RecordEntry[], newest: string | null): [string | null, RecordEntry[]][] {
+  const m = new Map<string | null, RecordEntry[]>()
+  for (const e of entries) {
+    const k = sessionDate(e.req.item_id, newest)
+    m.set(k, [...(m.get(k) ?? []), e])
+  }
+  return [...m.entries()].sort((a, b) => ((a[0] ?? '9999') < (b[0] ?? '9999') ? 1 : -1))
+}
+
+/** 这次在手机上记的，分到哪一天：编号以日期开头就是那天；否则分到日志里最新的那一天（没有就是 null，写“今天”） */
+export function sessionDate(itemId: string, newest: string | null): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2}):/.exec(itemId)
+  return m ? m[1] : newest
+}
+
+/** 只有这次在手机上记的、日志里还没有那一天：另起一张卡 */
+function SessionDay({ date, entries, nameOf, expected }: { date: string | null; entries: RecordEntry[]; nameOf: (ticker: string) => string | null; expected: Record<string, number> }) {
+  const pending = entries.filter((e) => e.state !== 'sent').length
+  return (
+    <Card testId="decision-day" data-session-only="1">
+      <div className="flex items-center justify-between gap-2" data-testid="day-head">
+        <span className="num text-t3 font-medium text-ink">{date ? `${md(date)} ${weekday(date)}` : '今天'}</span>
+        <span data-testid="day-summary" className="text-t5 text-sub">
+          {entries.length} 条 · {pending > 0 ? '待提交' : '已记录'}
+        </span>
+      </div>
+      <div className="mt-2" data-testid="day-timeline">
+        {entries.map((e) => (
+          <SessionRow key={e.req.idem} e={e} nameOf={nameOf} expectedN={expected[e.req.item_id]} />
+        ))}
+      </div>
+    </Card>
+  )
+}
+
 /** 一天一张卡（规格 4.6）：有记录直接列出时间线；没有记录的日子只有一行 */
-function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) => string | null }) {
+function DayRow({ day, nameOf, session = [], expected = {} }: { day: DecisionDay; nameOf: (ticker: string) => string | null; session?: RecordEntry[]; expected?: Record<string, number> }) {
   const date = `${md(day.decision_date)} ${weekday(day.decision_date)}`
   const line = `${date} · 待决定 ${day.pending} · 已记录 ${day.recorded} · 结果可见前 ${day.before_visible} · 结果可见后 ${day.late}`
   return (
@@ -149,11 +209,15 @@ function DayRow({ day, nameOf }: { day: DecisionDay; nameOf: (ticker: string) =>
           {day.recorded === 0 ? null : day.late > 0 ? <Tag kind="warn">{day.late} 条结果可见后</Tag> : '按时'}
         </span>
       </div>
-      {day.recorded > 0 && day.items.length > 0 ? (
+      {session.length > 0 || (day.recorded > 0 && day.items.length > 0) ? (
         <div className="mt-2" data-testid="day-timeline">
-          {day.items.map((it) => (
-            <Item key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />
+          {/* 这次在手机上记的排在当天最上面（预登记第 19 节） */}
+          {session.map((e) => (
+            <SessionRow key={e.req.idem} e={e} nameOf={nameOf} expectedN={expected[e.req.item_id]} />
           ))}
+          {day.recorded > 0
+            ? day.items.map((it) => <Item key={`${it.seq}-${it.item_id}`} it={it} nameOf={nameOf} />)
+            : null}
         </div>
       ) : null}
     </Card>
@@ -231,7 +295,7 @@ export function Decisions({
   records: Records
   /** 没记上的记录：被拒的和不确定的。落地在手机上，用户点掉才没 */
   parked?: Parked[]
-  /** 合并卡应有的条数，按卡片编号。用来判断是不是只记上了一部分 */
+  /** 合并卡应有的条数，按卡片编号。用来判断是不是只记上了一部分（只记上一部分的不标“已记录”） */
   expected?: Record<string, number>
   onDismissParked?: (idem: string) => void
   onRetryParked?: (idem: string) => void
@@ -271,18 +335,8 @@ export function Decisions({
         head={
           <>
             <ParkedList parked={parked} onDismiss={onDismissParked} onRetry={onRetryParked} />
-            {session.length > 0 ? (
-              <>
-                <SecTitle>刚在手机上记的</SecTitle>
-                <Card testId="session-records">
-                  <div className="-mt-2.5">
-                    {session.map((e) => (
-                      <SessionRecord key={e.req.idem} e={e} expectedN={expected[e.req.item_id]} />
-                    ))}
-                  </div>
-                </Card>
-              </>
-            ) : null}
+            {/* 日志读不出来时，这次在手机上记的照样列出（预登记第 19 节） */}
+            {doc.data === null ? groupSession(session, null).map(([date, es]) => <SessionDay key={date ?? 'today'} date={date} entries={es} nameOf={nameOf} expected={expected} />) : null}
           </>
         }
       >
@@ -298,7 +352,24 @@ export function Decisions({
                 已作废 {d.voided_batches.n} 批，共 {d.voided_batches.n_actions} 条。作废的不算数，不列在下面。
               </Bar>
             ) : null}
-            {d.days.length === 0 ? <Empty title="这段时间没有记录" /> : d.days.map((day) => <DayRow key={day.decision_date} day={day} nameOf={nameOf} />)}
+            {(() => {
+              const groups = groupSession(session, d.days[0]?.decision_date ?? null)
+              const known = new Set(d.days.map((x) => x.decision_date))
+              const extra = groups.filter(([date]) => date === null || !known.has(date))
+              const byDate = new Map(groups.filter(([date]) => date !== null && known.has(date)) as [string, RecordEntry[]][])
+              return (
+                <>
+                  {extra.map(([date, es]) => (
+                    <SessionDay key={date ?? 'today'} date={date} entries={es} nameOf={nameOf} expected={expected} />
+                  ))}
+                  {d.days.length === 0 && extra.length === 0 ? (
+                    <Empty title="这段时间没有记录" />
+                  ) : (
+                    d.days.map((day) => <DayRow key={day.decision_date} day={day} nameOf={nameOf} session={byDate.get(day.decision_date)} expected={expected} />)
+                  )}
+                </>
+              )
+            })()}
             <SecTitle>
               <span data-testid="decisions-window">最近 {d.window.trading_days} 个交易日</span>
             </SecTitle>
