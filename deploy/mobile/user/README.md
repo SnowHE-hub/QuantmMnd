@@ -39,7 +39,7 @@
    - 别名：`qmm`（构建的 `QM_KEY_ALIAS` 缺省就是它）；
    - 脚本最后打印的“签名证书的 SHA-256 指纹”。B3 要拿它比对；
    - 离线备份放在哪里。
-5. **马上离线备份 keystore**，放 U 盘或加密盘，不要放云盘。keystore 丢了或者口令忘了，手机上已装的应用就只能卸载重装。
+5. **马上离线备份 keystore**：不要把明文放云盘；按 D14 放两份 U 盘，另在单独的 crypt 远端放一份加密副本（口令不落盘，上传后做恢复演练），步骤见 `docs/v2/sensitive_crypt_backup.md` 第 12 节。keystore 丢了或者口令忘了，手机上已装的应用就只能卸载重装。
 6. 旁边多出的 `qmm-release.p12.cert.pem` 里只有公钥，可以留着，B3 比对时用得上。
 
 构建时（B1），在**这一个**终端里设环境变量，构建完就关掉这个终端。口令不要写进 PowerShell 的配置文件：
@@ -76,14 +76,14 @@ bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1
   4. 可选：CA 有效天数，缺省 3650。
 - **CA 私钥加口令。** 口令由 openssl 自己在终端里问，一共问四次：生成 CA 私钥时两遍，CA 自签一遍，签发服务器证书时再一遍。脚本不接收、不打印、不保存这个口令。
   - CA 口令和 keystore 口令一样，**另外保管**：记在你自己的密码管理器或纸上，不写进任何文件、仓库、对话。
-  - 以后重新签发服务器证书时，要用到 `ca.key` 和这个口令。
+  - 这个口令只在这一次生成时用。按 D14，`ca.key` 不备份，走通后就销毁（见下面“生成之后马上做”第 2 步），以后不会再用它签发；到期或地址变了就整套重新生成。
 - 中途任何一步失败，例如 CA 口令输错，这一次生成的文件会全部删掉，直接重新运行即可。
 - 生成的四个文件：
 
 | 文件 | 权限 | 是什么 |
 |---|---|---|
 | `ca.crt` | 644 | CA 证书（公钥），构建时 `-PqmGwCa=` 指向它 |
-| `ca.key` | 600 | CA 私钥，**用口令加密**（`ENCRYPTED PRIVATE KEY`），只在重新签发服务器证书时用 |
+| `ca.key` | 600 | CA 私钥，**用口令加密**（`ENCRYPTED PRIVATE KEY`），只用来签这一次的服务器证书；按 D14 不备份，网关和手机走通后销毁 |
 | `server.crt` | 644 | 网关服务器证书 |
 | `server.key` | 600 | 网关服务器私钥，**不加口令** |
 
@@ -103,10 +103,11 @@ bash <仓库>/deploy/mobile/user/gen_ca.sh ~/.config/qmm/tls qm-gw.lan,192.168.1
    cp ~/.config/qmm/tls/ca.crt /mnt/d/qm_keys/qm_gw_ca.crt
    ```
    B1 用 `-PqmGwCa=D:\qm_keys\qm_gw_ca.crt`。
-2. **把 `ca.key` 离线备份，然后从这台电脑上删掉。** 先备份到 U 盘或加密盘，再删：`shred -u ~/.config/qmm/tls/ca.key`。它只在重新签发服务器证书时才要用。
+2. **`ca.key` 不备份，网关和手机都走通后销毁**（主控裁决补充 D14；`docs/v2/sensitive_crypt_backup.md` 第 12.1 节）。等网关装好 `server.crt`、`server.key`，用新的 `ca.crt` 构建的 App 装到手机上、能连上之后，执行 `shred -u ~/.config/qmm/tls/ca.key`。不要复制到 U 盘、云盘或任何别的地方。
    - `shred` 在 SSD 上擦不干净，在 WSL 的虚拟磁盘（vhdx 文件，底下也是 SSD）上同样擦不干净，删掉之后数据仍可能留在盘上，只能算尽力而为。
    - 这正是 CA 私钥要加口令的原因：就算没擦干净，没有口令也用不了。
-   - 所以也不要让 `ca.key` 长期留在电脑上，备份完就删。
+   - 所以也不要让 `ca.key` 长期留在电脑上，走通了就销毁。
+   - 之后服务器证书到期，或者主机名、IP 变了：重新跑 `gen_ca.sh` 生成一整套新的 CA → 用新的 `ca.crt` 按 B1–B3 重新构建 App → 每台手机重装 App（见下面“证书到期”）。
 3. `server.crt`、`server.key` 留在原地，给 nginx 或网关用（见下一节）。不要放进任何仓库，也不要复制到手机上。手机上只有打包进 App 的 `ca.crt`。
 
 **证书到期。** 服务器证书到期之前，要重新生成一整套，换到新目录里生成，再按 B1 到 B3 重新构建、装包，因为新的 CA 要打进 App。所以有效期宁可长一些。Android 对私有 CA 签的证书没有 398 天的上限，最长可以给 3650 天。
@@ -148,7 +149,9 @@ location /m/v1/ { proxy_pass http://127.0.0.1:8791; proxy_cache off; }
 
 写**一行**记录，放在你自己的密码管理器或纸上，**不进任何仓库，不贴进任何对话**。例如：
 
-> keystore 在 D:\qm_keys\qmm-release.p12，离线备份在 U 盘甲；CA 私钥（已加口令）只在 U 盘甲和加密盘乙上，电脑上已删；keystore 口令和 CA 口令是两个，都只在我的密码管理器里；只有我能读。
+> keystore 在 D:\qm_keys\qmm-release.p12，离线备份在 U 盘甲和 U 盘乙，另有一份在单独的 crypt 远端 `qmkeys:keystore/<日期>`（恢复演练已通过）；CA 私钥按 D14 不备份，网关和手机走通后已 shred 销毁（SSD 上只能尽力而为）；keystore 口令和 keystore 那个 crypt 远端的两个口令，都记在不属于 Google 账号体系的密码管理器里，另有一份纸质；只有我能读。
+
+（按 D14：CA 私钥不备份，到期或地址变了就重新生成 CA、重新构建 App、每台手机重装。keystore 的 crypt 备份步骤见 `docs/v2/sensitive_crypt_backup.md` 第 12 节。）
 
 ---
 
@@ -178,7 +181,7 @@ B2 其余各项（网络安全配置里只有一个 domain、包里没有 `PRIVA
 | 现象 | 原因和处理 |
 |---|---|
 | `gen_keystore.ps1：这个位置在 git 仓库里` | 换到仓库外的目录。往上任何一级有 `.git` 都算 |
-| `已经存在。不覆盖` | 两个脚本都不覆盖已有文件。确认旧文件已经离线备份，自己挪走后再运行，或者换一个新目录、新文件名 |
+| `已经存在。不覆盖` | 两个脚本都不覆盖已有文件。keystore：确认旧的已经按第 1 步备份好（两份 U 盘，另有单独的 crypt 远端一份，见 `docs/v2/sensitive_crypt_backup.md` 第 12 节），再自己挪走；CA（`gen_ca.sh`）：旧的 `ca.key` 按 D14 不备份，用 `shred -u` 销毁，其余旧文件挪走。也可以换一个新目录、新文件名 |
 | 运行 ps1 时报“禁止运行脚本” | 用 `powershell -ExecutionPolicy Bypass -File …` 运行，不要改系统的执行策略 |
 | `找不到 keytool` 或 `JDK 版本是 11` | 装 JDK 17，设 `JAVA_HOME`，或者加 `-JavaHome "C:\Program Files\Java\jdk-17"` |
 | 构建报 `keystore 里没有别名 qmm 的密钥` | 生成时改过 `-Alias`。构建时要设同样的 `QM_KEY_ALIAS` |

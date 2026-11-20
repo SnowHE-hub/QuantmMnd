@@ -11,7 +11,8 @@
 #
 # 产物（输出目录 700，私钥 600）：
 #   ca.crt      CA 证书（公钥）。构建时 -PqmGwCa= 指向它；装机清单 B2 的第 ③ 处指纹就是它
-#   ca.key      CA 私钥（加密）。只在重新签发服务器证书时用；生成后离线备份，再从这台电脑上删掉（见 README）
+#   ca.key      CA 私钥（加密）。按 D14 不备份：网关和手机都走通后用 shred 销毁（SSD、vhdx 上只能尽力而为，见 README 和
+#               docs/v2/sensitive_crypt_backup.md 第 12.1 节）。到期或地址变了：重新生成 CA，用新的 ca.crt 重新构建 App，每台手机重装
 #   server.crt  网关服务器证书（叶子证书，由 ca.key 签发，SAN 是给的主机名和 IP）
 #   server.key  网关服务器私钥（不加密）。nginx 的 ssl_certificate_key，或网关自己的 --tls-key
 #
@@ -81,7 +82,7 @@ while :; do                                                     # 解析符号�
   d=$(dirname "$d")
 done
 for f in ca.key ca.crt server.key server.crt; do
-  [ ! -e "$OUT/$f" ] || die "$OUT/$f 已经存在。不覆盖：换一个空目录，或先把旧的离线备份后自己挪走。"
+  [ ! -e "$OUT/$f" ] || die "$OUT/$f 已经存在。不覆盖：换一个空目录，或先把旧的自己挪走（旧的 ca.key 按 D14 不备份，用 shred 销毁）。"
 done
 created_dir=0
 [ -d "$OUT" ] || created_dir=1
@@ -172,7 +173,7 @@ done_ok=1
 
 echo "生成好了：$OUT"
 echo "  ca.crt      CA 证书（公钥）。构建时用 -PqmGwCa=$OUT/ca.crt"
-echo "  ca.key      CA 私钥（加密，600）。现在就离线备份，然后从这台电脑上删掉"
+echo "  ca.key      CA 私钥（加密，600）。不备份（D14）：网关和手机都走通后用 shred -u 销毁（SSD、vhdx 上只能尽力而为，见 README 第 2 步）"
 echo "  server.crt  网关服务器证书，SAN：$SAN，有效 $DAYS 天"
 echo "  server.key  网关服务器私钥（600，不加密，网关或 nginx 启动时读）"
 echo
