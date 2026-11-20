@@ -25,8 +25,11 @@ export const BAND_FILL_OPACITY = 0.14
 export const HATCH_ID = 'qm-dd-hatch'
 const FILL: Record<SeriesColor, string> = { s1: 'fill-s1', s2: 'fill-s2', s3: 'fill-s3', s4: 'fill-s4', 's-neutral': 'fill-s-neutral' }
 const TICK = 'num fill-faint text-micro'
-/** 绘图区上下各留的空（P2-3）：刻度标签垂直居中画在 0 线和最深线上，micro 11px 的半个字高约 5.5，留 7 才不被 svg 裁掉 */
-export const BAND_PAD = 7
+/**
+ * 绘图区上下各留的空（P2-3）：刻度标签垂直居中画在 0 线和最深线上。浏览器里 micro 11px 的文字框高约 18.6（实测上沿比中线高 9.3），
+ * 留 10 才能让整个文字框都在 svg 里，不被裁掉，也不伸进上面的标题行
+ */
+export const BAND_PAD = 10
 
 /** 共用刻度的下沿：可见序列里最深的回撤向下取整到整数百分比；全是 0（或没有数）时取 −1 */
 export function bandFloor(values: number[]): number {

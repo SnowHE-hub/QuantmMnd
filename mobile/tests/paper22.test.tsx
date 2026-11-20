@@ -112,14 +112,14 @@ describe('12.2：逐图验收数（刻度标签、刻度检查走完整反推、
       expect(yLabels(svg)).toEqual(['0%', floor])
       expect(svg.getAttribute('data-tick-check')).toBe('ok')
       expect(svg.getAttribute('data-tick-path')).toBe('full')
-      // P2-3：绘图区上下各留 7（BAND_PAD），svg 高 = 绘图区高 + 14
-      expect(Number(svg.getAttribute('height'))).toBe((view === 'all' ? 28 : 56) + 14)
-      // 刻度标签整字落在 svg 里（半个字高按 6 算）：不被裁掉，也不伸到上面的标题里
+      // P2-3：绘图区上下各留 10（BAND_PAD），svg 高 = 绘图区高 + 20
+      expect(Number(svg.getAttribute('height'))).toBe((view === 'all' ? 28 : 56) + 20)
+      // 刻度标签的整个文字框落在 svg 里：浏览器里 micro 的文字框上沿比中线高 9.3（360 宽实测），按 9.5 算；不被裁掉，也不伸到上面的标题里
       const h = Number(svg.getAttribute('height'))
       for (const t of Array.from(svg.querySelectorAll('[data-axis="y"] text'))) {
         const y = Number(t.getAttribute('y'))
-        expect(y - 6).toBeGreaterThanOrEqual(0)
-        expect(y + 6).toBeLessThanOrEqual(h)
+        expect(y - 9.5).toBeGreaterThanOrEqual(0)
+        expect(y + 9.5).toBeLessThanOrEqual(h)
       }
       // 标题在 svg 外面、排在 svg 前面
       const title = screen.getByTestId(`paper-dd-${k}-title`)
