@@ -201,3 +201,72 @@ D22 的裁定：
 
   另加正向对照：点开并通过之后，这一行写“元”。在当前实现上做 Judge 的变异 M3（被盖住时仍写“元”），新断言要变红。
 - 设置页 D15 补提醒那句：“条数按手机上次数的算”改成“条数按手机上一次数出来的算”。禁词扫描照跑，相关测试（`settings.test.tsx` 的 D15 用例）只查这一行的其他片段，不受影响，再补一条断言钉住新说法。客户端分支同一句是否跟着改，由主控另行安排。
+
+## 11. 批次 2.2 第二部分 · 2.0 契约校验三处（D23；2026-11-20，只增不删）
+
+依据：主控裁定 D23；规格 5.8；导出契约 `qmv2-series-be` 分支 `v2/export-series` 提交 `112cdb1` 的 `docs/v2/mobile_export_series.md`（用 `git show 112cdb1:` 只读，那个工作树一点没碰）。这是规格计划好的红线改动，主控批准，单独提交、走完整 Judge。
+
+### 11.1 改哪里
+
+只动 `src/contract/types.ts` 和 `src/contract/validate.ts` 里与这三块相关的部分，`contract/` 的其他文件和别的红线文件一行不动。提交前后各列一次 `contract/` 的完整 diff。
+
+| 宿主文件 | 新字段 | 宿主校验怎么处理 | 新的块校验 |
+|---|---|---|---|
+| `judge/paper_summary.json` | `data.series`、`data.series_note` | `vPaperSummary` 加这两个可选键，任何值都收 | `vPaperSeries` |
+| `research/stock_<代码>.json` | `data.prices`（原来就有，`anyValue`）、`data.prices_note` | 不变 | `vStockPrices` |
+| `judge/scoreboard.json` | `data.rows[].progress`、`progress_note` | 每一行加这两个可选键，任何值都收 | `vScoreProgress` |
+
+**块校验不过，只当这一块没有数据**（D23）：宿主文件的校验不受影响，页面照常显示；图不画，显示对应的 `*_note`（是文字才显示）。做法：宿主校验对这几个键放宽到“任何值都收”；另外给三个取块的函数（`paperSeriesOf`、`stockPricesOf`、`rowProgressOf`），它们在 `validate.ts` 里做块校验，返回“块（类型化的）或 null”“说明文字或 null”“为什么不收（给测试和开发看，不上页面）”。页面只能经这三个函数拿块，不直接读原始字段。
+
+类型：`types.ts` 里宿主类型的这几个键写成 `unknown`（没校验之前不假装有类型）；另加 `PaperSeries`、`PaperSeriesTier`、`StockPrices`、`PriceMark`、`ScoreProgress`、`ProgressLook` 几个块类型，只有取块函数返回它们。
+
+### 11.2 校验规则（规格 5.8，按契约第 2–5 节补全）
+
+`null` 一律接受（表示没有数据）。不是 `null` 时：
+
+- `series`：
+  - `dates` 是日期字符串，严格升序、不重复；
+  - `tiers` 是对象；每一档的 `account`、`control`、`account_dd_pct`、`control_dd_pct` 都和 `dates` 等长，`full_index` 是 `null` 或者也等长；
+  - 净值（`account`、`control`、`full_index`）是 0.01 到 100 的有限数；回撤是 −100 到 0 的有限数；
+  - `n_points` 等于 `dates` 的长度，并且不超过 260（也不超过 `max_points`）；`n_days`、`sampled_every`、`extra_points`、`max_points` 是 0 到 100000 的整数，`sampled_every` 至少是 1；
+  - `full_index_name` 是文字或 `null`；`base`、`start`、`end` 照收。
+- `prices`：
+  - `kind === 'pct_from_first'`；
+  - `dates`、`pct` 等长，2 到 60 个，`dates` 严格升序；`pct` 是 −99.99 到 5000 的有限数；
+  - `n_points` 等于长度；`window_days` 是整数；`through` 是日期；`complete` 是是非值；
+  - `marks` 至多 60 个，每个有日期 `date`，`sections` 是非空列表，只含 `premarket`、`paper_orders`、`brain`。
+- `progress`：
+  - `elapsed`、`matured`、`total`、`min_periods` 是 0 到 100000 的整数，`matured ≤ elapsed`；
+  - `looks` 非空，每项 `k`、`at` 是整数，`due` 是日期或 `null`；`at` 严格递增，最后一个等于 `total`；
+  - `next_look` 是 `null` 或同样形状的一项；`unit` 是文字。
+- `*_note`：是文字才拿来显示，否则当 `null`。
+
+### 11.3 档位和显示名（D23 第 3 条）
+
+核对了契约和合成导出：`series.tiers` 和同一文件 `tiers` 的键都是化名 `paper_a`、`paper_b`、`paper_c`；契约里没有显示名，也没有顺序字段。所以按 D23：`paper_a`、`paper_b`、`paper_c` 依次是一档、二档、三档，颜色 `s1`、`s2`、`s3` 跟着键走。这一条落在 2.2 的纸面图上，2.0 只做校验、不改名。
+
+### 11.4 样例数据（合成）
+
+在 WSL 里用 `git archive 112cdb1` 把导出代码取到 `/tmp` 的临时目录（不碰那个仓库的工作树），用它测试里自带的合成世界导出：
+
+- 默认世界：纸面账本 8 天，三只票的 60 日涨跌幅，两个对象的记分牌进度；
+- 一份 300 天的长账本：抽点，`sampled_every = 2`、`extra_points = 2`，256 个点。
+
+只取 `series`、`prices`、`progress` 这几块和它们的 `*_note`，放进 `tests/data/s1_synth/`，文件里写明“合成数据（S1 112cdb1 测试的合成世界导出）”。不用真实 lake，不含任何个人数据。
+
+### 11.5 测试（新文件 `tests/contract20.test.ts`；先在 `2540a70` 上跑出失败，再写实现）
+
+1. 合成样例的三块都能通过校验，取块函数返回块和说明。
+2. 每一条规则各造一个坏样例，取块函数都返回 `null`，并给出原因：
+   - 长度不等、日期不升序；
+   - 净值、回撤、涨跌幅出界，`NaN`；
+   - `n_points` 不符、超过 260；
+   - 涨跌幅点数少于 2 或多于 60，`kind` 不对；
+   - 标记段名不认识、标记多于 60 个；
+   - 期数不是整数、`matured` 大于 `elapsed`、`looks` 不递增或最后一个不等于 `total`。
+3. 块坏了，宿主文件的校验照样通过；块是 `null` 时说明照常拿到；说明不是文字时当 `null`。
+4. 旧格式的宿主文件（没有这几个键）照样通过，取块函数返回 `null`。
+5. 隐私闸：带图表块的合成宿主文件，走客户端读快照的正常路径不被拦。
+6. 源码断言：`contract/` 下只有 `types.ts`、`validate.ts` 两个文件相对 `2540a70` 有改动。
+
+验证照旧：全量 `vitest`（LF 和 CRLF）、`tsc -b --force`、构建、`check:words`、`check:sdk`。
