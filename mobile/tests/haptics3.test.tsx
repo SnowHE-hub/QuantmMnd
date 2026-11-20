@@ -70,8 +70,18 @@ describe('G13：依赖写死、哈希和 npm 官方一致', () => {
   it('应用代码只在 src/app/haptics.ts 里引用这个包；调 haptic( 的只有规格 6.3 的那几处', () => {
     const files = walk(join(root, 'src'))
     expect(files.filter((f) => readFileSync(f, 'utf8').includes('@capacitor/haptics')).map(rel)).toEqual(['app/haptics.ts'])
-    const users = files.filter((f) => /\bhaptic\(/.test(readFileSync(f, 'utf8')) && !f.endsWith('haptics.ts')).map(rel).sort()
-    expect(users).toEqual(['components/TodayCard.tsx', 'components/money.tsx', 'components/paperchart.tsx', 'components/ui.tsx'])
+    // P3-43：文件名单和每个文件里的调用次数都写死（TodayCard：展开、选项、确认、离线、被拒）
+    const counts = files
+      .filter((f) => !f.endsWith('haptics.ts'))
+      .map((f) => [rel(f), (readFileSync(f, 'utf8').match(/\bhaptic\(/g) ?? []).length] as [string, number])
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    expect(counts).toEqual([
+      ['components/TodayCard.tsx', 5],
+      ['components/money.tsx', 1],
+      ['components/paperchart.tsx', 1],
+      ['components/ui.tsx', 1],
+    ])
   })
 })
 
@@ -89,6 +99,15 @@ describe('包装函数 haptic()', () => {
     haptic('success')
     haptic('warning')
     expect(plugin.calls).toEqual(['impact:LIGHT', 'notification:SUCCESS', 'notification:WARNING'])
+  })
+  it('P3-42：异步失败由 haptic() 自己接住：返回值的 catch 恰好被调一次、传的是函数，调这个函数也不往外抛', () => {
+    const caught = vi.fn()
+    setHapticImpl(() => ({ catch: caught }))
+    haptic('success')
+    expect(caught).toHaveBeenCalledTimes(1)
+    const handler = caught.mock.calls[0][0] as unknown
+    expect(typeof handler).toBe('function')
+    expect(() => (handler as (e: unknown) => unknown)(new Error('no vibrator'))).not.toThrow()
   })
   it('插件失败（同步抛错或 Promise 被拒）静默忽略，不往外抛', async () => {
     setHapticImpl(null)
