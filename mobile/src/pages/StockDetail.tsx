@@ -240,7 +240,7 @@ export function StockDetail({
   }, [focus, ticker])
   const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
   return (
-    <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''}>
+    <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''} className="slide-in">
       {/* 二级页的顶栏固定在最上面：返回、名称、第二行代码始终可见；从"反方"进来滚到第三节时各节留 56 的偏移 */}
       <div data-testid="stock-sticky" className="sticky top-0 z-10">
         <TopBar

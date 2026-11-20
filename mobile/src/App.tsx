@@ -1,10 +1,13 @@
 import { Capacitor } from '@capacitor/core'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_SYNC_RETRY_MS, Session, type Notice, type SessionState } from './app/session'
 import { alarmLists, dueLocalDates, followUpLocalDates, hasTodaysData } from './app/reminders'
 import { UNLOCK_REASON, useUnlock } from './app/unlock'
 import { useUsage, type UsageStore } from './app/usage'
 import { runSelfCheckAll } from './app/selfCheck'
+import { usePullRefresh } from './app/pullrefresh'
+import { PullIndicator } from './components/PullIndicator'
+import { Skeleton } from './components/Skeleton'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Card, Group, PageHead, Row, SecTitle } from './components/layout'
 import { BannerReport, Button, RANK, STATUS_LABEL, Sheet, ShellBanners, TopBar, keepDates, type BannerSpec, type SysStatus, type TopTitle } from './components/ui'
@@ -132,6 +135,8 @@ export function Shell({
   holdings,
   onPending,
   syncing = false,
+  loading = false,
+  onRefresh,
 }: {
   bundle: Bundle
   /**
@@ -163,6 +168,10 @@ export function Shell({
   onPending?: (n: number | null) => void
   /** 批次 2.2：手机正在同步（只传给纸面页，净值卡变淡）。示例模式不给，恒为否 */
   syncing?: boolean
+  /** 批次 3（3.4）：联网模式手上没有快照、第一次同步还没结束。几页的正文换成骨架。示例模式不给 */
+  loading?: boolean
+  /** 批次 3（3.4）：下拉刷新松手后调的同步函数（就是“现在同步”那个）。示例模式不给：下拉只走一遍指示 */
+  onRefresh?: () => unknown
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   // 每次显示（任何一次重新渲染：换标签、点按钮、定时刷新）之前查缓存期限
@@ -333,12 +342,26 @@ export function Shell({
   }
   const readyAt = parseTs(model.frame?.updated_at)
   const lastSync = parseTs(sync.last_sync_at)
+  // 批次 3（3.4，规格 6.1）：切标签、切子页、打开个股详情时滚回顶部；从个股详情返回不动
+  const mainRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0
+  }, [tab, todaySub, ledgerSub, decSub, meSub])
+  useEffect(() => {
+    if (stock !== null && mainRef.current) mainRef.current.scrollTop = 0
+  }, [stock])
+  // 下拉刷新（规格 6.2）：只在今日、持仓、记录、记分、健康这几页；设置、个股详情、验证页没有
+  const pullOn = stock === null && (tab === 'today' || tab === 'ledger' || tab === 'decisions' || tab === 'judge' || (tab === 'me' && meSub === 'health'))
+  const pull = usePullRefresh({ enabled: pullOn, onRefresh })
+  // 骨架屏（规格 3.11）：几页的正文换成骨架，顶栏、底部导航、设置页照旧
+  const skel = loading ? <Skeleton /> : null
   return (
     <ShellBanners.Provider value={shellBanners}>
     <BannerReport.Provider value={setPageBanners}>
     <div className="mx-auto flex h-full max-w-[480px] flex-col bg-bg">
       {stock === null ? <TopBar titles={titles[tab]} current={currentSub[tab]} onSelect={selectSub} status={sys} onStatus={openStatus} /> : null}
-      <main className="flex-1 overflow-y-auto overscroll-contain pb-4">
+      <PullIndicator state={pull.state} />
+      <main ref={mainRef} data-testid="shell-main" className="flex-1 overflow-y-auto overscroll-contain pb-4" {...pull.handlers}>
         {stock !== null ? (
           <ErrorBoundary name="个股详情">
             <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} status={sys} onStatus={openStatus} />
@@ -347,18 +370,18 @@ export function Shell({
         {shown === 'today' ? (
           <ErrorBoundary name="今日">
             <div key={todaySub} className="page-in">
-            {todaySub === 'todo' ? (
+            {skel ?? (todaySub === 'todo' ? (
               <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} />
             ) : (
               <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} />
-            )}
+            ))}
             </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'ledger' ? (
           <ErrorBoundary name="持仓">
             <div key={ledgerSub} className="page-in">
-            {ledgerSub === 'paper' ? (
+            {skel ?? (ledgerSub === 'paper' ? (
               <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} syncing={syncing} />
             ) : (
               <Holdings
@@ -374,15 +397,16 @@ export function Shell({
                 hidden={amountsHidden}
                 onToggleHidden={toggleHidden}
               />
-            )}
+            ))}
             </div>
           </ErrorBoundary>
         ) : null}
         {shown === 'decisions' ? (
           <ErrorBoundary name="记录">
             <div key={decSub} className="page-in">
-            {decSub === 'reconcile' ? <Reconcile bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
-            {decSub === 'log' ? (
+            {skel}
+            {!skel && decSub === 'reconcile' ? <Reconcile bundle={bundle} clock={clock} sync={sync} localZone={localZone} /> : null}
+            {!skel && decSub === 'log' ? (
             <Decisions
               bundle={bundle}
               clock={clock}
@@ -403,7 +427,7 @@ export function Shell({
         {shown === 'judge' ? (
           <ErrorBoundary name="记分">
             <div className="page-in">
-            <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+            {skel ?? <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />}
             </div>
           </ErrorBoundary>
         ) : null}
@@ -413,7 +437,7 @@ export function Shell({
             <div key={meSub} className="page-in">
             {meSub === 'health' ? (
               <>
-                <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+                {skel ?? <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />}
                 <div data-testid="me">{mePanel({ queued })}</div>
               </>
             ) : (
@@ -667,12 +691,21 @@ export function LiveApp({
   const [state, setState] = useState<SessionState | null>(null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const session = useMemo(() => new Session(platform, { base, clock, onChange: setState, syncRetryMs }), [platform, base, clock, syncRetryMs.join(',')])
+  // 批次 3（3.4）：同步完一次（成功或失败）的设备。一次同步正在进行时再调 syncNow 会直接返回，所以要看返回后会话是不是还在同步
+  const [syncedFor, setSyncedFor] = useState<string | null>(null)
+  const syncNow = useCallback(
+    () =>
+      session.syncNow().finally(() => {
+        if (!session.state.syncing && session.state.phase === 'ready') setSyncedFor(session.state.deviceId)
+      }),
+    [session],
+  )
   const [now, setNow] = useState(() => (clock ? clock() : new Date()))
 
   useEffect(() => {
     let alive = true
     void session.boot().then(() => {
-      if (alive) void session.syncNow()
+      if (alive) void syncNow()
     })
     // 定时：刷新"现在"，并查一次缓存有没有过 24 小时（进程可以活好几天，不能只在冷启动时查）
     const t = window.setInterval(() => {
@@ -683,7 +716,7 @@ export function LiveApp({
     const onVis = () => {
       if (document.visibilityState !== 'visible') return
       setNow(clock ? clock() : new Date())
-      void session.checkCache().then(() => session.syncNow())
+      void session.checkCache().then(() => syncNow())
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
@@ -692,7 +725,7 @@ export function LiveApp({
       document.removeEventListener('visibilitychange', onVis)
       session.dispose()
     }
-  }, [session, clock, tickMs])
+  }, [session, clock, tickMs, syncNow])
 
   const recorder = useMemo<RecorderOptions>(
     () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.queue, parkedStore: session.parked, sentStore: session.receipts }),
@@ -768,10 +801,15 @@ export function LiveApp({
   const notice = state?.notice ?? null
   const liveNotices = useMemo(() => noticeSpecs(notice), [notice])
 
+  // 批次 3（3.4，规格 3.11）：骨架只在手上没有快照、这台设备这次打开后的第一次同步还没结束时出现。
+  // 记下哪台设备已经同步完一次（成功或失败）；重新配对之后按新设备重新算
+  const loading = state !== null && state.phase === 'ready' && state.bundle.latestRaw === null && syncedFor !== state.deviceId
+
   if (state === null || state.phase === 'boot') {
     return (
       <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="boot">
         <PageHead title="QM" sub="正在读取手机上的缓存" />
+        <Skeleton />
       </div>
     )
   }
@@ -791,7 +829,7 @@ export function LiveApp({
             const r = await session.pairWith(code, name)
             if (r.ok) {
               setWiped(null)
-              void session.syncNow()
+              void syncNow()
             }
             return r
           }}
@@ -811,6 +849,8 @@ export function LiveApp({
       holdings={holdings}
       sync={state.sync}
       syncing={state.syncing}
+      loading={loading}
+      onRefresh={syncNow}
       now={now}
       gateway={session.gateway}
       recorder={recorder}
@@ -855,7 +895,7 @@ export function LiveApp({
             <Row left="待提交的记录" right={<span data-testid="queue-count">{queued} 条</span>} />
           </Group>
           <div className="mx-gutter mb-3">
-            <Button variant="secondary" data-testid="sync-now" disabled={state.syncing} onClick={() => void session.syncNow()} className="w-full">
+            <Button variant="secondary" data-testid="sync-now" disabled={state.syncing} onClick={() => void syncNow()} className="w-full">
               {state.syncing ? '正在同步' : '现在同步'}
             </Button>
           </div>

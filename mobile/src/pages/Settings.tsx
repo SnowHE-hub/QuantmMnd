@@ -299,7 +299,7 @@ const SUB_TITLE: Record<Sub, string> = { how: '提醒是怎么工作的', connec
 function SubPage({ sub, onBack, children }: { sub: Sub; onBack: () => void; children: ReactNode }) {
   useBackLayer(onBack)
   return (
-    <div data-testid={`settings-sub-${sub}`} className="page-in">
+    <div data-testid={`settings-sub-${sub}`} className="slide-in">
       {/* 预登记 15.1：返回按钮是图标加“设置”两个字（可点 44×44），下面一行是二级页的标题 */}
       <div className="mx-gutter mb-2">
         <button type="button" aria-label="返回设置" data-testid="settings-back" onClick={onBack} className="press -ml-2 inline-flex min-h-11 min-w-11 items-center gap-0.5 rounded-full pr-2 text-t4 text-ink">

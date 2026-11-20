@@ -127,13 +127,37 @@ details > summary::-webkit-details-marker { display: none; }
 
 /* 页面和弹层的进入（规格 6.1）。只动 transform 和 opacity */
 @keyframes qm-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes qm-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 @keyframes qm-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes qm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes qm-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+/* 骨架屏的微光：上面那层 line 色只动透明度，1.2 秒一个来回（规格 3.11、6.1；这是循环，不算单次动效） */
+@keyframes qm-shimmer { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
 .page-in { animation: qm-page-in var(--dur-base) var(--ease-std); }
+/* 进入二级页（个股详情、设置二级页）：从右 24px 滑入并淡入。退出直接换（批次 3 预登记 16.1） */
+.slide-in { animation: qm-slide-in var(--dur-sheet-in) var(--ease-std); }
 .sheet-in { animation: qm-sheet-in var(--dur-sheet-in) var(--ease-std); }
 .scrim-in { animation: qm-fade-in 200ms linear; }
+.skel { position: relative; overflow: hidden; background: var(--muted); }
+.skel::after { content: ''; position: absolute; inset: 0; background: var(--line); opacity: 0; animation: qm-shimmer 1.2s ease-in-out infinite; }
+/* 下拉刷新的指示（规格 6.2）：跟手时不加过渡；松手收起 200ms；同步时转动 */
+.ptr { transition: transform var(--dur-sheet-out) var(--ease-exit), opacity var(--dur-sheet-out) var(--ease-exit); }
+.ptr[data-drag='1'] { transition: none; }
+.ptr-spin { animation: qm-spin 800ms linear infinite; }
+/* 折叠区的箭头（规格 6.1）：用边框画，不是文字；展开时转 180°，200ms */
+details > summary::after {
+  content: ''; flex: none; width: 7px; height: 7px; margin-left: 8px; margin-top: -3px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg); transition: transform 200ms var(--ease-std);
+}
+details[open] > summary::after { transform: translateY(3px) rotate(225deg); }
 @media (prefers-reduced-motion: reduce) {
-  .page-in, .sheet-in, .scrim-in { animation: none; }
+  /* 位移和缩放全部取消，只留不超过 100ms 的透明度变化；骨架不动 */
+  .page-in, .slide-in { animation: qm-fade-in 100ms linear; }
+  .sheet-in, .scrim-in, .ptr-spin { animation: none; }
+  .skel::after { animation: none; }
+  .ptr { transition: opacity 100ms linear; }
+  details > summary::after { transition: none; }
   .press, .seg-cell { transition: none; }
   .press:active:not(:disabled) { transform: none; }
 }

@@ -77,6 +77,8 @@ describe('G13：依赖写死、哈希和 npm 官方一致', () => {
       .filter(([, n]) => n > 0)
       .sort((a, b) => (a[0] < b[0] ? -1 : 1))
     expect(counts).toEqual([
+      // 批次 3（3.4）：下拉过阈值（规格 6.2、6.3），每次下拉一次
+      ['app/pullrefresh.ts', 1],
       ['components/TodayCard.tsx', 5],
       ['components/money.tsx', 1],
       ['components/paperchart.tsx', 1],
