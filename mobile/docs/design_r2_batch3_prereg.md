@@ -593,3 +593,55 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
 - **浏览器（360 宽）。**
   - 连接页的说明句和 ⓘ 在一行里，ⓘ 在 308–352，不溢出。
   - 浏览器面板隐藏时动画不走，`slide-in` 会停在起点；量位置前要把动画走完。这是面板的问题，不是页面的。
+
+## 22. S12 的实现细节：联网包和示例包怎么分（2026-11-21 凌晨，只增不删；先于实现提交）
+
+**两种包，用构建时的常量 `__QM_EXAMPLE__` 区分。**
+- `vite.config.ts` 里按构建模式定：`mode !== 'production'` 为真。
+  - `npm run build`（模式 production）是**联网包**：`__QM_EXAMPLE__` 为假，只有联网模式，示例代码、`fixtures/`、调试区都不进包。`npx cap sync` 用的就是 `dist/`，所以装到手机上的只会是联网包。
+  - 新脚本 `npm run build:example`（`vite build --mode example --outDir dist-example`）是**示例包**：给浏览器里预览各种状态用，也给扫描当对照，证明扫描抓得到。不装机，不进 `cap sync`。`dist-example/` 加进 `.gitignore`。
+  - 开发（`vite`）和测试（`vitest`）不是 production 模式，照旧有示例。
+- 常量的类型声明写在 `src/vite-env.d.ts`，和 `__QM_BUILD__` 放在一起。
+- 判断一律直接写 `__QM_EXAMPLE__`，不经过别的模块转一手，这样压缩时死分支连同里面的字符串一起去掉。
+- `rollupOptions.treeshake.moduleSideEffects` 把 `src/fixtures/` 标成没有副作用：没有人引用时整个目录不进包，不靠打包器自己去猜生成函数有没有副作用。
+
+**入口（`App.tsx` 只改入口分发那几行，diff 单列）：**
+- 新的纯函数 `entryMode(exampleBuild, native, configured)`，返回 `'live' | 'fixture' | 'noconfig'`：
+  - 装在手机里、并且打包时配了网关地址：`live`（两种包都一样）；
+  - 否则示例包：`fixture`（和现在一样）；
+  - 否则联网包：`noconfig`，只显示一屏“这个安装包里没有家里电脑的地址，打不开。”（`data-testid="no-gateway"`），没有任何示例内容。
+- 联网包里 `FixtureApp`、`FixtureShell` 没有人引用，连同 `fixtures` 的引用一起被摇掉。
+- 已经确认的现有行为：手机上配了网关的包一打开就是联网模式，没配对时进配对页；没配网关、或在浏览器里打开，才是示例模式。联网包只去掉后一种。
+
+**散在组件里的“示例”字样（联网模式本来就不显示，但字符串还在包里），一律放到 `__QM_EXAMPLE__ ? … : …` 后面：**
+- `components/stock.tsx` 的“示例”标签；
+- `components/layout.tsx` 页脚的“ · 示例数据”；
+- `pages/Settings.tsx` 的三处：示例模式的自检说明、版本页“模式 示例数据”、“示例模式没有配对设备”；
+- `pages/Holdings.tsx` 缺省说明“这个安装包只看示例数据……”，联网包里写“没有持仓比例版”；
+- `app/selfCheck.ts` 没有地址时那句末尾的“只能看示例数据”，联网包里去掉这半句。
+
+**扫描（`npm run check:s12`，`scripts/check_s12.mjs`）：**
+- 依次做：先构建示例包到 `dist-example/`，再 `npm run build` 构建联网包到 `dist/`，然后带上环境变量 `QM_S12=1` 跑 `vitest run tests/s12build.test.ts`，最后跑 `check:sdk`。
+- `s12build` 不带这个环境变量时整个跳过，所以全量 vitest 不依赖构建。
+- 扫描的串，逐类核对：在联网包的 `dist/assets/*.js`、`*.css`、`index.html` 里一处都不许有；在示例包里每一类至少找到一处，证明扫描是有效的。
+  1. “示例”两个字；
+  2. 合成代码：
+     - `exCode(0..299)` 生成的全部代码，以及生成它们的模板片段（`6058${`、`0019${`、`3018${`）；
+     - `688000.SH`、`300000.SZ`、`000000.SZ`；
+     - 示例持仓里写死的 `605168.SH`、`301297.SZ`、`688593.SH`；
+  3. 示例金额：`55555.55`、`66666.66`、`11111.11`、`33333.33`、`22222.22`、`9999.99`、`88888.88`；
+  4. 调试区和示例场景：“示例场景”、“示例：断开联网”、“示例：吊销这台设备”、`toggle-online`、`simulate-revoke`，加上明显只属于示例的场景名（含个人持仓卡、含持仓金额、产物晚到、已过结果可见、收盘后数据未到、陈旧（电脑标的）、陈旧（电脑关机）、从未同步、内层缺字段、用户树缺字段、坏响应）；
+  5. 样例块的特征串：`paper_s1.json` 的 `full_index_name` 原文；`paper_s1.json`、`stock_s1.json`、`progress_s1.json` 里小数点后 10 位以上的数字（取小数点后的数字串去搜，压缩时前面的 0 可能被省掉）。
+- 第 4 类里哪些场景名在示例包里真能搜到，以 05:00 以后第一次构建为准。搜不到的（比如只在运行时拼出来的）从名单里拿掉，在实施补记里写明。
+
+**体积。** 联网包去掉示例以后会小一截。第 12 节的基线（0e4106c）是带示例的包，所以两个都记：联网包（`dist/`）和示例包（`dist-example/`），各自和基线比。批次预算按示例包算，和基线同口径；联网包的数字另列。
+
+**不跑构建时的单文件测试 `tests/s12entry.test.ts`：**
+- `entryMode` 的真值表；
+- `vite.config.ts` 按模式定义了 `__QM_EXAMPLE__`，`treeshake.moduleSideEffects` 把 `fixtures` 标成没有副作用；
+- `package.json` 有 `build:example`、`check:s12`；`.gitignore` 有 `dist-example`；
+- `src/` 里除 `fixtures/`、`demo/` 以外，只有 `App.tsx` 引用 `fixtures`，而且只在示例外壳里用；
+- 源码里每一处带“示例”的字符串（注释除外）都在 `__QM_EXAMPLE__` 的分支里，或者在 `App.tsx` 的示例外壳（`FixtureShell`、`FixtureApp`）里；
+- 测试环境里 `__QM_EXAMPLE__` 为真，现有的示例测试照旧。
+
+**05:00 以前只写代码和单文件测试；构建和 `check:s12` 排到 05:00 以后。**
