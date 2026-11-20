@@ -715,3 +715,55 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
   - P3-54：读回前就交、合并到缺省值上、读回后不交、读回后总是交、读失败不处理；
   - P3-55：不出文字、不跟着系统设置变、拖动时也出文字。
 - 单文件全绿：`settings3`（33 条）、`settings`、`motion3`（29 条）、`c11`、`live`、`app`、`haptics3`、`d2`。
+
+## 24. 设备脚本（D20、D29）：两种测试包、模拟器门槛、新导航（2026-11-21 凌晨，只增不删；先于实现提交）
+
+本节补充第 6 节，按主控裁定 D29 定下包和门槛。本机不跑模拟器，也不碰真机。脚本改完只做静态检查，真跑留给 Judge 在模拟器上做。
+
+**两种测试包（都是调试包，包名照旧 `app.qmm.client.dev`，不改应用 ID、不改任何原生配置）：**
+- **联网测试包**：`npm run build` 得到 `dist/`，再 `npx cap sync android`，用 Gradle 打调试包。APK 照旧是 `app-client-debug.apk`。
+  - 用于 `check_c5`、`check_live`、`check_alarm`、`check_tls`，配合合成假网关，只在模拟器上跑。
+- **示例测试包**：
+  - `capacitor.config.ts` 的 `webDir` 从环境变量 `QM_WEBDIR` 读，缺省 `dist`，只接受 `dist` 和 `dist-example` 两个值，别的值直接报错。
+  - 新脚本 `scripts/device/build_example_apk.mjs` 依次做：
+    1. `npm run build:example`；
+    2. 带 `QM_WEBDIR=dist-example` 跑 `npx cap sync android`；
+    3. 用 Gradle 打调试包；
+    4. 把产物复制成 `app-client-debug-example.apk`（文件名带 `example`）；
+    5. 最后用 `dist` 重新 `npx cap copy android`，把安卓工程里的网页资源换回联网包。`dist/` 不存在时，删掉 `android/app/src/main/assets/public` 并提示先跑 `npm run build`，免得下一次打包误带示例。
+  - 第 4 步复制而不是改 Gradle 的输出名，所以不动原生配置。
+  - 用于 `check_secure`。脚本拒绝安装文件名里没有 `example` 的 APK。
+- 这个构建脚本要跑 Gradle，只在 05:00 以后、主控同意时才跑；本机这一轮不跑。
+
+**模拟器门槛（所有设备脚本）：**
+- 新文件 `scripts/device/emulator_guard.mjs`，导出 `assertEmulator(adbPath, serial)`：
+  - 序列号以 `emulator-` 开头（原来就有）；
+  - 设备已连接；
+  - `getprop ro.kernel.qemu` 或 `getprop ro.boot.qemu` 有一个是 `1`。
+  - 任何一条不满足就打印原因、退出码 2，不往下做任何事（不装、不启动、不改设置）。
+- 五个脚本（`check_secure`、`check_c5`、`check_live`、`check_alarm`、`check_tls`）都在读完参数之后、第一次 `install` 或 `am start` 之前调它。`probe_device.ps1` 是只读的探测（不装不改），也加同样的两项属性检查。
+- 包类型的确认，在冷启动后、做任何核对之前：
+  - `check_secure` 进 我 › 设置 › 版本，要能看到“示例场景”，看不到就是装的不是示例测试包，退出码 2。
+  - 其余四个看配对页或联网内容，并且版本页的“模式”不是“示例数据”。看到示例就退出码 2。
+
+**新导航和新文案（逐条对照现在的界面）：**
+- 底部标签：今日、持仓、记录、记分、我。子页：待办/候选、纸面/我的持仓、决策日志/对账、记分牌、系统健康/设置。
+- 设置是二级页结构：
+  - 示例场景在 我 › 设置 › 版本 最下面；
+  - “现在同步”还在“我”页（系统健康下面）；
+  - 重新配对、清空在 我 › 设置，点开是弹层，确认按钮“清空并重新配对”“清空这台手机”。
+- 个股详情：顶栏返回按钮的读屏名是“返回”。“个股详情”四个字不一定在页面上，改为看返回按钮加股票名。
+- 第二轮改掉的文案（禁词、“比例版”“late”“等权占位”“空着：”“复盘没有导出”“主链”等）：对应的核对改成看现在的写法；对不上的改成看结构（有没有某个按钮或读屏名）。每条改了什么，在实施补记里逐条列出。
+- 同步成功的标志：原来看“合并 N 条”，这句第二轮已经没有了。改成看今日页出现“需要你决定”或“今天没有需要你做的事”，或者我页“上次同步”不再是“没有同步成功过”。
+- uiautomator 读不到 `data-testid`（WebView 只把文字和读屏名交给无障碍树），所以第 6 节“优先用 data-testid”在设备脚本里做不到。改为：脚本里点的文字和读屏名，全部由静态测试核对在 `src/` 里真实存在。
+
+**静态检查（新测试 `tests/device3.test.ts`，不需要模拟器）：**
+- 每个脚本 `node --check` 通过；
+- 每个脚本都引用 `emulator_guard.mjs`，并且 `assertEmulator(` 出现在第一个 `'install'` 和 `am start` 之前；
+- 脚本里的标签名表和 `App.tsx` 的底部标签一致，不再出现旧名“账本”“决策”“裁判”；
+- 脚本里 `tap(…)` 和 `tapText(…)` 点的固定文字、找的读屏名，在 `src/` 里都能找到；
+- `check_secure` 只接受文件名带 `example` 的 APK，并且先确认版本页有“示例场景”；其余脚本拒绝示例包；
+- `capacitor.config.ts` 的 `webDir` 只能是 `dist` 或 `dist-example`，缺省 `dist`；`appId` 不变；
+- `build_example_apk.mjs` 的步骤顺序：示例构建 → 带环境变量同步 → 打包 → 复制成 example 名 → 换回 `dist`。
+
+**不做：** 不改 `android/` 下任何文件（`cap sync` 只会重写已经被忽略的网页资源和插件清单，插件不变时被跟踪的文件不变；05:00 以后若真跑了构建脚本，会核对 `git status` 里 `android/` 没有变化）。
