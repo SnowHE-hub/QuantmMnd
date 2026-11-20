@@ -165,20 +165,18 @@ describe('联网模式：持久化之后的冷启动', () => {
     gw.flags.down = true
     tab('我')
     fireEvent.click(screen.getByTestId('sync-now'))
-    await settle(60)
     tab('今日')
-    expect(screen.getByTestId('offline-bar')).toBeTruthy()
+    // 等条件成立，不靠固定的 60 毫秒（两份克隆并发时这里等过了头，见预登记 20.1）
+    await waitFor(() => expect(screen.getByTestId('offline-bar')).toBeTruthy(), { timeout: 10_000 })
     openCard(screen.getAllByTestId('today-card')[0])
     fireEvent.click(within(screen.getAllByTestId('today-card')[0]).getByText('照做'))
     fireEvent.click(screen.getByText('提交'))
-    await settle(60)
-    expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued')
-    expect(plat.store.names()).toContain('queue')
+    await waitFor(() => expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued'), { timeout: 10_000 })
+    await waitFor(() => expect(plat.store.names()).toContain('queue'), { timeout: 10_000 })
     first.unmount()
 
     mount()
-    await settle(80)
-    expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued')
+    await waitFor(() => expect(within(screen.getAllByTestId('today-card')[0]).getByTestId('receipt').dataset.state).toBe('queued'), { timeout: 10_000 })
     tab('我')
     expect(screen.getByTestId('queue-count').textContent).toBe('2 条')
     gw.flags.down = false
