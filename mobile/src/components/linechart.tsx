@@ -261,6 +261,19 @@ export function checkTickLabels(ticks: number[], labels: string[]): TickPath {
   return v.every((n, i) => Math.abs(n - (v[0] + k * (ticks[i] - ticks[0]))) <= 1e-9 * Math.max(1, Math.abs(n))) ? 'full' : 'bad'
 }
 
+/** x 刻度：MM-DD，首个左对齐、末个右对齐 */
+export function XLabels({ dates, x, ticks, y }: { dates: string[]; x: (i: number) => number; ticks: number[]; y: number }) {
+  return (
+    <g data-axis="x">
+      {ticks.map((i, k) => (
+        <text key={i} x={x(i)} y={y} textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'} className={TICK}>
+          {md(dates[i])}
+        </text>
+      ))}
+    </g>
+  )
+}
+
 // ---------------------------------------------------------------------------- 宽度和手势（净值图和回撤窄带共用）
 
 /** 量容器的宽；给了 width 就用它 */
@@ -347,12 +360,15 @@ export function LineChart({
   label,
   valueFormat = defaultFormat,
   positions,
+  xLabels = true,
   testId = 'chart',
 }: TickOptions & {
   dates: string[]
   series: ChartSeries[]
   /** D24：各点的横向位置（交易日序号，见 tradingOrdinals）；不给、null 或不能用时按下标等距 */
   positions?: number[] | null
+  /** 画不画 x 刻度。下面还有回撤窄带时不画，刻度挪到最后一条窄带下面（规格 5.2 的版式） */
+  xLabels?: boolean
   /** 十字线所在的下标；null 是没有触摸（不画十字线） */
   active: number | null
   onActive: (i: number | null) => void
@@ -436,7 +452,7 @@ export function LineChart({
         data-tick-check={tickOk ? 'ok' : 'bad'}
         data-tick-path={tickPath}
         width={W}
-        height={bottom + PAD.xAxis}
+        height={bottom + (xLabels ? PAD.xAxis : 4)}
         className="block touch-pan-y select-none outline-none focus-visible:outline-accent"
       >
         <g data-axis="y">
@@ -481,13 +497,7 @@ export function LineChart({
               ))}
           </>
         ) : null}
-        <g data-axis="x">
-          {xt.map((i, k) => (
-            <text key={i} x={x(i)} y={bottom + PAD.xAxis - 4} textAnchor={k === 0 ? 'start' : k === xt.length - 1 ? 'end' : 'middle'} className={TICK}>
-              {md(dates[i])}
-            </text>
-          ))}
-        </g>
+        {xLabels ? <XLabels dates={dates} x={x} ticks={xt} y={bottom + PAD.xAxis - 4} /> : null}
         {/* 触摸区域是整个绘图区；竖向滑动仍然滚动页面 */}
         <rect
           data-testid={`${testId}-plot`}
@@ -658,6 +668,7 @@ export function SeriesChart({
   extra = [],
   positions,
   below,
+  xLabels,
   testId = 'chart',
 }: TickOptions & {
   dates: string[]
@@ -666,6 +677,8 @@ export function SeriesChart({
   extra?: ChartSeries[]
   /** D24：各点的横向位置（交易日序号）；不给按下标等距 */
   positions?: number[] | null
+  /** 净值图自己画不画 x 刻度（下面有窄带时由窄带画） */
+  xLabels?: boolean
   /** 画在图下面、和图共用十字线的东西（回撤窄带）；拿到的是当前选中的下标和改它的两个回调 */
   below?: (o: { active: number | null; onActive: (i: number | null) => void; onRelease: () => void }) => ReactNode
   baseline?: number
@@ -716,7 +729,7 @@ export function SeriesChart({
       <Readout dates={dates} series={[...series, ...extra]} index={active} head={head} rows={rows} format={valueFormat} testId={`${testId}-readout`} />
       {dates.length >= 2 ? (
         <div className="mt-2">
-          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} {...tick} label={label} valueFormat={valueFormat} positions={positions} testId={testId} />
+          <LineChart dates={dates} series={series} active={active} onActive={onActive} onRelease={onRelease} height={height} width={width} baseline={baseline} {...tick} label={label} valueFormat={valueFormat} positions={positions} xLabels={xLabels} testId={testId} />
           {below ? below({ active, onActive, onRelease }) : null}
         </div>
       ) : null}

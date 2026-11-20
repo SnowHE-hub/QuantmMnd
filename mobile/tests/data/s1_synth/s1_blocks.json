@@ -1,6 +1,54 @@
 {
- "_source": "合成数据，不含任何真实账户或真实行情。生成方法见本文件旁边 gen/ 目录里 assemble_s1_blocks.mjs 的文件头：在导出分支 v2/export-series 提交 112cdb1 的 git archive 副本上，用 S1 测试自带的合成世界（tests/v2/test_mobile_export_series.py 的 make_world、write_ledger、write_stocks、add_history）导出一次（gen/gen_samples.py）；paper_long 是同一合成世界换成 300 个交易日的账本（gen/gen_samples_long.py，净值为脚本里的正弦加线性公式）。只取图表三块和它们的说明。个股键改成号段合法、但交易所没有发过的占位代码 688000.SH、300000.SZ、000000.SZ（合成世界里原来叫 600109.SH、600000.SH、000001.SZ），一看就知道不是真股票；没用 999001.SH 这类不存在的号段，是因为客户端的金额样式检查（照后端隐私闸）只认真实号段形状的 6 位数是代码，999001 会被当成裸大数字拒收。首次生成 2026-11-20，改键 2026-11-20（Judge 2.0 的 P3-21）。",
+ "_source": "合成数据，不含任何真实账户或真实行情。生成方法见本文件旁边 gen/ 目录里 assemble_s1_blocks.mjs 的文件头：在导出分支 v2/export-series 提交 112cdb1 的 git archive 副本上，用 S1 测试自带的合成世界（tests/v2/test_mobile_export_series.py 的 make_world、write_ledger、write_stocks、add_history）导出一次（gen/gen_samples.py）；paper_long 是同一合成世界换成 300 个交易日的账本（gen/gen_samples_long.py，净值为脚本里的正弦加线性公式）。只取图表三块和它们的说明（纸面两份另带同一导出的 tiers、tier_note 汇总）。个股键改成号段合法、但交易所没有发过的占位代码 688000.SH、300000.SZ、000000.SZ（合成世界里原来叫 600109.SH、600000.SH、000001.SZ），一看就知道不是真股票；没用 999001.SH 这类不存在的号段，是因为客户端的金额样式检查（照后端隐私闸）只认真实号段形状的 6 位数是代码，999001 会被当成裸大数字拒收。首次生成 2026-11-20，改键 2026-11-20（Judge 2.0 的 P3-21）。",
  "paper_short": {
+  "tiers": {
+   "paper_a": {
+    "account_max_dd": -0.06159864079971544,
+    "account_minus_control": -0.048,
+    "account_ret": -0.050000000000000044,
+    "avg_exposure": 0.5,
+    "control_max_dd": -0.001190832315892898,
+    "control_ret": 0.0026623423365286225,
+    "end": "2026-11-06",
+    "first_trade": "2026-10-29",
+    "full_hs300_ret": 0.010373952222634486,
+    "n": 8,
+    "n_days": 8,
+    "pool_ew_ret": -0.01,
+    "start": "2026-10-28"
+   },
+   "paper_b": {
+    "account_max_dd": -0.11764705882352944,
+    "account_minus_control": -0.048,
+    "account_ret": -0.09999999999999998,
+    "avg_exposure": 0.5,
+    "control_max_dd": -0.0015239267509927767,
+    "control_ret": 0.008305841158976923,
+    "end": "2026-11-06",
+    "first_trade": "2026-10-29",
+    "full_hs300_ret": 0.010373952222634486,
+    "n": 8,
+    "n_days": 8,
+    "pool_ew_ret": -0.01,
+    "start": "2026-10-28"
+   },
+   "paper_c": {
+    "account_max_dd": 0,
+    "account_minus_control": -0.048,
+    "account_ret": 0.006999999999999895,
+    "avg_exposure": 0.5,
+    "control_max_dd": 0,
+    "control_ret": 0,
+    "end": "2026-11-06",
+    "first_trade": null,
+    "full_hs300_ret": null,
+    "n": 8,
+    "n_days": 8,
+    "pool_ew_ret": -0.01,
+    "start": "2026-10-28"
+   }
+  },
+  "tier_note": "三档纸面账户用化名，按规模从小到大排",
   "series": {
    "base": 1,
    "dates": [
@@ -174,6 +222,54 @@
   "series_note": "净值是相对各档起始规模的指数（起点 1.0000），不是金额；回撤是相对此前最高点的百分比"
  },
  "paper_long": {
+  "tiers": {
+   "paper_a": {
+    "account_max_dd": -0.040706894709431674,
+    "account_minus_control": -0.048,
+    "account_ret": 0.14611195735168936,
+    "avg_exposure": 0.5,
+    "control_max_dd": -0.0011533321909503735,
+    "control_ret": 0.3095553550219725,
+    "end": "2026-11-06",
+    "first_trade": "2025-09-16",
+    "full_hs300_ret": 0.5155380850095104,
+    "n": 300,
+    "n_days": 300,
+    "pool_ew_ret": -0.01,
+    "start": "2025-09-15"
+   },
+   "paper_b": {
+    "account_max_dd": -0.09350778925498915,
+    "account_minus_control": -0.048,
+    "account_ret": 0.03417893147560247,
+    "avg_exposure": 0.5,
+    "control_max_dd": -0.0013409079613516672,
+    "control_ret": 0.3611479141923015,
+    "end": "2026-11-06",
+    "first_trade": "2025-09-16",
+    "full_hs300_ret": 0.5155380850095104,
+    "n": 300,
+    "n_days": 300,
+    "pool_ew_ret": -0.01,
+    "start": "2025-09-15"
+   },
+   "paper_c": {
+    "account_max_dd": -0.013929345138748106,
+    "account_minus_control": -0.048,
+    "account_ret": 0.036774437204782684,
+    "avg_exposure": 0.5,
+    "control_max_dd": 0,
+    "control_ret": 0,
+    "end": "2026-11-06",
+    "first_trade": null,
+    "full_hs300_ret": null,
+    "n": 300,
+    "n_days": 300,
+    "pool_ew_ret": -0.01,
+    "start": "2025-09-15"
+   }
+  },
+  "tier_note": "三档纸面账户用化名，按规模从小到大排",
   "series": {
    "base": 1,
    "dates": [

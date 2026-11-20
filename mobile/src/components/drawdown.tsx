@@ -1,7 +1,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { scaleLinear } from 'd3-scale'
 import { line } from 'd3-shape'
-import { PAD, STROKE, checkTickLabels, nearestIndex, nearestOf, scrubHandlers, usablePositions, useChartWidth, xOf, type Gesture, type SeriesColor } from './linechart'
+import { PAD, STROKE, XLabels, checkTickLabels, nearestIndex, nearestOf, scrubHandlers, usablePositions, useChartWidth, xOf, xTickIndices, type Gesture, type SeriesColor } from './linechart'
 
 // 回撤窄带（设计第二轮批次 2.2；规格 5.2，预登记第 12.1 节）。
 // 在净值图下面，和净值图共用横轴位置（D24）和十字线：选中的下标由 SeriesChart 管，这里只读、只报。
@@ -53,10 +53,13 @@ export function DrawdownBands({
   onActive,
   onRelease,
   width,
+  xLabels = false,
   testId = 'dd',
 }: {
   dates: string[]
   bands: Band[]
+  /** 在最后一条窄带下面画 x 刻度（净值图自己不画时） */
+  xLabels?: boolean
   /** 每条窄带绘图区的高 */
   height: number
   positions?: number[] | null
@@ -80,6 +83,7 @@ export function DrawdownBands({
       {bands.map((b) => (
         <OneBand key={b.key} band={b} dates={dates} lo={lo} height={height} positions={positions} active={active} onActive={onActive} onRelease={onRelease} width={width} testId={`${testId}-${b.key}`} />
       ))}
+      {xLabels ? <BandAxis dates={dates} positions={positions} width={width} testId={`${testId}-x`} /> : null}
     </div>
   )
 }
@@ -180,6 +184,21 @@ function OneBand({
           onPointerCancel={cancel}
           onLostPointerCapture={up}
         />
+      </svg>
+    </div>
+  )
+}
+
+/** 最后一条窄带下面的 x 刻度，和净值图、窄带同一套横坐标 */
+function BandAxis({ dates, positions, width, testId }: { dates: string[]; positions?: number[] | null; width?: number; testId: string }) {
+  const [box, W] = useChartWidth(width)
+  const n = dates.length
+  const pos = usablePositions(positions, n)
+  const x = xOf(n, PAD.left, W - PAD.right, pos)
+  return (
+    <div ref={box} className="w-full">
+      <svg aria-hidden data-testid={testId} width={W} height={PAD.xAxis} className="block">
+        <XLabels dates={dates} x={x} ticks={xTickIndices(n, pos)} y={PAD.xAxis - 4} />
       </svg>
     </div>
   )

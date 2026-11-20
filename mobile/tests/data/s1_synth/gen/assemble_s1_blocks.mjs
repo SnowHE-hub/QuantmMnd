@@ -38,11 +38,12 @@ const out = {
     '在导出分支 v2/export-series 提交 112cdb1 的 git archive 副本上，用 S1 测试自带的合成世界' +
     '（tests/v2/test_mobile_export_series.py 的 make_world、write_ledger、write_stocks、add_history）导出一次（gen/gen_samples.py）；' +
     'paper_long 是同一合成世界换成 300 个交易日的账本（gen/gen_samples_long.py，净值为脚本里的正弦加线性公式）。' +
-    '只取图表三块和它们的说明。个股键改成号段合法、但交易所没有发过的占位代码 688000.SH、300000.SZ、000000.SZ' +
+    '只取图表三块和它们的说明（纸面两份另带同一导出的 tiers、tier_note 汇总）。个股键改成号段合法、但交易所没有发过的占位代码 688000.SH、300000.SZ、000000.SZ' +
     '（合成世界里原来叫 600109.SH、600000.SH、000001.SZ），一看就知道不是真股票；' +
     '没用 999001.SH 这类不存在的号段，是因为客户端的金额样式检查（照后端隐私闸）只认真实号段形状的 6 位数是代码，999001 会被当成裸大数字拒收。首次生成 2026-11-20，改键 2026-11-20（Judge 2.0 的 P3-21）。',
-  paper_short: { series: p.series, series_note: p.series_note },
-  paper_long: { series: pl.series, series_note: pl.series_note },
+  // tiers、tier_note 是同一份导出的对比表汇总（批次 2.2 纸面图：读数和对比表的核对、示例模式的纸面文件）
+  paper_short: { tiers: p.tiers, tier_note: p.tier_note, series: p.series, series_note: p.series_note },
+  paper_long: { tiers: pl.tiers, tier_note: pl.tier_note, series: pl.series, series_note: pl.series_note },
   stocks,
   scoreboard_rows: sb.rows.map((r) => ({ object: r.object, progress: r.progress, progress_note: r.progress_note })),
 }

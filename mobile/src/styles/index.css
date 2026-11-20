@@ -121,6 +121,8 @@ details > summary::-webkit-details-marker { display: none; }
 
 /* 按下：缩到 0.97，100ms（规格 3.4）。禁用的不缩 */
 .press { transition: transform var(--dur-press) var(--ease-std), background-color var(--dur-press) var(--ease-std); }
+/* 分段控件的格（规格 3.5：切换 160ms） */
+.seg-cell { transition: background-color var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std); }
 .press:active:not(:disabled) { transform: scale(0.97); }
 
 /* 页面和弹层的进入（规格 6.1）。只动 transform 和 opacity */
@@ -132,7 +134,7 @@ details > summary::-webkit-details-marker { display: none; }
 .scrim-in { animation: qm-fade-in 200ms linear; }
 @media (prefers-reduced-motion: reduce) {
   .page-in, .sheet-in, .scrim-in { animation: none; }
-  .press { transition: none; }
+  .press, .seg-cell { transition: none; }
   .press:active:not(:disabled) { transform: none; }
 }
 

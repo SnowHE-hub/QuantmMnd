@@ -159,12 +159,17 @@ describe('规格 8.1 令牌', () => {
     }
   })
 
-  it('T8：不用透明度把卡片或文字调淡（白名单是空的）', () => {
-    // 遮罩用 scrim 令牌（自带透明度），不靠 opacity 类；批次 1 没有图表填充和加载态的 0.5，所以白名单是空的
+  it('T8：不用透明度把卡片或文字调淡（白名单：批次 2.2 起只有纸面净值卡同步时的 0.5）', () => {
+    // 遮罩用 scrim 令牌（自带透明度），不靠 opacity 类。规格 8.1 的 T8 列了三处例外：
+    //   图表的填充不透明度：回撤窄带用 svg 的 fillOpacity 属性（components/drawdown.tsx 的 BAND_FILL_OPACITY），不是 opacity 类，这里本来就抓不到；
+    //   加载时的 0.5：纸面净值卡在手机同步时整体 opacity-50（预登记 12.1），只许这一处；
+    //   遮罩：用 scrim 令牌。
+    const ALLOWED: Record<string, string[]> = { 'components/paperchart.tsx': ['opacity-50'] }
     for (const f of TSX) {
-      const hit = code(f.text).match(/\b(disabled:|active:|group-open:)?opacity-\d+\b|opacity:\s*0?\.\d/)
-      expect([f.rel, hit ? hit[0] : null]).toEqual([f.rel, null])
+      const hits = Array.from(code(f.text).matchAll(/\b(disabled:|active:|group-open:)?opacity-\d+\b|opacity:\s*0?\.\d/g)).map((m) => m[0])
+      expect([f.rel, hits]).toEqual([f.rel, ALLOWED[f.rel] ?? []])
     }
+    expect(TSX.some((f) => f.rel === 'components/paperchart.tsx')).toBe(true)
   })
 })
 
