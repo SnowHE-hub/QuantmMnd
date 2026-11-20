@@ -111,7 +111,7 @@ describe('D29：只在模拟器上跑，分清两种测试包', () => {
 describe('示例测试包怎么来', () => {
   it('capacitor.config：webDir 从 QM_WEBDIR 读，缺省 dist，只认 dist 和 dist-example；应用 ID 不变', () => {
     const c = read(join(root, 'capacitor.config.ts'))
-    expect(c).toContain("const WEB_DIRS = ['dist', 'dist-example']")
+    expect(c).toContain("const WEB_DIRS = ['dist', 'dist-example', 'dist-probe']")
     expect(c).toContain("const webDir = process.env.QM_WEBDIR ?? 'dist'")
     expect(c).toContain('if (!WEB_DIRS.includes(webDir)) throw new Error(')
     expect(c).toMatch(/^\s*webDir,$/m)

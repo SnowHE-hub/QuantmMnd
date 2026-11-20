@@ -2,6 +2,8 @@ node_modules/
 dist/
 # S12：示例包只给浏览器预览和扫描对照用，不进仓库
 dist-example/
+# P3-56：装机验证包（测试应用 app.qmm.probe 用），同样不进仓库
+dist-probe/
 *.tsbuildinfo
 *.log
 

@@ -59,26 +59,32 @@ describe('入口：联网包没有示例模式', () => {
 })
 
 describe('构建配置', () => {
-  it('vite.config 按构建模式定义 __QM_EXAMPLE__（只有 production 为假）；fixtures 标成没有副作用', () => {
+  it('vite.config 按构建模式定义 __QM_EXAMPLE__（production、probe 为假）和 __QM_PROBE__（只有 production 为假）；fixtures 标成没有副作用', () => {
     const v = read('vite.config.ts')
-    expect(v).toContain("__QM_EXAMPLE__: JSON.stringify(mode !== 'production')")
+    expect(v).toContain("__QM_EXAMPLE__: JSON.stringify(mode !== 'production' && mode !== 'probe')")
+    expect(v).toContain("__QM_PROBE__: JSON.stringify(mode !== 'production')")
     expect(v).toMatch(/treeshake: \{ moduleSideEffects: \(id: string\) => !FIXTURES\.test\(id\) \}/)
-    const m = v.match(/const FIXTURES = (\/.*\/)\n/)!
+    // P2-9：按行取时兼容 CRLF 检出（autocrlf=true 的克隆里这一行以 \r\n 结尾）；取不到就明说，不对空值取下标
+    const m = v.match(/const FIXTURES = (\/.*\/)\r?\n/)
+    if (!m) throw new Error('vite.config.ts 里找不到 FIXTURES 的定义（const FIXTURES = /…/）')
     const re = eval(m[1]) as RegExp
     expect(re.test('D:\\qm\\mobile\\src\\fixtures\\build.ts')).toBe(true)
     expect(re.test('/home/x/mobile/src/fixtures/index.ts')).toBe(true)
     expect(re.test('/home/x/mobile/src/pages/Today.tsx')).toBe(false)
   })
 
-  it('package.json 有 build:example、check:s12；示例包输出到 dist-example 并且不进仓库', () => {
+  it('package.json 有 build:example、build:probe、check:s12；示例包、验证包都不进仓库', () => {
     const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
     expect(pkg.scripts.build).toBe('tsc -b && vite build')
     expect(pkg.scripts['build:example']).toBe('tsc -b && vite build --mode example --outDir dist-example')
+    expect(pkg.scripts['build:probe']).toBe('tsc -b && vite build --mode probe --outDir dist-probe')
     expect(pkg.scripts['check:s12']).toBe('node scripts/check_s12.mjs')
-    expect(read('.gitignore').split(/\r?\n/)).toContain('dist-example/')
+    const ignore = read('.gitignore').split(/\r?\n/)
+    expect(ignore).toContain('dist-example/')
+    expect(ignore).toContain('dist-probe/')
     const s = read('scripts/check_s12.mjs')
-    // 先示例包、再联网包，最后扫描（带 QM_S12=1）和 check:sdk
-    const at = ["run('示例包', 'npm run build:example')", "run('联网包', 'npm run build')", "run('扫描', 'npx vitest run tests/s12build.test.ts'", "run('第三方组件', 'npm run check:sdk')"].map((x) => s.indexOf(x))
+    // 先示例包、再验证包、再联网包，最后扫描（带 QM_S12=1）和 check:sdk
+    const at = ["run('示例包', 'npm run build:example')", "run('验证包', 'npm run build:probe')", "run('联网包', 'npm run build')", "run('扫描', 'npx vitest run tests/s12build.test.ts'", "run('第三方组件', 'npm run check:sdk')"].map((x) => s.indexOf(x))
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(s).toContain("QM_S12: '1'")
@@ -104,10 +110,46 @@ describe('源码：示例内容都在 __QM_EXAMPLE__ 后面', () => {
         expect([a > 0, b > a]).toEqual([true, true])
         code = code.slice(0, a) + code.slice(b)
       }
-      code.split('\n').forEach((line, i) => {
+      code.split(/\r?\n/).forEach((line, i) => {
         if (line.includes('示例') && !line.includes('__QM_EXAMPLE__')) bad.push(`${r}:${i + 1}: ${line.trim()}`)
       })
     }
     expect(bad).toEqual([])
   })
 })
+
+describe('P3-56：装机验证页只在带验证页的包里', () => {
+  it('测试环境里 __QM_PROBE__ 为真', () => {
+    expect(__QM_PROBE__).toBe(true)
+  })
+
+  it('App.tsx 里每一处用到验证页（Probe、probeAvailable、“验证”标签）都在 __QM_PROBE__ 的分支里', () => {
+    const app = read('src/App.tsx')
+    const lines = app.split(/\r?\n/)
+    const bad = lines
+      .map((l, i) => [l, i + 1] as const)
+      .filter(([l]) => !/^\s*(\/\/|\*|\/\*)/.test(l) && !l.startsWith('import '))
+      .filter(([l]) => /<Probe\b|probeAvailable\(|text: '验证'/.test(l) && !/^\s*probe: \[\{ id: 'probe', text: '验证' \}\],$/.test(l))
+      .filter(([l]) => !l.includes('__QM_PROBE__'))
+      .map(([l, n]) => `${n}: ${l.trim()}`)
+    // 验证包的独立一页（<Probe autoRun /> 在 if (__QM_PROBE__ && hasProbe) 块里）单独核对
+    const standalone = app.indexOf('if (__QM_PROBE__ && hasProbe) {')
+    expect(standalone).toBeGreaterThan(0)
+    const block = app.slice(standalone, app.indexOf('\n  }', standalone))
+    expect(block).toContain('<Probe autoRun />')
+    expect(block).toContain('data-testid="probe-app"')
+    expect(bad.filter((b) => !b.includes('<Probe autoRun />') || !lineInBlock(app, b, standalone))).toEqual([])
+  })
+
+  it('capacitor.config 多认 dist-probe', () => {
+    expect(read('capacitor.config.ts')).toContain("const WEB_DIRS = ['dist', 'dist-example', 'dist-probe']")
+  })
+})
+
+/** 某一行（“行号: 内容”）是不是落在从 start 起的那个 if 块里 */
+function lineInBlock(app: string, entry: string, start: number): boolean {
+  const n = Number(entry.split(':')[0])
+  const offset = app.split(/\r?\n/).slice(0, n - 1).join('\n').length
+  const end = app.indexOf('\n  }', start)
+  return offset >= start && offset <= end
+}

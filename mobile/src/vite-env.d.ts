@@ -9,3 +9,9 @@ declare const __QM_BUILD__: { commit: string; builtAt: string }
  * 判断一律直接写这个常量，压缩时死分支连同里面的字符串一起去掉。
  */
 declare const __QM_EXAMPLE__: boolean
+
+/**
+ * P3-56（批次 3 预登记第 25 节）：这个包带不带装机验证页（pages/Probe.tsx）。联网包（production）为假；
+ * 验证包（`npm run build:probe`）、示例包、开发、测试为真。验证包不带示例（__QM_EXAMPLE__ 为假）。
+ */
+declare const __QM_PROBE__: boolean

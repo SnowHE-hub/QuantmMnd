@@ -868,3 +868,31 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
     - 验证包里另外核对前五类示例内容一处都没有。
   - `check:s12` 改成依次构建示例包、验证包、联网包，再扫描。
 - **修完以后：** LF、CRLF 两个克隆各跑一遍全量和 `npm run check:s12`，回报提交号和结果，交 Judge。
+
+### 25.1 实施补记（只增不删）
+
+- **P2-9：**
+  - `s12entry` 读 `FIXTURES` 改用 `\r?\n`，取不到时抛出“vite.config.ts 里找不到 FIXTURES 的定义”。
+  - 同一文件里按行切的地方也改成 `/\r?\n/`。
+- **P2-10：**
+  - `s12build` 改从 `series.full_index_name` 取，取不到就抛错，不再拿 `undefined` 去搜。
+  - 新加一组“扫描名单本身”，4 条，不依赖构建，全量里也跑：
+    - 六类都在、每类都不是空的；
+    - 每个串都不是空的，不含 undefined 或 null，长度在 2 到 200 之间；
+    - 样例块那一类有 `full_index_name` 原文，并且至少 3 个长小数；
+    - 合成代码 306 个，写法都对。
+  - 变异“取最外层”“验证页名单清空”都变红。
+- **P3-56：**
+  - 照第 25 节做了：`__QM_PROBE__`、`npm run build:probe`（输出到 `dist-probe/`）、`QM_WEBDIR` 多认 `dist-probe`；入口里验证包直接显示验证页（`probe-app`）。
+  - 第一次扫描时联网包里还剩一处 `QmProbe`：`pages/Probe.tsx` 在模块顶层调了 `registerPlugin('QmProbe')`，打包器把它当作有副作用留下了。给这次调用加了 `/*#__PURE__*/` 标注之后，联网包里一处都没有了。
+  - 测试应用（probe 变体）以后的构建步骤：
+    1. `npm run build:probe`；
+    2. `QM_WEBDIR=dist-probe npx cap sync android`；
+    3. `gradlew :app:assembleProbeDebug -PqmProbeCa=…`；
+    4. 用 `dist` 重新 `npx cap copy android`，换回联网包。
+    - 这个包不带示例，可以按原规矩在站长同意后装真机（`probe_device.ps1 -AllowPhysical`）。
+  - 变异 6 个全部变红：“验证”标签不加守卫、`<Probe>` 不加守卫、`probeAvailable` 不加守卫、去掉独立验证页、`__QM_PROBE__` 恒为真、验证包带示例。
+- **`check:s12`（本机工作区，LF）：通过。** 三个包的 JS 体积（gzip）：
+  - 联网包 175,155 字节；
+  - 验证包 176,817 字节；
+  - 示例包 189,710 字节，比基线 0e4106c 的 185,084 多 4,626 字节，在 20 KB 预算之内。

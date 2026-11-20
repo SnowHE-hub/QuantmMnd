@@ -45,13 +45,15 @@ function cspPlugin(): Plugin {
 }
 
 // S12（D20；批次 3 预登记第 22 节）：只有 production 模式（`npm run build`，装机用的联网包）不带示例；
-// 示例包（`npm run build:example`）、开发、测试都带
+// 示例包（`npm run build:example`）、开发、测试都带。
+// P3-56（预登记第 25 节）：装机验证页（Probe）同样只在非 production 模式里有；验证包（`npm run build:probe`，
+// 模式 probe）带验证页、不带示例（这个测试应用按规矩可以在站长同意后装真机）
 const FIXTURES = /[\\/]src[\\/]fixtures[\\/]/
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), cspPlugin()],
   base: './',
-  define: { __QM_BUILD__: JSON.stringify(buildInfo()), __QM_EXAMPLE__: JSON.stringify(mode !== 'production') },
+  define: { __QM_BUILD__: JSON.stringify(buildInfo()), __QM_EXAMPLE__: JSON.stringify(mode !== 'production' && mode !== 'probe'), __QM_PROBE__: JSON.stringify(mode !== 'production') },
   server: { host: '127.0.0.1', port: 5183, strictPort: true },
   build: {
     // 国行系统 WebView 的版本还没有在真机上读到，产物目标取保守值。

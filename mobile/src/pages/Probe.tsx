@@ -40,7 +40,8 @@ interface QmProbePlugin {
   overnightClear(): Promise<void>
 }
 
-const QmProbe = registerPlugin<QmProbePlugin>('QmProbe')
+// P3-56：标成没有副作用，联网包里没人用到这个页面时，连插件的登记一起去掉
+const QmProbe = /*#__PURE__*/ registerPlugin<QmProbePlugin>('QmProbe')
 
 export function probeAvailable(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('QmProbe')

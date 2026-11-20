@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:example": "tsc -b && vite build --mode example --outDir dist-example",
+    "build:probe": "tsc -b && vite build --mode probe --outDir dist-probe",
     "test": "vitest run",
     "check:words": "node scripts/check_forbidden_words.mjs",
     "check:sdk": "node scripts/check_no_analytics.mjs",

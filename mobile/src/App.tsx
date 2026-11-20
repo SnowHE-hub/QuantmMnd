@@ -266,7 +266,8 @@ export function Shell({
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
-  const tabs = hasProbe ? [...TABS, { id: 'probe' as Tab, text: '验证' }] : TABS
+  // P3-56：“验证”标签只在带验证页的包里（联网包里是死代码，Probe 不进包）
+  const tabs = __QM_PROBE__ && hasProbe ? [...TABS, { id: 'probe' as Tab, text: '验证' }] : TABS
 
   // 解锁门不做成横幅："再试一次"是一个操作，不能被更重的横幅挤掉。放在页面里的"需要解锁"块（规格 4.14.1）
   const gateBar =
@@ -431,7 +432,7 @@ export function Shell({
             </div>
           </ErrorBoundary>
         ) : null}
-        {shown === 'probe' ? <Probe autoRun /> : null}
+        {__QM_PROBE__ && shown === 'probe' ? <Probe autoRun /> : null}
         {shown === 'me' ? (
           <ErrorBoundary name="我">
             <div key={meSub} className="page-in">
@@ -917,7 +918,8 @@ export function entryMode(exampleBuild: boolean, native: boolean, configured: bo
 
 export default function App() {
   // 测试应用多一个验证标签，并且一打开就停在它上面。正式应用里没有这个标签。
-  const [hasProbe] = useState(() => probeAvailable())
+  // P3-56：联网包里不带验证页，这里恒为假
+  const [hasProbe] = useState(() => __QM_PROBE__ && probeAvailable())
   const [mode, setMode] = useState<'checking' | EntryMode>(() => (Capacitor.isNativePlatform() ? 'checking' : entryMode(__QM_EXAMPLE__, false, false)))
   useEffect(() => {
     let alive = true
@@ -947,6 +949,14 @@ export default function App() {
   if (mode === 'live') return <LiveApp platform={nativePlatform} reminders={nativeReminders} gatewayLabel={gwLabel} gatewayList={gwList} />
   // 联网包里这一支是死代码：示例外壳和 fixtures 都不进包
   if (__QM_EXAMPLE__ && mode === 'fixture') return <FixtureApp hasProbe={hasProbe} />
+  // P3-56：验证包（不带示例）装在测试应用里：直接是验证页
+  if (__QM_PROBE__ && hasProbe) {
+    return (
+      <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="probe-app">
+        <Probe autoRun />
+      </div>
+    )
+  }
   return (
     <div className="mx-auto max-w-[480px] pt-[env(safe-area-inset-top)]" data-testid="no-gateway">
       <PageHead title="QM" sub="这个安装包里没有家里电脑的地址，打不开。" />
