@@ -114,6 +114,8 @@ _CN_UNITS = sorted(("万元|亿元|千元|百万元|千万元|百万|千万|个�
 _CODE_UNIT = re.compile(rf"\s*(?:(?P<sym>[$¥{_SYM}])|(?P<cn>{'|'.join(_CN_UNITS)})"
                         rf"|(?P<code>(?i:RMB|CNY|USD|HKD)|{_CODES})(?![A-Za-z0-9_]))")
 _UNIT_TAIL = ("左右", "上下", "以上", "以下", "以内", "整", "多", "钱")
+# 29.9.1：中文货币单位后面紧跟这些金额用语也算边界（600519.SH 元的仓位、元买入、美元等值、港币计价、人民币现金）；股手份张、英文单位不加
+_UNIT_TAIL_AMOUNT = ("的", "买", "卖", "等值", "计价", "现金", "仓位", "资金", "市值")
 # 29.7.3：代码后面的数量单位（股、手、份、张），同样要落在边界上：“600519.SH 股价上涨”“手续费”“张江高科”不算
 _SHARE_UNIT = re.compile(r"\s*(?:万股|亿股|千股|百股|万手|萬股|億股|股|手|份|张|張)")
 _SHARE_TAIL = ("左右", "上下", "以上", "以下", "以内", "整")
@@ -127,6 +129,8 @@ _GAP_PUNCT_MAX = 2
 _ANY_SUFFIX = re.compile(r"\.[A-Za-z]{1,6}(?![A-Za-z0-9])")
 _MAGNITUDE = "十百千万亿萬億拾佰仟"
 _GAP = re.compile(rf"[{_GAP_CHARS}]*")
+# 29.9.2：后缀紧贴着数字（600519.SH1 元）：“点 + 字母”后面没有间隔就是数字
+_GLUED_SUFFIX = re.compile(r"\.[A-Za-z]{1,6}(?=\d)")
 
 
 def _eng_amount_label(word: str) -> bool:
@@ -182,7 +186,7 @@ def _currency_unit_after_code(t: str, e: int, need_separator: bool = False) -> b
     if need_separator and not t[e:p].strip():                    # 裸数只隔空白接单位：原有规则把“数 + 单位”整段处理，这里不重复（29.8.4）
         return False
     m = _CODE_UNIT.match(t, p)
-    if m and (m.group("cn") is None or _unit_boundary(t, m.end(), _UNIT_TAIL, alnum=True)):
+    if m and (m.group("cn") is None or _unit_boundary(t, m.end(), _UNIT_TAIL + _UNIT_TAIL_AMOUNT, alnum=True)):
         return True
     m = _SHARE_UNIT.match(t, p)
     if m and _unit_boundary(t, m.end(), _SHARE_TAIL):
@@ -256,6 +260,18 @@ def _codes_before_magnitude(t: str) -> list[tuple[int, int]]:
         p = _GAP.match(t, v).end()
         if p < len(t) and t[p] in _MAGNITUDE and (AMOUNT_RE.match(t, p) or EXTRA_RE.match(t, p)):
             out.append((m.start(), v))
+    return out
+
+
+def _codes_glued_to_amount(t: str) -> list[tuple[int, int]]:
+    """只给脱敏用（29.9.2）：6 位数 + “点 + 字母”后面紧贴着数字，从这个数字起是金额（600519.SH1 元、600519.SH5万元）：
+    这个数连“点 + 字母”一起遮。总检查不变（后面的金额本来就命中）。"""
+    out = []
+    for m in _BIG5.finditer(t):
+        d = m.group(0)
+        x = _GLUED_SUFFIX.match(t, m.end()) if len(d) == 6 and d.isascii() and d.isdigit() else None
+        if x and (AMOUNT_RE.match(t, x.end()) or EXTRA_RE.match(t, x.end())):
+            out.append((m.start(), x.end()))
     return out
 
 
@@ -444,7 +460,8 @@ def scrub(text):
     t = _drop_invisible_next_to_digits(text)
     before_magnitude = _codes_before_magnitude(t)                # 600519.SH 百万元、万元人民币：数字和后面的量级一起遮（29.7.1）
     seen = len(before_magnitude)
-    for s, e in sorted(set(suffixed_amounts(t)) | set(before_magnitude) | set(_bare_unit_amounts(t)), reverse=True):   # 先遮带后缀的金额（29）：不然只遮掉“万元”，数字留下
+    for s, e in sorted(set(suffixed_amounts(t)) | set(before_magnitude) | set(_bare_unit_amounts(t)) | set(_codes_glued_to_amount(t)),
+                       reverse=True):                            # 先遮带后缀的金额（29）：不然只遮掉“万元”，数字留下；后缀紧贴金额（29.9.2）
         t = t[:s] + MASK + t[e:]
     t = EXTRA_RE.sub(MASK, AMOUNT_RE.sub(MASK, t))
     for s, e in reversed(big_numbers(t)):
