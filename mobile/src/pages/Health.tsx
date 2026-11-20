@@ -3,9 +3,10 @@ import { vHealth, vLedger } from '../contract/validate'
 import { IconAlert, IconCheck, IconCross } from '../components/icons'
 import { Card, DocView, Group, RawWords, Row, RowSheet } from '../components/layout'
 import { Bar, Dot } from '../components/status'
-import { Tag } from '../components/ui'
+import { Sheet, Tag } from '../components/ui'
 import { shown, shownLabels } from '../copy/display'
 import { load, type Bundle, type Clock } from '../data/snapshot'
+import { useState } from 'react'
 import { hm, md, mdhm, parseTs } from '../util/time'
 
 // 我 · 系统健康（规格 4.9 的结论卡和文字；读 ops/health.json 和 ops/ledger.json）。这一页回答：系统正常吗；不正常的话是哪一环。
@@ -25,8 +26,9 @@ const STATUS_TEXT: Record<string, string> = { stale: '不是今天的', missing:
 function StepRow({ s, localZone }: { s: HealthStep; localZone?: string }) {
   const at = parseTs(s.arrived_at)
   const ok = s.status === 'ok'
-  return (
-    <div data-testid="health-step" data-step={s.id} data-status={s.status} className="flex min-h-11 items-center justify-between gap-3 border-t border-line py-2 text-t4">
+  const [open, setOpen] = useState(false)
+  const line = (
+    <>
       <span className="flex min-w-0 items-center">
         <Dot tone={stepTone(s)} />
         <span className="text-ink">{shown(s.title)}</span>
@@ -41,6 +43,35 @@ function StepRow({ s, localZone }: { s: HealthStep; localZone?: string }) {
         {at ? (ok ? hm(at, localZone) : mdhm(at, localZone)) : s.last_available ? `最近一次 ${md(s.last_available)}` : ''}
         {at && s.arrived_after_result_visible ? '（晚于结果可见）' : ''}
       </span>
+    </>
+  )
+  if (!ok) {
+    // 批次 3（3.2，规格 4.9）：异常的环节整行可点，弹层里是电脑上的完整原话
+    return (
+      <>
+        <button
+          type="button"
+          data-testid="health-step"
+          data-step={s.id}
+          data-status={s.status}
+          onClick={() => setOpen(true)}
+          className="flex min-h-11 w-full items-center justify-between gap-3 border-t border-line py-2 text-left text-t4"
+        >
+          {line}
+        </button>
+        {open ? (
+          <Sheet title={shown(s.title)} onClose={() => setOpen(false)} testId="health-step-sheet" raw>
+            <p className="m-0">状态：{STATUS_TEXT[s.status] ?? s.status}</p>
+            {at ? <p className="num m-0">到达：{mdhm(at, localZone)}</p> : s.last_available ? <p className="num m-0">最近一次：{md(s.last_available)}</p> : null}
+            {s.reason ? <p className="m-0">{s.reason}</p> : <p className="m-0">电脑没有写原因。</p>}
+          </Sheet>
+        ) : null}
+      </>
+    )
+  }
+  return (
+    <div data-testid="health-step" data-step={s.id} data-status={s.status} className="flex min-h-11 items-center justify-between gap-3 border-t border-line py-2 text-t4">
+      {line}
     </div>
   )
 }

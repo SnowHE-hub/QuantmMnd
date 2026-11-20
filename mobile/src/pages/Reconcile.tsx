@@ -1,8 +1,9 @@
-import type { ReconcileCell, ReconcileSystem, SyncState } from '../contract/types'
+import { useState } from 'react'
+import type { ReconcileCell, ReconcileDay, ReconcileSystem, SyncState } from '../contract/types'
 import { RECONCILE_CELLS } from '../contract/types'
 import { vReconcile } from '../contract/validate'
 import { Card, DocView, Lead } from '../components/layout'
-import { InfoButton } from '../components/ui'
+import { InfoButton, Sheet } from '../components/ui'
 import { shown } from '../copy/display'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import { beijingHm } from '../util/time'
@@ -24,6 +25,44 @@ export const CELL_STYLE: Record<ReconcileCell, { glyph: string; cls: string; box
 /** 格子里的日期：只写"日"，月初那格写"11-02" */
 function dayLabel(d: string, i: number, all: { date: string }[]): string {
   return i === 0 || all[i - 1].date.slice(5, 7) !== d.slice(5, 7) ? d.slice(5) : d.slice(8)
+}
+
+/** 一格（批次 3，规格 4.7）：是按钮，点开底部弹层看那一天的明细；只写文件里有的字段 */
+function Cell({ x, label }: { x: ReconcileDay; label: string }) {
+  const [open, setOpen] = useState(false)
+  const at = x.arrived_at ? new Date(x.arrived_at) : null
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`${x.date.slice(5)}，${x.cell}`}
+        data-testid="cell"
+        data-cell={x.cell}
+        onClick={() => setOpen(true)}
+        className={`flex min-h-14 flex-col items-center justify-center rounded-inner ${CELL_STYLE[x.cell].box}`}
+      >
+        <span aria-hidden className={`text-t4 ${CELL_STYLE[x.cell].cls}`}>
+          {CELL_STYLE[x.cell].glyph}
+        </span>
+        <span aria-hidden className="num text-t5 text-sub">
+          {label}
+        </span>
+      </button>
+      {open ? (
+        <Sheet title={`${x.date.slice(5)} · ${x.cell}`} onClose={() => setOpen(false)} testId="cell-sheet">
+          <p className="num m-0" data-testid="cell-sheet-arrived">
+            {at ? `到齐：北京 ${beijingHm(at)}` : '没有到齐'}
+          </p>
+          {x.frozen_ok !== null && x.frozen_sections !== null ? (
+            <p className="num m-0" data-testid="cell-sheet-frozen">
+              定稿 {x.frozen_ok} / {x.frozen_sections} 项{x.frozen_backfilled ? `，其中 ${x.frozen_backfilled} 项是补建的` : '，没有补建'}
+            </p>
+          ) : null}
+          {x.reason ? <p className="m-0">{shown(x.reason)}</p> : null}
+        </Sheet>
+      ) : null}
+    </>
+  )
 }
 
 export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string }) {
@@ -71,16 +110,9 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
                     </span>
                   ))}
                 </div>
-                <div data-testid="cells" className="mt-3.5 grid grid-cols-5 gap-1.5" role="list" aria-label={`最近 ${d.n_days} 个交易日，每格一天`}>
+                <div data-testid="cells" className="mt-3.5 grid grid-cols-5 gap-1.5" aria-label={`最近 ${d.n_days} 个交易日，每格一天`}>
                   {d.days.map((x, i) => (
-                    <div key={x.date} role="listitem" aria-label={`${x.date.slice(5)}，${x.cell}`} data-testid="cell" data-cell={x.cell} className={`flex min-h-14 flex-col items-center justify-center rounded-inner ${CELL_STYLE[x.cell].box}`}>
-                      <span aria-hidden className={`text-t4 ${CELL_STYLE[x.cell].cls}`}>
-                        {CELL_STYLE[x.cell].glyph}
-                      </span>
-                      <span aria-hidden className="num text-t5 text-sub">
-                        {dayLabel(x.date, i, d.days)}
-                      </span>
-                    </div>
+                    <Cell key={x.date} x={x} label={dayLabel(x.date, i, d.days)} />
                   ))}
                 </div>
                 <details data-testid="cell-rows" className="mt-2">
