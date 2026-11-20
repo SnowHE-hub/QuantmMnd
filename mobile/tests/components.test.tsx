@@ -109,7 +109,8 @@ describe('一页最多一条横幅：错误 > 陈旧 > 离线 > 其他', () => {
   const other: BannerSpec = { id: 'other-bar', kind: 'warn', rank: RANK.other, title: '别的事' }
 
   it('pickBanner 按轻重挑，同级取先给的；空的候选跳过', () => {
-    expect(RANK.error < RANK.stale && RANK.stale < RANK.offline && RANK.offline < RANK.other).toBe(true)
+    // D30：错误 < 手机时间不准 < 数据不是今天的 < 离线 < 其他
+    expect(RANK.error < RANK.clock && RANK.clock < RANK.stale && RANK.stale < RANK.offline && RANK.offline < RANK.other).toBe(true)
     expect(pickBanner([other, off, stale, err])!.id).toBe('error-bar')
     expect(pickBanner([other, off, stale])!.id).toBe('stale-bar')
     expect(pickBanner([other, off, null, false, undefined])!.id).toBe('offline-bar')

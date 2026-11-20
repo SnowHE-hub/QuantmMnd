@@ -140,7 +140,8 @@ export function useSheet(): [boolean, () => void, () => void] {
 // ---------------------------------------------------------------------------- 横幅（3.9）
 
 /** 横幅的轻重：错误 > 陈旧 > 离线 > 其他。一页只画最重的一条，同级取先给的那条 */
-export const RANK = { error: 0, stale: 1, offline: 2, other: 3 } as const
+// D30：“手机时间不准”排在“数据不是今天的”前面（钟不准时，数据显得旧往往正是钟的原因）
+export const RANK = { error: 0, clock: 1, stale: 2, offline: 3, other: 4 } as const
 
 export interface BannerSpec {
   /** 也是测试编号 */

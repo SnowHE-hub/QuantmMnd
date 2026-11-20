@@ -642,8 +642,9 @@ export function noticeSpecs(notice: Notice | null): BannerSpec[] {
   if (notice === null) return []
   switch (notice.kind) {
     case 'clock':
-      // 时间不准时同步不上，这一条顶替"离线"横幅：它说了该怎么办
-      return [{ id: 'notice-clock', kind: 'warn', rank: RANK.offline, icon: 'clock', title: '手机时间不准', text: '手机时间与电脑相差过大，电脑拒绝了请求。打开"自动设置时间"后再同步。' }]
+      // 时间不准时同步不上，这一条顶替"离线"横幅：它说了该怎么办。
+      // D30：也排在"数据不是今天的"前面，两条同时成立时顶部显示这一条，"数据不是今天的"进系统状态弹层
+      return [{ id: 'notice-clock', kind: 'warn', rank: RANK.clock, icon: 'clock', title: '手机时间不准', text: '手机时间与电脑相差过大，电脑拒绝了请求。打开"自动设置时间"后再同步。' }]
     case 'tls':
       return [{ id: 'notice-tls', kind: 'err', rank: RANK.error, title: '连接不安全，已断开', text: '家里电脑的证书没有通过校验，没有连接。换一个网络再试；如果你不在家，可以先关掉 Wi-Fi。' }]
     case 'rejected':
