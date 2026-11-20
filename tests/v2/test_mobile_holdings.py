@@ -256,6 +256,41 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
     assert last == {"at": iso(NOW), "rc": 0, **st}
 
 
+_TWICE = """
+import json, sys
+sys.path[:0] = [__REPO__, __TESTS__]
+import test_mobile_holdings as t
+from test_mobile_export import _touched
+rc, st = t.go()
+print("RESULT " + json.dumps({"rc": rc, "st": st, "touched": list(_touched)}, ensure_ascii=False))
+"""
+
+
+def test_ratio_output_is_byte_identical_across_two_processes_after_scrubbing(tmp_path, shm, db):
+    """W23.8（Judge P-2）：同一流程在两个新进程里各跑一次（同一个固定时钟 NOW、同一个 PYTHONHASHSEED、同一个假库；盐照旧随机），
+    产物、账本、标准输出、状态拼起来删掉已知随机字段之后必须逐字节相同。上面那条只认 16 位以上十六进制和 ISO 时间戳；
+    这条认任何每次不同的东西：uuid4、epoch 浮点、耗时秒数、短十六进制、pid、端口号。"""
+    blobs = []
+    for i in (1, 2):
+        w = {"out": shm / f"r{i}/out", "led": tmp_path / f"r{i}/led"}
+        (tmp_path / f"r{i}/home").mkdir(parents=True)
+        (shm / f"r{i}").mkdir(mode=0o700)
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / f"r{i}/home"), "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1",
+               "QM_V2_HOLDINGS_DB": str(db), "QM_MOBILE_HOLDINGS_DIR": str(w["out"]), "QM_DECISION_LEDGER_DIR": str(w["led"]),
+               "QM_MOBILE_HOLDINGS": "1", "QM_DECISION_VIEW_LOG": "1"}
+        code = _TWICE.replace("__REPO__", repr(str(REPO))).replace("__TESTS__", repr(str(REPO / "tests/v2")))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False, timeout=300)
+        line = [x for x in r.stdout.splitlines() if x.startswith("RESULT ")]
+        assert r.returncode == 0 and line, r.stderr[-800:]
+        res = json.loads(line[0][7:])
+        assert res["rc"] == 0 and res["st"]["published"] and res["touched"] == [], res
+        printed = "".join(x + "\n" for x in r.stdout.splitlines() if not x.startswith("RESULT "))
+        blobs.append(all_output(w) + printed.encode("utf-8") + json.dumps(res["st"], ensure_ascii=False).encode("utf-8"))
+    a, b = (_scrub(x.decode("utf-8", "replace")) for x in blobs)
+    assert blobs[0] != blobs[1] and a.count("#") >= 10                     # 盐不同，原始字节确实不同；删掉的已知字段不止一两处
+    assert a == b, next((a[max(0, k - 80):k + 80], b[max(0, k - 80):k + 80]) for k in range(min(len(a), len(b)) + 1) if k == min(len(a), len(b)) or a[k] != b[k])
+
+
 def test_view_event_is_on_the_ratio_page_and_can_be_rechecked(world):
     go()
     d = json.loads(world["file"].read_bytes())["data"]
