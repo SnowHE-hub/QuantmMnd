@@ -539,3 +539,73 @@ C1 里“异常类型名改记在 `ops/health.json` 的 `notes` 里”这一条*
 5. **回归**（五个文件加 `test_decision_views.py`，junit 逐条比对）：`5bb0f75` 482 passed、2 skipped；现在 490 passed、2 skipped。新增失败 0，消失的用例 0，新增 8 条。真实 lake 的两条（只读）2 passed。
 6. **变异 124 个：122 个变红，0 个存活，1 个不适用（Z02，同 D8），1 个重复（J04 = Y07，同 D8）。** D 轮的 113 个原样重跑（W04 按新代码改写），结果和 D8 一致；E01–E11 全部变红：三处 reason 又带类型名、三处不进 `export_errors`、结果不带 `export_errors`、网关转发 `error`（E08，只被 E3 那条测试拦下）、不设上限（E09，只被上限测试拦下）、清单带异常消息、四维那句照抄异常消息（E11，只被源码扫描拦下）。结果文件 `~/c3_scratch/s6_out/mut_result_all.json`、`mut.log`。
 7. 试合并在本提交之后做，结果写在交回的报告里。
+
+## 增补 F：Judge S1 复核（112cdb1）之后的 P2-3、P3-N、P3-O（2026-11-20，先于代码提交；只增不删）
+
+依据：Judge 报告“复核（112cdb1）”一节，和主控的裁定。P2-4（和 export-d9 28.10 白名单合并后 2 条红）不在本分支修，由主控在合入 integration 时处理。这一份增补单独先提交；提交之前只读了报告、Judge 的探针 `j6_probe.py`、`decision_ledger/freeze.py`、`decision_ledger/__main__.py` 和 `build.py`，没有写任何代码、测试或变异脚本。
+
+### F1. 账本冻结的原因：导出侧改成白名单（P2-3）
+
+现状：冻结某一段出错时，`decision_ledger/freeze.py` 写 `missing(f"{type(e).__name__}: {e}")`（还有两处 `missing(str(e))`），`scrub` 只遮金额；`decision_ledger/__main__.py` 把它原样写进 `status.json` 的 `sections.<段>.reason`；导出的 `build.ledger_step` 再原样抄进 `ops/health.json` 的两处：`steps[ledger_freeze].reason` 和 `detail.sections.<段>.reason`。站长手机的“系统健康”页会显示类型名、消息和路径。
+
+**`freeze.py` 是生产账本代码，不改。** 账本链只增不删，旧的行也改不了，所以在导出侧改。
+
+改法（白名单，不用“像不像异常”的黑名单正则）：
+
+- `build.py` 加一张表：冻结任务会写的**已知固定句子**，一句一条整句正则（`\A…\Z`），占位只认日期（`YYYY-MM-DD`）、`None` 或日期（`as_of` 那两句）、大脑根目录名（`[A-Za-z0-9_-]{1,40}`）。按 `freeze.py` 现在的文字：
+  - 没有 formal/<日>/report.json（当天正式日报没生成）
+  - report.json 的 as_of 是 <日或 None>，不是 <日>
+  - 没有 <日> 的否决表
+  - 没有 research/daily/<日>/brain_memo.json（大脑当天没有运行）
+  - brain_memo[（<根名> 根）] 的 as_of 是 <日或 None>，不是 <日>
+  - 没有 <日> 的四维评分，盘前计划生成不了候选
+  - <日> 既没有态势标注也没有四维评分
+  - 盘前计划还没有当日态势：…（后半是计划里的备注，原样照抄不可控，所以命中时只显示前半句“盘前计划还没有当日态势”）
+  - 没有 formal/<日>/report.json，无法确定纸面账户
+- 原因在表里：原样显示（备注那句只显示前半句）。不在表里（包括 `类型名: 消息`、`missing(str(e))` 的两处、被 `scrub` 遮过的、旧版本的措辞）：一律换成固定的人话，两种：
+  - 原文以“ASCII 标识符 + 冒号”开头（冻结任务出错的写法）：“这一段冻结时出了错，详情见电脑上的日志”；
+  - 其余：“这一段没有冻结，原因见电脑上的日志”。
+  这一步只决定选哪一句固定的话，显示的永远是表里的原文或这两句之一。
+- `reason` 和 `detail.sections.<段>.reason` 两处用同一个函数。段名（`status.json` 的键）显示前也查一遍（`[a-z_]{1,20}`），不合规写“某段”。
+- 不在表里的原因记进 `ctx.export_errors`：出错的写“账本冻结 <段> <类型>”（只取冒号前的标识符，标识符本身也查格式，不带消息）；其余写“账本冻结 <段> 原因不在已知句子里”。照旧最多 20 条。
+- 白名单和 `freeze.py` 会不会脱节：加一条测试，从 `freeze.py` 源码里取出全部 `missing(f"…")` 和 `missing("…" + …)` 的字面量，把占位换成样例值，逐条核对白名单认得它们；`freeze.py` 以后新增一句而导出没跟上时，这条测试会变红（那一句在补进表之前会显示成固定的人话，不会泄露）。
+
+### F2. 测试
+
+- 用 Judge 的复现（合成数据，`status.json` 里 brain 段的原因写成 `FileNotFoundError: [Errno 2] … '/home/lenovo/judge_canary/brain_memo.json'`）：
+  - 先证明修前泄露：在 `112cdb1` 上，`ops/health.json` 里能搜到类型名和路径金丝雀（新测试在 `112cdb1` 上必须失败）；
+  - 修后：`ops/` 下所有文件、以及导出目录下所有文件，都搜不到 `\w*(?:Error|Exception)`、`Errno`、`judge_canary`、`/home/`；`export_errors` 里有“账本冻结 brain FileNotFoundError”；两处原因都是“这一段冻结时出了错，详情见电脑上的日志”。
+- 全目录测试 `test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks` 补一个情形 `ledger`（同上的冻结原因），`all` 也包含它。
+- 已知句子原样保留：每一句已知句子（带样例值）放进 `status.json`，两处原因都逐字是它；备注那句只留前半句。`PrivacyError`、`LookupError` 那种不带类型名的消息、被遮过的文字、旧措辞，都换成“没有冻结”那句，并记进 `export_errors`。
+- 白名单覆盖 `freeze.py` 的全部字面量（F1 末条）。
+
+### F3. P3-N
+
+`test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down` 的 4 个用例补断言：`export_errors == ["个股详情 600109.SH <异常类名>"]`。只改这个函数里第 1469、1471 行附近（export-d9 在这个函数后面追加内容）。
+
+### F4. P3-O
+
+P2-3 修好、全目录测试加上 `ledger` 情形并通过之后，再核对契约第 9 节和 `__main__.run_export` 文档字符串里“异常类型名、消息不进任何下发文件”的说法：成立就保留，并在第 9 节的表里加上账本冻结这一行；不成立就改准。核对的依据写进 F7。
+
+### F5. 变异（新增）
+
+- 原因原样转发（去掉白名单）；
+- 只遮类型名、不遮消息（把开头的“标识符:”去掉、后面照抄）；
+- 只改 `reason`、不改 `detail.sections.*.reason`（以及反过来）；
+- 白名单退回黑名单（只拦 `\w*(?:Error|Exception)`）；
+- 白名单的正则去掉 `\Z`（前缀命中就放行）；
+- 备注那句照抄备注；
+- 不在表里的原因不记进 `export_errors`；
+- `export_errors` 里带出消息；
+- 段名不查。
+- 另外 D、E 两轮的 124 个照跑。
+
+### F6. 回归、试合并
+
+- 回归：五个文件加 `test_decision_views.py`，和 `112cdb1`（490 passed、2 skipped）逐条比对，新增失败 0、消失 0。
+- 试合并：export-d9 和 app-amounts 用现在的头。export-d9 那边已知有 P2-4 的 2 条红（不在本分支修），合并后除了这 2 条之外不许有别的失败，并把这 2 条的断言原文记下来交给主控。
+- 重测试 12:35 之后经 `heavy_run`，00:30 之前跑完。
+
+### F7. 增补 F 的事后记录（代码提交时补，只增不删）
+
+（写代码时发现要改的、实际的时间和结果记在这里。）
