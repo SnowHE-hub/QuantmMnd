@@ -621,3 +621,59 @@ P2-3 修好、全目录测试加上 `ledger` 情形并通过之后，再核对�
 5. **变异 135 个：133 个变红，0 个存活，1 个不适用（Z02），1 个重复（J04 = Y07）。** D、E 两轮的 124 个照跑，结果一致；F01–F11 全部变红：原样转发、只遮类型名、只改一处（两种）、退回黑名单、去掉 `\Z`、备注照抄、不记 `export_errors`、记进原文、段名不查、`as_of` 占位放宽。F05、F06、F07、F10、F11 只被白名单那条测试拦下。结果文件 `~/c3_scratch/s7_out/mut_result_all.json`、`mut.log`。
 6. **P3-O 的核对：** 契约第 9 节原来只写了“原则”和导出自己出的错，没有提从上游抄进来的文字。现在：全目录测试加上账本冻结的情形之后，五种情形各自和同时注入时，导出目录下每一个文件都搜不到类型名、消息、`Errno`、`/home/`、金丝雀；Judge 的复现在 `ops/` 下也搜不到。所以“异常类型名、异常消息不进任何下发文件”这句话现在成立，保留；第 9 节加了账本冻结这一行，并写明这条原则也管从上游原样抄进来的文字、冻结任务已知句子里的相对路径原样显示。`__main__` 的文档字符串没有“整个导出”的字样，只补了 `export_errors` 的来源。
 7. 试合并在本提交之后做（export-d9 用现在的头 9115a26，按 F6 预计有 P2-4 的 2 条红；app-amounts 用 c1185eb），结果写在交回的报告里。
+
+## 增补 G：Judge S1 复核（d4f2436）之后的 P3-P、P3-Q、P3-R，和测试世界的纸面汇总（2026-11-20 晚，先于代码提交；只增不删）
+
+依据：Judge 报告“复核（d4f2436）”一节的三条 P3，和主控的要求（P3 全修，连同我交接时记下的测试世界问题）。P2-4 仍由主控在合入 integration 时处理。这一份增补单独先提交；提交之前只读了报告、`freeze.py`、`research_root.py`、`paper_control.py` 和测试，没有写任何代码、测试或变异脚本。
+
+### G1. 大脑根名那一位只认已知的根名（P3-P）
+
+- 现在 `FREEZE_REASONS` 里“brain_memo（<根名> 根） 的 as_of 是 …”这一句，根名位是 `[A-Za-z0-9_-]{1,40}`，类型名、长数字、token 都能原样过去。
+- 根名的来历：`freeze.py` 写的是 `pk.root.name`，只有取的不是主根时才写，也就是 Claude 根。Claude 根的名字由 `research_root.claude_root(主根) = 主根名 + CLAUDE_SUFFIX`（`_claude`）决定；导出这边另有配置 `paths.claude_root`（`QM_MOBILE_EXPORT_CLAUDE_ROOT`）。
+- 改成：这一位只认两个名字，`research_root.claude_root(ctx.paths.data_root).name` 和 `ctx.paths.claude_root.name`，用 `re.escape` 拼进正则，不用字符类。白名单因此要按 `ctx` 生成（主根在哪由配置决定），不再是模块级常量里的那一句。
+- 日期位维持只认 ASCII 数字 `[0-9]`。
+- 对抗测试：根名位放 `/home/x`、`FileNotFoundError`、`98765432`、`AKIA0123456789ABCDEF`、别的合法形状但不是已知根名的名字；日期位用全角数字、阿拉伯-印度数字。都必须换成固定句子，并记进 `export_errors`。已知的两个根名、以及没有根名的写法，必须原样显示。
+- Judge 的 L01（根名位放宽成任意非括号字符）、L02（日期改用 `\d`）要变红。
+
+### G2. 抽字面量的测试改用 ast（P3-Q）
+
+- 用 `ast` 解析 `freeze.py`，列出全部 `missing(...)` 调用（现在 12 处）和全部 `Frozen(...)` 里 `status` 不是 `"ok"` 的调用（现在只有 `missing()` 自己函数体里的那 1 处）。
+- 每处 `missing(...)` 的参数还原成一个模板串（f-string 的占位写成 `ast.unparse` 的原文，拼接写成两段，`str(e)` 原样），和测试里写死的 12 条清单**逐条、按顺序**比对；`where` 的赋值（`（{pk.root.name} 根）`）也钉住。任何新增、删除、改写（单引号、变量、`str(e)`、拼接、换行）都让测试变红。
+- 9 条已知句子的模板换上样例值后，白名单必须原样放过；3 条不该放过的（`str(e)` 两处、“类型名: 消息”一处）必须换成固定句子。
+- 契约第 9 节“`freeze.py` 以后新加一句而这里没跟上时测试变红”改准：说明测试钉住的是 `freeze.py` 里 `missing(...)` 和非 ok 的 `Frozen(...)` 调用的处数和每处的写法；不经这两种写法产生的原因（例如在别的模块里组装）测试看不见，但导出照样显示固定句子，不会泄露。
+
+### G3. `ledger_step` 抄过来的其余字段也查类型和形状（P3-R）
+
+`status.json` 里除了原因，`ledger_step` 还原样抄这些字段进 `ops/health.json`。逐个查：
+
+| 字段 | 认的 |
+|---|---|
+| `decision_date` | ASCII 日期 `YYYY-MM-DD` |
+| `run_at`、各段 `at` | ISO 时刻（ASCII 数字，可带小数秒，时区是 `Z` 或 `±HH:MM`），或空 |
+| `n_ok`、`n_sections`、各段 `n_items` | 整数（不是布尔），0 到 1000；`n_items` 可以是空 |
+| 各段 `status` | `ok` 或 `missing`（`freeze.py` 只写这两种） |
+| `backfilled`、`reconstructed`、`any_backfilled`、`chain.verify_ok` | 布尔或空 |
+| `drift` | 段名的列表（每个都过段名检查） |
+
+- 不合规的字段：在 `detail` 里写成空（`null`），记进 `export_errors`：“账本状态 <字段名> 格式不对”（字段名是代码里的常数，不抄原文）。
+- `decision_date`、`n_ok`、`n_sections` 任一不合规时，这一步的 `reason` 不再拼这些数，换成固定的话：“账本的状态文件格式不对，详情见电脑上的日志”，状态记为 `failed`。
+- 某一段的 `status` 不合规：这一段按“没有冻结”处理，显示时状态是空。
+
+### G4. 测试世界的纸面汇总按真实公式算
+
+- `tests/v2/test_mobile_export_series.py` 的 `write_ledger()` 现在只覆盖了一部分字段，`account_minus_control`、`avg_exposure`、`control_fees` 还是夹具常数，和合成账本对不上（例如一档 −0.048 对 −5.27%）。真实的 `paper_control.summarize()` 由同一组数一起算，不会这样。
+- 改成：每档汇总直接调用 `pcm.summarize()` 生成，`pool_ew_ret` 给一个合成值，再补上 `start`、`end`、`n_days`、`first_trade`。`aum` 和夹具里的金额金丝雀照旧保留。
+- 新加断言：导出文件里每档 `account_minus_control == account_ret − control_ret`（容差 1e-12）。这条在 `d4f2436` 的测试世界上应当失败。
+- 这会改变用 series 测试世界导出的样例（纸面页的“账户减对照”、平均仓位、对照费用）。改完要告诉设计开发重生成样例。
+
+### G5. 测试、回归、变异、试合并
+
+- 新测试先在 `d4f2436` 上跑，要失败（G4 那条断言、G1 的对抗测试、G2 的 ast 测试、G3 的形状测试）。
+- 回归：五个文件加 `test_decision_views.py`，和 `d4f2436`（493 passed、2 skipped）逐条比对，新增失败 0、消失 0。
+- 变异：前几轮的 135 个照跑；加 Judge 的 L01、L02；新增：根名位改回字符类、根名位多认一个任意名字、ast 测试的处数放宽、各字段检查去掉（每个字段一个）、不合规字段不记 `export_errors`、`decision_date` 不合规时仍拼进原因、测试世界的 `account_minus_control` 改回常数（这一条改测试夹具，只为证明新断言拦得住）。要求 0 存活。
+- 试合并：export-d9 9115a26（预期仍只红 P2-4 那两条）、app-amounts 8d17d09，各自在临时 detached 工作树里，跑完 abort、删工作树。
+- 重测试经 `heavy_run`，今晚 00:30 之前跑完，否则排到明早 05:00 之后。
+
+### G6. 增补 G 的事后记录（代码提交时补，只增不删）
+
+（写代码时发现要改的、实际的时间和结果记在这里。）
