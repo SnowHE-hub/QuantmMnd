@@ -373,15 +373,17 @@ describe('C10.1 审美建议（Judge 第 8 节）', () => {
 
 // ---------------------------------------------------------------------------- 设备脚本（G-1）
 describe('C10.1 设备脚本跟上改版（Judge G-1）', () => {
-  it('check_c5 点"返回"（去掉首尾空白再比），不再找"‹ 返回"；check_live 先点"记为 late"展开卡片', () => {
+  it('check_c5 不再找"‹ 返回"，比文字时去掉首尾空白；check_live 先点卡上的入口展开卡片', () => {
     const s = readFileSync(join(root, 'scripts', 'device', 'check_c5.mjs'), 'utf8')
     expect(s).not.toContain('‹ 返回')
-    expect(s).toContain("await tap('返回')")
+    // 批次 3（D28、预登记 24.1）：顶栏返回按钮只有图标，从个股详情返回改用系统返回键
+    expect(s).toContain("sh('input keyevent 4')")
     expect(s).toContain('n.text.trim() === text')
-    // C11：已过截止的卡入口直接是"记为 late ›"，check_live 点它展开
+    // 第二轮起已过截止的卡入口写“补记”（原来是"记为 late ›"），check_live 点它展开
     const l = readFileSync(join(root, 'scripts', 'device', 'check_live.mjs'), 'utf8')
-    expect(l.indexOf("await tap('记为 late ›', 'first')")).toBeGreaterThan(-1)
-    expect(l.indexOf("await tap('记为 late ›', 'first')")).toBeLessThan(l.indexOf("await tap('照做', 'first')"))
+    expect(l.indexOf("await tap('补记', 'first')")).toBeGreaterThan(-1)
+    expect(l.indexOf("await tap('补记', 'first')")).toBeLessThan(l.indexOf("await tap('照做', 'first')"))
+    expect(l).not.toContain("tap('记为 late ›'")
     expect(l).not.toContain('仍要记为 late')
   })
 })
