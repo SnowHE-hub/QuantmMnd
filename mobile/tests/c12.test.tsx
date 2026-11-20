@@ -28,6 +28,7 @@ import { display, fromCents, pctOf, signOf, subAmount, sumAmounts, toCents } fro
 import { sha256HexSync, sha256OfText } from '../src/util/sha256'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
 import { NOW_OK, P, phoneAt } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
 
 // C12：持仓金额显示（裁决补充 D3'；后端 mobile_gateway.md 6.5 节、10 节第 18b 条，mobile_holdings.md 第 9 节）。
 
@@ -541,7 +542,8 @@ describe('C12 盈亏的颜色', () => {
     }
   })
 
-  it('红绿只在盈亏数字上：只有 money.tsx 用 pnl 颜色', () => {
+  // 主控 D25 第 3 条：扫两遍 src 下的源码文件，两份克隆并发时最长 4.9 秒（tests/timeouts.ts）
+  it('红绿只在盈亏数字上：只有 money.tsx 用 pnl 颜色', { timeout: APP_TIMEOUT }, () => {
     const walk = (d: string, out: string[] = []): string[] => {
       for (const n of require('node:fs').readdirSync(d)) {
         const p = join(d, n)
