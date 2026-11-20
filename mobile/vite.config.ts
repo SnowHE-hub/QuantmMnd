@@ -60,5 +60,8 @@ export default defineConfig({
     include: ['tests/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/setup.ts'],
     restoreMocks: true,
+    // Judge P3-27：全局超时 10 秒（vitest 默认 5 秒）。依据：两份克隆并发跑全量，24 次里 15 秒名单外的用例最长 4,884 毫秒，
+    // 10 秒留两倍余量；单独跑时最慢的用例在 2.5 秒以内。已知更慢的 29 条另设 15 秒（tests/timeouts.ts）。见预登记 16.6
+    testTimeout: 10_000,
   },
 })
