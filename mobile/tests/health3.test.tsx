@@ -93,3 +93,56 @@ describe('3.2 对账', () => {
     expect(screen.getByTestId('cell-sheet-frozen').textContent).toBe('定稿 4 / 4 项，其中 1 项是补建的')
   })
 })
+
+describe('轻复核（1515683）的 P3-47 至 P3-50', () => {
+  const recon = (edit: (days: J[]) => void) =>
+    patchFile(EXAMPLE.OK, `${P}/judge/reconcile_system.json`, (d) => {
+      edit((d.data as J).days as J[])
+    })
+  it('P3-47：明细里的原因经过显示替换（“（由字段拼出）”被去掉）', () => {
+    render(<Reconcile {...props(recon((ds) => (ds.find((x) => x.cell === '未知').reason = '运行记录够不着这一天（由字段拼出）')))} />)
+    fireEvent.click(screen.getAllByTestId('cell').find((c) => c.dataset.cell === '未知')!)
+    expect(screen.getByTestId('cell-sheet-reason').textContent).toBe('运行记录够不着这一天')
+  })
+  it('P3-47：定稿数为空时不写定稿那一行', () => {
+    render(
+      <Reconcile
+        {...props(
+          recon((ds) => {
+            const x = ds.find((y) => y.cell === '按时')
+            x.frozen_ok = null
+            x.frozen_sections = null
+          }),
+        )}
+      />,
+    )
+    fireEvent.click(screen.getAllByTestId('cell').find((c) => c.dataset.cell === '按时')!)
+    expect(screen.queryByTestId('cell-sheet-frozen')).toBeNull()
+    expect(screen.getByTestId('cell-sheet-arrived')).toBeTruthy()
+  })
+  it('P3-48：“未运行”的日子只写“这天没有运行。”，不写“没有到齐”，也不写 0/0', () => {
+    render(<Reconcile {...props(EXAMPLE.OK)} />)
+    fireEvent.click(screen.getAllByTestId('cell').find((c) => c.dataset.cell === '未运行')!)
+    const sheet = screen.getByTestId('cell-sheet')
+    expect(screen.getByTestId('cell-sheet-not-run').textContent).toBe('这天没有运行。')
+    expect(sheet.textContent).not.toContain('没有到齐')
+    expect(sheet.textContent).not.toMatch(/0 \/ 0/)
+    expect(screen.queryByTestId('cell-sheet-frozen')).toBeNull()
+  })
+  it('P3-49：格子的外层是 group，读屏标签“最近 20 个交易日，每格一天”', () => {
+    render(<Reconcile {...props(EXAMPLE.OK)} />)
+    const g = screen.getByRole('group', { name: '最近 20 个交易日，每格一天' })
+    expect(g).toBe(screen.getByTestId('cells'))
+  })
+  it('P3-50：外部模型额度：标签一行，额度文字在第二行，右边不放长文字', () => {
+    const b = patchFile(EXAMPLE.OK, `${P}/ops/health.json`, (d) => {
+      const r = ((d.data as J).steps as J[]).find((s) => s.id === 'research')
+      r.detail = { ...(r.detail ?? {}), llm_quota: { day_spent_usd: 1.2, daily_cap_usd: 5, temporary_until: null, cap_stopped: false } }
+    })
+    render(<Health {...props(b)} />)
+    const row = screen.getByTestId('quota-row')
+    expect(row.textContent).toContain('外部模型额度')
+    expect(row.querySelector('.block')!.textContent).toBe('已用 1.20 / 5.00 美元')
+    expect(row.querySelector('.text-right')).toBeNull()
+  })
+})

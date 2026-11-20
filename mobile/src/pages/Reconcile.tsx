@@ -50,15 +50,26 @@ function Cell({ x, label }: { x: ReconcileDay; label: string }) {
       </button>
       {open ? (
         <Sheet title={`${x.date.slice(5)} · ${x.cell}`} onClose={() => setOpen(false)} testId="cell-sheet">
-          <p className="num m-0" data-testid="cell-sheet-arrived">
-            {at ? `到齐：北京 ${beijingHm(at)}` : '没有到齐'}
-          </p>
-          {x.frozen_ok !== null && x.frozen_sections !== null ? (
+          {x.cell === '未运行' ? (
+            // P3-48：没有运行的日子只写一句，不写“没有到齐”和 0/0
+            <p className="m-0" data-testid="cell-sheet-not-run">
+              这天没有运行。
+            </p>
+          ) : (
+            <p className="num m-0" data-testid="cell-sheet-arrived">
+              {at ? `到齐：北京 ${beijingHm(at)}` : '没有到齐'}
+            </p>
+          )}
+          {x.cell !== '未运行' && x.frozen_ok !== null && x.frozen_sections !== null ? (
             <p className="num m-0" data-testid="cell-sheet-frozen">
               定稿 {x.frozen_ok} / {x.frozen_sections} 项{x.frozen_backfilled ? `，其中 ${x.frozen_backfilled} 项是补建的` : '，没有补建'}
             </p>
           ) : null}
-          {x.reason ? <p className="m-0">{shown(x.reason)}</p> : null}
+          {x.reason ? (
+            <p className="m-0" data-testid="cell-sheet-reason">
+              {shown(x.reason)}
+            </p>
+          ) : null}
         </Sheet>
       ) : null}
     </>
@@ -110,7 +121,8 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
                     </span>
                   ))}
                 </div>
-                <div data-testid="cells" className="mt-3.5 grid grid-cols-5 gap-1.5" aria-label={`最近 ${d.n_days} 个交易日，每格一天`}>
+                {/* P3-49：容器是 group，读屏能念出“最近 N 个交易日，每格一天” */}
+                <div data-testid="cells" role="group" className="mt-3.5 grid grid-cols-5 gap-1.5" aria-label={`最近 ${d.n_days} 个交易日，每格一天`}>
                   {d.days.map((x, i) => (
                     <Cell key={x.date} x={x} label={dayLabel(x.date, i, d.days)} />
                   ))}

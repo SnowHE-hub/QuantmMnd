@@ -99,15 +99,29 @@ function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => st
  * 行和时间线行一样；右端状态标签：还没发到电脑的写“待提交”（警告），电脑确认了的写“已记录”。
  * 点开是 P3-8 的详情弹层：序号和校验码只在这里（D21：用户的话，不标 data-raw）；还没发到电脑的照实说。
  */
+/**
+ * 一条会话记录的状态字（P2-8：部分写入、内容不同时，任何地方都不出现“已记录”）
+ * 还没发到电脑：待提交 / 正在提交；电脑确认了：没记完 / 内容不同 / 已记录
+ */
+export function sessionStatus(e: RecordEntry, expectedN?: number): '已保存，待提交' | '正在提交' | '没记完' | '内容不同' | '已记录' {
+  if (e.state === 'queued') return '已保存，待提交'
+  if (e.state !== 'sent') return '正在提交'
+  const c = receiptCheck(e, expectedN)
+  return c.partial ? '没记完' : c.differs ? '内容不同' : '已记录'
+}
+
+/** 结果可见后才记的（P3-45）：回执的 timing 是“结果可见后”或 late */
+const isLate = (e: RecordEntry) => e.state === 'sent' && (e.receipt.timing === 'late' || e.receipt.timing === '结果可见后')
+
 function SessionRow({ e, nameOf, expectedN }: { e: RecordEntry; nameOf: (ticker: string) => string | null; expectedN?: number }) {
   const [open, setOpen] = useState(false)
   const r = e.state === 'sent' ? e.receipt : null
   const at = r ? parseTs(r.recorded_at) : null
-  const status = e.state === 'sent' ? '已记录' : e.state === 'queued' ? '已保存，待提交' : '正在提交'
+  const status = sessionStatus(e, expectedN)
   const title = decisionTitle({ item_id: e.req.item_id, title: '' }, nameOf)
   // 电脑确认了、但合并卡只写进一部分，或者同一个编号内容不同：不能标“已记录”，下面照旧画回执块写明（Judge S6a、问题 10）
-  const check = e.state === 'sent' ? receiptCheck(e, expectedN) : null
-  const odd = check !== null && (check.partial || check.differs)
+  const odd = status === '没记完' || status === '内容不同'
+  const late = isLate(e)
   return (
     <div data-testid="session-record" data-state={e.state}>
       <button
@@ -122,9 +136,16 @@ function SessionRow({ e, nameOf, expectedN }: { e: RecordEntry; nameOf: (ticker:
             {didText(e.req.did, e.req.fraction)}
           </Tag>
           {title ? <WithExample text={title} /> : null}
+          {late ? (
+            <span className="mt-0.5 block">
+              <Tag kind="warn" testId="session-late">
+                结果可见后
+              </Tag>
+            </span>
+          ) : null}
         </span>
         <span data-testid="session-tag" className="shrink-0">
-          {e.state === 'sent' ? odd ? <Tag kind="warn">{check!.partial ? '没记完' : '内容不同'}</Tag> : <Tag>已记录</Tag> : <Tag kind="warn">待提交</Tag>}
+          {status === '已记录' ? <Tag>已记录</Tag> : <Tag kind="warn">{odd ? status : '待提交'}</Tag>}
         </span>
         <span aria-hidden className="shrink-0 text-faint">
           <IconChevronRight size={18} />
@@ -137,7 +158,10 @@ function SessionRow({ e, nameOf, expectedN }: { e: RecordEntry; nameOf: (ticker:
       ) : null}
       {open ? (
         <Sheet title="详情" onClose={() => setOpen(false)} testId="session-detail-sheet">
-          <p className="m-0">你记的：{didText(e.req.did, e.req.fraction)}。状态：{status}。</p>
+          <p className="m-0" data-testid="session-detail-status">
+            你记的：{didText(e.req.did, e.req.fraction)}。状态：{status}。
+          </p>
+          {late ? <p className="m-0">结果可见后记的，不计入主指标。</p> : null}
           {r ? (
             <>
               <p className="num m-0" data-testid="session-detail-ids">
@@ -175,13 +199,15 @@ export function sessionDate(itemId: string, newest: string | null): string | nul
 
 /** 只有这次在手机上记的、日志里还没有那一天：另起一张卡 */
 function SessionDay({ date, entries, nameOf, expected }: { date: string | null; entries: RecordEntry[]; nameOf: (ticker: string) => string | null; expected: Record<string, number> }) {
-  const pending = entries.filter((e) => e.state !== 'sent').length
+  // P2-8：头部也按每条的真实状态写：有待提交写待提交；否则有没记完 / 内容不同就写它；都正常才写已记录
+  const st = entries.map((e) => sessionStatus(e, expected[e.req.item_id]))
+  const head = st.some((x) => x === '已保存，待提交' || x === '正在提交') ? '待提交' : st.includes('没记完') ? '没记完' : st.includes('内容不同') ? '内容不同' : '已记录'
   return (
     <Card testId="decision-day" data-session-only="1">
       <div className="flex items-center justify-between gap-2" data-testid="day-head">
         <span className="num text-t3 font-medium text-ink">{date ? `${md(date)} ${weekday(date)}` : '今天'}</span>
         <span data-testid="day-summary" className="text-t5 text-sub">
-          {entries.length} 条 · {pending > 0 ? '待提交' : '已记录'}
+          {entries.length} 条 · {head}
         </span>
       </div>
       <div className="mt-2" data-testid="day-timeline">
@@ -353,7 +379,10 @@ export function Decisions({
               </Bar>
             ) : null}
             {(() => {
-              const groups = groupSession(session, d.days[0]?.decision_date ?? null)
+              // P3-46：已经同步进日志的（回执序号等于日志条目的序号）以日志为准，会话那条不再画
+              const logged = new Set(d.days.flatMap((x) => x.items.map((it) => it.seq)))
+              const fresh = session.filter((e) => !(e.state === 'sent' && logged.has(e.receipt.seq)))
+              const groups = groupSession(fresh, d.days[0]?.decision_date ?? null)
               const known = new Set(d.days.map((x) => x.decision_date))
               const extra = groups.filter(([date]) => date === null || !known.has(date))
               const byDate = new Map(groups.filter(([date]) => date !== null && known.has(date)) as [string, RecordEntry[]][])

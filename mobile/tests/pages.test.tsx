@@ -409,7 +409,8 @@ describe('决策日志（读 me/decisions.json）', () => {
             {
               state: 'sent',
               req: { idem: 'a', ...c, did: '照做', client: 'x' },
-              receipt: receipt(),
+              // 序号用日志里没有的 999：日志里已有的那条会按 P3-46 去重、以日志为准
+              receipt: receipt({ seq: 999 }),
             },
           ],
         }}

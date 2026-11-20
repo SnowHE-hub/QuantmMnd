@@ -157,7 +157,8 @@ export function Health({ bundle, clock, sync, localZone }: { bundle: Bundle; clo
                 ) : (
                   <Row left="账本校验" right="没有显示" testId="ledger-missing" />
                 )}
-                {quota ? <Row left="外部模型额度" right={quota} testId="quota-row" /> : null}
+                {/* P3-50：额度文字长，放第二行；右边不放长文字，免得窄屏上把标签挤成一字一行 */}
+                {quota ? <Row left="外部模型额度" sub={<span className="num">{quota}</span>} testId="quota-row" /> : null}
                 <Row left="手机上次同步" right={last ? hm(last, localZone) : '没有同步成功过'} />
               </Group>
               <div className="mx-gutter px-1">

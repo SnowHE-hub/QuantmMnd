@@ -11,6 +11,8 @@ import { NOW_OK, ONLINE, P, ZONE, clockOf, findForbidden } from './helpers'
 // 这次在手机上记的每条，分到当天的时间线里；右端标“待提交”或“已记录”；点开详情弹层才有序号和校验码。
 // 示例日志里有 11-24（2 条）和 11-23（没有记录）两天。
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type J = any
 const req = (idem: string, itemId: string): RecordEntry['req'] =>
   ({ idem, item_id: itemId, view_ref: { ref: '0123456789abcdef', kind: 'card' }, did: '照做', client: 'test' }) as unknown as RecordEntry['req']
 const sent = (idem: string, itemId: string, seq: number, hash: string): RecordEntry =>
@@ -104,5 +106,71 @@ describe('预登记第 19 节：并进当天时间线', () => {
     expect(row.textContent).not.toContain('已记录')
     expect(within(row).getByTestId('receipt').dataset.state).toBe('partial')
     expect(within(row).getByTestId('receipt').textContent).toContain('只记上了 1 / 30 项')
+  })
+})
+
+describe('轻复核（3bd689b）的 P2-8、P3-45、P3-46', () => {
+  const id25 = '2026-11-25:paper_orders:600000.SH:buy'
+  const withExp = (records: Records, expected: Record<string, number>) =>
+    render(<Decisions bundle={EXAMPLE.OK} clock={clockOf(EXAMPLE.OK, NOW_OK)} sync={ONLINE} localZone={ZONE} secure="ok" records={records} expected={expected} />)
+
+  it('P2-8：另起的当天卡里一条部分写入：头部写“1 条 · 没记完”，整页不出现“已记录”', () => {
+    withExp({ a: [sent('a', id25, 7, 'dddddddd')] }, { [id25]: 30 })
+    const card = screen.getAllByTestId('decision-day')[0]
+    expect(card.getAttribute('data-session-only')).toBe('1')
+    expect(within(card).getByTestId('day-summary').textContent).toBe('1 条 · 没记完')
+    expect(card.textContent).not.toContain('已记录')
+  })
+
+  it('P2-8：部分写入那条的详情弹层，状态写“没记完”，不写“已记录”', () => {
+    withExp({ a: [sent('a', id25, 7, 'dddddddd')] }, { [id25]: 30 })
+    fireEvent.click(within(screen.getByTestId('session-record')).getByTestId('session-detail'))
+    expect(screen.getByTestId('session-detail-status').textContent).toContain('状态：没记完')
+    expect(screen.getByTestId('session-detail-sheet').textContent).not.toContain('已记录')
+  })
+
+  it('P2-8：内容不同（重放时账本里是“不照做”，这次选的是“照做”）：行标“内容不同”，头部、弹层都不出现“已记录”，下面照旧写明', () => {
+    const e = sent('a', id25, 8, 'eeeeeeee') as J
+    e.receipt.replay = true
+    e.receipt.did = '不照做'
+    withExp({ a: [e] }, {})
+    const card = screen.getAllByTestId('decision-day')[0]
+    expect(within(card).getByTestId('session-tag').textContent).toBe('内容不同')
+    expect(within(card).getByTestId('day-summary').textContent).toBe('1 条 · 内容不同')
+    expect(within(card).getByTestId('replay-differs')).toBeTruthy()
+    fireEvent.click(within(card).getByTestId('session-detail'))
+    expect(screen.getByTestId('session-detail-status').textContent).toContain('状态：内容不同')
+    // 另起的当天卡和弹层里都没有“已记录”（日志里别的日子自己的“已记录 2”读屏句不算）
+    expect(card.textContent).not.toContain('已记录')
+    expect(screen.getByTestId('session-detail-sheet').textContent).not.toContain('已记录')
+  })
+
+  it('P3-45：结果可见后才记的：行上有警告标签“结果可见后”，弹层里写“不计入主指标”', () => {
+    const e = sent('a', id25, 9, 'ffffffff') as J
+    e.receipt.timing = '结果可见后'
+    show({ a: [e] })
+    const row = screen.getByTestId('session-record')
+    expect(within(row).getByTestId('session-late').textContent).toBe('结果可见后')
+    fireEvent.click(within(row).getByTestId('session-detail'))
+    expect(screen.getByTestId('session-detail-sheet').textContent).toContain('结果可见后记的，不计入主指标。')
+    document.body.innerHTML = ''
+    show({ b: [sent('b', id25, 10, 'ffffffff')] })
+    expect(screen.queryByTestId('session-late')).toBeNull()
+  })
+
+  it('P3-46：同一条已经同步进日志（回执序号 143 等于日志条目的序号）：只画日志里那条，不重复', () => {
+    const before = (() => {
+      show({})
+      const n = screen.getAllByTestId('decision-item').length
+      document.body.innerHTML = ''
+      return n
+    })()
+    show({ a: [sent('a', '2026-11-24:brain:301297.SZ:caution', 143, '7f2a91c0')] })
+    expect(screen.queryAllByTestId('session-record')).toHaveLength(0)
+    expect(screen.getAllByTestId('decision-item')).toHaveLength(before)
+    // 还没发到电脑的没有序号，不去重
+    document.body.innerHTML = ''
+    show({ b: [queued('b', '2026-11-24:brain:301297.SZ:caution')] })
+    expect(screen.getAllByTestId('session-record')).toHaveLength(1)
   })
 })
