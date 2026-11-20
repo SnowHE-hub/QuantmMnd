@@ -131,6 +131,7 @@ export function Shell({
   localZone,
   holdings,
   onPending,
+  syncing = false,
 }: {
   bundle: Bundle
   /**
@@ -160,6 +161,8 @@ export function Shell({
   holdings?: () => HoldingsInput
   /** C11：今天还要决定几条（不知道是 null）。条数变了就告诉外面，联网模式拿它去设本地提醒 */
   onPending?: (n: number | null) => void
+  /** 批次 2.2：手机正在同步（只传给纸面页，净值卡变淡）。示例模式不给，恒为否 */
+  syncing?: boolean
 }) {
   const [tab, setTab] = useState<Tab>(initialTab)
   // 每次显示（任何一次重新渲染：换标签、点按钮、定时刷新）之前查缓存期限
@@ -356,7 +359,7 @@ export function Shell({
           <ErrorBoundary name="持仓">
             <div key={ledgerSub} className="page-in">
             {ledgerSub === 'paper' ? (
-              <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+              <Paper bundle={bundle} clock={clock} sync={sync} localZone={localZone} syncing={syncing} />
             ) : (
               <Holdings
                 secure={gate}
@@ -795,6 +798,7 @@ export function LiveApp({
       cacheGuard={cacheGuard}
       holdings={holdings}
       sync={state.sync}
+      syncing={state.syncing}
       now={now}
       gateway={session.gateway}
       recorder={recorder}
