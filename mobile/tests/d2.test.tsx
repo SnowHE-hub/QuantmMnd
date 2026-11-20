@@ -516,7 +516,9 @@ describe('S2：isSensitive 的函数体与基线逐字相同', () => {
     try {
       // 合入客户端 c78aa62 之后（主控 11-20）：这几个路径以客户端分支 Judge 复核过的版本为准（P2-1 的 privacyScreen、D16 的 amounts 等），
       // 设计分支自己不改它们：和 c78aa62 比必须没有差别
-      out = execFileSync('git', ['diff', '--stat', 'c78aa62', '--', 'src/contract', 'src/net', 'src/native', 'src/platform', 'src/app/session.ts', 'src/data/recorder.ts', 'src/data/amounts.ts'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      // 批次 2.2 的 2.0（主控 D23 批准的红线改动）：contract/types.ts、contract/validate.ts 加了图表三块的类型和校验，
+      // 由 tests/contract20.test.ts 钉住"contract/ 下只有这两个文件动过"；这里把它们除外，其余照旧和 c78aa62 比
+      out = execFileSync('git', ['diff', '--stat', 'c78aa62', '--', 'src/contract', ':(exclude)src/contract/types.ts', ':(exclude)src/contract/validate.ts', 'src/net', 'src/native', 'src/platform', 'src/app/session.ts', 'src/data/recorder.ts', 'src/data/amounts.ts'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     } catch {
       return
     }

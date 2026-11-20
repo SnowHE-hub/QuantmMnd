@@ -103,6 +103,37 @@ export interface PaperTier {
 export interface PaperSummary {
   tiers: Record<string, PaperTier>
   tier_note: string | null
+  /**
+   * 图表序列（导出 S1，契约 mobile_export_series.md 第 2 节；批次 2.2 的 2.0、主控 D23）。没校验之前不假装有类型：
+   * 只能经 contract/validate.ts 的 paperSeriesOf 取，校验不过当作没有数据。旧格式没有这两个键
+   */
+  series?: unknown
+  series_note?: unknown
+}
+
+/** 纸面一档的序列：都和 dates 等长；full_index 这一档没有成交时是 null */
+export interface PaperSeriesTier {
+  account: number[]
+  control: number[]
+  account_dd_pct: number[]
+  control_dd_pct: number[]
+  full_index: number[] | null
+}
+
+/** judge/paper_summary.json 的 data.series（校验过的） */
+export interface PaperSeries {
+  base: number
+  dates: string[]
+  /** 键是化名 paper_a、paper_b、paper_c（D23：依次是一档、二档、三档） */
+  tiers: Record<string, PaperSeriesTier>
+  full_index_name: string | null
+  start: string
+  end: string
+  n_days: number
+  n_points: number
+  sampled_every: number
+  extra_points: number
+  max_points: number
 }
 
 // ---- research/ ----
@@ -461,8 +492,27 @@ export interface StockDoc {
     price_note: string | null
     mine_note: string | null
   }
+  /** 近 60 个交易日涨跌幅（导出 S1，契约第 3 节）。只能经 stockPricesOf 取，校验不过当作没有数据 */
   prices: unknown
   prices_note: string | null
+}
+
+/** 个股走势上的一个标记：这一天出现在哪几段冻结卡片上 */
+export interface PriceMark {
+  date: string
+  sections: ('premarket' | 'paper_orders' | 'brain')[]
+}
+
+/** research/stock_<代码>.json 的 data.prices（校验过的）：相对窗口第一天的涨跌幅（%），不是价位 */
+export interface StockPrices {
+  kind: 'pct_from_first'
+  dates: string[]
+  pct: number[]
+  window_days: number
+  n_points: number
+  through: string
+  complete: boolean
+  marks: PriceMark[]
 }
 
 /** judge/scoreboard.json 的一行：只有预登记写定的常数 */
@@ -482,6 +532,27 @@ export interface ScoreRow {
   forward_note: string | null
   trials: number | null
   trials_note: string | null
+  /** 前瞻进度（导出 S1，契约第 4 节）。只能经 rowProgressOf 取，校验不过当作没有数据；旧格式没有这两个键 */
+  progress?: unknown
+  progress_note?: unknown
+}
+
+/** 进度里的一个看点：段数 k、对应的期数 at、到期日（日历够不着是 null） */
+export interface ProgressLook {
+  k: number
+  at: number
+  due: string | null
+}
+
+/** judge/scoreboard.json 一行的 progress（校验过的） */
+export interface ScoreProgress {
+  unit: string
+  elapsed: number
+  matured: number
+  total: number
+  looks: ProgressLook[]
+  min_periods: number
+  next_look: ProgressLook | null
 }
 
 export interface Scoreboard {

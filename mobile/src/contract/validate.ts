@@ -1,3 +1,5 @@
+import type { PaperSeries, PaperSummary, ScoreProgress, ScoreRow, StockDoc, StockPrices } from './types'
+
 // 内层 data 的结构校验。手写，不引入依赖。
 // 校验不过的内容按失败处理并写明是哪个字段，不去猜、不白屏。
 
@@ -120,7 +122,9 @@ const paperTier = obj({
   start: nullable(str),
   end: nullable(str),
 })
-export const vPaperSummary = obj({ tiers: dict(paperTier), tier_note: nullable(str) })
+// 图表序列 series、series_note（导出 S1；批次 2.2 的 2.0、主控 D23）：宿主这里任何值都收，块自己的校验在下面的 vPaperSeries。
+// 块坏了只当没有数据（paperSeriesOf 返回 null），宿主文件照常显示
+export const vPaperSummary = obj({ tiers: dict(paperTier), tier_note: nullable(str), series: optional(anyValue), series_note: optional(anyValue) })
 
 export const vCard = obj({
   item_id: str,
@@ -348,6 +352,9 @@ export const vScoreboard = obj({
       forward_note: nullable(str),
       trials: nullable(num),
       trials_note: nullable(str),
+      // 前瞻进度（导出 S1；2.0、D23）：宿主任何值都收，块校验在 vScoreProgress，坏了只当没有数据
+      progress: optional(anyValue),
+      progress_note: optional(anyValue),
     }),
   ),
   not_available: arr(obj({ object: str, reason: str })),
@@ -416,3 +423,142 @@ export const vHoldingsData = exact({
   recordable: bool,
   notes: arr(str),
 })
+
+// ============================================================================ 图表三块（批次 2.2 的 2.0；规格 5.8；主控 D23）
+// 导出契约：qmv2-series-be 的 docs/v2/mobile_export_series.md（112cdb1）第 2–5 节。
+// 这三块校验不过，只当这一块没有数据：宿主文件的校验不受影响，图不画，显示对应的 *_note。
+// 页面只经下面三个取块函数拿块，不直接读原始字段。
+
+/** 0 到 100000 的整数（期数、天数、点数） */
+const count: Check = (x, p) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 100000 ? null : `${p} 不是 0 到 100000 的整数`)
+/** 净值、满仓指数：0.01 到 100 */
+const navNum = between(0.01, 100)
+/** 回撤（%）：−100 到 0 */
+const ddNum = between(-100, 0)
+/** 个股涨跌幅（%）：−99.99 到 5000 */
+const pctNum = between(-99.99, 5000)
+
+/** 日期字符串，严格升序、不重复 */
+const ascendingDates: Check = (x, p) => {
+  const e = arr(date)(x, p)
+  if (e) return e
+  const d = x as string[]
+  for (let i = 1; i < d.length; i++) if (!(d[i] > d[i - 1])) return `${p}[${i}] 没有比前一天晚`
+  return null
+}
+
+/** 一条等长的数列 */
+function line(c: Check, n: number): Check {
+  return (x, p) => {
+    const e = arr(c)(x, p)
+    if (e) return e
+    return (x as unknown[]).length === n ? null : `${p} 有 ${(x as unknown[]).length} 个点，日期有 ${n} 个`
+  }
+}
+
+/** 纸面序列（规格 5.8 第一行；契约第 2 节） */
+export const vPaperSeries: Check = (x, p) => {
+  const shape = obj({
+    base: num,
+    dates: ascendingDates,
+    tiers: dict(anyValue),
+    full_index_name: nullable(str),
+    start: anyValue,
+    end: anyValue,
+    n_days: count,
+    n_points: count,
+    sampled_every: count,
+    extra_points: count,
+    max_points: count,
+  })(x, p)
+  if (shape) return shape
+  const s = x as { dates: string[]; tiers: Record<string, unknown>; n_points: number; sampled_every: number; max_points: number }
+  const n = s.dates.length
+  if (s.n_points !== n) return `${p}.n_points 是 ${s.n_points}，日期有 ${n} 个`
+  if (n > 260) return `${p} 有 ${n} 个点，超过 260`
+  if (n > s.max_points) return `${p} 有 ${n} 个点，超过 max_points`
+  if (s.sampled_every < 1) return `${p}.sampled_every 小于 1`
+  for (const [k, t] of Object.entries(s.tiers)) {
+    const e = obj({
+      account: line(navNum, n),
+      control: line(navNum, n),
+      account_dd_pct: line(ddNum, n),
+      control_dd_pct: line(ddNum, n),
+      full_index: nullable(line(navNum, n)),
+    })(t, `${p}.tiers.${k}`)
+    if (e) return e
+  }
+  return null
+}
+
+const MARK_SECTIONS = ['premarket', 'paper_orders', 'brain']
+
+/** 个股涨跌幅（规格 5.8 第二行；契约第 3 节） */
+export const vStockPrices: Check = (x, p) => {
+  const shape = obj({
+    kind: oneOf('pct_from_first'),
+    dates: ascendingDates,
+    pct: arr(pctNum),
+    window_days: count,
+    n_points: count,
+    through: date,
+    complete: bool,
+    marks: arr(
+      obj({
+        date,
+        sections: (y, q) => (Array.isArray(y) && y.length > 0 && y.every((v) => typeof v === 'string' && MARK_SECTIONS.includes(v)) ? null : `${q} 不是 premarket、paper_orders、brain 里的几个`),
+      }),
+    ),
+  })(x, p)
+  if (shape) return shape
+  const s = x as { dates: string[]; pct: number[]; n_points: number; marks: unknown[] }
+  const n = s.dates.length
+  if (s.pct.length !== n) return `${p}.pct 有 ${s.pct.length} 个点，日期有 ${n} 个`
+  if (n < 2 || n > 60) return `${p} 有 ${n} 个点，不在 2 到 60 之间`
+  if (s.n_points !== n) return `${p}.n_points 是 ${s.n_points}，日期有 ${n} 个`
+  if (s.marks.length > 60) return `${p}.marks 有 ${s.marks.length} 个，超过 60`
+  return null
+}
+
+const vLook = obj({ k: count, at: count, due: nullable(date) })
+
+/** 记分牌进度（规格 5.8 第三行；契约第 4 节） */
+export const vScoreProgress: Check = (x, p) => {
+  const shape = obj({ unit: str, elapsed: count, matured: count, total: count, looks: arr(vLook), min_periods: count, next_look: nullable(vLook) })(x, p)
+  if (shape) return shape
+  const s = x as { elapsed: number; matured: number; total: number; looks: { at: number }[] }
+  if (s.matured > s.elapsed) return `${p}.matured 大于 elapsed`
+  if (s.looks.length === 0) return `${p}.looks 是空的`
+  for (let i = 1; i < s.looks.length; i++) if (!(s.looks[i].at > s.looks[i - 1].at)) return `${p}.looks[${i}].at 没有递增`
+  if (s.looks[s.looks.length - 1].at !== s.total) return `${p}.looks 最后一个不等于 total`
+  return null
+}
+
+/** 取一块：校验通过给块，不过给 null 和原因（原因只给测试和开发看，不上页面）；说明是文字才给 */
+export interface ChartBlock<T> {
+  block: T | null
+  note: string | null
+  problem: string | null
+}
+
+function chartBlock<T>(x: unknown, note: unknown, check: Check, path: string): ChartBlock<T> {
+  const n = typeof note === 'string' ? note : null
+  if (x === undefined || x === null) return { block: null, note: n, problem: null }
+  const problem = check(x, path)
+  return problem ? { block: null, note: n, problem } : { block: x as T, note: n, problem: null }
+}
+
+/** 纸面页的净值序列 */
+export function paperSeriesOf(d: PaperSummary): ChartBlock<PaperSeries> {
+  return chartBlock<PaperSeries>(d.series, d.series_note, vPaperSeries, 'data.series')
+}
+
+/** 个股详情的涨跌幅 */
+export function stockPricesOf(d: StockDoc): ChartBlock<StockPrices> {
+  return chartBlock<StockPrices>(d.prices, d.prices_note, vStockPrices, 'data.prices')
+}
+
+/** 记分牌一行的进度 */
+export function rowProgressOf(r: ScoreRow): ChartBlock<ScoreProgress> {
+  return chartBlock<ScoreProgress>(r.progress, r.progress_note, vScoreProgress, 'row.progress')
+}
