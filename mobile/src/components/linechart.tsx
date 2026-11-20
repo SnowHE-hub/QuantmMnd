@@ -24,6 +24,8 @@ export interface ChartSeries {
   endDot?: boolean
   /** 这个系列在读数和查看数字里的写法；不给用整张图的 valueFormat（例如净值图里的回撤要带 %） */
   format?: (v: number) => string
+  /** 从线到参考线（没有参考线时到 0）填一块面积，值是填充不透明度（个股涨跌幅 0.1，规格 5.3）。用 svg 的 fill-opacity 属性 */
+  area?: number
 }
 
 export const STROKE: Record<SeriesColor, string> = { s1: 'stroke-s1', s2: 'stroke-s2', s3: 'stroke-s3', s4: 'stroke-s4', 's-neutral': 'stroke-s-neutral' }
@@ -361,6 +363,7 @@ export function LineChart({
   valueFormat = defaultFormat,
   positions,
   xLabels = true,
+  overlay,
   testId = 'chart',
 }: TickOptions & {
   dates: string[]
@@ -369,6 +372,8 @@ export function LineChart({
   positions?: number[] | null
   /** 画不画 x 刻度。下面还有回撤窄带时不画，刻度挪到最后一条窄带下面（规格 5.2 的版式） */
   xLabels?: boolean
+  /** 画在线上面、十字线下面的东西（个股图的入选日标记）；拿到这张图的横纵坐标换算 */
+  overlay?: (o: { x: (i: number) => number; y: (v: number) => number }) => ReactNode
   /** 十字线所在的下标；null 是没有触摸（不画十字线） */
   active: number | null
   onActive: (i: number | null) => void
@@ -468,6 +473,21 @@ export function LineChart({
             <line key={t} data-grid x1={left} x2={right} y1={y(t)} y2={y(t)} className="stroke-line" strokeWidth="1" />
           ))}
         {baseline !== undefined ? <line data-baseline x1={left} x2={right} y1={y(baseline)} y2={y(baseline)} className="stroke-axis" strokeWidth="1" /> : null}
+        {series
+          .filter((s) => s.area !== undefined)
+          .map((s) => {
+            // 面积：从线到参考线（没有参考线时到 0）；有空点时按连续的段分别封口
+            const y0 = y(baseline ?? 0)
+            const segs: number[][] = []
+            s.values.forEach((v, i) => {
+              if (!isNum(v)) return
+              const last = segs[segs.length - 1]
+              if (last && last[last.length - 1] === i - 1) last.push(i)
+              else segs.push([i])
+            })
+            const d = segs.map((g) => `M${x(g[0])},${y0}${g.map((i) => `L${x(i)},${y(s.values[i] as number)}`).join('')}L${x(g[g.length - 1])},${y0}Z`).join('')
+            return <path key={`area-${s.key}`} data-area={s.key} d={d} className={FILL[s.color]} fillOpacity={s.area} stroke="none" />
+          })}
         {ordered.map((s) => (
           <path
             key={s.key}
@@ -487,6 +507,7 @@ export function LineChart({
             const i = lastIndex(s)
             return <circle key={s.key} data-dot="end" data-series={s.key} cx={x(i)} cy={y(s.values[i] as number)} r={DOT_R} className={`${FILL[s.color]} stroke-surface`} strokeWidth="2" />
           })}
+        {overlay ? overlay({ x, y: (v: number) => y(v) }) : null}
         {active !== null && active >= 0 && active < n ? (
           <>
             <line data-testid={`${testId}-crosshair`} x1={x(active)} x2={x(active)} y1={top} y2={bottom} className="stroke-faint" strokeWidth="1" />
@@ -653,6 +674,41 @@ export function ChartTable({ dates, series, format = defaultFormat, testId = 'nu
 /** 手指离开后，读数停在那一天这么久，再回到最新 */
 export const HOLD_MS = 3000
 
+/**
+ * 十字线选中的下标（净值图和个股图共用）：null 是最新。手指离开后停 HOLD_MS 再回到最新；点 wrap 之外的地方立即回到最新
+ */
+export function useActiveIndex() {
+  const [active, setActive] = useState<number | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const wrap = useRef<HTMLDivElement>(null)
+  const clear = () => {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
+  }
+  useEffect(() => clear, [])
+  const onActive = useCallback((i: number | null) => {
+    clear()
+    setActive(i)
+  }, [])
+  const onRelease = useCallback(() => {
+    clear()
+    timer.current = setTimeout(() => {
+      timer.current = null
+      setActive(null)
+    }, HOLD_MS)
+  }, [])
+  // 点图外：回到最新
+  useEffect(() => {
+    if (active === null) return
+    const outside = (e: Event) => {
+      if (wrap.current && e.target instanceof Node && !wrap.current.contains(e.target)) onActive(null)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [active, onActive])
+  return { active, onActive, onRelease, wrap }
+}
+
 export function SeriesChart({
   dates,
   series,
@@ -696,34 +752,7 @@ export function SeriesChart({
   const all = [...series, ...extra]
   // 原样往下传：给了 tickFormat 就连同 stepDecimals 一起传（类型上已经保证给了）
   const tick: TickOptions = tickFormat ? { tickFormat, stepDecimals: stepDecimals as number } : { stepDecimals }
-  const [active, setActive] = useState<number | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const wrap = useRef<HTMLDivElement>(null)
-  const clear = () => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = null
-  }
-  useEffect(() => clear, [])
-  const onActive = useCallback((i: number | null) => {
-    clear()
-    setActive(i)
-  }, [])
-  const onRelease = useCallback(() => {
-    clear()
-    timer.current = setTimeout(() => {
-      timer.current = null
-      setActive(null)
-    }, HOLD_MS)
-  }, [])
-  // 点图外：回到最新
-  useEffect(() => {
-    if (active === null) return
-    const outside = (e: Event) => {
-      if (wrap.current && e.target instanceof Node && !wrap.current.contains(e.target)) onActive(null)
-    }
-    document.addEventListener('pointerdown', outside)
-    return () => document.removeEventListener('pointerdown', outside)
-  }, [active, onActive])
+  const { active, onActive, onRelease, wrap } = useActiveIndex()
 
   return (
     <div ref={wrap} data-testid={testId}>
