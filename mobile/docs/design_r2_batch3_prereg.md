@@ -837,3 +837,34 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
   - 原来断言 `check_c5` 点“返回”，现在断言用系统返回键；
   - 原来断言 `check_live` 先点“记为 late ›”，现在断言先点“补记”，并且不再点“记为 late ›”。
   - 判断依据见上面逐个脚本的说明。
+
+## 25. 完整验证（bf391ee）后的 P2-9、P2-10、P3-56（2026-11-21 早上，只增不删；先于实现提交）
+
+- **P2-9（`s12entry`）：**
+  - 原来读 `vite.config.ts` 里 `FIXTURES` 那一行的正则按 `\n` 截行，CRLF 检出时取不到，结果对空值取下标。改成 `\r?\n`。
+  - 取不到时给出清楚的失败信息（“vite.config.ts 里找不到 FIXTURES 的定义”），不再对空值取下标。
+  - 同一个文件里其余按行读的地方一并查一遍，都改成兼容 CRLF。
+- **P2-10（`s12build`）：**
+  - “样例块特征串”原来取的是 `paper_s1.json` 最外层的 `full_index_name`。它其实在 `series.full_index_name`，取到的是 `undefined`，搜的就成了字符串 “undefined”。改成从 `series` 取。
+  - 名单本身加断言：
+    - 五类（加上下面新加的第六类）每一类都不是空的；
+    - 每个串都不是空的、不是 “undefined” 或 “null”，长度在 2 到 200 之间；
+    - 样例块那一类必须包含 `full_index_name` 原文，并且至少有 3 个长小数。
+  - 这几条断言在不构建时也跑（不依赖 `dist/`），放进一个不受 `QM_S12` 控制的 `describe`。
+- **P3-56（联网包里的“验证”页）：**
+  - 查清楚了：
+    - “验证”页（`pages/Probe.tsx`）是装机验证用的测试应用（安卓 `probe` 变体，包名 `app.qmm.probe(.dev)`，带 `QmProbe` 原生插件）里的工具页。它查四样：WebView 版本、指纹等级、私有 CA 在原生通道下能不能用、后台任务能不能过夜。
+    - 它不是用户功能。正式应用（`client` 变体）没有 `QmProbe` 插件，`probeAvailable()` 恒为假，入口不会出现。
+    - 但代码在联网包里：`Shell` 的标签表和 `App` 的入口都引用了它。
+    - 现状里它只在示例外壳里出现：`FixtureApp` 带 `hasProbe`，`LiveApp` 不带。S12 之后，联网包在测试应用里会落到“打不开”那一屏，验证页其实已经进不去了。
+  - 改法：新加构建常量 `__QM_PROBE__`，按构建模式定，`mode !== 'production'` 为真。
+    - 联网包（production）里 `Shell` 的“验证”标签、`<Probe>`、入口分支都是死代码，`pages/Probe.tsx` 不进包。
+    - 新的构建模式 `probe`：`npm run build:probe` 输出到 `dist-probe/`，`__QM_EXAMPLE__` 为假（**不带示例数据**，因为这个测试应用按规矩可以在站长同意后装真机），`__QM_PROBE__` 为真。
+    - 入口：不在联网模式、测试应用里有 `QmProbe`，并且 `__QM_PROBE__` 为真时，直接显示“验证”页（单独一页，不进示例外壳）。示例包里保持现在的行为（示例外壳里多一个“验证”标签）。
+    - `capacitor.config.ts` 的 `QM_WEBDIR` 多认一个 `dist-probe`。测试应用的构建步骤写进实施补记：先 `npm run build:probe`，再带 `QM_WEBDIR=dist-probe` 同步，再打 `:app:assembleProbeDebug`。不改应用 ID 或原生配置。
+  - S12 扫描加第六类“验证页”：`装机验证`、`QmProbe`、`运行三项验证`、`第四项：后台任务能否过夜`、`overnightStart`、`BIOMETRIC_STRONG`。
+    - 联网包里一处都不许有；
+    - 示例包、验证包里都要有；
+    - 验证包里另外核对前五类示例内容一处都没有。
+  - `check:s12` 改成依次构建示例包、验证包、联网包，再扫描。
+- **修完以后：** LF、CRLF 两个克隆各跑一遍全量和 `npm run check:s12`，回报提交号和结果，交 Judge。
