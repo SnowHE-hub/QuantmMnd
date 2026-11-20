@@ -234,10 +234,11 @@ describe('复核 4f4ada8 的 P2-5、P3-38 至 P3-41', () => {
     expect(within(c).getAllByTestId('progress-at').map((x) => x.textContent)).toEqual(['16', '32', '48', '64'])
     expect(within(c).getAllByTestId('progress-due')).toHaveLength(4)
   })
-  it('P3-40：16 个等距看点（360 宽下间距 18.5 像素）：只写期数，16 个都写，不写到期日', () => {
+  it('P3-40：16 个等距看点（360 宽下间距 18.5 像素）：只写期数，除倒数第二个外都写，不写到期日', () => {
     show(withProgress(evenLooks(16, 64, 4)))
     const c = card('ENS20')
-    expect(within(c).getAllByTestId('progress-at').map((x) => x.textContent)).toEqual(Array.from({ length: 16 }, (_, i) => String((i + 1) * 4)))
+    // 倒数第二个（60）不写：最后一个右对齐，挤的时候会贴在一起（预登记 21.1，360 宽浏览器实测“6064”）
+    expect(within(c).getAllByTestId('progress-at').map((x) => x.textContent)).toEqual(Array.from({ length: 16 }, (_, i) => (i === 14 ? '' : String((i + 1) * 4))))
     expect(within(c).queryAllByTestId('progress-due')).toHaveLength(0)
     // 到期日在弹层里照样有
     fireEvent.click(within(c).getAllByTestId('progress-look')[0])
@@ -247,7 +248,7 @@ describe('复核 4f4ada8 的 P2-5、P3-38 至 P3-41', () => {
     show(withProgress((o, p) => (o === 'ENS20' ? { ...evenLooks(16, 16, 1)(o, p), total: 64, looks: [...evenLooks(16, 16, 1)(o, p).looks.slice(0, 15), { k: 16, at: 64, due: null }] } : p)))
     const c = card('ENS20')
     const shownAt = within(c).getAllByTestId('progress-at').map((x) => x.textContent)
-    expect(shownAt).toEqual(['1', '', '3', '', '5', '', '7', '', '9', '', '11', '', '13', '', '15', '64'])
+    expect(shownAt).toEqual(['1', '', '3', '', '5', '', '7', '', '9', '', '11', '', '13', '', '', '64'])
     expect(within(c).queryAllByTestId('progress-due')).toHaveLength(0)
   })
 })

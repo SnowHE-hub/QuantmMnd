@@ -42,6 +42,7 @@ export const TRACK_MIN_PX = 296
 /**
  * 刻度文字怎么写（P3-39、P3-40）：相邻看点的最小间距 g（按 TRACK_MIN_PX 换算成像素）
  *   g ≥ 32：期数、到期日两行；16 ≤ g < 32：只写期数；g < 16：期数隔一个写一个（最后一个总写），不写到期日。
+ *   g < 32 时倒数第二个不写（最后一个右对齐，会和它贴在一起）。
  * 最少期数离最近的看点不到 16 像素（含相等）时不写它的数字，菱形照画。
  */
 export function labelPlan(p: ScoreProgress): { due: boolean; showAt: (i: number) => boolean; minText: boolean } {
@@ -50,7 +51,8 @@ export function labelPlan(p: ScoreProgress): { due: boolean; showAt: (i: number)
   const g = gaps.length ? Math.min(...gaps) : Infinity
   const last = p.looks.length - 1
   const near = p.looks.some((l) => px(Math.abs(l.at - p.min_periods)) < 16)
-  return { due: g >= 32, showAt: (i) => g >= 16 || i % 2 === 0 || i === last, minText: !near }
+  // 浏览器实测（预登记 21.1）：最后一个右对齐，挤的时候和它前一个会贴在一起（“6064”），所以 g < 32 时倒数第二个不写
+  return { due: g >= 32, showAt: (i) => i === last || (i !== last - 1 || g >= 32) && (g >= 16 || i % 2 === 0), minText: !near }
 }
 
 export function ProgressTrack({ object, p, year }: { object: string; p: ScoreProgress; /** 记分牌文件 as_of 的年份，用来判断跨年 */ year: string | null }) {
