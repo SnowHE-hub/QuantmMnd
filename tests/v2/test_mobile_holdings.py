@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.timing import Calendar, iso
 from quantmind.v2.holdings.store import HoldingsStore
 from quantmind.v2.memfs import fs_type, on_memory_fs, under_personal
-from quantmind.v2.mobile_holdings import ratio, task
+from quantmind.v2.mobile_holdings import amounts, ratio, task
 from quantmind.v2.mobile_holdings.store_ro import ReadOnlyError, ReadOnlyStore
 
 REPO = Path(__file__).resolve().parents[2]
@@ -110,27 +111,62 @@ def all_output(w) -> bytes:
     return out
 
 
+# W23.7：已知的随机字段，只按字段名加整值形状删（整段换成 #）。值多一个、少一个字符，有大写或非十六进制字符，或者字段名不在表里，都不删
+_RANDOM_FIELDS = re.compile(r'"(?:digest|hash|prev_hash|sha256)": ?"[0-9a-f]{64}"'
+                            r'|"key": ?"view:[a-z_]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9a-f]{64}"'
+                            r'|"decision_item_id": ?"pv:[0-9a-f]{16}:[0-9a-f]{16}"'
+                            r'|"recorded_at": ?"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?"')
+# 数字之间的千分位：和 amounts._SEP 同一组。那一组里的 U+00A0、U+2009、U+202F 经 NFKC 都变成空格，所以 NFKC 之后只剩这四个
+_SEP = re.compile(r"(?<=\d)[,_' ](?=\d{3}(?!\d))")
+
+
+def _scrub(text: str) -> str:
+    return _RANDOM_FIELDS.sub("#", text)
+
+
 def leaked(canary: str, blob: bytes) -> bool:
-    """金丝雀在 blob 里出现没有（W23.6）。只由数字组成的金丝雀（股数、本金……）只在前后都不紧挨 ASCII 字母或数字时才算：
-    产物里有随机盐算的摘要、pv: 编号、哈希，这些十六进制串里会偶然截出 9300 这样的片段，而它们前后紧挨的必然是十六进制字符。
-    金额真的漏出来时前后是 JSON 标点、空格、负号、小数点或中文，照样算。带小数点的数、中文按子串比（十六进制串里不可能有）。"""
-    c = canary.encode("utf-8")
-    if not canary.isdigit():
-        return c in blob
-    return re.search(rb"(?<![0-9A-Za-z])" + re.escape(c) + rb"(?![0-9A-Za-z])", blob) is not None
+    """金丝雀在 blob 里出现没有（W23.7，替换 W23.6 的前后边界判断）。
+
+    1. 先删已知的随机字段：随机盐算的摘要和 `key`、`pv:` 编号、sha256、账本行的哈希、真实时钟的 `recorded_at`。
+       这些值每次都不同，纯数字的金丝雀会偶然出现在里面；删完之后剩下的内容每次都一样。
+    2. 再做 NFKC（全角转半角），去掉数字之间的千分位分隔（和产品的边界断言同一组）。
+    3. 最后严格按子串比，所有金丝雀都一样：`v9300`、`600000.SH9300`、`9,300`、`９３００` 都算出现。"""
+    text = _SEP.sub("", unicodedata.normalize("NFKC", _scrub(blob.decode("utf-8", "replace"))))
+    return unicodedata.normalize("NFKC", canary) in text
 
 
-def test_numeric_canary_counts_only_as_a_standalone_number():
-    """W23.6：嵌在十六进制串里的片段不算；JSON 的数、字符串里的数、带小数的数、中文旁边的数都算。"""
+def test_leaked_is_a_strict_substring_after_scrubbing_known_random_fields():
+    """W23.7：已知随机字段里的片段不算；其余一律按子串比，比之前先 NFKC、去千分位。"""
     h64 = "3cce12e0d8ed6fc41ccd7b60ab350b7fcc3b0c0546120239885a52ca8afdafc9"
-    for hexrun in ("d43793000555e324", "9300ee0555e3246a", "a75adf88b3989300", "1293000000000000", h64[:30] + "9300" + h64[34:], "9300" + h64[4:], h64[:60] + "9300"):
-        for blob in (hexrun, f'"pv:0123456789abcdef:{hexrun}"',f'{{"digest": "{hexrun}"}}', f"view:diagnosis_ratio:2026-10-23:{hexrun}"):
+    hexes = [h64[:30] + "9300" + h64[34:], "9300" + h64[4:], h64[:60] + "9300"]
+    assert all(len(h) == 64 and "9300" in h for h in hexes) and "9300" not in h64
+    for h in hexes:                                                     # 已知字段：不算
+        for blob in (f'{{"digest":"{h}"}}', f'"hash":"{h}",', f'"prev_hash":"{h}"', f'{{"sha256": "{h}"}}', f'{{"seq": 1, "hash": "{h}", "n_keys": 1}}',
+                     f'"key":"view:diagnosis_ratio:2026-10-23:{h}"'):
             assert "9300" in blob and not leaked("9300", blob.encode()), blob
-    for blob in ('{"shares": 9300}', '{"shares":9300,', '"9300"', "[9300]", "9300", "9300.0", "持有 9300 股", "9300股", "共9300", "x=9300;", "-9300", "q 9300\n"):
+    for blob in ('{"decision_item_id":"pv:d437930005550324:0123456789abcdef","ticker":"600000.SH"}', '"decision_item_id": "pv:0123456789abcdef:a75adf88b3989300"',
+                 '"recorded_at":"2026-11-20T09:14:05.093001+08:00"', '{"seq": 1, "recorded_at": "2026-11-20T09:14:05.129300+08:00"}',
+                 '"recorded_at":"2026-11-20T09:14:05.129300Z"'):
+        assert "9300" in blob and not leaked("9300", blob.encode()), blob
+    for blob in (f'"digest":"{h64[:59]}9300"', f'"digest":"{h64[:61]}9300"', f'"hash":"{hexes[0].upper()}"', f'"hash":"{hexes[0][:63]}g"',   # 形状不对：不删，算
+                 f'"source":"{hexes[0]}"', f'"sha":"{hexes[1]}"', f'"key":"view:diagnosis_ratio:{hexes[2]}"', '"decision_item_id":"pv:0123456789abcdef:a75adf88b39893000"',
+                 '"recorded_at":"x9300"', '"generated_at":"2026-11-20T09:14:05.093001+08:00"', f'{{"digest":"{h64}","n":9300}}'):
+        assert leaked("9300", blob.encode()), blob
+    for blob in ("x9300", "v9300", " v9300", "shares9300", "600000.SH9300", "S9300.SZ", "9300ab", "0x9300", "9300e2", "a=9300b",   # K1 这一类：紧挨字母也算
+                 '"source":"站长持仓 v9300"', '{"shares": 9300}', '{"shares":9300,', '"9300"', "[9300]", "9300", "9300.0", "持有 9300 股", "9300股", "共9300",
+                 "x=9300;", "-9300", "q 9300\n"):
         assert leaked("9300", blob.encode("utf-8")), blob
-    assert leaked("16180", b'{"unrealized_pnl": -16180.33}') and leaked("853492", b'"market_value":853492.57') and leaked("987654", b"987654.32")
-    assert not leaked("16180", b"161800") and not leaked("31400", b"231400") and not leaked("9300", b"93000")    # 别的数，不是这个金丝雀
-    assert leaked("27.17", b"x27.17y") and leaked("0.0189", b"-0.01890") and leaked("金丝雀", "a金丝雀b".encode())   # 非纯数字：照旧按子串
+    fw = "".join(chr(0xFF10 + int(d)) for d in "9300")                 # 全角数字
+    for blob in ("9,300", "9 300", fw, "9" + chr(0xFF0C) + "300", "9" + chr(0x3000) + "300", "9_300", "9'300", "持有 9,300 股", '{"s":"9 300"}', f'"s":"{fw}股"'):
+        assert leaked("9300", blob.encode("utf-8")), ascii(blob)
+    seps = re.search(r"\[(.*?)\]", amounts._SEP.pattern).group(1)     # 产品边界断言认的每一个千分位分隔符，这里都认
+    assert len(seps) == 7
+    for ch in seps:
+        assert leaked("9300", f"9{ch}300".encode()) and leaked("987654", f"987{ch}654.32".encode()), hex(ord(ch))
+    assert leaked("987654", b"987,654.32") and leaked("16180", b'{"pnl": -16,180.33}') and leaked("27.17", "２７．１７".encode())
+    assert leaked("16180", b"161800") and leaked("31400", b"231400") and leaked("9300", b"93000")   # 严格子串：别的数里含着金丝雀也算（W23.7 的代价）
+    assert not leaked("9300", b"93,00") and not leaked("9300", b"9,3000") and not leaked("9300", b'{"shares": 9301}') and not leaked("9300", b"930 0")
+    assert leaked("27.17", b"x27.17y") and leaked("0.0189", b"-0.01890") and leaked("金丝雀", "a金丝雀b".encode())
     assert not leaked("27.17", h64.encode()) and not leaked("金丝雀", h64.encode())
 
 
@@ -202,8 +238,11 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
         {"ticker": "688981.SH", "name": "中芯国际", "weight_pct": None, "holding_days": 13, "action": "分批止盈", "rules": ["R3b_tp_ladder"]}]     # 没有市值的行：占比为空，分母不含它
     assert json.loads(d["page_raw"]) == page and d["page_raw"].encode("utf-8") == vw.page_bytes(page)
     blob = all_output(world) + capsys.readouterr().out.encode("utf-8") + json.dumps(st, ensure_ascii=False).encode("utf-8")
+    rest = _scrub(blob.decode("utf-8", "replace"))                       # W23.7：删完已知随机字段，剩下的每次都一样；产品加了新的随机字段，这里每次都红
+    assert not re.search(r"[0-9A-Fa-f]{16}", rest), re.search(r"[0-9A-Fa-f]{16}", rest).group(0)
+    assert set(re.findall(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+Z-]+", rest)) <= {iso(NOW)}     # 只剩测试固定的时钟
     for c in CANARY:
-        assert not leaked(c, blob), c                                    # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
+        assert not leaked(c, blob), c                                   # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
     for word in (b"shares", b"cost", b"market_value", b"capital", b"pnl", b"price", b"account", b"reason", b"rule_id", b"numbers", b"amount",
                  b"unrealized", b"levels", b"take_profit"):                   # hr-2 只有规则编号：没有规则的说明、数、价位、浮动比例（W21）
         assert word not in d["page_raw"].encode("utf-8") and (word == b"reason" or word not in raw), word
