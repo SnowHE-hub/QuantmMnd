@@ -17,6 +17,7 @@ import { resetBackStack, useBackLayer } from '../src/app/backstack'
 import { setHapticImpl, type HapticKind } from '../src/app/haptics'
 import { PULL_ARM_PX, PULL_DEMO_MS, PULL_GAP_MS, usePullRefresh } from '../src/app/pullrefresh'
 import { SKELETON_DELAY_MS, Skeleton } from '../src/components/Skeleton'
+import { PullIndicator } from '../src/components/PullIndicator'
 import { EXAMPLE } from '../src/fixtures'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway, type FakeGateway } from './fakeGateway'
@@ -296,6 +297,53 @@ describe('骨架屏：联网模式第一次同步', () => {
     expect(screen.getByTestId('today')).toBeTruthy()
   })
 
+  it('P3-53：第一次同步还没回来时再下拉一次（同步函数直接返回）：不算同步完，骨架还在；放行后才消失', { timeout: APP_TIMEOUT }, async () => {
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    const orig = plat.transport
+    plat.transport = async (req) => {
+      if (req.url.startsWith('/m/v1/sync/latest')) await gate
+      return orig(req)
+    }
+    await pair()
+    await until(() => screen.queryByTestId('skeleton') !== null && screen.queryByTestId('shell-main') !== null)
+    drag(screen.getByTestId('shell-main'), 70)
+    await until(() => screen.getByTestId('ptr').getAttribute('data-phase') === 'idle')
+    await settle(100)
+    expect(screen.getByTestId('skeleton')).toBeTruthy()
+    expect(screen.queryByTestId('today')).toBeNull()
+    open()
+    await until(() => screen.queryByTestId('skeleton') === null && screen.queryByTestId('today') !== null)
+    expect(screen.queryByTestId('skeleton')).toBeNull()
+  })
+
+  it('P3-53：手上已有快照（有缓存的冷启动）：第一次同步还在进行也不出骨架，直接是缓存内容', { timeout: APP_TIMEOUT }, async () => {
+    await pair()
+    await until(() => plat.store.names().includes('snapshot') && screen.queryByTestId('today') !== null)
+    await settle(50)
+    cleanup()
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    const orig = plat.transport
+    let asked = 0
+    plat.transport = async (req) => {
+      if (req.url.startsWith('/m/v1/sync/latest')) {
+        asked += 1
+        await gate
+      }
+      return orig(req)
+    }
+    render(<LiveApp platform={plat} clock={clock} localZone={ZONE} />)
+    await until(() => screen.queryByTestId('today') !== null && asked > 0)
+    await settle(SKELETON_DELAY_MS + 30)
+    // 同步被挡着（还在进行），手上是缓存：没有骨架
+    expect(asked).toBe(1)
+    expect(screen.queryByTestId('skeleton')).toBeNull()
+    expect(screen.getByTestId('today')).toBeTruthy()
+    open()
+    await settle(50)
+  })
+
   it('下拉一次：网关多收到一轮同步；3 秒内再拉不发', { timeout: APP_TIMEOUT }, async () => {
     await pair()
     const synced = () => plat.store.names().includes('snapshot')
@@ -534,5 +582,77 @@ describe('下拉刷新：哪几页有（示例应用）', () => {
   it('滚动容器保持 overscroll-behavior: contain', { timeout: APP_TIMEOUT }, () => {
     render(<App />)
     expect(screen.getByTestId('shell-main').className).toContain('overscroll-contain')
+  })
+})
+
+// ---------------------------------------------------------------------------- P3-55：减少动态效果时的同步指示
+
+describe('P3-55：减少动态效果时，同步中的指示是静态的“正在同步”', () => {
+  function stubMedia(initial: boolean) {
+    let matches = initial
+    const ls = new Set<() => void>()
+    const mql = {
+      get matches() {
+        return matches
+      },
+      media: '(prefers-reduced-motion: reduce)',
+      addEventListener: (_: string, f: () => void) => void ls.add(f),
+      removeEventListener: (_: string, f: () => void) => void ls.delete(f),
+    }
+    const w = window as unknown as { matchMedia?: (q: string) => unknown }
+    const had = w.matchMedia
+    w.matchMedia = (q: string) => {
+      expect(q).toBe('(prefers-reduced-motion: reduce)')
+      return mql
+    }
+    return {
+      set(v: boolean) {
+        matches = v
+        ls.forEach((f) => f())
+      },
+      restore() {
+        w.matchMedia = had
+        if (had === undefined) delete w.matchMedia
+      },
+    }
+  }
+  const busy = { phase: 'busy' as const, dist: PULL_ARM_PX, armed: true }
+
+  it('打开时：同步中出“正在同步”，没有转动的类；拖动中仍是圆环', () => {
+    const m = stubMedia(true)
+    try {
+      const { rerender } = render(<PullIndicator state={busy} />)
+      expect(screen.getByTestId('ptr-label').textContent).toBe('正在同步')
+      expect(screen.getByTestId('ptr').querySelector('.ptr-spin')).toBeNull()
+      rerender(<PullIndicator state={{ phase: 'drag', dist: 40, armed: false }} />)
+      expect(screen.queryByTestId('ptr-label')).toBeNull()
+      expect(screen.getByTestId('ptr').querySelector('circle')).toBeTruthy()
+    } finally {
+      m.restore()
+    }
+  })
+
+  it('没打开时：同步中是转动的圆环，没有文字；系统设置中途改了，跟着换', () => {
+    const m = stubMedia(false)
+    try {
+      render(<PullIndicator state={busy} />)
+      expect(screen.queryByTestId('ptr-label')).toBeNull()
+      expect(screen.getByTestId('ptr').querySelector('.ptr-spin')).toBeTruthy()
+      act(() => m.set(true))
+      expect(screen.getByTestId('ptr-label').textContent).toBe('正在同步')
+      expect(screen.getByTestId('ptr').querySelector('.ptr-spin')).toBeNull()
+      act(() => m.set(false))
+      expect(screen.queryByTestId('ptr-label')).toBeNull()
+      expect(screen.getByTestId('ptr').querySelector('.ptr-spin')).toBeTruthy()
+    } finally {
+      m.restore()
+    }
+  })
+
+  it('没有 matchMedia 的环境按没打开算', () => {
+    expect((window as unknown as { matchMedia?: unknown }).matchMedia).toBeUndefined()
+    render(<PullIndicator state={busy} />)
+    expect(screen.queryByTestId('ptr-label')).toBeNull()
+    expect(screen.getByTestId('ptr').querySelector('.ptr-spin')).toBeTruthy()
   })
 })

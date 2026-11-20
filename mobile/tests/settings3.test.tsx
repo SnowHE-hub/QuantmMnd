@@ -477,20 +477,77 @@ describe('P3-52：改动合并在最新交出去的那份上', () => {
     expect(r.calls.filter((c) => c.op === 'configure').pop()!.arg).toMatchObject({ enabled: true, reminder: '06:50', deadman: '08:40' })
   })
 
-  it('系统里的设置晚读回来：用户已经改过的不被盖掉', async () => {
+  // P3-54：读回系统设置之前用户就改了：先暂存，读回后合并到读回的值上再交出去（没改的项用读回的，不用缺省值）
+  async function lateRead(statusOk = true) {
     const mem = memoryReminders(undefined, true)
-    await mem.configure({ enabled: false, reminder: '06:00', deadman: '08:00' })
+    await mem.configure({ enabled: true, reminder: '06:00', deadman: '08:00' })
+    const before = await mem.status()
     let release!: () => void
     const late = new Promise<void>((res) => (release = res))
-    // 读回来的是用户改动之前的那份（原生一侧读到的旧值），晚到
-    const before = await mem.status()
-    const r: Reminders = { ...mem, status: async () => (await late, before) }
+    const r: Reminders = {
+      ...mem,
+      status: async () => {
+        await late
+        if (!statusOk) throw new Error('读不回来')
+        return before
+      },
+    }
+    const n0 = mem.calls.filter((c) => c.op === 'configure').length
     show({ reminders: r })
     await settle()
+    const configs = () => mem.calls.filter((c) => c.op === 'configure').slice(n0).map((c) => {
+          const a = c.arg as { enabled: boolean; reminder: string | null; deadman: string | null }
+          return { enabled: a.enabled, reminder: a.reminder, deadman: a.deadman }
+        })
+    return { mem, release: () => act(async () => release()), configs }
+  }
+
+  it('读回前改提醒时间：读回前不交给原生；读回后交出的配置里提醒时间是用户的，其余是读回的值', async () => {
+    const t = await lateRead()
     fireEvent.change(screen.getByTestId('reminder-time'), { target: { value: '07:20' } })
     await settle()
-    await act(async () => release())
-    await settle()
     expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('07:20')
+    expect(t.configs()).toEqual([])
+    expect(hits).toEqual([])
+    await t.release()
+    await settle()
+    expect(t.configs()).toEqual([{ enabled: true, reminder: '07:20', deadman: '08:00' }])
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('07:20')
+    expect((screen.getByTestId('deadman-time') as HTMLInputElement).value).toBe('08:00')
+    expect((screen.getByTestId('reminders-enabled') as HTMLInputElement).checked).toBe(true)
+    expect(hits).toEqual(['light'])
+    // 读回之后再改，照常合并在最新的那份上
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '08:30' } })
+    await settle()
+    expect(t.configs().pop()).toEqual({ enabled: true, reminder: '07:20', deadman: '08:30' })
+  })
+
+  it('读回前连改两项：两项都在，没改的那项用读回的值', async () => {
+    const t = await lateRead()
+    fireEvent.click(screen.getByTestId('reminders-enabled'))
+    fireEvent.change(screen.getByTestId('deadman-time'), { target: { value: '09:40' } })
+    await settle()
+    expect(t.configs()).toEqual([])
+    await t.release()
+    await settle()
+    // 页面上开关一开始是缺省的“关”，用户拨成“开”
+    expect(t.configs()).toEqual([{ enabled: true, reminder: '06:00', deadman: '09:40' }])
+  })
+
+  it('读回前什么都没改：读回后不交任何配置', async () => {
+    const t = await lateRead()
+    await t.release()
+    await settle()
+    expect(t.configs()).toEqual([])
+    expect((screen.getByTestId('reminder-time') as HTMLInputElement).value).toBe('06:00')
+  })
+
+  it('读设置失败：没改的项只能用缺省值，照样交出去', async () => {
+    const t = await lateRead(false)
+    fireEvent.change(screen.getByTestId('reminder-time'), { target: { value: '07:20' } })
+    await settle()
+    await t.release()
+    await settle()
+    expect(t.configs()).toEqual([{ enabled: false, reminder: '07:20', deadman: '09:00' }])
   })
 })

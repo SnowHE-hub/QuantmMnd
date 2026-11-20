@@ -37,22 +37,38 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
   const chain = useRef<Promise<void>>(Promise.resolve())
   // P3-52：最新的一份（已经交给保存链的）。每次改动只带改了的那一项，合并到这里，不靠这一次渲染时的 draft
   const latest = useRef<ReminderSettings>(DEFAULT_REMINDERS)
-  // 用户这次改过没有：系统里的设置晚读回来时，不拿它盖掉用户刚改的
-  const touched = useRef(false)
+  // P3-54：系统里的设置读回来没有；读回来之前用户改的项先暂存在这里（只记改了的那几项），读回后合并到读回的值上再交出去
+  const loaded = useRef(false)
+  const early = useRef<Partial<ReminderSettings>>({})
+  // 交给保存链（save 在下面定义；这里用 ref 转一手，读回时也能交）
+  const enqueue = useRef<(next: ReminderSettings) => void>(() => undefined)
 
   useEffect(() => {
     if (!reminders.available) return
     let alive = true
-    void reminders.status().then((s) => {
+    loaded.current = false
+    early.current = {}
+    const apply = (read: ReminderSettings) => {
       if (!alive) return
-      setSt(s)
-      // 从没设过：钟点先填缺省值，开关是关的，要用户自己打开
-      const read = { enabled: s.enabled, reminder: s.reminder ?? DEFAULT_REMINDERS.reminder, deadman: s.deadman ?? DEFAULT_REMINDERS.deadman }
-      // 读回来之前用户已经改过：以用户改的为准，不拿读到的盖掉
-      if (touched.current) return
-      latest.current = read
-      setDraft(read)
-    })
+      loaded.current = true
+      const patch = early.current
+      early.current = {}
+      // 没改的项用读回的值，改了的用用户的
+      const merged = { ...read, ...patch }
+      latest.current = merged
+      setDraft(merged)
+      if (Object.keys(patch).length > 0) enqueue.current(merged)
+    }
+    void reminders.status().then(
+      (s) => {
+        if (!alive) return
+        setSt(s)
+        // 从没设过：钟点先填缺省值，开关是关的，要用户自己打开
+        apply({ enabled: s.enabled, reminder: s.reminder ?? DEFAULT_REMINDERS.reminder, deadman: s.deadman ?? DEFAULT_REMINDERS.deadman })
+      },
+      // 读不回来：原生一侧本身坏了。没改的项只能用缺省值
+      () => apply(DEFAULT_REMINDERS),
+    )
     return () => {
       alive = false
     }
@@ -86,13 +102,21 @@ function RemindersBlock({ reminders, dates, followups, how }: { reminders: Remin
       setMsg({ ok: false, text: '没有保存成功' })
     }
   }
+  enqueue.current = (next: ReminderSettings) => {
+    chain.current = chain.current.then(() => save(next))
+  }
   const change = (patch: Partial<ReminderSettings>) => {
+    setMsg(null)
+    if (!loaded.current) {
+      // 还没读回系统里的设置：先暂存，页面照样显示用户改的值，不交给原生
+      early.current = { ...early.current, ...patch }
+      setDraft({ ...latest.current, ...early.current })
+      return
+    }
     const next = { ...latest.current, ...patch }
     latest.current = next
-    touched.current = true
     setDraft(next)
-    setMsg(null)
-    chain.current = chain.current.then(() => save(next))
+    enqueue.current(next)
   }
 
   const time = (key: 'reminder' | 'deadman', label: string, testId: string, sub?: string) => (
