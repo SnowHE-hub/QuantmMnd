@@ -1489,3 +1489,46 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
    - R4 放行表多放一项 `requests`（必须被“放行表要有来历”杀死）；
    - R5 判断函数一律返回“不禁用”。
    回归：5 文件、隐私子集、12 文件与 `9115a26` 比，0 新增失败、0 消失。
+
+### 28.12 包边界测试：模块名字只许作属性访问的左边，导入的名字上加属性白名单，传递检查加联网、进程模块表，运行测试改用同一条规则（2026-11-20，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》“复核（b88ea97）”的 W-1 到 W-4，以及主控的裁定。只改测试，导出包不改；28.5 到 28.11 的规则都保留。
+本节的表都是 2026-11-20 对 `b88ea97` 导出包 6 个源文件实测的结果（按 NFKC 归一之后的语法树）。
+
+1. **W-1 模块名字只许作属性访问的左边。** 名字节点如果绑定的是模块，就只许出现在 `x.属性` 的 `x` 位置；赋值、放进容器、默认参数、传参、`return` 等任何别的位置都判失败。
+   - 哪些名字算模块：`import` 语句绑定的名字（永远是模块）；`from P import N` 里 `P.N` 是 quantmind 下的模块文件的；以及 `os`、`sys`、`subprocess` 这三个名字，不论本文件有没有导入。
+   - 包外的 `from` 导入（`collections.Counter`、`pathlib.Path` 等）当作非模块。相等检查里另外核对：导出包里每一个包外 `from` 导入，导入后都确实不是模块。
+   - **按作用域找绑定**：导入只在它所在的作用域（模块、函数、类、lambda）及内层生效，内层导入覆盖外层同名绑定。原因：S1 的 `series.py`（`af3c950`）在一个函数里 `import pyarrow.compute as pc`，另一个函数里 `pc` 是读出来的字典；按整个文件算会误判，也会把字典的 `pc.get` 记成 `pyarrow.compute.get`。
+   - 实测：导出包里模块名字出现在属性访问左边以外的地方，0 处。
+2. **W-2 导入绑定的名字上加属性白名单。** 每个由导入绑定的名字（模块，或者 `from` 导入的类、函数），取的属性都必须在 `PKG_ALLOWED_ATTRS[导入全名]` 里。一名一张表，S1 合入时往对应的表里加项，新名字就加一张表。只看名字后面的第一个属性：`pd.compat._optional` 记作 `pandas.compat`。
+   `os`、`sys`、`os.path` 沿用 28.10 的表，`subprocess` 沿用形状检查。表要刚好够用，纳入 28.10 的相等检查。实测的表：
+   - `argparse`：`ArgumentParser`；`hashlib`：`sha256`；`json`：`dumps`、`loads`；`math`：`isfinite`；`re`：`Pattern`、`compile`；`secrets`：`token_hex`；`time`：`sleep`；
+   - `yaml`：`safe_load`；`pandas`：`Timestamp`、`read_parquet`；
+   - `datetime.datetime`：`fromtimestamp`、`strptime`；`pathlib.Path`：`home`；
+   - `quantmind.v2.decision_ledger.privacy`：`_CODE6`、`_EXCHANGE_FIRST`；`quantmind.v2.decision_ledger.timing.Calendar`：`load`；`quantmind.v2.decision_ledger.users`：`OWNER`、`batch_state`、`merged_actions`；
+   - `quantmind.v2.mobile_export.build`：`REPO`、`build_trees`、`make_ctx`；`quantmind.v2.mobile_export.core`：`SCHEMA`、`publish`、`verify_latest`、`verify_snapshot`、`write_last_run`；
+   - `quantmind.v2.mobile_export.sources`：`DATE_RE`、`Paths`、`cron_events`、`cron_log_start`、`day_steps`、`enabled`、`last_dated_dir`、`last_done`、`load_calendar`、`mtime_iso`、`paths_from_env`、`read_chain`、`read_json`、`read_jsonl`、`regime_day`；
+   - `quantmind.v2.mobile_export.whitelist`：`CARD`、`CONTEXT`、`DETAIL`、`DROP`、`integer`、`keep`、`num`、`record`、`text`；`quantmind.v2.research_root`：`Pick`、`claude_root`、`memo_usable`、`pick`。
+   这样 `yaml.unsafe_load`、`yaml.UnsafeLoader`、`pd.compat`、`pd.read_pickle`、`core.os`、`build.subprocess`、`json.decoder` 都判失败。
+3. **W-3 传递检查加联网、进程模块表** `PKG_RUNTIME_NET`（按前缀）：`http`、`ssl`、`_ssl`、`asyncio`、`_asyncio`、`smtplib`、`ftplib`、`imaplib`、`poplib`、`nntplib`、`telnetlib`、`xmlrpc`、`urllib.request`、`urllib.response`、`urllib.robotparser`、`socketserver`、`multiprocessing`、`_multiprocessing`、`concurrent.futures.process`、`webbrowser`、`wsgiref`、`pty`。
+   出现在 `sys.modules` 里就失败，`socket` 放行不影响。实测：上面这些在空进程、只导入 pandas、导出包整包、S1 整包、S1 `paper_control` 里都不出现，只有一处例外：
+   - **`ssl`、`_ssl` 由 pyarrow 带入**（`import pyarrow.parquet` 就会载入；`pd.read_parquet` 的引擎是 pyarrow，导出包运行时会出现；S1 直接导入 pyarrow）。这两项加进放行表并写明来历。这是对“这些模块出现就失败”的唯一偏离，在这里说明；
+   - 放行表的来历进程从“只导入 pandas”改为“只导入 pandas 和 pyarrow.parquet”（`PKG_RUNTIME_DEPS`），放行表仍必须是它命中项的子集。另加一条：这个依赖进程本身不许带入联网、进程模块表里放行表以外的项。
+   - 不进表的：`socket`（pandas）、`subprocess`、`select`、`selectors`（导出包自己用 subprocess）、`threading`、`signal`、`uuid`、`ipaddress`、`ctypes`、`pickle`、`pkgutil`（pandas 带入）。这些在源码层面由 28.9、28.10 的静态检查管。
+4. **W-4 旧的运行测试**（`test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code`）：子进程跑完 `main(["run"])` 之后把 `sys.modules` 全表交回父进程。判断改为两条都要空：
+   - 原来的前缀表（原样保留）；
+   - 与 28.11 同一条规则（禁用规则或联网、进程模块表，减去放行表）。
+   这样函数里延迟导入、真正跑到才载入的模块也按完整规则查。另核对子进程确实跑过（`__main__` 在表里，模块数超过 300）。
+5. **测试计划**：
+   - Judge 的 D01–D05 全部杀死（D01 `o = os`；D02 `yaml.unsafe_load`；D03 `pd.compat._optional`；D04 包外 `import http.client`；D05 包外 `import urllib.request`）。
+   - 我的 R1–R6（28.11）、28.10 的 16 个（C01–C05、B01–B05、Z01–Z03、G01、T01、T02）仍然杀死。
+   - 新增变异：
+     - E01 `[os][0].system`；
+     - E02 默认参数 `def f(o=os)`；
+     - E03 包内模块上取 `core.os`；
+     - E04 包外函数里延迟 `import http.client`（放在运行时一定会调用的 `privacy.find_violation` 里，只有 W-4 抓得到）；
+     - E05 放行表多放一项 `http`；
+     - E06 属性表多一项用不到的 `yaml.unsafe_load`；
+     - E07 `pd.read_pickle`。
+   - 回归：5 文件、隐私子集、12 文件与 `b88ea97` 比，0 新增失败、0 消失。
+6. **S1 合入**（Judge 的 W-5）：用 S1 最新的已提交树（`af3c950`，只用 `git archive` 读）跑本节的统计，按表给主控一张清单。合并提交放宽白名单时另写预登记，逐项写明来历。
