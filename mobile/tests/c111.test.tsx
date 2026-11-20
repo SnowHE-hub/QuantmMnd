@@ -28,7 +28,7 @@ import { Decisions } from '../src/pages/Decisions'
 import { Today } from '../src/pages/Today'
 import { memoryPlatform } from '../src/platform/memory'
 import { fakeGateway } from './fakeGateway'
-import { clockOf, modelOf, NOW_OK, ONLINE, P, ZONE } from './helpers'
+import { clockOf, modelOf, NOW_OK, ONLINE, P, pickScenario, ZONE } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
 
 // C11.1：Judge C11 的三个阻塞项（B-1 合并卡的证据入口、B-2 股票写法按结构化字段拼、B-3 在外面的同步耗时），
@@ -304,8 +304,8 @@ describe('C11.1 持仓页', () => {
 
   it('个股详情叠在页面上时只看从哪里进来：个人持仓卡进来算个人内容；公开卡片进来不算（底下的今日页虽然有个人卡）', async () => {
     render(<App />)
-    tab('我')
-    fireEvent.click(screen.getByText('含个人持仓卡'))
+    // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里
+    pickScenario('含个人持仓卡')
     tab('今日')
     expect(secure.calls[secure.calls.length - 1]).toBe(true)
     await screen.findAllByText(/示例甲/)
@@ -322,8 +322,8 @@ describe('C11.1 持仓页', () => {
 
   it('外部评审第二轮：盈亏百分比的"%"和数字同一个颜色（在同一个着色的元素里）；副标题不再写"比例版"', async () => {
     render(<App />)
-    tab('我')
-    fireEvent.click(screen.getByText('含持仓金额'))
+    // 批次 3（3.3）起示例场景在 我 › 设置 › 版本 里
+    pickScenario('含持仓金额')
     tab('持仓')
     fireEvent.click(screen.getByTestId('sub-holdings'))
     await screen.findAllByTestId('holding-row')
