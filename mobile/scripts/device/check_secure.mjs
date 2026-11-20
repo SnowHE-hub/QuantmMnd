@@ -6,7 +6,7 @@
 // 期望：
 //   冷启动后窗口一出现就带 SECURE（默认开，不等网页来要求）；网页确认首页只有公开卡片之后才关掉；
 //   今日页有个人持仓卡时、我的持仓、决策日志：带 SECURE，截屏全黑；
-//   纸面账本、裁判、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
+//   纸面、记分、我、只有公开卡片的今日页：不带 SECURE，截屏有内容。
 // 后端 v1 的快照里没有个人持仓卡，所以用示例场景"含个人持仓卡"来验证今日页那一条。
 // C12、D16：示例场景"含持仓金额"：今日页的总市值默认藏着（****，页面上没有金额），可以截图；点"眼睛"显示之后禁止截图；
 //   再点一次藏回去，又可以截图。
@@ -14,11 +14,15 @@
 // D19：同一个场景里的我的持仓，点眼睛把金额藏起来之后仍禁止截图（持仓页是个人页，眼睛不解除禁截图）。
 // 任何一项不符，退出码为 1。
 //
-// 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug.apk>]
-// 只接受以 emulator- 开头的序列号。不对真机运行。
+// 用法：node scripts/device/check_secure.mjs --serial emulator-5554 [--apk <app-client-debug-example.apk>]
+// D29：要用“示例测试包”（scripts/device/build_example_apk.mjs 生成，文件名带 example，没有网关地址，打开就是示例模式），
+// 只装模拟器：序列号以 emulator- 开头，并且 ro.kernel.qemu 或 ro.boot.qemu 是 1，不然拒绝运行。
+// 开始核对之前先确认装的是示例测试包（我 › 设置 › 版本 最下面有“示例场景”），不是就退出码 2。
+// 批次 3：底部标签是 今日、持仓、记录、记分、我；示例场景在 我 › 设置 › 版本 里。
 
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { assertApkKind, assertEmulator } from './emulator_guard.mjs'
 
 const args = process.argv.slice(2)
 const opt = (name) => {
@@ -31,24 +35,18 @@ const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
 
-if (!serial || !serial.startsWith('emulator-')) {
-  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
-  process.exit(2)
-}
 if (!existsSync(ADB)) {
   console.error(`找不到 adb：${ADB}`)
   process.exit(2)
 }
+// D29：只在模拟器上跑；只装示例测试包
+assertEmulator(ADB, serial)
+assertApkKind(apk, 'example')
 
 const adb = (a, o = {}) => execFileSync(ADB, ['-s', serial, ...a], { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...o })
 const sh = (cmd) => adb(['shell', cmd]).toString('utf8')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const devices = execFileSync(ADB, ['devices']).toString()
-if (!new RegExp(`^${serial}\\s+device`, 'm').test(devices)) {
-  console.error(`${serial} 没有连接。`)
-  process.exit(2)
-}
 
 function secureFlag() {
   const out = sh('dumpsys window windows')
@@ -104,8 +102,8 @@ async function tapText(text, fallback) {
   await sleep(1200)
 }
 
-// 底部五个标签的大致位置（界面树读不到时用）
-const TAB = { 今日: [0.1, 0.955], 账本: [0.3, 0.955], 决策: [0.5, 0.955], 裁判: [0.7, 0.955], 我: [0.9, 0.955] }
+// 底部五个标签的大致位置（界面树读不到时用）。批次 1 起的名字：今日、持仓、记录、记分、我
+const TAB = { 今日: [0.1, 0.955], 持仓: [0.3, 0.955], 记录: [0.5, 0.955], 记分: [0.7, 0.955], 我: [0.9, 0.955] }
 const tab = (name) => tapText(name, TAB[name])
 
 const results = []
@@ -124,6 +122,25 @@ if (apk) {
     process.exit(2)
   }
   console.log(adb(['install', '-r', apk]).toString().trim().split('\n').pop())
+}
+
+// ---- 先确认装的是示例测试包：我 › 设置 › 版本 最下面有“示例场景”（联网包里没有示例模式，S12） ----
+const openVersionPage = async () => {
+  await tab('我')
+  await tapText('设置')
+  await tapText('版本')
+  for (let i = 0; i < 6; i++) sh('input swipe 500 1800 500 500 120')
+  await sleep(600)
+}
+sh(`am force-stop ${PKG}`)
+await sleep(500)
+adb(['shell', `am start -n ${ACT}`])
+await sleep(4000)
+await openVersionPage()
+if (!nodes().some((n) => n.text.startsWith('示例场景'))) {
+  console.error('我 › 设置 › 版本 里没有“示例场景”：装的不是示例测试包（用 scripts/device/build_example_apk.mjs 构建）。')
+  sh(`am force-stop ${PKG}`)
+  process.exit(2)
 }
 
 // ---- 冷启动：窗口一出现就要带 SECURE ----
@@ -146,34 +163,34 @@ console.log(`${coldOk ? '符合' : '不符'}  冷启动：窗口出现后采样 
 await sleep(2500)
 
 // ---- 逐页 ----
+// 批次 3（3.3）：示例场景在 我 › 设置 › 版本 的最下面。换场景后整棵树重建，回到今日页
 const pickScenario = async (label) => {
-  await tab('我')
-  for (let i = 0; i < 6; i++) sh('input swipe 500 1800 500 500 120')
-  await sleep(600)
+  await openVersionPage()
   await tapText(label)
 }
 
 check('今日页（正常场景，只有公开卡片）', false)
-await tab('账本')
-check('账本 › 纸面', false)
+await tab('持仓')
+check('持仓 › 纸面', false)
 await tapText('我的持仓')
-check('账本 › 我的持仓', true)
+check('持仓 › 我的持仓', true)
 // C11.1（主控对 Judge C11 S-8 的裁定）：从持仓行进入个股详情，"这只票在我的持仓里"本身是个人内容，禁止截图保持开着
 await tapText('示例甲')
-if (!nodes().some((n) => n.text.includes('个股详情') || n.desc.includes('个股详情'))) throw new Error('点了持仓行，没有进到个股详情')
+// 个股详情的顶栏左边是返回按钮（读屏名“返回”）；页面上不一定有“个股详情”四个字
+if (!nodes().some((n) => n.desc === '返回' || n.text === '返回')) throw new Error('点了持仓行，没有进到个股详情（找不到返回按钮）')
 check('我的持仓 › 从持仓行进入的个股详情', true)
-await tab('决策')
-check('决策日志', true)
-await tab('裁判')
-check('裁判', false)
+await tab('记录')
+check('记录 › 决策日志', true)
+await tab('记分')
+check('记分', false)
 await tab('我')
 check('我（系统健康）', false)
 
 // 含个人持仓卡的示例场景：今日页要禁止截图；离开再回来仍然是
 await pickScenario('含个人持仓卡')
 check('今日页（含个人持仓卡）', true)
-await tab('裁判')
-check('从含个人持仓卡的今日页切到裁判', false)
+await tab('记分')
+check('从含个人持仓卡的今日页切到记分', false)
 await tab('今日')
 check('回到今日页（含个人持仓卡）', true)
 
@@ -200,7 +217,7 @@ check('今日页（含持仓金额，点眼睛显示之后）', true)
 }
 check('今日页（含持仓金额，再点眼睛藏回去之后）', false)
 // D19（主控裁决补充四）：持仓页是个人页，眼睛把金额藏起来不解除禁截图
-await tab('账本')
+await tab('持仓')
 await tapText('我的持仓')
 check('我的持仓（含持仓金额，显示着金额）', true)
 {

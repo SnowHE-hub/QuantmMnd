@@ -13,7 +13,7 @@
 //
 // 核对的内容：
 //   第一天（周一）
-//   A 配对并同步之后，在"我 › 设置"里打开本地提醒并保存（钟点用缺省的 07:40 和 09:00）：系统里排上了两个闹钟
+//   A 配对并同步之后，在"我 › 设置"里拨开“待决定提醒”（一拨就保存；钟点用缺省的 07:40 和 09:00）：系统里排上了两个闹钟
 //   N1 两份名单都不是空的；今天不在"应有数据的日子"里，在"补提醒的日子"里
 //   K 补提醒（主控裁决补充三 D15，只核对原生一侧）：把"那批数据的应到日（周六）同步到了、那天数出 2 条待决定"写进提醒设置，
 //     杀掉进程，等提醒到点：通知写"今天有 2 条待决定，请打开查看"，VISIBILITY_PRIVATE、公开版本不带条数。
@@ -30,11 +30,12 @@
 //   G 今天有待决定（C11.1，只核对原生一侧）：把"今天的数据到了、今天数出 2 条待决定"写进提醒设置，杀掉进程，等提醒到点：
 //     通知写"今天有 2 条待决定，请打开查看"，并且是 VISIBILITY_PRIVATE、带不含条数的公开版本。
 //   E 重启模拟器：闹钟重新排上
-//   F 在设置页里本机清空：闹钟取消
+//   F 在设置页里清空这台手机：闹钟取消
 // K、G 两段和几次"直接投广播"只核对原生一侧：合成数据的数据日是几天前，应用自己不会报"今天的数据到了"，
 // 所以把那几样直接写进提醒设置；网页一侧怎么数、怎么交给原生由单元测试核对（tests/live.test.tsx、tests/reminders.test.ts）。
 // 通知权限用 pm grant 直接给（模拟器上省掉点系统弹窗这一步；真机上是设置页里点"允许通知"时系统来问）。
-// 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。结束时把模拟器的钟和网关的钟都拨回来。
+// 任何一项不符，退出码为 1。D29：只在模拟器上跑（序列号以 emulator- 开头，ro.kernel.qemu 或 ro.boot.qemu 为 1），
+// 用联网测试包；装的是示例测试包就退出码 2。结束时把模拟器的钟和网关的钟都拨回来。
 //
 // 用法：
 //   node scripts/device/check_alarm.mjs --serial emulator-5554 --apk <调试包> \
@@ -43,6 +44,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { WrongPackage, assertApkKind, assertEmulator } from './emulator_guard.mjs'
 
 const args = process.argv.slice(2)
 const opt = (n) => {
@@ -62,10 +64,9 @@ const REMINDER = /今天有 \d+ 条待决定，请打开查看/
 const DEADMAN = '系统可能缺席'
 const PUBLIC = '有待决定事项'
 
-if (!serial || !serial.startsWith('emulator-')) {
-  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
-  process.exit(2)
-}
+// D29：只在模拟器上跑（序列号、已连接、ro.kernel.qemu 或 ro.boot.qemu 为 1）；用联网测试包，不用示例测试包
+assertEmulator(ADB, serial)
+assertApkKind(apk, 'live')
 for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
   if (!p || !existsSync(p)) {
     console.error(`${n} 没有给，或者文件不存在`)
@@ -104,7 +105,8 @@ async function waitText(re, ms = 20000) {
   }
   return t
 }
-const TABS = ['今日', '账本', '决策', '裁判', '我']
+// 批次 1 起的底部标签：今日、持仓、记录、记分、我
+const TABS = ['今日', '持仓', '记录', '记分', '我']
 let screenH = 0
 async function tap(text, pick = 'last') {
   // C11.1：页面里的按钮落在屏幕最下面（底部标签栏挡着的那一截）时，先往上滑一点再点
@@ -136,7 +138,12 @@ async function scrollTo(text) {
   throw new Error(`滑到底也找不到"${text}"，或者它一直在屏幕最下面`)
 }
 
+// 批次 3：今日页有内容的标志。第二轮起没有“合并 N 条”这句；概览卡写“项待决定”，下面是“需要你决定”或“今天没有需要你做的事”，
+// 数据不是今天的时候小标题写“MM-DD 的待决定（不是今天的）”或“MM-DD 没有待决定的事”
+const CONTENT = /项待决定|需要你决定|今天没有需要你做的事|的待决定（不是今天的）|没有待决定的事/
 const results = []
+/** D29：装错了测试包（示例包）。收尾之后以退出码 2 结束 */
+let wrongPackage = null
 function check(name, ok, detail = '') {
   results.push({ name, ok })
   console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
@@ -305,6 +312,12 @@ try {
 
   // ---- 配对 ----
   let t = await waitText(/配对这台手机/)
+
+  // D29、S12：先确认装的是联网测试包。示例测试包打开就是示例数据，这里不该看到任何“示例”
+  if (/示例/.test(t)) {
+    // 抛出去，让下面的 finally 照常收尾（恢复网络、时钟、卸载等），收尾之后以退出码 2 结束
+    throw new WrongPackage('屏幕上有“示例”：装的不是联网测试包（npm run build 之后 cap sync 再打的调试包）。')
+  }
   writeFileSync(ctlPath, 'paircode')
   await sleep(2500)
   const code = info().pairing_code_live
@@ -321,8 +334,8 @@ try {
   sh('input keyevent 4')
   await sleep(600)
   await tap('配对')
-  t = await waitText(/合并 \d+ 条/, 30000)
-  check('准备：配对并同步到内容', /合并 \d+ 条/.test(t), `模拟器 ${deviceDate()} ${deviceClock()}`)
+  t = await waitText(CONTENT, 30000)
+  check('准备：配对并同步到内容', CONTENT.test(t), `模拟器 ${deviceDate()} ${deviceClock()}`)
   check('准备：还没打开提醒时系统里没有这个应用的闹钟', alarms() === 0, `${alarms()} 个`)
 
   // ---- A 打开提醒 ----
@@ -330,15 +343,16 @@ try {
   await setLocalClock('07:36')
   await sleep(1500)
   await openSettings()
-  t = await waitText(/打开本地提醒/, 10000)
-  check('A1 设置页里有本地提醒和死人开关', /打开本地提醒/.test(t) && /死人开关时刻/.test(t))
-  const box = screenText().filter((n) => /CheckBox/.test(n.cls))[0]
-  if (!box) throw new Error('找不到"打开本地提醒"的勾选框')
+  // 批次 3（3.3）：设置页第一组“提醒”：待决定提醒（开关）、提醒时间、没收到数据时提醒我。开关一拨就保存，没有“保存”按钮，
+  // 保存成功不出提示（规格 4.10）；“死人开关”是界面禁词，页面上叫“没收到数据时提醒我”
+  t = await waitText(/待决定提醒/, 10000)
+  check('A1 设置页里有待决定提醒和“没收到数据时提醒我”', /待决定提醒/.test(t) && /没收到数据时提醒我/.test(t))
+  const box = screenText().filter((n) => /CheckBox|Switch/.test(n.cls))[0]
+  if (!box) throw new Error('找不到“待决定提醒”的开关')
   sh(`input tap ${Math.round(box.x)} ${Math.round(box.y)}`)
-  await sleep(800)
-  await tap('保存')
-  t = await waitText(/已保存/, 8000)
-  check('A2 保存之后页面写"已保存"，没有"系统不允许发通知"的提示', /已保存。到点会发一条固定文案的通知/.test(t) && !/系统现在不允许/.test(t))
+  await sleep(2500)
+  t = allText()
+  check('A2 拨开开关就保存了：没有“没有保存成功”，也没有“系统没有允许通知”的提示', !/没有保存成功/.test(t) && !/系统没有允许通知/.test(t))
   check('A3 系统里排上了两个闹钟', alarms() >= 2, `${alarms()} 处`)
 
   // ---- N1 名单 ----
@@ -404,11 +418,11 @@ try {
   await killProcess()
   await setDeviceClock(dueDate, '07:30')
   sh(`am start -n ${ACT}`)
-  t = await waitText(/合并 \d+ 条/, 40000)
+  t = await waitText(CONTENT, 40000)
   await sleep(4000)
   prefs = readPrefs()
   const dates2 = listOf(prefs, 'dates')
-  check('P1 拨到第二天，冷启动之后同步到内容', /合并 \d+ 条/.test(t) && deviceDate() === dueDate, `模拟器 ${deviceDate()} ${deviceClock()}`)
+  check('P1 拨到第二天，冷启动之后同步到内容', CONTENT.test(t) && deviceDate() === dueDate, `模拟器 ${deviceDate()} ${deviceClock()}`)
   check('P2 名单不是空的，今天在"应有数据的日子"里，不在"补提醒的日子"里', dates2.length > 0 && dates2.includes(dueDate) && !listOf(prefs, 'followups').some((x) => x.startsWith(`${dueDate}:`)), `应有数据的日子 ${dates2.length} 个（${dates2.slice(0, 4).join('、')}…）`)
   check('P3 提醒还开着，两个闹钟还排着', /name="enabled" value="true"/.test(prefs) && alarms() >= 2, `${alarms()} 处`)
 
@@ -478,23 +492,26 @@ try {
     await sleep(2000)
   }
 
-  // ---- F 本机清空 ----
+  // ---- F 清空这台手机 ----
   restoreClock()
   await sleep(1000)
   await openSettings()
-  await scrollTo('本机清空')
-  await tap('本机清空')
+  // 批次 3（3.3）：“清空这台手机”是设置页“这台手机”组里的一行，点开是底部弹层；弹层标题和确认按钮都写“清空这台手机”，
+  // 按钮在最下面（取最后一个）
   await scrollTo('清空这台手机')
   await tap('清空这台手机')
+  await sleep(800)
+  await tap('清空这台手机', 'last')
   t = await waitText(/配对这台手机/, 15000)
-  check('F1 本机清空之后回到配对页，并写明已经清空', /配对这台手机/.test(t) && /已经清空/.test(t))
+  check('F1 清空这台手机之后回到配对页，并写明已经清空', /配对这台手机/.test(t) && /已经清空/.test(t))
   check('F2 闹钟取消了', alarms() === 0, `${alarms()} 处`)
   const vault = sh(`run-as ${PKG} sh -c 'ls files/vault 2>/dev/null'`).split(/\s+/).filter(Boolean)
   check('F3 vault 目录清空', vault.length === 0, vault.join(' ') || '空')
   const left = sh(`run-as ${PKG} sh -c 'cat shared_prefs/qm_alarm.xml 2>/dev/null; true'`)
   check('F4 提醒设置清掉了（钟点、两份名单都没有了）', !/minute_reminder|enabled|name="dates"|name="followups"/.test(left))
 } catch (e) {
-  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+  if (e instanceof WrongPackage) wrongPackage = e
+  else check('脚本中途出错', false, String(e && e.message ? e.message : e))
 } finally {
   try {
     restoreClock()
@@ -505,6 +522,10 @@ try {
   }
 }
 
+if (wrongPackage) {
+  console.error(wrongPackage.message)
+  process.exit(2)
+}
 const bad = results.filter((r) => !r.ok)
 console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
 process.exit(bad.length === 0 ? 0 : 1)

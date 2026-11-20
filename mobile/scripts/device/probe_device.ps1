@@ -53,7 +53,10 @@ if ($devices -notmatch [regex]::Escape($Serial) + '\s+device') {
     Fail "设备 $Serial 没有连接，或者还没有授权 USB 调试。"
     exit 2
 }
-$isEmulator = $Serial -like 'emulator-*'
+# D29：序列号以 emulator- 开头、并且 ro.kernel.qemu 或 ro.boot.qemu 为 1，才算模拟器（只看序列号可能被冒充）
+$qemuKernel = Sh 'getprop ro.kernel.qemu'
+$qemuBoot = Sh 'getprop ro.boot.qemu'
+$isEmulator = ($Serial -like 'emulator-*') -and ($qemuKernel -eq '1' -or $qemuBoot -eq '1')
 if (-not $isEmulator -and -not $AllowPhysical) {
     Fail "$Serial 是真机。对真机运行要加 -AllowPhysical，并且先得到站长同意。"
     exit 3

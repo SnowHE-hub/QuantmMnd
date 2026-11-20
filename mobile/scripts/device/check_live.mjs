@@ -8,14 +8,15 @@
 //   A 配对页：窗口带 SECURE；输入一次性配对码之后进入内容页（走的是原生 HTTPS 和 Keystore 签名）
 //   B 加密落地：vault 目录里有三份文件，内容是密文（搜不到明文关键字）
 //   C 冷启动：断网后重开，不用重新配对，直接看到缓存，并标出离线
-//   D 记录：过期快照上的卡点"记为 late"，网关的临时账本里多出记录
+//   D 记录：过期快照上的卡点“补记”（第二轮之前叫“记为 late”），网关的临时账本里多出记录
 //   E 解锁门：模拟器没有锁屏密码，我的持仓不显示并写明原因
 //   F 时钟偏差：把模拟器时间拨快 20 分钟，页面提示手机时间与电脑相差过大
 //   G0 缓存期限（进程一直活着）：不重启应用，断网并把时间拨快 25 小时，回到前台后内容消失、快照文件删掉
 //   G 缓存期限（冷启动）：断网并把时间拨快 25 小时，缓存不再显示并提示
 //   I 决策日志：读同步下来的真数据（不是示例）；设了锁屏密码并输对之后才显示
 //   H 吊销：网关吊销设备后，应用回到配对页，vault 目录清空
-// 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。
+// 任何一项不符，退出码为 1。D29：只在模拟器上跑（序列号以 emulator- 开头，ro.kernel.qemu 或 ro.boot.qemu 为 1），
+// 用联网测试包（npm run build 之后 cap sync 再打的调试包）；装的是示例测试包就退出码 2。
 //
 // 用法：
 //   node scripts/device/check_live.mjs --serial emulator-5554 --apk <调试包> \
@@ -23,6 +24,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { WrongPackage, assertApkKind, assertEmulator } from './emulator_guard.mjs'
 
 const args = process.argv.slice(2)
 const opt = (n) => {
@@ -37,10 +39,9 @@ const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
 
-if (!serial || !serial.startsWith('emulator-')) {
-  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
-  process.exit(2)
-}
+// D29：只在模拟器上跑（序列号、已连接、ro.kernel.qemu 或 ro.boot.qemu 为 1）；用联网测试包，不用示例测试包
+assertEmulator(ADB, serial)
+assertApkKind(apk, 'live')
 for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
   if (!p || !existsSync(p)) {
     console.error(`${n} 没有给，或者文件不存在`)
@@ -69,6 +70,9 @@ function screenText() {
   }
 }
 const allText = () => screenText().map((n) => n.text).join('\n')
+// 批次 3：今日页有内容的标志。第二轮起没有“合并 N 条”这句；概览卡写“项待决定”，下面是“需要你决定”或“今天没有需要你做的事”，
+// 数据不是今天的时候小标题写“MM-DD 的待决定（不是今天的）”或“MM-DD 没有待决定的事”
+const CONTENT = /项待决定|需要你决定|今天没有需要你做的事|的待决定（不是今天的）|没有待决定的事/
 
 async function waitText(re, ms = 20000) {
   const end = Date.now() + ms
@@ -81,7 +85,8 @@ async function waitText(re, ms = 20000) {
   return t
 }
 
-const TABS = ['今日', '账本', '决策', '裁判', '我']
+// 批次 1 起的底部标签：今日、持仓、记录、记分、我
+const TABS = ['今日', '持仓', '记录', '记分', '我']
 let screenH = 0
 async function tap(text, pick = 'last') {
   // C10 起有的按钮前面带图标，文字比较前先去掉首尾空白
@@ -120,6 +125,8 @@ const wslCount = (file) => {
 }
 
 const results = []
+/** D29：装错了测试包（示例包）。收尾之后以退出码 2 结束 */
+let wrongPackage = null
 function check(name, ok, detail = '') {
   results.push({ name, ok })
   console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
@@ -166,6 +173,12 @@ try {
 
   // ---- A 配对 ----
   let t = await waitText(/配对这台手机/)
+
+  // D29、S12：先确认装的是联网测试包。示例测试包打开就是示例数据，这里不该看到任何“示例”
+  if (/示例/.test(t)) {
+    // 抛出去，让下面的 finally 照常收尾（恢复网络、时钟、卸载等），收尾之后以退出码 2 结束
+    throw new WrongPackage('屏幕上有“示例”：装的不是联网测试包（npm run build 之后 cap sync 再打的调试包）。')
+  }
   check('A1 第一次打开停在配对页', /配对这台手机/.test(t) && !/需要你决定/.test(t))
   check('A2 配对页的窗口带 SECURE', secureFlag() === true)
   // 配对码只有 10 分钟、只能用一次：每次跑之前让网关新生成一个
@@ -181,8 +194,8 @@ try {
   sh('input keyevent 4') // 收起键盘
   await sleep(600)
   await tap('配对')
-  t = await waitText(/的待决定项|需要你决定|今天没有需要你做的事/, 30000)
-  check('A3 配对后经原生 HTTPS 同步到内容', /合并 \d+ 条/.test(t), (/(合并 \d+ 条[^\n]*)/.exec(t) ?? [])[1] ?? t.slice(0, 80))
+  t = await waitText(CONTENT, 30000)
+  check('A3 配对后经原生 HTTPS 同步到内容', CONTENT.test(t), t.replace(/\s+/g, ' ').slice(0, 80))
   check('A4 屏幕上没有留下配对码', !t.includes(code))
   const i0 = info()
   const audit = winPath(`${i0.state_dir}/audit.jsonl`)
@@ -202,28 +215,26 @@ try {
   check('B4 应用私有目录里搜不到配对码', anyCode === '0')
 
   // ---- E 解锁门（放在前面做：模拟器没有锁屏密码） ----
-  await tap('账本')
+  await tap('持仓')
   await tap('我的持仓')
-  t = await waitText(/没有设置锁屏密码或指纹|比例版/, 8000)
-  check('E1 没有锁屏密码时，我的持仓不显示并写明原因', /没有设置锁屏密码或指纹/.test(t) && !/比例版/.test(t))
+  t = await waitText(/没有设置锁屏密码或指纹|诊断动作/, 8000)
+  // 第二轮起页面上不再写“比例版”（禁词）；持仓内容的标志改看表头“诊断动作”
+  check('E1 没有锁屏密码时，我的持仓不显示并写明原因', /没有设置锁屏密码或指纹/.test(t) && !/诊断动作/.test(t))
   check('E2 我的持仓页的窗口带 SECURE', secureFlag() === true)
   await tap('今日')
 
   // ---- D 记录 ----
   const before = wslCount(actions)
-  // C10.1：卡片默认折叠；C11：已过截止的卡入口直接写"记为 late ›"，点开就是能用的三个按钮
-  await tap('记为 late ›', 'first')
+  // C10.1：卡片默认折叠；第二轮起已过截止的卡入口写“补记”（原来是“记为 late ›”），点开就是能用的三个按钮。
+  // 第二轮起点了选项就直接提交，没有“现在提交”这一步
+  await tap('补记', 'first')
   await tap('照做', 'first')
-  try {
-    await tap('现在提交')
-  } catch {
-    // 撤回窗口只有几秒，读一次屏幕就可能过去了：到点会自己提交，这里不算错
-  }
-  t = await waitText(/已记录|没有记录|待发/, 20000)
+  t = await waitText(/已记录|没记上|待提交/, 20000)
   await sleep(1500)
   const after = wslCount(actions)
   check('D1 记录发到了网关，临时账本的旁注日志多了几行', after > before, `${before} → ${after}`)
-  check('D2 页面显示已记录并标为 late', /已记录/.test(t) && /late/.test(allText()))
+  // 第二轮起不写“late”（禁词），补记的卡写“补记不计入主指标”，回执写“结果可见后”
+  check('D2 页面显示已记录并标为补记', /已记录/.test(t) && /补记|结果可见后/.test(allText()))
 
   // ---- C 冷启动（断网） ----
   sh('svc wifi disable')
@@ -233,7 +244,7 @@ try {
   await restart()
   t = await waitText(/联系不上家里的电脑|配对这台手机/, 15000)
   check('C1 断网后重开：不用重新配对', !/配对这台手机/.test(t))
-  check('C2 直接看到缓存，并标出离线', /合并 \d+ 条/.test(t) && /联系不上家里的电脑/.test(t))
+  check('C2 直接看到缓存，并标出离线', CONTENT.test(t) && /联系不上家里的电脑/.test(t))
   check('C3 这次重开没有任何请求到达网关', wslCount(audit) === n1)
   sh('svc wifi enable')
   sh('svc data enable')
@@ -250,7 +261,7 @@ try {
   // 不重启应用：断网，把时间拨快 25 小时，按 HOME 再回到应用。进程号不变，内容必须消失，快照文件必须删掉。
   setClockOffset(0)
   await restart()
-  t = await waitText(/合并 \d+ 条/, 30000)
+  t = await waitText(CONTENT, 30000)
   const pid0 = sh(`pidof ${PKG}; true`).trim()
   sh('svc wifi disable')
   sh('svc data disable')
@@ -262,7 +273,7 @@ try {
   t = await waitText(/超过 24 小时/, 30000)
   const pid1 = sh(`pidof ${PKG}; true`).trim()
   check('G0a 进程没有重启（进程号不变）', pid0 !== '' && pid0 === pid1, `${pid0} → ${pid1}`)
-  check('G0b 进程活着过了 25 小时：内容消失，提示缓存已清掉', /超过 24 小时/.test(t) && !/合并 \d+ 条/.test(t))
+  check('G0b 进程活着过了 25 小时：内容消失，提示缓存已清掉', /超过 24 小时/.test(t) && !CONTENT.test(t))
   check('G0c 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'), vault().join(' '))
   restoreClock()
   sh('svc wifi enable')
@@ -270,8 +281,8 @@ try {
   await sleep(12000)
   await restart()
   // 网络刚恢复时第一次同步可能还连不上：应用自己会隔一阵再试，这里多等一会儿
-  t = await waitText(/合并 \d+ 条/, 75000)
-  check('G0d 时间调回来、联上网之后重新同步到内容', /合并 \d+ 条/.test(t), /合并 \d+ 条/.test(t) ? '' : t.replace(/\s+/g, ' ').slice(0, 300))
+  t = await waitText(CONTENT, 75000)
+  check('G0d 时间调回来、联上网之后重新同步到内容', CONTENT.test(t), CONTENT.test(t) ? '' : t.replace(/\s+/g, ' ').slice(0, 300))
 
   // ---- G 缓存 24 小时 ----
   // 断着网做：真实情形是手机离线超过一天。（联着网拨时间的话，网关会先以时钟不对拒绝，那是 F 核对的事）
@@ -281,15 +292,15 @@ try {
   setClockOffset(25 * 3600 * 1000)
   await restart()
   t = await waitText(/超过 24 小时/, 20000)
-  check('G1 时间拨快 25 小时：缓存不再显示，并提示已清掉', /超过 24 小时/.test(t) && !/合并 \d+ 条/.test(t))
+  check('G1 时间拨快 25 小时：缓存不再显示，并提示已清掉', /超过 24 小时/.test(t) && !CONTENT.test(t))
   check('G2 快照文件已经删掉，设备编号还在', !vault().includes('snapshot.bin') && vault().includes('device.bin'))
   restoreClock()
   sh('svc wifi enable')
   sh('svc data enable')
   await sleep(6000)
   await restart()
-  t = await waitText(/合并 \d+ 条/, 30000)
-  check('G3 时间调回来之后重新同步到内容，不用重新配对', /合并 \d+ 条/.test(t) && !/配对这台手机/.test(t))
+  t = await waitText(CONTENT, 30000)
+  check('G3 时间调回来之后重新同步到内容，不用重新配对', CONTENT.test(t) && !/配对这台手机/.test(t))
 
   // ---- I 决策日志读真数据；解锁门的通过路径（给模拟器设一个锁屏密码，结束时清掉） ----
   writeFileSync(ctlPath, 'export') // 让网关把刚才的记录导出进新的一份快照
@@ -306,18 +317,20 @@ try {
     await sleep(500)
     sh('input keyevent 66')
   }
-  await waitText(/合并 \d+ 条/, 30000)
-  await tap('决策')
+  await waitText(CONTENT, 30000)
+  await tap('记录')
   await sleep(2500)
   if (promptUp()) {
     sh(`input text ${PIN}`)
     await sleep(500)
     sh('input keyevent 66')
   }
-  t = await waitText(/来源：/, 20000)
-  check('I1 设了锁屏密码并输对之后，决策日志显示出来', /来源：主链加网关日志/.test(t), (/(\d\d-\d\d 到[^\n]*)/.exec(t) ?? [])[1] ?? t.slice(0, 80))
-  check('I2 决策日志没有示例数据的标记，二乘二表写的是服务器的说明', !/示例数据/.test(t) && /不给 0/.test(t))
-  check('I3 重新导出之后，刚才在手机上记的那几条出现在决策日志里（late）', /已记录 [1-9]\d* · 结果可见前 \d+ · late [1-9]/.test(t), (/(待决定 \d+ · 已记录[^\n（]*)/.exec(t) ?? [])[1] ?? '')
+  // 第二轮起决策日志是按天的时间线：每天一行“N 条 · 按时”或“N 条 · M 条结果可见后”，没有记录的写“没有记录”。
+  // 来源（“来源：…”）收进页脚的 ⓘ，不在页面上；二乘二表不再显示（W4）
+  t = await waitText(/\d+ 条 · |没有记录/, 20000)
+  check('I1 设了锁屏密码并输对之后，决策日志显示出来', /\d+ 条 · |没有记录/.test(t) && !/需要解锁|没有设置锁屏密码或指纹/.test(t), t.replace(/\s+/g, ' ').slice(0, 80))
+  check('I2 决策日志没有示例数据的标记', !/示例/.test(t))
+  check('I3 重新导出之后，刚才在手机上补记的那几条出现在决策日志里（结果可见后）', /[1-9]\d* 条结果可见后/.test(t), (/([1-9]\d* 条结果可见后)/.exec(t) ?? [])[1] ?? '')
   check('I4 决策日志页的窗口带 SECURE', secureFlag() === true)
   await tap('今日')
   sh(`locksettings clear --old ${PIN}`)
@@ -329,13 +342,14 @@ try {
   await restart()
   t = await waitText(/这台设备已被吊销|配对这台手机/, 20000)
   check('H0 被吊销后回到的配对页，窗口也带 SECURE（Judge C3）', secureFlag() === true)
-  check('H1 吊销后回到配对页，并写明已清空', /配对这台手机/.test(t) && /已被吊销/.test(t) && !/合并 \d+ 条/.test(t))
+  check('H1 吊销后回到配对页，并写明已清空', /配对这台手机/.test(t) && /已被吊销/.test(t) && !CONTENT.test(t))
   check('H2 vault 目录清空', vault().length === 0, vault().join(' ') || '空')
   await restart()
   t = await waitText(/配对这台手机/, 10000)
-  check('H3 再重开仍是未配对，没有任何旧内容', /配对这台手机/.test(t) && !/合并 \d+ 条/.test(t))
+  check('H3 再重开仍是未配对，没有任何旧内容', /配对这台手机/.test(t) && !CONTENT.test(t))
 } catch (e) {
-  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+  if (e instanceof WrongPackage) wrongPackage = e
+  else check('脚本中途出错', false, String(e && e.message ? e.message : e))
 } finally {
   try {
     if (pinSet) sh(`locksettings clear --old ${PIN}`)
@@ -348,6 +362,10 @@ try {
   }
 }
 
+if (wrongPackage) {
+  console.error(wrongPackage.message)
+  process.exit(2)
+}
 const bad = results.filter((r) => !r.ok)
 console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
 process.exit(bad.length === 0 ? 0 : 1)

@@ -16,6 +16,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { WrongPackage, assertApkKind, assertEmulator } from './emulator_guard.mjs'
 
 const args = process.argv.slice(2)
 const opt = (n) => {
@@ -30,10 +31,9 @@ const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
 
-if (!serial || !serial.startsWith('emulator-')) {
-  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
-  process.exit(2)
-}
+// D29：只在模拟器上跑（序列号、已连接、ro.kernel.qemu 或 ro.boot.qemu 为 1）；用联网测试包，不用示例测试包
+assertEmulator(ADB, serial)
+assertApkKind(apk, 'live')
 for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
   if (!p || !existsSync(p)) {
     console.error(`${n} 没有给，或者文件不存在`)
@@ -93,6 +93,8 @@ const wslCount = (file) => {
 const winPath = (wsl) => infoPath.replace(/\/tmp\/[^/]+$/, '') + wsl
 
 const results = []
+/** D29：装错了测试包（示例包）。收尾之后以退出码 2 结束 */
+let wrongPackage = null
 function check(name, ok, detail = '') {
   results.push({ name, ok })
   console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
@@ -125,6 +127,12 @@ try {
   sh('svc data enable')
   sh(`am start -n ${ACT}`)
   let t = await waitText(/配对这台手机/)
+
+  // D29、S12：先确认装的是联网测试包。示例测试包打开就是示例数据，这里不该看到任何“示例”
+  if (/示例/.test(t)) {
+    // 抛出去，让下面的 finally 照常收尾（恢复网络、时钟、卸载等），收尾之后以退出码 2 结束
+    throw new WrongPackage('屏幕上有“示例”：装的不是联网测试包（npm run build 之后 cap sync 再打的调试包）。')
+  }
   writeFileSync(ctlPath, 'paircode')
   await sleep(2500)
   const i0 = info()
@@ -146,7 +154,8 @@ try {
   t = await tryPair(code, /联系不上/)
   check('T3 断网：提示联系不上家里的电脑，不说证书', /联系不上家里的电脑/.test(t) && !/证书/.test(t), (/(联系不上[^\n]*)/.exec(t) ?? [])[1] ?? t.replace(/\s+/g, ' ').slice(0, 120))
 } catch (e) {
-  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+  if (e instanceof WrongPackage) wrongPackage = e
+  else check('脚本中途出错', false, String(e && e.message ? e.message : e))
 } finally {
   try {
     sh('svc wifi enable')
@@ -158,6 +167,10 @@ try {
   }
 }
 
+if (wrongPackage) {
+  console.error(wrongPackage.message)
+  process.exit(2)
+}
 const bad = results.filter((r) => !r.ok)
 console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
 process.exit(bad.length === 0 ? 0 : 1)

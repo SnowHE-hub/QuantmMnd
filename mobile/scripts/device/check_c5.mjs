@@ -3,13 +3,14 @@
 //
 // 核对的内容：
 //   P 配对之后同步到内容
-//   K 今日 › 候选：有固定声明，合成分旁写"等权占位，未经验证"；点第一只进个股详情，顶部固定声明，三层"什么能证明这是错的"都在
-//   S 裁判：记分牌有固定声明，档位空着并写原因，列出没有机器可读来源的对象
-//   R 决策 › 对账：20 格；复盘：缺失并写原因
-//   H 账本 › 我的持仓：设锁屏密码并输对之后显示比例版五列；窗口带 SECURE；vault 里多了 holdings.bin 且是密文
+//   K 今日 › 候选：有固定声明，行上不写“等权占位”；点第一只进个股详情，顶部固定声明，“什么能证明这是错的”各层都在
+//   S 记分：记分牌有固定声明，档位空着并写原因，列出没有机器可读来源的对象
+//   R 记录 › 对账：20 格（第二轮起没有复盘页）
+//   H 持仓 › 我的持仓：设锁屏密码并输对之后显示持仓五列；窗口带 SECURE；vault 里多了 holdings.bin 且是密文
 //   H2 电脑上的比例版没了（相当于电脑重启）：再同步之后按缺失显示原因
 //   H3 进程活着、断网、时间拨快 25 小时：再显示时持仓内容消失，holdings.bin 删掉
-// 任何一项不符，退出码为 1。只接受以 emulator- 开头的序列号，不对真机运行。结束时清掉锁屏密码、恢复自动对时和网络。
+// 任何一项不符，退出码为 1。D29：只在模拟器上跑（序列号以 emulator- 开头，ro.kernel.qemu 或 ro.boot.qemu 为 1），
+// 用联网测试包；装的是示例测试包就退出码 2。结束时清掉锁屏密码、恢复自动对时和网络。
 //
 // 用法：
 //   node scripts/device/check_c5.mjs --serial emulator-5554 --apk <调试包> \
@@ -17,6 +18,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { WrongPackage, assertApkKind, assertEmulator } from './emulator_guard.mjs'
 
 const args = process.argv.slice(2)
 const opt = (n) => {
@@ -33,10 +35,9 @@ const ADB = opt('--adb') ?? 'D:/Android/Sdk/platform-tools/adb.exe'
 const PKG = 'app.qmm.client.dev'
 const ACT = `${PKG}/app.qmm.client.MainActivity`
 
-if (!serial || !serial.startsWith('emulator-')) {
-  console.error('要用 --serial 指明一台模拟器（序列号以 emulator- 开头）。这个脚本不对真机运行。')
-  process.exit(2)
-}
+// D29：只在模拟器上跑（序列号、已连接、ro.kernel.qemu 或 ro.boot.qemu 为 1）；用联网测试包，不用示例测试包
+assertEmulator(ADB, serial)
+assertApkKind(apk, 'live')
 for (const [n, p] of [['--apk', apk], ['--info', infoPath], ['--ctl', ctlPath]]) {
   if (!p || !existsSync(p)) {
     console.error(`${n} 没有给，或者文件不存在`)
@@ -69,6 +70,9 @@ function screenText() {
   }
 }
 const allText = () => screenText().map((n) => n.text).join('\n')
+// 批次 3：今日页有内容的标志。第二轮起没有“合并 N 条”这句；概览卡写“项待决定”，下面是“需要你决定”或“今天没有需要你做的事”，
+// 数据不是今天的时候小标题写“MM-DD 的待决定（不是今天的）”或“MM-DD 没有待决定的事”
+const CONTENT = /项待决定|需要你决定|今天没有需要你做的事|的待决定（不是今天的）|没有待决定的事/
 async function waitText(re, ms = 20000) {
   const end = Date.now() + ms
   let t = ''
@@ -157,6 +161,8 @@ function restoreClock() {
 }
 
 const results = []
+/** D29：装错了测试包（示例包）。收尾之后以退出码 2 结束 */
+let wrongPackage = null
 function check(name, ok, detail = '') {
   results.push({ name, ok })
   console.log(`${ok ? '符合' : '不符'}  ${name}${detail ? '：' + detail : ''}`)
@@ -178,6 +184,12 @@ try {
 
   // ---- P 配对 ----
   let t = await waitText(/配对这台手机/)
+
+  // D29、S12：先确认装的是联网测试包。示例测试包打开就是示例数据，这里不该看到任何“示例”
+  if (/示例/.test(t)) {
+    // 抛出去，让下面的 finally 照常收尾（恢复网络、时钟、卸载等），收尾之后以退出码 2 结束
+    throw new WrongPackage('屏幕上有“示例”：装的不是联网测试包（npm run build 之后 cap sync 再打的调试包）。')
+  }
   writeFileSync(ctlPath, 'paircode')
   await sleep(2500)
   const code = info().pairing_code_live
@@ -190,43 +202,51 @@ try {
   sh('input keyevent 4')
   await sleep(600)
   await tap('配对')
-  t = await waitText(/合并 \d+ 条/, 30000)
-  check('P1 配对后经原生 HTTPS 同步到内容', /合并 \d+ 条/.test(t))
+  t = await waitText(CONTENT, 30000)
+  check('P1 配对后经原生 HTTPS 同步到内容', CONTENT.test(t))
 
   // ---- K 候选和个股详情 ----
   await tap('候选')
   t = await waitText(/盘前候选/, 8000)
   check('K1 候选页有固定声明', /没有任何前瞻证据/.test(t))
-  await scrollTo(/^1\. /)
   t = allText()
-  check('K2 候选的合成分旁写"等权占位，未经验证"', /等权占位，未经验证/.test(t))
-  await tap('1. ', 'first', true)
-  t = await waitText(/个股详情/, 8000)
-  check('K3 点进个股详情，顶部有固定声明', /个股详情/.test(t) && /没有任何前瞻证据/.test(t))
-  check('K4 先显示"为什么在名单上"', /一、为什么在名单上/.test(t))
-  await scrollTo(/三、什么能证明这是错的/)
-  await scrollTo(/价位层/)
+  // 第二轮起“未经验证”只在候选页页头的 ⓘ 弹层里说一次，行上不再写；“等权占位”是界面禁词（规格 4.14.2）
+  check('K2 候选行上不再写“等权占位”', !/等权占位/.test(t))
+  // 第二轮起候选行不带“1. ”编号：点第一只写着代码的那一行
+  {
+    const row = screenText().find((n) => /\d{6}\.(SH|SZ|BJ)/.test(n.text) && n.y > 0)
+    if (!row) throw new Error('候选页上找不到带代码的行')
+    sh(`input tap ${Math.round(row.x)} ${Math.round(row.y)}`)
+    await sleep(1500)
+  }
+  // 个股详情页上没有“个股详情”四个字（顶栏是返回按钮加股票名）；看小标题“为什么在名单上”
+  t = await waitText(/为什么在名单上/, 8000)
+  check('K3 点进个股详情，顶部有固定声明', /为什么在名单上/.test(t) && /没有任何前瞻证据/.test(t))
+  check('K4 先显示"为什么在名单上"', /为什么在名单上/.test(t))
+  await scrollTo(/什么能证明这是错的/)
+  await scrollTo(/这只股票/)
   t = allText()
-  check('K5 "什么能证明这是错的"三层都在，价位层为空时写原因', /系统层/.test(t) && /个股层/.test(t) && /价位层只在持仓诊断里有/.test(t))
-  await tap('返回') // 个股详情的返回按钮（data-testid=stock-back）：C10 起是图标加"返回"两个字
+  // 第二轮起两层的标题是“系统层面”“这只股票”
+  check('K5 "什么能证明这是错的"的各层都在', /系统层面/.test(t) && /这只股票/.test(t))
+  // 返回：用系统返回键（D28：返回键先退出个股详情），顶栏返回按钮只有图标、读屏名“返回”
+  sh('input keyevent 4')
+  await sleep(1200)
 
   // ---- S 记分牌 ----
-  await tap('裁判')
+  await tap('记分')
   t = await waitText(/记分牌/, 8000)
   check('S1 记分牌有固定声明', /没有任何前瞻证据/.test(t))
-  await scrollTo(/空着：档位由判定报告给出/)
+  // 第二轮起档位、前瞻数都空着时合成一句“首个看点之前没有前瞻数。”（“空着：”是界面禁词）
+  await scrollTo(/首个看点之前没有前瞻数/)
   t = allText()
-  check('S2 档位空着并写原因', /空着：档位由判定报告给出/.test(t))
+  check('S2 档位空着并写原因', /首个看点之前没有前瞻数/.test(t))
   await scrollTo(/没有机器可读来源的对象/)
   await scrollTo(/态势 v4/)
   t = allText()
   check('S3 列出没有机器可读来源的对象', /态势 v4/.test(t))
 
-  // ---- R 对账和复盘 ----
+  // ---- R2 复盘：第二轮起导航里没有复盘页了（今日只剩 待办 / 候选），这一条去掉 ----
   await tap('今日')
-  await tap('复盘')
-  t = await waitText(/复盘没有导出/, 8000)
-  check('R2 复盘按缺失写原因', /复盘没有导出/.test(t))
 
   // ---- H 我的持仓（要设锁屏密码才能过解锁门） ----
   sh(`locksettings set-pin ${PIN}`)
@@ -234,7 +254,7 @@ try {
   await restart()
   // D16（主控裁决补充三）：网关有金额时，今日页的总市值默认藏着（****），打开应用不用先确认是本人；
   // 点"眼睛"才算个人内容：这时要用锁屏密码确认，确认之后才显示；再点一次藏回去。
-  await waitText(/合并 \d+ 条/, 30000)
+  await waitText(CONTENT, 30000)
   if (amountsOn) {
     const promptUp = () => /BiometricPrompt/.test(sh('dumpsys window | grep mCurrentFocus; true'))
     // 眼睛按钮的无障碍名在 text 或 content-desc 里（WebView 版本不同位置不同），两处都看
@@ -285,7 +305,7 @@ try {
     t = allText()
     check('H0c 再点眼睛藏回去：又是 ****', MASKED.test(t) && !SHOWN.test(t) && eyeButton('显示金额') !== null)
   }
-  await tap('账本')
+  await tap('持仓')
   await tap('我的持仓')
   await sleep(2500)
   // 金额那一步已经确认过（管 5 分钟）时不会再问；只有系统的确认框出来了才输密码
@@ -333,24 +353,25 @@ try {
   }
 
   // 决策 › 对账（对账不是个人层，不用再输密码；这时已经解锁过了，也无所谓）
-  await tap('决策')
+  await tap('记录')
   await sleep(1500)
   await tap('对账')
-  t = await waitText(/按时 \d+ \/ 20/, 8000)
-  check('R1 对账：最近 20 个交易日，汇总"按时 N / 20"', /按时 \d+ \/ 20/.test(t), (/(按时 \d+ \/ 20)/.exec(t) ?? [])[1] ?? '')
+  // 第二轮起汇总写成大字“N / 20”加“天按时”两段
+  t = await waitText(/天按时/, 8000)
+  check('R1 对账：最近 20 个交易日，汇总"N / 20 天按时"', /\d+ \/ 20/.test(t) && /天按时/.test(t), (/(\d+ \/ 20)/.exec(t) ?? [])[1] ?? '')
 
   // ---- H2 电脑上的比例版没了，再同步 ----
   writeFileSync(ctlPath, 'holdings_gone')
   await sleep(2000)
   check('H2a 同步做完', await syncNowAndWait())
-  await tap('账本')
+  await tap('持仓')
   await tap('我的持仓')
   t = await waitText(/还没有生成/, 15000)
-  check('H2 电脑上没有比例版（相当于重启后还没生成）：按缺失写原因', /持仓比例版还没有生成/.test(t) && !/600000\.SH/.test(t))
+  check('H2 电脑上没有持仓（相当于重启后还没生成）：按缺失写原因', /还没有生成/.test(t) && !/600000\.SH/.test(t))
   writeFileSync(ctlPath, 'holdings')
   await sleep(3000)
   check('H2c 再同步做完', await syncNowAndWait())
-  await tap('账本')
+  await tap('持仓')
   await tap('我的持仓')
   t = await waitText(/600000\.SH/, 15000)
   check('H2b 重新生成之后再同步：又显示出来', /600000\.SH/.test(t))
@@ -371,14 +392,15 @@ try {
     await sleep(500)
     sh('input keyevent 66')
   }
-  t = await waitText(/持仓比例版|缓存/, 20000)
+  t = await waitText(/超过 24 小时|缓存|没有持仓/, 20000)
   const pid1 = sh(`pidof ${PKG}; true`).trim()
   check('H3a 进程没有重启', pid0 !== '' && pid0 === pid1, `${pid0} → ${pid1}`)
   check('H3b 过了 25 小时：持仓内容消失', !/600000\.SH/.test(t), t.replace(/\s+/g, ' ').slice(0, 160))
   await sleep(1500)
   check('H3c holdings.bin 已经删掉', !vault().includes('holdings.bin'), vault().join(' '))
 } catch (e) {
-  check('脚本中途出错', false, String(e && e.message ? e.message : e))
+  if (e instanceof WrongPackage) wrongPackage = e
+  else check('脚本中途出错', false, String(e && e.message ? e.message : e))
 } finally {
   try {
     if (pinSet) sh(`locksettings clear --old ${PIN}`)
@@ -391,6 +413,10 @@ try {
   }
 }
 
+if (wrongPackage) {
+  console.error(wrongPackage.message)
+  process.exit(2)
+}
 const bad = results.filter((r) => !r.ok)
 console.log(bad.length === 0 ? `结果：${results.length} 项全部符合` : `结果：${results.length} 项里 ${bad.length} 项不符`)
 process.exit(bad.length === 0 ? 0 : 1)
