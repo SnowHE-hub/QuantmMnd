@@ -552,7 +552,7 @@ function chartBlock<T>(x: unknown, note: unknown, check: Check, path: string): C
 }
 
 /**
- * 主控 D26：序列块自带的交易日序号 td。合规 = 数组、与 dates 等长、全是整数、第一个是 0、严格递增。
+ * 主控 D26：序列块自带的交易日序号 td。合规 = 数组、与 dates 等长、全是整数、第一个是 0、严格递增、最后一项不超过 100000（P3-31）。
  * 合规返回它；没有或不合规返回 null（不合规只丢掉 td，块照收，横轴退回 D24 的日历或下标等距）
  */
 export function tdOf(td: unknown, n: number): number[] | null {
@@ -562,6 +562,8 @@ export function tdOf(td: unknown, n: number): number[] | null {
     if (typeof v !== 'number' || !Number.isInteger(v)) return null
     if (i === 0 ? v !== 0 : !(v > (td[i - 1] as number))) return null
   }
+  // P3-31：上限和块里其他计数一样，最后一项（最大）不超过 100000
+  if ((td[n - 1] as number) > 100000) return null
   return td as number[]
 }
 

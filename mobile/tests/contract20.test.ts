@@ -353,12 +353,17 @@ describe('主控 D26：序列块自带的交易日序号 td（不合规只丢 td
     p.td = goodTd(p.dates.length)
     expect(stockPricesOf(stockHost(p) as unknown as StockDoc).block!.td).toEqual(goodTd(p.dates.length))
     expect(tdOf([0, 2, 5], 3)).toEqual([0, 2, 5])
+    expect(tdOf([0, 2, 100000], 3)).toEqual([0, 2, 100000])
   })
   it('没有 td：块里也没有', () => {
     expect(paperSeriesOf(paperHost(series()) as unknown as PaperSummary).block!.td).toBeUndefined()
   })
   const BAD: [string, (n: number) => unknown][] = [
-    ['长度不等', (n) => goodTd(n - 1)],
+    ['长度不等（少一个）', (n) => goodTd(n - 1)],
+    // P3-32：多一个。去掉长度检查后，少一个的样例仍会因为读到 undefined 被拒，多一个的才会被误收
+    ['长度不等（多一个）', (n) => goodTd(n + 1)],
+    // P3-31：最后一项超过 100000
+    ['最后一项超过 100000', (n) => [...goodTd(n - 1), 100001]],
     ['不从 0 开始', (n) => goodTd(n).map((v) => v + 1)],
     ['不严格递增（有相等的）', (n) => goodTd(n).map((v, i) => (i === 2 ? 1 : v))],
     ['有小数', (n) => goodTd(n).map((v, i) => (i === 3 ? 2.5 : v))],
