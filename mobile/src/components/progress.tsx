@@ -91,8 +91,9 @@ export function ProgressTrack({ object, p, year }: { object: string; p: ScorePro
                 )
               })}
               {p.min_periods <= p.total ? (
-                <span data-testid="progress-min" className="absolute top-0 -translate-x-1/2 text-micro text-faint" style={{ left: pct(p.min_periods, p.total), marginTop: 30 }}>
-                  ◇{p.min_periods}
+                // 最少期数：和看点的期数写在同一行（规格 5.5 的示意），菱形在它正上方
+                <span data-testid="progress-min" className="pointer-events-none absolute top-0 -translate-x-1/2 text-micro text-faint" style={{ left: pct(p.min_periods, p.total) }}>
+                  {p.min_periods}
                 </span>
               ) : null}
             </div>
