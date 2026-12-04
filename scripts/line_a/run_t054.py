@@ -24,7 +24,11 @@ SETS = {"holdout4": (20261029, ["2023-07-10", "2024-07-10", "2025-03-10", "2026-
         # 留出集 6（10-24 登记 S6 时新抽；S6 的设计看过留出集 5 上 S5 的覆盖面）
         "holdout6": (20261103, ["2023-11-16", "2024-10-17", "2025-08-14", "2026-08-18"]),
         # 留出集 7（10-26 登记 D2R2 时新抽；D2R2 的设计看过留出集 5 上 D2R 的错误）
-        "holdout7": (20261107, ["2024-02-22", "2024-06-19", "2025-11-19", "2026-05-21"])}
+        "holdout7": (20261107, ["2024-02-22", "2024-06-19", "2025-11-19", "2026-05-21"]),
+        # 留出集 9（12-04 登记 D3 时新抽，120 个案例）：键清单由 scripts/line_a/t054_d3/holdout9.py 构造（抽样前去掉
+        # 120 天内在训练数据里出现过的股票，所以不能用 sample_cases 重抽），这里直接读已提交的键清单
+        "holdout9": (20261204, None)}
+HOLDOUT9_KEYS = REPO / "docs/work/evidence/T-054/d3/holdout9_cases.json"
 ARMS = {"R": ("deepseek", frozenset()), "S1": ("local", frozenset()), "S2": ("local", frozenset({"compact"})),
         "S3": ("local", frozenset({"compact", "repair"})), "S4": ("local", frozenset({"compact", "repair", "prefill"})),
         "S5": ("local", frozenset({"compact", "repair", "render"})),
@@ -53,7 +57,12 @@ def main() -> None:
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     seed, as_ofs = SETS[a.set]
-    cases = sample_cases(a.lake, as_ofs, per_date=10, seed=seed)
+    if a.set == "holdout9":
+        import pandas as pd
+        cases = pd.DataFrame(json.loads(HOLDOUT9_KEYS.read_text(encoding="utf-8")))
+        as_ofs = sorted(set(cases["as_of"]))
+    else:
+        cases = sample_cases(a.lake, as_ofs, per_date=10, seed=seed)
     (a.out / "cases.json").write_text(cases.to_json(orient="records", force_ascii=False), encoding="utf-8")
     if a.limit:
         cases = cases.head(a.limit)

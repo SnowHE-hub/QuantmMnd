@@ -1,0 +1,13 @@
+# T-054 D3 Colab 依赖。版本对齐本机 qm-gpu 环境（2026-12-04 pip list 实测），不是 Colab 默认版本。
+# torch 用 Colab 自带的（本机 2.11.0+cu128），不重装，版本写进 env.json。
+# 装不上、或装完版本不对：d3_cloud.env_report 会停下来；不要换版本继续，把报错发回来。
+transformers==5.8.0
+peft==0.19.1
+accelerate==1.13.0
+tokenizers==0.22.2
+safetensors==0.7.0
+einops==0.8.1
+# 下面两个在 notebook 第 2 格用 --no-deps 单独装（Qwen3.5 线性注意力层的内核；不装的话长序列显存大很多）：
+#   flash-linear-attention==0.5.2  sha256:dcf405d81f5426393b59037097aa700d0f4a841465d5028d5aa543f4502f2400
+#   fla-core==0.5.2                sha256:5e830c85bad3d0d34677f98ac7074d08687a3756f0f0499d95ceb96eb6920761
+# 不装 bitsandbytes：D3 不做 4-bit 量化。
