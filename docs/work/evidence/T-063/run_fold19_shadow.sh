@@ -3,6 +3,7 @@
 # 本脚本不停任何服务、不杀任何进程、不改 crontab。
 # 用法：run_fold19_shadow.sh snap <before|after>     记录状态到 docs/work/evidence/T-063/state_<tag>.txt 等
 #       run_fold19_shadow.sh train <单元名> [阶段]    例：train ens19-train all；续跑换一个单元名（日志不覆盖）
+#       run_fold19_shadow.sh loop [起始序号]             退出码 75 时自动续跑（单元名 ens19-train-r<i>）
 #       run_fold19_shadow.sh diff                      比较 before / after
 set -u
 REPO=/home/lenovo/projects/qm-t035-ens19
@@ -39,6 +40,22 @@ case "$1" in
   train)
     name=$2; stage=${3:-all}
     bash /home/lenovo/c3_scratch/heavy_run.sh "$name" 6G "cd $REPO && export PYTHONPATH=. WRITE_MODE=parquet_only PYTHONDONTWRITEBYTECODE=1 && $PY docs/work/evidence/T-063/train_fold19_shadow.py $ROOT --stage $stage --evidence $EV"
+    ;;
+  loop)
+    # 续跑循环（同 T-030 run_queue.sh 的做法）：退出码 75 = 内存守卫让路或 heavy_run 等待超时 → 等 4 分钟后换一个单元名重跑同一条命令，
+    # 从台账 / checkpoint 续跑；其他非零退出码停下等人看。悉尼时间 23:15 之后或 00:00–05:00 不再发起新的尝试。
+    i=${2:-1}; LOOPLOG=$EV/loop.log
+    while [ "$i" -le 40 ]; do
+      hm=$(TZ=Australia/Sydney date +%H%M)
+      if [ "$hm" -ge 2315 ] || [ "$hm" -lt 0500 ]; then echo "$(date '+%F %T') stop: outside the allowed window" >> "$LOOPLOG"; exit 3; fi
+      echo "$(date '+%F %T') attempt $i start" >> "$LOOPLOG"
+      bash "$0" train "ens19-train-r$i" all; rc=$?
+      echo "$(date '+%F %T') attempt $i rc=$rc" >> "$LOOPLOG"
+      [ $rc -eq 0 ] && exit 0
+      [ $rc -ne 75 ] && exit $rc
+      i=$((i + 1)); sleep 240
+    done
+    exit 4
     ;;
   diff)
     echo "prod bundles before/after:"; cmp "$EV/prod_bundles_before.sha256" "$EV/prod_bundles_after.sha256" && echo IDENTICAL
