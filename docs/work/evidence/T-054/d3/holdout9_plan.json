@@ -1,0 +1,385 @@
+{
+ "set": "holdout9",
+ "seed": 20261204,
+ "per_date": 10,
+ "n_cases": 120,
+ "as_ofs": [
+  "2023-06-29",
+  "2023-11-23",
+  "2024-01-10",
+  "2024-07-17",
+  "2024-10-28",
+  "2025-04-02",
+  "2026-01-23",
+  "2026-04-28",
+  "2026-10-15",
+  "2026-11-03",
+  "2026-11-11",
+  "2026-11-18"
+ ],
+ "early": {
+  "window": [
+   "20230103",
+   "20260928"
+  ],
+  "n": 8,
+  "dates": [
+   "20230629",
+   "20231123",
+   "20240110",
+   "20240717",
+   "20241028",
+   "20250402",
+   "20260123",
+   "20260428"
+  ]
+ },
+ "late": {
+  "window": [
+   "20261009",
+   "20261120"
+  ],
+  "n": 4,
+  "dates": [
+   "20261015",
+   "20261103",
+   "20261111",
+   "20261118"
+  ]
+ },
+ "min_gap_days": 7,
+ "near_days": 120,
+ "boards": {
+  "MAIN": 72,
+  "CHINEXT": 24,
+  "STAR": 24
+ },
+ "tickers_unique": 117,
+ "stock_basic": "stock_basic_full_merged_20261202.parquet",
+ "trade_cal": "trade_cal_sse.parquet",
+ "trade_cal_last_day": "20261202",
+ "n_prior_set_dates": 65,
+ "n_distill_dates": 49,
+ "pool_tickers_dropped_near_train_by_date": {
+  "20230629": 39,
+  "20231123": 59,
+  "20240110": 49,
+  "20240717": 30,
+  "20241028": 40,
+  "20250402": 40,
+  "20260123": 40,
+  "20260428": 50,
+  "20261015": 20,
+  "20261103": 10,
+  "20261111": 10,
+  "20261118": 10
+ },
+ "overlap": {
+  "train+dev": {
+   "n_keys": 452,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 7
+  },
+  "a1_v1_20261021": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "a1_v1prompt_heldout_20261021": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "a1_v2_dev_20261021": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "a1_v2_heldout_20261021": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "holdout8": {
+   "n_keys": 1200,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 4,
+   "min_days_to_date": 7
+  },
+  "t051_B_holdout2": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "t051_B_holdout2_aborted_trunc": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "t051_L31_holdout3": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 8
+  },
+  "t051_L31_holdout3_aborted_cuda_crash_0411": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 8
+  },
+  "t051_L_holdout2": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "t051_V31_holdout3": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 8
+  },
+  "t051_V_holdout2": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "t051_V_holdout2_aborted_trunc": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 13
+  },
+  "t051_V_holdout3": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 8
+  },
+  "t054_D2R2_holdout7": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 23
+  },
+  "t054_D2R_holdout5": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 24
+  },
+  "t054_D2_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_R_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_R_holdout5": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 24
+  },
+  "t054_R_holdout6": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 7
+  },
+  "t054_R_holdout7": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 23
+  },
+  "t054_S1_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_S1_holdout4_aborted_maxtok32k": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_S2_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_S3_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_S4_holdout4": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 1,
+   "min_days_to_date": 7
+  },
+  "t054_S4_holdout5": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 24
+  },
+  "t054_S5_holdout5": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 24
+  },
+  "t054_S6_holdout6": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 7
+  },
+  "x10_d1_perturb_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x10_d2_closedbook_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x7_local_heldout_20261023": {
+   "n_keys": 21,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x7_local_v11_heldout_20261023": {
+   "n_keys": 20,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 48
+  },
+  "x7_local_v12_heldout_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x7_loop_heldout_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x7b_local_single_heldout_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  },
+  "x8_single_heldout_20261023": {
+   "n_keys": 40,
+   "case_id": 0,
+   "ticker_as_of": 0,
+   "as_of": 0,
+   "same_ticker_within_120d": 0,
+   "min_days_to_date": 14
+  }
+ },
+ "cases_sha256": "51e1968fd5bcc274da6154a905594975a1b92123a04fc3ed6b06466c2623e4a0",
+ "built_utc": "2026-12-04T03:22:02+00:00"
+}
