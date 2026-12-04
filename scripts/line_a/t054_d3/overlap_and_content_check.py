@@ -99,6 +99,8 @@ def main() -> None:
         if p.name in ("train.jsonl", "dev.jsonl"):
             continue
         txt = p.read_text(encoding="utf-8")
+        if p.suffix == ".ipynb":                         # 扫描各格的源码，不扫原始 JSON（其中 "try:\n" 的转义会被当成盘符路径）
+            txt = "\n".join("".join(c["source"]) for c in json.loads(txt)["cells"])
         for k, pat in CODE_HARD.items():
             hits = re.findall(pat, txt, re.I)
             print(f"  {p.name:<26} {k}: {len(hits)}", sorted(set(hits))[:5] if hits else "")
