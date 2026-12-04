@@ -1,0 +1,70 @@
+# overlap_and_content_check.py --stage (upload set), 2026-12-04 14:25:22 AEDT, code 11ebb51
+== 1. 要上传的文件
+  code/d3_cloud.py                        31874 B  1253b847e1df09671479715dceceb57d104a04223d3dcfb9bfa101752f1445fe
+  code/requirements_colab.txt               844 B  030254382e7c831879f47742834e4d53cab2b6cb7e0fb10df447446a06421e97
+  code/t054_d3_colab.ipynb                 5544 B  0a198e47d1b460ab38945af252be3c274ba6fff0b27cf2ed60448fb748e6f476
+  pack/dev.jsonl                        1143764 B  37b7747da86f9b5285d53509e69d6c94910f786037f49d0dee24a3b9511bb957
+  pack/manifest.json                      70062 B  32aa9f390591a9a28da2747880eed8d67677fc2bdce12306f197fb5ce1ca5960
+  pack/train.jsonl                     12118079 B  71953f92ed75760e4f87b130cf13c9e63e3a703a365055c2bf2fdee82c2ce76b
+  合计 13370167 B
+== 2. train / dev 内容
+  train.jsonl: rows 412 | fields ok True | roles {'system+user': 412} | as_of 45 | tickers 393
+  dev.jsonl: rows 40 | fields ok True | roles {'system+user': 40} | as_of 4 | tickers 40
+  dup case_id 0 | dup (ticker, as_of) 0
+  证据来源（含该前缀的行数）: {'tushare:balancesheet': 452, 'tushare:cashflow': 452, 'tushare:income': 452, 'tushare:fina_indicator_full': 452, 'tushare:disclosure_date': 452, 'tushare:fina_audit': 451, 'tushare:pledge_stat': 402, 'tushare:forecast': 331, 'tushare:express': 141}
+  SCAN[硬] 持仓/仓位: hits 0 
+  SCAN[硬] 账本/ledger: hits 0 
+  SCAN[硬] 成本/买入价: hits 0 
+  SCAN[硬] 密钥: hits 0 
+  SCAN[硬] 长十六进制串: hits 0 
+  SCAN[硬] 路径/用户名: hits 0 
+  SCAN[硬] 邮箱: hits 0 
+  SCAN[硬] URL: hits 0 
+  SCAN[软] 密码: hits 12 [('础设施安全保护、商用密码行业应用、数据安全保', 1), ('企行业市场开拓，加速密码、网络安全、数据安全', 1), ('度融合，积极拓展商用密码行业市场和新技术领域', 1)]
+  SCAN[软] 11位数字: hits 621 [('","value":99999999999.99,"unit"', 89), ('","value":99999999999.99},{"cla', 66), ('l_assets":99999999999.99,"total', 61)]
+== 3. 代码 / notebook / requirements / manifest
+  d3_cloud.py                密钥: 0 
+  d3_cloud.py                路径/用户名: 0 
+  d3_cloud.py                邮箱: 0 
+  d3_cloud.py                个人/U16/holdout 路径: 0 
+  requirements_colab.txt     密钥: 0 
+  requirements_colab.txt     路径/用户名: 0 
+  requirements_colab.txt     邮箱: 0 
+  requirements_colab.txt     个人/U16/holdout 路径: 0 
+  t054_d3_colab.ipynb        密钥: 0 
+  t054_d3_colab.ipynb        路径/用户名: 0 
+  t054_d3_colab.ipynb        邮箱: 0 
+  t054_d3_colab.ipynb        个人/U16/holdout 路径: 0 
+  manifest.json              密钥: 0 
+  manifest.json              路径/用户名: 0 
+  manifest.json              邮箱: 0 
+  manifest.json              个人/U16/holdout 路径: 0 
+== 4. 与留出集的重叠（只比键）
+  holdout2                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 2
+  holdout3                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  23d | same ticker ≤120d 0
+  holdout4                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  holdout5                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap   8d | same ticker ≤120d 1
+  holdout6                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap   8d | same ticker ≤120d 0
+  holdout7                           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  11d | same ticker ≤120d 1
+  holdout8                           cases  1200 dates  30 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap   1d | same ticker ≤120d 7
+  holdout9                           cases   120 dates  12 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap   7d | same ticker ≤120d 0
+  other:a1_v1_20261021               cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  23d | same ticker ≤120d 3
+  other:a1_v1prompt_heldout_20261021 cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:a1_v2_dev_20261021           cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  23d | same ticker ≤120d 3
+  other:a1_v2_heldout_20261021       cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x10_d1_perturb_20261023      cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x10_d2_closedbook_20261023   cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x7_local_heldout_20261023    cases    21 dates   3 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 0
+  other:x7_local_v11_heldout_20261023 cases    20 dates   2 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  25d | same ticker ≤120d 0
+  other:x7_local_v12_heldout_20261023 cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x7_loop_heldout_20261023     cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x7b_local_single_heldout_20261023 cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  other:x8_single_heldout_20261023   cases    40 dates   4 | case_id∩ 0 | (ticker,as_of)∩ 0 | date∩ 0 | min date gap  22d | same ticker ≤120d 1
+  留出集 case_id 出现在 d3_cloud.py: 0
+  留出集 case_id 出现在 requirements_colab.txt: 0
+  留出集 case_id 出现在 t054_d3_colab.ipynb: 0
+  留出集 case_id 出现在 dev.jsonl: 0
+  留出集 case_id 出现在 manifest.json: 0
+  留出集 case_id 出现在 train.jsonl: 0
+== 结论: 通过（硬项全部为 0）
+exit code 0
