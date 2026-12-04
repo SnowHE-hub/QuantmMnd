@@ -1,0 +1,23 @@
+# T-054 D3 Colab pack upload check, 2026-12-04 14:27-14:30 AEDT, gdrive:quantmind_colab/t054_d3
+## local sha256 (staged = checked files)
+1253b847e1df09671479715dceceb57d104a04223d3dcfb9bfa101752f1445fe  ./code/d3_cloud.py
+030254382e7c831879f47742834e4d53cab2b6cb7e0fb10df447446a06421e97  ./code/requirements_colab.txt
+0a198e47d1b460ab38945af252be3c274ba6fff0b27cf2ed60448fb748e6f476  ./code/t054_d3_colab.ipynb
+37b7747da86f9b5285d53509e69d6c94910f786037f49d0dee24a3b9511bb957  ./pack/dev.jsonl
+32aa9f390591a9a28da2747880eed8d67677fc2bdce12306f197fb5ce1ca5960  ./pack/manifest.json
+71953f92ed75760e4f87b130cf13c9e63e3a703a365055c2bf2fdee82c2ce76b  ./pack/train.jsonl
+## sha256 reported by Drive (rclone hashsum sha256)
+1253b847e1df09671479715dceceb57d104a04223d3dcfb9bfa101752f1445fe  code/d3_cloud.py
+030254382e7c831879f47742834e4d53cab2b6cb7e0fb10df447446a06421e97  code/requirements_colab.txt
+0a198e47d1b460ab38945af252be3c274ba6fff0b27cf2ed60448fb748e6f476  code/t054_d3_colab.ipynb
+37b7747da86f9b5285d53509e69d6c94910f786037f49d0dee24a3b9511bb957  pack/dev.jsonl
+32aa9f390591a9a28da2747880eed8d67677fc2bdce12306f197fb5ce1ca5960  pack/manifest.json
+71953f92ed75760e4f87b130cf13c9e63e3a703a365055c2bf2fdee82c2ce76b  pack/train.jsonl
+## sha256 after downloading back
+1253b847e1df09671479715dceceb57d104a04223d3dcfb9bfa101752f1445fe  ./code/d3_cloud.py
+030254382e7c831879f47742834e4d53cab2b6cb7e0fb10df447446a06421e97  ./code/requirements_colab.txt
+0a198e47d1b460ab38945af252be3c274ba6fff0b27cf2ed60448fb748e6f476  ./code/t054_d3_colab.ipynb
+37b7747da86f9b5285d53509e69d6c94910f786037f49d0dee24a3b9511bb957  ./pack/dev.jsonl
+32aa9f390591a9a28da2747880eed8d67677fc2bdce12306f197fb5ce1ca5960  ./pack/manifest.json
+71953f92ed75760e4f87b130cf13c9e63e3a703a365055c2bf2fdee82c2ce76b  ./pack/train.jsonl
+## rclone check --one-way (md5): 0 differences found, 6 matching files
