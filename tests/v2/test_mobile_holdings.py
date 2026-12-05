@@ -10,15 +10,18 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import shm_guard
 from test_mobile_export import _touched
 
 from quantmind.v2.decision_ledger import views as vw
@@ -26,7 +29,7 @@ from quantmind.v2.decision_ledger.chain import Chain
 from quantmind.v2.decision_ledger.timing import Calendar, iso
 from quantmind.v2.holdings.store import HoldingsStore
 from quantmind.v2.memfs import fs_type, on_memory_fs, under_personal
-from quantmind.v2.mobile_holdings import ratio, task
+from quantmind.v2.mobile_holdings import amounts, ratio, task
 from quantmind.v2.mobile_holdings.store_ro import ReadOnlyError, ReadOnlyStore
 
 REPO = Path(__file__).resolve().parents[2]
@@ -51,9 +54,9 @@ def no_personal_dir(monkeypatch):
 @pytest.fixture
 def shm():
     assert fs_type(Path("/dev/shm")) == "tmpfs"
-    d = Path(tempfile.mkdtemp(prefix="qm-b5-test-", dir="/dev/shm"))
+    d = shm_guard.mkdtemp("qm-b5-test-")                                # 测试进程被强杀也会删掉（S2-6）
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    shm_guard.release(d)
 
 
 @pytest.fixture
@@ -106,6 +109,65 @@ def all_output(w) -> bytes:
             if p.is_file() and p.name != ".salt":
                 out += p.read_bytes()
     return out
+
+
+# W23.7：已知的随机字段，只按字段名加整值形状删（整段换成 #）。值多一个、少一个字符，有大写或非十六进制字符，或者字段名不在表里，都不删
+_RANDOM_FIELDS = re.compile(r'"(?:digest|hash|prev_hash|sha256)": ?"[0-9a-f]{64}"'
+                            r'|"key": ?"view:[a-z_]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9a-f]{64}"'
+                            r'|"decision_item_id": ?"pv:[0-9a-f]{16}:[0-9a-f]{16}"'
+                            r'|"recorded_at": ?"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?"')
+# 数字之间的千分位：和 amounts._SEP 同一组。那一组里的 U+00A0、U+2009、U+202F 经 NFKC 都变成空格，所以 NFKC 之后只剩这四个
+_SEP = re.compile(r"(?<=\d)[,_' ](?=\d{3}(?!\d))")
+
+
+def _scrub(text: str) -> str:
+    return _RANDOM_FIELDS.sub("#", text)
+
+
+def leaked(canary: str, blob: bytes) -> bool:
+    """金丝雀在 blob 里出现没有（W23.7，替换 W23.6 的前后边界判断）。
+
+    1. 先删已知的随机字段：随机盐算的摘要和 `key`、`pv:` 编号、sha256、账本行的哈希、真实时钟的 `recorded_at`。
+       这些值每次都不同，纯数字的金丝雀会偶然出现在里面；删完之后剩下的内容每次都一样。
+    2. 再做 NFKC（全角转半角），去掉数字之间的千分位分隔（和产品的边界断言同一组）。
+    3. 最后严格按子串比，所有金丝雀都一样：`v9300`、`600000.SH9300`、`9,300`、`９３００` 都算出现。"""
+    text = _SEP.sub("", unicodedata.normalize("NFKC", _scrub(blob.decode("utf-8", "replace"))))
+    return unicodedata.normalize("NFKC", canary) in text
+
+
+def test_leaked_is_a_strict_substring_after_scrubbing_known_random_fields():
+    """W23.7：已知随机字段里的片段不算；其余一律按子串比，比之前先 NFKC、去千分位。"""
+    h64 = "3cce12e0d8ed6fc41ccd7b60ab350b7fcc3b0c0546120239885a52ca8afdafc9"
+    hexes = [h64[:30] + "9300" + h64[34:], "9300" + h64[4:], h64[:60] + "9300"]
+    assert all(len(h) == 64 and "9300" in h for h in hexes) and "9300" not in h64
+    for h in hexes:                                                     # 已知字段：不算
+        for blob in (f'{{"digest":"{h}"}}', f'"hash":"{h}",', f'"prev_hash":"{h}"', f'{{"sha256": "{h}"}}', f'{{"seq": 1, "hash": "{h}", "n_keys": 1}}',
+                     f'"key":"view:diagnosis_ratio:2026-10-23:{h}"'):
+            assert "9300" in blob and not leaked("9300", blob.encode()), blob
+    for blob in ('{"decision_item_id":"pv:d437930005550324:0123456789abcdef","ticker":"600000.SH"}', '"decision_item_id": "pv:0123456789abcdef:a75adf88b3989300"',
+                 '"recorded_at":"2026-11-20T09:14:05.093001+08:00"', '{"seq": 1, "recorded_at": "2026-11-20T09:14:05.129300+08:00"}',
+                 '"recorded_at":"2026-11-20T09:14:05.129300Z"'):
+        assert "9300" in blob and not leaked("9300", blob.encode()), blob
+    for blob in (f'"digest":"{h64[:59]}9300"', f'"digest":"{h64[:61]}9300"', f'"hash":"{hexes[0].upper()}"', f'"hash":"{hexes[0][:63]}g"',   # 形状不对：不删，算
+                 f'"source":"{hexes[0]}"', f'"sha":"{hexes[1]}"', f'"key":"view:diagnosis_ratio:{hexes[2]}"', '"decision_item_id":"pv:0123456789abcdef:a75adf88b39893000"',
+                 '"recorded_at":"x9300"', '"generated_at":"2026-11-20T09:14:05.093001+08:00"', f'{{"digest":"{h64}","n":9300}}'):
+        assert leaked("9300", blob.encode()), blob
+    for blob in ("x9300", "v9300", " v9300", "shares9300", "600000.SH9300", "S9300.SZ", "9300ab", "0x9300", "9300e2", "a=9300b",   # K1 这一类：紧挨字母也算
+                 '"source":"站长持仓 v9300"', '{"shares": 9300}', '{"shares":9300,', '"9300"', "[9300]", "9300", "9300.0", "持有 9300 股", "9300股", "共9300",
+                 "x=9300;", "-9300", "q 9300\n"):
+        assert leaked("9300", blob.encode("utf-8")), blob
+    fw = "".join(chr(0xFF10 + int(d)) for d in "9300")                 # 全角数字
+    for blob in ("9,300", "9 300", fw, "9" + chr(0xFF0C) + "300", "9" + chr(0x3000) + "300", "9_300", "9'300", "持有 9,300 股", '{"s":"9 300"}', f'"s":"{fw}股"'):
+        assert leaked("9300", blob.encode("utf-8")), ascii(blob)
+    seps = re.search(r"\[(.*?)\]", amounts._SEP.pattern).group(1)     # 产品边界断言认的每一个千分位分隔符，这里都认
+    assert len(seps) == 7
+    for ch in seps:
+        assert leaked("9300", f"9{ch}300".encode()) and leaked("987654", f"987{ch}654.32".encode()), hex(ord(ch))
+    assert leaked("987654", b"987,654.32") and leaked("16180", b'{"pnl": -16,180.33}') and leaked("27.17", "２７．１７".encode())
+    assert leaked("16180", b"161800") and leaked("31400", b"231400") and leaked("9300", b"93000")   # 严格子串：别的数里含着金丝雀也算（W23.7 的代价）
+    assert not leaked("9300", b"93,00") and not leaked("9300", b"9,3000") and not leaked("9300", b'{"shares": 9301}') and not leaked("9300", b"930 0")
+    assert leaked("27.17", b"x27.17y") and leaked("0.0189", b"-0.01890") and leaked("金丝雀", "a金丝雀b".encode())
+    assert not leaked("27.17", h64.encode()) and not leaked("金丝雀", h64.encode())
 
 
 # ---------------------------------------------------------------------------- 开关和目标目录
@@ -176,8 +238,11 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
         {"ticker": "688981.SH", "name": "中芯国际", "weight_pct": None, "holding_days": 13, "action": "分批止盈", "rules": ["R3b_tp_ladder"]}]     # 没有市值的行：占比为空，分母不含它
     assert json.loads(d["page_raw"]) == page and d["page_raw"].encode("utf-8") == vw.page_bytes(page)
     blob = all_output(world) + capsys.readouterr().out.encode("utf-8") + json.dumps(st, ensure_ascii=False).encode("utf-8")
+    rest = _scrub(blob.decode("utf-8", "replace"))                       # W23.7：删完已知随机字段，剩下的每次都一样；产品加了新的随机字段，这里每次都红
+    assert not re.search(r"[0-9A-Fa-f]{16}", rest), re.search(r"[0-9A-Fa-f]{16}", rest).group(0)
+    assert set(re.findall(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+Z-]+", rest)) <= {iso(NOW)}     # 只剩测试固定的时钟
     for c in CANARY:
-        assert c.encode("utf-8") not in blob, c                          # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
+        assert not leaked(c, blob), c                                   # 股数、成本、市值、本金、盈亏、价位、账户名、买入逻辑：一个都没有出去
     for word in (b"shares", b"cost", b"market_value", b"capital", b"pnl", b"price", b"account", b"reason", b"rule_id", b"numbers", b"amount",
                  b"unrealized", b"levels", b"take_profit"):                   # hr-2 只有规则编号：没有规则的说明、数、价位、浮动比例（W21）
         assert word not in d["page_raw"].encode("utf-8") and (word == b"reason" or word not in raw), word
@@ -189,6 +254,42 @@ def test_ratio_file_has_only_whitelisted_fields_and_no_canary(world, capsys):
     assert all(p.stat().st_mode & 0o777 == 0o700 for p in (world["out"], world["out"] / "users", u)) and on_memory_fs(world["file"])
     last = json.loads((u / "last_run.json").read_text())
     assert last == {"at": iso(NOW), "rc": 0, **st}
+
+
+_TWICE = """
+import json, sys
+sys.path[:0] = [__REPO__, __TESTS__]
+import test_mobile_holdings as t
+from test_mobile_export import _touched
+rc, st = t.go()
+print("RESULT " + json.dumps({"rc": rc, "st": st, "touched": list(_touched)}, ensure_ascii=False))
+"""
+
+
+def test_ratio_output_is_byte_identical_across_two_processes_after_scrubbing(tmp_path, shm, db):
+    """W23.8（Judge P-2）：同一流程在两个新进程里各跑一次（同一个固定时钟 NOW、同一个假库；盐照旧随机），
+    产物、账本、标准输出、状态拼起来删掉已知随机字段之后必须逐字节相同。上面那条只认 16 位以上十六进制和 ISO 时间戳；
+    这条认任何每次不同的东西：uuid4、epoch 浮点、耗时秒数、短十六进制、pid、端口号。
+    W23.9（Judge R-1）：两个进程用不同的 PYTHONHASHSEED（1、2），集合这类按哈希排的迭代顺序写进产物也能抓到。"""
+    blobs = []
+    for i in (1, 2):
+        w = {"out": shm / f"r{i}/out", "led": tmp_path / f"r{i}/led"}
+        (tmp_path / f"r{i}/home").mkdir(parents=True)
+        (shm / f"r{i}").mkdir(mode=0o700)
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / f"r{i}/home"), "PYTHONHASHSEED": str(i), "PYTHONDONTWRITEBYTECODE": "1",
+               "QM_V2_HOLDINGS_DB": str(db), "QM_MOBILE_HOLDINGS_DIR": str(w["out"]), "QM_DECISION_LEDGER_DIR": str(w["led"]),
+               "QM_MOBILE_HOLDINGS": "1", "QM_DECISION_VIEW_LOG": "1"}
+        code = _TWICE.replace("__REPO__", repr(str(REPO))).replace("__TESTS__", repr(str(REPO / "tests/v2")))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False, timeout=300)
+        line = [x for x in r.stdout.splitlines() if x.startswith("RESULT ")]
+        assert r.returncode == 0 and line, r.stderr[-800:]
+        res = json.loads(line[0][7:])
+        assert res["rc"] == 0 and res["st"]["published"] and res["touched"] == [], res
+        printed = "".join(x + "\n" for x in r.stdout.splitlines() if not x.startswith("RESULT "))
+        blobs.append(all_output(w) + printed.encode("utf-8") + json.dumps(res["st"], ensure_ascii=False).encode("utf-8"))
+    a, b = (_scrub(x.decode("utf-8", "replace")) for x in blobs)
+    assert blobs[0] != blobs[1] and a.count("#") >= 10                     # 盐不同，原始字节确实不同；删掉的已知字段不止一两处
+    assert a == b, next((a[max(0, k - 80):k + 80], b[max(0, k - 80):k + 80]) for k in range(min(len(a), len(b)) + 1) if k == min(len(a), len(b)) or a[k] != b[k])
 
 
 def test_view_event_is_on_the_ratio_page_and_can_be_rechecked(world):
@@ -259,7 +360,7 @@ def test_event_failure_means_nothing_is_published(world):
         raise RuntimeError(f"账户 {account} 持有 31400 股")              # 异常消息里带着内容
     rc, st = go(diagnose=leaky)
     blob = json.dumps(st, ensure_ascii=False) + (world["file"].parent / "last_run.json").read_text()
-    assert rc == 3 and st["error"] == "RuntimeError" and "31400" not in blob and ACCOUNT not in blob
+    assert rc == 3 and st["error"] == "RuntimeError" and not leaked("31400", blob.encode("utf-8")) and ACCOUNT not in blob
 
 
 def test_default_wiring_calls_the_inner_diagnose_not_the_route(world, monkeypatch):

@@ -19,9 +19,11 @@ import json
 import os
 import ssl
 import sys
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from quantmind.v2 import nodump
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.timing import utcnow
 from quantmind.v2.mobile_gw.app import (
@@ -38,6 +40,7 @@ from quantmind.v2.mobile_gw.app import (
 from quantmind.v2.mobile_gw.state import State, StateError
 
 REQUIRED = ("QM_MOBILE_EXPORT_ROOT", "QM_DECISION_LEDGER_DIR", "QM_MOBILE_GW_STATE")
+harden = nodump.disable          # 关掉本进程的内存转储（W23.1 第 1 条）。测试里换成假的，免得把测试进程本身改成不可转储
 
 
 def state_from_env() -> State:
@@ -131,11 +134,24 @@ def make_handler(gw: Gateway):
     return Handler
 
 
+def error_line(e: BaseException) -> dict:
+    """排障用的一行：异常类型、errno、最后 3 帧的“文件名:行号:函数名”。不带异常消息、不带局部变量、不带对端地址（W23.1 第 5 条）。"""
+    frames = traceback.extract_tb(e.__traceback__)[-3:]
+    return {"gateway_error": type(e).__name__, "errno": getattr(e, "errno", None) if isinstance(getattr(e, "errno", None), int) else None,
+            "where": [f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}" for f in frames]}
+
+
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """标准库缺省把整段回溯（带异常消息）打到标准错误，进系统日志。消息里可能有响应的内容（C12：金额），只留类型、errno 和位置。"""
+        print(json.dumps(error_line(sys.exc_info()[1])), file=sys.stderr, flush=True)
+
+
 def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str | None = None) -> ThreadingHTTPServer:
     check_host(host)
     if not ipaddress.ip_address(host).is_loopback and not (cert and key):
         raise ValueError("监听局域网地址必须带 TLS（--tls-cert 和 --tls-key）。不带 TLS 只能监听本机，由前面的 nginx 终止 TLS")
-    srv = ThreadingHTTPServer((host, port), make_handler(gw))
+    srv = Server((host, port), make_handler(gw))
     srv.daemon_threads = True
     if cert and key:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -146,6 +162,7 @@ def serve(gw: Gateway, host: str, port: int, cert: str | None = None, key: str |
 
 
 def main(argv=None) -> int:
+    core_off = harden()             # 最先做：这个进程会把金额版读进内存，崩溃时不能留下转储。失败时金额路由回答 missing（app.h_amounts）
     ap = argparse.ArgumentParser(prog="mobile_gw", description="手机网关")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve")
@@ -189,7 +206,7 @@ def main(argv=None) -> int:
     except (ValueError, OSError) as e:
         print(f"起不来：{e}", file=sys.stderr)
         return 2
-    print(json.dumps({"listening": f"{a.host}:{srv.server_address[1]}", "tls": bool(a.tls_cert)}), flush=True)
+    print(json.dumps({"listening": f"{a.host}:{srv.server_address[1]}", "tls": bool(a.tls_cert), "core_dumps": "off" if core_off else "on"}), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
