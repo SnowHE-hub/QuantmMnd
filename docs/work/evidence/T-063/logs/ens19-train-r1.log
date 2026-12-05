@@ -1,0 +1,25 @@
+[ens19 2026-12-04 14:15:25 +0s] start stage=all root=/home/lenovo/projects/quantmind script_sha256=2186ed354d6da8d57cdd487e1fa30908ec1ae81e0cb79b3b9737a348badc961a head=630d046917810151563371c900ee7d7a70b43d5a
+[ens19 2026-12-04 14:15:42 +17s] guard ok: {"final_train": "2026-09-30", "inner_train": "2026-03-02", "inner_val": "2026-09-30", "compare_c1_ic": "2026-09-30"}
+[ens19 2026-12-04 14:15:42 +17s] fold: {"fold": 19, "horizon": "20d", "cutoff": "2026-10-08", "train": ["2023-08-18", "2026-09-01", 736], "inner_train": ["2023-08-18", "2026-01-23", 590], "inner_val": ["2026-03-03", "2026-09-01", 126], "score_days": ["2026-07-30", "2026-10-09", 46], "overlap_c1": ["2026-07-30", "2026-09-01", 24], "calendar": ["2019-01-02", "2026-10-09", 1882]}
+[ens19 2026-12-04 14:15:42 +17s] stage guard done in 10s
+[ens19 2026-12-04 14:18:15 +170s] inner xgb done 140s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:19:45 +260s] inner cat done 87s
+[ens19 2026-12-04 14:20:54 +329s]     epoch 1/3 {'epoch': 1, 'loss': -0.034959226846694946}
+[ens19 2026-12-04 14:21:30 +366s]     epoch 2/3 {'epoch': 2, 'loss': 0.025065653026103973}
+[ens19 2026-12-04 14:22:07 +402s]     epoch 3/3 {'epoch': 3, 'loss': -0.06229005008935928}
+[ens19 2026-12-04 14:22:12 +408s] inner tabm done 147s
+[ens19 2026-12-04 14:23:02 +457s]     epoch 1/10 {'epoch': 1, 'loss': -0.03262250870466232}
+[ens19 2026-12-04 14:23:28 +483s]     epoch 2/10 {'epoch': 2, 'loss': -0.07024144381284714}
+[ens19 2026-12-04 14:23:55 +510s]     epoch 3/10 {'epoch': 3, 'loss': -0.0962182804942131}
+[ens19 2026-12-04 14:24:20 +535s]     epoch 4/10 {'epoch': 4, 'loss': -0.23765075206756592}
+[ens19 2026-12-04 14:24:46 +561s]     epoch 5/10 {'epoch': 5, 'loss': -0.22603672742843628}
+[ens19 2026-12-04 14:25:11 +586s]     epoch 6/10 {'epoch': 6, 'loss': -0.2438277006149292}
+[ens19 2026-12-04 14:25:39 +614s]     epoch 7/10 {'epoch': 7, 'loss': -0.20939940214157104}
+[ens19 2026-12-04 14:26:03 +638s]     epoch 8/10 {'epoch': 8, 'loss': -0.30115047097206116}
+[ens19 2026-12-04 14:26:29 +664s]     epoch 9/10 {'epoch': 9, 'loss': -0.26896217465400696}
+[ens19 2026-12-04 14:26:56 +691s]     epoch 10/10 {'epoch': 10, 'loss': -0.20191305875778198}
+[ens19 2026-12-04 14:26:59 +694s] inner seqfusion done 286s
+[ens19 2026-12-04 14:26:59 +694s] stage inner done in 677s
+[ram_guard] MemAvailable 978 MiB < 1500 MiB, exiting

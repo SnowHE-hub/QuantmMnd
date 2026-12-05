@@ -1,0 +1,99 @@
+[ens19 2026-12-04 14:54:34 +0s] start stage=all root=/home/lenovo/projects/quantmind script_sha256=2186ed354d6da8d57cdd487e1fa30908ec1ae81e0cb79b3b9737a348badc961a head=630d046917810151563371c900ee7d7a70b43d5a
+[ens19 2026-12-04 14:54:44 +9s] guard ok: {"final_train": "2026-09-30", "inner_train": "2026-03-02", "inner_val": "2026-09-30", "compare_c1_ic": "2026-09-30"}
+[ens19 2026-12-04 14:54:44 +9s] fold: {"fold": 19, "horizon": "20d", "cutoff": "2026-10-08", "train": ["2023-08-18", "2026-09-01", 736], "inner_train": ["2023-08-18", "2026-01-23", 590], "inner_val": ["2026-03-03", "2026-09-01", 126], "score_days": ["2026-07-30", "2026-10-09", 46], "overlap_c1": ["2026-07-30", "2026-09-01", 24], "calendar": ["2019-01-02", "2026-10-09", 1882]}
+[ens19 2026-12-04 14:54:44 +9s] stage guard done in 5s
+[ens19 2026-12-04 14:54:44 +9s] stage inner done in 0s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:56:19 +105s] final cat seed 4 92s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:57:54 +200s] final cat seed 1 92s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:59:31 +297s] final cat seed 3 97s
+[ens19 2026-12-04 15:00:45 +370s]     epoch 1/3 {'epoch': 1, 'loss': -0.02757265418767929}
+[ens19 2026-12-04 15:01:32 +417s]     epoch 2/3 {'epoch': 2, 'loss': -0.05615103244781494}
+[ens19 2026-12-04 15:02:16 +461s]     epoch 3/3 {'epoch': 3, 'loss': -0.45401495695114136}
+[ens19 2026-12-04 15:02:18 +463s] final tabm seed 0 138s
+[ens19 2026-12-04 15:03:04 +510s]     epoch 1/3 {'epoch': 1, 'loss': 0.02390151470899582}
+[ens19 2026-12-04 15:03:48 +554s]     epoch 2/3 {'epoch': 2, 'loss': -0.09664084017276764}
+[ens19 2026-12-04 15:04:34 +600s]     epoch 3/3 {'epoch': 3, 'loss': 0.0836508572101593}
+[ens19 2026-12-04 15:04:36 +602s] final tabm seed 1 139s
+[ens19 2026-12-04 15:05:20 +646s]     epoch 1/3 {'epoch': 1, 'loss': -0.23448148369789124}
+[ens19 2026-12-04 15:06:07 +692s]     epoch 2/3 {'epoch': 2, 'loss': 0.07950568199157715}
+[ens19 2026-12-04 15:06:50 +736s]     epoch 3/3 {'epoch': 3, 'loss': -0.10788729786872864}
+[ens19 2026-12-04 15:06:52 +738s] final tabm seed 2 136s
+[ens19 2026-12-04 15:07:39 +785s]     epoch 1/3 {'epoch': 1, 'loss': -0.24873384833335876}
+[ens19 2026-12-04 15:08:23 +829s]     epoch 2/3 {'epoch': 2, 'loss': -0.12388517707586288}
+[ens19 2026-12-04 15:09:10 +876s]     epoch 3/3 {'epoch': 3, 'loss': -0.06428474932909012}
+[ens19 2026-12-04 15:09:12 +878s] final tabm seed 3 140s
+[ens19 2026-12-04 15:09:57 +923s]     epoch 1/3 {'epoch': 1, 'loss': 0.06870320439338684}
+[ens19 2026-12-04 15:10:44 +970s]     epoch 2/3 {'epoch': 2, 'loss': -0.05659211426973343}
+[ens19 2026-12-04 15:11:28 +1014s]     epoch 3/3 {'epoch': 3, 'loss': -0.0016726255416870117}
+[ens19 2026-12-04 15:11:30 +1016s] final tabm seed 4 138s
+[ens19 2026-12-04 15:12:44 +1090s]     epoch 1/10 {'epoch': 1, 'loss': -0.058373719453811646}
+[ens19 2026-12-04 15:13:17 +1122s]     epoch 2/10 {'epoch': 2, 'loss': 0.01499270647764206}
+[ens19 2026-12-04 15:13:49 +1155s]     epoch 3/10 {'epoch': 3, 'loss': -0.2998870015144348}
+[ens19 2026-12-04 15:14:21 +1187s]     epoch 4/10 {'epoch': 4, 'loss': -0.11983450502157211}
+[ens19 2026-12-04 15:14:52 +1217s]     epoch 5/10 {'epoch': 5, 'loss': -0.1935216635465622}
+[ens19 2026-12-04 15:15:24 +1250s]     epoch 6/10 {'epoch': 6, 'loss': -0.24870669841766357}
+[ens19 2026-12-04 15:15:57 +1282s]     epoch 7/10 {'epoch': 7, 'loss': -0.17473605275154114}
+[ens19 2026-12-04 15:16:29 +1314s]     epoch 8/10 {'epoch': 8, 'loss': -0.20366239547729492}
+[ens19 2026-12-04 15:17:01 +1347s]     epoch 9/10 {'epoch': 9, 'loss': -0.3148285746574402}
+[ens19 2026-12-04 15:17:34 +1379s]     epoch 10/10 {'epoch': 10, 'loss': -0.20893514156341553}
+[ens19 2026-12-04 15:17:35 +1381s] final seqfusion seed 0 324s
+[ens19 2026-12-04 15:18:08 +1413s]     epoch 1/10 {'epoch': 1, 'loss': 0.024056710302829742}
+[ens19 2026-12-04 15:18:40 +1446s]     epoch 2/10 {'epoch': 2, 'loss': -0.12598517537117004}
+[ens19 2026-12-04 15:19:13 +1478s]     epoch 3/10 {'epoch': 3, 'loss': -0.03182714432477951}
+[ens19 2026-12-04 15:19:45 +1510s]     epoch 4/10 {'epoch': 4, 'loss': -0.2285955548286438}
+[ens19 2026-12-04 15:20:17 +1543s]     epoch 5/10 {'epoch': 5, 'loss': -0.19613954424858093}
+[ens19 2026-12-04 15:20:49 +1575s]     epoch 6/10 {'epoch': 6, 'loss': -0.115574412047863}
+[ens19 2026-12-04 15:21:22 +1607s]     epoch 7/10 {'epoch': 7, 'loss': -0.20155362784862518}
+[ens19 2026-12-04 15:21:54 +1640s]     epoch 8/10 {'epoch': 8, 'loss': -0.2901318669319153}
+[ens19 2026-12-04 15:22:26 +1672s]     epoch 9/10 {'epoch': 9, 'loss': -0.26773306727409363}
+[ens19 2026-12-04 15:22:57 +1702s]     epoch 10/10 {'epoch': 10, 'loss': -0.33898305892944336}
+[ens19 2026-12-04 15:22:58 +1704s] final seqfusion seed 1 323s
+[ens19 2026-12-04 15:23:31 +1736s]     epoch 1/10 {'epoch': 1, 'loss': -0.28678610920906067}
+[ens19 2026-12-04 15:24:05 +1771s]     epoch 2/10 {'epoch': 2, 'loss': -0.05349963158369064}
+[ens19 2026-12-04 15:24:37 +1802s]     epoch 3/10 {'epoch': 3, 'loss': -0.13619014620780945}
+[ens19 2026-12-04 15:25:09 +1834s]     epoch 4/10 {'epoch': 4, 'loss': -0.19202211499214172}
+[ens19 2026-12-04 15:25:41 +1867s]     epoch 5/10 {'epoch': 5, 'loss': -0.363139808177948}
+[ens19 2026-12-04 15:26:13 +1899s]     epoch 6/10 {'epoch': 6, 'loss': -0.21504876017570496}
+[ens19 2026-12-04 15:26:44 +1929s]     epoch 7/10 {'epoch': 7, 'loss': -0.19548112154006958}
+[ens19 2026-12-04 15:27:16 +1961s]     epoch 8/10 {'epoch': 8, 'loss': -0.3003202974796295}
+[ens19 2026-12-04 15:27:48 +1994s]     epoch 9/10 {'epoch': 9, 'loss': -0.18912382423877716}
+[ens19 2026-12-04 15:28:20 +2026s]     epoch 10/10 {'epoch': 10, 'loss': -0.403246134519577}
+[ens19 2026-12-04 15:28:22 +2028s] final seqfusion seed 2 324s
+[ens19 2026-12-04 15:28:55 +2060s]     epoch 1/10 {'epoch': 1, 'loss': -0.15081292390823364}
+[ens19 2026-12-04 15:29:27 +2093s]     epoch 2/10 {'epoch': 2, 'loss': -0.06427956372499466}
+[ens19 2026-12-04 15:29:59 +2125s]     epoch 3/10 {'epoch': 3, 'loss': -0.20882488787174225}
+[ens19 2026-12-04 15:30:32 +2157s]     epoch 4/10 {'epoch': 4, 'loss': -0.14181585609912872}
+[ens19 2026-12-04 15:31:04 +2190s]     epoch 5/10 {'epoch': 5, 'loss': -0.09850803017616272}
+[ens19 2026-12-04 15:31:36 +2222s]     epoch 6/10 {'epoch': 6, 'loss': -0.17037680745124817}
+[ens19 2026-12-04 15:32:09 +2254s]     epoch 7/10 {'epoch': 7, 'loss': -0.30380043387413025}
+[ens19 2026-12-04 15:32:41 +2287s]     epoch 8/10 {'epoch': 8, 'loss': -0.14644929766654968}
+[ens19 2026-12-04 15:33:13 +2319s]     epoch 9/10 {'epoch': 9, 'loss': -0.4256342053413391}
+[ens19 2026-12-04 15:33:46 +2351s]     epoch 10/10 {'epoch': 10, 'loss': -0.27980566024780273}
+[ens19 2026-12-04 15:33:47 +2353s] final seqfusion seed 3 325s
+[ens19 2026-12-04 15:34:18 +2383s]     epoch 1/10 {'epoch': 1, 'loss': 0.17791497707366943}
+[ens19 2026-12-04 15:34:50 +2416s]     epoch 2/10 {'epoch': 2, 'loss': -0.10748501867055893}
+[ens19 2026-12-04 15:35:22 +2448s]     epoch 3/10 {'epoch': 3, 'loss': -0.019669294357299805}
+[ens19 2026-12-04 15:35:55 +2480s]     epoch 4/10 {'epoch': 4, 'loss': -0.3890957832336426}
+[ens19 2026-12-04 15:36:27 +2512s]     epoch 5/10 {'epoch': 5, 'loss': -0.3767854571342468}
+[ens19 2026-12-04 15:36:59 +2545s]     epoch 6/10 {'epoch': 6, 'loss': -0.25970903038978577}
+[ens19 2026-12-04 15:37:31 +2577s]     epoch 7/10 {'epoch': 7, 'loss': -0.29389825463294983}
+[ens19 2026-12-04 15:38:04 +2609s]     epoch 8/10 {'epoch': 8, 'loss': -0.4378160536289215}
+[ens19 2026-12-04 15:38:36 +2642s]     epoch 9/10 {'epoch': 9, 'loss': -0.3268483281135559}
+[ens19 2026-12-04 15:39:08 +2674s]     epoch 10/10 {'epoch': 10, 'loss': -0.255826860666275}
+[ens19 2026-12-04 15:39:10 +2676s] final seqfusion seed 4 323s
+[ens19 2026-12-04 15:39:10 +2676s] stage final done in 2667s
+[ens19 2026-12-04 15:39:11 +2676s] manifest sha256 c4bbf742402e97d86c827367552603a8bcd99c25864d7e338dc922e6a4145f7b final_train_seconds_total 3672.4
+[ens19 2026-12-04 15:39:11 +2676s] stage manifest done in 0s
+[ens19 2026-12-04 15:39:54 +2720s] verify: {"xgb": true, "tabm": true, "seqfusion": true, "cat_low_corr": false, "ens": {"n": 237950, "pearson": 1.0, "spearman": 1.0, "max_abs_diff": 0.0}}
+[ens19 2026-12-04 15:39:54 +2720s] stage verify done in 43s
+[ens19 2026-12-04 15:40:02 +2727s] compare C1 ENS: {"fold19_inner_seed0": {"mean": 0.22355361015175923, "std": 0.20922368292442609, "n_days": 24}, "fold18_stored_5seeds": {"mean": 0.20699510297029175, "std": 0.24292295096270627, "n_days": 24}, "paired_diff_mean_19inner_minus_18": 0.016558507181467532, "n_rows": 35349, "weekly_grid_days": {"n": 5, "fold19_inner_mean": 0.21906701717112945, "fold18_mean": 0.18037466547763326}}
+[ens19 2026-12-04 15:40:02 +2727s] compare C2: {"xgb": {"fold19_inner_ic_fixed_config_seed0": {"mean": 0.13048273631138815, "std": 0.2400720626366247, "n_days": 126}, "fold18_ledger_inner_ic": 0.009294868250575827}, "cat": {"fold19_inner_ic_fixed_config_seed0": {"mean": 0.1640519627472933, "std": 0.21661020163339145, "n_days": 126}, "fold18_ledger_inner_ic": 0.006621877077153546}, "tabm": {"fold19_inner_ic_fixed_config_seed0": {"mean": 0.14968508053611132, "std": 0.24132542093270032, "n_days": 126}, "fold18_ledger_inner_ic": 0.05831908528196985}, "seqfusion": {"fold19_inner_ic_fixed_config_seed0": {"mean": 0.16091663808533135, "std": 0.19782078976561066, "n_days": 126}, "fold18_ledger_inner_ic": 0.09488152555756713}, "ENS": {"fold19_inner_ic_fixed_config_seed0": {"mean": 0.1673739234191595, "std": 0.22709005786789227, "n_days": 126}, "fold18_ledger_inner_ic": null}}
+[ens19 2026-12-04 15:40:02 +2727s] compare C3 ENS: {"spearman_all": {"mean": 0.8116147273552766, "std": 0.18108567895156466, "n_days": 46}, "spearman_A_in_fold19_train_asof": {"mean": 0.712970019579259, "std": 0.20125227914709898, "n_days": 24}, "spearman_B_after_fold19_train_asof": {"mean": 0.9192271358382051, "std": 0.05153632680651226, "n_days": 22}, "top300_overlap_all": {"mean": 0.6915217391304348, "std": 0.15744206306007275, "n_days": 46}, "top300_overlap_A": {"mean": 0.6227777777777778, "std": 0.1811548211976601, "n_days": 24}, "top300_overlap_B": {"mean": 0.7665151515151515, "std": 0.07669411015186586, "n_days": 22}, "min_spearman": 0.2827856549786786, "n_rows": 67747}
+[ens19 2026-12-04 15:40:02 +2727s] stage compare done in 7s
+[ens19 2026-12-04 15:40:02 +2728s] all requested stages done

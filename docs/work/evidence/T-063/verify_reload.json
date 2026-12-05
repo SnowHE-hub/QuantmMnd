@@ -1,0 +1,164 @@
+{
+ "scorer": "quantmind.line_a.scoring.score_ens20 (GpuLease replaced by a no-op in this process only)",
+ "days": [
+  "2026-07-30",
+  "2026-10-09"
+ ],
+ "n_rows": 237950,
+ "families": {
+  "xgb": {
+   "seeds": {
+    "0": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "1": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "2": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "3": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "4": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    }
+   },
+   "check_pass": true
+  },
+  "cat": {
+   "seeds": {
+    "0": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    },
+    "1": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "2": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "3": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "4": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    }
+   },
+   "flag_low_corr": false
+  },
+  "tabm": {
+   "seeds": {
+    "0": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999999,
+     "exact_share_f32": 1.0
+    },
+    "1": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    },
+    "2": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "3": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    },
+    "4": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    }
+   },
+   "check_pass": true
+  },
+  "seqfusion": {
+   "seeds": {
+    "0": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    },
+    "1": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "2": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "3": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 1.0,
+     "exact_share_f32": 1.0
+    },
+    "4": {
+     "n": 237950,
+     "max_abs_diff": 0.0,
+     "pearson": 0.9999999999999998,
+     "exact_share_f32": 1.0
+    }
+   },
+   "check_pass": true
+  }
+ },
+ "seconds": 43.1,
+ "ens_disk_vs_in_process": {
+  "n": 237950,
+  "pearson": 1.0,
+  "spearman": 1.0,
+  "max_abs_diff": 0.0
+ },
+ "peak_used_mib_whole_gpu": 4171,
+ "first_used_mib": 352,
+ "n_samples": 574,
+ "scores_file": {
+  "path": "data/gpu_v1/shadow_runs/20d_fold19/scores_fold19_from_bundle.parquet",
+  "sha256": "54d645c24e99b40b5c68d7c73123589953b491322a2290cdd0b60bec2752cd4f"
+ }
+}

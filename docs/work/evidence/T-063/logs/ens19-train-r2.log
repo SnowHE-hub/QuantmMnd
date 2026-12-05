@@ -1,0 +1,19 @@
+[ens19 2026-12-04 14:31:02 +0s] start stage=all root=/home/lenovo/projects/quantmind script_sha256=2186ed354d6da8d57cdd487e1fa30908ec1ae81e0cb79b3b9737a348badc961a head=630d046917810151563371c900ee7d7a70b43d5a
+[ens19 2026-12-04 14:31:13 +12s] guard ok: {"final_train": "2026-09-30", "inner_train": "2026-03-02", "inner_val": "2026-09-30", "compare_c1_ic": "2026-09-30"}
+[ens19 2026-12-04 14:31:13 +12s] fold: {"fold": 19, "horizon": "20d", "cutoff": "2026-10-08", "train": ["2023-08-18", "2026-09-01", 736], "inner_train": ["2023-08-18", "2026-01-23", 590], "inner_val": ["2026-03-03", "2026-09-01", 126], "score_days": ["2026-07-30", "2026-10-09", 46], "overlap_c1": ["2026-07-30", "2026-09-01", 24], "calendar": ["2019-01-02", "2026-10-09", 1882]}
+[ens19 2026-12-04 14:31:13 +12s] stage guard done in 6s
+[ens19 2026-12-04 14:31:14 +12s] stage inner done in 0s
+[ens19 2026-12-04 14:34:16 +195s] final xgb seed 0 167s
+[ens19 2026-12-04 14:37:22 +380s] final xgb seed 1 186s
+[ens19 2026-12-04 14:40:13 +552s] final xgb seed 2 171s
+[ens19 2026-12-04 14:43:02 +720s] final xgb seed 3 168s
+[ens19 2026-12-04 14:46:12 +910s] final xgb seed 4 190s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:47:56 +1015s] final cat seed 0 97s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ens19 2026-12-04 14:49:38 +1117s] final cat seed 2 102s
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+Metric NDCG:type=Base is not implemented on GPU. Will use CPU for metric computation, this could significantly affect learning time
+[ram_guard] MemAvailable 1457 MiB < 1500 MiB, exiting

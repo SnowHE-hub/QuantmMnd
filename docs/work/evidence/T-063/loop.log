@@ -1,0 +1,7 @@
+2026-12-04 14:11:40 attempt 0 (unit ens19-train) start; rc=75 at about 14:13: ram guard, MemAvailable 1323 MiB during the XGBoost inner unit; no unit finished; another session's 4 GB job was running on the same machine
+2026-12-04 14:14:55 attempt 1 start
+2026-12-04 14:27:16 attempt 1 rc=75
+2026-12-04 14:31:01 attempt 2 start
+2026-12-04 14:50:49 attempt 2 rc=75
+2026-12-04 14:54:34 attempt 3 start
+2026-12-04 15:40:07 attempt 3 rc=0

@@ -1,0 +1,26 @@
+== before 2026-12-04 14:11:16 AEDT / Sydney 2026-12-04 14:11:16 AEDT
+== nvidia-smi
+NVIDIA GeForce RTX 5060 Laptop GPU, 348 MiB, 7552 MiB, 0 %
+== systemd user units qm-* / llama
+(none)
+== processes llama / ollama
+your 131072x1 screen size is bogus. expect trouble
+    179    01:05:33 /usr/local/bin/ollama serve
+== WSL ollama loaded models
+{"models":[]}
+== Windows ollama loaded models
+NAME    ID    SIZE    PROCESSOR    CONTEXT    RUNNER    UNTIL 
+== memory
+               total        used        free      shared  buff/cache   available
+Mem:            7940        1957        1490          16        4712        5982
+== crontab sha256
+fae72e5683f8ab85ff7afc6ec71e9926b24f8e2d3c26cf5400d2a269f3442034  -
+== production bundle manifests
+a2280af7f21b1ae050c6ceefe09cd2f292e9e145343e3b86c875d8c79086c53e  /home/lenovo/projects/quantmind/data/gpu_v1/forward_models/20d_fold18/manifest.json
+5c096d38f410025a5558bd94c27845981414370ba06c726a918dd412adfd5386  /home/lenovo/projects/quantmind/data/gpu_v1/forward_models/63d_fold8/manifest.json
+== registry listing sha256 (path size mtime)
+/home/lenovo/projects/quantmind/data/registry 6623e8db825bcd221aed45de23ba95c345a00bd989d49fe7c38f6093b62fda4f n=1
+/home/lenovo/projects/quantmind/models 22f4e7d433329ba3b382e63826c77702e8b03449a34e7cbd2376243e270b3210 n=79
+== production worktree
+5fbf9879dd1d4ffd4612abfb68dc7b65d335575c
+25c875047cad0c237634104d3ca9b0a5aabec5d29ff5d37da27a630509b07e50  -
