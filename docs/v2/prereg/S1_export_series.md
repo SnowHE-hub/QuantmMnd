@@ -712,3 +712,40 @@ P2-3 修好、全目录测试加上 `ledger` 情形并通过之后，再核对�
   - 用 `ast` 取出 `mobile_export` 包里全部字符串常量（含 f-string 的固定部分，不含文档字符串），任何一个含禁用词就红；
   - 测试世界导出一次，导出目录下所有文件里，导出自己写的固定句子（各个 `*_note`、`reason`、`notes`）都不含禁用词。上游原样转来的内容（例如研究卡片的文字）不在这一项的范围里，测试里写明。
 - **变异：** `PROGRESS_NOTE` 改回原文；任何一句固定句子塞进一个禁用词（例如 `PAPER_NOTE` 末尾加“稳”）。都要变红。
+
+### G6 的补记（2026-12-06，主控追加；增补 G 的事后记录，只增不删）
+- 实现提交是 1cf3244（2026-12-05），不是“11-20 当晚”。开发在 11-21 因为额度和用户暂停而中断，12-05 才续上并提交。
+- G5 要求的几件事，在 1cf3244 上**开发自己没有做**，如实记录：
+  - 重跑前几轮的 135 个变异；
+  - 两次试合并（export-d9 9115a26、app-amounts 8d17d09）。
+- 开发只跑了三个文件的回归，结果是 387 passed、2 skipped。
+- 已经做了的，是 Judge 复核（1cf3244）跑的 41 个变异：36 个变红，2 个对照保持绿，3 个存活，见增补 H。
+- 两次试合并不再单独补做。S1 合入 integration 时是真实合并，P2-4 的白名单会在那个合并提交里补齐，合并后全量回归。这一步替代试合并，结果记在合并记录里。
+- G5 写的“G2 的 ast 测试在 d4f2436 上要失败”是错的：`freeze.py` 在这一段没有改动，所以这条钉子测试在 d4f2436 上本来就通过。G5 预期失败的项里应去掉它。
+- 契约第 9 节说“单引号……都算（测试变红）”，这句不准：只改引号时，ast 完全相同，测试不红（Judge 变异 G2a）。语义没变，不影响安全。契约这一句在增补 H 的提交里改正。
+
+## 增补 H：Judge S1 复核（1cf3244）之后的 P3-S、P3-T、P3-U（2026-12-06，先于代码提交；只增不删）
+
+### H1. 账本 status.json 的字段只查一次，三处共用（P3-S）
+- 新函数 `ledger_checked(ctx, st)`。它把 G3 里 `ledger_step` 的类型和形状检查抽出来，只算一次，结果缓存在 `ctx` 上（只缓存 `st is ctx.ledger_status` 的那一份），所以 `export_errors` 不会重复记。
+- 新增一个字段 `views.n`，要求是 `int`、0–10⁶，不合规记“账本状态 views.n 格式不对”。
+- `ledger_step` 改用这份结果，行为不变。G3 的 17 个参数化用例照旧要通过。
+- `ledger_doc`（写进 `ops/ledger.json`）的 `status_verify_ok`、`status_run_at`、`views_n` 改用查过的值。
+- `users_today`（写进 `users/u01/today.json`）的 `frozen_sections`、`total_sections`，以及空状态句“账本冻结 x/y 段”，改用查过的 `n_ok`、`n_sections`、`decision_date`。查不过的写成空：`frozen_sections` 为 0，`total_sections` 为 null，空状态句不拼。
+- `verify_failed` 也改用查过的 `verify_ok`。原来只比 `is False`，本来就安全。
+- 测试：用合成的 status.json，在这几个字段里塞金丝雀（路径、类型名、长数字、布尔冒充整数）。导出以后，`ops/ledger.json` 和 `users/u01/today.json` 里都搜不到金丝雀；对应字段是 null（或 0）；`export_errors` 里每个字段的错误只记一次。
+
+### H2. 测试空白（P3-T）
+- ① 新测试：`claude_root` 配成一个与缺省名不同的名字（例如 `research_alt_claude`），这时两个根名必须都原样放过，第三个名字换成固定句子。用来抓变异 G1f、G1g：去掉配置的那个来源，或者去掉缺省的那个来源。
+- ② `td` 的坏例子里加 `[0, True, 2, 3, 4]`（只违反“元素必须是 int”），用来抓变异 T9。series 块和 prices 块都加。
+
+### H3. 过程（P3-U）
+- 上面 G6 的补记就是 P3-U 的处理。契约第 9 节那一句改成：“改写、加删一处都会变红；只换引号的写法 ast 相同，不算改动”。
+
+### H4. 测试、回归、变异
+- 回归：三个文件（`test_mobile_export_series.py`、`test_mobile_export.py`、`test_decision_views.py`），和 1cf3244（387 passed、2 skipped）逐条比，消失 0 条，新增失败 0 条。
+- 变异：G1f、G1g、T9，以及 H1 新增的三处（`ledger_doc` 改回读原值、`users_today` 改回读原值、`views.n` 不查），要求全部变红。
+- 新测试配 1cf3244 的代码要失败（H1 的金丝雀测试、H2 的两条）。
+
+### H5. 增补 H 的事后记录（代码提交时补，只增不删）
+（实际的时间和结果记在这里。）
