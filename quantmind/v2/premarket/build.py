@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from quantmind.common import nodump
 from quantmind.line_a.sim_account import board_of
 from quantmind.v2.premarket.sizing import entry_zone, next_limits, reference_stop, size_position
 
@@ -426,6 +427,7 @@ def account_diag(account, as_of):
 
 
 def main(argv=None) -> None:
+    nodump.harden("premarket.build")  # 最先做：关掉内存转储；失败只警告（docs/v2/nodump_desktop_api.md 第 3 节）
     ap = argparse.ArgumentParser(description="盘前作战计划（只在本机运行；不发送任何数据）")
     ap.add_argument("--date", required=True)
     ap.add_argument("--account", default=None)

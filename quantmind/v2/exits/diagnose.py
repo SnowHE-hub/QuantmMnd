@@ -20,6 +20,7 @@ import sys
 
 import pandas as pd
 
+from quantmind.common import nodump
 from quantmind.v2.exits.costs import round_sell_shares
 from quantmind.v2.exits.rules import RULES, run_rule
 from quantmind.v2.exits.schema import (
@@ -204,6 +205,7 @@ def table(res: dict) -> str:
 
 
 def main(argv=None) -> None:
+    nodump.harden("exits.diagnose")  # 最先做：关掉内存转储；失败只警告（docs/v2/nodump_desktop_api.md 第 3 节）
     from quantmind.v2.holdings.store import HoldingsStore
     ap = argparse.ArgumentParser(description="个人持仓诊断（只在本机运行，读本机 SQLite，不发送任何数据）")
     ap.add_argument("--account", required=True)

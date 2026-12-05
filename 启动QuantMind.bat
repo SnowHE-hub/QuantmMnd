@@ -23,13 +23,13 @@ if errorlevel 1 (
 )
 
 echo  [1/3] 启动 FastAPI 后端 (port 8000)...
-start "QuantMind API" cmd /k "wsl -e bash -c ""cd /home/lenovo/projects/quantmind && echo 'FastAPI 启动中...' && /home/lenovo/miniforge3/envs/quantmind/bin/python -m uvicorn app.api.server:app --host 0.0.0.0 --port 8000 --reload && exec bash"""
+start "QuantMind API" cmd /k "wsl -e bash -c ""cd /home/lenovo/projects/quantmind && echo 'FastAPI 启动中...' && /home/lenovo/miniforge3/envs/quantmind/bin/python -m uvicorn app.api.server:app --host 127.0.0.1 --port 8000 --reload && exec bash"""
 
 echo  [等待] API 初始化 (3秒)...
 timeout /t 3 /nobreak >nul
 
 echo  [2/3] 启动 Streamlit 前端 (port 8501)...
-start "QuantMind UI" cmd /k "wsl -e bash -c ""cd /home/lenovo/projects/quantmind && echo 'Streamlit 启动中...' && /home/lenovo/miniforge3/envs/quantmind/bin/streamlit run app/main.py --server.port 8501 --server.address 0.0.0.0 --browser.gatherUsageStats false && exec bash"""
+start "QuantMind UI" cmd /k "wsl -e bash -c ""cd /home/lenovo/projects/quantmind && echo 'Streamlit 启动中...' && /home/lenovo/miniforge3/envs/quantmind/bin/streamlit run app/main.py --server.port 8501 --server.address 127.0.0.1 --browser.gatherUsageStats false && exec bash"""
 
 echo  [等待] 前端初始化 (5秒)...
 timeout /t 5 /nobreak >nul

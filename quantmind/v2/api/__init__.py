@@ -10,6 +10,7 @@
 3. 客户端地址必须是本机（127.0.0.1 / ::1；测试客户端 testclient）。
 4. Host 头由 api_server 的 TrustedHostMiddleware 限制为 127.0.0.1 / localhost（防 DNS 重绑定）。
 5. 模块的路由必须以 /api/v2/ 开头，否则拒绝挂载；mount 可重复调用（只挂一次）。
+6. 进程仍可转储（没能关掉内存转储，或者根本没有经入口启动）时，个人持仓的路由和助手提问回 503，其他路由照常（quantmind/v2/nodump_gate.py）。
 """
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ import traceback
 # Request 必须在模块顶层导入：本文件用了 `from __future__ import annotations`，注解是字符串，
 # FastAPI 按模块全局变量解析；放在函数里导入会被当成必填查询参数，所有挂载的路由都返回 422（Beta 10-25 发现）。
 from fastapi import Depends, Request
+
+from quantmind.v2 import nodump_gate
 
 MOUNTED: dict[str, str] = {}
 _DONE = False
@@ -46,9 +49,14 @@ def _guard(request: Request) -> None:
     local_write_guard(request)
 
 
+async def _nodump_gate(request: Request) -> None:
+    """进程仍可转储时，个人持仓的路由和助手提问回 503；其他路由照常（docs/v2/nodump_desktop_api.md 第 4、9 节）。"""
+    await nodump_gate.gate(request)
+
+
 def include(app, router) -> None:
     """把一个 V2 router 挂到 app 上并注入写请求防护（mount 和测试共用同一条路径）."""
-    app.include_router(router, dependencies=[Depends(_guard)])
+    app.include_router(router, dependencies=[Depends(_guard), Depends(_nodump_gate)])
 
 
 def mount(app) -> dict[str, str]:

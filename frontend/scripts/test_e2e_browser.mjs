@@ -4,7 +4,7 @@
 // 其他端口：QM_E2E_APP=http://127.0.0.1:5181 QM_E2E_CDP_PORT=9225 node scripts/test_e2e_browser.mjs（默认仍是 5173 / 9223）
 // QM_E2E_ONLY=v,w,d,a,p,h,legacy 只跑其中几组（v：V2 导航 / 盘前作战室 / 工作台 V16–V18；w：接口改写构造的情形；d：盘前作战 D1；a：多策略赛马 F3；p：盘后复盘 F4；
 //   h：我的持仓顾问台；s：研究助手侧栏 S2；legacy：原有 2–11），供变异测试用；验收跑全套。premarket 是 v 的旧名。
-// 研究助手（S 系列）只在替身后端上提问：WSL 里 QM_V2_HOLDINGS_DB=<测试库> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=.
+// 研究助手（S 系列）只在替身后端上提问：WSL 里 QM_V2_HOLDINGS_DB=<临时目录下的合成库，不存在时替身后端自己建> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=.
 //   python frontend/scripts/assistant_mock_backend.py --port 8791（离线重放 S1 冒烟夹具，不调用 DeepSeek）；后端不是替身时 S 系列记为失败、不提问。
 // 我的持仓（H 系列）会在后端的持仓库里新建、修改、删除一个测试账户：只能对测试库跑，必须显式设 QM_E2E_HOLDINGS_WRITE=1；
 //   后端没有 /api/v2/holdings（例如 8780 的生产服务）时只检查页面如实说明“没有接口”，写入项记为失败并说明原因。

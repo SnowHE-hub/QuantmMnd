@@ -18,9 +18,14 @@ GET /api/__mock__/assistant/info → {"mock": true, "fixture", "outbound_calls",
 
 安全：启动前检查 QM_V2_HOLDINGS_DB 已设、且不在 ~/.local/share/quantmind/personal/ 下；QM_V2_ASSISTANT_DIR 已设；
 harness.llm.read_key 与 httpx.post（harness.llm 唯一的外发入口）都换成直接报错的函数——就算有代码绕开 transport 也发不出去。
+只接受合成库（docs/v2/nodump_desktop_api.md 第 11 节）：这个进程不关内存转储而放行个人持仓路由，所以库文件必须在临时目录下，并且带
+quantmind/v2/holdings/synthetic.py 的合成库标记；两条有一条不满足就退出，库不会被打开。路径还不存在时这里现建一个空的合成库。
+不在临时目录下的、或者别处复制来的没有标记的库都不能用，要在临时目录下重新建。库路径不是普通文件（FIFO、目录等）也退出，不会卡住。
+“临时目录”是 tempfile.gettempdir()，跟着环境变量 TMPDIR（其次 TEMP、TMP，都没有才是 /tmp）走：把 TMPDIR 设成家目录，家目录就算临时目录；
+这时库仍然必须带合成库标记，个人持仓目录之下的路径仍然先被上面那条检查拒绝（第 11.7 节 L-3）。
 
 用法（WSL，工作树根目录）：
-  QM_V2_HOLDINGS_DB=<测试库> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=. python frontend/scripts/assistant_mock_backend.py --port 8791
+  QM_V2_HOLDINGS_DB=<临时目录下的合成库，不存在时自动新建> QM_V2_ASSISTANT_DIR=<临时目录> PYTHONPATH=. python frontend/scripts/assistant_mock_backend.py --port 8791
 """
 from __future__ import annotations
 
@@ -57,10 +62,18 @@ def check_env() -> None:
     db = os.environ.get("QM_V2_HOLDINGS_DB", "").strip()
     if not db:
         sys.exit("必须用测试库：设置 QM_V2_HOLDINGS_DB=<测试库路径>（不能用默认的个人持仓库）")
-    if Path(db).expanduser().resolve().is_relative_to(PERSONAL.resolve()):
+    p = Path(db).expanduser().resolve()
+    if p.is_relative_to(PERSONAL.resolve()):
         sys.exit(f"QM_V2_HOLDINGS_DB 指向个人持仓目录 {PERSONAL}，拒绝启动")
+    from quantmind.v2.holdings import synthetic
+    if not synthetic.in_temp(p):                 # 先看位置：不在临时目录下的文件完全不碰
+        sys.exit(f"替身后端只接受合成库：QM_V2_HOLDINGS_DB 必须在临时目录 {synthetic.temp_root()} 之下，拒绝启动")
     if not os.environ.get("QM_V2_ASSISTANT_DIR", "").strip():
         sys.exit("设置 QM_V2_ASSISTANT_DIR=<临时目录>（账本、llm_cache、asks.jsonl 不写进默认的数据目录）")
+    if not p.exists():
+        synthetic.create(p)                      # 还没有：现建一个空的合成库（带标记）
+    elif not synthetic.is_marked(p):             # 只读 100 个字节的库头，不建 sqlite 连接
+        sys.exit("替身后端只接受合成库：QM_V2_HOLDINGS_DB 指向的库没有合成库标记（不是 quantmind.v2.holdings.synthetic.create 建的），拒绝启动")
 
 
 def load_fixture() -> tuple[dict, dict]:
@@ -229,6 +242,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8791)
     a = ap.parse_args()
     check_env()
+    from quantmind.v2 import nodump_gate
+    nodump_gate.allow_dumpable()                 # 替身后端不关内存转储；库路径已由 check_env 确认不是个人持仓库，才放行个人持仓路由
     import uvicorn
     uvicorn.run(build_app(), host="127.0.0.1", port=a.port, log_level="warning")
 
