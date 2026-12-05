@@ -1164,6 +1164,9 @@ def test_package_does_not_import_holdings_or_the_api():
               "def _p(m):\n    match m:\n        case object(unsafe_load=f):\n            return f\n"]
     for bad in r28_13:
         assert _banned_in(bad), bad
+    # 28.15（Judge Z-1）：match 的正常写法，关键字在全局属性名表里，不许被属性名表误拦
+    ok_match = "def _p(m):\n    match m:\n        case object(stem=s):\n            return s\n    return None\n"
+    assert [h for h in _banned_in(ok_match) if h[0] == "not_allowed_attr_names"] == [], ok_match
 
 
 def test_28_10_whitelists_are_exactly_what_the_package_uses():
