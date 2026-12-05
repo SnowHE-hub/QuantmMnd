@@ -1280,7 +1280,7 @@ def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(
         assert name not in blob, name
     assert "987654" not in blob and "/home/x" not in blob and "金丝雀账户甲" not in blob
     assert "judge_canary" not in blob and "Errno" not in blob and "/home/" not in blob and "No such file" not in blob
-    want = []                                                         # 顺序：态势标签（make_ctx）、四维评分、个股详情、账本冻结（ops/health.json 最后生成）
+    want = []          # 顺序：态势标签（make_ctx）、账本冻结（增补 H1：status.json 在第一次用到时查一次，早于 ops/health.json）、四维评分、个股详情
     if "regime" in parts:
         want.append("态势标签 ZeroDivisionError")
         step = {s["id"]: s for s in doc(world, "ops/health.json")["data"]["steps"]}["regime"]
@@ -1297,7 +1297,7 @@ def test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks(
         s = stock(world, "600109.SH")
         assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR == "这只股票的数据生成时出了错，暂时不显示；别的票不受影响"
     if "ledger" in parts:
-        want.append("账本冻结 brain FileNotFoundError")
+        want.insert(1 if "regime" in parts else 0, "账本冻结 brain FileNotFoundError")
         step = {s["id"]: s for s in doc(world, "ops/health.json")["data"]["steps"]}["ledger_freeze"]
         assert step["reason"] == "3/4 段冻结。brain：" + build.FREEZE_ERROR and build.FREEZE_ERROR == "这一段冻结时出了错，详情见电脑上的日志"
         assert step["detail"]["sections"]["brain"]["reason"] == build.FREEZE_ERROR
@@ -1894,3 +1894,68 @@ def test_real_lake_sixty_day_series_for_public_tickers(capsys):
         print(f"\n[S1 真实 lake] 数据日 {d}；5 只票读行情 {took:.2f} 秒；峰值常驻内存 {rss0 / 1024:.0f} → {rss1 / 1024:.0f} MB；"
               f"每只票 prices 的字节数 {sizes}；600519.SH 点数 {got['n_points']}，区间 {min(got['pct'])} ~ {max(got['pct'])}%；"
               f"满仓指数：新口径 {new * 100:.4f}%，旧口径 {old * 100:.4f}%，隔夜 {(o / c0 - 1) * 100:.4f}%，费用 -0.0750%")
+
+
+# ---------------------------------------------------------------------------- 增补 H（Judge 复核 1cf3244 的 P3-S、P3-T）
+STATUS_CANARIES = ("/home/x", "FileNotFoundError", "98765432", "AKIA0123456789ABCDEF", "ValueError")
+
+
+def test_status_json_fields_reach_ops_ledger_and_today_only_after_the_checks(world):
+    """增补 H1（Judge P3-S）：ops/ledger.json 的 status_verify_ok、status_run_at、views_n，users/u01/today.json 的
+    frozen_sections、total_sections 和空状态句，都只用查过的值；金丝雀一个都不进导出文件，每个字段的错误只记一次。"""
+    p = world.data_root / "v2/decision_ledger/status.json"
+    st = json.loads(p.read_text(encoding="utf-8"))
+    st |= {"run_at": "/home/x FileNotFoundError", "n_ok": "98765432", "n_sections": True, "views": {"n": "ValueError /home/x"},
+           "chain": dict(st.get("chain") or {}, verify_ok="AKIA0123456789ABCDEF")}
+    p.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    res = export(world)
+    led = doc(world, "ops/ledger.json")
+    t = doc(world, "users/u01/today.json")["data"]
+    assert led["data"]["status_verify_ok"] is None and led["data"]["status_run_at"] is None and led["data"]["views_n"] is None
+    assert t["system"]["frozen_sections"] == 0 and t["system"]["total_sections"] is None
+    assert not any(s.startswith("账本冻结 ") for s in t["empty_reasons"])
+    for rel, raw in all_bytes(world.out_root).items():
+        text = raw.decode("utf-8", "replace")
+        for c in STATUS_CANARIES:
+            assert c not in text, (rel, c)
+    errs = [e for e in res["export_errors"] if e.startswith("账本状态 ")]
+    assert sorted(errs) == sorted(["账本状态 run_at 格式不对", "账本状态 n_ok 格式不对", "账本状态 n_sections 格式不对",
+                                   "账本状态 views.n 格式不对", "账本状态 chain.verify_ok 格式不对"])
+
+
+def test_status_json_good_values_still_reach_ops_ledger_and_today(world):
+    """增补 H1 的对照：合规的值原样到 ops/ledger.json 和 today.json。"""
+    p = world.data_root / "v2/decision_ledger/status.json"
+    st = json.loads(p.read_text(encoding="utf-8"))
+    st |= {"run_at": "2026-11-06T23:53:01.000000+08:00", "views": {"n": 7}, "chain": dict(st.get("chain") or {}, verify_ok=True)}
+    p.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    res = export(world)
+    led = doc(world, "ops/ledger.json")["data"]
+    t = doc(world, "users/u01/today.json")["data"]
+    assert led["status_verify_ok"] is True and led["status_run_at"] == "2026-11-06T23:53:01.000000+08:00" and led["views_n"] == 7
+    want = st["n_ok"] if st.get("decision_date") == D else 0
+    assert t["system"]["frozen_sections"] == want and t["system"]["total_sections"] == st["n_sections"]
+    assert not [e for e in res["export_errors"] if e.startswith("账本状态 ")]
+
+
+def test_both_claude_root_names_are_kept_when_the_configured_one_differs(world):
+    """增补 H2①（Judge P3-T，变异 G1f、G1g）：配置的 Claude 根名与缺省名不同时，两个都原样放过；第三个名字换成固定句子。"""
+    import dataclasses
+    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
+    ctx.paths = dataclasses.replace(ctx.paths, claude_root=world.data_root.with_name("research_alt_claude"))
+    default = src.research_root.claude_root(world.data_root).name
+    assert build.known_claude_root_names(ctx) == {"research_alt_claude", default} and default != "research_alt_claude"
+    for r in ("research_alt_claude", default):
+        text = f"brain_memo（{r} 根） 的 as_of 是 {PREV}，不是 {D}"
+        assert build.freeze_reason(ctx, "brain", text) == text, r
+    assert ctx.export_errors == []
+    assert build.freeze_reason(ctx, "brain", f"brain_memo（other_claude 根） 的 as_of 是 {PREV}，不是 {D}") == build.FREEZE_OTHER
+
+
+def test_td_elements_must_be_int_not_bool():
+    """增补 H2②（Judge P3-T，变异 T9）：只违反“元素必须是 int”的 td 也被拒收（True 等于 1，严格递增本身是满足的）。"""
+    with pytest.raises(series.Unavailable, match="数值检查"):
+        series.check_block("series", _block_of(5) | {"td": [0, True, 2, 3, 4]})
+    with pytest.raises(series.Unavailable, match="数值检查"):
+        series.check_block("prices", _prices_of(3) | {"td": [0, True, 2]})
+    assert series.check_block("series", _block_of(5) | {"td": [0, 1, 2, 3, 4]})

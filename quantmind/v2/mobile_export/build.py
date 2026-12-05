@@ -58,6 +58,7 @@ class Ctx:
     log_start: str | None = None                     # cron.log 第一行的日期（悉尼）：对账里“未知”的下限
     chart_errors: list = field(default_factory=list)  # 图表序列出错的清单（只有异常类型名）：只给导出日志，不进任何导出文件（S1 增补 D1）
     export_errors: list = field(default_factory=list)  # 导出别处出错的清单（只有异常类型名），去处同上（S1 增补 E2）
+    ledger_checked_cache: dict | None = None          # ledger_status 查过类型和形状的那一份（S1 增补 H1）：三处共用，错误只记一次
 
     @property
     def gen(self) -> str:
@@ -210,9 +211,11 @@ def _shape(ctx: Ctx, field_name: str, v, ok):
     return None
 
 
-def ledger_step(ctx: Ctx, st: dict | None) -> dict:
-    if st is None:
-        return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason="读不到账本的 status.json")
+def ledger_checked(ctx: Ctx, st: dict) -> dict:
+    """status.json 的字段查过类型和形状的那一份（增补 G3，H1 抽出）。st 就是 ctx.ledger_status 时缓存在 ctx 上：
+    ledger_step、ledger_doc、users_today 三处共用，export_errors 里每个字段只记一次。"""
+    if st is ctx.ledger_status and ctx.ledger_checked_cache is not None:
+        return ctx.ledger_checked_cache
     raw_secs = st.get("sections") if isinstance(st.get("sections"), dict) else {}
     secs = {k: v if isinstance(v, dict) else {} for k, v in raw_secs.items()}
     label = {k: k if isinstance(k, str) and _SECTION_KEY.match(k) else "某段" for k in secs}           # 段名显示前也查一遍
@@ -235,7 +238,20 @@ def ledger_step(ctx: Ctx, st: dict | None) -> dict:
                                       "reconstructed": _shape(ctx, "sections.reconstructed", v.get("reconstructed"), _flag_ok),
                                       "n_items": _shape(ctx, "sections.n_items", v.get("n_items"), _count_ok), "reason": shown[k]}
                            for k, v in secs.items()}}
-    at = max((x for x in when.values() if x), default=None)
+    views = st.get("views") if isinstance(st.get("views"), dict) else {}
+    out = {"detail": detail, "top_bad": top_bad, "at": max((x for x in when.values() if x), default=None), "secs": secs, "label": label,
+           "shown": shown, "stat": stat, "views_n": _shape(ctx, "views.n", views.get("n"), lambda x: type(x) is int and 0 <= x <= 10**6)}
+    if st is ctx.ledger_status:
+        ctx.ledger_checked_cache = out
+    return out
+
+
+def ledger_step(ctx: Ctx, st: dict | None) -> dict:
+    if st is None:
+        return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason="读不到账本的 status.json")
+    c = ledger_checked(ctx, st)
+    detail, top_bad, at, secs, label, shown, stat = c["detail"], c["top_bad"], c["at"], c["secs"], c["label"], c["shown"], c["stat"]
+    day, n_ok, n_sec = detail["decision_date"], detail["n_ok"], detail["n_sections"]
     if top_bad:
         return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason=LEDGER_STATUS_BAD, detail=detail)
     if day != ctx.d:
@@ -352,11 +368,12 @@ def ledger_doc(ctx: Ctx) -> dict:
     if not ch["exists"]:
         return ctx.env("missing", "决策账本主链", reason="没有账本链文件")
     rows = ch["rows"]
-    st = ctx.ledger_status or {}
+    chk = ledger_checked(ctx, ctx.ledger_status) if ctx.ledger_status is not None else None      # 增补 H1：只用查过的值
     data = {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "head_recorded_at": rows[-1]["recorded_at"] if rows else None,
             "by_kind": dict(Counter(r.get("kind") for r in rows)), "hash_ok": ch["hash_ok"], "errors": ch["errors"][:5], "partial_tail": ch["partial_tail"],
             "n_drift": sum(r.get("kind") == "drift" for r in rows), "n_user_action": sum(r.get("kind") == "user_action" for r in rows),
-            "status_verify_ok": (st.get("chain") or {}).get("verify_ok"), "status_run_at": st.get("run_at"), "views_n": (st.get("views") or {}).get("n")}
+            "status_verify_ok": chk and chk["detail"]["verify_ok"], "status_run_at": chk and chk["detail"]["run_at"],
+            "views_n": chk and chk["views_n"]}
     if not ch["hash_ok"]:
         return ctx.env("failed", "决策账本主链", reason="账本链的哈希复核没有通过：" + "；".join(ch["errors"][:3]))
     if verify_failed(ctx):
@@ -369,7 +386,7 @@ def ledger_doc(ctx: Ctx) -> dict:
 
 def verify_failed(ctx: Ctx) -> bool:
     """账本自己的 verify 明确说不通过。没跑过（None）不算不通过。"""
-    return ((ctx.ledger_status or {}).get("chain") or {}).get("verify_ok") is False
+    return ctx.ledger_status is not None and ledger_checked(ctx, ctx.ledger_status)["detail"]["verify_ok"] is False
 
 
 # ---------------------------------------------------------------------------- 裁判层（judge/）
@@ -798,13 +815,14 @@ def users_today(ctx: Ctx, research: dict) -> dict:
     if veto["status"] in ("ok", "stale"):
         no_action.append({"text": f"否决命中 {veto['data']['n_items']} 条，已排除在候选之外", "hint": None})
     prod = production_state(ctx, ctx.d)
-    st = ctx.ledger_status or {}
-    frozen = st.get("n_ok") if st.get("decision_date") == ctx.d else 0
+    det = ledger_checked(ctx, ctx.ledger_status)["detail"] if ctx.ledger_status is not None else {}   # 增补 H1：只用查过的值
+    total = det.get("n_sections")
+    frozen = (det.get("n_ok") or 0) if det.get("decision_date") == ctx.d else 0
     if not items:
         if prod["arrived_at"]:
             empty.append(f"产物 {parse_ts(prod['arrived_at']).strftime('%m-%d %H:%M')} 到齐（北京时间）")
-        if st.get("n_sections"):
-            empty.append(f"账本冻结 {frozen}/{st['n_sections']} 段")
+        if total:
+            empty.append(f"账本冻结 {frozen}/{total} 段")
     bad = prod if prod["status"] != "ok" else (production_state(ctx, ctx.e) if ctx.d < ctx.e else None)
     done = [x["date"] for x in ctx.events or [] if x["kind"] == "done"]
     failure = None
@@ -813,7 +831,7 @@ def users_today(ctx: Ctx, research: dict) -> dict:
     data = {"decision_date": ctx.d, "items": items, "personal_cards": [],
             "personal_note": "个人持仓不在这个文件里；比例版由另一个任务生成，本阶段还没有",
             "system": {"artifacts_ready_at": prod["arrived_at"], "late": bool(prod["arrived_at"]) and parse_ts(prod["arrived_at"]) >= ctx.visible,
-                       "frozen_sections": frozen, "total_sections": st.get("n_sections")},
+                       "frozen_sections": frozen, "total_sections": total},
             "no_action": no_action, "empty_reasons": [] if items else empty, "failure": failure, "review": None}
     return ctx.env("ok", SRC_USER + "；夜间更新的完成标记", data=data,
                    notes=["recordable 是生成这份文件那一刻的判断；手机要拿卡片上的 act_deadline 再比一次"])

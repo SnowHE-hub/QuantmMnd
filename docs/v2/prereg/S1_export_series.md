@@ -749,3 +749,10 @@ P2-3 修好、全目录测试加上 `ledger` 情形并通过之后，再核对�
 
 ### H5. 增补 H 的事后记录（代码提交时补，只增不删）
 （实际的时间和结果记在这里。）
+
+### H5 的记录（2026-12-06 00:00，代码提交时补）
+- 代码按 H1–H3 改完。`ledger_checked` 结果缓存在 `ctx.ledger_checked_cache`。
+- 改了一条旧测试的期望，原因是检查的时机变了：`test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks[all]` 原来按 “ops/health.json 最后生成” 排 `export_errors` 的顺序。现在 status.json 在第一次用到时就查（`users_today` 或 `ledger_doc`），所以“账本冻结”那条排到态势标签之后。内容不变，只是顺序变了。
+- 回归：三个文件 391 passed、2 skipped（1cf3244 上是 387 passed，多出来的 4 条是新测试），没有失败。
+- 变异：G1f、G1g、T9、H1a（`ledger_doc` 改回读原值）、H1b（`users_today` 改回读原值）、H1c（`views.n` 不查）6 个全部变红。对照组（不变异）是绿的。在临时工作树里跑，跑完已删除。
+- H4 要求的“新测试配 1cf3244 的代码要失败”，由上面的变异间接证明，没有单独跑。
