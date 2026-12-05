@@ -152,15 +152,22 @@ FREEZE_REASONS = tuple(re.compile(p) for p in (
     rf"\Areport\.json 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z",
     rf"\A没有 {_DAY} 的否决表\Z",
     rf"\A没有 research/daily/{_DAY}/brain_memo\.json（大脑当天没有运行）\Z",
-    rf"\Abrain_memo(?:（[A-Za-z0-9_-]{{1,40}} 根）)? 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z",
     rf"\A没有 {_DAY} 的四维评分，盘前计划生成不了候选\Z",
     rf"\A{_DAY} 既没有态势标注也没有四维评分\Z",
     rf"\A没有 formal/{_DAY}/report\.json，无法确定纸面账户\Z"))
 FREEZE_NO_REGIME = "盘前计划还没有当日态势"            # 原句后面跟着计划里的备注，备注不可控：只显示这半句
 FREEZE_ERROR = "这一段冻结时出了错，详情见电脑上的日志"
 FREEZE_OTHER = "这一段没有冻结，原因见电脑上的日志"
+# 大脑备忘取自 Claude 根时那一句带根名（freeze.py 写 pk.root.name）。根名位先整句取出来，再只认已知的根名（S1 增补 G1）：
+# 导出配置的 Claude 根、和 research_root 按主根推出的缺省 Claude 根。不用字符类放行任意“像名字”的串
+_BRAIN_AS_OF = re.compile(rf"\Abrain_memo(?:（(?P<root>[^（）]{{1,80}}) 根）)? 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z")
 _EXC_HEAD = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]{0,60}):")      # freeze.py 出错时写“类型名: 消息”
 _SECTION_KEY = re.compile(r"\A[a-z_]{1,20}\Z")
+
+
+def known_claude_root_names(ctx: Ctx) -> set[str]:
+    """冻结记录里可能出现的研究根名：导出配置的 Claude 根，和按主根推出的缺省 Claude 根（research_root.claude_root）。"""
+    return {ctx.paths.research_claude.name, src.research_root.claude_root(ctx.paths.data_root).name}
 
 
 def freeze_reason(ctx: Ctx, section, text):
@@ -170,6 +177,9 @@ def freeze_reason(ctx: Ctx, section, text):
     if isinstance(text, str):
         if any(p.match(text) for p in FREEZE_REASONS):
             return text
+        b = _BRAIN_AS_OF.match(text)
+        if b and (b.group("root") is None or b.group("root") in known_claude_root_names(ctx)):
+            return text
         if text.startswith(FREEZE_NO_REGIME + "："):
             return FREEZE_NO_REGIME
     m = _EXC_HEAD.match(text) if isinstance(text, str) else None
@@ -178,26 +188,65 @@ def freeze_reason(ctx: Ctx, section, text):
     return FREEZE_ERROR if m else FREEZE_OTHER
 
 
+# status.json 里 ledger_step 抄过来的其余字段：逐个查类型和形状（S1 增补 G3）。不合规就写成空，记进 export_errors，不抄原文
+_DAY_ONLY = re.compile(rf"\A{_DAY}\Z")
+_ISO_TIME = re.compile(rf"\A{_DAY}T[0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}(?:\.[0-9]{{1,6}})?(?:Z|[+-][0-9]{{2}}:[0-9]{{2}})\Z")
+LEDGER_STATUS_BAD = "账本的状态文件格式不对，详情见电脑上的日志"
+
+
+def _count_ok(v) -> bool:
+    return type(v) is int and 0 <= v <= 1000
+
+
+def _flag_ok(v) -> bool:
+    return isinstance(v, bool)
+
+
+def _shape(ctx: Ctx, field_name: str, v, ok):
+    """v 是空、或者过得了 ok：原样返回；否则返回空，记一条“账本状态 <字段> 格式不对”（字段名是代码里的常数）。"""
+    if v is None or ok(v):
+        return v
+    ctx.export_errors.append("账本状态 " + field_name + " 格式不对")
+    return None
+
+
 def ledger_step(ctx: Ctx, st: dict | None) -> dict:
     if st is None:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason="读不到账本的 status.json")
-    secs = st.get("sections") or {}
+    raw_secs = st.get("sections") if isinstance(st.get("sections"), dict) else {}
+    secs = {k: v if isinstance(v, dict) else {} for k, v in raw_secs.items()}
     label = {k: k if isinstance(k, str) and _SECTION_KEY.match(k) else "某段" for k in secs}           # 段名显示前也查一遍
     shown = {k: freeze_reason(ctx, label[k], v.get("reason")) for k, v in secs.items()}          # 两处（reason、detail）用同一份
-    detail = {"decision_date": st.get("decision_date"), "n_ok": st.get("n_ok"), "n_sections": st.get("n_sections"), "drift": st.get("drift") or [],
-              "any_backfilled": st.get("any_backfilled"), "verify_ok": (st.get("chain") or {}).get("verify_ok"), "run_at": st.get("run_at"),
-              "sections": {label[k]: {a: v.get(a) for a in ("status", "at", "backfilled", "reconstructed", "n_items")} | {"reason": shown[k]}
+    day = _shape(ctx, "decision_date", st.get("decision_date"), lambda x: isinstance(x, str) and bool(_DAY_ONLY.match(x)))
+    n_ok, n_sec = _shape(ctx, "n_ok", st.get("n_ok"), _count_ok), _shape(ctx, "n_sections", st.get("n_sections"), _count_ok)
+    top_bad = (st.get("decision_date") is not None and day is None) or (st.get("n_ok") is not None and n_ok is None) or (
+        st.get("n_sections") is not None and n_sec is None)
+    drift = st.get("drift") or []
+    drift = _shape(ctx, "drift", drift, lambda x: isinstance(x, list) and all(isinstance(s, str) and _SECTION_KEY.match(s) for s in x)) or []
+    chain = st.get("chain") if isinstance(st.get("chain"), dict) else {}
+    when = {k: _shape(ctx, "sections.at", v.get("at"), lambda x: isinstance(x, str) and bool(_ISO_TIME.match(x))) for k, v in secs.items()}
+    stat = {k: _shape(ctx, "sections.status", v.get("status"), lambda x: x in ("ok", "missing")) for k, v in secs.items()}
+    detail = {"decision_date": day, "n_ok": n_ok, "n_sections": n_sec, "drift": drift,
+              "any_backfilled": _shape(ctx, "any_backfilled", st.get("any_backfilled"), _flag_ok),
+              "verify_ok": _shape(ctx, "chain.verify_ok", chain.get("verify_ok"), _flag_ok),
+              "run_at": _shape(ctx, "run_at", st.get("run_at"), lambda x: isinstance(x, str) and bool(_ISO_TIME.match(x))),
+              "sections": {label[k]: {"status": stat[k], "at": when[k],
+                                      "backfilled": _shape(ctx, "sections.backfilled", v.get("backfilled"), _flag_ok),
+                                      "reconstructed": _shape(ctx, "sections.reconstructed", v.get("reconstructed"), _flag_ok),
+                                      "n_items": _shape(ctx, "sections.n_items", v.get("n_items"), _count_ok), "reason": shown[k]}
                            for k, v in secs.items()}}
-    if st.get("decision_date") != ctx.d:
+    at = max((x for x in when.values() if x), default=None)
+    if top_bad:
+        return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason=LEDGER_STATUS_BAD, detail=detail)
+    if day != ctx.d:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason=f"账本还没有冻结 {ctx.d}（冻结在夜间生产之后单独运行）",
-                     last_available=st.get("decision_date"), detail=detail)
-    at = max((v["at"] for v in secs.values() if v.get("at")), default=None)
+                     last_available=day, detail=detail)
     if detail["verify_ok"] is False:
         return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason="账本自己的链校验没有通过", detail=detail)
-    bad = sorted(k for k, v in secs.items() if v.get("status") != "ok")
-    if not st.get("all_ok"):
+    bad = sorted(k for k in secs if stat[k] != "ok")
+    if st.get("all_ok") is not True or bad:
         why = "；".join(f"{label[k]}：{shown[k] or '未冻结'}" for k in bad) or "有段没有冻结"
-        return _step(ctx, "ledger_freeze", "账本冻结", "missing", arrived_at=at, reason=f"{st.get('n_ok')}/{st.get('n_sections')} 段冻结。{why}", detail=detail)
+        return _step(ctx, "ledger_freeze", "账本冻结", "missing", arrived_at=at, reason=f"{n_ok}/{n_sec} 段冻结。{why}", detail=detail)
     return _step(ctx, "ledger_freeze", "账本冻结", "ok", arrived_at=at, detail=detail)
 
 

@@ -46,6 +46,7 @@
 | 字段 | 含义 |
 |---|---|
 | `dates` | 三档共用的日期。`n_points` 个 |
+| `td` | 可选（裁定 D26，预登记增补 G7）：整数数组，和 `dates` 等长，第一个 0、严格递增；每个点距第一个点相隔几个**交易日**，由导出用完整交易日历算（不是 `judge/calendar.json` 那 60 天）。按抽出来的日期算，所以抽点后的间隔是真实的（例如 0、2、4、5）；序列超过 60 天时也照给。有日期不在日历上时是 `null` |
 | `tiers.<化名>.account` | 纸面账户净值 ÷ 该档起始规模，四位小数，起点 1.0000。化名与同一文件 `tiers` 的键相同 |
 | `tiers.<化名>.control` | 对照账户（沪深 300 加现金，资金流镜像）净值 ÷ 起始规模，四位小数。和 `forward/paper_control.py` 是同一段代码算的 |
 | `account_dd_pct`、`control_dd_pct` | `(净值 ÷ 此前最高净值 − 1) × 100`，两位小数，≤ 0。先在完整的日序列上算，再抽点 |
@@ -115,6 +116,7 @@
 | `dates`、`pct` | 等长。`pct[i] = (复权收盘[i] ÷ 复权收盘[0] − 1) × 100`，两位小数，`pct[0] = 0` |
 | `window_days` | 窗口：数据日往前 60 个交易日（含数据日） |
 | `n_points` | 实际有几个点。停牌的日子没有点 |
+| `td` | 可选（裁定 D26）：同纸面序列的 `td`，每个点距第一个点相隔几个交易日。停牌的日子没有点，但停牌日也是交易日，所以 `td` 在那里跳号（例如 9、13）；长假不是交易日，跨长假时连续 |
 | `through`、`complete` | 最后一个点的日期；它是不是数据日。不是时（停牌，或行情还没更新到数据日）照给，页面要写明“截至 <through>” |
 | `marks[]` | 窗口内这只票出现在冻结卡片上的每一天：`date` 和 `sections`（`premarket`、`paper_orders`、`brain` 里的几个）。最多 60 个。只取冻结成功的事件；否决段不算 |
 
@@ -137,7 +139,7 @@
   "min_periods": 26,
   "next_look": {"k": 4, "at": 16, "due": "2027-03-04"}
 },
-"progress_note": "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；有效段数由判定报告给出，这里只是日历"
+"progress_note": "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；能计入结论的段数由判定报告给出，这里只是日历"
 ```
 
 （这是 ENS20 在数据日 2026-11-13、真实交易日历上的值。）
@@ -210,8 +212,8 @@
 
 ## 8. 给客户端画图的建议
 
-- **纸面页**：一张图一个数轴。三档各一条 `account` 折线，对应的 `control` 用同色虚线，`full_index` 用中性色细线（三档的 `full_index` 现在数值相同，画一条就够；以后首笔成交日或费用不同的话各画各的；是 `null` 就不画）；y 轴是指数，画一条 1.0 的基准线。回撤另起一条窄带放在折线图下面（不要双轴）：`account_dd_pct` 画成从 0 往下的浅色面积。三档同屏太挤时用分段控件一次看一档（`account`、`control`、`full_index` 三条线）。图旁的数字用同一文件 `tiers` 里的 `account_ret`、`control_ret`、`full_hs300_ret`、`account_max_dd`、`control_max_dd`，它们和线的最后一点、回撤带的最低点是同一个数。x 轴按 `dates` 的日期排，不要按下标等距推日期（抽点之后多留的那几天不在等间隔的网格上）。`sampled_every > 1` 时注明“最多每 N 个交易日一个点”。建议客户端收这三块时也用 `between` 校验数值范围。
-- **个股详情**：`pct` 画折线，y 轴是百分比，画 0 线。`marks` 在对应日期画竖线或圆点，用 `sections` 区分（盘前候选、纸面委托、大脑标记）。x 轴按 `dates` 的下标等距排（停牌日不留空），或者按日期排并把缺口断开，二选一并写明。`complete` 为假时写“截至 <through>”。不要写“价格”二字，写“涨跌幅（相对 60 个交易日前）”。
+- **纸面页**：一张图一个数轴。三档各一条 `account` 折线，对应的 `control` 用同色虚线，`full_index` 用中性色细线（三档的 `full_index` 现在数值相同，画一条就够；以后首笔成交日或费用不同的话各画各的；是 `null` 就不画）；y 轴是指数，画一条 1.0 的基准线。回撤另起一条窄带放在折线图下面（不要双轴）：`account_dd_pct` 画成从 0 往下的浅色面积。三档同屏太挤时用分段控件一次看一档（`account`、`control`、`full_index` 三条线）。图旁的数字用同一文件 `tiers` 里的 `account_ret`、`control_ret`、`full_hs300_ret`、`account_max_dd`、`control_max_dd`，它们和线的最后一点、回撤带的最低点是同一个数。x 轴优先按 `td` 定位（交易日序号，抽点后的真实间隔、超过 60 天都照给）；没有 `td` 时按 `dates` 的日期排，不要按下标等距推日期（抽点之后多留的那几天不在等间隔的网格上）。`sampled_every > 1` 时注明“最多每 N 个交易日一个点”。建议客户端收这三块时也用 `between` 校验数值范围。
+- **个股详情**：`pct` 画折线，y 轴是百分比，画 0 线。`marks` 在对应日期画竖线或圆点，用 `sections` 区分（盘前候选、纸面委托、大脑标记）。x 轴优先按 `td` 定位（停牌日留出空位，长假不留）；没有 `td` 时按 `dates` 的下标等距排（停牌日不留空），或者按日期排并把缺口断开，二选一并写明。`complete` 为假时写“截至 <through>”。不要写“价格”二字，写“涨跌幅（相对 60 个交易日前）”。
 - **记分牌**：一条横向轨道，长度是 `total`。`matured` 画实心，`elapsed` 画浅色（已经过去但标签还没到期的那一截），`looks[].at` 处画刻度，标 `K = k` 和 `due`；`min_periods` 处画一个不同样式的小刻度。旁边写“第 `elapsed` 期 / 共 `total` 期，已到期 `matured` 期；下一个看点 `next_look.due`”。ENS63 的 `due` 现在都是空（日历够不着），写“日期待定”。
 - 三块都可能是 `null`：这时不画图，把 `*_note` 原样显示出来。
 
@@ -230,5 +232,13 @@
 
 - `chart_errors`、`export_errors` 都只有类型名，不带异常消息；各自最多 20 条，超出的合成一条“另有 N 处”；没有出错时是空列表。命令行 `run` 把整个结果打印到标准输出，`qmm-export.service`（和 `scripts/v2/mobile_export.sh`）把它记进电脑上的导出日志。
 - **`last_run.json` 只留在电脑上。** 它在输出根目录，不在任何一代快照里；网关能读文件的路由只到 `_gen/<日>/<代>/` 下的四棵树，够不到它。网关的 `/m/v1/sync/latest` 会读它，但只把 `finished_at`、`rc`、`published`、`unchanged`、`data_date` 五个键放进 `last_export`（只给站长），**不转发 `error`**。客户端没有读它的代码。测试 `test_last_run_json_stays_on_the_computer_and_the_gateway_never_forwards_its_error` 钉住这两点。以后谁要把 `error` 也转发出去，要先把它换成固定的人话。
-- 账本冻结的原因用白名单，不用“像不像异常”的判断：已知句子是按 `freeze.py` 现在的文字列的，冻结任务的已知句子里本来就有相对路径（例如“没有 formal/<日>/report.json…”），这些原样显示。测试 `test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences` 从 `freeze.py` 源码里取出全部字面量逐条核对白名单；`freeze.py` 以后新加一句而这里没跟上时测试变红，那一句在补进白名单之前显示成固定的人话，不会泄露。
+- 账本冻结的原因用白名单，不用“像不像异常”的判断：已知句子是按 `freeze.py` 现在的文字列的，冻结任务的已知句子里本来就有相对路径（例如“没有 formal/<日>/report.json…”），这些原样显示。测试 `test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences` 逐条核对白名单认得 `freeze.py` 的每一句已知句子。`test_freeze_py_missing_calls_are_pinned_by_ast` 用 `ast` 钉住 `freeze.py` 里全部 `missing(...)` 调用的处数（现在 12）和每处的写法、`status` 不是 `ok` 的 `Frozen(...)` 调用（只有 `missing()` 自己那 1 处）和 `where` 的写法：在 `freeze.py` 里用这两种方式新加、删掉或改写任何一处（单引号、变量、`str(e)`、拼接、换行都算），测试变红，提醒先看白名单要不要跟。不经这两种写法产生的原因（例如在别的模块里组装好再写进账本），测试看不见；这种原因在导出里照样显示成固定的人话，不会泄露，只是丢了原句（预登记增补 G2）。
+- “大脑备忘取自 Claude 根”那一句里的根名，只认导出配置的 Claude 根名和按主根推出的缺省 Claude 根名（`build.known_claude_root_names`），别的名字（哪怕形状像名字）整句换成固定的人话。日期位只认 ASCII 数字（预登记增补 G1）。
+- `ledger_step` 从 `status.json` 抄过来的其余字段（`decision_date`、`n_ok`、`n_sections`、`run_at`、`drift`、`any_backfilled`、`chain.verify_ok`，各段的 `status`、`at`、`backfilled`、`reconstructed`、`n_items`）都查类型和形状；不合规的写成 `null`，记进 `export_errors`（“账本状态 <字段> 格式不对”，字段名是常数）。`decision_date`、`n_ok`、`n_sections` 不合规时，这一步是 `failed`，原因是“账本的状态文件格式不对，详情见电脑上的日志”（预登记增补 G3）。
 - 测试 `test_no_exception_type_name_or_message_in_any_exported_file_whatever_breaks` 在上面前五种情形（含账本冻结原因是“类型名: 消息（带路径）”）各注入一次、再五种同时注入，导出目录下每一个文件都搜不到 `\w*(?:Error|Exception)`，也搜不到记下的任何类型名和异常消息里的金丝雀；`test_exception_type_names_in_the_export_package_only_go_to_the_export_log` 扫整个 `mobile_export` 包的源码，取类型名的地方只能进出错清单、导出日志或 `last_run.json`。
+
+## 10. 下发的固定句子不用手机端禁用词（预登记增补 G8）
+
+- 导出自己写的说明和原因（各个 `*_note`、`reason`、`notes` 里的固定句子，以及出错时的替代句）会原样上屏，所以不用手机端的产品禁用词。词表以设计仓库 `mobile/scripts/forbidden_words.json`（`npm run check:words` 用的那份，出自《产品与页面方案 v2》4.2 节）为准：跑赢、有效、失效、胜率、推荐买入、强烈、必涨、稳（“稳”按单字禁止）。测试里有一份 2026-11-20 的副本，注明了来源；设计仓库改了词表要同步改测试。
+- 原来 `progress_note` 的说明里有“有效段数”，现在写作“能计入结论的段数”。
+- 测试 `test_no_forbidden_word_in_any_fixed_string_of_the_export_package` 扫 `mobile_export` 包里全部字符串常量（不含文档字符串）；`test_no_forbidden_word_in_the_fixed_sentences_the_export_writes` 扫一次正常导出、一次进度条和走势图出错时导出写出的说明和原因。上游原样转来的文字（例如研究卡片）不归这两条测试管。

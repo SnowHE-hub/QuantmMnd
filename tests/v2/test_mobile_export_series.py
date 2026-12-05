@@ -44,6 +44,7 @@ from quantmind.v2.mobile_export.__main__ import run_export
 LONG = [str(d.date()) for d in pd.bdate_range("2023-01-02", "2027-04-30")]          # 比 test_mobile_export 的日历长：够 60 日窗口和 600 天的账本
 LEDGER_DAYS = [d for d in LONG if "2026-10-28" <= d <= D]                           # 8 个交易日
 NEXT = LONG[LONG.index(D) + 1]                                                      # 数据日的下一个交易日
+POOL_EW = -0.0123                                                                   # 合成的池子等权收益（summarize 由调用方传入）
 BASE = {"aum_1e5": 123400.0, "aum_1e6": 1234000.0, "aum_1e7": 12340000.0}           # 起始规模：只许做除数，不许出现在导出里
 FACTORS = {"aum_1e5": [1.0, 0.99874, 1.01236, 0.9954, 0.9811, 0.99, 1.0045, 0.95],
            "aum_1e6": [1.0, 1.0, 0.98, 0.97, 0.99, 1.02, 1.01, 0.9],
@@ -80,11 +81,13 @@ def write_ledger(paths: src.Paths, days: list[str], factors: dict, trades: dict 
         tr = pd.DataFrame([{"date": pd.Timestamp(day), "side": side, "gross": base * frac, "ticker": "688999.SH", "shares": 31415926}
                            for day, side, frac in trades[key]], columns=["date", "side", "gross", "ticker", "shares"])
         tr.to_parquet(d / "trades.parquet")
-        ctl = pcm.replay(pd.DatetimeIndex(pd.to_datetime(days)), base, pcm.net_flows(tr), idx, exec_cfg)
-        rep["tiers"][key] |= {"account_ret": eq[-1] / base - 1, "control_ret": float(ctl["equity"].iloc[-1] / base - 1), "start": days[0], "end": days[-1],
-                              "n_days": len(days), "account_max_dd": max_dd(eq), "control_max_dd": max_dd([float(x) for x in ctl["equity"]]),
-                              "full_hs300_ret": (full_line(key, days, trades[key], idx)[-1] - 1) if trades[key] else None,
-                              "first_trade": trades[key][0][0] if trades[key] else None}
+        di = pd.DatetimeIndex(pd.to_datetime(days))
+        ctl = pcm.replay(di, base, pcm.net_flows(tr), idx, exec_cfg)
+        # 增补 G4：每档汇总由真实的 paper_control.summarize 算（和生产同一个函数），不逐个手填：account_minus_control、avg_exposure、
+        # control_fees 才和合成账本对得上。aum 和夹具里的金额金丝雀照旧留着
+        first = pd.Timestamp(trades[key][0][0]) if trades[key] else None
+        rep["tiers"][key] |= pcm.summarize(pd.Series(eq, index=di), ctl, idx, base, first, exec_cfg, POOL_EW) | {
+            "start": days[0], "end": days[-1], "n_days": len(days), "first_trade": trades[key][0][0] if trades[key] else None}
     p = paths.data_root / "v2/paper_control" / days[-1] / "paper_control.json"
     p.write_text(json.dumps(rep, ensure_ascii=False), encoding="utf-8")
 
@@ -576,7 +579,7 @@ def test_stock_prices_are_percent_change_from_the_first_day_on_adjusted_closes(w
     assert (p["kind"], p["window_days"], p["n_points"], p["through"], p["complete"]) == ("pct_from_first", 60, 60, D, True)
     i = WINDOW.index(SPLIT)
     assert abs(p["pct"][i] - p["pct"][i - 1]) < 6 and min(p["pct"]) > -10          # 一拆二那天没有假的腰斩：用的是复权价
-    assert all(x == round(x, 2) for x in p["pct"]) and sorted(p) == ["complete", "dates", "kind", "marks", "n_points", "pct", "through", "window_days"]
+    assert all(x == round(x, 2) for x in p["pct"]) and sorted(p) == ["complete", "dates", "kind", "marks", "n_points", "pct", "td", "through", "window_days"]     # td：裁定 D26
     assert "close" not in json.dumps(d) and "adj" not in json.dumps(p)              # 没有价位，没有复权因子
 
 
@@ -1322,17 +1325,84 @@ def test_judge_j6_probe_a_freeze_error_with_a_path_never_reaches_ops(tmp_path):
     assert_no_type_name_in_any_exported_file(w.out_root)
 
 
-def _freeze_literals() -> list[str]:
-    """从 decision_ledger/freeze.py 源码里取出 missing(...) 的字符串字面量（f-string 的占位原样留着）。"""
+def _template(node) -> str:
+    """missing(...) 的参数还原成模板串：f-string 的占位写成 ast.unparse 的原文；拼接写成两段；别的写原文（增补 G2）。"""
+    import ast
+    if isinstance(node, ast.JoinedStr):
+        return "f:" + "".join(v.value if isinstance(v, ast.Constant) else "{" + ast.unparse(v.value) + "}" for v in node.values)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return "s:" + node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return "+:" + _template(node.left) + " + " + ast.unparse(node.right)
+    return "x:" + ast.unparse(node)
+
+
+def _freeze_calls() -> tuple[list[str], list[str], list[str]]:
+    """用 ast 读 decision_ledger/freeze.py（增补 G2，Judge P3-Q）：全部 missing(...) 调用（按行列排序的模板串）、全部 status 不是 "ok" 的
+    Frozen(...) 调用、以及 where 的赋值。不管写成单引号、变量、str(e)、拼接还是换行，都会出现在这里。"""
+    import ast
+
     from quantmind.v2.decision_ledger import freeze
-    text = Path(freeze.__file__).read_text(encoding="utf-8")
-    return re.findall(r'missing\(f?"([^"]*)"', text)
+    tree = ast.parse(Path(freeze.__file__).read_text(encoding="utf-8"))
+    calls, frozen, where = [], [], []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+            fn = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+            if fn == "missing":
+                one = len(node.args) == 1 and not node.keywords
+                calls.append((node.lineno, node.col_offset, _template(node.args[0]) if one else "call:" + ast.unparse(node)))
+            elif fn == "Frozen":
+                st = next((k.value for k in node.keywords if k.arg == "status"), None)
+                if st is not None and not (isinstance(st, ast.Constant) and st.value == "ok"):
+                    frozen.append(ast.unparse(node))
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "where" for t in node.targets):
+            where.append(ast.unparse(node.value))
+    return [t for _, _, t in sorted(calls)], frozen, where
+
+
+FREEZE_MISSING_CALLS = [                                              # freeze.py 现在的 12 处 missing(...)，按出现的先后
+    "f:没有 formal/{d}/report.json（当天正式日报没生成）",
+    "f:report.json 的 as_of 是 {rep.get('as_of')}，不是 {d}",
+    "f:没有 {d} 的否决表",
+    "f:没有 research/daily/{d}/brain_memo.json（大脑当天没有运行）",
+    "f:brain_memo{where} 的 as_of 是 {memo.get('as_of')}，不是 {d}",
+    "f:没有 {d} 的四维评分，盘前计划生成不了候选",
+    "f:{d} 既没有态势标注也没有四维评分",
+    "+:s:盘前计划还没有当日态势： + '；'.join(plan.get('notes') or [])",
+    "f:没有 formal/{d}/report.json，无法确定纸面账户",
+    "x:str(e)",
+    "f:{type(e).__name__}: {e}",
+    "x:str(e)",
+]
+
+
+def _freeze_literals() -> list[str]:
+    """freeze.py 里 missing(...) 的字面量（f-string 的占位原样留着；拼接只取第一段；str(e) 不算），由 ast 取（增补 G2）。"""
+    out = []
+    for t in _freeze_calls()[0]:
+        if t.startswith("f:") or t.startswith("s:"):
+            out.append(t[2:])
+        elif t.startswith("+:s:"):
+            out.append(t[4:].split(" + ")[0])
+    return out
+
+
+def test_freeze_py_missing_calls_are_pinned_by_ast():
+    """增补 G2（Judge P3-Q）：freeze.py 里 missing(...) 的处数（12）和每处的写法逐条钉住；status 不是 ok 的 Frozen(...) 只有 missing() 自己那 1 处；
+    where 的写法也钉住。freeze.py 新加、删掉、改写任何一处，这条都变红，提醒先看导出的白名单要不要跟。"""
+    calls, frozen, where = _freeze_calls()
+    assert calls == FREEZE_MISSING_CALLS
+    assert len(calls) == 12
+    assert frozen == ["Frozen(status='missing', reason=reason)"]
+    assert where == ["'' if pk.is_primary else f'（{pk.root.name} 根）'"]
 
 
 def test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences(world):
     """增补 F1、F2：status.json 里的冻结原因，只有冻结任务自己的已知句子原样显示（reason 和 detail 两处）；别的一律换成固定的人话，
     原文只记类型名进 export_errors。白名单要认得 freeze.py 里的每一句字面量。"""
-    sample = {"{d}": D, "{rep.get('as_of')}": PREV, "{memo.get('as_of')}": "None", "{where}": "（claude_root 根）"}
+    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
+    root = sorted(build.known_claude_root_names(ctx))[0]                 # 增补 G1：根名位只认已知的研究根名
+    sample = {"{d}": D, "{rep.get('as_of')}": PREV, "{memo.get('as_of')}": "None", "{where}": f"（{root} 根）"}
     known, errors = [], []
     for lit in _freeze_literals():
         if "{type(" in lit or "{e}" in lit:
@@ -1344,8 +1414,7 @@ def test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences(
         assert "{" not in s, lit                                       # freeze.py 新加了别的占位：先补样例和白名单
         known.append(s)
     assert len(known) == 9 and errors == ["{type(e).__name__}: {e}"]
-    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
-    cases = {f"known_{chr(97 + i)}": (s, build.FREEZE_NO_REGIME if s.startswith(build.FREEZE_NO_REGIME + "：") else s) for i, s in enumerate(known)}
+    cases ={f"known_{chr(97 + i)}": (s, build.FREEZE_NO_REGIME if s.startswith(build.FREEZE_NO_REGIME + "：") else s) for i, s in enumerate(known)}
     cases["s_notes"] = ("盘前计划还没有当日态势：备注里有 /home/x 和 ValueError", build.FREEZE_NO_REGIME)
     cases["s_also_where"] = (f"brain_memo 的 as_of 是 {PREV}，不是 {D}", f"brain_memo 的 as_of 是 {PREV}，不是 {D}")
     bad = {"b_exc": (FREEZE_CANARY, build.FREEZE_ERROR, "FileNotFoundError"),
@@ -1371,6 +1440,221 @@ def test_ledger_freeze_reasons_are_a_whitelist_of_the_freeze_jobs_own_sentences(
         assert leak not in out, leak
     for sentence in (build.FREEZE_ERROR, build.FREEZE_OTHER, build.FREEZE_NO_REGIME):
         assert find_violation({"x": sentence}) is None and not re.search(r"[A-Za-z_/]", sentence)
+
+
+FULLWIDTH = str.maketrans("0123456789", "０１２３４５６７８９")
+ARABIC_INDIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def test_brain_root_name_and_dates_in_freeze_reasons_only_take_known_values(world):
+    """增补 G1（Judge P3-P，变异 L01、L02）：根名位只认已知的研究根名；日期位只认 ASCII 数字。别的都换成固定句子并记进 export_errors。"""
+    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
+    roots = sorted(build.known_claude_root_names(ctx))
+    assert roots and all(r.endswith("_claude") or r == world.research_claude.name for r in roots)
+    keep = [f"brain_memo 的 as_of 是 None，不是 {D}", *(f"brain_memo（{r} 根） 的 as_of 是 {PREV}，不是 {D}" for r in roots)]
+    for text in keep:
+        assert build.freeze_reason(ctx, "brain", text) == text, text
+    assert ctx.export_errors == []
+    bad_roots = ["/home/x", "FileNotFoundError", "98765432", "AKIA0123456789ABCDEF", "other_root", roots[0] + "x", "x" + roots[0]]
+    fw, ai = D.translate(FULLWIDTH), D.translate(ARABIC_INDIC)
+    bad = [f"brain_memo（{r} 根） 的 as_of 是 None，不是 {D}" for r in bad_roots]
+    bad += [f"没有 {fw} 的否决表", f"没有 {ai} 的否决表", f"没有 formal/{fw}/report.json（当天正式日报没生成）",
+            f"brain_memo 的 as_of 是 {PREV.translate(ARABIC_INDIC)}，不是 {D}", f"{fw} 既没有态势标注也没有四维评分",
+            f"report.json 的 as_of 是 None，不是 {ai}"]
+    for text in bad:
+        assert build.freeze_reason(ctx, "brain", text) == build.FREEZE_OTHER, text
+    assert ctx.export_errors == ["账本冻结 brain 原因不在已知句子里"] * len(bad)
+
+
+def _ledger_status(**over) -> dict:
+    ok = {"status": "ok", "at": "2026-11-06T23:53:01.000000+08:00", "backfilled": False, "reconstructed": False, "n_items": 3}
+    st = {"run_at": "2026-11-06T23:53:01.000000+08:00", "decision_date": D, "all_ok": True, "n_ok": 4, "n_sections": 4, "any_backfilled": False,
+          "sections": {s: dict(ok) for s in ("paper_orders", "veto", "premarket", "brain")}, "drift": ["premarket"], "chain": {"n": 5, "verify_ok": True}}
+    for k, v in over.items():
+        if k.startswith("sec_"):
+            st["sections"]["brain"][k[4:]] = v
+        else:
+            st[k] = v
+    return st
+
+
+@pytest.mark.parametrize(("label", "over", "logged", "fails"), [
+    ("good", {}, [], False),
+    ("date_newline", {"decision_date": f"{D}\n"}, ["账本状态 decision_date 格式不对"], True),
+    ("date_fullwidth", {"decision_date": D.translate(FULLWIDTH)}, ["账本状态 decision_date 格式不对"], True),
+    ("date_path", {"decision_date": "/home/x"}, ["账本状态 decision_date 格式不对"], True),
+    ("n_ok_bool", {"n_ok": True}, ["账本状态 n_ok 格式不对"], True),
+    ("n_ok_str", {"n_ok": "3 FileNotFoundError"}, ["账本状态 n_ok 格式不对"], True),
+    ("n_sections_big", {"n_sections": 98765432}, ["账本状态 n_sections 格式不对"], True),
+    ("run_at_path", {"run_at": "/home/x"}, ["账本状态 run_at 格式不对"], False),
+    ("run_at_fullwidth", {"run_at": "2026-11-06T23:53:01+08:00".translate(FULLWIDTH)}, ["账本状态 run_at 格式不对"], False),
+    ("any_backfilled_str", {"any_backfilled": "yes /home/x"}, ["账本状态 any_backfilled 格式不对"], False),
+    ("verify_ok_str", {"chain": {"verify_ok": "ValueError"}}, ["账本状态 chain.verify_ok 格式不对"], False),
+    ("drift_path", {"drift": ["premarket", "/home/x"]}, ["账本状态 drift 格式不对"], False),
+    ("sec_status", {"sec_status": "FAILED: /home/x"}, ["账本状态 sections.status 格式不对"], False),
+    ("sec_at", {"sec_at": "FileNotFoundError"}, ["账本状态 sections.at 格式不对"], False),
+    ("sec_backfilled", {"sec_backfilled": "no"}, ["账本状态 sections.backfilled 格式不对"], False),
+    ("sec_reconstructed", {"sec_reconstructed": 1}, ["账本状态 sections.reconstructed 格式不对"], False),
+    ("sec_n_items", {"sec_n_items": -1}, ["账本状态 sections.n_items 格式不对"], False),
+])
+def test_other_status_json_fields_are_checked_before_they_reach_ops(world, label, over, logged, fails):
+    """增补 G3（Judge P3-R）：ledger_step 抄过来的其余字段逐个查类型和形状。不合规写成空、记进 export_errors（字段名是常数，不抄原文）；
+    decision_date、n_ok、n_sections 不合规时，这一步换成固定的话，状态 failed。"""
+    ctx = build.make_ctx(world, Calendar(LONG), NOW, D)
+    step = build.ledger_step(ctx, _ledger_status(**over))
+    assert ctx.export_errors == logged, label
+    out = json.dumps(step, ensure_ascii=False)
+    for leak in ("/home/", "FileNotFoundError", "ValueError", "FAILED", "98765432", "yes", "\\n"):
+        assert leak not in out, (label, leak)
+    assert "０" not in out and "٠" not in out
+    if fails:
+        assert step["status"] == "failed" and step["reason"] == build.LEDGER_STATUS_BAD == "账本的状态文件格式不对，详情见电脑上的日志"
+    elif label == "sec_status":
+        assert step["status"] == "missing" and step["detail"]["sections"]["brain"]["status"] is None and "brain：未冻结" in step["reason"]
+    else:
+        assert step["status"] in ("ok", "missing") and step["reason"] != build.LEDGER_STATUS_BAD
+    if label == "good":
+        assert step["status"] == "ok" and step["detail"]["sections"]["brain"]["at"] == "2026-11-06T23:53:01.000000+08:00" and step["detail"]["drift"] == ["premarket"]
+    for sentence in (build.LEDGER_STATUS_BAD,):
+        assert find_violation({"x": sentence}) is None and not re.search(r"[A-Za-z_/]", sentence)
+
+
+def test_paper_summary_in_the_test_world_is_self_consistent(world):
+    """增补 G4：测试世界的每档汇总由 paper_control.summarize 算，导出里 account_minus_control 恰好等于两者之差（d4f2436 上是 −0.048 对 −5.27%）。"""
+    export(world)
+    tiers = paper(world)["data"]["tiers"]
+    assert len(tiers) == 3
+    for name, t in tiers.items():
+        assert abs(t["account_minus_control"] - (t["account_ret"] - t["control_ret"])) <= 1e-12, name
+        assert t["avg_exposure"] != 0.5 or name == "paper_c", name                        # 不再是夹具常数（没有成交的那档仓位恒为 0）
+    assert abs(tiers["paper_a"]["account_minus_control"] - (-0.048)) > 1e-3
+
+
+# ---------------------------------------------------------------------------- 裁定 D26：交易日序号 td（增补 G7）
+def test_td_counts_trading_days_from_the_first_point(world):
+    """td 是完整交易日历上的序号差：纸面 8 天是 0..7；个股停牌三天时 td 跳 4；第一个 0、严格递增、和 dates 等长。"""
+    export(world)
+    s = paper(world)["data"]["series"]
+    assert s["td"] == list(range(8)) and len(s["td"]) == len(s["dates"])
+    full = stock(world, "600109.SH")["data"]["prices"]
+    assert full["td"] == list(range(60))
+    p = stock(world, "600000.SH")["data"]["prices"]
+    want = [LONG.index(x) - LONG.index(p["dates"][0]) for x in p["dates"]]
+    assert p["td"] == want and len(p["td"]) == p["n_points"] == 57
+    gaps = [b - a for a, b in zip(p["td"], p["td"][1:], strict=False)]
+    assert sorted(set(gaps)) == [1, 4] and gaps.count(4) == 1                   # 停牌的三天也是交易日：跳号
+    assert p["td"] != list(range(len(p["dates"])))                              # 不是下标
+    for b, key in ((s, "series"), (p, "prices")):
+        assert series.check_block(key, b) is b
+
+
+def test_td_follows_the_sampled_dates_beyond_sixty_and_two_hundred_sixty_days(tmp_path):
+    """抽点之后 td 按抽出来的日期算，体现真实间隔；序列超过 60 天时 td 也超过 60（D26：calendar.json 只有 60 天，所以要导出自己给）。"""
+    paths = make_world(tmp_path)
+    days = LONG[LONG.index(D) - 599:LONG.index(D) + 1]
+    f = [1.0] * 600
+    f[333] = 0.7                                                                 # 一个不在网格上的最深点：多留的点
+    write_ledger(paths, days, dict.fromkeys(BASE, f), {k: [] for k in BASE})
+    export(paths)
+    s = paper(paths)["data"]["series"]
+    want = [LONG.index(x) - LONG.index(s["dates"][0]) for x in s["dates"]]
+    assert s["td"] == want and s["td"][-1] == 599 and s["td"][0] == 0
+    gaps = [b - a for a, b in zip(s["td"], s["td"][1:], strict=False)]
+    assert max(gaps) <= s["sampled_every"] and min(gaps) >= 1 and len(set(gaps)) > 1 and max(gaps) > 1
+    assert days[333] in s["dates"] and s["td"][s["dates"].index(days[333])] == 333
+    cal_days = [(pd.Timestamp(x) - pd.Timestamp(s["dates"][0])).days for x in s["dates"]]
+    assert s["td"] != cal_days and s["td"] != list(range(len(s["dates"])))       # 不是日历日，也不是下标
+    assert series.check_block("series", s) is s
+
+
+def test_td_across_a_long_holiday_counts_trading_days_only(tmp_path):
+    """跨长假：长假不是交易日，td 连续加 1，而日历日相差一周以上。"""
+    paths = make_world(tmp_path)
+    cal = [x for x in LONG if not ("2026-10-01" <= x <= "2026-10-07")]          # 国庆：这五个工作日不开市
+    days = [x for x in cal if "2026-09-21" <= x <= D]
+    n = len(days)
+    write_ledger(paths, days, dict.fromkeys(BASE, [1.0] * n), {k: [] for k in BASE})
+    run_export(paths, cal=Calendar(cal), clock=lambda: NOW)
+    s = paper(paths)["data"]["series"]
+    assert s["dates"] == days and s["td"] == list(range(n))
+    i = days.index("2026-10-08")
+    assert (pd.Timestamp(days[i]) - pd.Timestamp(days[i - 1])).days == 8 and s["td"][i] - s["td"][i - 1] == 1      # 09-30 到 10-08
+
+
+def test_td_is_null_when_a_date_is_not_on_the_calendar_and_bad_td_is_refused():
+    """日期不在日历上：td 给空，不猜。成品检查拒收坏的 td。"""
+    assert series.trading_day_offsets(Calendar(LONG), [PREV, D]) == [0, 1]
+    assert series.trading_day_offsets(Calendar(LONG), [D, "2026-11-07"]) is None              # 星期六
+    good = _block_of(5) | {"td": [0, 1, 2, 3, 4]}
+    assert series.check_block("series", good) is good and series.check_block("series", _block_of(5) | {"td": None})
+    for td in ([1, 2, 3, 4, 5], [0, 1, 1, 2, 3], [0, 2, 1, 3, 4], [0, 1, 2, 3], [0, 1, 2, 3, 4, 5], [0, 1, 2, 3, True], [0, 1.0, 2, 3, 4],
+               [0, 1, 2, 3, 100001], "0,1,2,3,4", [-1, 0, 1, 2, 3]):
+        with pytest.raises(series.Unavailable, match="数值检查"):
+            series.check_block("series", _block_of(5) | {"td": td})
+    p = _prices_of(3) | {"td": [0, 2, 5]}
+    assert series.check_block("prices", p) is p
+    with pytest.raises(series.Unavailable, match="数值检查"):
+        series.check_block("prices", _prices_of(3) | {"td": [0, 0, 1]})
+
+
+# ---------------------------------------------------------------------------- 手机端禁用词（增补 G8）
+# 来源：设计仓库 D:\qm_mobile_design\mobile\scripts\forbidden_words.json（npm run check:words 用的词表，出自《产品与页面方案 v2》4.2 节），
+# 2026-11-20 只读复制。“稳”按单字禁止。设计仓库改了词表要同步改这里
+FORBIDDEN_WORDS = ["跑赢", "有效", "失效", "胜率", "推荐买入", "强烈", "必涨", "稳"]
+
+
+def _package_strings() -> list[tuple[str, int, str]]:
+    """mobile_export 包里全部字符串常量（含 f-string 的固定部分），不含文档字符串（文档字符串不下发）。"""
+    import ast
+    out = []
+    for p in sorted(Path(series.__file__).parent.glob("*.py")):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        docs = set()
+        for node in ast.walk(tree):
+            body = getattr(node, "body", None)
+            if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                docs.add(id(body[0].value))
+        out += [(p.name, n.lineno, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+    return out
+
+
+def test_no_forbidden_word_in_any_fixed_string_of_the_export_package():
+    """增补 G8：导出包里会下发的固定句子都在字符串常量里；任何一个含手机端禁用词就红（d4f2436 的 PROGRESS_NOTE 含“有效”）。"""
+    strings = _package_strings()
+    assert len(strings) > 300 and any(s == series.PROGRESS_NOTE for _f, _l, s in strings)
+    hits = [(f, line, w) for f, line, s in strings for w in FORBIDDEN_WORDS if w in s]
+    assert hits == []
+    assert "有效" not in series.PROGRESS_NOTE and "能计入结论的段数" in series.PROGRESS_NOTE
+
+
+def test_no_forbidden_word_in_the_fixed_sentences_the_export_writes(world, monkeypatch):
+    """增补 G8：导出一次（再加一次进度条出错、走势图出错），导出自己写的说明和原因（*_note、reason、notes）都不含禁用词。
+    上游原样转来的内容（例如研究卡片的文字）不在这一项的范围里。"""
+    def texts(root: Path) -> list[str]:
+        out = []
+
+        def walk(x, key=""):
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    walk(v, k)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v, key)
+            elif isinstance(x, str) and (key.endswith("_note") or key in ("reason", "notes", "note", "full_index_name")):
+                out.append(x)
+        for p in sorted(root.rglob("*.json")):
+            walk(json.loads(p.read_bytes()))
+        return out
+    export(world)
+    seen = texts(world.out_root / D)
+    assert series.PROGRESS_NOTE in seen and series.PAPER_NOTE in seen and series.PRICES_NOTE in seen
+    monkeypatch.setattr(series, "progress", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(series, "stock_prices", lambda *a, **k: 1 / 0)
+    export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
+    seen += texts(world.out_root / D)
+    assert series.PROGRESS_ERROR in seen and series.PRICES_ERROR in seen
+    hits = [(w, s) for s in seen for w in FORBIDDEN_WORDS if w in s]
+    assert hits == []
 
 
 def test_export_errors_are_capped_like_the_chart_errors(world, monkeypatch):

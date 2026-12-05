@@ -41,7 +41,7 @@ COUNT = wl.integer(0, 100000)
 PAPER_NOTE = "净值是相对各档起始规模的指数（起点 1.0000），不是金额；回撤是相对此前最高点的百分比"
 FULL_INDEX_NAME = "满仓沪深 300（首笔成交日开盘买入，扣佣金和滑点；价格指数，不含分红）"
 PRICES_NOTE = "相对窗口第一天的涨跌幅（%），按复权因子调整过；不给价位。走势图要新版手机才显示"
-PROGRESS_NOTE = "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；有效段数由判定报告给出，这里只是日历"
+PROGRESS_NOTE = "周频期是预登记写定的决策点（每 5 个交易日一个）；看点按段数算；能计入结论的段数由判定报告给出，这里只是日历"   # 不用手机端禁用词（增补 G8）
 # 以下都是写给用户看的原因（增补 C1）：说发生了什么、这张图为什么暂时不画。不带程序的词，不带异常类型名；
 # 技术细节（只有类型名）只进 attach 的返回值，即电脑上的导出日志（增补 D1）
 BLOCKED = "这张图的内容没有通过导出前的隐私检查，暂时不画"          # 不写“这一块”：“一块”会被隐私闸当成金额
@@ -97,19 +97,37 @@ def _int(v, lo: int = 0, hi: int = 100000) -> bool:
     return type(v) is int and lo <= v <= hi
 
 
+def _td_ok(v, dates: list) -> bool:
+    """td（裁定 D26）：空，或者和 dates 等长的整数数组，第一个 0，严格递增。"""
+    return v is None or (isinstance(v, list) and len(v) == len(dates) and all(_int(x) for x in v) and v[0] == 0
+                         and all(a < b for a, b in zip(v, v[1:], strict=False)))
+
+
+def trading_day_offsets(cal, days: list[str]) -> list[int] | None:
+    """每个点距第一个点相隔几个交易日（裁定 D26，增补 G7）：完整交易日历上的序号差，不是下标、不是日历日。
+    有日期不在日历上时给空，不猜。"""
+    try:
+        pos = [cal.index(d) for d in days]
+    except (LookupError, ValueError):
+        return None
+    return [_count(p - pos[0]) for p in pos]
+
+
 def check_block(key: str, b: dict) -> dict:
     """成品再查一遍（增补 A1）：块做好之后、写进宿主文件之前，从头走一遍数值和形状。不依赖 _nums：那一道漏了，这一道还在。"""
     try:
         if key == "series":
             n = b["n_points"]
-            ok = (_int(n, 1, MAX_POINTS) and _date_list(b["dates"], MAX_POINTS) and len(b["dates"]) == n and b["dates"][0] == b["start"]
+            ok = (_int(n, 1, MAX_POINTS) and _date_list(b["dates"], MAX_POINTS) and len(b["dates"]) == n and _td_ok(b.get("td"), b["dates"])
+                  and b["dates"][0] == b["start"]
                   and b["dates"][-1] == b["end"] and isinstance(b["tiers"], dict) and bool(b["tiers"])
                   and all(_line(t["account"], n, 0.01, 100, 1.0) and _line(t["control"], n, 0.01, 100, 1.0)
                           and (t["full_index"] is None or _line(t["full_index"], n, 0.01, 100, 1.0))
                           and _line(t["account_dd_pct"], n, -100, 0, 0.0) and _line(t["control_dd_pct"], n, -100, 0, 0.0) for t in b["tiers"].values()))
         elif key == "prices":
             n = b["n_points"]
-            ok = (_int(n, 2, STOCK_WINDOW) and _date_list(b["dates"], STOCK_WINDOW) and len(b["dates"]) == n and b["dates"][-1] == b["through"]
+            ok = (_int(n, 2, STOCK_WINDOW) and _date_list(b["dates"], STOCK_WINDOW) and len(b["dates"]) == n and _td_ok(b.get("td"), b["dates"])
+                  and b["dates"][-1] == b["through"]
                   and _line(b["pct"], n, -99.99, 5000, 0.0) and isinstance(b["marks"], list) and len(b["marks"]) <= MAX_MARKS)
         elif key == "progress":
             at = [m["at"] for m in b["looks"]]
@@ -252,7 +270,9 @@ def paper_series(ctx) -> dict:
                      "full_index": None if t["full_index"] is None else _nums(t["full_index"].iloc[keep], LEVEL, 4),
                      "account_dd_pct": _nums(t["account_dd_pct"].iloc[keep], DRAWDOWN, 2),
                      "control_dd_pct": _nums(t["control_dd_pct"].iloc[keep], DRAWDOWN, 2)}
-    return {"base": 1.0, "dates": [dates[i] for i in keep], "tiers": out, "full_index_name": FULL_INDEX_NAME, "start": dates[0], "end": dates[-1],
+    picked = [dates[i] for i in keep]
+    return {"base": 1.0, "dates": picked, "td": trading_day_offsets(ctx.cal, picked),          # td 按抽出来的日期算：体现真实间隔（D26）
+            "tiers": out, "full_index_name": FULL_INDEX_NAME, "start": dates[0], "end": dates[-1],
             "n_days": _count(n), "n_points": _count(len(keep)), "sampled_every": _count(step), "extra_points": _count(len(extra)),
             "max_points": MAX_POINTS}
 
@@ -333,7 +353,8 @@ def stock_prices(ctx, ticker: str, frame) -> dict:
         raise Unavailable("这只票的行情缺复权因子或收盘价，走势图暂时不画")
     dates = [str(x) for x in frame["date"]]
     i = ctx.cal.index(ctx.d)
-    return {"kind": "pct_from_first", "dates": dates, "pct": _nums(((x / adj[0] - 1) * 100 for x in adj), PCT, 2),
+    return {"kind": "pct_from_first", "dates": dates, "td": trading_day_offsets(ctx.cal, dates),       # 停牌日也是交易日：td 跳号（D26）
+            "pct": _nums(((x / adj[0] - 1) * 100 for x in adj), PCT, 2),
             "window_days": STOCK_WINDOW, "n_points": _count(len(dates)), "through": dates[-1], "complete": dates[-1] == ctx.d,
             "marks": stock_marks(ctx, ticker, ctx.cal.days[max(0, i - STOCK_WINDOW + 1):i + 1])}
 
