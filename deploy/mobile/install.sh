@@ -55,6 +55,25 @@ for f in heartbeat_nightly.url heartbeat_export.url; do
     say "  [提示] 没有 $CFG_DIR/$f：这一路心跳不会发。要用的话由站长本人建"
   fi
 done
+# D7：网关自己终止 TLS，单元文件写死了这两个路径。证书由站长生成（user/README.md 第 2 步）。
+# 只看：是不是普通文件、不是符号链接、当前用户能不能读、私钥的权限（600 或 400）和属主。不读内容（Judge GW-D7 P3-8）
+TLS_DIR=$CFG_DIR/tls
+tls_file() {   # tls_file <文件名> <1 = 私钥>
+  local f=$TLS_DIR/$1 m
+  if [ -L "$f" ]; then bad "$1 是符号链接：证书和私钥要放真文件（gen_ca.sh 生成的就是），链接的权限看不出目标文件的权限"; return; fi
+  if [ ! -f "$f" ]; then bad "没有 $f（由站长本人运行 deploy/mobile/user/gen_ca.sh 生成）"; return; fi
+  if [ ! -r "$f" ]; then bad "$1 当前用户读不了：网关以当前用户运行，会起不来"; return; fi
+  if [ "$2" = 1 ]; then
+    m=$(stat -c %a "$f")
+    case "$m" in 600|400) ;; *) bad "$1 的权限是 $m，要是 600 或 400"; return;; esac
+    [ "$(stat -c %u "$f")" = "$(id -u)" ] || { bad "$1 的属主不是当前用户"; return; }
+    ok "$1 存在，权限 $m，属主是当前用户（内容不看）"
+  else
+    ok "$1 存在，当前用户能读（内容不看）"
+  fi
+}
+tls_file server.crt 0
+tls_file server.key 1
 [ -f "$REPO/quantmind/v2/mobile_gw/__main__.py" ] && [ -f "$REPO/quantmind/v2/mobile_export/__main__.py" ] && ok "代码已合入这个检出" || bad "这个检出里没有网关或导出的代码"
 
 if [ "$FAIL" = 1 ]; then
@@ -99,8 +118,10 @@ fi
 say "== 剩下的由站长本人做（本脚本不做）"
 say "  1. 手工导出一次并复核：QM_MOBILE_EXPORT=1 QM_MOBILE_EXPORT_ROOT=<临时目录> QM_MOBILE_EXPORT_ALLOW_ROOT=<临时目录的上级> python -m quantmind.v2.mobile_export run；再 verify"
 say "  2. 打开导出开关：mkdir -p ~/qm_app && touch ~/qm_app/export.enabled   （回滚：删掉这个文件）"
-say "  3. 启动网关：systemctl --user enable --now qmm-gateway.service   （回滚：systemctl --user disable --now qmm-gateway.service）"
-say "  4. 配对：在自己的终端里 QM_MOBILE_GW_STATE=… python -m quantmind.v2.mobile_gw pair   （输出不要贴进任何对话）"
-say "  5. crontab 只有站长能改。建议的那一行见 docs/v2/ledger_early_freeze.md"
-say "  6. 当晚验证：导出在后台跑的时候 flock -n /tmp/qm_daily_shadow.lock true 要成功；cron.log 里不因为导出出现 already running"
+say "  3. Tailscale 访问规则：只放行手机到这台电脑的 8791，其余一律拒绝。写法、粘贴位置、验证方法见 deploy/mobile/user/README.md 第 4 步（A4）"
+say "  4. 启动网关：systemctl --user enable --now qmm-gateway.service   （回滚：systemctl --user disable --now qmm-gateway.service）"
+say "     网关监听 100.76.31.31:8791，自己终止 TLS 1.3；启动前等 tailscale0 上出现这个地址，最多 120 秒"
+say "  5. 配对：在自己的终端里 QM_MOBILE_GW_STATE=… python -m quantmind.v2.mobile_gw pair   （输出不要贴进任何对话）"
+say "  6. crontab 只有站长能改。建议的那一行见 docs/v2/ledger_early_freeze.md"
+say "  7. 当晚验证：导出在后台跑的时候 flock -n /tmp/qm_daily_shadow.lock true 要成功；cron.log 里不因为导出出现 already running"
 exit 0

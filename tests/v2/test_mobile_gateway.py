@@ -607,11 +607,15 @@ def test_c2_canary_and_audit_log_contents(tmp_path):
 def test_state_dir_and_listen_address_rules(tmp_path):
     with pytest.raises(StateError):
         State(tmp_path / ".local/share/quantmind/gw")
-    for ok in ("127.0.0.1", "192.168.1.20", "10.0.0.5", "::1"):
+    for ok in ("127.0.0.1", "100.76.31.31"):                            # D7：本机和 tailnet 缺省允许
         check_host(ok)
-    for bad in ("0.0.0.0", "8.8.8.8", "::", "1.1.1.1"):
+    for lan in ("192.168.1.20", "10.0.0.5"):                              # 局域网要显式 --allow-lan（完整的表在 test_mobile_gw_transport.py）
         with pytest.raises(ValueError):
-            check_host(bad)
+            check_host(lan)
+        check_host(lan, True)
+    for bad in ("0.0.0.0", "8.8.8.8", "::", "::1", "1.1.1.1"):          # 只支持 IPv4：::1 也拒绝（Judge GW-D7 P3-5）
+        with pytest.raises(ValueError):
+            check_host(bad, True)
     with pytest.raises(ValueError):
         check_host("example.com")
 
@@ -1331,12 +1335,12 @@ def test_g23_last_export_is_for_the_owner_only(env):
 
 
 def test_lan_listening_requires_tls(env, tmp_path):
-    for host in ("192.168.1.20", "10.0.0.5"):
+    for host in ("192.168.1.20", "10.0.0.5", "100.64.0.1"):                              # 局域网（显式放行时）和 tailnet 都要 TLS
         with pytest.raises(ValueError, match="TLS"):
-            gwmain.serve(env.gw, host, 0)                                                # 没有证书：在绑定端口之前就拒绝
+            gwmain.serve(env.gw, host, 0, allow_lan=True)                               # 没有证书：在绑定端口之前就拒绝
         with pytest.raises(ValueError, match="TLS"):
-            gwmain.serve(env.gw, host, 0, cert=str(tmp_path / "c.pem"))                   # 只给一半也不行
-    srv = gwmain.serve(env.gw, "127.0.0.1", 0)                                           # 本机可以不带：TLS 在前面的 nginx 上
+            gwmain.serve(env.gw, host, 0, cert=str(tmp_path / "c.pem"), allow_lan=True)   # 只给一半也不行
+    srv = gwmain.serve(env.gw, "127.0.0.1", 0)                                           # 本机可以不带：只给联调和测试用
     srv.server_close()
 
 
