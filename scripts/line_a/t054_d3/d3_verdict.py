@@ -152,6 +152,9 @@ def main() -> None:
         res["arms"][name] = {"complete": True, "describe": describe(rows, det[name], keys, None if name == "R" else snap)}
     if "R" not in data:
         raise SystemExit("R9 不完整，不能判定：" + json.dumps(res["arms"].get("R"), ensure_ascii=False))
+    r_err = [i for i in keys if str(data["R"][i]["status"]).startswith("error")]
+    if r_err:                                            # 预登记补充 1：参照臂有“没拿到模型输出”的出错行时拒绝判定
+        raise SystemExit(f"R9 有 {len(r_err)} 个出错行（没有模型输出），拒绝判定；按预登记补充 1 处理后再来：{r_err[:5]}")
     for name in [n for n in data if n != "R"]:
         v = res["arms"][name]
         v["vs_R9_five"] = five(data["R"], data[name], det[name], keys)

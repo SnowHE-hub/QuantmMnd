@@ -5,6 +5,8 @@
 #   d3_local.sh server  <U7Q8|U7Q8n|d3a|d3b|d3c>   打印启动该臂 llama-server 的 Windows 命令（由主控在 Windows 侧执行）
 #   d3_local.sh eval    <U7Q8|U7Q8n|d3a|d3b|d3c>   在留出集 9 上跑该臂（服务要先起好；同一时间只跑一个臂）
 #   d3_local.sh verdict                      判定（d3_verdict.py）
+#   d3_local.sh devloss <d3a|d3b|base>       合并权重在开发集上的损失（预登记补充 1，P2-2，只作描述；d3c 放不进 8 GB 显存，不做）
+# 预登记补充 1（12-05）：fetch 用只读远端 D3_REMOTE=gdrive_ro:quantmind_colab/t054_d3；eval 开跑前先跑 d3_server_check.py（P2-3）。
 # 合并（LoRA → bf16 底座）已经在 Colab 上做完：本机没有 bf16 底座权重（2026-12-04 调查），所以下载的是 merged_hf。
 # 只碰 Drive 上的 quantmind_colab/t054_d3/out/<臂>/，只读；rclone 单路、限速。避开悉尼 00:30–05:00 与 11:15–12:35。
 set -euo pipefail
@@ -68,12 +70,23 @@ EOF
   eval)
     g=$(gguf_of "$arm"); [ -f "$g" ] || { echo "缺 GGUF：$g"; exit 2; }
     /mnt/c/Windows/System32/curl.exe -s -m 5 http://127.0.0.1:8093/health | grep -q ok || { echo "STOP: server not healthy"; exit 4; }
+    "$PY" "$HERE/d3_server_check.py" "$arm" "$g" "$EVAL/t054_${arm}_holdout9" || { echo "STOP: served model does not match $arm"; exit 5; }
     cd "$REPO"
     echo "$(date '+%F %T') $arm holdout9 start ($(git rev-parse --short HEAD))"
     set +e
     PYTHONPATH=. "$PY" -u "$HERE/d3_run.py" --arm "$arm" --set holdout9 --lake "$LAKE" --out "$EVAL/t054_${arm}_holdout9" \
       --model "$(label_of "$arm")" --url "$URL" --aids compact,repair,render,ratio
     rc=$?; echo "$(date '+%F %T') $arm holdout9 rc=$rc"; exit $rc
+    ;;
+  devloss)
+    case "$arm" in
+      d3a|d3b) mdir="$M/$arm/merged_hf" ;;
+      base) mdir=/mnt/d/RAGScope_Runtime/models/Qwen3.5-2B/15852e8c16360a2fea060d615a32b45270f8a8fc ;;
+      *) echo "arm? (d3a|d3b|base)"; exit 2 ;;
+    esac
+    PACK=${D3_PACK:-/home/lenovo/c3_scratch/d3_localpack}
+    cd "$REPO"
+    PYTHONPATH=. "$PY" -u "$HERE/d3_devloss.py" --model "$mdir" --pack "$PACK" --label "$arm" --out "$M/devloss_$arm.json"
     ;;
   verdict)
     cd "$REPO"

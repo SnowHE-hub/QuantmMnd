@@ -54,6 +54,10 @@ def main() -> None:
     ap.add_argument("--url", default=None, help="本机后端地址（D2 用 2B 服务）")
     ap.add_argument("--aids", default=None, help="逗号分隔，覆盖该组默认的代码辅助")
     ap.add_argument("--limit", type=int, default=0)
+    # T-054 D3 预登记补充 1（12-04，Judge P1-1 / P2-4）：缺省值就是原来的行为
+    ap.add_argument("--budget-rmb", type=float, default=8.0, help="DeepSeek 臂本次进程的费用上限（续跑时传 8 − 已花）")
+    ap.add_argument("--stop-after-consec-errors", type=int, default=0,
+                    help="连续这么多个案例记为 error（没有拿到模型输出）就中止；0 = 不中止")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     seed, as_ofs = SETS[a.set]
@@ -86,10 +90,11 @@ def main() -> None:
             return s
         slices.role_spec = slow_spec
     else:
-        llm = LLM(ledger=a.out / "llm_ledger.jsonl", cache_dir=a.out / "_llm_cache", budget_rmb=8.0)
+        llm = LLM(ledger=a.out / "llm_ledger.jsonl", cache_dir=a.out / "_llm_cache", budget_rmb=a.budget_rmb)
     res_path = a.out / "results.jsonl"
     done = {json.loads(x)["case_id"] for x in res_path.read_text(encoding="utf-8").splitlines() if x.strip()} \
         if res_path.exists() else set()
+    consec_err = 0
     for _, c in cases.iterrows():
         if c["case_id"] in done:
             continue
@@ -118,6 +123,10 @@ def main() -> None:
         with res_path.open("a", encoding="utf-8") as f:
             f.write(canonical(rec) + "\n")
         print(json.dumps({k: rec[k] for k in ("case_id", "status", "recall", "secs")}, ensure_ascii=False), flush=True)
+        consec_err = consec_err + 1 if str(rec["status"]).startswith("error") else 0
+        if a.stop_after_consec_errors and consec_err >= a.stop_after_consec_errors:
+            print(f"stop: {consec_err} consecutive error cases (no model output): {rec['errors'][:1]}", flush=True)
+            break
     rows = [json.loads(x) for x in res_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     ok = [r for r in rows if not r.get("abstained")]
     summ = {"arm": a.arm, "set": a.set, "aids": sorted(aids), "model": llm.model, "n_cases": len(rows), "n_ok": len(ok),
