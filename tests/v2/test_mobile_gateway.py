@@ -48,6 +48,7 @@ from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.chain import Chain, ChainError, DuplicateKeyError
 from quantmind.v2.decision_ledger.freeze import make_item
 from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
+from quantmind.v2.mobile_export import build
 from quantmind.v2.mobile_export.sources import read_chain
 from quantmind.v2.mobile_gw import __main__ as gwmain
 from quantmind.v2.mobile_gw import app as gwapp
@@ -839,7 +840,8 @@ def test_decisions_json_in_fallback_mode(env):
     today, dec = reexport(e, datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
     day = dec["data"]["days"][0]
     assert (day["pending"], day["recorded"], day["before_visible"], day["late"]) == (1, 1, 1, 0)
-    assert day["items"] == [{"item_id": PO[0], "title": "600000.SH 浦发银行 · 买入", "section": "paper_orders", "did": "照做", "fraction": None,
+    assert day["items"] == [{"item_id": PO[0], "title": "浦发银行（600000.SH） · 买入", "ticker": "600000.SH", "name": "浦发银行",      # 裁决 D9
+                             "section": "paper_orders", "did": "照做", "fraction": None,
                              "timing": "结果可见前", "seen": "看到了当前冻结版", "falsify_code": "below_ma20", "confidence": "高", "seq": a["seq"],
                              "hash": Chain(e.world.ledger_dir).read()[-1]["hash"][:10], "scorable": True, "chain": "主链"}]
     assert today["items"][PO[0]]["my_status"] == "照做" and today["items"][CARD]["my_status"] == "部分写入"      # 只记了一条（W16.4）
@@ -901,6 +903,188 @@ def test_decisions_window_and_states(tmp_path):
     d = json.loads((w.out_root / D / "users/u01/decisions.json").read_bytes())
     assert d["status"] == "ok" and d["data"]["days"] == [] and d["data"]["window"]["to"] == D and d["data"]["window"]["trading_days"] == 30
     assert d["data"]["summary"] is None and "不给 0" in d["data"]["summary_note"]
+
+
+# ---------------------------------------------------------------------------- 裁决 D9：股票写成“名称（代码.后缀）”（预登记事后改动 28）
+D9_OLD_ITEM_KEYS = {"item_id", "title", "section", "did", "fraction", "timing", "seen", "falsify_code", "confidence", "seq", "hash", "scorable", "chain"}
+
+
+# Judge D9 的 D-1 反例：卡片白名单收、但不是合格代码的写法（后缀与开头不符、不在号段表、不是 6 位数字）
+D9_JUDGE_BAD = ["600519.SZ", "000001.SH", "932000.SH", "853492.BJ", "ABC.SH", "1234.SZ", "a1.SZ"]
+
+
+def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_path):
+    """合成的名称和代码：带“资金”“市值”字样的名称、北交所 92 开头、没有名称的行、没有后缀的代码、Judge 的反例、过不了白名单的名称。"""
+    w = make_world(tmp_path, freeze=False)
+    cal = Calendar(DAYS)
+    ch = Chain(w.ledger_dir, clock=lambda: datetime(2026, 11, 6, 17, 0, tzinfo=UTC))
+    items = [make_item(D, "paper_orders", "300059.SZ", "buy", "buy", "buy", name="资金示例"),
+             make_item(D, "paper_orders", "920002.BJ", "sell", "sell", "sell"),
+             make_item(D, "paper_orders", "600000.SH", "buy", "buy", "buy", name="市值示例", suffix="b"),
+             make_item(D, "paper_orders", "600001", "sell", "sell", "sell", name="缺后缀示例"),             # 不带后缀：过不了卡片白名单，当没有代码
+             make_item(D, "paper_orders", "600002.SH", "buy", "buy", "buy", name="长" * 41)]               # 名称超过 40 字：过不了白名单，name 为空（S-3）
+    items += [make_item(D, "paper_orders", c, "sell", "sell", "sell", name=f"反例{i}") for i, c in enumerate(D9_JUDGE_BAD)]
+    ch.append(freeze_event(cal, "paper_orders", items))
+    e = Env(tmp_path / "gw", world=w)
+    for it in items:
+        assert e.action(it["item_id"]).status == 200
+    _today, dec = reexport(e, datetime(2026, 11, 6, 20, 0, tzinfo=UTC))
+    assert dec["status"] == "ok"                                          # 新写法没有让隐私闸拦下整份文件
+    got = {x["item_id"]: (x["title"], x["ticker"], x["name"]) for x in dec["data"]["days"][0]["items"]}
+    want = {items[0]["item_id"]: ("资金示例（300059.SZ） · 买入", "300059.SZ", "资金示例"),
+            items[1]["item_id"]: ("920002.BJ · 卖出", "920002.BJ", None),
+            items[2]["item_id"]: ("市值示例（600000.SH） · 买入", "600000.SH", "市值示例"),
+            items[3]["item_id"]: ("缺后缀示例 · 卖出", None, "缺后缀示例"),
+            items[4]["item_id"]: ("600002.SH · 买入", "600002.SH", None)}
+    want |= {items[5 + i]["item_id"]: (f"反例{i} · 卖出", None, f"反例{i}") for i in range(len(D9_JUDGE_BAD))}      # D-1：不合格的代码当没有代码
+    assert got == want
+    for x in dec["data"]["days"][0]["items"]:
+        assert D9_OLD_ITEM_KEYS <= set(x) and set(x) - D9_OLD_ITEM_KEYS == {"ticker", "name"}     # 旧客户端的键都在，只多了两个（它用 obj，不用 exact）
+        assert isinstance(x["title"], str)
+    cards = json.loads((w.out_root / D / "research/paper_orders.json").read_bytes())["data"]["cards"]
+    assert {c["ticker"] for c in cards} >= {"600519.SZ", "ABC.SH"}         # 卡片白名单本身没有改（检查只加在拼文字这一侧）
+
+
+def test_d9_label_and_title_rules():
+    assert build.stock_label("平安银行", "000001.SZ") == "平安银行（000001.SZ）"
+    assert build.stock_label(None, "000001.SZ") == "000001.SZ" and build.stock_label("平安银行", None) == "平安银行"
+    assert build.stock_label(None, None) == "" and build.stock_label("", "") == ""
+    assert build.decision_title("平安银行", "000001.SZ", "sell") == "平安银行（000001.SZ） · 卖出"
+    assert build.decision_title(None, "000001.SZ", "sell") == "000001.SZ · 卖出"
+    assert build.decision_title("平安银行", None, "buy") == "平安银行 · 买入"
+    assert build.decision_title(None, None, "caution") == "留意风险" and build.decision_title(None, None, None) == ""
+    assert build.decision_title("平安银行", "000001.SZ", "hold_x") == "平安银行（000001.SZ） · hold_x"      # 不认识的动作原样
+    assert "（" in build.stock_label("a", "000001.SZ") and "(" not in build.stock_label("a", "000001.SZ")    # 全角括号
+
+
+def test_d9_stock_code_check():
+    """D-1：恰好 6 位数字加 .SH/.SZ/.BJ；开头与交易所对得上；在号段表里。两张表用隐私闸自己的。"""
+    from quantmind.v2.decision_ledger import privacy as pv
+    for c in D9_CODES:
+        assert build.stock_code(c) == c, c
+    for bad in D9_JUDGE_BAD + ["123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH ", "6005190.SH", "60051.SH", "600519.sh", "６００５１９.SH",
+                               "600519.CSI", "932000.CSI", "432000.SH", "900901.SZ", "920002.SZ", "430047.SH", "", None, 600519]:
+        assert build.stock_code(bad) is None, bad
+    assert build.pv is pv                                                                                   # 复用隐私闸的表，没有另抄一份
+    assert "_EXCHANGE_FIRST = " not in (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+    assert "_CODE6 = " not in (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+
+
+def _privacy_says_listed(code: str) -> bool:
+    """隐私闸那两张表对一个“6 位 ASCII 数字 + 后缀”给出的结论：开头与交易所相符，并且在号段表里。
+    不写死表的内容（S2-2）；隐私闸提供公开函数之后，这里和 stock_code 都改为调用它。"""
+    from quantmind.v2.decision_ledger import privacy as pv
+    digits, _, ex = code.partition(".")
+    return digits.startswith(pv._EXCHANGE_FIRST[ex]) and pv._CODE6.match(digits) is not None
+
+
+def test_d9_stock_code_agrees_with_the_privacy_tables():
+    """所有交易所 × 一批开头（每个三位前缀取一个代表）：stock_code 收不收，与隐私闸的两张表给出的结论一致。"""
+    n_yes = n = 0
+    for ex in ("SH", "SZ", "BJ"):
+        for head in range(1000):
+            code = f"{head:03d}{(head * 7) % 1000:03d}.{ex}"
+            want = _privacy_says_listed(code)
+            assert (build.stock_code(code) == code) is want and (build.stock_code(code) is None) is (not want), code
+            n_yes += want
+            n += 1
+    assert n == 3000 and 0 < n_yes < n
+
+
+def test_d9_every_validating_regex_matches_the_whole_string_and_ascii_digits_only():
+    """28.3：白名单和个股详情里的六个校验正则，各自的合格值收；末尾 \\n、\\r、\\r\\n，混入非 ASCII 数字，一律拦。也经过白名单的包装函数走一遍。"""
+    from quantmind.v2.mobile_export import whitelist as wl
+    ar, fu = "\u0661", "\uff11"                                        # 阿拉伯-印度数字 1、全角数字 1
+    cases = {  # 正则: (合格值, [混入非 ASCII 数字或别的字符的写法])
+        wl.ALIAS_RE: ("paper_a", ["paper_\uff41", "paper_" + ar, "paper_a" + fu]),
+        wl.DATE_RE: ("2026-11-09", ["2026-11-0" + ar, "2026-11-0" + fu, "２０２６-11-09", "2026-1\u0661-09"]),
+        wl.TICKER_RE: ("000001.SZ", ["00000" + ar + ".SZ", "00000" + fu + ".SZ"]),
+        build.FEATURE_RE: ("roe_ttm_2", ["roe_ttm_" + ar, "roe_ttm_" + fu, "Roe"]),
+        build.COVERAGE_N_RE: ("7/9", [ar + "/9", "7/" + fu, "７/9"]),
+        build.STOCK_CODE_RE: ("000001.SZ", ["00000" + ar + ".SZ", "00000" + fu + ".SZ"]),
+    }
+    for rx, (good, uni) in cases.items():
+        assert rx.match(good), (rx.pattern, good)
+        for bad in [good + "\n", good + "\r", good + "\r\n", good + "\n\n", "\n" + good] + uni:
+            assert rx.match(bad) is None, (rx.pattern, repr(bad))
+        assert rx.pattern.endswith("\\Z") and "\\d" not in rx.pattern and "$" not in rx.pattern, rx.pattern
+    # 经过白名单的包装：纸面的化名、下一个调仓日、卡片代码、驱动子项、子项数
+    cx = wl.keep({"next_rebalance": "2026-11-09\n", "tiers": ["paper_a", "paper_b\r"], "today_is_rebalance": False}, wl.CONTEXT["paper_orders"], dropped := [], "c")
+    assert cx["next_rebalance"] is None and cx["tiers"] is None and set(dropped) == {"c.next_rebalance", "c.tiers"}
+    ok = wl.keep({"next_rebalance": "2026-11-09", "tiers": ["paper_a", "paper_b"]}, wl.CONTEXT["paper_orders"], [], "c")
+    assert ok["next_rebalance"] == "2026-11-09" and ok["tiers"] == ["paper_a", "paper_b"]
+    assert wl.CONTEXT["paper_orders"]["next_rebalance"]("2026-11-0" + ar) is wl.DROP
+    det = wl.keep({"tiers": {"paper_a\n": 1.0}, "ranks": {"paper_" + ar: 3}}, wl.DETAIL["paper_orders"], [], "d")
+    assert det["tiers"] is None and det["ranks"] is None
+    assert wl.CARD["ticker"]("000001.SZ\r\n") is wl.DROP
+    assert build.DRIVER({"feature": "roe_ttm\n", "subscore": 0.5, "direction": 1, "contribution": 1.0})["feature"] is None
+    assert build.DRIVER({"feature": "roe_ttm", "subscore": 0.5, "direction": 1, "contribution": 1.0})["feature"] == "roe_ttm"
+    for bad in ("7/9\n", "7/9\r", "7/" + ar, "1234/9"):
+        assert wl.text(12, build.COVERAGE_N_RE)(bad) is wl.DROP, repr(bad)
+    src_ = (REPO / "quantmind/v2/mobile_export/whitelist.py").read_text(encoding="utf-8") + (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+    import re as _re
+    for pat in _re.findall(r're\.compile\(r"([^"]*)"\)', src_):            # 两个文件里所有编译的正则：没有 $，没有 \\d
+        assert "$" not in pat and "\\d" not in pat, pat
+
+
+def test_d9_stock_code_matches_the_whole_string_and_ascii_digits_only():
+    """S2-1：末尾或开头带换行、带 \\r、混入全角数字或阿拉伯-印度数字的代码，拼文字一侧和卡片白名单都拦下。"""
+    from quantmind.v2.mobile_export import whitelist as wl
+    bad = ["000001.SZ\n", "000001.SZ\r", "000001.SZ\r\n", "\n000001.SZ", "000001.SZ\n\n", "000001\n.SZ", "43\uff10\uff10\uff14\uff17.BJ",
+           "43\u0660\u0660\u0664\u0667.BJ", "6005\u0661\u0669.SH", "\uff16\uff10\uff10\uff15\uff11\uff19.SH", "600519\u200b.SH", "600519.S\uff28"]
+    for b in bad:
+        assert build.stock_code(b) is None, repr(b)
+        pub = wl.keep({"ticker": b, "name": "示例", "action": "buy"}, wl.CARD, [], "x")
+        code = build.stock_code(pub["ticker"])
+        assert code is None and build.decision_title(pub["name"], code, pub["action"]) == "示例 · 买入", repr(b)
+    for b in ("000001.SZ\n", "000001.SZ\r", "43\uff10\uff10\uff14\uff17.BJ", "43\u0660\u0660\u0664\u0667.BJ"):
+        assert wl.CARD["ticker"](b) is wl.DROP, repr(b)                    # 卡片白名单自己也拦（TICKER_RE 以 \\Z 结尾、字符类只收 ASCII）
+    assert wl.CARD["ticker"]("000001.SZ") == "000001.SZ" and build.stock_code("000001.SZ") == "000001.SZ"
+
+
+def test_d9_bad_codes_never_reach_the_title():
+    """代码先过卡片白名单，再过 stock_code：两道里哪道过不了都当没有代码。"""
+    from quantmind.v2.mobile_export import whitelist as wl
+    for bad in ["123456.SH", "853492.SZ", "000001", "600000.HK", "60000.SH "] + D9_JUDGE_BAD:
+        pub = wl.keep({"ticker": bad, "name": "示例", "action": "buy"}, wl.CARD, [], "x")
+        code = build.stock_code(pub["ticker"])
+        assert code is None and build.decision_title(pub["name"], code, pub["action"]) == "示例 · 买入", bad
+
+
+D9_CODES = ["000001.SZ", "002594.SZ", "003816.SZ", "300750.SZ", "301269.SZ", "302132.SZ", "200596.SZ", "600519.SH", "601318.SH", "603288.SH",
+            "605499.SH", "688981.SH", "689009.SH", "900901.SH", "430047.BJ", "830799.BJ", "872808.BJ", "920002.BJ"]
+D9_NAMES = ["平安银行", "东方财富", "国金证券", "中国人寿", "招商银行", "比亚迪", "贵州茅台", "资金示例", "市值示例", "万科A", "*ST示例", "现金示例", "金额示例"]
+
+
+def test_d9_new_wording_passes_the_privacy_gate_for_every_code_range():
+    """说明文件 13.4 节的核对：18 个代码 × 13 个名称 × 6 个动作 × 3 种写法 = 4212 条，全部过隐私闸。"""
+    from quantmind.v2.decision_ledger.privacy import assert_clean, find_violation
+    from quantmind.v2.mobile_export import whitelist as wl
+    n = 0
+    for c in D9_CODES:
+        assert wl.CARD["ticker"](c) == c and build.stock_code(c) == c, c  # 卡片白名单和代码检查都收这些代码
+        for nm in D9_NAMES:
+            assert wl.CARD["name"](nm) == nm, nm
+            for a in build.ACTION_CN:
+                t = build.decision_title(nm, c, a)
+                for form in (build.stock_label(nm, c), t, f"决策日志里记着：{t}，已经照做。"):
+                    assert find_violation({"text": form}) is None, form
+                    assert_clean({"text": form})
+                    n += 1
+    assert (len(D9_CODES), len(D9_NAMES), len(build.ACTION_CN)) == (18, 13, 6) and n == 4212
+
+
+def test_d9_no_code_first_wording_left_in_the_export():
+    """导出的源码里不再有“代码在前、名称在后”的拼法；股票文字只经过 stock_label，代码只用过了 stock_code 的。"""
+    import re
+    for p in (REPO / "quantmind/v2/mobile_export").glob("*.py"):
+        src_ = p.read_text(encoding="utf-8")
+        assert not re.search(r"\{[^{}]*ticker[^{}]*\}\s*\{[^{}]*name[^{}]*\}", src_), p.name          # f"{ticker} {name}" 一类
+        assert not re.search(r"\(\s*pub\[\"ticker\"\]\s*,\s*pub\[\"name\"\]\s*\)", src_), p.name       # (ticker, name) 再拼起来
+        assert '" ".join(x for x in (pub["ticker"], pub["name"])' not in src_, p.name
+    body = (REPO / "quantmind/v2/mobile_export/build.py").read_text(encoding="utf-8")
+    assert body.count("decision_title(") >= 2 and 'title = decision_title(pub["name"], code, pub["action"])' in body
+    assert 'code = stock_code(pub["ticker"])' in body
 
 
 # ============================================================================ Judge B2 的条件

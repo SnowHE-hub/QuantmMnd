@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -783,13 +784,510 @@ def test_no_internal_details_outside_ops(world):
             assert word not in b, (name, word)
 
 
+PKG_BANNED = ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai", "assistant", "llm")
+PKG_BANNED_MODULES = ("socketserver", "socketio", "litellm", "pysqlite3",   # 拆不开的连写模块名：只用于导入规则（事后改动 28.7）
+                      "websocket", "websockets")                          # 28.8：对环境里全部顶层模块自查后补上的两个联网库
+PKG_DYNAMIC = ("importlib", "__import__", "import_module")              # 动态导入的入口（事后改动 28.8）
+PKG_EXEC_NAMES = ("exec", "eval", "compile", "vars", "globals", "__import__", "builtins", "__builtins__")   # 28.9：裸名字出现就算（re.compile 是属性，不算）
+PKG_EXEC_MODULES = ("builtins", "runpy", "pkgutil", "zipimport", "ctypes", "marshal")                   # 28.9：导入就算
+
+# ---- 28.10：白名单。导出包现在确实用到的东西（2026-11-20 统计），表外的一律判失败；表要刚好够用（见 test_28_10_whitelists_are_exactly_what_the_package_uses）
+PKG_ALLOWED_IMPORTS = frozenset({
+    "__future__.annotations", "argparse", "collections.Counter", "collections.abc.Callable", "dataclasses.dataclass", "dataclasses.field",
+    "datetime.UTC", "datetime.datetime", "hashlib", "json", "math", "os", "pandas", "pathlib.Path", "re", "secrets", "subprocess", "sys", "time",
+    "yaml", "zoneinfo.ZoneInfo", "quantmind.v2.research_root",
+    "quantmind.v2.decision_ledger.chain.GENESIS", "quantmind.v2.decision_ledger.chain.record_hash", "quantmind.v2.decision_ledger.freeze.tier_alias",
+    "quantmind.v2.decision_ledger.privacy", "quantmind.v2.decision_ledger.privacy.find_violation", "quantmind.v2.decision_ledger.privacy.scrub",
+    "quantmind.v2.decision_ledger.report.did_valid", "quantmind.v2.decision_ledger.report.merged_did",
+    "quantmind.v2.decision_ledger.timing.Calendar", "quantmind.v2.decision_ledger.timing.close_of", "quantmind.v2.decision_ledger.timing.iso",
+    "quantmind.v2.decision_ledger.timing.parse_ts", "quantmind.v2.decision_ledger.timing.utcnow", "quantmind.v2.decision_ledger.users",
+    "quantmind.v2.mobile_export.build", "quantmind.v2.mobile_export.core", "quantmind.v2.mobile_export.core.envelope", "quantmind.v2.mobile_export.core.gate",
+    "quantmind.v2.mobile_export.core.with_staleness", "quantmind.v2.mobile_export.sources", "quantmind.v2.mobile_export.whitelist"})
+PKG_ALLOWED_DUNDER_ATTRS = frozenset({"__name__"})
+PKG_ALLOWED_DUNDER_NAMES = frozenset({"__file__", "__name__"})
+PKG_ALLOWED_SYS = frozenset({"stderr"})
+PKG_ALLOWED_OS = frozenset({"O_CREAT", "O_EXCL", "O_RDONLY", "O_WRONLY", "chmod", "close", "environ", "fsync", "getpid", "open", "path", "readlink",
+                            "rename", "replace", "symlink", "write"})
+PKG_ALLOWED_OS_PATH = frozenset({"basename", "join", "realpath"})
+PKG_ALLOWED_BUILTINS = frozenset({
+    "BaseException", "Exception", "FileNotFoundError", "KeyError", "LookupError", "OSError", "RuntimeError", "SystemExit", "ValueError", "__name__",
+    "any", "bool", "bytes", "dict", "enumerate", "float", "frozenset", "hasattr", "int", "isinstance", "len", "list", "max", "min", "next", "object",
+    "open", "print", "property", "round", "set", "sorted", "str", "sum", "tuple", "type"})          # getattr、setattr、vars、globals、eval、exec、compile、__import__ 都不在表里
+PKG_NO_ALIAS = ("os", "sys", "subprocess", "builtins")                  # 改名导入之后的属性访问会逃过 sys./os. 的检查
+PKG_MODULE_NAMES = ("os", "sys", "subprocess")                          # 28.12（W-1）：不论本文件有没有导入，这三个名字都只许作属性访问的左边
+# 28.12（W-2）：导入绑定的每个名字（模块，或 from 导入的类、函数）上能取的属性，按导入全名一名一张表；os、sys、os.path 用上面 28.10 的表，subprocess 用形状检查。
+# 只看名字后面的第一个属性：pd.compat._optional 记作 pandas.compat。S1 合入时往对应的表里加项（新名字就加一张表）。
+PKG_ALLOWED_ATTRS = {
+    "argparse": frozenset({"ArgumentParser"}),
+    "datetime.datetime": frozenset({"fromtimestamp", "strptime"}),
+    "hashlib": frozenset({"sha256"}),
+    "json": frozenset({"dumps", "loads"}),
+    "math": frozenset({"isfinite"}),
+    "pandas": frozenset({"Timestamp", "read_parquet"}),
+    "pathlib.Path": frozenset({"home"}),
+    "re": frozenset({"Pattern", "compile"}),
+    "secrets": frozenset({"token_hex"}),
+    "time": frozenset({"sleep"}),
+    "yaml": frozenset({"safe_load"}),
+    "quantmind.v2.decision_ledger.privacy": frozenset({"_CODE6", "_EXCHANGE_FIRST"}),
+    "quantmind.v2.decision_ledger.timing.Calendar": frozenset({"load"}),
+    "quantmind.v2.decision_ledger.users": frozenset({"OWNER", "batch_state", "merged_actions"}),
+    "quantmind.v2.mobile_export.build": frozenset({"REPO", "build_trees", "make_ctx"}),
+    "quantmind.v2.mobile_export.core": frozenset({"SCHEMA", "publish", "verify_latest", "verify_snapshot", "write_last_run"}),
+    "quantmind.v2.mobile_export.sources": frozenset({"DATE_RE", "Paths", "cron_events", "cron_log_start", "day_steps", "enabled", "last_dated_dir", "last_done",
+                                                     "load_calendar", "mtime_iso", "paths_from_env", "read_chain", "read_json", "read_jsonl", "regime_day"}),
+    "quantmind.v2.mobile_export.whitelist": frozenset({"CARD", "CONTEXT", "DETAIL", "DROP", "integer", "keep", "num", "record", "text"}),
+    "quantmind.v2.research_root": frozenset({"Pick", "claude_root", "memo_usable", "pick"}),
+}
+# 28.13（做法 B）：导出包源码里出现过的全部属性名（x.名字 的“名字”，不论左边是模块、对象实例还是表达式），表要刚好够用。
+# 新功能用到新的属性名就改表并在预登记里记一笔；gi_frame、f_globals、unsafe_load、compat、read_pickle 这类现在没用过的一律拦下
+PKG_ALLOWED_ATTR_NAMES = frozenset({
+    "ArgumentParser", "CARD", "CONTEXT", "DATE_RE", "DETAIL", "DROP", "OWNER", "O_CREAT", "O_EXCL", "O_RDONLY", "O_WRONLY", "Paths", "Pattern",
+    "Pick", "REPO", "SCHEMA", "Timestamp", "_CODE6", "_EXCHANGE_FIRST", "__name__", "add", "add_argument", "add_parser", "add_subparsers", "all",
+    "allow_roots", "append", "argmin", "astimezone", "astype", "basename", "batch_state", "between", "build_trees", "cal", "chain", "check", "chmod",
+    "claude_root", "close", "cmd", "compile", "cron_events", "cron_log_start", "d", "data_root", "date", "day_steps", "days", "decode", "dropped",
+    "dry_run", "dumps", "e", "empty", "enabled", "encode", "endswith", "env", "environ", "events", "exists", "extend", "fromtimestamp", "fsync",
+    "gen", "get", "getpid", "glob", "group", "groups", "gw_state", "hexdigest", "home", "iloc", "index", "integer", "is_dir", "is_file",
+    "is_integer", "is_trading", "isfinite", "item", "items", "iterdir", "iterrows", "join", "keep", "lake", "last_dated_dir", "last_done",
+    "latest_closed", "ledger_dir", "ledger_status", "load", "load_calendar", "loads", "loc", "local_tz", "log_dir", "log_start", "lower", "make_ctx",
+    "marker", "match", "memo_usable", "merged_actions", "mkdir", "mtime_iso", "name", "next_session", "now", "num", "open", "out_root", "parent",
+    "parents", "parse_args", "path", "paths", "paths_from_env", "pick", "publish", "read_bytes", "read_chain", "read_json", "read_jsonl",
+    "read_parquet", "read_text", "readlink", "realpath", "record", "regime", "regime_day", "regime_error", "relative_to", "rename", "replace",
+    "research_claude", "research_pick", "resolve", "result_visible_at", "rglob", "rstrip", "run", "safe_load", "setdefault", "sha256", "sleep",
+    "split", "splitlines", "st_mtime", "startswith", "stat", "stderr", "stdout", "stem", "strftime", "strip", "strptime", "symlink", "text",
+    "to_numpy", "token_hex", "total_seconds", "usable", "user", "values", "verify_latest", "verify_snapshot", "visible", "with_name", "write",
+    "write_last_run"})
+GIT_REV_PARSE = ("git", "-C", None, "rev-parse", "--short", "HEAD")      # 28.10（U-2）：None 这一项是任意表达式，其余必须是这几个字面量
+GIT_KEYWORDS = frozenset({"capture_output", "text", "check"})
+
+
+def _is_git_rev_parse(node) -> bool:
+    """subprocess 唯一许可的写法（事后改动 28.10）：subprocess.run(["git", "-C", <表达式>, "rev-parse", "--short", "HEAD"], 关键字参数)，
+    列表恰好 6 项，关键字只许 capture_output、text、check 且值是常量。"""
+    import ast
+    f = node.func
+    if not (isinstance(f, ast.Attribute) and f.attr == "run" and isinstance(f.value, ast.Name) and f.value.id == "subprocess"):
+        return False
+    if len(node.args) != 1 or not isinstance(node.args[0], ast.List) or len(node.args[0].elts) != len(GIT_REV_PARSE):
+        return False
+    for want, got in zip(GIT_REV_PARSE, node.args[0].elts, strict=True):
+        if want is not None and not (isinstance(got, ast.Constant) and got.value == want):
+            return False
+    return all(k.arg in GIT_KEYWORDS and isinstance(k.value, ast.Constant) for k in node.keywords)
+
+
+def _is_module(full: str) -> bool:
+    """from 导入的东西是不是模块。quantmind 下按文件判断；包外的 from 导入当作非模块，由 28.12 的相等检查核对它们确实不是模块。"""
+    if not full.startswith("quantmind."):
+        return False
+    p = REPO.joinpath(*full.split("."))
+    return p.with_suffix(".py").is_file() or (p / "__init__.py").is_file()
+
+
+def _import_bindings(tree) -> dict:
+    """28.12：按作用域（模块、函数、类、lambda）找每个名字节点由哪条导入绑定：{id(Name 节点): (导入全名, 是不是模块)}。
+    导入只在它所在的作用域及内层生效，内层的导入覆盖外层的同名绑定（S1 的 series.py 在一个函数里 import pyarrow.compute as pc，另一个函数里 pc 是普通变量）。"""
+    import ast
+    scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+    def direct(scope) -> dict:
+        b, stack = {}, list(ast.iter_child_nodes(scope))
+        while stack:
+            n = stack.pop()
+            if isinstance(n, scopes):
+                continue
+            if isinstance(n, ast.Import):
+                for x in n.names:
+                    b[x.asname or x.name.split(".")[0]] = (x.name if x.asname else x.name.split(".")[0], True)
+            elif isinstance(n, ast.ImportFrom):
+                mod = "." * n.level + (n.module or "")
+                for x in n.names:
+                    full = f"{mod}.{x.name}" if mod else x.name
+                    b[x.asname or x.name] = (full, _is_module(full))
+            stack.extend(ast.iter_child_nodes(n))
+        return b
+
+    out = {}
+    todo = [(tree, {})]
+    while todo:
+        node, env = todo.pop()
+        if isinstance(node, scopes):
+            env = {**env, **direct(node)}
+        if isinstance(node, ast.Name) and node.id in env:
+            out[id(node)] = env[node.id]
+        todo.extend((c, env) for c in ast.iter_child_nodes(node))
+    return out
+
+
+def _usage(tree) -> dict:
+    """语法树里实际用到的：导入的全名（from a import b 记作 a.b）、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）、
+    改名导入的 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法；28.12 加：导入绑定的名字上取的属性（按导入全名），
+    以及模块名字出现在属性访问左边以外的地方（赋值、放进容器、默认参数、传参、return……）。"""
+    import ast
+    import builtins
+    names = set(dir(builtins))
+    u = {k: set() for k in ("imports", "dunder_attrs", "dunder_names", "sys", "os", "os_path", "builtins", "alias", "subprocess", "attrs", "module_name",
+                            "attr_names", "scope_tricks")}
+    ok_func = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
+    bound = _import_bindings(tree)
+    left = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    for n in ast.walk(tree):                                            # 28.13：全部属性名；global、nonlocal；类里（含类的方法里）的导入
+        if isinstance(n, ast.Attribute):
+            u["attr_names"].add(n.attr)
+        elif isinstance(n, ast.MatchClass):                              # 28.14（Y-1）：case X(名字=...) 运行时会取属性
+            u["attr_names"] |= set(n.kwd_attrs)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            u["scope_tricks"].add(f"{type(n).__name__.lower()}@{n.lineno}")
+        elif isinstance(n, ast.ClassDef):
+            u["scope_tricks"] |= {f"class_import@{b.lineno}" for b in ast.walk(n) if isinstance(b, (ast.Import, ast.ImportFrom))}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            full, is_mod = bound.get(id(n), (None, False))
+            if (is_mod or n.id in PKG_MODULE_NAMES) and id(n) not in left:
+                u["module_name"].add(f"{n.id}@{n.lineno}")
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and id(n.value) in bound:
+            full = bound[id(n.value)][0]
+            if full not in PKG_MODULE_NAMES:
+                u["attrs"].add(f"{full}.{n.attr}")
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for x in n.names:
+                u["imports"].add(x.name)
+                if x.asname and x.name.split(".")[0] in PKG_NO_ALIAS:
+                    u["alias"].add(x.name)
+        elif isinstance(n, ast.ImportFrom):
+            mod = "." * n.level + (n.module or "")
+            for x in n.names:
+                u["imports"].add(f"{mod}.{x.name}" if mod else x.name)
+        elif isinstance(n, ast.Attribute):
+            if n.attr.startswith("__") and n.attr.endswith("__"):
+                u["dunder_attrs"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "sys":
+                u["sys"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "os":
+                u["os"].add(n.attr)
+            if isinstance(n.value, ast.Attribute) and n.value.attr == "path" and isinstance(n.value.value, ast.Name) and n.value.value.id == "os":
+                u["os_path"].add(n.attr)
+            if isinstance(n.value, ast.Name) and n.value.id == "subprocess" and id(n) not in ok_func:
+                u["subprocess"].add(n.attr)
+        elif isinstance(n, ast.Name):
+            if n.id.startswith("__") and n.id.endswith("__"):
+                u["dunder_names"].add(n.id)
+            if isinstance(n.ctx, ast.Load) and n.id in names:
+                u["builtins"].add(n.id)
+    return u
+
+
+PKG_WHITELISTS = (("imports", PKG_ALLOWED_IMPORTS), ("dunder_attrs", PKG_ALLOWED_DUNDER_ATTRS), ("dunder_names", PKG_ALLOWED_DUNDER_NAMES),
+                  ("sys", PKG_ALLOWED_SYS), ("os", PKG_ALLOWED_OS), ("os_path", PKG_ALLOWED_OS_PATH), ("builtins", PKG_ALLOWED_BUILTINS),
+                  ("attrs", frozenset(f"{m}.{a}" for m, s in PKG_ALLOWED_ATTRS.items() for a in s)),      # 28.12：属性表摊平成“全名.属性”
+                  ("attr_names", PKG_ALLOWED_ATTR_NAMES))                                                   # 28.13：全局属性名
+PKG_MUST_BE_EMPTY = ("alias", "subprocess", "module_name", "scope_tricks")
+
+
+def _outside_whitelist(tree) -> list:
+    """28.10：表外的一律算违规；改名导入 os/sys/subprocess/builtins、不合许可形状的 subprocess 用法也算；28.12：模块名字只许作属性访问的左边。"""
+    u = _usage(tree)
+    hits = [(f"not_allowed_{k}", x) for k, allowed in PKG_WHITELISTS for x in sorted(u[k] - allowed)]
+    hits += [(k, x) for k in PKG_MUST_BE_EMPTY for x in sorted(u[k])]
+    return hits
+
+
+def _exec_and_subprocess(tree) -> list:
+    """28.9（第二道检查）：(a) 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__ 出现就算，属性 .__builtins__、.__import__ 也算；
+    (b) subprocess 只许 _is_git_rev_parse 那一种写法（28.10 起收紧）；改名导入、from subprocess import、别的用法都算。"""
+    import ast
+    hits = []
+    ok_attr = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_git_rev_parse(n)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in PKG_EXEC_NAMES:
+            hits.append(("exec_name", node.id))
+        elif isinstance(node, ast.Attribute) and node.attr in ("__builtins__", "__import__"):
+            hits.append(("exec_attr", node.attr))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "subprocess" and id(node) not in ok_attr:
+            hits.append(("subprocess", node.attr))
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "subprocess":
+            hits.append(("subprocess", "from"))
+        elif isinstance(node, ast.Import) and any(a.name == "subprocess" and a.asname for a in node.names):
+            hits.append(("subprocess", "as"))
+    return hits
+
+
+def _module_pieces(m: str) -> set:
+    """模块名按 . 分段，每段再按 _ 拆开、去掉末尾数字（事后改动 28.7）：llm_keys→llm、mobile_holdings→holdings、urllib3→urllib。"""
+    out = set()
+    for seg in m.split("."):
+        out.add(seg)
+        out.add(seg.rstrip("0123456789"))
+        out |= {x.rstrip("0123456789") for x in seg.split("_")}
+    return out - {""}
+
+
+def _banned_module(m: str) -> list:
+    """一个模块名命中哪些禁用名字（28.5 禁用表 + 28.7 拆段 + 28.7、28.8 连写名字表）。导入语句（_banned_in）和传递导入（28.11）共用这一条。"""
+    pieces = _module_pieces(m)
+    return [b for b in PKG_BANNED + PKG_BANNED_MODULES if b in pieces or b.rstrip("0123456789") in pieces or m == b or m.startswith(b + ".")]
+
+
+def _banned_in(text: str) -> list:
+    """导出包的包边界检查：返回违规的清单，空清单才算干净。先对源码做 NFKC 归一（28.9：Python 会把标识符里的全角字母归一），再在语法树和文字上跑：
+
+    一、白名单（28.10，主防线）：导入的全名、双下划线的属性和名字、sys./os./os.path. 的属性、内建名字（调用或引用）都只许导出包现在用到的那些；
+        os/sys/subprocess/builtins 不许改名导入；subprocess 只许 _is_git_rev_parse 那一种写法。getattr、setattr、vars、globals 不在内建名字白名单里，
+        所以“getattr(builtins, ...)”一类由白名单覆盖（28.9 时靠禁 builtins、__builtins__ 两个裸名字顺带覆盖，没有单独的判断）。
+        28.12：导入绑定的每个名字上取的属性也只许表里那些（PKG_ALLOWED_ATTRS，按作用域找绑定）；模块名字（含 os、sys、subprocess）只许作属性访问的左边。
+        28.13：全部属性名（不论左边是什么）只许 PKG_ALLOWED_ATTR_NAMES 里那些；不许 global、nonlocal，不许在类里导入。
+        本测试防的是无意引入依赖和常见的混淆写法；更深的故意混淆交给代码审查，28.13 起不再按轮补禁用表。
+    二、禁用规则（28.5 到 28.9，第二道）：
+        28.5 导入语句里模块名的任何一段是禁用名字，或源码文字里以完整单词出现（前后不是字母、数字、下划线，不分大小写）；
+        28.7 模块名每段再按 _ 拆开、去掉末尾数字后比（llm_keys、mobile_holdings、urllib3），另加连写名字表；
+        28.8 出现 importlib、__import__、import_module 就算（动态导入）；连写名字表补 websocket、websockets；
+        28.9 裸名字 exec、eval、compile、vars、globals、__import__、builtins、__builtins__，属性 .__builtins__、.__import__，导入 builtins、runpy、pkgutil、
+             zipimport、ctypes、marshal，以及不合许可形状的 subprocess。
+    """
+    import ast
+    import unicodedata
+    text = unicodedata.normalize("NFKC", text)
+    hits = []
+    tree = ast.parse(text)
+    hits += _outside_whitelist(tree)
+    for node in ast.walk(tree):
+        mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+               [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else []
+        for m in mods:
+            hits += [("import", m, b) for b in _banned_module(m)]
+            hits += [("exec_import", m) for b in PKG_EXEC_MODULES if m == b or m.startswith(b + ".")]
+    hits += _exec_and_subprocess(tree)
+    hits += [("word", b) for b in PKG_BANNED if re.search(r"(?<![A-Za-z0-9_])" + re.escape(b) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE)]
+    hits += [("dynamic", x) for x in PKG_DYNAMIC if x in text]
+    return hits
+
+
 def test_package_does_not_import_holdings_or_the_api():
     pkg = REPO / "quantmind/v2/mobile_export"
     for p in pkg.glob("*.py"):
-        text = p.read_text(encoding="utf-8")
-        for bad in ("holdings", "sqlite3", "quantmind.v2.api", "fastapi", "requests", "httpx", "urllib", "socket", "anthropic", "openai",
-                    "assistant", "llm"):
-            assert bad not in text.replace("llm_quota", ""), (p.name, bad)
+        assert _banned_in(p.read_text(encoding="utf-8")) == [], p.name
+    # 判断方法本身：无关的词（fullmatch、llm_quota）不算；导入语句和完整单词都抓得到
+    hits = _banned_in("x = re.compile('a').fullmatch('a')\nllm_quota = 1\n")    # 28.13：fullmatch 不在全局属性名表里，只许被那一张表拦
+    assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} == {"fullmatch"}
+    for bad in ("import sqlite3\n", "from quantmind.v2.api import holdings as h\n", "from quantmind.v2 import assistant\n", "import urllib.request\n",
+                "from quantmind.v2.holdings.store import db_path\n", "x = 1  # 这里调用 LLM\n", "s = 'openai'\n", "import socket as s\n"):
+        assert _banned_in(bad), bad
+    # 28.7：28.5 之后放过、旧的子串测试拦得住的写法，全部重新拦住（Judge D9 28.5-28.6 的 P2-1）
+    p21 = ["from quantmind.v2 import llm_keys", "import quantmind.v2.llm_keys", "from quantmind.v2.llm_keys import load_keys",
+           "from quantmind.v2 import mobile_holdings", "from quantmind.v2.mobile_holdings import ratio", "from quantmind.v2.mobile_holdings import store_ro",
+           "from quantmind.v2.mobile_holdings import task", "from quantmind.v2.mobile_holdings.amounts import build", "import quantmind.v2.mobile_holdings.__main__",
+           "from quantmind.agents.llm_client import Client", "from quantmind.core import llm_router", "import quantmind.models.llm_reranker",
+           "from quantmind.models import llm_reranker_eval", "import urllib3", "import socketserver", "from socketserver import TCPServer",
+           "import requests_toolbelt", "import httpx_sse", "import requests_cache", "import litellm", "import pysqlite3", "import socketio"]
+    for bad in p21:
+        assert _banned_in(bad + "\n"), bad
+    # 28.8：连写的联网库名、各种动态导入（含 Judge 复现用的写法：函数里 importlib.import_module，导出时执行不到）
+    r28_8 = ["import websockets\n", "import websocket\n", "from websockets.client import connect\n",
+             "def _later():\n    import importlib\n    return importlib.import_module(\"quantmind.agents.llm_client\")\n",
+             "x = __import__('urllib3')\n", "from importlib import import_module\nm = import_module('socketserver')\n",
+             "import importlib.util\n", "exec(\"importlib\")\n"]
+    for bad in r28_8:
+        assert _banned_in(bad), bad
+    # 28.9：Judge 复现用的 B01–B04，以及同类写法；全角字母用转义写
+    r28_9 = ["def _p():\n    import builtins\n    return getattr(builtins, \"__imp\" + \"ort__\")(\"quantmind.agents.llm_client\")\n",
+             "def _p():\n    exec(\"import websockets\")\n",
+             "def _p():\n    import pkgutil\n    return pkgutil.resolve_name(\"quantmind.v2.llm_keys\")\n",
+             "def _p():\n    return __\uff49mport__(\"urllib3\")\n",
+             "def _p():\n    return \uff49mportlib.\uff49mport_module(\"json\")\n",
+             "x = eval(\"__imp\" + \"ort__(\\'urllib3\\')\")\n", "import runpy\nrunpy.run_module(\"urllib3\")\n",
+             "exec(compile(\"import urllib3\", \"x\", \"exec\"))\n", "f = vars(builtins)[\"_\" + \"_import__\"]\n",
+             "f = __builtins__[\"__imp\" + \"ort__\"]\n", "g = globals()\n", "import zipimport\n", "import ctypes\n", "import marshal\n",
+             "import subprocess, sys\nsubprocess.run([sys.executable, \"-c\", \"import urllib3\"])\n",
+             "import subprocess\nsubprocess.run(\"git status\", shell=True)\n", "import subprocess\nrun = subprocess.run\n",
+             "from subprocess import run\nrun([\"git\", \"status\"])\n", "import subprocess as sp\nsp.run([\"python\"])\n",
+             "import subprocess\nsubprocess.run([\"bash\", \"-c\", \"git status\"])\n", "x = sys.__builtins__\n"]
+    for bad in r28_9:
+        assert _banned_in(bad), bad
+    # 28.10：Judge 的 C01–C04（写在函数里），以及同类绕过；subprocess 只许取版本号那一种
+    r28_10 = ["def _p():\n    import sys\n    return getattr(sys.modules[\"buil\" + \"tins\"], \"__imp\" + \"ort__\")(\"quantmind.agents.llm_client\")\n",
+              "def _p():\n    return (lambda: 0).__globals__[\"__buil\" + \"tins__\"][\"__imp\" + \"ort__\"](\"urllib3\")\n",
+              "def _p():\n    import pickle\n    return pickle.loads(b\"cquantmind.v2.llm_keys\\nload_keys\\n.\")\n",
+              "def _p():\n    import os, sys\n    os.system(sys.executable + \" -c 'import urllib3'\")\n",
+              "def _p():\n    import operator, sys\n    return operator.attrgetter(\"__imp\" + \"ort__\")(sys.modules[\"buil\" + \"tins\"])(\"json\")\n",
+              "def _p():\n    import sys\n    return sys.modules[\"buil\" + \"tins\"].__dict__[\"__imp\" + \"ort__\"](\"json\")\n",
+              "def _p():\n    import os\n    return os.popen(\"python -c 1\")\n",
+              "def _p():\n    return ().__class__.__base__.__subclasses__()\n",
+              "def _p(code):\n    import types\n    return types.FunctionType(code, {})\n",
+              "def _p():\n    return type(__loader__)(\"x\", \"y\").load_module()\n",
+              "import os as o\no.system(\"true\")\n", "from os import system\nsystem(\"true\")\n", "import os\nf = getattr(os, \"sys\" + \"tem\")\n",
+              "import sys as s\nm = s.modules\n", "import os\nos.execv(\"/bin/sh\", [\"sh\"])\n", "x = setattr\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-c\", \"alias.x=!python -c 'import urllib3'\", \"x\"])\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], shell=True)\n",
+              "import subprocess\nsubprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\", \"--exec-path=/tmp\"])\n",
+              "import subprocess\nsubprocess.check_output([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"])\n",
+              "import subprocess\nr = subprocess.run(args=[\"git\", \"log\"])\n"]
+    for bad in r28_10:
+        assert _banned_in(bad), bad
+    # 28.12：Judge 的 D01–D03（W-1、W-2），以及同类写法：模块名字离开属性访问的左边、已放行模块上的表外属性、包内模块上取到 os
+    r28_12 = ["def _p():\n    import os\n    o = os\n    o.system(\"python3 -c 'import urllib3'\")\n",
+              "def _p():\n    import yaml\n    return yaml.unsafe_load(\"!!python/module:quantmind.v2.llm_keys\")\n",
+              "def _p():\n    import pandas as pd\n    return pd.compat._optional.import_optional_dependency(\"urllib3\")\n",
+              "def _p(path):\n    import pandas as pd\n    return pd.read_pickle(path)\n",
+              "def _p():\n    import yaml\n    return yaml.load(\"x\", Loader=yaml.UnsafeLoader)\n",
+              "import os\nx = [os][0].system(\"true\")\n", "import os\n\n\ndef _p(o=os):\n    return o.system(\"true\")\n",
+              "import subprocess\ns = subprocess\n", "import sys\n\n\ndef _p():\n    return sys\n", "def _p(f):\n    return f(os)\n",
+              "def _p():\n    from quantmind.v2.mobile_export import core\n    return core.os.system(\"true\")\n",
+              "def _p():\n    from quantmind.v2.mobile_export import build\n    return build.subprocess\n",
+              "def _p():\n    from quantmind.v2.mobile_export import core\n    m = core\n    return m\n",
+              "import json\nj = json.decoder\n", "def _p():\n    import re\n    return re.sre_compile\n"]
+    for bad in r28_12:
+        assert _banned_in(bad), bad
+    # 28.12 的作用域：函数里导入的模块名字只在那个函数里算模块；别的函数里的同名普通变量不算（S1 series.py 的 pc）
+    assert _banned_in("def _a():\n    import re\n    return re.compile('x')\n\n\ndef _b(t):\n    re = t\n    return re.get('k')\n") == []
+    # 照收的写法：re.compile（属性）、取版本号的 subprocess（__main__.py 现在的那一种）
+    for ok in ("import re\nR = re.compile(r\"^a\\Z\")\n",
+               "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True)\n",
+               "import subprocess\nr = subprocess.run([\"git\", \"-C\", str(x), \"rev-parse\", \"--short\", \"HEAD\"], capture_output=True, text=True, check=False)\n",
+               "y = x.compile_flags\n", "evaluated = 1\n"):
+        hits = _banned_in(ok)                                           # 28.13：compile_flags 不在全局属性名表里，只许被那一张表拦，别的规则一条都不许命中
+        assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} <= {"compile_flags"}, ok
+    # 28.5 要解决的误伤不回来：标识符、属性、字符串里的词的一部分不算
+    for ok in ("x = re.compile('a').fullmatch('a')\n", "llm_quota = 1\n", "d = {'llm_quota': 2}\n", "from quantmind.v2.mobile_export import build\n",
+               "import json\n", "from quantmind.v2.decision_ledger.privacy import scrub\n", "socketish = 1\n", "urllib_note = 'x'\n"):
+        hits = _banned_in(ok)                                           # 28.13：同上，fullmatch 只许被全局属性名表拦
+        assert [h for h in hits if h[0] != "not_allowed_attr_names"] == [] and {h[1] for h in hits} <= {"fullmatch"}, ok
+    # 28.13：Judge 的 F01–F03（X-1 到 X-3），以及同类写法
+    r28_13 = ["class _K:\n    import yaml\n\n\ndef _p():\n    return _K.yaml.unsafe_load(\"!!python/module:quantmind.v2.llm_keys\")\n",
+              "def _a():\n    global _y\n    import yaml as _y\n\n\ndef _p():\n    return _y.unsafe_load(\"x\")\n",
+              "def _p():\n    return (x for x in ()).gi_frame.f_globals[\"__buil\" + \"tins__\"][\"__imp\" + \"ort__\"](\"quantmind.agents.llm_client\")\n",
+              "def _o():\n    y = None\n\n    def _i():\n        nonlocal y\n        import yaml as y\n    return y\n",
+              "class _K:\n    def m(self):\n        import json\n        return json.dumps(1)\n",
+              "def _p(e):\n    return e.__traceback__.tb_frame.f_globals\n", "def _p(f):\n    return f.__code__.co_names\n", "x = obj.unsafe_load\n",
+              # 28.14（Y-1）：match 的类模式取属性
+              "def _p():\n    g = (x for x in ())\n    match g:\n        case object(gi_frame=f):\n            pass\n    return f\n",
+              "def _p(m):\n    match m:\n        case object(unsafe_load=f):\n            return f\n"]
+    for bad in r28_13:
+        assert _banned_in(bad), bad
+    # 28.15（Judge Z-1）：match 的正常写法，关键字在全局属性名表里，不许被属性名表误拦
+    ok_match = "def _p(m):\n    match m:\n        case object(stem=s):\n            return s\n    return None\n"
+    assert [h for h in _banned_in(ok_match) if h[0] == "not_allowed_attr_names"] == [], ok_match
+
+
+def test_28_10_whitelists_are_exactly_what_the_package_uses():
+    """28.10：白名单要刚好够用。导出包实际用到的集合与表相等：表里不许有用不到的项（以后不会悄悄放宽），也不许有表外的用法。"""
+    import ast
+    import importlib
+    import inspect
+    import unicodedata
+    total = {k: set() for k, _ in PKG_WHITELISTS}
+    extra, from_outside = [], set()
+    for p in sorted((REPO / "quantmind/v2/mobile_export").glob("*.py")):
+        tree = ast.parse(unicodedata.normalize("NFKC", p.read_text(encoding="utf-8")))
+        u = _usage(tree)
+        for k, _ in PKG_WHITELISTS:
+            total[k] |= u[k]
+        extra += [(p.name, k, sorted(u[k])) for k in PKG_MUST_BE_EMPTY if u[k]]
+        from_outside |= {(n.module, x.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0
+                         and not n.module.startswith(("quantmind.", "__future__")) for x in n.names}
+    for k, allowed in PKG_WHITELISTS:
+        assert total[k] == set(allowed), (k, sorted(total[k] - allowed), sorted(allowed - total[k]))
+    assert extra == [] and all(PKG_ALLOWED_ATTRS.values())
+    # 28.12：包外的 from 导入都不是模块（_is_module 把它们当非模块，这里核对；是模块的话名字规则要管它）
+    assert from_outside and [(m, x) for m, x in sorted(from_outside) if inspect.ismodule(getattr(importlib.import_module(m), x))] == []
+
+    # 28.13：属性表里每一项取到的都不是模块（第一个属性就是模块的话，往下的属性就不受 28.12 的表管）
+    def obj(full):
+        try:
+            return importlib.import_module(full)
+        except ImportError:
+            mod, _, name = full.rpartition(".")
+            return getattr(importlib.import_module(mod), name)
+    assert [f"{m}.{a}" for m, s in sorted(PKG_ALLOWED_ATTRS.items()) for a in sorted(s) if inspect.ismodule(getattr(obj(m), a))] == []
+    main = ast.parse((REPO / "quantmind/v2/mobile_export/__main__.py").read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and "subprocess" in ast.unparse(n.func)]
+    assert len(calls) == 1 and _is_git_rev_parse(calls[0])                # 现有的那一处取版本号，正好是许可的形状
+
+
+# ---- 28.11：传递导入。命中禁用规则、但允许出现在 sys.modules 里的模块，每一项写明来历
+PKG_RUNTIME_ALLOWED = {
+    "urllib": "解释器启动时就已载入（python -I 的空进程里就有），不是导出包带进来的",
+    "urllib.parse": "同上",
+    "socket": "pandas 带入：导出包在函数里导入 pandas，运行时会出现；S1 的 forward.paper_control 在模块顶层导入 pandas",
+    "_socket": "同上，socket 的 C 扩展",
+    "ssl": "pyarrow 带入（28.12）：pd.read_parquet 的引擎是 pyarrow，运行时会出现；S1 直接导入 pyarrow",
+    "_ssl": "同上，ssl 的 C 扩展",
+}
+# 28.12（W-3）：标准库的联网、进程模块（按前缀）。不在 28.x 的禁用规则里，但出现在 sys.modules 里同样判失败；只有放行表里来历可查的两项（ssl、_ssl）例外
+PKG_RUNTIME_NET = ("http", "ssl", "_ssl", "asyncio", "_asyncio", "smtplib", "ftplib", "imaplib", "poplib", "nntplib", "telnetlib", "xmlrpc",
+                   "urllib.request", "urllib.response", "urllib.robotparser", "socketserver", "multiprocessing", "_multiprocessing",
+                   "concurrent.futures.process", "webbrowser", "wsgiref", "pty")
+PKG_RUNTIME_DEPS = ["pandas", "pyarrow.parquet"]                          # 放行表的来历：只导入这两个的干净子进程里同样命中
+# 旧的运行测试原来的前缀表（28.7、28.8），28.12 起和 _runtime_bad 一起用，只增不减
+PKG_RUN_PREFIXES = ("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant", "fastapi", "sqlite3", "requests", "httpx",
+                    "quantmind.v2.llm_keys", "quantmind.v2.mobile_holdings", "urllib3", "socketserver", "websocket", "websockets")
+
+
+def _net_module(m: str) -> list:
+    return [x for x in PKG_RUNTIME_NET if m == x or m.startswith(x + ".")]
+
+
+# 28.13（X-4）：有条件的放行。这几项只在带入它们的那个包已经载入时才放行；整包导入时 pandas、pyarrow 都不载入，它们出现就失败
+PKG_RUNTIME_ALLOWED_IF = {"socket": "pandas", "_socket": "pandas", "ssl": "pyarrow", "_ssl": "pyarrow"}
+PKG_RUNTIME_IF_PROBE = {"pandas": ["pandas"], "pyarrow": ["pyarrow.parquet"]}    # 证明条件属实：只导入这些的干净子进程里，对应的项确实出现
+
+
+def _runtime_bad(modules) -> list:
+    """sys.modules 里不该有的：命中 28.x 禁用规则或 28.12 联网、进程模块表，而且不在放行表里；有条件的放行项，条件里的包没载入也算。"""
+    loaded = set(modules)
+    return sorted(m for m in loaded if (_banned_module(m) or _net_module(m))
+                  and not (m in PKG_RUNTIME_ALLOWED and PKG_RUNTIME_ALLOWED_IF.get(m, m) in loaded))
+_CLEAN_IMPORT = """
+import importlib, json, sys
+sys.path.insert(0, __REPO__)
+for m in __MODS__:
+    importlib.import_module(m)
+import quantmind
+print("RESULT " + json.dumps({"modules": sorted(sys.modules), "root": quantmind.__file__}))
+"""
+
+
+def _clean_import(mods: list, cwd: Path) -> dict:
+    """干净子进程（python -I：不读 PYTHON* 环境变量、不加用户 site、不把当前目录放进 sys.path）里导入 mods，返回 sys.modules 全表。"""
+    code = _CLEAN_IMPORT.replace("__REPO__", repr(str(REPO))).replace("__MODS__", repr(mods))
+    r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=cwd, check=False,
+                       env={"PATH": os.environ["PATH"], "HOME": str(cwd)})
+    line = [x for x in r.stdout.splitlines() if x.startswith("RESULT ")]
+    assert r.returncode == 0 and line, r.stderr[-800:]
+    return json.loads(line[0][7:])
+
+
+def test_28_11_importing_the_whole_package_loads_no_banned_module(tmp_path):
+    """28.11：导入导出包的全部模块之后，sys.modules 里不许有命中禁用规则的模块（包括导出包导入的 quantmind 模块再导入的），放行表除外；
+    放行表要有来历：必须是只导入 PKG_RUNTIME_DEPS 的干净子进程里同样命中规则的模块（28.11 时只导入 pandas，28.12 加 pyarrow.parquet）。
+    28.12（W-3）：联网、进程模块表也算，socket 放行了它们照样失败。"""
+    pkg = sorted("quantmind.v2.mobile_export" + ("" if p.stem == "__init__" else "." + p.stem) for p in (REPO / "quantmind/v2/mobile_export").glob("*.py"))
+    assert {"quantmind.v2.mobile_export", "quantmind.v2.mobile_export.__main__", "quantmind.v2.mobile_export.build"} <= set(pkg)
+    res = _clean_import(pkg, tmp_path)
+    assert res["root"] == str(REPO / "quantmind/__init__.py")                             # 导入的是本仓库，不是别处装的 quantmind
+    assert set(pkg) <= set(res["modules"]) and "quantmind.v2.decision_ledger.privacy" in res["modules"]     # 确实走到了包外的 quantmind 模块
+    assert _runtime_bad(res["modules"]) == []
+    dep = {m for m in _clean_import(PKG_RUNTIME_DEPS, tmp_path)["modules"] if _banned_module(m) or _net_module(m)}
+    assert all(_banned_module(m) or _net_module(m) for m in PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED) <= dep, sorted(set(PKG_RUNTIME_ALLOWED) - dep)
+    assert not any(_net_module(m) for m in dep - set(PKG_RUNTIME_ALLOWED))            # 依赖本身不带入表里别的联网、进程模块
+    assert set(PKG_RUNTIME_ALLOWED_IF) <= set(PKG_RUNTIME_ALLOWED) and set(PKG_RUNTIME_ALLOWED_IF.values()) == set(PKG_RUNTIME_IF_PROBE)
+    for cond, mods in PKG_RUNTIME_IF_PROBE.items():                                    # 28.13：条件属实
+        got = set(_clean_import(mods, tmp_path)["modules"])
+        assert cond in got and {m for m, c in PKG_RUNTIME_ALLOWED_IF.items() if c == cond} <= got, cond
+
+
+def test_28_5_day_steps_ignores_a_bom(tmp_path):
+    """status 文件开头带 BOM：去掉之后结论与没有 BOM 的文件相同，第一个步骤名不带 \\ufeff。"""
+    from types import SimpleNamespace
+    body = "daily_v2 start 2026-11-06 18:01:02\ndaily_v2 exit 0 2026-11-06 18:20:00\nbrain start 2026-11-06 18:21:00\n"
+    got = {}
+    for tag, raw in (("plain", body.encode()), ("bom", b"\xef\xbb\xbf" + body.encode())):
+        d = tmp_path / tag / "20261106"
+        d.mkdir(parents=True)
+        (d / "status").write_bytes(raw)
+        got[tag] = src.day_steps(SimpleNamespace(log_dir=tmp_path / tag, local_tz="Australia/Sydney"), "2026-11-06")
+    assert got["bom"] == got["plain"] and [s["name"] for s in got["bom"]] == ["daily_v2", "brain"]
+    assert [s["status"] for s in got["bom"]] == ["ok", "unknown"]
 
 
 def test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code(world, tmp_path):
@@ -803,9 +1301,7 @@ def hook(ev, args):
 sys.addaudithook(hook)
 from quantmind.v2.mobile_export.__main__ import main
 rc = main(["run"])
-bad = sorted(m for m in sys.modules if m.startswith(("quantmind.v2.holdings", "quantmind.v2.api", "quantmind.v2.exits", "quantmind.v2.assistant",
-                                                     "fastapi", "sqlite3", "requests", "httpx")))
-print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
+print("RESULT " + json.dumps({"rc": rc, "touched": touched, "modules": sorted(sys.modules)}))
 """.replace("__EVENTS__", repr(AUDIT_EVENTS))
     home = tmp_path / "home"
     home.mkdir()
@@ -816,7 +1312,10 @@ print("RESULT " + json.dumps({"rc": rc, "touched": touched, "bad": bad}))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
     line = next(x for x in r.stdout.splitlines() if x.startswith("RESULT "))
     res = json.loads(line[7:])
-    assert res == {"rc": 3, "touched": [], "bad": []}, r.stderr[-800:]         # 3：真实时钟下合成数据日已经陈旧
+    mods = res.pop("modules")
+    assert "quantmind.v2.mobile_export.__main__" in mods and len(mods) > 300                 # 确实跑过一遍（函数里才导入的 pandas 也载入了）
+    bad = {"old_prefixes": sorted(m for m in mods if m.startswith(PKG_RUN_PREFIXES)), "runtime": _runtime_bad(mods)}   # 28.12（W-4）：跑完之后的全表
+    assert res == {"rc": 3, "touched": []} and bad == {"old_prefixes": [], "runtime": []}, (bad, r.stderr[-800:])   # 3：真实时钟下合成数据日已经陈旧
     out = json.loads(r.stdout.splitlines()[0])
     assert out["published"] and out["data_date"] == D
     assert core.verify_snapshot(world.out_root / D)["ok"]
@@ -1470,3 +1969,182 @@ def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, 
     s = doc(world, "research/stock_600109_sh.json")
     assert s["status"] == "missing" and s["reason"] == f"这只票的个股详情没有生成出来（{exc.__name__}），别的票不受影响"
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
+
+
+# ---------------------------------------------------------------------------- 事后改动 28.4：sources.py 的三个正则整串匹配、数字只认 ASCII
+_OLD_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")                       # 改动前的写法：只在测试里拿来对照，结论要与新的一样
+_OLD_CRON = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
+_OLD_STEP = re.compile(r"^(\S+) (start|exit)(?: (-?\d+))? (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: \((\w+)\))?\s*$")
+_AR, _FU = "\u0661", "\uff11"                                           # 阿拉伯-印度数字 1、全角数字 1
+
+
+def test_28_4_sources_regexes_match_the_whole_string_and_ascii_digits_only():
+    cases = {
+        src.DATE_RE: ("2026-11-06", ["2026-11-0" + _AR, "2026-11-0" + _FU, "２０２６-11-06"]),
+        src._CRON_RE: ("2026-11-06 18:01:02 done 2026-11-06", ["2026-11-0" + _AR + " 18:01:02 done x", "2026-11-06 18:01:0" + _FU + " done x"]),
+        src._STEP_RE: ("daily_v2 exit 0 2026-11-06 18:01:02", ["daily_v2 exit " + _AR + " 2026-11-06 18:01:02", "daily_v2 exit 0 2026-11-06 18:01:0" + _FU]),
+    }
+    for rx, (good, uni) in cases.items():
+        assert rx.match(good), rx.pattern
+        bad = uni + ([good + "\n", good + "\r\n", good + "\n\n", "\n" + good] if rx is not src._STEP_RE else ["\n" + good])
+        if rx is src.DATE_RE:
+            bad += [good + "\r"]
+        for b in bad:
+            assert rx.match(b) is None, (rx.pattern, repr(b))
+        assert rx.pattern.endswith("\\Z") and "\\d" not in rx.pattern and "$" not in rx.pattern, rx.pattern
+    # _STEP_RE 的 \s* 本来就吃掉行尾空白：末尾的换行、\r 新旧都收，结论相同
+    for tail in ("\n", "\r", "\r\n", "  "):
+        line = "daily_v2 exit 0 2026-11-06 18:01:02" + tail
+        assert bool(src._STEP_RE.match(line)) == bool(_OLD_STEP.match(line)) is True, repr(tail)
+
+
+def test_28_4_cron_log_start_and_events_unchanged_on_synthetic_logs(tmp_path, monkeypatch):
+    """逐行迭代文件时行尾带 \\n：cron_log_start 去掉它再匹配，结论与改动前（$ 放过换行）相同。cron_events、day_steps 也与旧正则的结论相同。"""
+    from types import SimpleNamespace
+    lines = ["# 注释行", "2026-11-04 18:00:01 END=2026-11-04", "garbage", "2026-11-04 21:10:00 done 2026-11-04", "2026-11-05 18:00:01 END=2026-11-05",
+             "2026-11-05 22:00:00 FAILED 2026-11-05", "2026-11-06 18:00:01 END=2026-11-06", "2026-11-06 20:00:00 HELD 2026-11-06", "2026-11-0" + _AR + " 18:00:00 done x"]
+    for nl in ("\n", "\r\n"):
+        d = tmp_path / ("lf" if nl == "\n" else "crlf")
+        (d / "20261106").mkdir(parents=True)
+        (d / "cron.log").write_bytes(nl.join(lines).encode("utf-8") + nl.encode())
+        (d / "20261106/status").write_bytes(nl.join(["daily_v2 start 2026-11-06 18:01:02", "daily_v2 exit 0 2026-11-06 18:20:00",
+                                                     "brain start 2026-11-06 18:21:00", "brain exit 3 2026-11-06 18:30:00 (soft)", "junk"]).encode() + nl.encode())
+        paths = SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+        new = (src.cron_log_start(paths), src.cron_events(paths), src.day_steps(paths, "2026-11-06"))
+        assert new[0] == "2026-11-04" and len(new[1]) == 6 and [s["status"] for s in new[2]] == ["ok", "failed"]
+        monkeypatch.setattr(src, "_CRON_RE", _OLD_CRON)
+        monkeypatch.setattr(src, "_STEP_RE", _OLD_STEP)
+        monkeypatch.setattr(src, "DATE_RE", _OLD_DATE)
+        old = (src.cron_log_start(paths), src.cron_events(paths), src.day_steps(paths, "2026-11-06"))
+        monkeypatch.undo()
+        assert new == old, nl
+    (tmp_path / "only_comment").mkdir()
+    (tmp_path / "only_comment/cron.log").write_text("# 没有带时刻的行\n", encoding="utf-8")
+    assert src.cron_log_start(SimpleNamespace(log_dir=tmp_path / "only_comment")) is None
+
+
+def test_28_4_dated_names_pick_the_same_with_old_and_new_patterns(tmp_path):
+    """last_dated_dir 和四维评分文件的挑法：合成的名字里，正常的日期名新旧结论相同；只有带换行、非 ASCII 数字的名字新的不认。"""
+    normal = ["2026-11-03", "2026-11-04", "2026-11-05", "latest", "2026-11", "20261105", "2026-11-05.bak", "_tmp"]
+    odd = ["2026-11-0" + _AR, "2026-11-0" + _FU]
+    for n in normal + odd:
+        (tmp_path / "dirs" / n).mkdir(parents=True)
+        (tmp_path / "scores").mkdir(exist_ok=True)
+        (tmp_path / "scores" / f"{n}.parquet").write_bytes(b"")
+    for n in normal:
+        assert bool(src.DATE_RE.match(n)) == bool(_OLD_DATE.match(n)), n
+    for n in odd:
+        assert _OLD_DATE.match(n) and not src.DATE_RE.match(n), n   # 旧的认 Unicode 数字，新的不认
+    assert src.last_dated_dir(tmp_path / "dirs", "2026-11-06") == "2026-11-05"
+    stems = sorted(x.stem for x in (tmp_path / "scores").glob("2*.parquet") if x.stem < "2026-11-06" and src.DATE_RE.match(x.stem))
+    assert stems == ["2026-11-03", "2026-11-04", "2026-11-05"]
+
+
+def test_28_6_cron_log_with_a_bom_reads_the_same(tmp_path):
+    """cron.log 开头带 BOM：cron_log_start、cron_events 的结果与没有 BOM 的文件逐项相同，第一行的事件不漏（事后改动 28.6）。"""
+    from types import SimpleNamespace
+    lines = ["2026-11-03 18:00:01 END=2026-11-03", "2026-11-04 21:10:00 done 2026-11-03", "2026-11-05 18:00:01 END=2026-11-05",       # 第一行的日期独一份：被 BOM 挡住就看得出来
+             "2026-11-05 22:00:00 FAILED 2026-11-05"]
+    for nl in ("\n", "\r\n"):
+        got = {}
+        for tag, bom in (("plain", b""), ("bom", b"\xef\xbb\xbf")):
+            d = tmp_path / f"{tag}_{len(nl)}"
+            d.mkdir()
+            (d / "cron.log").write_bytes(bom + nl.join(lines).encode("utf-8") + nl.encode())
+            paths = SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+            got[tag] = (src.cron_log_start(paths), src.cron_events(paths))
+        assert got["bom"] == got["plain"], nl
+        start, events = got["bom"]
+        assert start == "2026-11-03" and len(events) == 4 and events[0]["date"] == "2026-11-03"      # 第一行没有被 BOM 挡住
+
+
+# ---------------------------------------------------------------------------- 事后改动 28.7：read_jsonl 去 BOM；三处读日志的行为钉住
+def _log_paths(d):
+    from types import SimpleNamespace
+    return SimpleNamespace(log_dir=d, local_tz="Australia/Sydney")
+
+
+def test_28_7_read_jsonl_keeps_the_first_record_behind_a_bom(tmp_path):
+    """P3-1：actions.jsonl 开头带 BOM，第一条记录不丢；切行仍只按 \n（事后改动 18）。"""
+    rows = [{"t": "done", "i": 0}, {"t": "done", "i": 1}, {"t": "intent", "i": 2}]
+    body = "\n".join(json.dumps(r) for r in rows) + "\n"
+    a, b = tmp_path / "plain.jsonl", tmp_path / "bom.jsonl"
+    a.write_bytes(body.encode())
+    b.write_bytes(b"\xef\xbb\xbf" + body.encode())
+    assert src.read_jsonl(b) == src.read_jsonl(a) == rows
+    c = tmp_path / "bom_mid.jsonl"                                       # 只剥文件开头的一个：第二行行首的 BOM 仍让那一行读不出来
+    c.write_bytes(b"\xef\xbb\xbf" + (json.dumps(rows[0]) + "\n\ufeff" + json.dumps(rows[1]) + "\n" + json.dumps(rows[2]) + "\n").encode())
+    assert src.read_jsonl(c) == [rows[0], rows[2]]
+
+
+def test_28_7_only_the_bom_at_the_very_start_is_stripped(tmp_path):
+    """P3-2：只剥文件开头的一个 BOM。第二行行首的 BOM 不剥，那一行照旧认不出；开头连着两个 BOM 只剥一个。"""
+    d = tmp_path / "mid"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(("# 注释\n\ufeff2026-11-02 18:00:01 END=2026-11-02\n2026-11-04 18:00:01 END=2026-11-04\n"
+                                  "2026-11-04 21:00:00 done 2026-11-04\n").encode())
+    (d / "20261106/status").write_bytes("daily_v2 start 2026-11-06 18:01:02\n\ufeffbrain start 2026-11-06 18:21:00\n".encode())
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-04"                       # 带 BOM 的那一行不算第一行
+    assert [e["date"] for e in src.cron_events(pa)] == ["2026-11-04", "2026-11-04"]      # 带 BOM 的那一行不是事件
+    assert [s["name"] for s in src.day_steps(pa, "2026-11-06")] == ["daily_v2", "\ufeffbrain"]
+    d2 = tmp_path / "two"
+    (d2 / "20261106").mkdir(parents=True)
+    (d2 / "cron.log").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbf2026-11-03 18:00:01 END=2026-11-03\n2026-11-04 18:00:01 END=2026-11-04\n")
+    (d2 / "20261106/status").write_bytes(b"\xef\xbb\xbf\xef\xbb\xbfdaily_v2 start 2026-11-06 18:01:02\n")
+    pb = _log_paths(d2)
+    assert src.cron_log_start(pb) == "2026-11-04" and [e["date"] for e in src.cron_events(pb)] == ["2026-11-04"]
+    assert [s["name"] for s in src.day_steps(pb, "2026-11-06")] == ["\ufeffdaily_v2"]
+
+
+def test_28_7_bad_bytes_do_not_break_the_log_readers(tmp_path):
+    """P3-3：日志里有非法字节（errors="replace"）：三个函数照常返回，不抛 UnicodeDecodeError，其余行照常解析。read_jsonl 同样。"""
+    d = tmp_path / "bad"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(b"2026-11-04 18:00:01 END=2026-11-04 \xff\xfe\n2026-11-04 21:00:00 done 2026-11-04\n\xc3\x28 garbage\n")
+    (d / "20261106/status").write_bytes(b"daily_v2 start 2026-11-06 18:01:02\n\xff\xfe\xfd\ndaily_v2 exit 0 2026-11-06 18:20:00\n")
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-04"
+    assert [(e["kind"], e["date"]) for e in src.cron_events(pa)] == [("start", "2026-11-04"), ("done", "2026-11-04")]
+    assert [(s["name"], s["status"]) for s in src.day_steps(pa, "2026-11-06")] == [("daily_v2", "ok")]
+    j = tmp_path / "bad.jsonl"
+    j.write_bytes(b'{"i": 0}\n\xff\xfe\n{"i": 1}\n')
+    assert src.read_jsonl(j) == [{"i": 0}, {"i": 1}]
+
+
+def test_28_7_lone_cr_line_endings(tmp_path):
+    """P3-4：单独的 \r 做行尾时照常分行（cron_events、day_steps 按 splitlines，cron_log_start 走通用换行）。"""
+    d = tmp_path / "cr"
+    (d / "20261106").mkdir(parents=True)
+    (d / "cron.log").write_bytes(b"2026-11-03 18:00:01 END=2026-11-03\r2026-11-03 21:00:00 done 2026-11-03\r2026-11-04 18:00:01 END=2026-11-04\r")
+    (d / "20261106/status").write_bytes(b"daily_v2 start 2026-11-06 18:01:02\rdaily_v2 exit 0 2026-11-06 18:20:00\rbrain start 2026-11-06 18:21:00\r")
+    pa = _log_paths(d)
+    assert src.cron_log_start(pa) == "2026-11-03"
+    assert [(e["kind"], e["date"]) for e in src.cron_events(pa)] == [("start", "2026-11-03"), ("done", "2026-11-03"), ("start", "2026-11-04")]
+    assert [(s["name"], s["status"]) for s in src.day_steps(pa, "2026-11-06")] == [("daily_v2", "ok"), ("brain", "unknown")]
+
+
+def test_28_8_read_jsonl_splits_on_newline_only(tmp_path):
+    """R-3：只按 \n 切行（事后改动 18）。字符串值里的 U+2028、U+2029、U+0085、\r、\x0c 原样写出（ensure_ascii=False），整条读回；
+    换成 splitlines() 会把这些记录切断、丢掉。"""
+    rows = [{"note": "行分隔符\u2028在中间", "i": 0}, {"note": "段分隔符\u2029在中间", "i": 1}, {"note": "下一行\x85在中间", "i": 2},
+            {"note": "换页\x0c和回车\r也在中间", "i": 3}]
+    p = tmp_path / "actions.jsonl"
+    body = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+    assert "\u2028" in body and "\x85" in body                           # 确实是原样写出，不是转义
+    p.write_bytes(body.encode("utf-8"))
+    assert src.read_jsonl(p) == rows
+    assert len(body.splitlines()) > len(rows)                             # 对照：splitlines() 会多切出几段
+
+
+def test_28_9_test_source_has_no_invisible_literals():
+    """28.9（S-3）：本测试文件里除了普通空格和制表符，不许有任何看不见的字面字符（控制字符、格式字符如 BOM、行和段分隔符、非普通空格）。
+    这类字符要写成转义：编辑器、格式化工具、diff 可能把它们悄悄删掉或当成换行，测试就失效了。"""
+    import unicodedata
+    bad = []
+    for i, line in enumerate(Path(__file__).read_text(encoding="utf-8").split("\n"), 1):
+        for ch in line:
+            cat = unicodedata.category(ch)
+            if (cat in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn") and ch != "\t") or (cat == "Zs" and ch != " "):
+                bad.append((i, f"U+{ord(ch):04X}"))
+    assert bad == [], bad

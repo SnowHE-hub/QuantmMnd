@@ -1531,3 +1531,254 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
    - U1–U5 仍然杀死。
    - 改后新测试连跑 20 次、比例版测试连跑 100 次，0 失败；产品不改，两次仍逐字节相同。
    - 回归：同一组 12 个文件，与 `d9be0aa`（1881 项）逐条比对，新增失败 0、消失 0、新增 0。
+
+## 事后改动 28：导出拼出的文字里，股票写成“名称（代码.后缀）”（补 27.2；依据《主控裁决补充 20261115》D9；2026-11-15，纯文档，早于对应代码）
+
+来由：C11 的 Judge 发现手机导出的决策日志标题是“代码 名称 · 动作”（例：`000001.SZ 平安银行 · 卖出`），不符合 D9 的“名称在前、代码带后缀”。27.2 只约定了代码一律带交易所后缀；本节按 D9 把写法定死。记为事后改动：不改任何账本事件、字段、冻结原文和读法，不改隐私闸的规则。提交本节时对应的代码还没有改。
+
+1. **导出自己拼出来的文字**里出现股票，一律写成 `名称（代码.后缀）`，括号是全角的，例：`平安银行（000001.SZ）`。只有代码时只写代码，只有名称时只写名称，两样都没有时不写。代码必须先过卡片白名单（带交易所后缀的形状，并过隐私闸：后缀要与首位数字相符，见 27.1、27.4），过不了就当没有代码。
+2. **冻结时的原文不改写**：卡片的理由、风险提示、大脑备忘这类文字是冻结进账本的版本，手机上标着“冻结时的版本”。导出改写它们，就是显示一个从没冻结过的版本；而且要用正则从自由文字里认“代码 名称”，会改错。生成这些文字的一侧（生产）按 D9 改写法，之后冻结的文字自然是新写法；之前冻结的保持原样。
+3. 凡是导出拼了股票文字的条目，同时给结构化的 `ticker`、`name` 两个字段，客户端优先用它们自己拼。
+4. 测试计划：决策日志标题的新写法和四种缺项情形；条目带 `ticker`、`name`；后缀与首位不符的代码不进标题；各号段的代码（沪深北、B 股、302 号段）配上带“资金”“市值”“现金”“金额”字样的名称，新写法全部过隐私闸，含这种标题的 `decisions.json` 不会被整份拦下；导出里再没有“代码在前、名称在后”的拼法。
+
+### 28.1 更正：代码的检查放在拼文字这一侧（2026-11-15，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9导出_20261115》D-1。28 第 1 条写“代码必须先过卡片白名单（带交易所后缀的形状，并过隐私闸：后缀要与首位数字相符）”，这句与代码不符：卡片白名单只查形状 `^[0-9A-Za-z]{1,8}\.(SH|SZ|BJ)$` 和隐私闸，而隐私闸对号段表里的 6 位数不看后缀，所以 `600519.SZ`、`000001.SH`、`932000.SH`、`ABC.SH`、`1234.SZ` 都过得去。原文不删，按下面更正：
+
+1. 导出拼股票文字时（决策日志的 `title` 和同一条目的 `ticker` 键），代码另外过一道检查，只在这一侧加，不改卡片白名单：恰好 6 位数字加 `.SH`、`.SZ`、`.BJ`；开头要和交易所对得上（`.SH` 是 5、6 或 90，`.SZ` 是 0 到 3，`.BJ` 是 4、8 或 92）；6 位数要在号段表里。开头表和号段表都复用隐私闸里已有的那两张（`privacy._EXCHANGE_FIRST`、`privacy._CODE6`），不另抄一份。
+2. 过不了的代码当作“没有代码”：标题里不写，`ticker` 键为空。
+3. `name` 键和标题里的名称用过了卡片白名单的值（超过 40 字或过不了隐私闸的名称为空）。
+4. 测试计划补上：Judge 列出的反例逐个写进测试；名称过不了白名单时 `name` 键为空。
+
+### 28.2 补充：代码要整串匹配，数字只认 ASCII（2026-11-16，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9导出_20261115》复核的 S2-1。Python 正则的 `$` 会放过字符串末尾的一个换行，`\d` 认全部 Unicode 数字，所以 `000001.SZ\n` 能过拼文字一侧的代码检查（28.1）和卡片白名单的形状检查，`43００４７.BJ`、`43٠٠٤٧.BJ` 这类混入非 ASCII 数字的写法能过 28.1 的检查。原文不删，补充如下：
+
+1. 28.1 的代码检查改为整串匹配（`fullmatch`），6 位数字写成 `[0-9]{6}`，不用 `\d`。
+2. 卡片白名单的代码形状 `TICKER_RE` 同样改为整串匹配（以 `\Z` 结尾）。它的字符类本来只收 ASCII 的数字和字母，这一处不变。卡片白名单里日期、化名两个正则也以 `$` 结尾，本节不动（不在 D9 范围），记为已知问题。
+3. 末尾带 `\n`、`\r`、`\r\n`，开头带换行，中间混入全角数字或阿拉伯-印度数字的代码，一律当作“没有代码”。
+4. 号段和开头的判断仍用隐私闸里的表；隐私闸将来提供公开函数后，导出改为调用它（另一个小提交）。在那之前，测试不写死表的内容，只断言导出的判断与隐私闸那两张表给出的结论一致。
+
+### 28.3 补充：导出的白名单和个股详情里，所有做校验的正则都整串匹配、数字只认 ASCII（2026-11-16，纯文档，早于对应代码）
+
+来由：主控 11-16 裁定，28.2 第 2 条记为已知问题的日期、化名两个正则这次一起修，并在 `whitelist.py`、`build.py` 里查一遍别的校验用正则。查到的（除 28.2 已改的两处）：
+
+| 位置 | 原写法 | 改为 |
+|---|---|---|
+| `whitelist.ALIAS_RE`（纸面资金档的化名） | `^paper_[a-z]$` | `^paper_[a-z]\Z` |
+| `whitelist.DATE_RE`（下一个调仓日） | `^\d{4}-\d{2}-\d{2}$` | `^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z` |
+| `build.py` 驱动子项的 `feature` | `^[a-z][a-z0-9_]{1,40}$` | `^[a-z][a-z0-9_]{1,40}\Z`（提成具名常量 `FEATURE_RE`） |
+| `build.py` 四维的子项数 `n_<维>` | `^\d{1,3}/\d{1,3}$` | `^[0-9]{1,3}/[0-9]{1,3}\Z`（提成具名常量 `COVERAGE_N_RE`） |
+
+1. 以上四处和 28.2 的两处（`TICKER_RE`、`STOCK_CODE_RE`）一律以 `\Z` 结尾，数字一律写 `[0-9]`。末尾带换行、`\r`，或混入非 ASCII 数字的值，按原来“类型或范围不对”的规矩丢掉（记进 `whitelist_dropped`）。
+2. 不改的：`sources.py` 里解析运行日志和挑文件名的三个正则（`DATE_RE`、`_CRON_RE`、`_STEP_RE`）。它们读的是生产自己写的日志和文件名，不决定什么内容能出去，不属于导出的白名单；记为已知问题，不在本次范围。
+3. 测试计划：上面六个正则，每个都有“合格值收、末尾 `\n` 拦、末尾 `\r` 拦、末尾 `\r\n` 拦、混入非 ASCII 数字拦”的用例；并经过白名单的包装函数各走一遍。
+
+### 28.4 补充：`sources.py` 的三个正则同样整串匹配、数字只认 ASCII（2026-11-16，纯文档，早于对应代码）
+
+来由：主控 11-16 裁定，28.3 第 2 条列为“不在本次范围”的 `sources.py` 三个正则这次一起改。本条取代 28.3 第 2 条。
+
+| 正则 | 原写法 | 改为 | 用在哪里 |
+|---|---|---|---|
+| `DATE_RE` | `^\d{4}-\d{2}-\d{2}$` | `^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z` | 命令行 `--date`；`last_dated_dir` 挑日期目录名；运行日志事件的日期；`build.py` 挑四维评分文件（最近一份是哪天） |
+| `_CRON_RE` | `^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$` | `^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) (.*)\Z` | `cron_events`（按 `splitlines()` 读，行里没有换行）；`cron_log_start`（逐行迭代文件，行尾带 `\n`） |
+| `_STEP_RE` | 以 `\s*$` 结尾，内含 `\d` | 以 `\s*\Z` 结尾，`\d` 换成 `[0-9]` | `day_steps`（按 `splitlines()` 读） |
+
+1. **行为不变的约束。** 这三个正则读的是生产自己写的日志和文件名。改动对合法输入的结论必须逐个相同：
+   - `cron_log_start` 逐行迭代文件，每行末尾带一个 `\n`。原来的 `(.*)$` 靠 `$` 放过这个换行；改成 `\Z` 之后，在调用处先去掉行尾的 `\n`（只去换行，不去别的空白），结论不变。
+   - `_STEP_RE` 结尾的 `\s*` 本来就吃掉行尾空白和换行，`$` 换成 `\Z` 不改结论。
+   - `build.py` 用 `DATE_RE` 挑四维评分文件，`last_dated_dir` 用它挑日期目录。改代码之前和之后，对生产目录里**真实的文件名和目录名**（只读地列名字，不打开任何文件内容）逐个比对新旧正则的结论，必须逐个相同；比对的目录：`v2/pillars/scores/` 下每个规则版本的目录、`formal/`、`v2/daily/`、`v2/paper_control/`。
+2. 只在“名字末尾带换行或 `\r`”“混入非 ASCII 数字”这类本来就不该出现的输入上，新旧结论不同（新的不认）。
+3. 测试计划：三个正则各自的合格值收、末尾 `\n`/`\r`/`\r\n` 和非 ASCII 数字拦；`cron_log_start` 在带换行和 `\r\n` 行尾的合成日志上结论不变；`cron_events`、`day_steps` 在合成日志上的结论与改动前相同；真实名字的逐个比对写进报告（不进测试，测试不读生产目录）。
+
+### 28.5 补充：步骤状态文件去 BOM；“导出包不碰模型、持仓、接口”的测试按导入语句和完整单词判断（2026-11-16，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9导出_20261115》对 55bbccf 的复核，P3 的 S4-1、S4-3。
+
+1. **S4-1**：`sources.day_steps` 读 `<日志目录>/<YYYYMMDD>/status` 时改用 `utf-8-sig`。文件开头如果带 BOM，原来它会粘在第一行的步骤名上（`\ufeffdaily_v2`），这一步就和别的地方对不上；去掉 BOM 之后结论与没有 BOM 的文件相同。没有 BOM 的文件结论不变。`cron.log` 的两处读取不在这一条里（复核只点了 status 文件），记为已知问题。
+2. **S4-3**：`test_package_does_not_import_holdings_or_the_api` 原来要求导出包的源码里不出现 `llm` 等子串，`fullmatch` 这类无关的词也会撞上（见 28.2 之后的 c090980）。改为两条：(a) 用语法树找出全部 `import`、`from … import`，模块名的任何一段（或前缀 `quantmind.v2.api`）都不许是持仓、接口、模型、联网相关的名字；(b) 源码文字里不许以**完整单词**（前后不是字母、数字、下划线；不分大小写）出现这些名字。`llm_quota` 这种标识符的一部分不算。导出包本身不改。
+3. S4-4（红色的中间提交 0b44267）不改写历史，由主控在合并说明里注明。S2-2、S4-2 另行安排。
+
+### 28.6 补充：`cron.log` 的两处读取同样用 `utf-8-sig`（2026-11-16，纯文档，早于对应代码）
+
+来由：主控 11-16 裁定，28.5 第 1 条记为已知问题的 `cron.log` 一起改。本条取代 28.5 第 1 条末句。
+
+1. `sources.cron_events`（整份读入后 `splitlines()`）和 `sources.cron_log_start`（逐行迭代）读 `cron.log` 时改用 `utf-8-sig`。文件开头如果带 BOM，原来它会粘在第一行前面，第一行的时刻就匹配不上：`cron_log_start` 会跳过真正的第一行，从第二行起算日志开始的日期；`cron_events` 会漏掉第一行的事件。去掉 BOM 之后结论与没有 BOM 的文件相同；没有 BOM 的文件结论不变。
+2. **行为不变的核对**：用生产上真实的 `cron.log`（只读），改动前和改动后各算一遍 `cron_log_start`、`cron_events`，结果必须逐项相同。改动前的版本取自提交 `faca39e` 的 `sources.py`，不改仓库里的任何文件。
+3. 测试计划：合成的 `cron.log` 带 BOM 和不带 BOM 两份（`\n`、`\r\n` 两种行尾），`cron_log_start`、`cron_events` 的结果逐项相同，第一行的事件不漏。
+
+### 28.7 更正与补充：28.5 第 2 条把包边界测试的拦截面变窄了；`read_jsonl` 去 BOM；三处读日志的行为钉住（2026-11-16，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》，条件 P2-1 和建议 P3-1 到 P3-4。原文不删，更正和补充如下。
+
+1. **如实更正 28.5 第 2 条（P2-1）。** 28.5 第 2 条只写了“无关的词（`fullmatch`、`llm_quota`）不再误伤”，没有写出同时发生的另一件事：导入规则要求模块名的某一整段等于禁用名，单词规则要求禁用名前后不是字母、数字、下划线，所以名字里带下划线或数字后缀的模块两条都不中。改动前的子串测试拦得住、28.5 之后放过的，仓库内有 9 个模块（`quantmind.v2.llm_keys`、`quantmind.v2.mobile_holdings` 和它的 4 个子模块、`quantmind.agents.llm_client`、`quantmind.core.llm_router`、`quantmind.models.llm_reranker`、`quantmind.models.llm_reranker_eval`），仓库外有 `urllib3`、`socketserver`、`requests_toolbelt`、`httpx_sse`、`requests_cache`、`litellm`、`pysqlite3`、`socketio` 等。其中 `llm_keys` 读模型密钥，正是这条边界要拦的。导出包本身一直是干净的（新旧两种检查在当时的 6 个源文件上都是 0 命中），所以这是防线变松，不是现存漏洞。
+2. **补回来的办法（只改测试，不改导出包）：**
+   - 导入规则：模块名按 `.` 分段之后，每一段再按 `_` 拆开，去掉末尾的数字，任何一小段等于禁用名就算命中（`llm_keys`→`llm`、`mobile_holdings`→`holdings`、`urllib3`→`urllib`、`requests_cache`→`requests`）。拆不开的连写名字另列一张只用于导入规则的表：`socketserver`、`socketio`、`litellm`、`pysqlite3`。
+   - 单词规则不变：源码文字里只按完整单词判断，所以 28.5 要解决的误伤（`fullmatch`、`llm_quota` 这类标识符的一部分）不会回来。
+   - 子进程运行时测试（真的跑一次导出，看加载了哪些模块）的前缀表补上 `quantmind.v2.llm_keys`、`quantmind.v2.mobile_holdings`、`urllib3`、`socketserver`。
+   - 方法自检补上上面列出的反例，并保留 `fullmatch`、`llm_quota` 不命中的正例。
+3. **P3-1：`sources.read_jsonl` 改用 `utf-8-sig`。** 它读网关的 `actions.jsonl`，文件开头带 BOM 时第一条记录解析失败、被悄悄丢掉。切行方式不变（只按 `\n`，事后改动 18）。导出包里其余的读取复查过：`read_json` 遇到 BOM 返回空、当作缺失（往“不能当 ok”的方向走），账本链遇到 BOM 校验失败（哈希链不该宽容），`core.py` 按字节交给 `json.loads`（它自己认 BOM），yaml 配置自己认 BOM，这几处都不改。
+4. **P3-2 到 P3-4：给 28.5、28.6 的三处读取补测试，钉住现有的正确行为，代码不改：**
+   - 只剥**文件开头的一个** BOM：第二行行首的 BOM 不剥（那一行照旧认不出，步骤名照旧带着它），文件开头连着两个 BOM 只剥一个；
+   - `errors="replace"`：日志里有非法字节时三个函数照常返回，不抛 `UnicodeDecodeError`；
+   - 单独的 `\r` 做行尾时照常分行。
+
+### 28.8 补充：包边界测试补上连写的联网库名和动态导入；`read_jsonl` 的切行方式钉住（2026-11-17，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》末尾“复核（733217d）”的 R-1 到 R-3 和一个小提醒。只改测试，导出包不改。
+
+1. **R-1 连写的联网库名。** 对当前环境的全部顶层模块（已装的包加标准库，共 1627 个）逐个比对：最早的子串规则会拦、28.7 的规则放过的，只有 `websocket`、`websockets` 两个。两个都是联网库，加进只用于导入规则的连写名字表，并加进子进程运行时测试的前缀表。没有需要写明豁免的。
+2. **R-2 动态导入。** 导出包本来不需要动态导入。包边界测试加一条：导出包源码里只要出现 `importlib`、`__import__` 或 `import_module`，就判定失败，不再去猜字符串参数里写的是什么。方法自检补上 Judge 复现用的写法（函数里 `import importlib` 再 `importlib.import_module("quantmind.agents.llm_client")`），以及 `__import__('urllib3')`、`from importlib import import_module`。
+3. **R-3 `read_jsonl` 只按 `\n` 切行（事后改动 18）。** 补一条测试：记录的字符串值里带 U+2028、U+0085（`json.dumps(..., ensure_ascii=False)` 原样写出），断言整条读回；换成 `splitlines()` 会把这条记录切断。
+4. **小提醒。** 28.7 新测试源码里直接写进去的 5 个 U+FEFF 字符改成 `﻿` 转义，值不变，避免编辑器或格式化工具悄悄删掉它们。
+
+### 28.9 补充与更正：包边界测试再收紧（exec、eval、builtins、subprocess 等；先做 NFKC 归一）；测试源码里不留看不见的字面字符；更正 28.8 的模块数（2026-11-17，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》末尾“复核（9531e01）”的 S-1 到 S-4。只改测试，导出包不改。
+
+1. **S-1 再收紧动态执行和取内置对象的入口。** 包边界测试在语法树上加一条规则，导出包源码里出现下列任一就判失败：
+   - 名字 `exec`、`eval`、`compile`、`vars`、`globals`、`__import__`、`builtins`、`__builtins__`（只看裸名字；`re.compile` 是属性，不算）；`getattr` 的第一个参数是 `builtins` 或 `__builtins__`；
+   - 导入 `builtins`、`runpy`、`pkgutil`、`zipimport`、`ctypes`、`marshal`；
+   - `subprocess`：只允许“第一个参数是以字符串 `"git"` 开头的字面列表”这一种调用（现有的 `__main__.py` 取版本号就是这样）；`from subprocess import …` 一律不许。
+   改之前核对过：导出包 6 个源文件里，上面这些名字、导入一处都没有；`compile` 只以 `re.compile` 的形式出现（3 个文件各 3 处）；`subprocess` 只有 `__main__.py` 那一处 `["git", …]`。所以导出包一行都不用改，也没有误伤。
+2. **S-2 先做 NFKC 归一。** `_banned_in` 开头先对源码做 NFKC 归一，再跑全部规则：Python 会把标识符里的全角字母归一（`__ｉmport__` 就是 `__import__`），规则要看归一之后的样子。核对过：导出包里没有归一后会变成 ASCII 字母或数字的字符，中文全角标点归一成半角也拼不出新的命中。
+3. **S-3 测试源码里不留看不见的字面字符。** `test_28_8_read_jsonl_splits_on_newline_only` 里 3 个直接写进去的 U+2028、U+2029 改成转义。再加一条测试，扫描 `test_mobile_export.py` 自己：除了普通空格和制表符，不许出现任何控制字符、格式字符、行和段分隔符、非普通空格。
+4. **S-4 更正 28.8 第 1 条的模块数。** 28.8 写“已装的包加标准库，共 1627 个”，这个数不对。实际是 685 个（在空目录里用 `-I` 运行）到 687 个（在仓库目录里运行）。1627 是因为扫描脚本放在草稿目录 `~/c3_scratch` 里运行，Python 把脚本所在目录放进了 `sys.path`，草稿目录里的几百个脚本也被算成了顶层模块（同一种跑法现在得到 1646 个，草稿目录又多了文件）。28.8 的结论不受影响：在干净的环境里重做，最早的子串规则会拦、28.7 的规则放过的，仍然只有 `websocket`、`websockets`（9531e01 之后是 0 个）。28.8 原文不改。
+5. **测试计划**：Judge 复现用的 B01（`getattr(builtins, "__imp" + "ort__")`）、B02（`exec("import websockets")`）、B03（`pkgutil.resolve_name`）、B04（全角 `__ｉmport__`）写进方法自检，并作为变异必须被杀死；`subprocess` 的合法写法照收，`[sys.executable, "-c", …]` 这类拦下；`re.compile`、`fullmatch`、`llm_quota` 仍不命中。
+
+### 28.10 包边界测试从禁用表改为白名单；subprocess 钉死成现有的一种写法；说明文字补齐（2026-11-20，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》末尾“复核（0022c81）”的 U-1 到 U-3；主控裁定采用 Judge 建议的白名单一次收口，不再补禁用表。只改测试，导出包不改。
+
+1. **为什么改成白名单。** 28.5 到 28.9 一直在补禁用表，每一轮复核都能找到新的绕过写法：这一轮是从 `sys.modules` 取内置模块、从函数的 `__globals__` 取 `__import__`、`pickle.loads` 反序列化时导入模块、`os.system` 在子进程里导入。Python 能拿到导入或执行能力的路子列不完，禁用表补不完。导出包实际用到的东西是一个很小的固定集合，所以反过来只许用这些，表外的一律判失败；以后真要新增，改表，并在预登记里记一笔。28.5 到 28.9 的禁用规则保留，作为第二道检查。
+2. **白名单的内容**（2026-11-20 对导出包 6 个源文件逐个统计，按 NFKC 归一之后的语法树）：
+   - **导入**（按全名，`from a import b` 记作 `a.b`）：`__future__.annotations`、`argparse`、`collections.Counter`、`collections.abc.Callable`、`dataclasses.dataclass`、`dataclasses.field`、`datetime.UTC`、`datetime.datetime`、`hashlib`、`json`、`math`、`os`、`pandas`、`pathlib.Path`、`re`、`secrets`、`subprocess`、`sys`、`time`、`yaml`、`zoneinfo.ZoneInfo`；`quantmind.v2.research_root`；`quantmind.v2.decision_ledger` 下的 `chain.GENESIS`、`chain.record_hash`、`freeze.tier_alias`、`privacy`、`privacy.find_violation`、`privacy.scrub`、`report.did_valid`、`report.merged_did`、`timing.Calendar`、`timing.close_of`、`timing.iso`、`timing.parse_ts`、`timing.utcnow`、`users`；`quantmind.v2.mobile_export` 下的 `build`、`core`、`core.envelope`、`core.gate`、`core.with_staleness`、`sources`、`whitelist`。
+   - **双下划线的属性**：只有 `__name__`。**双下划线的名字**：`__file__`、`__name__`。
+   - **`sys.` 的属性**：`stderr`。**`os.` 的属性**：`O_CREAT`、`O_EXCL`、`O_RDONLY`、`O_WRONLY`、`chmod`、`close`、`environ`、`fsync`、`getpid`、`open`、`path`、`readlink`、`rename`、`replace`、`symlink`、`write`；**`os.path.` 的属性**：`basename`、`join`、`realpath`。
+   - **内建名字**（不论是调用还是只引用）：`BaseException`、`Exception`、`FileNotFoundError`、`KeyError`、`LookupError`、`OSError`、`RuntimeError`、`SystemExit`、`ValueError`、`__name__`、`any`、`bool`、`bytes`、`dict`、`enumerate`、`float`、`frozenset`、`hasattr`、`int`、`isinstance`、`len`、`list`、`max`、`min`、`next`、`object`、`open`、`print`、`property`、`round`、`set`、`sorted`、`str`、`sum`、`tuple`、`type`。`getattr`、`setattr`、`vars`、`globals`、`eval`、`exec`、`compile`、`__import__` 都不在表里。28.9 第 1 条说的“`getattr` 的第一个参数是 `builtins`”从此由“`getattr` 不在内建名字白名单里”覆盖（28.9 时是靠禁 `builtins`、`__builtins__` 这两个名字顺带覆盖的，代码里没有单独的判断）。
+   - `os`、`sys`、`subprocess`、`builtins` 不许改名导入（`import os as x`），否则改名之后的属性访问逃过上面的检查。
+   - 表要“刚好够用”：测试同时核对导出包实际用到的集合与表相等，表里不许有用不到的项，避免以后悄悄放宽。
+3. **U-2 subprocess 钉死。** 只许 `__main__.py` 现在这一种：`subprocess.run(["git", "-C", <表达式>, "rev-parse", "--short", "HEAD"], <关键字参数>)`，列表恰好 6 项、除第 3 项外都是这几个字面量，关键字参数只许 `capture_output`、`text`、`check`，而且值是常量。`["git", "-c", "alias.x=!…", "x"]` 这类判失败。
+4. **U-3** `_banned_in` 的说明文字改写，覆盖 28.5（导入语句加完整单词）、28.7（按下划线拆段、连写名字表）、28.8（动态导入）、28.9（NFKC 归一、执行入口、subprocess）和本条的白名单，并写明 `getattr` 由什么覆盖。
+5. **测试计划**：Judge 的 C01（`sys.modules["buil" + "tins"]`）、C02（`(lambda: 0).__globals__`）、C03（`pickle.loads`）、C04（`os.system`）写在函数里都必须被杀死，并写进方法自检；B01–B05、Z01–Z03 仍然被杀死；新测试先在 0022c81 上对 C01–C04 失败。
+
+### 28.11 包边界测试加传递导入检查：干净子进程里导入整个导出包，`sys.modules` 里不许有禁用模块（2026-11-20，纯文档，早于对应代码）
+
+来由：主控在 28.10 之后的补充要求。28.5 到 28.10 都是对导出包源码的静态检查，只看导出包自己的文件；导出包导入的 `quantmind` 模块（`decision_ledger` 下的 chain、freeze、privacy、report、timing、users，以及 `research_root`）如果在模块顶层导入了持仓、API、LLM 一类的代码，静态检查看不到。
+现有的 `test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code` 在子进程里跑一次 `main(["run"])` 之后查 `sys.modules`，但用的是一张窄的前缀表（没有 `openai`、`anthropic`、`llm`、`assistant`、`socket` 等）。只改测试，导出包不改，那条旧测试也不改。
+
+1. **做法**：新测试起一个干净子进程（`python -I`，只把本仓库根目录插到 `sys.path` 最前面；最小环境变量；工作目录是临时目录），逐个导入导出包目录下的全部模块（按文件列出，含 `__init__`、`__main__`；以后加的模块自动算进来），然后取 `sys.modules` 全表回到父进程判断。
+   同时核对子进程里 `quantmind` 确实来自本仓库，并且确实载入了 `quantmind.v2.decision_ledger` 下的模块（防止导入落空）。
+2. **禁用规则与 28.x 一致**：对 `sys.modules` 里每个模块名，用和导入语句同一条规则判断（28.5 的禁用名字表 + 28.7 的按 `.`、`_` 拆段去末尾数字 + 28.7、28.8 的连写名字表）：
+   `holdings`、`sqlite3`、`quantmind.v2.api`、`fastapi`、`requests`、`httpx`、`urllib`、`socket`、`anthropic`、`openai`、`assistant`、`llm`、`socketserver`、`socketio`、`litellm`、`pysqlite3`、`websocket`、`websockets`。
+   这条规则从 `_banned_in` 里抽成一个函数，两处共用，`_banned_in` 的行为不变。
+3. **放行表**（2026-11-20 实测；每一项写明来历）：
+   - `urllib`、`urllib.parse`：解释器启动时就已载入（`python -I` 的空进程里就有，78 个模块），不是导出包带进来的；
+   - `socket`、`_socket`：pandas 带入。导出包在函数里才导入 pandas，所以单是导入导出包时并不出现；导出包运行时、以及 S1 合入后 `quantmind.v2.forward.paper_control` 在模块顶层导入 pandas 时会出现。
+   实测：导入整个导出包（6 个模块，载入 153 个模块）命中规则的只有 `urllib`、`urllib.parse`；单独导入导出包用到的第三方和标准库模块（含 pandas、yaml）命中的是这两个加 `socket`、`_socket`；pyarrow、pyarrow.parquet、pyarrow.compute 不再多出任何一项；`v2/export-series`（`61b524f`，7 个模块）导入整个包命中的也只有 `urllib`、`urllib.parse`。
+   放行表要有来历：测试另起一个只导入 pandas 的干净子进程，放行表必须是它命中规则的那几项的子集，不许借放行表放过别的模块。
+4. **测试计划**：变异，每个都必须被杀死；在 9115a26 上同样跑一遍作对照：
+   - R1 导出包 `sources.py` 模块顶层加 `import quantmind.v2.holdings.store`（主控举的例子；静态检查也会抓）；
+   - R2 包外传递：`decision_ledger/timing.py` 模块顶层导入 `quantmind.v2.holdings.store`（静态检查看不到）；
+   - R3 包外传递：`decision_ledger/privacy.py` 模块顶层 `import openai`（静态检查和旧的前缀表都看不到，预期在 9115a26 上存活）；
+   - R4 放行表多放一项 `requests`（必须被“放行表要有来历”杀死）；
+   - R5 判断函数一律返回“不禁用”。
+   回归：5 文件、隐私子集、12 文件与 `9115a26` 比，0 新增失败、0 消失。
+
+### 28.12 包边界测试：模块名字只许作属性访问的左边，导入的名字上加属性白名单，传递检查加联网、进程模块表，运行测试改用同一条规则（2026-11-20，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》“复核（b88ea97）”的 W-1 到 W-4，以及主控的裁定。只改测试，导出包不改；28.5 到 28.11 的规则都保留。
+本节的表都是 2026-11-20 对 `b88ea97` 导出包 6 个源文件实测的结果（按 NFKC 归一之后的语法树）。
+
+1. **W-1 模块名字只许作属性访问的左边。** 名字节点如果绑定的是模块，就只许出现在 `x.属性` 的 `x` 位置；赋值、放进容器、默认参数、传参、`return` 等任何别的位置都判失败。
+   - 哪些名字算模块：`import` 语句绑定的名字（永远是模块）；`from P import N` 里 `P.N` 是 quantmind 下的模块文件的；以及 `os`、`sys`、`subprocess` 这三个名字，不论本文件有没有导入。
+   - 包外的 `from` 导入（`collections.Counter`、`pathlib.Path` 等）当作非模块。相等检查里另外核对：导出包里每一个包外 `from` 导入，导入后都确实不是模块。
+   - **按作用域找绑定**：导入只在它所在的作用域（模块、函数、类、lambda）及内层生效，内层导入覆盖外层同名绑定。原因：S1 的 `series.py`（`af3c950`）在一个函数里 `import pyarrow.compute as pc`，另一个函数里 `pc` 是读出来的字典；按整个文件算会误判，也会把字典的 `pc.get` 记成 `pyarrow.compute.get`。
+   - 实测：导出包里模块名字出现在属性访问左边以外的地方，0 处。
+2. **W-2 导入绑定的名字上加属性白名单。** 每个由导入绑定的名字（模块，或者 `from` 导入的类、函数），取的属性都必须在 `PKG_ALLOWED_ATTRS[导入全名]` 里。一名一张表，S1 合入时往对应的表里加项，新名字就加一张表。只看名字后面的第一个属性：`pd.compat._optional` 记作 `pandas.compat`。
+   `os`、`sys`、`os.path` 沿用 28.10 的表，`subprocess` 沿用形状检查。表要刚好够用，纳入 28.10 的相等检查。实测的表：
+   - `argparse`：`ArgumentParser`；`hashlib`：`sha256`；`json`：`dumps`、`loads`；`math`：`isfinite`；`re`：`Pattern`、`compile`；`secrets`：`token_hex`；`time`：`sleep`；
+   - `yaml`：`safe_load`；`pandas`：`Timestamp`、`read_parquet`；
+   - `datetime.datetime`：`fromtimestamp`、`strptime`；`pathlib.Path`：`home`；
+   - `quantmind.v2.decision_ledger.privacy`：`_CODE6`、`_EXCHANGE_FIRST`；`quantmind.v2.decision_ledger.timing.Calendar`：`load`；`quantmind.v2.decision_ledger.users`：`OWNER`、`batch_state`、`merged_actions`；
+   - `quantmind.v2.mobile_export.build`：`REPO`、`build_trees`、`make_ctx`；`quantmind.v2.mobile_export.core`：`SCHEMA`、`publish`、`verify_latest`、`verify_snapshot`、`write_last_run`；
+   - `quantmind.v2.mobile_export.sources`：`DATE_RE`、`Paths`、`cron_events`、`cron_log_start`、`day_steps`、`enabled`、`last_dated_dir`、`last_done`、`load_calendar`、`mtime_iso`、`paths_from_env`、`read_chain`、`read_json`、`read_jsonl`、`regime_day`；
+   - `quantmind.v2.mobile_export.whitelist`：`CARD`、`CONTEXT`、`DETAIL`、`DROP`、`integer`、`keep`、`num`、`record`、`text`；`quantmind.v2.research_root`：`Pick`、`claude_root`、`memo_usable`、`pick`。
+   这样 `yaml.unsafe_load`、`yaml.UnsafeLoader`、`pd.compat`、`pd.read_pickle`、`core.os`、`build.subprocess`、`json.decoder` 都判失败。
+3. **W-3 传递检查加联网、进程模块表** `PKG_RUNTIME_NET`（按前缀）：`http`、`ssl`、`_ssl`、`asyncio`、`_asyncio`、`smtplib`、`ftplib`、`imaplib`、`poplib`、`nntplib`、`telnetlib`、`xmlrpc`、`urllib.request`、`urllib.response`、`urllib.robotparser`、`socketserver`、`multiprocessing`、`_multiprocessing`、`concurrent.futures.process`、`webbrowser`、`wsgiref`、`pty`。
+   出现在 `sys.modules` 里就失败，`socket` 放行不影响。实测：上面这些在空进程、只导入 pandas、导出包整包、S1 整包、S1 `paper_control` 里都不出现，只有一处例外：
+   - **`ssl`、`_ssl` 由 pyarrow 带入**（`import pyarrow.parquet` 就会载入；`pd.read_parquet` 的引擎是 pyarrow，导出包运行时会出现；S1 直接导入 pyarrow）。这两项加进放行表并写明来历。这是对“这些模块出现就失败”的唯一偏离，在这里说明；
+   - 放行表的来历进程从“只导入 pandas”改为“只导入 pandas 和 pyarrow.parquet”（`PKG_RUNTIME_DEPS`），放行表仍必须是它命中项的子集。另加一条：这个依赖进程本身不许带入联网、进程模块表里放行表以外的项。
+   - 不进表的：`socket`（pandas）、`subprocess`、`select`、`selectors`（导出包自己用 subprocess）、`threading`、`signal`、`uuid`、`ipaddress`、`ctypes`、`pickle`、`pkgutil`（pandas 带入）。这些在源码层面由 28.9、28.10 的静态检查管。
+4. **W-4 旧的运行测试**（`test_subprocess_run_touches_no_personal_dir_and_loads_no_holdings_code`）：子进程跑完 `main(["run"])` 之后把 `sys.modules` 全表交回父进程。判断改为两条都要空：
+   - 原来的前缀表（原样保留）；
+   - 与 28.11 同一条规则（禁用规则或联网、进程模块表，减去放行表）。
+   这样函数里延迟导入、真正跑到才载入的模块也按完整规则查。另核对子进程确实跑过（`__main__` 在表里，模块数超过 300）。
+5. **测试计划**：
+   - Judge 的 D01–D05 全部杀死（D01 `o = os`；D02 `yaml.unsafe_load`；D03 `pd.compat._optional`；D04 包外 `import http.client`；D05 包外 `import urllib.request`）。
+   - 我的 R1–R6（28.11）、28.10 的 16 个（C01–C05、B01–B05、Z01–Z03、G01、T01、T02）仍然杀死。
+   - 新增变异：
+     - E01 `[os][0].system`；
+     - E02 默认参数 `def f(o=os)`；
+     - E03 包内模块上取 `core.os`；
+     - E04 包外函数里延迟 `import http.client`（放在运行时一定会调用的 `privacy.find_violation` 里，只有 W-4 抓得到）；
+     - E05 放行表多放一项 `http`；
+     - E06 属性表多一项用不到的 `yaml.unsafe_load`；
+     - E07 `pd.read_pickle`。
+   - 回归：5 文件、隐私子集、12 文件与 `b88ea97` 比，0 新增失败、0 消失。
+6. **S1 合入**（Judge 的 W-5）：用 S1 最新的已提交树（`af3c950`，只用 `git archive` 读）跑本节的统计，按表给主控一张清单。合并提交放宽白名单时另写预登记，逐项写明来历。
+
+### 28.13 包边界测试收口：全局属性名白名单（做法 B），禁 global、nonlocal 和类里的导入，属性表第一个属性不得是模块，socket、ssl 有条件放行；本测试的范围写明（2026-11-20，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》“复核（d8ee7cf）”的 X-1 到 X-4（变异 F01–F04 存活），以及主控裁定：采用 Judge X.6 的做法 B，带上做法 A 里成本低的几条，就此收口。只改测试，导出包不改；28.5 到 28.12 的规则都保留。表都是 2026-11-20 对 `d8ee7cf` 导出包 6 个源文件实测的结果（按 NFKC 归一之后的语法树）。
+
+1. **全局属性名白名单（做法 B，对应 X-1、X-3）。** 导出包源码里出现过的全部属性名，也就是 `x.名字` 里的“名字”，不论左边是模块、对象实例还是表达式，收成一张表 `PKG_ALLOWED_ATTR_NAMES`，共 174 个。
+   - 这张表纳入 28.10 的相等检查，要刚好够用；表外的属性名一律判失败。
+   - `gi_frame`、`f_globals`、`tb_frame`、`co_names`、`unsafe_load`、`compat`、`read_pickle` 现在都没用过，所以都会被拦下。
+   - 代价：以后功能改动只要用到新的属性名，就得改表，并在预登记里记一笔。
+   - 28.5 那组“无关的词不算”的照收样例里，`fullmatch`、`compile_flags` 不在表里。这三条断言改成：只许被这张表拦下，而且只拦这一个名字，其他规则一条都不许命中。原来要验证的“禁用规则层不误伤”照旧成立。
+2. **禁 `global`、`nonlocal`，禁类里导入（对应 X-2、X-1）。** 类里导入包括类体和类的方法。实测导出包 0 处，S1（`47b670e`）也是 0 处。
+3. **相等检查加一条**：`PKG_ALLOWED_ATTRS` 里每一项取到的对象都不是模块。实测 0 项是模块，S1 新增的 17 项也是 0 项。
+4. **有条件放行（对应 X-4）。**
+   - `socket`、`_socket` 只在 `pandas` 已载入时放行；`ssl`、`_ssl` 只在 `pyarrow` 已载入时放行。`urllib`、`urllib.parse` 照旧无条件放行，因为解释器启动时就有。
+   - 条件要属实：只导入 `pandas` 的干净子进程里确实有 `socket`、`_socket`；只导入 `pyarrow.parquet` 的干净子进程里确实有 `pyarrow`、`ssl`、`_ssl`。
+   - 导入整个导出包时，pandas 和 pyarrow 都不载入，所以这四项出现就失败。运行测试里两者都已载入，照常放行。
+   - S1 整包导入时也不载入 pandas、pyarrow，因为 `paper_control` 是在函数里导入的。
+5. **本测试的范围。** 包边界测试防的是：无意中引入持仓、API、LLM、联网等依赖，以及常见的混淆写法。更深的故意混淆交给代码审查。此后不再按轮补禁用表；规则只在导出包实际用法变化时随表更新，并走预登记。
+6. **测试计划**：
+   - Judge 的 F01（类体里导入）、F02（`global` 加导入）、F03（生成器的 `gi_frame.f_globals`）、F04（包外顶层 `import ssl`），以及此前全部 34 个变异（D01–D05、E01–E07、R1–R6、C01–C05、B01–B05、Z01–Z03、G01、T01、T02），都必须杀死。
+   - 新增变异：
+     - H01 全局属性名表多一项用不到的；
+     - H02 函数里写 `global` 但不导入；
+     - H03 类的方法里导入 `json`（`json` 在导入白名单里）；
+     - H04 包外顶层 `import socket`（整包导入时 pandas 未载入）；
+     - H05 导出包函数里用到 `pd.io`，同时把 `pandas.io` 和 `io` 补进两张表，只有“第一个属性不得是模块”这一条能拦下。
+   - F01–F04、H02–H04 在 `d8ee7cf` 上作对照，预期存活。
+   - 回归：5 文件、隐私子集、12 文件与 `d8ee7cf` 比，0 新增失败、0 消失。
+   - 重测试排在 11-21 05:00 之后。
+7. **S1 合入**：在 28.12 第 6 条清单的基础上，`PKG_ALLOWED_ATTR_NAMES` 再加 50 项，清单交给主控。合入后单看 S1 用不到的 `rstrip`、`_CODE6`、`_EXCHANGE_FIRST` 来自 D9 的代码，合并后仍在用，要保留。
+
+### 28.14 收口轮的 P3：`match` 类模式的关键字并进全局属性名（Y-1），Y-2 记为已知边界（2026-11-21，纯文档，早于对应代码）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》中“复核（dfd670d，收口轮）”的 Y-1、Y-2 和备注；主控要求修 P3。只改测试，导出包不改，28.5 到 28.13 的规则都保留。
+
+1. **Y-1。** `match` 语句的类模式 `case object(gi_frame=f)` 在运行时会去取对象的属性。但在语法树里，这些关键字存在 `MatchClass.kwd_attrs` 里，不是属性节点，所以 28.13 的全局属性名表看不到它们。Judge 的 K01 用两次 `match` 取到了 `__import__`。
+   改法：`_usage` 把每个 `MatchClass` 的 `kwd_attrs` 也并进 `attr_names`，和属性节点同等对待，同样要在全局属性名表里。导出包现在用 `match` 的地方是 0 处，表不用改，S1（`47b670e`）也是 0 处。
+2. **Y-2，记为已知边界，不修。** 有条件放行的条件是“pandas、pyarrow 已载入”，包外模块可以先导入它们来伪造这个条件。按 28.13 第 5 条，这属于故意混淆，交给代码审查。这种改动还会让其他测试失败（Judge 的 K02、K03 都被别的测试杀死），很难悄悄混进来。
+3. **格式。** `GIT_REV_PARSE =(` 等号后面补一个空格。
+4. **测试计划。**
+   - 变异 K01（照 Judge 的复现写法，在函数里用两次 `match` 取 `__import__`）：在 `dfd670d` 上作对照，预期存活；改后必须杀死。
+   - 再加 K04：函数里只写一个 `case object(unsafe_load=f)`，改后必须杀死。
+   - 回归：5 文件、隐私子集、12 文件与 `dfd670d` 比，0 新增失败、0 消失。
+   - 重测试经 heavy_run 跑，避开 11:15–12:35。
+
+### 28.15 Judge 复核（072bb47）的 Z-1：`match` 正常写法的反向样本（2026-12-06，纯文档，早于对应测试）
+
+来由：《QuantMind手机App_Judge_D9_28.5-28.6_20261116》中“复核（072bb47）”的 Z-1（P3，可选）。主控要求每条 P3 都修，所以照做。只改测试，导出包不改。
+
+1. **反向样本。** 28.14 只加了两条“必须被拦”的样本，缺一条“`match` 的正常写法不该因为全局属性名表被误拦”的样本。现在补一条 `case object(stem=s)`：`stem` 在全局属性名表里，所以不该出现属性名命中。
+   - 断言：这段代码的命中里，没有一条属于 `not_allowed_attr_names`。
+   - 其它规则是否命中（例如内置名 `object`）不在这条样本的范围内。
+2. **测试计划。**
+   - 变异：把 28.14 的并入改成 `u["attr_names"] |= set(n.kwd_attrs) | {"__z15__"}`，即多塞一个表外的名字。改后这条反向样本必须变红。
+   - 回归：只跑 `test_mobile_export.py`，和 072bb47 比，0 新增失败。

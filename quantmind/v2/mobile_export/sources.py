@@ -19,9 +19,10 @@ from quantmind.v2.decision_ledger.timing import Calendar, iso
 
 PROD = Path("/home/lenovo/projects/quantmind/data")
 PERSONAL = ".local/share/quantmind"          # 个人目录前缀：任何配置的路径都不许落在它下面
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_CRON_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$")
-_STEP_RE = re.compile(r"^(\S+) (start|exit)(?: (-?\d+))? (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: \((\w+)\))?\s*$")
+# 一律以 \Z 结尾（$ 会放过末尾的一个换行）、数字写 [0-9]（\d 会认 Unicode 数字）：事后改动 28.4
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+_CRON_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) (.*)\Z")
+_STEP_RE = re.compile(r"^(\S+) (start|exit)(?: (-?[0-9]+))? ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?: \((\w+)\))?\s*\Z")
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,7 @@ def read_json(p: Path):
 def read_jsonl(p: Path) -> list[dict]:
     """只追加日志：读不到就是空；最后一行写了一半就丢掉。只按换行符切行（D1 事后改动 18）。"""
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").split("\n")      # utf-8-sig：开头的 BOM 不让第一条记录被丢掉（事后改动 28.7）
     except OSError:
         return []
     out = []
@@ -169,7 +170,7 @@ def cron_events(paths: Paths) -> list[dict] | None:
     """cron.log → 事件列表。文件不存在返回 None。"""
     p = paths.log_dir / "cron.log"
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()      # utf-8-sig：开头的 BOM 不挡住第一行（事后改动 28.6）
     except OSError:
         return None
     out = []
@@ -201,9 +202,9 @@ def cron_log_start(paths: Paths) -> str | None:
     """
     p = paths.log_dir / "cron.log"
     try:
-        with open(p, encoding="utf-8", errors="replace") as f:
+        with open(p, encoding="utf-8-sig", errors="replace") as f:      # 同上（事后改动 28.6）
             for ln in f:
-                m = _CRON_RE.match(ln)
+                m = _CRON_RE.match(ln.rstrip("\n"))           # 逐行迭代时行尾带 \n；原来靠 $ 放过它，改成 \Z 之后在这里去掉（事后改动 28.4）
                 if m:
                     return m.group(1)[:10]
     except OSError:
@@ -221,7 +222,7 @@ def day_steps(paths: Paths, d: str) -> list[dict] | None:
     """<日志目录>/<YYYYMMDD>/status → 每步的开始、结束、退出码。文件不存在返回 None。"""
     p = paths.log_dir / d.replace("-", "") / "status"
     try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()      # utf-8-sig：开头的 BOM 不粘到第一个步骤名上（事后改动 28.5）
     except OSError:
         return None
     steps: dict = {}

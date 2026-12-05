@@ -17,6 +17,7 @@ from pathlib import Path
 
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.freeze import tier_alias
+from quantmind.v2.decision_ledger import privacy as pv
 from quantmind.v2.decision_ledger.privacy import scrub
 from quantmind.v2.decision_ledger.report import did_valid, merged_did
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts
@@ -39,6 +40,40 @@ PARTIAL = "部分写入"
 DECISION_DAYS = 30                                  # 决策日志往回带多少个交易日
 DECISION_SECTIONS = ("paper_orders", "brain")       # 首页上要逐条或整卡决定的段；盘前候选不逐条决定
 ACTION_CN = {"buy": "买入", "sell": "卖出", "avoid_new_buy": "回避新买入", "review_holding": "复核持仓", "caution": "留意风险", "candidate": "候选"}
+
+
+STOCK_CODE_RE = re.compile(r"^([0-9]{6})\.(SH|SZ|BJ)\Z")      # 整串匹配：$ 会放过末尾的换行，所以用 \Z；\d 会认 Unicode 数字，所以写 [0-9]（事后改动 28.2）
+
+
+def stock_code(ticker) -> str | None:
+    """拼文字之前对代码的检查（事后改动 28.1）。卡片白名单只查形状和隐私闸，这里另外要求：恰好 6 位数字加 .SH/.SZ/.BJ；
+    开头和交易所对得上；6 位数在号段表里。两张表都用隐私闸自己的（privacy._EXCHANGE_FIRST、privacy._CODE6），不另抄。
+    过不了返回 None：当作没有代码。
+    """
+    m = STOCK_CODE_RE.match(ticker) if isinstance(ticker, str) else None
+    if m is None:
+        return None
+    digits, ex = m.groups()
+    if not digits.startswith(pv._EXCHANGE_FIRST[ex]) or not pv._CODE6.match(digits):
+        return None
+    return ticker
+
+
+def stock_label(name: str | None, ticker: str | None) -> str:
+    """导出拼文字时股票的写法（裁决 D9，预登记事后改动 28）：名称（代码.后缀），全角括号；缺哪样就只写另一样，两样都没有是空。
+
+    调用方传进来的必须是过了卡片白名单的名称，和过了 stock_code 的代码（事后改动 28.1）。
+    """
+    if name and ticker:
+        return f"{name}（{ticker}）"
+    return name or ticker or ""
+
+
+def decision_title(name: str | None, ticker: str | None, action: str | None) -> str:
+    """决策日志一条的标题：`名称（代码.后缀） · 动作`；没有股票时只有动作。"""
+    act = ACTION_CN.get(action, action or "")
+    label = stock_label(name, ticker)
+    return f"{label} · {act}" if label and act else label or act
 
 
 @dataclass
@@ -423,7 +458,9 @@ NO_PRICES = "走势没有导出：导出不读行情文件"
 NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
 NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
 NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
-DRIVER = wl.record({"feature": wl.text(41, re.compile(r"^[a-z][a-z0-9_]{1,40}$")), "subscore": wl.num(0, 1), "direction": wl.integer(-1, 1),
+FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}\Z")              # 驱动子项的名字；\Z 和 [0-9] 的理由同 whitelist（事后改动 28.3）
+COVERAGE_N_RE = re.compile(r"^[0-9]{1,3}/[0-9]{1,3}\Z")          # 四维的可用子项数，例如 7/9
+DRIVER = wl.record({"feature": wl.text(41, FEATURE_RE), "subscore": wl.num(0, 1), "direction": wl.integer(-1, 1),
                     "contribution": wl.num(-100, 100)})        # 驱动子项的白名单：没有 value（原值）
 
 
@@ -556,7 +593,7 @@ def _pillar_block(rec: dict | None, fail: dict) -> tuple[dict | None, str | None
     dims, thin = {}, []
     for p, cn in PILLAR_CN.items():
         score, cov = wl.num(-1, 101)(rec.get(f"score_{p}")), wl.num(0, 1)(rec.get(f"coverage_{p}"))
-        n = wl.text(12, re.compile(r"^\d{1,3}/\d{1,3}$"))(rec.get(f"n_{p}"))
+        n = wl.text(12, COVERAGE_N_RE)(rec.get(f"n_{p}"))
         try:
             raw = json.loads(rec[f"drivers_{p}"]) if isinstance(rec.get(f"drivers_{p}"), str) else None
         except ValueError:
@@ -791,8 +828,10 @@ def users_decisions(ctx: Ctx) -> dict:
                 has_seen = extra.get("seen_seq") is not None or extra.get("seen_rid") is not None or (vref, it["item_id"]) in seen_w
                 seen = "没有看到回执" if not has_seen else "看到了当前冻结版" if vref == ref else "看到的是旧版"
                 pub = wl.keep({k: it.get(k) for k in wl.CARD}, wl.CARD, [], "x")
-                title = " ".join(x for x in (pub["ticker"], pub["name"]) if x) + " · " + ACTION_CN.get(pub["action"], pub["action"] or "")
-                row["items"].append({"item_id": it["item_id"], "title": title, "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
+                code = stock_code(pub["ticker"])                                            # 过不了代码检查的当作没有代码（事后改动 28.1）
+                title = decision_title(pub["name"], code, pub["action"])                    # 名称（代码.后缀） · 动作（裁决 D9）
+                row["items"].append({"item_id": it["item_id"], "title": title, "ticker": code, "name": pub["name"],
+                                     "section": ev["section"], "did": r["did"], "fraction": r.get("fraction"),
                                      "timing": _timing(ctx, r), "seen": seen, "falsify_code": extra.get("falsify_code"),
                                      "confidence": extra.get("confidence"), "seq": r["seq"], "hash": r["hash"][:10], "scorable": True,
                                      "chain": "用户链" if "view_ref" in r else "主链"})
