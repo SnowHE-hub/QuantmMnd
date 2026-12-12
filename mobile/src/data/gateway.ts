@@ -1,4 +1,4 @@
-import type { ActionReceipt, ActionRequest, GwResponse, SectionDoc, SeenReceipt, SeenRequest, Timing, ViewRef } from '../contract/types'
+import type { ActionReceipt, ActionRequest, ActualActionRequest, GwResponse, SectionDoc, SeenReceipt, SeenRequest, Timing, ViewRef } from '../contract/types'
 import { FALSIFY_CODES, IDEM_RE } from '../contract/types'
 import { vSectionDoc } from '../contract/validate'
 import { readDoc, type Bundle } from './snapshot'
@@ -10,6 +10,11 @@ import { readDoc, type Bundle } from './snapshot'
 export interface Gateway {
   seen(req: SeenRequest): Promise<GwResponse<SeenReceipt>>
   act(req: ActionRequest): Promise<GwResponse<ActionReceipt>>
+  /**
+   * C13：持仓行为确认（D1 事后改动 30）。同一个接口 POST /m/v1/me/actions，请求多 act_type、derived。
+   * 可选：联网的实现（src/net，设计分支不改）还没有它，这时今日页那一节只读、不能记
+   */
+  actActual?(req: ActualActionRequest): Promise<GwResponse<ActionReceipt>>
 }
 
 export class GatewayError extends Error {
@@ -52,6 +57,7 @@ export function knownFromBundle(bundle: Bundle): KnownItem[] {
 
 const ACTION_KEYS = ['idem', 'item_id', 'view_ref', 'did', 'fraction', 'falsify_code', 'falsify', 'confidence', 'note', 'client']
 const SEEN_KEYS = ['ref_kind', 'ref', 'item_id', 'client']
+const ACTUAL_KEYS = ['idem', 'item_id', 'view_ref', 'did', 'act_type', 'derived', 'note', 'client']
 const REF_RE = /^[0-9a-f]{16}$/
 const CLIENT_RE = /^[A-Za-z0-9._-]{1,20}$/
 const WHERE = '网关日志'
@@ -98,6 +104,11 @@ export class MockGateway implements Gateway {
   calendarDown = false
   /** 置为 true 模拟用户链模式：同一个编号内容不同时返回第一次的结果，回执记在用户链 */
   userChain = false
+  /**
+   * C13：认得的持仓行为条目（pv: 编号，ref_kind 是 view）。只有示例模式会填。
+   * 真网关只在用户链模式下收"实际执行"，退路模式回 not_yet；这里按用户链的规矩收（示例要能看到记下之后的样子）
+   */
+  actual: KnownItem[] = []
 
   constructor(
     private readonly items: () => KnownItem[],
@@ -174,6 +185,36 @@ export class MockGateway implements Gateway {
     const seen = this.receipts.has(`${b.view_ref.ref}|${b.item_id}`) || (whole !== undefined && this.receipts.has(`${b.view_ref.ref}|${whole.item_id}`))
     const data: ActionReceipt = { seq: rows[0].seq, hash: rows[0].hash, recorded_at: isoBeijing(now), timing, seen, n: rows.length, batch_n: rows.length, items: rows, replay: false, receipt_where: this.userChain ? '用户链' : WHERE }
     this.byIdem.set(b.idem, { fp, data })
+    this.log.push({ kind: 'act', body: req })
+    return ok(data, now)
+  }
+
+  /**
+   * C13：持仓行为确认。规则照后端 users.actual_problem 和网关 6.6 节：字段只许那几个；act_type、derived 是固定值；
+   * did 只有确认、不是我做的；条目要是认得的持仓行为条目。理由过金额样式的检查由调用方先做，这里只查是不是文字
+   */
+  async actActual(req: ActualActionRequest): Promise<GwResponse<ActionReceipt>> {
+    this.guard(req, ACTUAL_KEYS)
+    if (typeof req.idem !== 'string' || !IDEM_RE.test(req.idem)) throw new GatewayError(422, '幂等编号要是 32 位小写十六进制', 'idem_format')
+    if (req.act_type !== '实际执行' || req.derived !== '由持仓变化推出') throw new GatewayError(422, '持仓行为的条目要带动作类型“实际执行”和“由持仓变化推出”的标记', 'actual')
+    if (req.did !== '确认' && req.did !== '不是我做的') throw new GatewayError(422, '持仓行为的条目只能记确认或不是我做的', 'actual')
+    if (req.note !== undefined && typeof req.note !== 'string') throw new GatewayError(422, '理由不是文字', 'text_type')
+    if (typeof req.client !== 'string' || !CLIENT_RE.test(req.client)) throw new GatewayError(422, 'client 的格式不对', 'client')
+    const v = req.view_ref
+    const it = this.actual.find((c) => c.item_id === req.item_id && typeof v === 'object' && v !== null && v.ref_kind === 'view' && c.view_ref.ref === v.ref)
+    if (!it) throw new GatewayError(422, '个人持仓的行本阶段还不能在手机上记录', 'not_yet')
+    const fp = JSON.stringify([req.item_id, req.view_ref, req.did, req.note ?? null])
+    const now = this.clock()
+    const prior = this.byIdem.get(req.idem)
+    if (prior) {
+      if (prior.fp !== fp && !this.userChain) throw new GatewayError(409, '同一个幂等编号对应了不同的内容', 'idem')
+      return ok({ ...prior.data, replay: true }, now)
+    }
+    this.seq += 1
+    const row = { item_id: req.item_id, seq: this.seq, hash: fnv8(`${this.seq}|${req.idem}|${req.item_id}|${req.did}`) }
+    const timing: Timing = now.getTime() >= new Date(it.act_deadline).getTime() ? 'late' : now.getTime() >= new Date(it.result_visible_at).getTime() ? '结果可见后' : '结果可见前'
+    const data: ActionReceipt = { seq: row.seq, hash: row.hash, recorded_at: isoBeijing(now), timing, seen: false, n: 1, batch_n: 1, items: [row], replay: false, receipt_where: '用户链' }
+    this.byIdem.set(req.idem, { fp, data })
     this.log.push({ kind: 'act', body: req })
     return ok(data, now)
   }

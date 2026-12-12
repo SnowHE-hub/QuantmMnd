@@ -605,6 +605,7 @@ describe('今日页：各场景都不白屏，首页没有金额和盈亏数字�
       ok: 'ok',
       personal: 'ok',
       amounts: 'ok',
+      actions: 'ok',
       empty: 'ok',
       late: 'ok',
       after: 'ok',

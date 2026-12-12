@@ -2,6 +2,7 @@
 import { exCode } from './codes'
 import { sha256OfText } from '../util/sha256'
 import { COST_BASIS_MWA, PAD_BASE, PAD_ROW } from '../data/amounts'
+import type { KnownItem } from '../data/gateway'
 // 形状照 docs/v2/mobile_export.md 第 12 节，以及 v2/app-backend-b5 用它自己的合成数据导出的文件。
 // 另有一份示例的持仓比例版（mobile_gateway.md 6.4），只有白名单 hr-1 的五个字段，代码和名称都是编的。
 
@@ -261,4 +262,61 @@ export function padAmounts(json: string): string {
   const n = PAD_BASE + PAD_ROW * rows - new TextEncoder().encode(json).length
   if (n < 0) throw new Error('金额版比定长还长')
   return json + ' '.repeat(n)
+}
+
+/**
+ * C13：示例里的持仓行为（act-1）。代码和名称都是编的（和示例持仓比例版同一组"示例××"），页面上每个代码旁有"示例"标签。
+ * 形状照后端 mobile_holdings/actions.py：只有方向，没有股数、金额、成本、变化幅度；未动的只给只数。
+ * 摘要和编号是编的十六进制（不是用盐算的），编号的前 16 位等于摘要的前 16 位，和后端的规矩一样。
+ */
+export const EXAMPLE_ACTIONS_DIGEST = 'c13ac13ac13ac13a0123456789abcdef0123456789abcdef0123456789abcdef'
+const EX_ACT_ROWS: { ticker: string; name: string; action: '买入' | '卖出'; id: string }[] = [
+  { ticker: '301297.SZ', name: '示例乙', action: '买入', id: '1a2b3c4d5e6f7081' },
+  { ticker: '688593.SH', name: '示例丙', action: '卖出', id: '92a3b4c5d6e7f809' },
+]
+
+function prevExampleDay(d: string): string {
+  const i = DAYS.indexOf(d)
+  if (i > 0) return DAYS[i - 1]
+  const t = new Date(`${d}T00:00:00Z`)
+  do t.setUTCDate(t.getUTCDate() - 1)
+  while (t.getUTCDay() === 0 || t.getUTCDay() === 6)
+  return t.toISOString().slice(0, 10)
+}
+
+export function exampleActions(asOf: string, gen: string): string {
+  const prev = prevExampleDay(asOf)
+  const basis = `持仓库 ${prev} → ${asOf} 的股数变化方向`
+  const page = {
+    as_of: asOf,
+    prev_date: prev,
+    format: 'act-1',
+    actions: EX_ACT_ROWS.map((r) => ({ ticker: r.ticker, name: r.name, action: r.action, decision_date: asOf, basis })),
+    unchanged: 1,
+  }
+  const pageRaw = JSON.stringify(JSON.parse(dumps(page as J)))
+  return JSON.stringify({
+    as_of: asOf,
+    data: {
+      items: EX_ACT_ROWS.map((r) => ({ decision_item_id: `pv:${EXAMPLE_ACTIONS_DIGEST.slice(0, 16)}:${r.id}`, ticker: r.ticker })),
+      notes: [],
+      page,
+      page_raw: pageRaw,
+      recordable: true,
+      view: { decision_date: asOf, digest: EXAMPLE_ACTIONS_DIGEST, page: 'holdings_actions' },
+    },
+    generated_at: gen,
+    reason: null,
+    schema_version: 1,
+    source: '站长持仓的一次性任务（持仓行为，act-1）',
+    status: 'ok',
+  })
+}
+
+/** C13：示例的模拟网关认得的持仓行为条目。截止时刻放得很远：示例里记了都算按时 */
+export function exampleActualKnown(asOf: string): KnownItem[] {
+  return EX_ACT_ROWS.map((r) => {
+    const id = `pv:${EXAMPLE_ACTIONS_DIGEST.slice(0, 16)}:${r.id}`
+    return { item_id: id, view_ref: { ref_kind: 'view', ref: EXAMPLE_ACTIONS_DIGEST.slice(0, 16) }, result_visible_at: `${asOf.slice(0, 4)}-12-31T15:00:00+08:00`, act_deadline: `${asOf.slice(0, 4)}-12-31T15:00:00+08:00`, members: [id] }
+  })
 }

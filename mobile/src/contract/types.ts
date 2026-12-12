@@ -334,6 +334,8 @@ export interface UsersDecisions {
 
 // ---- 写接口 ----
 export type Did = '照做' | '不照做' | '部分照做'
+/** C13 持仓行为确认的回答（后端 D1 事后改动 30.3）：只在带 act_type 的动作里用 */
+export type ActualDid = '确认' | '不是我做的'
 export type Confidence = '低' | '中' | '高'
 
 // 预登记增补 W4 定下的四个取值。改取值要记为事后改动。
@@ -354,6 +356,21 @@ export interface ActionRequest {
   fraction?: number
   falsify_code?: FalsifyCode
   confidence?: Confidence
+  client: string
+}
+
+/**
+ * C13：持仓行为确认的动作请求（后端 D1 事后改动 30、mobile_gateway.md 6.6）。和 ActionRequest 走同一个接口 POST /m/v1/me/actions，
+ * 多 act_type、derived 两个固定值，did 只有确认、不是我做的，note 是可不填的一句理由；不带比例、证伪条件、信心
+ */
+export interface ActualActionRequest {
+  idem: string
+  item_id: string
+  view_ref: ViewRef
+  did: ActualDid
+  act_type: '实际执行'
+  derived: '由持仓变化推出'
+  note?: string
   client: string
 }
 

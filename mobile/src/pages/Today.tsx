@@ -10,6 +10,9 @@ import { ExampleTag } from '../components/stock'
 import { Button, Empty, PageBanner, RANK, Tag, type BannerSpec } from '../components/ui'
 import { shown, shownLabels } from '../copy/display'
 import type { Records } from '../data/recorder'
+import type { ActualCard, ActualRecords, YesterdayView } from '../data/holdingsActions'
+import type { ActualDid } from '../contract/types'
+import { YesterdayActions } from '../components/YesterdayActions'
 import type { TodayModel, UiCard } from '../data/today'
 import type { SecureState } from '../native/privacyScreen'
 import { beijingHm, md, mdhm, parseTs, remainText, weekday } from '../util/time'
@@ -117,6 +120,19 @@ export function noActionText(text: string, hint?: string | null): { text: string
 
 export type GoTo = 'candidates' | 'health' | 'holdings' | 'paper'
 
+/** C13：今日页"昨天你做了什么"小节要的东西。不给就不画这一节（示例里没有持仓行为的场景） */
+export interface TodayActual {
+  view: YesterdayView
+  /** 这次打开之后对这些条目记过什么 */
+  records: ActualRecords
+  onConfirm: (card: ActualCard, did: ActualDid, note: string | null) => void
+}
+
+/** C13：这一节有没有个人内容（卡片，或收起后的"已记 n 条"）。有就算个人页：禁止截图、要解锁 */
+export function actualHasPersonal(actual: TodayActual | undefined): boolean {
+  return actual !== undefined && actual.view.kind === 'cards' && actual.view.cards.length > 0
+}
+
 export function Today({
   model,
   sync,
@@ -131,6 +147,7 @@ export function Today({
   onOpenStock,
   onGo,
   amount,
+  actual,
 }: {
   model: TodayModel
   sync: SyncState
@@ -150,6 +167,8 @@ export function Today({
   onGo?: (to: GoTo) => void
   /** 持仓总市值（没有就不画） */
   amount?: TodayAmount
+  /** C13：昨天你做了什么（没有就不画） */
+  actual?: TodayActual
 }) {
   const [picking, setPicking] = useState<{ card: UiCard; did: Did } | null>(null)
   const [showMore, setShowMore] = useState(false)
@@ -197,7 +216,9 @@ export function Today({
   const stale = view.kind === 'stale'
   const offline = !sync.online
   // 禁止截图没有确认打开时，个人持仓卡不画出来。
-  const hidden = secure === 'ok' ? 0 : model.cards.filter((c) => c.section === 'personal_diagnosis').length
+  // C13：昨天的持仓行为卡同样是个人内容，门没过时不画，算进没显示的条数
+  const actualHidden = secure !== 'ok' && actualHasPersonal(actual)
+  const hidden = secure === 'ok' ? 0 : model.cards.filter((c) => c.section === 'personal_diagnosis').length + (actualHidden && actual?.view.kind === 'cards' ? actual.view.cards.length : 0)
   const cards = secure === 'ok' ? model.cards : model.cards.filter((c) => c.section !== 'personal_diagnosis')
   const shownCards = showMore ? cards : cards.slice(0, MAX_CARDS)
   const f = model.frame
@@ -268,6 +289,8 @@ export function Today({
           ) : null}
         </>
       )}
+
+      {actual && !actualHidden ? <YesterdayActions view={actual.view} records={actual.records} offline={offline} onConfirm={actual.onConfirm} /> : null}
 
       {model.sectionRows.map((s) => (
         <SectionStateRow key={s.name} name={s.name} status={s.status} reason={s.reason} unfrozen={s.unfrozen} />

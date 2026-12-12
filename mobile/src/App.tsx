@@ -15,19 +15,22 @@ import { offlineSpec } from './components/status'
 import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
-import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
+import { GatewayError, MockGateway, knownFromBundle, newIdem, type Gateway } from './data/gateway'
 import { holdingsView, parseHoldings } from './data/holdings'
 import { pairAmounts, parseAmounts, type AmountsDoc } from './data/amounts'
 import { readHidden, readTodayShown, writeHidden, writeTodayShown } from './components/money'
 import type { AmountsView } from './pages/Holdings'
-import type { GoTo, TodayAmount } from './pages/Today'
+import { actualHasPersonal, type GoTo, type TodayActual, type TodayAmount } from './pages/Today'
+import { actionsView, parseActions, type ActionsDoc, type ActualRecords, type ActualEntry } from './data/holdingsActions'
+import type { ActualActionRequest } from './contract/types'
+import { APP_VERSION } from './copy/words'
 import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
 import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
 import { buildToday, pendingCount } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
-import { exampleAmounts, exampleHoldings } from './fixtures/b5'
+import { exampleActions, exampleActualKnown, exampleAmounts, exampleHoldings } from './fixtures/b5'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { nativeReminders, noReminders, type Reminders } from './native/reminders'
 import { Candidates } from './pages/Candidates'
@@ -77,6 +80,11 @@ export interface HoldingsInput {
   amountsNote?: string | null
   /** C12：金额版是不是已经过了 24 小时 */
   amountsOverAge?: boolean
+  /**
+   * C13：持仓行为（已经过白名单核对）。不给（undefined）就不画"昨天你做了什么"这一节：
+   * 示例里别的场景，以及联网模式（取这份文件要改 session.ts，设计分支不改，列为后续项）
+   */
+  actions?: ActionsDoc | null
 }
 
 /**
@@ -226,7 +234,13 @@ export function Shell({
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
-  const model = useMemo(() => buildToday(bundle, clock), [bundle, clock])
+  // C13：昨天你做了什么。有推断出的买卖卡时，今日页就算显示着个人持仓的内容（model.hasPersonal 的本义），禁止截图、要解锁
+  const actualView = useMemo(() => (hold.actions === undefined ? undefined : actionsView(hold.actions)), [hold.actions])
+  const [actualRecs, setActualRecs] = useState<ActualRecords>({})
+  const model = useMemo(() => {
+    const m = buildToday(bundle, clock)
+    return actualView !== undefined && actualHasPersonal({ view: actualView, records: {}, onConfirm: () => undefined }) ? { ...m, hasPersonal: true } : m
+  }, [bundle, clock, actualView])
   // 快照的决策日志里已经有的记录（序号加哈希）：发成功的回执在那里出现之后，手机上那份就不用再留
   const knownSeqs = useMemo(() => {
     const d = readDoc<UsersDecisions>(bundle, 'me', 'decisions.json', vUsersDecisions)?.env.data
@@ -234,6 +248,24 @@ export function Shell({
   }, [bundle])
   const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [recorder, sync, knownSeqs, usageClock])
   const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed, pendingQueue } = useRecorder(gateway, sync.online, recorderOpts)
+  // C13：持仓行为确认直接发一次（不进发件箱，见 data/holdingsActions.ts 的 ActualEntry）。没记上的写明原因，可以再点
+  const sendActual = useCallback(
+    async (card: { item_id: string; view_ref: { ref_kind: string; ref: string } }, did: ActualActionRequest['did'], note: string | null) => {
+      const req: ActualActionRequest = { idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did, act_type: '实际执行', derived: '由持仓变化推出', ...(note ? { note } : {}), client: APP_VERSION }
+      const put = (e: ActualEntry) => setActualRecs((r) => ({ ...r, [card.item_id]: [...(r[card.item_id] ?? []).filter((x) => x.req.idem !== req.idem), e] }))
+      if (!gateway.actActual) return put({ state: 'rejected', req, reason: '这一版手机还不能把持仓行为记进账本' })
+      if (!sync.online) return put({ state: 'rejected', req, reason: '现在离线，没有发出去。联网之后再点一次' })
+      put({ state: 'sending', req })
+      try {
+        const r = await gateway.actActual(req)
+        put(r.data ? { state: 'sent', req, receipt: r.data } : { state: 'rejected', req, reason: '电脑的答复读不懂，不确定记没记上。稍后再点一次' })
+      } catch (e) {
+        put({ state: 'rejected', req, reason: e instanceof GatewayError ? e.message : '没有发出去。稍后再点一次' })
+      }
+    },
+    [gateway, sync.online],
+  )
+  const actual: TodayActual | undefined = actualView === undefined ? undefined : { view: actualView, records: actualRecs, onConfirm: (c, did, note) => void sendActual(c, did, note) }
   // 待发队列里的动作条数（显示回执不算一条记录）
   const pendingActs = pendingQueue.current.filter((q) => q.kind === 'act').length
   // 合并卡应有的条数：决策日志页判断回执是不是只写进了一部分时要用
@@ -372,7 +404,7 @@ export function Shell({
           <ErrorBoundary name="今日">
             <div key={todaySub} className="page-in">
             {skel ?? (todaySub === 'todo' ? (
-              <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} />
+              <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} actual={actual} />
             ) : (
               <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} />
             ))}
@@ -518,6 +550,9 @@ export function Shell({
 
 // ---------------------------------------------------------------------------- 示例模式
 
+/** C13：带持仓行为示例的场景 */
+const ACTIONS_SCENARIO = 'actions'
+
 function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenarioId: string; onScenario: (id: string) => void; hasProbe: boolean; initialTab: Tab }) {
   const sc = scenarioById(scenarioId)
   // 示例里的联网开关：用来看离线待发队列在恢复联网后自动补发。
@@ -541,7 +576,11 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     const base = new Date(sc.now).getTime()
     const started = Date.now()
     const items = knownFromBundle(sc.bundle)
-    return new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
+    const gw = new MockGateway(() => items, () => new Date(base + (Date.now() - started)))
+    // C13：示例的持仓行为条目，模拟网关认得
+    const day = readLatest(sc.bundle)?.data_date
+    if (sc.id === ACTIONS_SCENARIO && day) gw.actual = exampleActualKnown(day)
+    return gw
   }, [sc])
   const recorder = useMemo<RecorderOptions>(() => ({ onRevoked: () => setRevoked(true) }), [])
   // 示例的持仓比例版：编的三行，只有白名单的五个字段
@@ -553,7 +592,18 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     // C12：只有"含持仓金额"这个场景带金额（合成的，标"示例"）；别的场景没有金额，今日页仍可截图
     const a = sc.id === 'amounts' && ratioRaw ? parseAmounts(exampleAmounts(ratioRaw, sc.now)) : null
     const amounts = a && a.ok ? a.doc : null
-    return (): HoldingsInput => ({ doc: revoked ? null : doc, note: null, overAge: false, amounts: revoked ? null : amounts, amountsNote: null, amountsOverAge: false })
+    // C13：只有"昨天的持仓行为"这个场景带持仓行为（合成的，名称是"示例××"）；别的场景不画这一节
+    const x = sc.id === ACTIONS_SCENARIO && d ? parseActions(exampleActions(d, sc.now)) : null
+    const acts = x && x.ok ? x.doc : undefined
+    return (): HoldingsInput => ({
+      doc: revoked ? null : doc,
+      note: null,
+      overAge: false,
+      amounts: revoked ? null : amounts,
+      amountsNote: null,
+      amountsOverAge: false,
+      ...(acts !== undefined ? { actions: revoked ? null : acts } : {}),
+    })
   }, [sc, revoked])
 
   // 设计第二轮（规格 3.1、7.7）：顶栏不为"示例"留位置。示例模式的标识是每个代码旁的"示例"标签和页脚的"示例数据"
