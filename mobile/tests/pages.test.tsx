@@ -32,10 +32,12 @@ describe('纸面账本（读 judge/paper_summary.json）', () => {
     // 批次 2.2 起示例的纸面文件是 S1 导出代码在合成世界里导出的（src/fixtures/paper_s1.json）：数跟着换
     expect(cell('账户收益', 'paper_a')).toBe('−5.00%')
     expect(cell('对照收益', 'paper_a')).toBe('+0.27%')
-    expect(cell('账户减对照', 'paper_a')).toBe('−4.80%')
+    // 预登记 28（Judge P3-28）：样例换成 S1 定稿导出，账户减对照 = 账户收益 − 对照收益（旧样例写死的是 −4.80%）
+    expect(cell('账户减对照', 'paper_a')).toBe('−5.27%')
     // 负号用 −（U+2212）
     expect(cell('账户最大回撤', 'paper_a')).toBe('−6.16%')
-    expect(cell('平均仓位', 'paper_a')).toBe('50%')
+    // 预登记 28：平均仓位也改由 paper_control.summarize 算（旧样例写死 0.5），一档 0.4153 → 42%
+    expect(cell('平均仓位', 'paper_a')).toBe('42%')
     // 主控 D25：示例文件带 full_hs300_ret，多一行“满仓沪深 300”（在对照收益下面）
     expect(table.querySelectorAll('tbody tr')).toHaveLength(7)
     expect(cell('满仓沪深 300', 'paper_a')).toBe('+1.04%')

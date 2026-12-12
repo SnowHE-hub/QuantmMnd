@@ -332,10 +332,12 @@ describe('D24：纸面页的横轴按交易日序号排', () => {
       const step = (x[x.length - 1] - x[0]) / (x.length - 1)
       return x.every((v, i) => Math.abs(v - (x[0] + step * i)) < 0.02)
     }
-    show(withPaper(sample('long')))
+    // 预登记 28：样例换成 S1 定稿导出后自带 td；这条测的是没有 td 时的退回，先去掉
+    const noTd = () => { const s = sample('long'); delete s.series.td; return s }
+    show(withPaper(noTd()))
     expect(equal(xs(navSvg()))).toBe(true)
     document.body.innerHTML = ''
-    const d = sample('long')
+    const d = noTd()
     const gone = d.series.dates[100]
     show(patchFile(longCalendar(withPaper(d)), CAL, (c) => {
       ;(c.data as J).days = (c.data as J).days.filter((x: string) => x !== gone)

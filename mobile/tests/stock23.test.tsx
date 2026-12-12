@@ -180,6 +180,7 @@ describe('18.3：其他验收', () => {
     document.body.innerHTML = ''
     // 日历盖不住（去掉这只票的日期）、td 也不合规：退回下标等距
     const q = sample('300000.SZ')
+    delete q.td // 预登记 28：样例换成 S1 定稿导出后自带合规 td；这里测的是没有可用 td 的退回
     const b = patchFile(withPrices(q), CAL, (c) => {
       const drop = new Set<string>(q.dates)
       ;(c.data as J).days = ((c.data as J).days as string[]).filter((s) => !drop.has(s))

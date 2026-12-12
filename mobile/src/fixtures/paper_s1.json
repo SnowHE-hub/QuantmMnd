@@ -2,9 +2,9 @@
  "tiers": {
   "paper_a": {
    "account_max_dd": -0.06159864079971544,
-   "account_minus_control": -0.048,
+   "account_minus_control": -0.05266234233652867,
    "account_ret": -0.050000000000000044,
-   "avg_exposure": 0.5,
+   "avg_exposure": 0.4153064612583674,
    "control_max_dd": -0.001190832315892898,
    "control_ret": 0.0026623423365286225,
    "end": "2026-11-06",
@@ -12,29 +12,29 @@
    "full_hs300_ret": 0.010373952222634486,
    "n": 8,
    "n_days": 8,
-   "pool_ew_ret": -0.01,
+   "pool_ew_ret": -0.0123,
    "start": "2026-10-28"
   },
   "paper_b": {
    "account_max_dd": -0.11764705882352944,
-   "account_minus_control": -0.048,
+   "account_minus_control": -0.1083058411589769,
    "account_ret": -0.09999999999999998,
-   "avg_exposure": 0.5,
+   "avg_exposure": 0.8011200077518728,
    "control_max_dd": -0.0015239267509927767,
    "control_ret": 0.008305841158976923,
    "end": "2026-11-06",
    "first_trade": "2026-10-29",
-   "full_hs300_ret": 0.010373952222634486,
+   "full_hs300_ret": 0.010373952222634708,
    "n": 8,
    "n_days": 8,
-   "pool_ew_ret": -0.01,
+   "pool_ew_ret": -0.0123,
    "start": "2026-10-28"
   },
   "paper_c": {
    "account_max_dd": 0,
-   "account_minus_control": -0.048,
+   "account_minus_control": 0.006999999999999895,
    "account_ret": 0.006999999999999895,
-   "avg_exposure": 0.5,
+   "avg_exposure": 0,
    "control_max_dd": 0,
    "control_ret": 0,
    "end": "2026-11-06",
@@ -42,7 +42,7 @@
    "full_hs300_ret": null,
    "n": 8,
    "n_days": 8,
-   "pool_ew_ret": -0.01,
+   "pool_ew_ret": -0.0123,
    "start": "2026-10-28"
   }
  },
@@ -67,6 +67,16 @@
   "n_points": 8,
   "sampled_every": 1,
   "start": "2026-10-28",
+  "td": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
   "tiers": {
    "paper_a": {
     "account": [

@@ -339,8 +339,9 @@ describe('主控 D25：纸面档位的 full_hs300_ret（宿主校验）', () => 
 })
 
 describe('主控 D26：序列块自带的交易日序号 td（不合规只丢 td，块照收）', () => {
-  const series = () => clone(S1.paper_short.series) as Record<string, unknown> & { dates: string[] }
-  const prices = () => clone((S1.stocks as Record<string, { prices: Record<string, unknown> & { dates: string[] } }>)['688000.SH'].prices)
+  // 预登记 28：样例换成 S1 定稿导出后自带 td；这一组要从“没有 td”出发，先去掉
+  const series = () => { const s = clone(S1.paper_short.series) as Record<string, unknown> & { dates: string[] }; delete s.td; return s }
+  const prices = () => { const p = clone((S1.stocks as Record<string, { prices: Record<string, unknown> & { dates: string[] } }>)['688000.SH'].prices); delete p.td; return p }
   // 合成样例里本来没有 td（导出还没出新版），这里手工加：短样例 8 个交易日连续，td 就是 0..7
   const goodTd = (n: number) => Array.from({ length: n }, (_, i) => i)
   it('合规的 td 原样保留（纸面、个股都是）；tdOf 认得合规的', () => {

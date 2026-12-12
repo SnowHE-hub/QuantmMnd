@@ -1039,3 +1039,18 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
   - 客户端测试、`tsc`、`check:words` 全部通过；
   - 有断言因样例数字变化而失败的，只改期望值，并逐条写在 28.1 里。
 - **范围**：只换样例，不改产品代码。
+
+### 28.1 实施补记（只增不删）
+
+- **重生成**：在 integration cdda777 的 git archive 副本上跑 gen/ 里的两个脚本，`chart_errors` 都为空。再用 `assemble_s1_blocks.mjs` 拼装。
+- **样例的变化**
+  - 三档的 `account_minus_control` 都等于 `account_ret − control_ret`：一档 −5.27%，二档 −10.83%，三档 +0.70%。
+  - `avg_exposure` 改由 `summarize` 计算：一档 0.415，二档 0.801，三档 0。
+  - 序列和价格块带上了 D26 的 `td`。
+  - `progress_s1.json` 不变。
+- **期望值改动五处**，都只改期望值或测试输入，不改产品代码：
+  1. `pages.test.tsx`：账户减对照 −4.80% → −5.27%；平均仓位 50% → 42%。
+  2. `contract20.test.ts`：D26 那一组的 `series()`、`prices()` 先删掉 `td`，因为这一组要从“没有 td”出发，原来依赖的是旧样例本来没有 td。
+  3. `paper22.test.tsx`：“退回等距”一条改用去掉 `td` 的长样例。
+  4. `stock23.test.tsx`：S6 的最后一段（日历盖不住）先删掉 `q.td`。
+- **结果**：vitest 1327 passed、23 skipped、0 failed；`tsc` 0 错误；`check:words` 0 处命中。s12build 测试取的样例特征串也随新样例更新，正式包里照样搜不到。
