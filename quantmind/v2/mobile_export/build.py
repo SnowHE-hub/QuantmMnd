@@ -168,7 +168,7 @@ _SECTION_KEY = re.compile(r"\A[a-z_]{1,20}\Z")
 
 def known_claude_root_names(ctx: Ctx) -> set[str]:
     """冻结记录里可能出现的研究根名：导出配置的 Claude 根，和按主根推出的缺省 Claude 根（research_root.claude_root）。"""
-    return {ctx.paths.research_claude.name, src.research_root.claude_root(ctx.paths.data_root).name}
+    return {ctx.paths.research_claude.name, ctx.paths.default_claude.name}          # 增补 I：缺省根经 Paths 取
 
 
 def freeze_reason(ctx: Ctx, section, text):

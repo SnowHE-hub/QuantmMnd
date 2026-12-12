@@ -46,6 +46,11 @@ class Paths:
     def research_claude(self) -> Path:
         return self.claude_root if self.claude_root is not None else research_root.claude_root(self.data_root)
 
+    @property
+    def default_claude(self) -> Path:
+        """按主根推出的缺省 Claude 根（不论有没有另配 claude_root）。S1 增补 I：build 经这里取，不直接碰 research_root 模块。"""
+        return research_root.claude_root(self.data_root)
+
     def research_pick(self, d: str, name: str) -> research_root.Pick:
         """research/daily/<d>/<name> 取哪个根里的那份。规则只有一处：quantmind/v2/research_root.py（D1 事后改动 17）。
 
