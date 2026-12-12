@@ -1026,3 +1026,16 @@ npm 官方登记的信息（11-20 23:20 用 `npm view` 查）：
   - 开关不认 `ToggleButton`；
   - 滑动用回 60%。
 - 设备脚本这一轮仍然只做了静态检查，真跑交客户端 Judge 在模拟器上做。
+
+## 28. P3-28：示例数据换成 S1 定稿后的合成导出（2026-12-12，只增不删；先于样例提交）
+
+- **来由**：批次 2 的 Judge 记了 P3-28。示例模式里“账户减对照”和“账户收益减对照收益”对不上：一档是 −4.80% 对 −5.27%。原因是旧样例取自 S1 的 112cdb1，那时合成世界把汇总写死了。S1 在增补 G4 里改成用真实的 `paper_control.summarize` 算汇总，现在已经合入 integration（cdda777，含增补 H、I）。
+- **做法**：
+  1. 照 `tests/data/s1_synth/gen/assemble_s1_blocks.mjs` 文件头写的三步重新生成，只把导出提交从 112cdb1 换成 integration 的 cdda777。
+  2. 按原来的映射更新四个文件：`s1_blocks.json` 原样替换，`_source` 里的提交号改成 cdda777，并记一句重生成的日期；`paper_s1.json` 等于 `paper_short`；`stock_s1.json` 等于各只股票的值；`progress_s1.json` 等于 `scoreboard_rows`，每行去掉 `progress_note`，理由同 19.4。
+  3. 生成脚本不改。
+- **验收**：
+  - 新样例三档的 `account_minus_control` 都等于 `account_ret − control_ret`，误差不超过 1e-12；
+  - 客户端测试、`tsc`、`check:words` 全部通过；
+  - 有断言因样例数字变化而失败的，只改期望值，并逐条写在 28.1 里。
+- **范围**：只换样例，不改产品代码。
