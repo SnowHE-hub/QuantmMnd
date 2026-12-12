@@ -149,6 +149,7 @@ ROUTES = [
     ("POST", "/m/v1/me/seen", "seen", (200, 403, 403)),
     ("POST", "/m/v1/me/actions", "action", (200, 403, 403)),
     ("GET", "/m/v1/me/chain/head", None, (200, 200, 200)),
+    ("GET", "/m/v1/me/review_attribution.json", None, (200, 403, 403)),      # C14（D1 事后改动 31.3）：只给站长；没配持仓目录时站长拿到 missing
     ("POST", "/m/v1/owner/devices/d000000000000/revoke", None, (404, 403, 403)),      # 站长：有权限，设备不存在
 ]
 
@@ -597,7 +598,8 @@ def test_c2_canary_and_audit_log_contents(tmp_path):
     assert len(audit) > 40
     for a in audit:
         assert set(a) == {"at", "device", "uid", "route", "method", "status", "bytes"}
-        assert a["route"] in {"-", "pair", "sync/latest", "sync/g/index", "sync/g/file", "me/seen", "me/actions", "me/chain/head", "owner/devices/revoke"}
+        assert a["route"] in {"-", "pair", "sync/latest", "sync/g/index", "sync/g/file", "me/seen", "me/actions", "me/chain/head", "owner/devices/revoke",
+                              "me/review_attribution"}                     # C14：只记路由名，不记文件内容
     text = (e.state.root / "audit.jsonl").read_text()
     for word in ("secret", "先看一周", D, "paper_orders", "candidates", "?"):
         assert word not in text, word                                       # 不记查询串、请求体、文件名

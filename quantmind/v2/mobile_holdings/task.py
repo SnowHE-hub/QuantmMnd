@@ -11,6 +11,10 @@
 持仓行为（C13，预登记 C13_holdings_actions.md、D1 事后改动 30）：第四个开关打开时，在比例版和金额版都写完之后，
 由持仓库 d-1 → d 的股数变化推出买入、卖出、未动，写 holdings_actions 事件和 actions.json。这一步出任何错，
 actions.json 写成 failed，比例版、金额版不受影响。开关关着时先删掉上一次留下的 actions.json，其余逐字节同以前。
+
+复盘归因（C14，预登记 C14_review_page.md 第 4 节、D1 事后改动 31.3）：第五个开关打开时，在持仓行为之后调用
+postmarket.review.attribution_section，只留各组的贡献占比和恒等式通过与否，写 review_attribution.json。不写事件。
+这一步出任何错，review_attribution.json 写成 failed，前面三样不受影响。开关关着时先删掉上一次留下的文件，其余逐字节同以前。
 """
 from __future__ import annotations
 
@@ -28,22 +32,25 @@ from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import DuplicateKeyError
 from quantmind.v2.decision_ledger.timing import iso, utcnow
 from quantmind.v2.memfs import on_memory_fs, under_personal
-from quantmind.v2.mobile_holdings import actions, amounts, ratio
+from quantmind.v2.mobile_holdings import actions, amounts, ratio, review_attr
 
 ENV_SWITCH = "QM_MOBILE_HOLDINGS"
 ENV_OUT = "QM_MOBILE_HOLDINGS_DIR"
 ENV_ACCOUNT = "QM_MOBILE_HOLDINGS_ACCOUNT"
 ENV_AMOUNTS = "QM_MOBILE_HOLDINGS_AMOUNTS"            # 金额版（C12，裁决补充 D3'，预登记 W23）：默认关闭
 ENV_ACTIONS = "QM_MOBILE_HOLDINGS_ACTIONS"            # 持仓行为（C13，D1 事后改动 30）：默认关闭
+ENV_REVIEW = "QM_MOBILE_HOLDINGS_REVIEW"              # 复盘归因的比例版（C14，D1 事后改动 31.3）：默认关闭
 OWNER = "u01"
 FILE = "holdings_ratio.json"
 AMOUNTS_FILE = "holdings_amounts.json"
 ACTIONS_FILE = "actions.json"
+REVIEW_FILE = "review_attribution.json"
 PAGE = "diagnosis_ratio"
 SCHEMA_VERSION = 1
 SOURCE = "站长持仓的一次性任务（比例版，字段白名单 " + ratio.WHITELIST + "）"
 AMOUNTS_SOURCE = "站长持仓的一次性任务（金额版，" + amounts.FORMAT + "）"
 ACTIONS_SOURCE = "站长持仓的一次性任务（持仓行为，" + actions.FORMAT + "）"
+REVIEW_SOURCE = "站长持仓的一次性任务（复盘归因，" + review_attr.FORMAT + "）"
 NO_DB = "本机持仓库尚未创建，或里面还没有账户"
 AMOUNTS_FAILED = "金额版没有通过检查，这一版不发金额；比例版照常"
 NODUMP_FAILED = "这台电脑没能关掉任务进程的内存转储，这一版不发金额；比例版照常"
@@ -65,6 +72,10 @@ def amounts_enabled(env=os.environ) -> bool:
 
 def actions_enabled(env=os.environ) -> bool:
     return env.get(ENV_ACTIONS) == "1"
+
+
+def review_enabled(env=os.environ) -> bool:
+    return env.get(ENV_REVIEW) == "1"
 
 
 def out_root(env=os.environ) -> Path:
@@ -288,6 +299,19 @@ def build_actions(store, account: str | None, d: str | None, now: datetime, guar
         return envelope("failed", now, as_of=d, reason=actions.FAILED, source=ACTIONS_SOURCE), type(e).__name__
 
 
+def build_review(store, account: str | None, d: str | None, now: datetime, attribution: Callable | None = None) -> tuple[dict, str | None]:
+    """review_attribution.json 的内容和失败时的异常类型（C14）。只有比例和恒等式通过与否；不写事件。出错不拖累前面几样。"""
+    if account is None:
+        return envelope("missing", now, reason=NO_DB, source=REVIEW_SOURCE), None
+    try:
+        attr = (attribution or review_attr.default_attribution)(store, account, d)
+        page, notes = review_attr.build_page(attr)
+        review_attr.check_page(page)
+    except Exception as e:  # noqa: BLE001  只留类型：消息里可能带持仓内容
+        return envelope("failed", now, as_of=d, reason=review_attr.FAILED, source=REVIEW_SOURCE), type(e).__name__
+    return envelope("ok", now, as_of=page["as_of"], source=REVIEW_SOURCE, data={"page": page, "notes": notes}), None
+
+
 def build_amounts(diag: dict, page: dict, now: datetime) -> tuple[dict, str | None]:
     """金额版的文件内容和失败时的异常类型。金额版出错不拖累比例版：这一版的金额版是 failed，比例版照常（docs 9.5）。"""
     try:
@@ -297,8 +321,9 @@ def build_amounts(diag: dict, page: dict, now: datetime) -> tuple[dict, str | No
     return envelope("ok", now, as_of=page["as_of"], data=data, source=AMOUNTS_SOURCE), None
 
 
-def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=None, diagnose=None, account: str | None = None) -> tuple[int, dict]:
-    """返回 (退出码, 一行状态)。open_store、diagnose 只给测试换成假的。"""
+def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=None, diagnose=None, account: str | None = None,
+        attribution: Callable | None = None) -> tuple[int, dict]:
+    """返回 (退出码, 一行状态)。open_store、diagnose、attribution 只给测试换成假的。"""
     if not enabled(env):
         return RC_OK, {"status": "disabled", "published": False}             # 开关没开：什么都不打开
     try:
@@ -310,6 +335,8 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
     cleanup_err = _clean_amounts(d, keep_file=with_amounts)              # 临时文件每次都清；开关关了连金额版一起删（docs 9.1）
     with_actions = actions_enabled(env)
     actions_cleanup = _clean_amounts(d, keep_file=with_actions, name=ACTIONS_FILE)      # 持仓行为同样（C13）
+    with_review = review_enabled(env)
+    review_cleanup = _clean_amounts(d, keep_file=with_review, name=REVIEW_FILE)         # 复盘归因同样（C14）
     # 是否产出金额在打开持仓库之前就定下（W23.3 第 4 条）：进程不可转储才产出（W23.1 第 1 条）。定为不产出之后，金额版一律 failed
     produce = with_amounts and _harden()
     try:
@@ -358,6 +385,17 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
             st["actions"] = xdoc["status"]
             if xerr:
                 st["actions_error"] = xerr
+        if with_review:                                                   # 复盘归因（C14）：前面几样都写完之后才做
+            rdoc, rerr = build_review(store, acct, as_of, now, attribution)
+            try:
+                _write(d, REVIEW_FILE, _dump(rdoc))
+            except OSError as e:                                          # 写不成就删掉旧的，不留下对不上的一版
+                with contextlib.suppress(OSError):
+                    os.unlink(d / REVIEW_FILE)
+                rdoc, rerr = {"status": "failed"}, type(e).__name__
+            st["review"] = rdoc["status"]
+            if rerr:
+                st["review_error"] = rerr
         rc = RC_OK
     except TaskError as e:
         st, rc = {"status": "refused", "published": False, "reason": str(e)}, RC_CONFIG
@@ -367,6 +405,8 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
         st["amounts_cleanup"] = cleanup_err
     if actions_cleanup:
         st["actions_cleanup"] = actions_cleanup
+    if review_cleanup:
+        st["review_cleanup"] = review_cleanup
     with contextlib.suppress(OSError):
         _write(d, "last_run.json", _dump({"at": iso(now), "rc": rc, **st}))
     return rc, st

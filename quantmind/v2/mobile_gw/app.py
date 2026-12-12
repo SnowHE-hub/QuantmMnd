@@ -142,6 +142,7 @@ PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")
 HOLDINGS_FILE = "holdings_ratio.json"
 AMOUNTS_FILE = "holdings_amounts.json"                   # 金额版（C12，裁决补充 D3'）：与比例版同一个目录，同样只在内存文件系统上
 ACTIONS_FILE = "actions.json"                            # 持仓行为（C13，D1 事后改动 30.5）：与比例版同一个目录，同样只在内存文件系统上
+REVIEW_FILE = "review_attribution.json"                  # 复盘归因的比例版（C14，D1 事后改动 31.3）：同上
 CAPABILITIES = "holdings_amounts=ha-1"                   # 能力标记：这个网关有金额版路由。有没有金额看那条路由的 status
 SIZE_HIDDEN_ROUTES = frozenset({"me/holdings_amounts"})  # 审计日志里不记字节数的路由：金额版的长度随金额的位数变
 core_dumps_off = nodump.is_off                           # 金额路由每次核对本进程不可转储（W23.1 第 1 条）；测试里换成假的
@@ -254,6 +255,7 @@ class Gateway:
             ("GET", re.compile(r"^/m/v1/me/holdings_ratio\.json$"), "me/holdings_ratio", self.h_holdings, "me"),
             ("GET", re.compile(r"^/m/v1/me/holdings_amounts\.json$"), "me/holdings_amounts", self.h_amounts, "me"),
             ("GET", re.compile(r"^/m/v1/me/holdings_actions\.json$"), "me/holdings_actions", self.h_actions, "me"),
+            ("GET", re.compile(r"^/m/v1/me/review_attribution\.json$"), "me/review_attribution", self.h_review, "me"),
             ("POST", re.compile(r"^/m/v1/owner/devices/(?P<device>d[0-9a-f]{12})/revoke$"), "owner/devices/revoke", self.h_revoke, "owner"),
         ]
 
@@ -447,6 +449,12 @@ class Gateway:
         原样读出，不算、不改、不缓存；只给站长。文件里没有股数、金额、成本和变化幅度。"""
         return self._memfs_file(dev, now, ACTIONS_FILE, "持仓行为", "这台电脑没有配置持仓目录",
                                 "持仓行为还没有生成：持仓行为的开关没开、任务没有跑成，或电脑重启后还没有重新生成")
+
+    def h_review(self, req, now, dev, m) -> Response:
+        """站长的复盘归因比例版（C14，D1 事后改动 31.3）：各组对当日盈亏的贡献占比和恒等式通过与否。与比例版同一个目录、同样的规矩：
+        原样读出，不算、不改、不缓存；只给站长。文件里没有金额、股数、本金。"""
+        return self._memfs_file(dev, now, REVIEW_FILE, "复盘归因", "这台电脑没有配置持仓目录",
+                                "复盘归因还没有生成：复盘归因的开关没开、任务没有跑成，或电脑重启后还没有重新生成")
 
     def _memfs_file(self, dev: dict, now: datetime, name: str, what: str, unconfigured: str, absent: str, *, need_nodump: bool = False) -> Response:
         """内存文件系统上的一个文件，原样发出。不满足任何一条规矩就是 200 加 missing，不发内容。
