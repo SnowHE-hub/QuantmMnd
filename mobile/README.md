@@ -376,6 +376,17 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 - **示例**：只有示例场景"含持仓金额"带金额，全是合成的，每一个数连同总市值都是同一个数字重复（66,666.66、22,222.22，总市值 88,888.88），页面上标"示例"；别的示例场景没有金额，今日页仍可截图。
 - **模拟器**：`check_c5.mjs` 加 `--amounts on|off`。`on` 时核对金额区并上了、`amounts.bin` 是密文、vault 之外的文件里没有金额版的字段名；`off` 时核对只显示比例、写明没有金额、没有 `amounts.bin`。`on` 时还核对 D16：今日页总市值默认是 `****`、打开不要求确认本人（H0），点眼睛之后要求确认、确认后显示（H0b），再点藏回去（H0c）；隐藏时 WebView 交给无障碍树的是读屏标签"金额已隐藏"而不是 `****`，脚本两种都认。还核对 D19：持仓页点眼睛藏起金额之后窗口仍带 SECURE（H1g）。`check_secure.mjs` 的示例场景"含持仓金额"：总市值默认藏着时可以截图，点眼睛显示之后禁止截图，再点藏回去又可以截图；同一场景的我的持仓显示着金额时禁止截图，点眼睛藏起来之后仍禁止截图（D19）。
 
+**昨天你做了什么（C13 持仓行为确认）**：依据后端 `v2/c13` 的预登记 `docs/v2/prereg/C13_holdings_actions.md`、`mobile_gateway.md` 6.6 节、`mobile_holdings.md` 第 10 节和 D1 事后改动 30。
+
+- **它是什么**：家里的电脑拿持仓库前一交易日和决策日两天的股数比方向，推出昨天每只票是买入、卖出还是未动。文件 `actions.json` 只有方向：没有股数、金额、成本、价格、变化幅度，也不分新建、加仓、清仓、减仓；未动的不出条目，只给只数。
+- **严格白名单**（`src/data/holdingsActions.ts`）：外层七个键（或网关 `missing` 答复的几个键）；`data` 恰好 `page, page_raw, view, items, recordable, notes`；`page` 恰好 `as_of, prev_date, format（act-1）, actions, unchanged`；每条恰好 `ticker, name, action（买入或卖出）, decision_date（等于 as_of）, basis`。多一个键、少一个键、动作写成别的、依据不是那一句、没按代码排序、`page_raw` 和 `page` 对不上、编号前缀和摘要对不上，整份拒收，原因里不带内容原文。
+- **今日页**：“需要你决定”区下面一节“昨天你做了什么”。每条一张卡、一句话（“你卖出了 示例丙（688593.SH）”），两个次按钮“确认”“不是我做的”，一个理由框（可不填）。文件里的依据句不上屏。三种状态：持仓库没有前一天的数据，写“还没有前一天的持仓，明天开始自动推出”；持仓服务不可用（没取到、持仓库没有建、电脑那一步失败），照写持仓服务给的原因；这一天全部记过，卡片收起成一行“已记 n 条”。没有买卖时写“昨天没有买卖”，有未动的写“另有 n 只没有变化”。
+- **理由**：先过客户端的金额样式检查（`findViolation`），有金额、股数、资金规模样式的不发，提示改一下；电脑那边的隐私闸再查一次。
+- **个人内容**：有买卖卡（包括收起后的那一行）时，今日页算显示着个人持仓的内容（`model.hasPersonal`），禁止截图、要确认本人（D19）；两道门没过时卡片不画，算进“有 n 项个人内容没显示”。`isSensitive` 和它的调用一字没改。
+- **记录**：请求是 `ActualActionRequest`（`src/contract/types.ts`，只增不改）：`did` 是确认或不是我做的，带 `act_type: 实际执行`、`derived: 由持仓变化推出`，可带 `note`，不带比例、证伪条件、信心。它**不进发件箱**：`src/data/recorder.ts` 和 `src/app/session.ts` 是设计分支不改的文件（S1，以客户端 c78aa62 为准），所以这一节直接调一次 `gateway.actActual`，没记上就在卡上写明原因，可以再点；离线时不发，写明联网后再记。
+- **现在只在示例里有**：示例场景“昨天的持仓行为”（数据日 11-25，买入示例乙、卖出示例丙、未动 1 只，名称和代码都是编的，代码旁有“示例”标签），模拟网关按用户链的规矩收“实际执行”。联网模式这一节不画：取 `GET /m/v1/me/holdings_actions.json` 要改 `session.ts`，联网的网关实现（`src/net`）也还没有 `actActual`，这两处是后续项。
+- **截图**：`docs/c13_today_yesterday_example.jpg`（示例数据，375 宽）。
+
 ### 今日页的字段从哪来
 
 今日页由客户端从几个文件拼出来，见 `src/data/today.ts` 顶部的清单。`me/today.json` 和 `me/decisions.json` 照后端 B3 的字段（`src/contract/types.ts` 的 `UsersToday`、`UsersDecisions`）。决策日志页读的就是同步下来的 `me/decisions.json`，没有示例数据：二乘二表 `summary` 现在恒为空，页面显示服务器写的 `summary_note`，不显示 0；另外写出时间窗、模式（主链加网关日志，或用户链）、没写完的批数、作废的批数，每条记录写明记在哪条链上。
