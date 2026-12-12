@@ -2179,3 +2179,15 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
    - 改法：把它从“整份文件照常导出”那条测试的反例表里拿出来，另写一条测试，断言隐私闸确实拦它（`amount_hit` 为真），同时断言号段表内的合格代码不被拦。D-1 的其余反例照旧当没有代码处理。
 3. **核对**：合并后，相关测试文件全量通过；`find_violation` 为 None。
 4. **留给最后一轮统一修的**：第四轮的 P3-R4-1 至 P3-R4-6，即繁体“圓”“塊”、更多金额用语、NFKC 和计数兜底、前缀写法 `SH600519`、K06 和 K10 的测试空白、证据目录和 prunable 的 worktree 记录。
+
+### 29.12 合并回归里发现的老问题：一条网关测试把 pytest 进程改成了不可转储（2026-12-12，纯文档，先于对应改动）
+
+1. **现象**：29 合入后，主控跑了全量回归（`tests/v2`，再加 `tests/test_nodump.py` 和 `tests/test_line_a_api_analytics.py`），结果是 5371 个通过、2 个失败。失败的两条都在 `tests/test_nodump.py`：`test_pytest_process_itself_stays_dumpable`、`test_health_reports_the_core_dump_state`。
+2. **原因**：主控在每条测试结束后检查一次进程状态，查到第一个让进程变成不可转储的是 `tests/v2/test_mobile_gw_transport.py::test_t7_cli_passes_allow_lan_to_serve`。
+   - 这条测试在 pytest 进程里直接调用网关的 `main()`，但没有把 `gwmain.harden` 换成替身。
+   - 网关的 `harden` 是 `nodump.disable`，不看 `QM_NODUMP`，所以 conftest 的夹具挡不住，进程真的执行了 `prctl(PR_SET_DUMPABLE, 0)`。
+   - 这是 29 之前就有的问题，29 没有改这两个文件。之前的回归只跑了部分测试，排在后面的 `test_nodump` 没有和它一起跑过。
+3. **改法**：只改测试。这条测试里把 `gwmain.harden` 换成 `lambda: True`，和同文件其他调用 `main()` 的测试一致。生产代码不改：网关绕过 `QM_NODUMP` 是有意的，入口一律关掉转储。
+4. **核对**：
+   - 改之前，这条测试和 `tests/test_nodump.py` 一起跑，失败 2 条；改之后全部通过。
+   - 改完再跑一次全量回归。
