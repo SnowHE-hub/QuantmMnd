@@ -2242,3 +2242,34 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 ### 30.7 测试
 
 见 `C13_holdings_actions.md` 第 6 节第 9、10 条。
+
+## 事后改动 31：C14 复盘页：`research/review.json` 有了内容，站长的归因比例版和它的网关路由（2026-12-13，纯文档，早于对应代码）
+
+**来由**：《C13–C17 开发规格与主控裁定 20261212》C14 节：把 B5 时恒为 missing 的 `research/review.json` 真正导出来，手机按方案 5.4 画复盘页；第四块（持仓盈亏归因）只给比例、只给站长。设计全文见 `docs/v2/prereg/C14_review_page.md`，与本节同一个提交。本节只写合同和包边界这一侧，**只增不改**。
+
+写本节时代码在 `85c94d5`（`v2/c13` 的末端）；这一节提交时没有任何 C14 代码。
+
+### 31.1 账本不变
+
+C14 不往账本写任何事件，不加页面名，不给任何行编号：复盘（含第四块）只是看，不是要记录的决定。`views.BATCH_PAGES`、`user_action` 的字段、`verify`、`verify_user` 一个字节都不改。
+
+### 31.2 合同：`research/review.json` 的内容
+
+- 文件名、外层结构、状态集合不变。原来它恒为 `missing`（原因常数 `NO_REVIEW`）；从 C14 起，当天有复盘产物时是 `ok`（或通用规则下的 `stale`），`data` 是 `C14_review_page.md` 第 3.1 节的 `rv-1`；没有产物时仍是 `missing`，原因换成“没有 <d> 的复盘产物：盘后复盘的公开部分这一天没有生成”；产物不对时是 `failed`。
+- 旧客户端：它只认 `missing`、对别的状态写“有内容但这一版还没有画”（手机 `Review.tsx` 现在的写法），不受影响。
+- 产物来源：`<数据根>/v2/postmarket/review/<d>.json`（`pr-1`），由新的一次性命令 `python -m quantmind.v2.postmarket.public` 生成。导出只读它，不导入复盘模块。
+
+### 31.3 合同：站长的归因比例版和网关路由
+
+- 新文件 `<QM_MOBILE_HOLDINGS_DIR>/users/u01/review_attribution.json`（`ra-1`，第 4 节），只在内存文件系统上，由站长持仓的一次性任务在新开关 `QM_MOBILE_HOLDINGS_REVIEW=1` 打开时写。只有比例（−1 到 1）、恒等式“通过 / 未通过”和缺价的只数，没有金额、股数、本金。
+- 新的只读路由 `GET /m/v1/me/review_attribution.json`：只给站长，规矩与比例版、持仓行为的路由完全相同（逐段不跟符号链接、按文件描述符核对属性、原样发出、`no-store`；文件不在时 200 加 `missing`）。审计日志照旧只有路由模板、状态码、字节数。
+
+### 31.4 包边界白名单（28.10–28.16）
+
+- `mobile_export/build.py` 的 `review_doc` 改为读 31.2 的产物、逐字段核对。用到的导入、内置名、模块属性、全局属性名，预计全在现有表里：**本节不新增任何一项**，`test_28_10_whitelists_are_exactly_what_the_package_uses` 原样通过。
+- 导出包仍然不导入 `quantmind.v2.postmarket` 的任何模块；新加一条测试断言源码里没有这个导入，并断言整包导入、跑完一次导出之后 `sys.modules` 里没有它。
+- 写代码时如果确实要新增表项，先在本节之后追加 31.5，逐项写名字和来自哪个文件、哪一行的用途，单独提交，再改表；每一项配一个“删掉它测试就红”的变异检查。
+
+### 31.5 测试
+
+见 `C14_review_page.md` 第 8 节。
