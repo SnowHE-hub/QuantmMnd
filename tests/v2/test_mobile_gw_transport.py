@@ -620,6 +620,7 @@ def test_t7_cli_passes_allow_lan_to_serve(monkeypatch, capsys):
         raise ValueError("测试停在这里")
     monkeypatch.setattr(gwmain, "config_from_env", lambda **k: None)
     monkeypatch.setattr(gwmain, "Gateway", lambda cfg: FakeGW())
+    monkeypatch.setattr(gwmain, "harden", lambda: True)          # D1 29.12：不让 pytest 进程本身变成不可转储
     monkeypatch.setattr(gwmain, "tune_malloc", lambda: None)
     monkeypatch.setattr(gwmain, "serve", fake_serve)
     assert gwmain.main(["serve", "--host", "192.168.1.20", "--tls-cert", "c", "--tls-key", "k"]) == 2
