@@ -1,0 +1,254 @@
+{
+ "_note": "C14 契约向量：后端 tests/v2/test_c14_review.py 的合成数据源（临时目录）经 postmarket.public.build → mobile_export.build.review_data、review_attr.build_page → task.envelope 生成；不是任何真实数据",
+ "date": "2026-11-06",
+ "data": {
+  "format": "rv-1",
+  "date": "2026-11-06",
+  "suggestions": {
+   "note": "重算版，不是当时展示的那一版",
+   "min_n": 20,
+   "horizons": [
+    {
+     "horizon_td": 1,
+     "decided": "2026-11-05",
+     "state": "ok",
+     "reason": null,
+     "blocks": [
+      {
+       "key": "diagnosis",
+       "title": "持仓诊断",
+       "hits": null,
+       "n": null,
+       "rate": null,
+       "state": "personal",
+       "reason": "持仓诊断按你本人的持仓算，不进共享的研究层"
+      },
+      {
+       "key": "premarket",
+       "title": "精选候选",
+       "hits": 15,
+       "n": 24,
+       "rate": 0.625,
+       "state": "ok",
+       "reason": null
+      },
+      {
+       "key": "formal",
+       "title": "纸面委托",
+       "hits": 2,
+       "n": 3,
+       "rate": null,
+       "state": "insufficient",
+       "reason": "样本 3，门槛 20，只给计数"
+      }
+     ]
+    },
+    {
+     "horizon_td": 5,
+     "decided": "2026-10-30",
+     "state": "ok",
+     "reason": null,
+     "blocks": [
+      {
+       "key": "diagnosis",
+       "title": "持仓诊断",
+       "hits": null,
+       "n": null,
+       "rate": null,
+       "state": "personal",
+       "reason": "持仓诊断按你本人的持仓算，不进共享的研究层"
+      },
+      {
+       "key": "premarket",
+       "title": "精选候选",
+       "hits": null,
+       "n": null,
+       "rate": null,
+       "state": "missing",
+       "reason": "那天的盘前候选重算不出来，这一项没有评价"
+      },
+      {
+       "key": "formal",
+       "title": "纸面委托",
+       "hits": null,
+       "n": null,
+       "rate": null,
+       "state": "empty",
+       "reason": "正式日报只有少数几天，这一项暂时是 0 条"
+      }
+     ]
+    }
+   ]
+  },
+  "signals": {
+   "decided": "2026-10-30",
+   "horizon_td": 5,
+   "min_n": 30,
+   "pillars": {
+    "state": "ok",
+    "reason": null,
+    "nearest_score_date": null,
+    "rows": [
+     {
+      "name": "综合（等权）",
+      "hits": 4,
+      "n": 8,
+      "rate": null,
+      "base_n": 40,
+      "base_rate": 0.5
+     },
+     {
+      "name": "基本面",
+      "hits": 4,
+      "n": 8,
+      "rate": null,
+      "base_n": 40,
+      "base_rate": 0.5
+     },
+     {
+      "name": "消息事件",
+      "hits": 4,
+      "n": 8,
+      "rate": null,
+      "base_n": 40,
+      "base_rate": 0.5
+     },
+     {
+      "name": "资金情绪",
+      "hits": 4,
+      "n": 8,
+      "rate": null,
+      "base_n": 40,
+      "base_rate": 0.5
+     },
+     {
+      "name": "量价波动",
+      "hits": 4,
+      "n": 8,
+      "rate": null,
+      "base_n": 40,
+      "base_rate": 0.5
+     }
+    ]
+   },
+   "rules": {
+    "state": "ok",
+    "reason": null,
+    "rows": [
+     {
+      "rule": "brain_caution",
+      "hits": 2,
+      "n": 3,
+      "rate": null
+     },
+     {
+      "rule": "veto_event",
+      "hits": 22,
+      "n": 40,
+      "rate": 0.55
+     }
+    ]
+   },
+   "roles": {
+    "state": "ok",
+    "reason": null,
+    "rows": [
+     {
+      "role": "A1",
+      "hits": 30,
+      "n": 35,
+      "rate": 0.8571428571428571
+     },
+     {
+      "role": "A2",
+      "hits": 2,
+      "n": 3,
+      "rate": null
+     }
+    ]
+   }
+  },
+  "market": {
+   "lookback_td": 20,
+   "indices": [
+    {
+     "code": "000001.SH",
+     "name": "上证指数",
+     "close": null,
+     "ret_1d": null,
+     "ret_nd": null
+    },
+    {
+     "code": "000300.SH",
+     "name": "沪深300",
+     "close": 4048.0,
+     "ret_1d": 0.04943153732082095,
+     "ret_nd": 0.9980039920159722
+    },
+    {
+     "code": "000905.SH",
+     "name": "中证500",
+     "close": null,
+     "ret_1d": null,
+     "ret_nd": null
+    },
+    {
+     "code": "000852.SH",
+     "name": "中证1000",
+     "close": null,
+     "ret_1d": null,
+     "ret_nd": null
+    },
+    {
+     "code": "932000.CSI",
+     "name": "中证2000",
+     "close": 2121.0,
+     "ret_1d": 1.0000000000000009,
+     "ret_nd": 1.0000000000000009
+    },
+    {
+     "code": "399006.SZ",
+     "name": "创业板指",
+     "close": null,
+     "ret_1d": null,
+     "ret_nd": null
+    }
+   ],
+   "breadth": {
+    "state": "ok",
+    "reason": null,
+    "n": 5000,
+    "up_pct": 60.0,
+    "above_ma20_pct": 40.0,
+    "above_ma60_pct": 30.0,
+    "new_high_20d": 10,
+    "new_low_20d": 20
+   },
+   "limits": {
+    "state": "ok",
+    "reason": null,
+    "limit_up": 2,
+    "limit_down": 1,
+    "suspended": 1,
+    "n": 3
+   },
+   "regime": {
+    "state": "ok",
+    "code": "range_rotation",
+    "name": "震荡轮动",
+    "days_in_state": 3
+   }
+  },
+  "watch": {
+   "next_session": "2026-11-09",
+   "window_end": "2026-11-13",
+   "regime": {
+    "state": "ok",
+    "code": "range_rotation",
+    "name": "震荡轮动",
+    "days_in_state": 3
+   },
+   "note": "和持仓有关的观察（止损距离、解禁、除权、定期报告）只在本机，不进共享的研究层"
+  }
+ }
+}

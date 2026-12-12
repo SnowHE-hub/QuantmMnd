@@ -30,7 +30,8 @@ import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
 import { buildToday, pendingCount } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
-import { exampleActions, exampleActualKnown, exampleAmounts, exampleHoldings } from './fixtures/b5'
+import { exampleActions, exampleActualKnown, exampleAmounts, exampleAttribution, exampleHoldings } from './fixtures/b5'
+import { parseAttribution, type AttrDoc } from './data/review'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { nativeReminders, noReminders, type Reminders } from './native/reminders'
 import { Candidates } from './pages/Candidates'
@@ -40,6 +41,7 @@ import { Holdings } from './pages/Holdings'
 import { Pairing } from './pages/Pairing'
 import { Paper } from './pages/Paper'
 import { Reconcile } from './pages/Reconcile'
+import { Review } from './pages/Review'
 import { Scoreboard } from './pages/Scoreboard'
 import { StockDetail } from './pages/StockDetail'
 import { Settings, type Unfinished } from './pages/Settings'
@@ -52,6 +54,7 @@ import type { Platform, Unlocker } from './platform/types'
 import { hm, md, mdhm, parseTs, beijingMdhm } from './util/time'
 
 type Tab = 'today' | 'ledger' | 'decisions' | 'judge' | 'me' | 'probe'
+type TodaySub = 'todo' | 'candidates' | 'review'
 
 const TAB_ICON: Record<Tab, (p: { size?: number; strokeWidth?: number }) => ReactNode> = {
   today: IconToday,
@@ -85,6 +88,11 @@ export interface HoldingsInput {
    * 示例里别的场景，以及联网模式（取这份文件要改 session.ts，设计分支不改，列为后续项）
    */
   actions?: ActionsDoc | null
+  /**
+   * C14：站长的持仓盈亏归因比例版（已经过白名单核对）。不给（undefined）就不画复盘页的第四块：
+   * 示例里别的场景，以及联网模式（取这份文件要经网关新路由，要改 session.ts，设计分支不改，列进 C18）
+   */
+  review?: AttrDoc | null
 }
 
 /**
@@ -218,7 +226,7 @@ export function Shell({
   useEffect(() => {
     if (overAge || hold.overAge || hold.amountsOverAge) onOverAge?.()
   })
-  const [todaySub, setTodaySub] = useState<'todo' | 'candidates'>('todo')
+  const [todaySub, setTodaySub] = useState<TodaySub>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
   /** 打开着的个股详情（代码）；从候选进入 */
   const [stock, setStock] = useState<string | null>(null)
@@ -338,6 +346,7 @@ export function Shell({
     today: [
       { id: 'todo', text: '待办', testId: 'sub-todo' },
       { id: 'candidates', text: '候选', testId: 'sub-candidates' },
+      { id: 'review', text: '复盘', testId: 'sub-review' },
     ],
     ledger: [
       { id: 'paper', text: '纸面', testId: 'sub-paper' },
@@ -356,7 +365,7 @@ export function Shell({
   }
   const currentSub: Record<Tab, string> = { today: todaySub, ledger: ledgerSub, decisions: decSub, judge: 'board', me: meSub, probe: 'probe' }
   const selectSub = (id: string) => {
-    if (tab === 'today') setTodaySub(id as 'todo' | 'candidates')
+    if (tab === 'today') setTodaySub(id as TodaySub)
     else if (tab === 'ledger') setLedgerSub(id as 'paper' | 'holdings')
     else if (tab === 'decisions') setDecSub(id as 'log' | 'reconcile')
     else if (tab === 'me') setMeSub(id as 'health' | 'settings')
@@ -405,6 +414,10 @@ export function Shell({
             <div key={todaySub} className="page-in">
             {skel ?? (todaySub === 'todo' ? (
               <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} actual={actual} />
+            ) : todaySub === 'review' ? (
+              // C14：上面那一行（sensitive）是 S2 冻结的，复盘子页不进禁截图和解锁门。所以第四块（站长的归因）只在示例模式里画（Review 自己判断），
+              // 真实的归因要等 C18 联网取到、主控裁定怎么进门之后才画
+              <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} attr={hold.review} secure={gate} />
             ) : (
               <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} />
             ))}
@@ -552,6 +565,8 @@ export function Shell({
 
 /** C13：带持仓行为示例的场景 */
 const ACTIONS_SCENARIO = 'actions'
+/** C14：带持仓盈亏归因示例的场景 */
+const REVIEW_SCENARIO = 'review'
 
 function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenarioId: string; onScenario: (id: string) => void; hasProbe: boolean; initialTab: Tab }) {
   const sc = scenarioById(scenarioId)
@@ -595,6 +610,9 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     // C13：只有"昨天的持仓行为"这个场景带持仓行为（合成的，名称是"示例××"）；别的场景不画这一节
     const x = sc.id === ACTIONS_SCENARIO && d ? parseActions(exampleActions(d, sc.now)) : null
     const acts = x && x.ok ? x.doc : undefined
+    // C14：只有"复盘（含归因示例）"这个场景带归因（合成的，组名是"示例××"）；别的场景复盘页不画第四块
+    const r = sc.id === REVIEW_SCENARIO && d ? parseAttribution(exampleAttribution(d, sc.now)) : null
+    const attr = r && r.ok ? r.doc : undefined
     return (): HoldingsInput => ({
       doc: revoked ? null : doc,
       note: null,
@@ -603,6 +621,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       amountsNote: null,
       amountsOverAge: false,
       ...(acts !== undefined ? { actions: revoked ? null : acts } : {}),
+      ...(attr !== undefined ? { review: revoked ? null : attr } : {}),
     })
   }, [sc, revoked])
 

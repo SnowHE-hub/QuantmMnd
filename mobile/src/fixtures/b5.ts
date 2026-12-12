@@ -205,7 +205,142 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
       cell_note: '“未运行”只说明运行记录里没有这一天，说明不了原因（关机、补跑没有发生等），所以不写成“关机”',
     }),
   )
-  put('research', 'review.json', env('missing', null, E, gen, null, '复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算'))
+  // C14：复盘的公开部分（rv-1）。数字全是编的，指数名是"示例指数甲"一类
+  put('research', 'review.json', e('ok', exampleReview(D), null, ['重算版']))
+}
+
+/** 示例数据日 d 往前第 k 个交易日 */
+function backDays(d: string, k: number): string {
+  let x = d
+  for (let i = 0; i < k; i++) x = prevExampleDay(x)
+  return x
+}
+
+const ratio = (hits: number, n: number, minN: number) => (n >= minN && n > 0 ? hits / n : null)
+const cnt = (hits: number, n: number, minN: number) => ({ hits, n, rate: ratio(hits, n, minN) })
+const block = (key: string, title: string, hits: number, n: number, minN: number) => {
+  const rate = ratio(hits, n, minN)
+  return { key, title, hits, n, rate, state: rate === null ? 'insufficient' : 'ok', reason: rate === null ? `样本 ${n}，门槛 ${minN}，只给计数` : null }
+}
+
+/**
+ * C14：示例的复盘公开部分（rv-1）。形状照后端 mobile_export/build.py 的 review_data；数字是编的。
+ * 第一块：持有 1 日的精选候选 24 只算对 15（到门槛，给命中率）、纸面委托 3 笔算对 2（不到门槛，只给计数）；
+ * 持有 5 日那一期委托评价为空、盘前候选重算不出来。第二块的综合（等权）样本 8，不到门槛。
+ */
+export function exampleReview(D: string): J {
+  const S = 20
+  const H = 30
+  const regime = { state: 'ok', code: 'range_rotation', name: '震荡轮动', days_in_state: 3 }
+  return {
+    format: 'rv-1',
+    date: D,
+    suggestions: {
+      note: '重算版，不是当时展示的那一版',
+      min_n: S,
+      horizons: [
+        {
+          horizon_td: 1,
+          decided: backDays(D, 1),
+          state: 'ok',
+          reason: null,
+          blocks: [
+            { key: 'diagnosis', title: '持仓诊断', hits: null, n: null, rate: null, state: 'personal', reason: '持仓诊断按你本人的持仓算，不进共享的研究层' },
+            block('premarket', '精选候选', 15, 24, S),
+            block('formal', '纸面委托', 2, 3, S),
+          ],
+        },
+        {
+          horizon_td: 5,
+          decided: backDays(D, 5),
+          state: 'ok',
+          reason: null,
+          blocks: [
+            { key: 'diagnosis', title: '持仓诊断', hits: null, n: null, rate: null, state: 'personal', reason: '持仓诊断按你本人的持仓算，不进共享的研究层' },
+            { key: 'premarket', title: '精选候选', hits: null, n: null, rate: null, state: 'missing', reason: '那天的盘前候选重算不出来，这一项没有评价' },
+            { key: 'formal', title: '纸面委托', hits: null, n: null, rate: null, state: 'empty', reason: '正式日报只有少数几天，这一项暂时是 0 条' },
+          ],
+        },
+      ],
+    },
+    signals: {
+      decided: backDays(D, 5),
+      horizon_td: 5,
+      min_n: H,
+      pillars: {
+        state: 'ok',
+        reason: null,
+        nearest_score_date: null,
+        rows: [
+          { name: '综合（等权）', ...cnt(4, 8, H), base_n: 40, base_rate: 0.5 },
+          { name: '基本面', ...cnt(5, 8, H), base_n: 40, base_rate: 0.5 },
+          { name: '消息事件', ...cnt(3, 8, H), base_n: 40, base_rate: 0.5 },
+          { name: '资金情绪', ...cnt(4, 8, H), base_n: 40, base_rate: 0.5 },
+          { name: '量价波动', ...cnt(2, 8, H), base_n: 40, base_rate: 0.5 },
+        ],
+      },
+      rules: { state: 'ok', reason: null, rows: [{ rule: 'brain_caution', ...cnt(2, 3, H) }, { rule: 'veto_event', ...cnt(22, 40, H) }] },
+      roles: { state: 'ok', reason: null, rows: [{ role: 'A1', ...cnt(30, 35, H) }, { role: 'A2', ...cnt(2, 3, H) }] },
+    },
+    market: {
+      lookback_td: 20,
+      indices: [
+        { code: '900901.SH', name: '示例指数甲', close: 4048.0, ret_1d: 0.05, ret_nd: 1.0 },
+        { code: '900902.SZ', name: '示例指数乙', close: 2121.0, ret_1d: 1.0, ret_nd: -0.42 },
+        { code: '900903.SH', name: '示例指数丙', close: null, ret_1d: null, ret_nd: null },
+      ],
+      breadth: { state: 'ok', reason: null, n: 5000, up_pct: 60, above_ma20_pct: 40, above_ma60_pct: 30, new_high_20d: 10, new_low_20d: 20 },
+      limits: { state: 'ok', reason: null, limit_up: 42, limit_down: 7, suspended: 3, n: 5000 },
+      regime,
+    },
+    watch: { next_session: nextExampleDay(D), window_end: nextExampleDay(nextExampleDay(nextExampleDay(nextExampleDay(nextExampleDay(D))))), regime, note: '和持仓有关的观察（止损距离、解禁、除权、定期报告）只在本机，不进共享的研究层' },
+  } as J
+}
+
+/** 示例数据日后面第一个交易日 */
+function nextExampleDay(d: string): string {
+  const i = DAYS.indexOf(d)
+  if (i >= 0 && i + 1 < DAYS.length) return DAYS[i + 1]
+  const t = new Date(`${d}T00:00:00Z`)
+  do t.setUTCDate(t.getUTCDate() + 1)
+  while (t.getUTCDay() === 0 || t.getUTCDay() === 6)
+  return t.toISOString().slice(0, 10)
+}
+
+/**
+ * C14：示例的持仓盈亏归因比例版（ra-1）。组名用示例持仓的"示例××"，占比是编的；没有任何金额。
+ * 每种分组的占比绝对值之和是 1（和后端的分母"各组当日盈亏绝对值之和"一致）。
+ */
+export function exampleAttribution(asOf: string, gen: string): string {
+  const page = {
+    as_of: asOf,
+    basis: '贡献占比 = 该组当日盈亏 ÷ 各组当日盈亏绝对值之和',
+    format: 'ra-1',
+    groups: {
+      by_board: [
+        { contrib: 0.25, group: '主板' },
+        { contrib: -0.5, group: '创业板' },
+        { contrib: 0.25, group: '科创板' },
+      ],
+      by_pillar: [
+        { contrib: 0.75, group: '综合分 Q5/5' },
+        { contrib: -0.25, group: '—（不在研究池评分里）' },
+      ],
+      by_style: [
+        { contrib: 0.5, group: '低波动' },
+        { contrib: -0.5, group: '高波动' },
+      ],
+      by_ticker: [
+        { contrib: -0.5, group: '示例乙（301297.SZ）' },
+        { contrib: 0.25, group: '示例甲（605168.SH）' },
+        { contrib: 0.25, group: '示例丙（688593.SH）' },
+      ],
+    },
+    identity: '通过',
+    n_missing: 0,
+    prev_date: prevExampleDay(asOf),
+  }
+  return JSON.stringify({ as_of: asOf, data: { notes: [], page }, generated_at: gen, reason: null, schema_version: 1, source: '站长持仓的一次性任务（复盘归因，ra-1）', status: 'ok' })
 }
 
 /** 示例里的持仓比例版。代码是常见格式的编号，名称是编的，不是任何人的持仓 */

@@ -1081,9 +1081,10 @@ describe('C5：联网模式下的新页面', () => {
     fireEvent.click(screen.getByTestId('sub-reconcile'))
     expect(screen.getAllByTestId('cell')).toHaveLength(20)
     tab('今日')
-    // 设计第二轮：今日页的「复盘」子页取消了（没实现的不占位）；复盘组件本身的缺失态仍由 c5.test.tsx 核对
-    expect(screen.queryByTestId('sub-review')).toBeNull()
-    expect(screen.getByTestId('topbar').textContent).not.toContain('复盘')
+    // C14：今日页的「复盘」子页加回。联网模式下第四块（站长的归因）不画：取它要经网关新路由，列进 C18
+    fireEvent.click(screen.getByTestId('sub-review'))
+    expect(screen.getByTestId('review')).toBeTruthy()
+    expect(screen.queryByTestId('rv-attr')).toBeNull()
   })
 })
 

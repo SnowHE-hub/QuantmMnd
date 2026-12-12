@@ -10,7 +10,7 @@ import type { Bundle } from '../src/data/snapshot'
 import { stockFileOf, stockIndex } from '../src/data/stocks'
 import { EXAMPLE } from '../src/fixtures'
 import { exampleHoldings } from '../src/fixtures/b5'
-import { makeBundle, patchFile, withFile } from '../src/fixtures/build'
+import { env, makeBundle, patchFile, withFile } from '../src/fixtures/build'
 import { Candidates } from '../src/pages/Candidates'
 import { Holdings } from '../src/pages/Holdings'
 import { Reconcile } from '../src/pages/Reconcile'
@@ -351,12 +351,15 @@ describe('系统承诺对账', () => {
 })
 
 describe('复盘', () => {
-  it('恒为缺失：如实写原因，不编内容', () => {
-    render(<Review {...props(OK)} />)
+  it('缺失：如实写原因，不编内容（C14 起用缺失的快照核对；示例快照里是合成的 rv-1）', () => {
+    const why = `没有 ${P} 的复盘产物：盘后复盘的公开部分这一天没有生成`
+    const b = withFile(OK, `${P}/research/review.json`, JSON.stringify(env('missing', null, P, '2026-11-26T03:31:40+08:00', null, why)))
+    render(<Review {...props(b)} />)
     expect(screen.getByTestId('review').dataset.view).toBe('missing')
+    expect(screen.queryByTestId('rv-h1')).toBeNull()
     // 设计第二轮：电脑写的原因收进弹层；页面上不编内容
     fireEvent.click(screen.getByTestId('error-raw'))
-    expect(screen.getByTestId('error-raw-sheet').textContent).toContain('复盘没有导出：复盘是桌面接口收到请求时现算的')
+    expect(screen.getByTestId('error-raw-sheet').textContent).toContain(why)
   })
 })
 

@@ -222,11 +222,11 @@ describe('W3、W4、W5、W7、W8', () => {
     })
   })
 
-  it('W4：今日页没有"复盘"子页；决策日志没有"过程乘结果"', async () => {
+  it('W4：今日页的"复盘"子页（C14 做出来了才加回）；决策日志没有"过程乘结果"', async () => {
     render(<App />)
-    // 今日页没有"复盘"子页；决策日志没有"过程乘结果"
-    expect(screen.queryByTestId('sub-review')).toBeNull()
-    expect(screen.getByTestId('topbar').textContent).toBe('待办候选')
+    // 规格原则 5"做出来再加"：C14 做出来了，今日页有"复盘"子页；决策日志没有"过程乘结果"
+    expect(screen.getByTestId('sub-review')).toBeTruthy()
+    expect(screen.getByTestId('topbar').textContent).toBe('待办候选复盘')
     await go('记录', 'sub-log')
     expect(screen.getByTestId('decisions').textContent).not.toContain('过程乘结果')
     expect(screen.queryByTestId('decision-summary')).toBeNull()
@@ -401,7 +401,7 @@ describe('L1、L3、L4、L8、L9', () => {
       ['judge', '记分'],
       ['me', '我'],
     ])
-    const want: Record<string, string> = { 今日: '待办候选', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌', 我: '系统健康设置' }
+    const want: Record<string, string> = { 今日: '待办候选复盘', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌', 我: '系统健康设置' }
     for (const [t, text] of Object.entries(want)) {
       tab(t)
       await settle()

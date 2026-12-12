@@ -275,12 +275,11 @@ describe('C10.1 审美建议（Judge 第 8 节）', () => {
       .filter((b) => ['照做', '不照做', '部分照做'].includes(b.textContent ?? ''))
     expect(three).toHaveLength(3)
     for (const b of three) expect(b.className).toContain('min-h-11')
-    // 设计第二轮：页面切换由顶栏标题承担（不再有分段控件，"复盘"子页按规格 4.0 取消）；每个标题的可点区域不小于 44×44
-    for (const b of ['sub-todo', 'sub-candidates']) {
+    // 设计第二轮：页面切换由顶栏标题承担（不再有分段控件）；每个标题的可点区域不小于 44×44。C14 起"复盘"子页做出来了，加回
+    for (const b of ['sub-todo', 'sub-candidates', 'sub-review']) {
       expect(screen.getByTestId(b).className).toContain('min-h-11')
       expect(screen.getByTestId(b).className).toContain('min-w-11')
     }
-    expect(screen.queryByTestId('sub-review')).toBeNull()
     expect(screen.getByTestId('status-btn').className).toMatch(/min-h-11.*min-w-11/)
     expect(within(card).getByTestId('card-collapse').className).toMatch(/min-h-11.*min-w-11/)
     fireEvent.click(three[2])

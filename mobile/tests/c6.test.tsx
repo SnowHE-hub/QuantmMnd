@@ -187,8 +187,9 @@ describe('Judge C5 I-6：每一页顶上都有"没记成的记录"提示（个�
     fireEvent.click(screen.getAllByTestId('candidate')[0])
     look('个股详情')
     fireEvent.click(screen.getByTestId('stock-back'))
-    // 设计第二轮：今日页的"复盘"子页取消了（没实现的不占位），少看一页
-    expect(screen.queryByTestId('sub-review')).toBeNull()
+    // C14：今日页的"复盘"子页做出来了，加回来看这一页
+    fireEvent.click(screen.getByTestId('sub-review'))
+    look('今日·复盘')
     tab('持仓')
     look('账本·纸面')
     fireEvent.click(screen.getByTestId('sub-holdings'))
@@ -204,6 +205,6 @@ describe('Judge C5 I-6：每一页顶上都有"没记成的记录"提示（个�
     fireEvent.click(screen.getByTestId('me-settings'))
     look('我·设置')
     expect(Object.entries(seen).filter(([, v]) => !v)).toEqual([])
-    expect(Object.keys(seen)).toHaveLength(10)
+    expect(Object.keys(seen)).toHaveLength(11)
   })
 })
