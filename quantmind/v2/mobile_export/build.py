@@ -91,6 +91,9 @@ class Ctx:
     dropped: list = field(default_factory=list)      # 白名单丢掉的字段（只有位置和键名）
     user: dict | None = None                         # 站长自己的链 users/u01/（增补 W）；没有这条链时是 None
     log_start: str | None = None                     # cron.log 第一行的日期（悉尼）：对账里“未知”的下限
+    chart_errors: list = field(default_factory=list)  # 图表序列出错的清单（只有异常类型名）：只给导出日志，不进任何导出文件（S1 增补 D1）
+    export_errors: list = field(default_factory=list)  # 导出别处出错的清单（只有异常类型名），去处同上（S1 增补 E2）
+    ledger_checked_cache: dict | None = None          # ledger_status 查过类型和形状的那一份（S1 增补 H1）：三处共用，错误只记一次
 
     @property
     def gen(self) -> str:
@@ -119,8 +122,9 @@ def make_ctx(paths: src.Paths, cal: Calendar, now: datetime, data_date: str | No
         ctx.user = src.read_chain(paths.ledger_dir / "users" / us.OWNER)
     try:
         ctx.regime = src.regime_day(paths, d)
-    except Exception as ex:  # noqa: BLE001  读坏了的文件不能挡住其余的导出；只记类型，不记内容
+    except Exception as ex:  # noqa: BLE001  读坏了的文件不能挡住其余的导出；只记类型，不记内容；类型名只进导出日志（S1 增补 E2）
         ctx.regime_error = type(ex).__name__
+        ctx.export_errors.append("态势标签 " + type(ex).__name__)
     return ctx
 
 
@@ -176,23 +180,124 @@ def _quota(st: dict | None) -> dict | None:
             "cap_stopped": bool(st.get("cap_stop")), "breach": bool(st.get("breach"))}
 
 
+# 冻结任务（decision_ledger/freeze.py）会写的已知原因（S1 增补 F1）。整句匹配才原样显示；别的（异常的类型名和消息、路径、旧措辞……）
+# 一律换成下面两句固定的人话之一，原文不下发；这是白名单，不是“像不像异常”的黑名单
+_DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+FREEZE_REASONS = tuple(re.compile(p) for p in (
+    rf"\A没有 formal/{_DAY}/report\.json（当天正式日报没生成）\Z",
+    rf"\Areport\.json 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z",
+    rf"\A没有 {_DAY} 的否决表\Z",
+    rf"\A没有 research/daily/{_DAY}/brain_memo\.json（大脑当天没有运行）\Z",
+    rf"\A没有 {_DAY} 的四维评分，盘前计划生成不了候选\Z",
+    rf"\A{_DAY} 既没有态势标注也没有四维评分\Z",
+    rf"\A没有 formal/{_DAY}/report\.json，无法确定纸面账户\Z"))
+FREEZE_NO_REGIME = "盘前计划还没有当日态势"            # 原句后面跟着计划里的备注，备注不可控：只显示这半句
+FREEZE_ERROR = "这一段冻结时出了错，详情见电脑上的日志"
+FREEZE_OTHER = "这一段没有冻结，原因见电脑上的日志"
+# 大脑备忘取自 Claude 根时那一句带根名（freeze.py 写 pk.root.name）。根名位先整句取出来，再只认已知的根名（S1 增补 G1）：
+# 导出配置的 Claude 根、和 research_root 按主根推出的缺省 Claude 根。不用字符类放行任意“像名字”的串
+_BRAIN_AS_OF = re.compile(rf"\Abrain_memo(?:（(?P<root>[^（）]{{1,80}}) 根）)? 的 as_of 是 (?:{_DAY}|None)，不是 {_DAY}\Z")
+_EXC_HEAD = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]{0,60}):")      # freeze.py 出错时写“类型名: 消息”
+_SECTION_KEY = re.compile(r"\A[a-z_]{1,20}\Z")
+
+
+def known_claude_root_names(ctx: Ctx) -> set[str]:
+    """冻结记录里可能出现的研究根名：导出配置的 Claude 根，和按主根推出的缺省 Claude 根（research_root.claude_root）。"""
+    return {ctx.paths.research_claude.name, ctx.paths.default_claude.name}          # 增补 I：缺省根经 Paths 取
+
+
+def freeze_reason(ctx: Ctx, section, text):
+    """status.json 里一段的冻结原因 → 导出里显示的原因（S1 增补 F1）。不在已知句子里的，原文只记类型名进 ctx.export_errors。"""
+    if text is None:
+        return None
+    if isinstance(text, str):
+        if any(p.match(text) for p in FREEZE_REASONS):
+            return text
+        b = _BRAIN_AS_OF.match(text)
+        if b and (b.group("root") is None or b.group("root") in known_claude_root_names(ctx)):
+            return text
+        if text.startswith(FREEZE_NO_REGIME + "："):
+            return FREEZE_NO_REGIME
+    m = _EXC_HEAD.match(text) if isinstance(text, str) else None
+    name = section if isinstance(section, str) and _SECTION_KEY.match(section) else "某段"
+    ctx.export_errors.append("账本冻结 " + name + " " + (m.group(1) if m else "原因不在已知句子里"))
+    return FREEZE_ERROR if m else FREEZE_OTHER
+
+
+# status.json 里 ledger_step 抄过来的其余字段：逐个查类型和形状（S1 增补 G3）。不合规就写成空，记进 export_errors，不抄原文
+_DAY_ONLY = re.compile(rf"\A{_DAY}\Z")
+_ISO_TIME = re.compile(rf"\A{_DAY}T[0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}(?:\.[0-9]{{1,6}})?(?:Z|[+-][0-9]{{2}}:[0-9]{{2}})\Z")
+LEDGER_STATUS_BAD = "账本的状态文件格式不对，详情见电脑上的日志"
+
+
+def _count_ok(v) -> bool:
+    return type(v) is int and 0 <= v <= 1000
+
+
+def _flag_ok(v) -> bool:
+    return isinstance(v, bool)
+
+
+def _shape(ctx: Ctx, field_name: str, v, ok):
+    """v 是空、或者过得了 ok：原样返回；否则返回空，记一条“账本状态 <字段> 格式不对”（字段名是代码里的常数）。"""
+    if v is None or ok(v):
+        return v
+    ctx.export_errors.append("账本状态 " + field_name + " 格式不对")
+    return None
+
+
+def ledger_checked(ctx: Ctx, st: dict) -> dict:
+    """status.json 的字段查过类型和形状的那一份（增补 G3，H1 抽出）。st 就是 ctx.ledger_status 时缓存在 ctx 上：
+    ledger_step、ledger_doc、users_today 三处共用，export_errors 里每个字段只记一次。"""
+    if st is ctx.ledger_status and ctx.ledger_checked_cache is not None:
+        return ctx.ledger_checked_cache
+    raw_secs = st.get("sections") if isinstance(st.get("sections"), dict) else {}
+    secs = {k: v if isinstance(v, dict) else {} for k, v in raw_secs.items()}
+    label = {k: k if isinstance(k, str) and _SECTION_KEY.match(k) else "某段" for k in secs}           # 段名显示前也查一遍
+    shown = {k: freeze_reason(ctx, label[k], v.get("reason")) for k, v in secs.items()}          # 两处（reason、detail）用同一份
+    day = _shape(ctx, "decision_date", st.get("decision_date"), lambda x: isinstance(x, str) and bool(_DAY_ONLY.match(x)))
+    n_ok, n_sec = _shape(ctx, "n_ok", st.get("n_ok"), _count_ok), _shape(ctx, "n_sections", st.get("n_sections"), _count_ok)
+    top_bad = (st.get("decision_date") is not None and day is None) or (st.get("n_ok") is not None and n_ok is None) or (
+        st.get("n_sections") is not None and n_sec is None)
+    drift = st.get("drift") or []
+    drift = _shape(ctx, "drift", drift, lambda x: isinstance(x, list) and all(isinstance(s, str) and _SECTION_KEY.match(s) for s in x)) or []
+    chain = st.get("chain") if isinstance(st.get("chain"), dict) else {}
+    when = {k: _shape(ctx, "sections.at", v.get("at"), lambda x: isinstance(x, str) and bool(_ISO_TIME.match(x))) for k, v in secs.items()}
+    stat = {k: _shape(ctx, "sections.status", v.get("status"), lambda x: x in ("ok", "missing")) for k, v in secs.items()}
+    detail = {"decision_date": day, "n_ok": n_ok, "n_sections": n_sec, "drift": drift,
+              "any_backfilled": _shape(ctx, "any_backfilled", st.get("any_backfilled"), _flag_ok),
+              "verify_ok": _shape(ctx, "chain.verify_ok", chain.get("verify_ok"), _flag_ok),
+              "run_at": _shape(ctx, "run_at", st.get("run_at"), lambda x: isinstance(x, str) and bool(_ISO_TIME.match(x))),
+              "sections": {label[k]: {"status": stat[k], "at": when[k],
+                                      "backfilled": _shape(ctx, "sections.backfilled", v.get("backfilled"), _flag_ok),
+                                      "reconstructed": _shape(ctx, "sections.reconstructed", v.get("reconstructed"), _flag_ok),
+                                      "n_items": _shape(ctx, "sections.n_items", v.get("n_items"), _count_ok), "reason": shown[k]}
+                           for k, v in secs.items()}}
+    views = st.get("views") if isinstance(st.get("views"), dict) else {}
+    out = {"detail": detail, "top_bad": top_bad, "at": max((x for x in when.values() if x), default=None), "secs": secs, "label": label,
+           "shown": shown, "stat": stat, "views_n": _shape(ctx, "views.n", views.get("n"), lambda x: type(x) is int and 0 <= x <= 10**6)}
+    if st is ctx.ledger_status:
+        ctx.ledger_checked_cache = out
+    return out
+
+
 def ledger_step(ctx: Ctx, st: dict | None) -> dict:
     if st is None:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason="读不到账本的 status.json")
-    secs = st.get("sections") or {}
-    detail = {"decision_date": st.get("decision_date"), "n_ok": st.get("n_ok"), "n_sections": st.get("n_sections"), "drift": st.get("drift") or [],
-              "any_backfilled": st.get("any_backfilled"), "verify_ok": (st.get("chain") or {}).get("verify_ok"), "run_at": st.get("run_at"),
-              "sections": {k: {a: v.get(a) for a in ("status", "at", "backfilled", "reconstructed", "n_items", "reason")} for k, v in secs.items()}}
-    if st.get("decision_date") != ctx.d:
+    c = ledger_checked(ctx, st)
+    detail, top_bad, at, secs, label, shown, stat = c["detail"], c["top_bad"], c["at"], c["secs"], c["label"], c["shown"], c["stat"]
+    day, n_ok, n_sec = detail["decision_date"], detail["n_ok"], detail["n_sections"]
+    if top_bad:
+        return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason=LEDGER_STATUS_BAD, detail=detail)
+    if day != ctx.d:
         return _step(ctx, "ledger_freeze", "账本冻结", "missing", reason=f"账本还没有冻结 {ctx.d}（冻结在夜间生产之后单独运行）",
-                     last_available=st.get("decision_date"), detail=detail)
-    at = max((v["at"] for v in secs.values() if v.get("at")), default=None)
+                     last_available=day, detail=detail)
     if detail["verify_ok"] is False:
         return _step(ctx, "ledger_freeze", "账本冻结", "failed", arrived_at=at, reason="账本自己的链校验没有通过", detail=detail)
-    bad = sorted(k for k, v in secs.items() if v.get("status") != "ok")
-    if not st.get("all_ok"):
-        why = "；".join(f"{k}：{secs[k].get('reason') or '未冻结'}" for k in bad) or "有段没有冻结"
-        return _step(ctx, "ledger_freeze", "账本冻结", "missing", arrived_at=at, reason=f"{st.get('n_ok')}/{st.get('n_sections')} 段冻结。{why}", detail=detail)
+    bad = sorted(k for k in secs if stat[k] != "ok")
+    if st.get("all_ok") is not True or bad:
+        why = "；".join(f"{label[k]}：{shown[k] or '未冻结'}" for k in bad) or "有段没有冻结"
+        return _step(ctx, "ledger_freeze", "账本冻结", "missing", arrived_at=at, reason=f"{n_ok}/{n_sec} 段冻结。{why}", detail=detail)
     return _step(ctx, "ledger_freeze", "账本冻结", "ok", arrived_at=at, detail=detail)
 
 
@@ -249,7 +354,7 @@ def health(ctx: Ctx) -> dict:
                            reason=None if ok else f"有步骤出错：{'、'.join(bad) or '总退出码不是 0'}", detail={"rc": man.get("rc"), "steps": rcs, "n_manifests": len(ms)}))
 
     if ctx.regime_error:
-        steps.append(_step(ctx, "regime", "市场态势", "failed", reason=f"读取态势标签出错（{ctx.regime_error}）"))
+        steps.append(_step(ctx, "regime", "市场态势", "failed", reason=REGIME_ERROR))
     elif ctx.regime is None:
         steps.append(_step(ctx, "regime", "市场态势", "missing", reason="没有当日的态势标签"))
     else:
@@ -298,11 +403,12 @@ def ledger_doc(ctx: Ctx) -> dict:
     if not ch["exists"]:
         return ctx.env("missing", "决策账本主链", reason="没有账本链文件")
     rows = ch["rows"]
-    st = ctx.ledger_status or {}
+    chk = ledger_checked(ctx, ctx.ledger_status) if ctx.ledger_status is not None else None      # 增补 H1：只用查过的值
     data = {"n": len(rows), "head": rows[-1]["hash"] if rows else None, "head_recorded_at": rows[-1]["recorded_at"] if rows else None,
             "by_kind": dict(Counter(r.get("kind") for r in rows)), "hash_ok": ch["hash_ok"], "errors": ch["errors"][:5], "partial_tail": ch["partial_tail"],
             "n_drift": sum(r.get("kind") == "drift" for r in rows), "n_user_action": sum(r.get("kind") == "user_action" for r in rows),
-            "status_verify_ok": (st.get("chain") or {}).get("verify_ok"), "status_run_at": st.get("run_at"), "views_n": (st.get("views") or {}).get("n")}
+            "status_verify_ok": chk and chk["detail"]["verify_ok"], "status_run_at": chk and chk["detail"]["run_at"],
+            "views_n": chk and chk["views_n"]}
     if not ch["hash_ok"]:
         return ctx.env("failed", "决策账本主链", reason="账本链的哈希复核没有通过：" + "；".join(ch["errors"][:3]))
     if verify_failed(ctx):
@@ -315,7 +421,7 @@ def ledger_doc(ctx: Ctx) -> dict:
 
 def verify_failed(ctx: Ctx) -> bool:
     """账本自己的 verify 明确说不通过。没跑过（None）不算不通过。"""
-    return ((ctx.ledger_status or {}).get("chain") or {}).get("verify_ok") is False
+    return ctx.ledger_status is not None and ledger_checked(ctx, ctx.ledger_status)["detail"]["verify_ok"] is False
 
 
 # ---------------------------------------------------------------------------- 裁判层（judge/）
@@ -454,7 +560,7 @@ SRC_PILLARS = "当日的四维评分文件（夜间生产算好的，不是冻�
 COMPOSITE_NOTE = "四维合成分是等权占位，未经验证"
 DIRECTION_NOTE = "方向是常规解读，不是已验证的预测方向"
 NO_RAW_VALUE = "子项的原值没有导出：导出不读子项的单位表，分不出哪些原值是价位，所以一律只给子项分、方向和贡献"
-NO_PRICES = "走势没有导出：导出不读行情文件"
+NO_PRICES = "这只票的走势图这次没有生成，暂时不画"
 NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
 NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
 NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
@@ -554,6 +660,12 @@ def _split(v) -> list[str]:
     return [x for x in v.split(",") if x] if isinstance(v, str) else []
 
 
+# 出错时给人看的固定句子（S1 增补 E2）：ops/、research/ 都会原样显示在手机上，所以不带异常类型名和消息；类型名记进 ctx.export_errors
+PILLARS_ERROR = "四维评分文件读不出来，四维拆解暂时不显示"
+STOCK_ERROR = "这只股票的数据生成时出了错，暂时不显示；别的票不受影响"
+REGIME_ERROR = "读取态势标签时出了错，详情见电脑上的导出日志"
+
+
 def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
     """当日评分文件里这几只票的四维拆解。返回 {"status", "reason", "rows": {代码: 行}}。
 
@@ -571,8 +683,9 @@ def read_pillars(ctx: Ctx, tickers: list[str]) -> dict:
         import pandas as pd
         sc = pd.read_parquet(p, columns=cols)
         sc = sc.loc[[t for t in tickers if t in sc.index]]
-    except Exception as ex:  # noqa: BLE001  只记类型
-        return {"status": "failed", "reason": f"四维评分文件读不了（{type(ex).__name__}）", "rows": {}}
+    except Exception as ex:  # noqa: BLE001  只记类型，只进导出日志
+        ctx.export_errors.append("四维评分 " + type(ex).__name__)
+        return {"status": "failed", "reason": PILLARS_ERROR, "rows": {}}
     rows = {}
     for t, r in sc.iterrows():
         rec = {k: (None if v is None or (isinstance(v, float) and v != v) else v) for k, v in r.items()}
@@ -636,8 +749,9 @@ def stock_docs(ctx: Ctx, research: dict) -> dict:
     for t in sorted(by):
         try:
             doc, entry = _stock_doc(ctx, t, by[t], pil, system)
-        except Exception as ex:  # noqa: BLE001  一只票出错不能挡住别的票和整份快照（Judge B5 的 C1）；只记类型
-            doc = ctx.env("missing", SRC_FREEZE + "；" + SRC_PILLARS, reason=f"这只票的个股详情没有生成出来（{type(ex).__name__}），别的票不受影响")
+        except Exception as ex:  # noqa: BLE001  一只票出错不能挡住别的票和整份快照（Judge B5 的 C1）；只记类型，只进导出日志
+            ctx.export_errors.append("个股详情 " + t + " " + type(ex).__name__)
+            doc = ctx.env("missing", SRC_FREEZE + "；" + SRC_PILLARS, reason=STOCK_ERROR)
             entry = {"ticker": t, "name": None, "file": stock_file(t), "sections": [sec for sec, _c in by[t]], "has_pillars": False}
         out[stock_file(t)] = doc
         index.append(entry)
@@ -652,7 +766,8 @@ def _stock_doc(ctx: Ctx, t: str, cards: list, pil: dict, system: list) -> tuple[
     try:
         block, why, thin = _pillar_block(rec, pil)
     except PillarShapeError as ex:
-        block, why, thin = None, f"评分文件里这只票“{ex}”一维的驱动子项格式不对，四维拆解没有给出", []
+        dim = next((cn for cn in PILLAR_CN.values() if cn == str(ex)), "某")         # 只认四维的中文名，不照抄异常消息（S1 增补 E1）
+        block, why, thin = None, f"评分文件里这只票“{dim}”一维的驱动子项格式不对，四维拆解没有给出", []
         rec = None
     flags = [f for sec, c in cards if sec == "premarket" for f in (c["detail"].get("risk_flags") or [])]
     brain = [{"action": c["action"], "rationale": c["rationale"], "item_id": c["item_id"]} for sec, c in cards if sec == "brain"]
@@ -737,13 +852,14 @@ def users_today(ctx: Ctx, research: dict) -> dict:
     if veto["status"] in ("ok", "stale"):
         no_action.append({"text": f"否决命中 {veto['data']['n_items']} 条，已排除在候选之外", "hint": None})
     prod = production_state(ctx, ctx.d)
-    st = ctx.ledger_status or {}
-    frozen = st.get("n_ok") if st.get("decision_date") == ctx.d else 0
+    det = ledger_checked(ctx, ctx.ledger_status)["detail"] if ctx.ledger_status is not None else {}   # 增补 H1：只用查过的值
+    total = det.get("n_sections")
+    frozen = (det.get("n_ok") or 0) if det.get("decision_date") == ctx.d else 0
     if not items:
         if prod["arrived_at"]:
             empty.append(f"产物 {parse_ts(prod['arrived_at']).strftime('%m-%d %H:%M')} 到齐（北京时间）")
-        if st.get("n_sections"):
-            empty.append(f"账本冻结 {frozen}/{st['n_sections']} 段")
+        if total:
+            empty.append(f"账本冻结 {frozen}/{total} 段")
     bad = prod if prod["status"] != "ok" else (production_state(ctx, ctx.e) if ctx.d < ctx.e else None)
     done = [x["date"] for x in ctx.events or [] if x["kind"] == "done"]
     failure = None
@@ -752,7 +868,7 @@ def users_today(ctx: Ctx, research: dict) -> dict:
     data = {"decision_date": ctx.d, "items": items, "personal_cards": [],
             "personal_note": "个人持仓不在这个文件里；比例版由另一个任务生成，本阶段还没有",
             "system": {"artifacts_ready_at": prod["arrived_at"], "late": bool(prod["arrived_at"]) and parse_ts(prod["arrived_at"]) >= ctx.visible,
-                       "frozen_sections": frozen, "total_sections": st.get("n_sections")},
+                       "frozen_sections": frozen, "total_sections": total},
             "no_action": no_action, "empty_reasons": [] if items else empty, "failure": failure, "review": None}
     return ctx.env("ok", SRC_USER + "；夜间更新的完成标记", data=data,
                    notes=["recordable 是生成这份文件那一刻的判断；手机要拿卡片上的 act_deadline 再比一次"])
@@ -846,13 +962,18 @@ def users_decisions(ctx: Ctx) -> dict:
 
 
 def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
-    """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。"""
+    """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。图表序列出错的清单放在 ctx.chart_errors（只给导出日志）。"""
     research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
                      "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx)},
            "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
+    # 图表用的序列（S1）：只往已有文件里加可选字段；出错不影响宿主文件。出错清单只给导出日志（增补 D1）
+    from quantmind.v2.mobile_export import series
+
+    ctx.chart_errors = list(series.attach(ctx, raw) or [])
+    ctx.export_errors = series._capped(ctx.export_errors)
     trees: dict = {}
     blocked = []
     for t, docs in raw.items():

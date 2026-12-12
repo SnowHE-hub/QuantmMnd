@@ -171,7 +171,8 @@ def make_world(tmp: Path, *, freeze: bool = True) -> src.Paths:
         ok = {"status": "ok", "at": iso(FROZEN), "backfilled": False, "reconstructed": False, "n_items": 1}
         _w(led / "status.json", {"run_at": iso(FROZEN), "decision_date": D, "all_ok": False, "n_ok": 3, "n_sections": 4, "any_backfilled": False,
                                  "sections": {"paper_orders": ok, "veto": ok, "premarket": ok,
-                                              "brain": {"status": "missing", "at": iso(FROZEN), "reason": "大脑当天没有运行"}},
+                                              "brain": {"status": "missing", "at": iso(FROZEN),
+                                                        "reason": f"没有 research/daily/{D}/brain_memo.json（大脑当天没有运行）"}},     # freeze.py 的原句（S1 增补 F）
                                  "drift": ["premarket"], "chain": {"n": 5, "verify_ok": True}, "views": {"n": 0}})
     for p in (tmp / "prod").rglob("*"):
         if p.is_file():
@@ -976,6 +977,14 @@ def _usage(tree) -> dict:
             if isinstance(n.ctx, ast.Load) and n.id in names:
                 u["builtins"].add(n.id)
     return u
+
+
+# 28.16：S1（导出图表序列）合入时按实际用到的补齐，逐项来历见 D1 预登记 28.16。只增不减；28.10 的相等检查照旧。
+PKG_ALLOWED_IMPORTS = PKG_ALLOWED_IMPORTS | frozenset({"contextlib", "pyarrow", "pyarrow.compute", "pyarrow.parquet", "quantmind.v2.forward.paper_control", "quantmind.v2.mobile_export.series"})
+PKG_ALLOWED_BUILTINS = PKG_ALLOWED_BUILTINS | frozenset({"AttributeError", "IndexError", "TypeError", "abs", "all", "range", "zip"})
+for _m, _a in {"contextlib": frozenset({"suppress"}), "math": frozenset({"ceil"}), "pandas": frozenset({"DataFrame", "concat", "to_datetime"}), "pyarrow": frozenset({"array", "string"}), "pyarrow.compute": frozenset({"is_in"}), "pyarrow.parquet": frozenset({"ParquetFile"}), "quantmind.v2.forward.paper_control": frozenset({"FORMAL", "SLIP_BP", "net_flows", "replay"}), "quantmind.v2.mobile_export.build": frozenset({"M1_CONSTANTS"}), "quantmind.v2.mobile_export.series": frozenset({"_capped", "attach"}), "quantmind.v2.mobile_export.whitelist": frozenset({"TICKER_RE"})}.items():
+    PKG_ALLOWED_ATTRS[_m] = PKG_ALLOWED_ATTRS.get(_m, frozenset()) | _a
+PKG_ALLOWED_ATTR_NAMES = PKG_ALLOWED_ATTR_NAMES | frozenset({"DataFrame", "FORMAL", "M1_CONSTANTS", "ParquetFile", "SLIP_BP", "TICKER_RE", "_capped", "array", "at", "attach", "cast", "ceil", "chart_errors", "column", "concat", "copy", "cummax", "default_claude", "drop_duplicates", "dt", "export_errors", "filter", "groupby", "has_min_max", "is_in", "isin", "ledger_checked_cache", "max", "merge", "metadata", "min", "names", "net_flows", "num_row_groups", "num_rows", "read_row_group", "reindex", "replay", "reset_index", "row_group", "schema_arrow", "set_index", "slice", "sort_index", "sort_values", "statistics", "str", "string", "suppress", "to_datetime", "to_pandas", "where"})
 
 
 PKG_WHITELISTS = (("imports", PKG_ALLOWED_IMPORTS), ("dunder_attrs", PKG_ALLOWED_DUNDER_ATTRS), ("dunder_names", PKG_ALLOWED_DUNDER_NAMES),
@@ -1783,9 +1792,10 @@ def test_no_score_file_that_day_is_missing_and_an_older_one_is_not_substituted(w
     assert s["data"]["wrong_if"]["stock"]["veto"] is None and s["data"]["wrong_if"]["stock"]["veto_note"]
     assert doc(world, "research/stocks.json")["data"]["pillars_status"] == "missing"
     p.write_bytes(b"not a parquet")
-    export(world, now=datetime(2026, 11, 6, 18, 30, tzinfo=UTC))
+    res = export(world, now=datetime(2026, 11, 6, 18, 30, tzinfo=UTC))
     s = doc(world, "research/stock_600109_sh.json")["data"]
-    assert s["pillars"] is None and s["pillars_reason"].startswith("四维评分文件读不了（")
+    assert s["pillars"] is None and s["pillars_reason"] == build.PILLARS_ERROR == "四维评分文件读不出来，四维拆解暂时不显示"     # 不带类型名（S1 增补 E2）
+    assert len(res["export_errors"]) == 1 and res["export_errors"][0].startswith("四维评分 ")
 
 
 def test_cards_without_a_ticker_get_no_stock_file(tmp_path):
@@ -1894,7 +1904,8 @@ def test_b6_c1_any_error_in_one_stock_marks_only_that_file_missing(world, monkey
     res = export(world)
     assert res["published"]
     s = doc(world, "research/stock_600109_sh.json")
-    assert s["status"] == "missing" and s["data"] is None and s["reason"] == "这只票的个股详情没有生成出来（KeyError），别的票不受影响"
+    assert s["status"] == "missing" and s["data"] is None and s["reason"] == build.STOCK_ERROR                 # 不带类型名（S1 增补 E2）
+    assert res["export_errors"] == ["个股详情 600109.SH KeyError"]                                                # 类型名只在导出日志里
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
     assert {x["ticker"] for x in doc(world, "research/stocks.json")["data"]["stocks"]} == {"000001.SZ", "600000.SH", "600109.SH"}
 
@@ -1965,9 +1976,10 @@ def test_b7_j23_any_kind_of_error_in_one_stock_only_takes_that_file_down(world, 
         return real(rec, fail)
     monkeypatch.setattr(build, "_pillar_block", flaky)
     _scores_with(world, "600109.SH", industry_sw_l1="炸")
-    assert export(world)["published"]
+    assert (res := export(world))["published"]
     s = doc(world, "research/stock_600109_sh.json")
-    assert s["status"] == "missing" and s["reason"] == f"这只票的个股详情没有生成出来（{exc.__name__}），别的票不受影响"
+    assert s["status"] == "missing" and s["reason"] == build.STOCK_ERROR and exc.__name__ not in json.dumps(s, ensure_ascii=False)
+    assert res["export_errors"] == [f"个股详情 600109.SH {exc.__name__}"]                   # 类型名进了导出日志（S1 增补 F3，Judge P3-N）
     assert doc(world, "research/stock_600000_sh.json")["status"] == "ok"
 
 
