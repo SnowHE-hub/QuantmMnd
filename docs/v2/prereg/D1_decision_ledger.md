@@ -1782,3 +1782,21 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 2. **测试计划。**
    - 变异：把 28.14 的并入改成 `u["attr_names"] |= set(n.kwd_attrs) | {"__z15__"}`，即多塞一个表外的名字。改后这条反向样本必须变红。
    - 回归：只跑 `test_mobile_export.py`，和 072bb47 比，0 新增失败。
+
+### 28.16 S1 合入 integration：包边界白名单按 S1 实际用到的补齐（2026-12-12，纯文档，早于对应的表改动）
+
+来由：S1（导出图表序列，分支 `v2/export-series` 4952831）合入已含 D9（fae94b9）的 integration（32dd042）。试合并时，28.10 的“白名单刚好够用”和包边界测试红了 2 条，原因是 S1 的 `series.py` 和改过的 `build.py` 用到了表外的导入、内置名和属性。这正是 S1 Judge 报告 P2-4 预先指出、留到合并提交里处理的事。本节逐项登记补什么、来自哪个文件。表只增不减，没有用不到的项（试合并时 unused 为 0）。
+
+1. **导入（PKG_ALLOWED_IMPORTS，+6）**：`contextlib`（series.py）；`pyarrow`（series.py）；`pyarrow.compute`（series.py）；`pyarrow.parquet`（series.py）；`quantmind.v2.forward.paper_control`（series.py）；`quantmind.v2.mobile_export.series`（build.py）。
+2. **内置名（PKG_ALLOWED_BUILTINS，+7）**：`AttributeError`（series.py）；`IndexError`（series.py）；`TypeError`（series.py）；`abs`（series.py）；`all`（build.py、series.py）；`range`（series.py）；`zip`（series.py）。
+3. **模块属性（PKG_ALLOWED_ATTRS，+17）**：`contextlib.suppress`（series.py）；`math.ceil`（series.py）；`pandas.DataFrame`（series.py）；`pandas.concat`（series.py）；`pandas.to_datetime`（series.py）；`pyarrow.array`（series.py）；`pyarrow.compute.is_in`（series.py）；`pyarrow.parquet.ParquetFile`（series.py）；`pyarrow.string`（series.py）；`quantmind.v2.forward.paper_control.FORMAL`（series.py）；`quantmind.v2.forward.paper_control.SLIP_BP`（series.py）；`quantmind.v2.forward.paper_control.net_flows`（series.py）；`quantmind.v2.forward.paper_control.replay`（series.py）；`quantmind.v2.mobile_export.build.M1_CONSTANTS`（series.py）；`quantmind.v2.mobile_export.series._capped`（build.py）；`quantmind.v2.mobile_export.series.attach`（build.py）；`quantmind.v2.mobile_export.whitelist.TICKER_RE`（series.py）。
+4. **全局属性名（PKG_ALLOWED_ATTR_NAMES，+52）**：`DataFrame`（series.py）；`FORMAL`（series.py）；`M1_CONSTANTS`（series.py）；`ParquetFile`（series.py）；`SLIP_BP`（series.py）；`TICKER_RE`（series.py）；`_capped`（build.py）；`array`（series.py）；`at`（series.py）；`attach`（build.py）；`cast`（series.py）；`ceil`（series.py）；`chart_errors`（__main__.py、build.py）；`column`（series.py）；`concat`（series.py）；`copy`（series.py）；`cummax`（series.py）；`default_claude`（build.py）；`drop_duplicates`（series.py）；`dt`（series.py）；`export_errors`（__main__.py、build.py）；`filter`（series.py）；`groupby`（series.py）；`has_min_max`（series.py）；`is_in`（series.py）；`isin`（series.py）；`ledger_checked_cache`（build.py）；`max`（series.py）；`merge`（series.py）；`metadata`（series.py）；`min`（series.py）；`names`（series.py）；`net_flows`（series.py）；`num_row_groups`（series.py）；`num_rows`（series.py）；`read_row_group`（series.py）；`reindex`（series.py）；`replay`（series.py）；`reset_index`（series.py）；`row_group`（series.py）；`schema_arrow`（series.py）；`set_index`（series.py）；`slice`（series.py）；`sort_index`（series.py）；`sort_values`（series.py）；`statistics`（series.py）；`str`（series.py）；`string`（series.py）；`suppress`（series.py）；`to_datetime`（series.py）；`to_pandas`（series.py）；`where`（series.py）。
+5. **不放宽的地方**：
+   - 禁用表、动态导入、exec 类名字、subprocess 的唯一写法、28.11 传递导入检查、28.12 模块名规则、28.13 的“属性表里每一项都不是模块”，这些都不改。
+   - S1 原来经模块属性取缺省 Claude 根（`sources.research_root.claude_root`），会违反 28.13，已经在 S1 增补 I 里改成 `Paths.default_claude`，所以不进表。
+   - `pyarrow`、`pyarrow.compute`、`pyarrow.parquet` 只用于读行情 parquet 的行组统计和列过滤，不联网。28.11 的传递导入检查照旧要过：`ssl` 只在 pyarrow 已载入时放行，这一条本来就有。
+6. **核对**：
+   - 合并后整套测试 0 失败；
+   - `test_28_10_whitelists_are_exactly_what_the_package_uses` 通过，即用到的集合和表完全相等；
+   - 删掉任意一个新增项，相应的测试必须变红。变异抽查 4 项，每类各 1 项。
+   - Judge 在最后一轮统一复核时核对本节。
