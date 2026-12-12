@@ -35,7 +35,7 @@ from quantmind.v2.decision_ledger.timing import Calendar, parse_ts
 
 log = logging.getLogger(__name__)
 PAGES = ("premarket", "diagnosis", "diagnosis_ticker", "postmarket")
-BATCH_PAGES = ("diagnosis_ratio",)          # 增补 W13.1：批处理按字段白名单算出的比例版，不是任何接口的响应
+BATCH_PAGES = ("diagnosis_ratio", "holdings_actions")   # 增补 W13.1：批处理按字段白名单算出的比例版；事后改动 30.1：持仓行为（C13）
 STRIP = frozenset({"view", "decision_item_id"})
 ITEM_RE = re.compile(r"^pv:([0-9a-f]{16}):[0-9a-f]{16}$")
 PERSONAL = str(Path.home() / ".local/share/quantmind")
