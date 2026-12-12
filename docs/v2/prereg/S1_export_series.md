@@ -756,3 +756,9 @@ P2-3 修好、全目录测试加上 `ledger` 情形并通过之后，再核对�
 - 回归：三个文件 391 passed、2 skipped（1cf3244 上是 387 passed，多出来的 4 条是新测试），没有失败。
 - 变异：G1f、G1g、T9、H1a（`ledger_doc` 改回读原值）、H1b（`users_today` 改回读原值）、H1c（`views.n` 不查）6 个全部变红。对照组（不变异）是绿的。在临时工作树里跑，跑完已删除。
 - H4 要求的“新测试配 1cf3244 的代码要失败”，由上面的变异间接证明，没有单独跑。
+
+## 增补 I：合入 integration 前，根名的缺省来源不经模块属性（2026-12-12，先于代码提交；只增不删）
+- **来由**：把 S1 试合并进 integration（32dd042，已含 D9 fae94b9）以后，D9 的包边界测试（28.13）要求属性表里没有一项能取到模块。G1 的 `known_claude_root_names` 用的是 `src.research_root.claude_root(...)`，其中 `sources.research_root` 本身就是一个模块，这一项过不了“属性表里的每一项都不是模块”这条检查。
+- **改法**：`sources.Paths` 加一个属性 `default_claude`，等于 `research_root.claude_root(self.data_root)`，与 `research_claude` 在没有配置时的取值相同。`build.known_claude_root_names` 改成 `{ctx.paths.research_claude.name, ctx.paths.default_claude.name}`，行为不变。
+- **测试**：G1、H2① 的测试原样通过；变异 G1f、G1g 照样要被抓到。三个文件回归，和 366ed04 比较，0 新增失败。
+- 合并时补的白名单项，另在 D1 预登记 28.16 里逐项登记来历。
