@@ -910,7 +910,17 @@ D9_OLD_ITEM_KEYS = {"item_id", "title", "section", "did", "fraction", "timing", 
 
 
 # Judge D9 的 D-1 反例：卡片白名单收、但不是合格代码的写法（后缀与开头不符、不在号段表、不是 6 位数字）
-D9_JUDGE_BAD = ["600519.SZ", "000001.SH", "932000.SH", "853492.BJ", "ABC.SH", "1234.SZ", "a1.SZ"]
+D9_JUDGE_BAD = ["600519.SZ", "000001.SH", "932000.SH", "ABC.SH", "1234.SZ", "a1.SZ"]
+# D1 29.11：号段表外的 6 位数（Judge D9 的 853492.BJ）在隐私闸 29 看来是裸大数字，整份文件会被拦（宁拦勿漏），单独测
+D9_OUT_OF_RANGE = "853492.BJ"
+
+
+def test_29_11_out_of_range_six_digit_ticker_fails_closed():
+    """D1 29.11：不在号段表的 6 位数代码被隐私闸当金额拦下；号段表内的合格代码不拦。"""
+    from quantmind.v2.decision_ledger import privacy
+    assert privacy.amount_hit(f"反例 · {D9_OUT_OF_RANGE}") and privacy.amount_hit(f"{D9_OUT_OF_RANGE} · 卖出")
+    for ok in ("平安银行（000001.SZ） · 卖出", "920002.BJ · 卖出", "市值示例（600000.SH） · 买入"):
+        assert not privacy.amount_hit(ok), ok
 
 
 def test_d9_decision_titles_put_the_name_first_and_carry_ticker_and_name(tmp_path):

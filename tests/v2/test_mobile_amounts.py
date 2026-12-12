@@ -531,7 +531,7 @@ def test_c12_guard_false_positive_rate_on_synthetic_portfolios():
     for _ in range(300):
         rows, used = [], set()
         for i in range(rng.randint(1, 20)):
-            t = rng.choice([f"{rng.randint(1, 3999):06d}.SZ", f"{rng.randint(300001, 301999):06d}.SZ", f"{rng.randint(600000, 605999):06d}.SH"])
+            t = rng.choice([f"{rng.randint(1, 3999):06d}.SZ", f"{rng.randint(300001, 301999):06d}.SZ", rng.choice([f"{rng.randint(600000, 601999):06d}.SH", f"{rng.randint(603000, 603999):06d}.SH", f"{rng.randint(605000, 605999):06d}.SH"])])   # D1 29.11：602、604 不是真实号段
             if t in used:
                 continue
             used.add(t)
