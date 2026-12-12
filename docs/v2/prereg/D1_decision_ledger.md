@@ -2191,3 +2191,54 @@ Judge B8 找到这些写法能借单位词豁免放过：`市值 853492 点`、`
 4. **核对**：
    - 改之前，这条测试和 `tests/test_nodump.py` 一起跑，失败 2 条；改之后全部通过。
    - 改完再跑一次全量回归。
+
+## 事后改动 30：C13 持仓行为确认：`holdings_actions` 页面事件和“实际执行”动作（2026-12-12，纯文档，早于对应代码）
+
+**来由**：《C13–C17 开发规格与主控裁定 20261212》C13 节和《主控裁决补充》D13：从个人持仓的变化推出昨天的实际动作，手机上请用户确认或说“不是我做的”，写进决策账本，动作类型为“实际执行”，带“由持仓变化推出”的标记。设计全文见 `docs/v2/prereg/C13_holdings_actions.md`，与本节同一个提交。本节只写账本这一侧，**只增不改**：已有字段的含义和已有事件的写法一个字节都不变。
+
+写本节时账本代码在 `ef03d49`；这一节提交时没有任何 C13 代码，链上没有任何 `holdings_actions` 事件或“实际执行”动作。
+
+### 30.1 新的批处理页面名 `holdings_actions`
+
+- 增补 V 的页面名再加一个：`holdings_actions`，与 W13.1 的 `diagnosis_ratio` 同类（批处理按白名单算出的页面，不是接口的响应），并入 `views.BATCH_PAGES`。`views` 汇总里它和 `diagnosis_ratio` 一样按批处理事件计数，不算“结果可见前、后”。
+- 事件字段不变：`kind=view, key, page, decision_date, digest`，`key = view:holdings_actions:<决策日>:<digest>`。摘要的原文是 `actions.json` 里的 `page_raw`，盐是 `views/.salt` 同一把；行编号照旧是 `views.row_id(盐, 摘要, 原文, 代码, 动作)`，动作是 `买入` 或 `卖出`。
+- 含义同 W13.1：“夜间任务算好这个版本并放进待发目录，只记第一次”，不说明手机取过、用户看过。
+- 决策日是持仓比例版页面的 `as_of`（W14.1 同一口径）。
+
+### 30.2 `user_action` 新增两个字段（只在用户链）
+
+| 字段 | 取值 | 什么时候有 |
+|---|---|---|
+| `act_type` | 只有 `实际执行` | 条目是 `holdings_actions` 页面的 `pv:` 编号时必须有；别的条目一律没有这个键 |
+| `derived` | 只有 `由持仓变化推出` | 同上 |
+
+- 没有这两个键的事件（全部旧事件、以后对冻结项和 `diagnosis_ratio` 行的动作）写法逐字节不变：代码只在 `act_type` 不为空时才往事件里加这两个键。
+- 两个值都是固定的中文短语，没有数字，过得了 `assert_clean`。
+
+### 30.3 这类动作的 `did`
+
+- 取值只有两个：`确认`（推断对，是我做的）、`不是我做的`。它们**只在带 `act_type` 的动作里合法**；不带 `act_type` 的动作 `did` 照旧只能是 `照做 / 不照做 / 部分照做`。这是给 `did` 加取值，不改原有三个值的含义。
+- `fraction`、`falsify`、`falsify_code`、`confidence` 一律为空，带了就拒绝。`note` 可选（用户补的一句理由），照旧过 `assert_user_text`，含金额、股数、资金规模样式的拒绝写入、不回显。
+- `view_ref` 必须给，`ref_kind = view`；`seen_seq` 照 W4 由服务器查（回执同样可以对 `holdings_actions` 的行写，W3 的规则不变）。
+- 截止 `act_deadline`、`late` 照旧按决策日的下一交易日收盘算。对这类动作 `late` 没有打分上的意义，只是照常记下。
+
+### 30.4 写入和校验两边都查
+
+- 写入（`users.write_action`）：`resolve` 对 `ref_kind = view` 多返回被指认事件的页面名。页面是 `holdings_actions`：必须带 `act_type = 实际执行`、`derived = 由持仓变化推出`，`did` 是两个新值之一，第 30.3 条的四个字段为空；页面不是 `holdings_actions`：不许带 `act_type`、`derived`，`did` 照旧。命令行 `act` 不带 `act_type`，所以命令行记不了这类条目。
+- 校验（`verify_user`）：对每条 `user_action` 按同一条规则复核（指认的页面、`act_type`、`derived`、`did`、四个空字段）。不符记一条错误，退出码规则不变。
+
+### 30.5 网关
+
+- 动作请求的字段表加 `act_type`、`derived`。用户链模式（W15.1）照传给 `users.write_action`。
+- 退路模式（W0 第一步）本来就不收 `pv:` 行；带 `act_type` 的请求在退路模式下回答 422，代号 `not_yet`，在检查 `did` 之前就拒绝。
+- 新的只读路由 `GET /m/v1/me/holdings_actions.json`：只给站长，读内存文件系统上同一个持仓目录里的 `actions.json`，规矩与比例版路由完全相同（逐段不跟符号链接、按文件描述符核对属性、原样发出、`no-store`）。
+
+### 30.6 不变的
+
+- `dl-score-v1`、`dl-metrics-v2`、W6（`dl-metrics-v3`）的口径不变。这类动作的条目不在任何冻结事件里，不进 P1、P2、二乘二表和校准表；导出的决策日志只列冻结项的动作，也不受影响。
+- 账本包仍然不导入持仓库、不打开个人目录；推出动作的代码在一次性任务里，不在账本包里。
+- `mobile_export` 包一行不改，包边界白名单不动（28.10–28.16）。
+
+### 30.7 测试
+
+见 `C13_holdings_actions.md` 第 6 节第 9、10 条。
