@@ -15,6 +15,8 @@ import threading
 from collections.abc import Callable
 from datetime import date
 
+from quantmind.v2.decision_ledger.privacy import find_violation
+
 ASK_KEYS = frozenset({"question", "code", "date", "client"})
 CODE_RE = re.compile(r"[0-9]{6}\.(?:SH|SZ|BJ)")
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -40,11 +42,15 @@ class AskFailed(Exception):
         self.status, self.code, self.reason = status, code, reason
 
 
+BAD_CHARS = ("\x00", "\u2028", "\u2029")
+
+
 def bad_input(b: dict) -> str | None:
     """请求体各字段的格式。返回说明（不回显问题原文），合格返回 None。"""
     q = b.get("question")
-    if not isinstance(q, str) or not q.strip() or len(q.strip()) > MAX_QUESTION:
-        return f"问题要写 1 到 {MAX_QUESTION} 字"
+    if (not isinstance(q, str) or len(q) > MAX_QUESTION * 2 or any(ch in q for ch in BAD_CHARS)
+            or not q.strip() or len(q.strip()) > MAX_QUESTION):
+        return f"问题要写 1 到 {MAX_QUESTION} 字，且不能含控制或行分隔字符"
     if not isinstance(b.get("code"), str) or not CODE_RE.fullmatch(b["code"]):
         return "代码要写成 6 位数字加 .SH/.SZ/.BJ"
     d = b.get("date")
@@ -76,21 +82,30 @@ def _share(x, daily) -> float | None:
     return round(min(max(x / daily, 0.0), 1.0), 3)
 
 
+def _ev_ids(xs) -> list[str]:
+    return [s for x in (xs or []) if isinstance(x, str) and (s := x.strip())]
+
+
 def shape(res: dict) -> dict:
     """引擎结果 → 回答（格式 as-1）。只挑规定的字段，钱数换成占日上限的比例。"""
-    claims = [{"text": str(c.get("text") or ""), "badge": BADGE_OK, "evidence_ids": [str(x) for x in c.get("evidence_ids") or []]}
-              for c in res.get("claims") or []]
+    claims = [{"text": str(c.get("text") or ""), "badge": BADGE_OK, "evidence_ids": _ev_ids(c.get("evidence_ids"))}
+              for c in res.get("claims") or [] if isinstance(c, dict)]
     gone = []
     for r in res.get("removed") or []:
+        if not isinstance(r, dict):
+            continue
         if r.get("claim_type") == "answer_sentence":
             gone.append(str(r.get("text") or ""))
             claims.append({"text": str(r.get("text") or ""), "badge": BADGE_GONE, "evidence_ids": []})
         else:
             claims.append({"text": str(r.get("text") or ""), "badge": BADGE_BAD,
-                           "evidence_ids": [str(x) for x in r.get("evidence_ids") or []]})
+                           "evidence_ids": _ev_ids(r.get("evidence_ids"))})
     b = res.get("budget") or {}
     daily = b.get("daily_rmb")
     ev = res.get("evidence_versions") or {}
+    disc = res.get("disclaimer")
+    if not isinstance(disc, str) or find_violation({"disclaimer": disc}) is not None:
+        disc = None
     return {"format": FORMAT, "state": STATE.get(res.get("status"), "failed"), "answer": str(res.get("answer") or ""),
             "claims": claims, "removed_count": len(gone), "removed": gone,
             "tools_used": [str(t) for t in res.get("tools_used") or []],
@@ -98,7 +113,7 @@ def shape(res: dict) -> dict:
             "withheld": [str(x["id"]) for x in ev.get("withheld") or [] if isinstance(x, dict) and x.get("id")],
             "budget": {"this_ask_share": _share(res.get("cost_rmb"), daily), "remaining_share": _share(b.get("remaining_rmb"), daily)},
             "sent": res.get("_sent"), "code": (res.get("tickers") or [None])[0], "as_of": res.get("as_of"),
-            "disclaimer": res.get("disclaimer")}
+            "disclaimer": disc}
 
 
 # harness.loop.run_role 在角色的系统提示后面接的那段（照抄 quantmind/line_a/harness/loop.py 的 run_role；端到端测试逐字核对）

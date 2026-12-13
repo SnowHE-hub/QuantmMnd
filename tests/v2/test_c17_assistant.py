@@ -265,3 +265,24 @@ def test_11_judge_j17_1_other_six_digit_number_with_first_person_refused(env, fa
     assert r.status == 422 and r.json["code"] == "privacy" and fake.calls == []
     r_ok = env.call("POST", URL, BODY | {"question": f"帮我看下 {T[:6]} 最近一期的财务证据"})
     assert r_ok.status == 200
+
+
+def test_12_upgrade_input_control_chars_and_padding_refused(env, fake):
+    """C17 事后改动 3：控制字符、行分隔符与超长空白填充均 422 bad_input，不触碰引擎。"""
+    for bad_q in ("利润\x00怎么样", "利润\u2028怎么样", "利润\u2029怎么样", " " * 1001 + "利润"):
+        r = env.call("POST", URL, BODY | {"question": bad_q})
+        assert r.status == 422 and r.json["code"] == "bad_input"
+    assert fake.calls == []
+
+
+def test_13_upgrade_shape_defensive_sanitization_and_disclaimer_gate(tmp_path):
+    """C17 事后改动 3：shape 容忍异常非字典项、过滤空白证据编号，并屏蔽触发隐私闸的 disclaimer。"""
+    res = engine_result()
+    res["claims"] = [res["claims"][0] | {"evidence_ids": [EV1, "", "  ", EV2]}, "bad-item"]
+    res["removed"] = [res["removed"][0], None, res["removed"][1]]
+    res["disclaimer"] = "仅供参考，勿投入 500000 元"
+    e = Env(tmp_path, assistant=FakeAsker(result=res))
+    d = e.call("POST", URL, BODY).json["data"]
+    assert d["disclaimer"] is None
+    assert d["evidence_ids"] == sorted([EV1, EV2])
+    assert len(d["claims"]) == 3
