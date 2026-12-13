@@ -64,7 +64,7 @@ const asRate = (v: number | null) => (v === null ? null : v / 100)
 function Attribution({ doc }: { doc: AttrDoc }) {
   return (
     <details data-testid="rv-attr" className="mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1">
-      <summary className="cursor-pointer text-t4 text-ink">四、持仓盈亏归因（只给站长，只有比例）</summary>
+      <summary className="flex min-h-11 cursor-pointer items-center text-t4 text-ink">四、持仓盈亏归因（只给站长，只有比例）</summary>
       {attrShown(doc) ? (
         <div data-testid="rv-attr-body" className="mt-2">
           <p className="m-0 text-t5 text-sub">

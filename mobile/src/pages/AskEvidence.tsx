@@ -4,7 +4,19 @@ import { Bar } from '../components/status'
 import { ExampleTag } from '../components/stock'
 import { Tag, TopBar, type SysStatus } from '../components/ui'
 import { useBackLayer } from '../app/backstack'
-import { MAX_QUESTION, STATE_TEXT, addHistory, banners, outcomeOf, pct, readHistory, type AskView } from '../data/assistant'
+import {
+  MAX_QUESTION,
+  PRIVACY_HISTORY_REDACTED,
+  STATE_TEXT,
+  addHistory,
+  banners,
+  clearHistory,
+  isPrivacyStopped,
+  outcomeOf,
+  pct,
+  readHistory,
+  type AskView,
+} from '../data/assistant'
 
 // C17 问证据（规格 C17、方案 5.10；后端 POST /m/v1/assistant/ask 的 as-1）。不做聊天页：从个股详情底部进来，带上代码和日期。
 // 回答页按顺序：状态、回答正文、每条数字声明的徽章、删掉的句子、工具和证据编号、费用（只有比例）、实际发出的请求。
@@ -82,7 +94,7 @@ export function AskResult({ v }: { v: AskView }) {
               <SecTitle>实际发出的请求</SecTitle>
               <Card testId="ask-sent">
                 <details>
-                  <summary className="text-t5 text-sub">展开核对：系统提示、你的问题、提供给模型的工具</summary>
+                  <summary className="flex min-h-11 cursor-pointer items-center text-t5 text-sub">展开核对：系统提示、你的问题、提供给模型的工具</summary>
                   <pre className="mb-0 mt-2 whitespace-pre-wrap text-t5 text-ink" data-testid="ask-sent-system">{v.d.sent.system}</pre>
                   <pre className="mb-0 mt-2 whitespace-pre-wrap text-t5 text-ink" data-testid="ask-sent-user">{v.d.sent.user}</pre>
                   <p className="mb-0 mt-2 text-t5 text-sub">工具：{v.d.sent.tools.join('、')}</p>
@@ -122,7 +134,13 @@ export function AskEvidence({
     if (!ok) return
     const r = ask(q, code, date)
     setV(r)
-    addHistory({ at: new Date().toISOString(), code, date, question: q.trim(), outcome: outcomeOf(r) })
+    addHistory({
+      at: new Date().toISOString(),
+      code,
+      date,
+      question: isPrivacyStopped(r) ? PRIVACY_HISTORY_REDACTED : q.trim(),
+      outcome: outcomeOf(r),
+    })
   }
   return (
     <div data-testid="ask-page" className="slide-in">
@@ -178,10 +196,25 @@ export function AskEvidence({
 
 /** “我”标签里的问证据历史：只存在这台手机上 */
 export function AskHistory() {
-  const rows = readHistory()
+  const [rows, setRows] = useState(() => readHistory())
   return (
     <div data-testid="ask-history">
-      <SecTitle>问证据的历史（只存在这台手机上）</SecTitle>
+      <div className="flex items-center justify-between pr-gutter">
+        <SecTitle>问证据的历史（只存在这台手机上）</SecTitle>
+        {rows.length > 0 ? (
+          <button
+            type="button"
+            data-testid="ask-history-clear"
+            onClick={() => {
+              clearHistory()
+              setRows([])
+            }}
+            className="min-h-11 min-w-11 px-2 text-t5 text-sub"
+          >
+            清空
+          </button>
+        ) : null}
+      </div>
       {rows.length === 0 ? (
         <Note testId="ask-history-empty">这台手机上没有问证据的记录。</Note>
       ) : (

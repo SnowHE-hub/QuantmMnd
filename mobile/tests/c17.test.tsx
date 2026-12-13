@@ -6,14 +6,28 @@ import { beforeEach, describe, expect, it } from 'vitest'
 // C17 问证据（后端预登记 C17_assistant_ask.md 第 3、6 节；D1 事后改动 34）。全部是合成的示例数据，示例模式不联网。
 import App from '../src/App'
 import { ExampleMode } from '../src/components/stock'
-import { HISTORY_KEY, MAX_HISTORY, addHistory, banners, readHistory, vAsk, type AskView } from '../src/data/assistant'
+import {
+  HISTORY_KEY,
+  MAX_HISTORY,
+  PRIVACY_HISTORY_REDACTED,
+  addHistory,
+  banners,
+  pct,
+  readHistory,
+  vAsk,
+  type AskView,
+} from '../src/data/assistant'
+import { FAMOUS_CODES } from '../src/fixtures/famous'
+import { EXAMPLE } from '../src/fixtures'
+import { withFile } from '../src/fixtures/build'
 import { demoAsk, exampleAnswer } from '../src/fixtures/ask'
 import { AskEvidence, AskHistory, AskResult } from '../src/pages/AskEvidence'
-import { findAmounts, findForbidden } from './helpers'
+import { StockDetail } from '../src/pages/StockDetail'
+import { ONLINE, P, ZONE, clockOf, findAmounts, findForbidden } from './helpers'
 import { APP_TIMEOUT } from './timeouts'
 
 const root = join(__dirname, '..')
-const CODE = '600519.SH'
+const CODE = '001950.SZ'
 const DATE = '2026-11-25'
 const text = () => document.body.textContent ?? ''
 const data = (): any => JSON.parse(JSON.stringify(exampleAnswer('最近一期利润怎么样？', CODE, DATE)))
@@ -41,7 +55,7 @@ describe('解析：as-1 严格', () => {
     ['已删除的句子带证据', (d) => (d.claims[4].evidence_ids = ['x'])],
     ['删掉的句数对不上', (d) => (d.removed_count = 2)],
     ['比例超出 0 到 1', (d) => (d.budget.remaining_share = 1.5)],
-    ['代码不带后缀', (d) => (d.code = '600519')],
+    ['代码不带后缀', (d) => (d.code = '001950')],
   ]
   for (const [name, f] of bad) {
     it(`拒收：${name}`, () => {
@@ -63,6 +77,11 @@ describe('回答页', () => {
     expect(screen.getAllByTestId('ask-removed-line')).toHaveLength(1)
     expect(screen.getByTestId('ask-tools').textContent).toContain('financials')
     expect(screen.getByTestId('ask-budget').textContent).toBe('本次用了今日预算的 1%，今日还剩 87%')
+    expect(pct(0.004)).toBe('0.4%')
+    expect(pct(0.0001)).toBe('<0.1%')
+    expect(pct(0.01)).toBe('1%')
+    expect(pct(0)).toBe('0%')
+    expect(pct(null)).toBe('—')
     expect(screen.getByTestId('ask-sent-user').textContent).toContain(`允许研究的股票：${CODE}`)
     expect(screen.getByTestId('ask-sent-system').textContent).toContain('反方证据')
     expect(screen.queryByTestId('ask-state-withheld')).toBeNull()
@@ -85,10 +104,10 @@ describe('回答页', () => {
     expect(screen.getByTestId('ask-withheld').textContent).toContain('tushare:forecast:x')
   })
 
-  it('没有钱数、没有禁用字', () => {
+  it('没有钱数、没有禁用字、不含知名股票代码（Judge P2-2）', () => {
     render(
       <ExampleMode.Provider value={true}>
-        <AskEvidence code={CODE} name="示例茅台" date={DATE} onBack={() => undefined} ask={demoAsk} />
+        <AskEvidence code={CODE} name="示例甲" date={DATE} onBack={() => undefined} ask={demoAsk} />
       </ExampleMode.Provider>,
     )
     fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '该不该买？' } })
@@ -96,24 +115,38 @@ describe('回答页', () => {
     expect(screen.getByTestId('ask-result').dataset.state).toBe('answered')
     expect(findAmounts(text())).toEqual([])
     expect(findForbidden(text())).toEqual([])
+    const own = readFileSync(join(root, 'tests/c17.test.tsx'), 'utf8') + readFileSync(join(root, 'src/fixtures/ask.ts'), 'utf8') + text()
+    for (const c of FAMOUS_CODES) expect(own).not.toContain(c)
   })
 })
 
 describe('提问和本机历史', () => {
-  it('示例模式：带上代码和日期；隐私拦下的问题也记进本机历史，但不显示回答', () => {
+  it('示例模式：带上代码和日期；隐私拦下的问题原文绝不落盘也不展示（Judge P2-1）', () => {
     render(<AskEvidence code={CODE} name={null} date={DATE} onBack={() => undefined} ask={demoAsk} />)
     expect(screen.getByTestId('ask-sub').textContent).toBe(`${CODE} · ${DATE}`)
     expect((screen.getByTestId('ask-submit') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '我买了 1000 股还要拿吗' } })
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '我买了 1000 股 56.78 成本还要拿吗' } })
     fireEvent.click(screen.getByTestId('ask-submit'))
     expect(screen.getByTestId('ask-result').dataset.state).toBe('privacy')
     expect(screen.queryByTestId('ask-answer')).toBeNull()
+    const rawSaved = window.localStorage.getItem(HISTORY_KEY) ?? ''
+    expect(rawSaved).not.toContain('1000 股')
+    expect(rawSaved).not.toContain('56.78')
+    expect(rawSaved).not.toContain('成本')
     fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '最近一期利润怎么样？' } })
     fireEvent.click(screen.getByTestId('ask-submit'))
     expect(screen.getByTestId('ask-sent-user').textContent).toContain(`as_of = ${DATE}`)
     const h = readHistory()
     expect(h.map((r) => r.outcome)).toEqual(['已回答', '隐私拦下'])
     expect(h[0]).toMatchObject({ code: CODE, date: DATE, question: '最近一期利润怎么样？' })
+    expect(h[1]).toMatchObject({ code: CODE, date: DATE, question: PRIVACY_HISTORY_REDACTED })
+    cleanup()
+    render(<AskHistory />)
+    expect(text()).not.toContain('1000 股')
+    expect(text()).not.toContain('56.78')
+    fireEvent.click(screen.getByTestId('ask-history-clear'))
+    expect(readHistory()).toEqual([])
+    expect(screen.getByTestId('ask-history-empty')).toBeTruthy()
   })
 
   it('历史只留最近 MAX_HISTORY 条，坏数据当没有', () => {
@@ -143,6 +176,42 @@ describe('提问和本机历史', () => {
     fireEvent.click(screen.getByTestId('stock-back'))
     fireEvent.click(within(screen.getByRole('navigation')).getByText('我'))
     expect(within(screen.getByTestId('ask-history')).getAllByTestId('ask-history-row')[0].textContent).toContain('有哪些反方证据？')
+  })
+
+  it('从问证据页切底部标签清掉 ask 状态，进入问证据滚回顶部（Judge P3-2）', { timeout: APP_TIMEOUT }, async () => {
+    render(<App />)
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    const main = screen.getByTestId('shell-main')
+    main.scrollTop = 420
+    fireEvent.click(screen.getByTestId('ask-open'))
+    expect(screen.getByTestId('ask-page')).toBeTruthy()
+    expect(main.scrollTop).toBe(0)
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('我'))
+    expect(screen.queryByTestId('ask-page')).toBeNull()
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('今日'))
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    expect(screen.getByTestId('stock-detail')).toBeTruthy()
+    expect(screen.queryByTestId('ask-page')).toBeNull()
+  })
+
+  it('StockDetail 缺 as_of 回退日期按北京时间而非 UTC（Judge P3-3）', () => {
+    const miss = withFile(EXAMPLE.OK, `${P}/research/stock_001950_sz.json`, null)
+    let gotDate = ''
+    render(
+      <StockDetail
+        bundle={miss}
+        clock={clockOf(miss, '2026-11-25T18:00:00Z')}
+        sync={ONLINE}
+        localZone={ZONE}
+        ticker="001950.SZ"
+        onBack={() => undefined}
+        onAsk={(d) => (gotDate = d)}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('ask-open'))
+    expect(gotDate).toBe('2026-11-26')
   })
 })
 

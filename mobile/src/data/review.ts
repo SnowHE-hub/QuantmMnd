@@ -249,7 +249,7 @@ export function signedPct(v: number | null, digits = 2): string {
 export function nonTradingHead(days: readonly string[] | null, now: Date, reviewDate: string | null): string | null {
   if (days === null || days.length === 0 || reviewDate === null) return null
   const today = new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10)
-  if (today > days[days.length - 1] || days.includes(today)) return null
+  if (today < days[0] || today > days[days.length - 1] || days.includes(today)) return null
   return `今天不是交易日，下面是之前最近的交易日 ${reviewDate} 的复盘`
 }
 

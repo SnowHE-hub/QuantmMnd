@@ -107,12 +107,22 @@ export function banners(v: AskView): (keyof typeof STATE_TEXT)[] {
   return out
 }
 
-/** 比例 → 百分数；没有就写“—” */
-export const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
+/** 比例 → 百分数；保留 1 位小数（整数省略 .0，极小正数写 <0.1%），避免低费用误显 0%；没有就写“—” */
+export const pct = (x: number | null) => {
+  if (x === null) return '—'
+  if (x === 0) return '0%'
+  const v = Math.round(x * 1000) / 10
+  if (v === 0) return '<0.1%'
+  return `${Number.isInteger(v) ? v : v.toFixed(1)}%`
+}
 
 // ---------------------------------------------------------------------------- 本机历史
 export const HISTORY_KEY = 'qm.ask.history'
 export const MAX_HISTORY = 30
+/** 隐私拦下时不落盘、不展示用户原问题，只保留固定脱敏占位（Judge P2-1） */
+export const PRIVACY_HISTORY_REDACTED = '（已由隐私检查拦截，未保存问题原文）'
+export const isPrivacyStopped = (v: AskView) =>
+  (v.kind === 'refused' && v.code === 'privacy') || (v.kind === 'answer' && v.d.state === 'privacy')
 export interface AskRecord {
   at: string
   code: string
@@ -138,6 +148,15 @@ export function addHistory(r: AskRecord): void {
     window.localStorage.setItem(HISTORY_KEY, JSON.stringify([r, ...readHistory()].slice(0, MAX_HISTORY)))
   } catch {
     /* 存不下不影响提问 */
+  }
+}
+
+/** 清空本机历史 */
+export function clearHistory(): void {
+  try {
+    window.localStorage.removeItem(HISTORY_KEY)
+  } catch {
+    /* 忽略 */
   }
 }
 

@@ -337,6 +337,37 @@ describe('L1、L3、L4、L8、L9', () => {
     }
   })
 
+  it('L1（Judge P3-4）：C14 复盘归因、C15 实验（含详情）、C16 擂台、C17 问证据的 button 与 summary 满足 44 触控尺寸', async () => {
+    const check = (where: string) => {
+      for (const el of Array.from(document.body.querySelectorAll('button, summary'))) {
+        const cls = el.getAttribute('class') ?? ''
+        const who = `${where}/${el.getAttribute('data-testid') ?? el.textContent?.slice(0, 8)}`
+        expect([who, /(^|\s)min-h-(11|12|14|\[(5[2-9]|[6-9]\d)px\])(\s|$)/.test(cls)]).toEqual([who, true])
+      }
+    }
+    render(<App />)
+    scenario('复盘（含归因示例）')
+    await go('今日', 'sub-review')
+    check('review-attr')
+    await go('记分', 'sub-experiments')
+    check('experiments-list')
+    fireEvent.click(screen.getAllByTestId('ex-row')[0])
+    await settle()
+    expect(screen.getByTestId('ex-back').className).toContain('min-w-11')
+    check('experiments-detail')
+    await go('记分', 'sub-arena')
+    check('arena')
+    await go('今日', 'sub-candidates')
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    await settle()
+    fireEvent.click(screen.getByTestId('ask-open'))
+    await settle()
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '有哪些反方证据？' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    await settle()
+    check('ask-evidence')
+  })
+
   it('L3：实心按钮：今日页 = 没记过的待决定卡数；其余页是 0；记录弹层里恰好 1 个', async () => {
     for (const label of ['正常', '含持仓金额', '陈旧（电脑标的）', '失败', '机器离线', '空']) {
       cleanup()

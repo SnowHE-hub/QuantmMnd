@@ -174,6 +174,15 @@ describe('入口和状态', () => {
     expect(rowsShown()).toHaveLength(7)
   })
 
+  it('系统返回键从实验详情回到实验列表（Judge P3-1）', () => {
+    render(<Experiments {...props(OK)} />)
+    open('X1')
+    expect(screen.getByTestId('ex-detail')).toBeTruthy()
+    fireEvent(window, new PopStateEvent('popstate'))
+    expect(screen.queryByTestId('ex-detail')).toBeNull()
+    expect(screen.getByTestId('ex-list')).toBeTruthy()
+  })
+
   it('快照里没有这份文件：缺失，不拿别的顶替', () => {
     render(<Experiments {...props(withFile(OK, `${P}/judge/experiments.json`, null))} />)
     expect(view()).toBe('missing')

@@ -275,7 +275,7 @@ export function StockDetail({
           <button
             type="button"
             data-testid="ask-open"
-            onClick={() => onAsk(doc.env?.as_of ?? clock.now.toISOString().slice(0, 10), name)}
+            onClick={() => onAsk(doc.env?.as_of ?? new Date(clock.now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10), name)}
             className="min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink"
           >
             问证据

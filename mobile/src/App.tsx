@@ -406,6 +406,9 @@ export function Shell({
   useEffect(() => {
     if (stock !== null && mainRef.current) mainRef.current.scrollTop = 0
   }, [stock])
+  useEffect(() => {
+    if (ask !== null && mainRef.current) mainRef.current.scrollTop = 0
+  }, [ask])
   // 下拉刷新（规格 6.2）：只在今日、持仓、记录、记分、健康这几页；设置、个股详情、验证页没有
   const pullOn = stock === null && (tab === 'today' || tab === 'ledger' || tab === 'decisions' || tab === 'judge' || (tab === 'me' && meSub === 'health'))
   const pull = usePullRefresh({ enabled: pullOn, onRefresh })
@@ -538,6 +541,8 @@ export function Shell({
               data-tab={t.id}
               onClick={() => {
                 setStock(null)
+                setAsk(null)
+                setStockPersonal(false)
                 setTab(t.id)
               }}
               className={'flex min-h-12 flex-1 flex-col items-center justify-center gap-[3px] text-micro ' + (on ? 'text-accent' : 'text-faint')}

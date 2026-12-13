@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useBackLayer } from '../app/backstack'
 import type { SyncState } from '../contract/types'
 import { Card, DocView, Group, Note, Row, RowButton, SecTitle } from '../components/layout'
 import { Empty, Tag } from '../components/ui'
@@ -24,6 +25,11 @@ function StatusTag({ e }: { e: Experiment }) {
 }
 
 function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
+  useBackLayer(onBack)
+  useEffect(() => {
+    const main = document.querySelector('[data-testid="shell-main"]')
+    if (main) main.scrollTop = 0
+  }, [e.key])
   const [side, setSide] = useState<Side>('pre')
   const f = headFacts(e)
   const rows = align(e.prereg_sections, e.result_sections)
@@ -31,7 +37,7 @@ function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
   return (
     <div data-testid="ex-detail" data-key={e.key}>
       <div className="px-gutter pb-2 pt-3">
-        <button type="button" data-testid="ex-back" onClick={onBack} className="min-h-11 text-t4 text-accent">
+        <button type="button" data-testid="ex-back" onClick={onBack} className="min-h-11 min-w-11 text-t4 text-accent">
           ‹ 实验列表
         </button>
         <h1 className="m-0 flex items-center gap-2 text-t2 text-ink">

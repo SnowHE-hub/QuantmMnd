@@ -125,6 +125,7 @@ describe('状态表（方案 5.4，每一行）', () => {
     expect(nonTradingHead(cal, new Date('2026-11-28T02:00:00Z'), P)).not.toBeNull()
     expect(nonTradingHead(cal, new Date('2026-11-27T02:00:00Z'), P)).toBeNull()
     expect(nonTradingHead(['2026-11-27'], new Date('2026-11-28T02:00:00Z'), P)).toBeNull()       // 日历没覆盖到今天：判断不了，不写
+    expect(nonTradingHead(cal, new Date('2026-11-20T02:00:00Z'), P)).toBeNull()                  // 早于日历首日：判断不了，不写（Judge P3-5）
     expect(nonTradingHead(null, new Date('2026-11-28T02:00:00Z'), P)).toBeNull()
   })
 
