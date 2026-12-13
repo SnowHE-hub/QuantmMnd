@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from pathlib import Path
 from quantmind.v2.decision_ledger import users as us
 from quantmind.v2.decision_ledger.freeze import tier_alias
 from quantmind.v2.decision_ledger import privacy as pv
-from quantmind.v2.decision_ledger.privacy import scrub
+from quantmind.v2.decision_ledger.privacy import find_violation, scrub
 from quantmind.v2.decision_ledger.report import did_valid, merged_did
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts
 from quantmind.v2.mobile_export import sources as src
@@ -859,6 +860,127 @@ def experiments_doc(ctx: Ctx) -> dict:
     return ctx.env("ok", SRC_EXPERIMENTS, as_of=ctx.e, data=data)
 
 
+# ---------------------------------------------------------------------------- 擂台页（C16：judge/arena.json，ar-1）
+# 只读 <data_root>/v2/arena/matrix/ 下最新一个有报告的批次（docs/v2/prereg/C16_arena_page.md 第 0–2 节）。
+# 格式和常数照抄 quantmind/v2/arena/{store,report,matrix,kblock}.py，不导入 arena 包；leaderboard.json、report.md 不打开。
+# 结论原文里嵌着资金档标签：换成“档位 A–D”，换完仍有金额样式就只给结论词。净值只给除以首日后的比值。
+ARENA_SUBDIR = "v2/arena/matrix"                                     # arena.store.OUT / "matrix"
+SRC_ARENA = "赛马竞技场最新一份矩阵报告的确认性结论，和五种风格各一次固定运行的净值比值"
+AR_BATCH_RE = re.compile(r"^[0-9]{8}T[0-9]{6}\Z")                    # arena.store.BATCH_RE
+AR_REPORT_RE = re.compile(r"^report_[0-9]{8}T[0-9]{6}(?:-[0-9]{1,3})?\Z")      # arena.report.build_report 的目录名
+AR_STYLES = ("ENS", "DEF", "BAL", "AGG", "CON")                     # arena.matrix.MATRIX_STYLES，固定顺序，不按收益排
+AR_IDS = ("C1", "C2", "C3", "C4")                                   # arena.matrix.CONFIRMATORY 的编号
+AR_TIERS = ("档位 A", "档位 B", "档位 C", "档位 D")                   # 资金档的中性写法（预登记第 2 节）
+AR_STATUSES = ("检测到正向差异", "未检测到正向差异", "无法进行可靠确认性推断")              # arena.kblock.decide 的三种结论词，原样导出
+# kblock.decide 的第四种结论词是“检测到正向差异（执行稳…性未完成）”：含手机端禁用字，固定字符串里不写原文，
+# 按前后缀和长度精确认出，导出成 AR_PENDING（kblock 的原文本来就写“暂不作最终结论”）。事后改动 3
+AR_PENDING_HEAD, AR_PENDING_TAIL, AR_PENDING_LEN = "检测到正向差异（执行", "性未完成）", 17
+AR_PENDING = "检测到正向差异（暂不作最终结论）"
+AR_UNPARSED = "状态未解析"
+AR_AMOUNT_RE = re.compile(r"(?s).*?(?:[万亿元¥￥$]|[0-9]{4,}|本金|股数|金额|资金)")      # 事后改动 1：比 find_violation 多拦这四个词
+AR_TEXT_WITHHELD = "结论原文没过导出检查，这一版只给结论词"
+AR_NO_TEXT = "没有结论原文"
+AR_TEXT_LEN, AR_MAX_POINTS = 200, 600
+AR_CORRECTION = ("确认性检验只有 C1–C4 四项（ENS + X1 对 ENS + X0），单侧检验，四档 Holm step-down 控制族错误率不超过 5%；"
+                 "其余组合是描述性结果，未校正多重比较，不作结论")
+AR_FIXED_NOTE = "曲线最高的那条不代表更好，见结论"
+AR_CURVE_NOTE = ("每种风格取同一组固定设置的一次运行：A 块、窗口 L、无退出规则（X0）、每 4 周调仓、相位 0、第一档的主 N（档位不导出）；"
+                 "净值除以首日净值，以 1 为起点，每周取最后一个交易日")
+AR_ORDER_NOTE = "风格按固定顺序排，不按收益排；没有名次"
+AR_NO_RUN, AR_CHECKS_FAILED, AR_BAD_NAV = "这一批没有这一次运行", "会计核对不通过，不画", "净值读不出，不画"
+
+
+def _ar_key(style: str) -> str:
+    """matrix.ArenaConfig.key：A 块、窗口 L、X0、每 4 周、相位 0、matrix.TIERS 第一档及其主 N 和板块。五种风格同一档，彼此可比。"""
+    return f"L_{style}_X0_n10_s4_p0_100000_main+chinext"
+
+
+def _ar_latest(root: Path):
+    """从新到旧找第一个有报告的批次，返回 (批次号, 报告目录)；都没有返回 None。读坏的报告不跳过：由调用方整份 failed。"""
+    for b in sorted((p.name for p in root.iterdir() if p.is_dir() and AR_BATCH_RE.match(p.name)), reverse=True):
+        reps = sorted(p.name for p in (root / b).iterdir() if p.is_dir() and AR_REPORT_RE.match(p.name)
+                      and (p / "confirmatory.json").is_file() and (p / "report_meta.json").is_file())
+        if reps:
+            return b, root / b / reps[-1]
+    return None
+
+
+def _ar_count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _ar_conclusion(i: int, t) -> dict:
+    if not isinstance(t, dict) or t.get("id") != AR_IDS[i]:
+        raise ValueError("确认性检验的编号不对")
+    status = t.get("status")
+    if isinstance(status, str) and len(status) == AR_PENDING_LEN and status.startswith(AR_PENDING_HEAD) and status.endswith(AR_PENDING_TAIL):
+        status = AR_PENDING
+    elif status not in AR_STATUSES:
+        status = AR_UNPARSED
+    text, label, note = t.get("conclusion"), t.get("tier"), None
+    if not isinstance(text, str) or not text:
+        return {"id": AR_IDS[i], "tier": AR_TIERS[i], "status": status, "text": None, "text_note": AR_NO_TEXT}
+    if isinstance(label, str) and label:
+        text = text.replace(label, AR_TIERS[i])
+    if AR_AMOUNT_RE.match(text) or find_violation({"text": text}) is not None:
+        text, note = None, AR_TEXT_WITHHELD
+    else:
+        text = text[:AR_TEXT_LEN]
+    return {"id": AR_IDS[i], "tier": AR_TIERS[i], "status": status, "text": text, "text_note": note}
+
+
+def _ar_curve(ctx: Ctx, bdir: Path, style: str) -> dict:
+    d = bdir / _ar_key(style)
+    s = src.read_json(d / "summary.json")
+    if not isinstance(s, dict) or not (d / "nav.parquet").is_file():
+        return {"style": style, "points": None, "note": AR_NO_RUN}
+    chk = s.get("checks")
+    if not isinstance(chk, dict) or chk.get("passed") is not True:
+        return {"style": style, "points": None, "note": AR_CHECKS_FAILED}
+    try:
+        import pandas as pd
+        nav = pd.read_parquet(d / "nav.parquet", columns=["equity"])
+        pairs = sorted(zip(pd.to_datetime(nav.index), [float(v) for v in nav["equity"].to_numpy()], strict=True))
+        if not pairs or pairs[0][1] <= 0 or not all(math.isfinite(v) for _, v in pairs):
+            return {"style": style, "points": None, "note": AR_BAD_NAV}
+        weeks: dict = {}
+        for day, v in pairs:
+            weeks[day.strftime("%G-%V")] = (day.strftime("%Y-%m-%d"), v)          # 同一周后面的覆盖前面的：留最后一个交易日
+        first, v0 = pairs[0][0].strftime("%Y-%m-%d"), pairs[0][1]
+    except Exception as ex:  # noqa: BLE001  一条曲线读坏只影响这一条；类型名只进导出日志
+        ctx.export_errors.append("擂台曲线 " + type(ex).__name__)
+        return {"style": style, "points": None, "note": AR_BAD_NAV}
+    pts = [[first, 1.0]] + [[day, round(v / v0, 4)] for day, v in weeks.values() if day != first]
+    if len(pts) > AR_MAX_POINTS:
+        pts = [pts[0]] + pts[len(pts) - AR_MAX_POINTS + 1:]
+    return {"style": style, "points": pts, "note": None}
+
+
+def arena_doc(ctx: Ctx) -> dict:
+    """judge/arena.json（C16，ar-1）：先结论和试验次数，再曲线。不导出排行榜和近 20 日排名；资金档换成档位 A–D，不导出资金额。"""
+    root = ctx.paths.data_root / ARENA_SUBDIR
+    try:
+        got = _ar_latest(root) if root.is_dir() else None
+        if got is None:
+            return ctx.env("missing", SRC_ARENA, reason="没有赛马矩阵的报告")
+        b, rep = got
+        conf, meta = src.read_json(rep / "confirmatory.json"), src.read_json(rep / "report_meta.json")
+        if not isinstance(conf, dict) or not isinstance(meta, dict) or not isinstance(conf.get("tiers"), list) or len(conf["tiers"]) != len(AR_IDS):
+            raise ValueError("报告的形状不对")
+        conclusions = [_ar_conclusion(i, t) for i, t in enumerate(conf["tiers"])]
+        curves = [_ar_curve(ctx, root / b, s) for s in AR_STYLES]
+    except Exception as ex:  # noqa: BLE001  报告读坏了不拿更早的批次顶替；类型名只进导出日志
+        ctx.export_errors.append("擂台 " + type(ex).__name__)
+        return ctx.env("failed", SRC_ARENA, reason="赛马矩阵的报告读不出")
+    ends = [c["points"][-1][0] for c in curves if c["points"]]
+    through = max(ends) if ends else f"{b[:4]}-{b[4:6]}-{b[6:8]}"
+    data = {"format": "ar-1", "conclusions": conclusions,
+            "trials": {"registered": _ar_count(meta.get("n_registered")), "runs": _ar_count(meta.get("n_runs")), "confirmatory": len(conclusions)},
+            "correction_note": AR_CORRECTION, "fixed_note": AR_FIXED_NOTE, "curves": curves, "curve_note": AR_CURVE_NOTE,
+            "order_note": AR_ORDER_NOTE, "data_through": through}
+    return ctx.env("ok", SRC_ARENA, as_of=through, data=data)
+
+
 def stock_file(ticker: str) -> str:
     return "stock_" + ticker.lower().replace(".", "_") + ".json"
 
@@ -1395,7 +1517,7 @@ def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
     research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
                      "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx),
-                     "experiments.json": experiments_doc(ctx)},
+                     "experiments.json": experiments_doc(ctx), "arena.json": arena_doc(ctx)},
            "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}
