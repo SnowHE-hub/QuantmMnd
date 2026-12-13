@@ -1,0 +1,158 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+
+// C17 问证据（后端预登记 C17_assistant_ask.md 第 3、6 节；D1 事后改动 34）。全部是合成的示例数据，示例模式不联网。
+import App from '../src/App'
+import { ExampleMode } from '../src/components/stock'
+import { HISTORY_KEY, MAX_HISTORY, addHistory, banners, readHistory, vAsk, type AskView } from '../src/data/assistant'
+import { demoAsk, exampleAnswer } from '../src/fixtures/ask'
+import { AskEvidence, AskHistory, AskResult } from '../src/pages/AskEvidence'
+import { findAmounts, findForbidden } from './helpers'
+import { APP_TIMEOUT } from './timeouts'
+
+const root = join(__dirname, '..')
+const CODE = '600519.SH'
+const DATE = '2026-11-25'
+const text = () => document.body.textContent ?? ''
+const data = (): any => JSON.parse(JSON.stringify(exampleAnswer('最近一期利润怎么样？', CODE, DATE)))
+const ans = (f: (d: any) => void = () => undefined): AskView => {
+  const d = data()
+  f(d)
+  return { kind: 'answer', d }
+}
+
+beforeEach(() => {
+  cleanup()
+  window.localStorage.clear()
+})
+
+describe('解析：as-1 严格', () => {
+  it('示例回答过检查', () => {
+    expect(vAsk(data())).toBeNull()
+  })
+  const bad: [string, (d: any) => void][] = [
+    ['多一个键（持仓）', (d) => (d.holdings = [])],
+    ['多一个键（钱数）', (d) => (d.budget.cost_rmb = 0.03)],
+    ['少一个键', (d) => delete d.sent],
+    ['状态不认识', (d) => (d.state = 'ok')],
+    ['徽章不认识', (d) => (d.claims[0].badge = '可能对')],
+    ['已删除的句子带证据', (d) => (d.claims[4].evidence_ids = ['x'])],
+    ['删掉的句数对不上', (d) => (d.removed_count = 2)],
+    ['比例超出 0 到 1', (d) => (d.budget.remaining_share = 1.5)],
+    ['代码不带后缀', (d) => (d.code = '600519')],
+  ]
+  for (const [name, f] of bad) {
+    it(`拒收：${name}`, () => {
+      const d = data()
+      f(d)
+      expect(vAsk(d)).not.toBeNull()
+    })
+  }
+})
+
+describe('回答页', () => {
+  it('按顺序显示：回答、徽章、删掉的句子、工具和证据、费用（比例）、实际发出的请求', () => {
+    render(<AskResult v={ans()} />)
+    const ids = ['ask-answer', 'ask-claims', 'ask-removed', 'ask-tools', 'ask-budget', 'ask-sent']
+    const els = ids.map((i) => screen.getByTestId(i))
+    for (let i = 1; i < els.length; i++) expect(els[i - 1].compareDocumentPosition(els[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getAllByTestId('ask-badge').map((b) => b.textContent)).toEqual(['已核实', '已核实', '已核实', '与证据不符', '已删除'])
+    expect(screen.getByTestId('ask-removed').textContent).toContain('删掉 1 句')
+    expect(screen.getAllByTestId('ask-removed-line')).toHaveLength(1)
+    expect(screen.getByTestId('ask-tools').textContent).toContain('financials')
+    expect(screen.getByTestId('ask-budget').textContent).toBe('本次用了今日预算的 1%，今日还剩 87%')
+    expect(screen.getByTestId('ask-sent-user').textContent).toContain(`允许研究的股票：${CODE}`)
+    expect(screen.getByTestId('ask-sent-system').textContent).toContain('反方证据')
+    expect(screen.queryByTestId('ask-state-withheld')).toBeNull()
+  })
+
+  it('五种状态（方案 5.10）：弃答、预算用完、隐私拦下、模型不可达、证据被扣留', () => {
+    const cases: [AskView, string][] = [
+      [ans((d) => (d.state = 'abstain')), 'abstain'],
+      [{ kind: 'refused', code: 'budget', reason: 'r' }, 'budget'],
+      [{ kind: 'refused', code: 'privacy', reason: 'r' }, 'privacy'],
+      [{ kind: 'refused', code: 'unreachable', reason: 'r' }, 'unreachable'],
+      [ans((d) => (d.withheld = ['tushare:forecast:x'])), 'withheld'],
+    ]
+    for (const [v, s] of cases) {
+      cleanup()
+      render(<AskResult v={v} />)
+      expect(screen.getByTestId(`ask-state-${s}`)).toBeTruthy()
+      expect(banners(v)).toContain(s)
+    }
+    expect(screen.getByTestId('ask-withheld').textContent).toContain('tushare:forecast:x')
+  })
+
+  it('没有钱数、没有禁用字', () => {
+    render(
+      <ExampleMode.Provider value={true}>
+        <AskEvidence code={CODE} name="示例茅台" date={DATE} onBack={() => undefined} ask={demoAsk} />
+      </ExampleMode.Provider>,
+    )
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '该不该买？' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    expect(screen.getByTestId('ask-result').dataset.state).toBe('answered')
+    expect(findAmounts(text())).toEqual([])
+    expect(findForbidden(text())).toEqual([])
+  })
+})
+
+describe('提问和本机历史', () => {
+  it('示例模式：带上代码和日期；隐私拦下的问题也记进本机历史，但不显示回答', () => {
+    render(<AskEvidence code={CODE} name={null} date={DATE} onBack={() => undefined} ask={demoAsk} />)
+    expect(screen.getByTestId('ask-sub').textContent).toBe(`${CODE} · ${DATE}`)
+    expect((screen.getByTestId('ask-submit') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '我买了 1000 股还要拿吗' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    expect(screen.getByTestId('ask-result').dataset.state).toBe('privacy')
+    expect(screen.queryByTestId('ask-answer')).toBeNull()
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '最近一期利润怎么样？' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    expect(screen.getByTestId('ask-sent-user').textContent).toContain(`as_of = ${DATE}`)
+    const h = readHistory()
+    expect(h.map((r) => r.outcome)).toEqual(['已回答', '隐私拦下'])
+    expect(h[0]).toMatchObject({ code: CODE, date: DATE, question: '最近一期利润怎么样？' })
+  })
+
+  it('历史只留最近 MAX_HISTORY 条，坏数据当没有', () => {
+    for (let i = 0; i < MAX_HISTORY + 5; i++) addHistory({ at: 't', code: CODE, date: DATE, question: `问题 ${i}`, outcome: '已回答' })
+    expect(readHistory()).toHaveLength(MAX_HISTORY)
+    expect(readHistory()[0].question).toBe(`问题 ${MAX_HISTORY + 4}`)
+    window.localStorage.setItem(HISTORY_KEY, '{坏')
+    expect(readHistory()).toEqual([])
+    render(<AskHistory />)
+    expect(screen.getByTestId('ask-history-empty')).toBeTruthy()
+  })
+
+  it('从个股详情底部进入问证据，返回回到个股详情；“我”标签里能看到历史', { timeout: APP_TIMEOUT }, async () => {
+    render(<App />)
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    const code = screen.getByTestId('stock-code').textContent ?? ''
+    fireEvent.click(screen.getByTestId('ask-open'))
+    expect(screen.getByTestId('ask-page')).toBeTruthy()
+    expect(screen.getByTestId('ask-sub').textContent).toContain(code)
+    expect(screen.getByTestId('ask-title').textContent).toContain('示例')
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '有哪些反方证据？' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    expect(screen.getByTestId('ask-result').dataset.state).toBe('answered')
+    fireEvent.click(screen.getByTestId('stock-back'))
+    expect(screen.getByTestId('stock-detail')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stock-back'))
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('我'))
+    expect(within(screen.getByTestId('ask-history')).getAllByTestId('ask-history-row')[0].textContent).toContain('有哪些反方证据？')
+  })
+})
+
+describe('不碰冻结文件，不联网', () => {
+  it('问证据的代码里没有联网、会话、记录器', () => {
+    for (const f of ['src/pages/AskEvidence.tsx', 'src/data/assistant.ts', 'src/fixtures/ask.ts']) {
+      const s = readFileSync(join(root, f), 'utf8')
+      const imports = s.split('\n').filter((l) => l.startsWith('import '))
+      expect(imports.join('\n')).not.toMatch(/\/net|session|recorder|gateway/)
+      expect(s).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket/)
+    }
+  })
+})

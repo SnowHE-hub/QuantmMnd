@@ -31,6 +31,7 @@ import { vUsersDecisions } from './contract/validate'
 import { buildToday, pendingCount } from './data/today'
 import { SCENARIOS, scenarioById } from './fixtures'
 import { exampleActions, exampleActualKnown, exampleAmounts, exampleAttribution, exampleHoldings } from './fixtures/b5'
+import { demoAsk } from './fixtures/ask'
 import { parseAttribution, type AttrDoc } from './data/review'
 import { useSecureScreen, type SecureState } from './native/privacyScreen'
 import { nativeReminders, noReminders, type Reminders } from './native/reminders'
@@ -46,6 +47,7 @@ import { Scoreboard } from './pages/Scoreboard'
 import { Experiments } from './pages/Experiments'
 import { Arena } from './pages/Arena'
 import { StockDetail } from './pages/StockDetail'
+import { AskEvidence, AskHistory } from './pages/AskEvidence'
 import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
@@ -238,9 +240,12 @@ export function Shell({
   const [stockFocus, setStockFocus] = useState<StockFocus | undefined>(undefined)
   // C11.1（主控对 Judge C11 S-8 的裁定）：从持仓行进来的个股详情，"这只票在我的持仓里"本身是个人内容：禁止截图保持开着
   const [stockPersonal, setStockPersonal] = useState(false)
+  // C17：从个股详情底部进来的问证据页（代码、日期、名称）；关掉回到个股详情
+  const [ask, setAsk] = useState<{ date: string; name: string | null } | null>(null)
   const openStock = (t: string, f?: StockFocus, personal = false) => {
     setStockFocus(f)
     setStockPersonal(personal)
+    setAsk(null)
     setStock(t)
   }
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
@@ -413,9 +418,14 @@ export function Shell({
       {stock === null ? <TopBar titles={titles[tab]} current={currentSub[tab]} onSelect={selectSub} status={sys} onStatus={openStatus} /> : null}
       <PullIndicator state={pull.state} />
       <main ref={mainRef} data-testid="shell-main" className="flex-1 overflow-y-auto overscroll-contain pb-4" {...pull.handlers}>
-        {stock !== null ? (
+        {stock !== null && ask === null ? (
           <ErrorBoundary name="个股详情">
-            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} status={sys} onStatus={openStatus} />
+            <StockDetail bundle={bundle} clock={clock} sync={sync} localZone={localZone} ticker={stock} focus={stockFocus} onBack={() => setStock(null)} status={sys} onStatus={openStatus} onAsk={(date, name) => setAsk({ date, name })} />
+          </ErrorBoundary>
+        ) : null}
+        {stock !== null && ask !== null ? (
+          <ErrorBoundary name="问证据">
+            <AskEvidence code={stock} name={ask.name} date={ask.date} onBack={() => setAsk(null)} status={sys} onStatus={openStatus} ask={__QM_EXAMPLE__ ? demoAsk : undefined} />
           </ErrorBoundary>
         ) : null}
         {shown === 'today' ? (
@@ -501,6 +511,7 @@ export function Shell({
               <>
                 {skel ?? <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />}
                 <div data-testid="me">{mePanel({ queued })}</div>
+                <AskHistory />
               </>
             ) : (
               settings({

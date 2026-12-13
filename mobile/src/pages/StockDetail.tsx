@@ -214,6 +214,7 @@ export function StockDetail({
   focus,
   status = 'ok',
   onStatus = () => undefined,
+  onAsk,
 }: {
   bundle: Bundle
   clock: Clock
@@ -226,6 +227,8 @@ export function StockDetail({
   /** 顶栏右边的状态按钮（由外壳给） */
   status?: SysStatus
   onStatus?: () => void
+  /** C17 问证据：页面底部的入口，带上这一页的日期和名称（代码外壳已经知道） */
+  onAsk?: (date: string, name: string | null) => void
 }) {
   // 系统返回键在二级页回上一级（P3-5、规格 6.5）；详情里再打开的弹层叠在上面，先关弹层
   useBackLayer(onBack)
@@ -267,6 +270,19 @@ export function StockDetail({
       <DocView doc={doc} sync={sync} localZone={localZone} skipNote={sameAsEqw} head={<FixedStatement />} foot=" · 只读，不是买卖建议">
         {(d) => <Body d={d} calendar={calendar} />}
       </DocView>
+      {onAsk ? (
+        <div className="mx-gutter mt-4 px-1" data-testid="ask-entry">
+          <button
+            type="button"
+            data-testid="ask-open"
+            onClick={() => onAsk(doc.env?.as_of ?? clock.now.toISOString().slice(0, 10), name)}
+            className="min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink"
+          >
+            问证据
+          </button>
+          <p className="mb-0 mt-1 text-t5 text-sub">问这只股票的公开数据：只列证据和反方证据，不给买卖建议。</p>
+        </div>
+      ) : null}
     </div>
   )
 }

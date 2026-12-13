@@ -1,0 +1,196 @@
+import { useState } from 'react'
+import { Card, Group, Note, Row, SecTitle } from '../components/layout'
+import { Bar } from '../components/status'
+import { ExampleTag } from '../components/stock'
+import { Tag, TopBar, type SysStatus } from '../components/ui'
+import { useBackLayer } from '../app/backstack'
+import { MAX_QUESTION, STATE_TEXT, addHistory, banners, outcomeOf, pct, readHistory, type AskView } from '../data/assistant'
+
+// C17 问证据（规格 C17、方案 5.10；后端 POST /m/v1/assistant/ask 的 as-1）。不做聊天页：从个股详情底部进来，带上代码和日期。
+// 回答页按顺序：状态、回答正文、每条数字声明的徽章、删掉的句子、工具和证据编号、费用（只有比例）、实际发出的请求。
+// 这一版只有示例模式；联网提问要改冻结的 session、recorder、net，归 C18。
+
+export type Asker = (question: string, code: string, date: string) => AskView
+
+/** 缺省：这个安装包不能联网提问（示例包由 App.tsx 的外壳传入示例回答，示例内容只在那里引用） */
+export const NOT_CONNECTED: Asker = () => ({ kind: 'refused', code: 'unreachable', reason: '这个安装包不能联网提问' })
+
+export function AskResult({ v }: { v: AskView }) {
+  const bs = banners(v)
+  return (
+    <div data-testid="ask-result" data-kind={v.kind} data-state={v.kind === 'answer' ? v.d.state : v.code}>
+      {bs.map((b) => (
+        <Bar key={b} tone="amber" title={STATE_TEXT[b].title} testId={`ask-state-${b}`}>
+          {STATE_TEXT[b].text}
+        </Bar>
+      ))}
+      {v.kind === 'refused' ? (
+        <Note testId="ask-refused">{v.reason}</Note>
+      ) : (
+        <>
+          {v.d.withheld.length > 0 ? (
+            <Note testId="ask-withheld">被扣留的证据：{v.d.withheld.join('、')}</Note>
+          ) : null}
+          <SecTitle>回答</SecTitle>
+          <Card testId="ask-answer">
+            <p className="m-0 text-t4 text-ink">{v.d.answer || '没有回答正文。'}</p>
+          </Card>
+          <SecTitle>数字声明</SecTitle>
+          {v.d.claims.length === 0 ? (
+            <Note testId="ask-no-claims">没有数字声明。</Note>
+          ) : (
+            <Group testId="ask-claims">
+              {v.d.claims.map((c, i) => (
+                <Row
+                  key={i}
+                  testId="ask-claim"
+                  left={<span>{c.text}</span>}
+                  right={
+                    <Tag testId="ask-badge" kind={c.badge === '已核实' ? 'outline' : 'warn'}>
+                      {c.badge}
+                    </Tag>
+                  }
+                  sub={c.evidence_ids.length > 0 ? `证据：${c.evidence_ids.join('、')}` : '没有证据'}
+                />
+              ))}
+            </Group>
+          )}
+          <SecTitle>删掉的句子</SecTitle>
+          <Card testId="ask-removed">
+            <p className="m-0 text-t4 text-ink">
+              删掉 <span className="num">{v.d.removed_count}</span> 句
+            </p>
+            {v.d.removed.map((s, i) => (
+              <p key={i} className="mb-0 mt-1 text-t5 text-sub" data-testid="ask-removed-line">
+                {s}
+              </p>
+            ))}
+          </Card>
+          <SecTitle>工具和证据</SecTitle>
+          <Card testId="ask-tools">
+            <p className="m-0 text-t5 text-ink">用到的工具：{v.d.tools_used.length > 0 ? v.d.tools_used.join('、') : '无'}</p>
+            <p className="mb-0 mt-1 text-t5 text-sub">证据编号：{v.d.evidence_ids.length > 0 ? v.d.evidence_ids.join('、') : '无'}</p>
+          </Card>
+          <SecTitle>费用</SecTitle>
+          <Card testId="ask-budget">
+            <p className="m-0 text-t4 text-ink">
+              本次用了今日预算的 <span className="num">{pct(v.d.budget.this_ask_share)}</span>，今日还剩 <span className="num">{pct(v.d.budget.remaining_share)}</span>
+            </p>
+          </Card>
+          {v.d.sent !== null ? (
+            <>
+              <SecTitle>实际发出的请求</SecTitle>
+              <Card testId="ask-sent">
+                <details>
+                  <summary className="text-t5 text-sub">展开核对：系统提示、你的问题、提供给模型的工具</summary>
+                  <pre className="mb-0 mt-2 whitespace-pre-wrap text-t5 text-ink" data-testid="ask-sent-system">{v.d.sent.system}</pre>
+                  <pre className="mb-0 mt-2 whitespace-pre-wrap text-t5 text-ink" data-testid="ask-sent-user">{v.d.sent.user}</pre>
+                  <p className="mb-0 mt-2 text-t5 text-sub">工具：{v.d.sent.tools.join('、')}</p>
+                </details>
+              </Card>
+            </>
+          ) : null}
+          {v.d.disclaimer ? <Note>{v.d.disclaimer}</Note> : null}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function AskEvidence({
+  code,
+  name,
+  date,
+  onBack,
+  status = 'ok',
+  onStatus = () => undefined,
+  ask = NOT_CONNECTED,
+}: {
+  code: string
+  name: string | null
+  date: string
+  onBack: () => void
+  status?: SysStatus
+  onStatus?: () => void
+  ask?: Asker
+}) {
+  useBackLayer(onBack)
+  const [q, setQ] = useState('')
+  const [v, setV] = useState<AskView | null>(null)
+  const ok = q.trim().length > 0 && q.trim().length <= MAX_QUESTION
+  const submit = () => {
+    if (!ok) return
+    const r = ask(q, code, date)
+    setV(r)
+    addHistory({ at: new Date().toISOString(), code, date, question: q.trim(), outcome: outcomeOf(r) })
+  }
+  return (
+    <div data-testid="ask-page" className="slide-in">
+      <div className="sticky top-0 z-10">
+        <TopBar
+          titles={[]}
+          current=""
+          status={status}
+          onStatus={onStatus}
+          back={{
+            onBack,
+            title: (
+              <span data-testid="ask-title">
+                问证据
+                <ExampleTag />
+              </span>
+            ),
+            sub: (
+              <span data-testid="ask-sub" className="num truncate text-t5 text-sub">
+                {name ? `${name} ` : ''}
+                {code} · {date}
+              </span>
+            ),
+          }}
+        />
+      </div>
+      <Card testId="ask-form">
+        <textarea
+          data-testid="ask-input"
+          aria-label="问题"
+          value={q}
+          maxLength={MAX_QUESTION}
+          rows={3}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="比如：最近一期利润怎么样？有哪些反方证据？"
+          className="w-full resize-none rounded-btn border border-axis bg-surface p-2 text-t4 text-ink"
+        />
+        <p className="mb-0 mt-1 text-t5 text-sub">只发问题、代码和日期，不带任何持仓。不回答该不该买卖，只列证据和反方证据。</p>
+        <button
+          type="button"
+          data-testid="ask-submit"
+          disabled={!ok}
+          onClick={submit}
+          className="mt-2 min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink disabled:text-faint"
+        >
+          问
+        </button>
+      </Card>
+      {v !== null ? <AskResult v={v} /> : null}
+    </div>
+  )
+}
+
+/** “我”标签里的问证据历史：只存在这台手机上 */
+export function AskHistory() {
+  const rows = readHistory()
+  return (
+    <div data-testid="ask-history">
+      <SecTitle>问证据的历史（只存在这台手机上）</SecTitle>
+      {rows.length === 0 ? (
+        <Note testId="ask-history-empty">这台手机上没有问证据的记录。</Note>
+      ) : (
+        <Group>
+          {rows.map((r, i) => (
+            <Row key={i} testId="ask-history-row" left={<span className="truncate">{r.question}</span>} right={r.outcome} sub={`${r.code} · ${r.date}`} />
+          ))}
+        </Group>
+      )}
+    </div>
+  )
+}
