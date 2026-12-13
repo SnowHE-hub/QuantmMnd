@@ -1,0 +1,172 @@
+import { useState } from 'react'
+import type { SyncState } from '../contract/types'
+import { Card, DocView, Group, Note, Row, RowButton, SecTitle } from '../components/layout'
+import { Empty, Tag } from '../components/ui'
+import { ExampleTag } from '../components/stock'
+import { load, type Bundle, type Clock } from '../data/snapshot'
+import { NO_SECTION, STATUSES, align, headFacts, vExperiments, type ExStatus, type Experiment, type ExperimentsData } from '../data/experiments'
+
+// 记分 · 实验（规格 C15，后端 judge/experiments.json 的 ex-1）。预登记和结果放在一起列，失败的也在。
+// 列表按后端给的顺序（登记日期），不按状态或结论排；未达标、未检测到、已偏离的和别的用同一种行，不折叠、不变灰。
+// 详情页：页头三项（预登记是否早于代码、事后改动条数、有没有偏离），固定切换条“预登记 | 结果”，两边按节号对齐。
+// 横屏左右并排不做（后续项）。judge/ 树随快照整棵同步，这一页不需要另外联网。
+
+type Filter = 'all' | ExStatus
+type Side = 'pre' | 'res'
+
+function StatusTag({ e }: { e: Experiment }) {
+  return (
+    <span className="flex items-center gap-1">
+      <Tag testId="ex-status">{e.status}</Tag>
+      {e.status_note ? <Tag testId="ex-unparsed">{e.status_note}</Tag> : null}
+    </span>
+  )
+}
+
+function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
+  const [side, setSide] = useState<Side>('pre')
+  const f = headFacts(e)
+  const rows = align(e.prereg_sections, e.result_sections)
+  const resShown = e.result === 'visible'
+  return (
+    <div data-testid="ex-detail" data-key={e.key}>
+      <div className="px-gutter pb-2 pt-3">
+        <button type="button" data-testid="ex-back" onClick={onBack} className="min-h-11 text-t4 text-accent">
+          ‹ 实验列表
+        </button>
+        <h1 className="m-0 flex items-center gap-2 text-t2 text-ink">
+          <span>
+            {e.id} {e.title}
+          </span>
+          <ExampleTag />
+        </h1>
+      </div>
+      <Card testId="ex-head">
+        <div className="flex items-center justify-between gap-2">
+          <StatusTag e={e} />
+          <span className="num text-t5 text-sub">{e.registered ? `登记 ${e.registered}` : '登记日期没有写明'}</span>
+        </div>
+        <dl className="m-0 mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-t5">
+          <dt className="text-sub">预登记早于代码</dt>
+          <dd data-testid="ex-before" className="m-0 text-right text-ink">
+            {f.before}
+          </dd>
+          <dt className="text-sub">事后改动</dt>
+          <dd data-testid="ex-amend" className="num m-0 text-right text-ink">
+            {f.amendments}
+          </dd>
+          <dt className="text-sub">偏离</dt>
+          <dd data-testid="ex-deviated" className="m-0 text-right text-ink">
+            {f.deviated}
+          </dd>
+          <dt className="text-sub">提交号</dt>
+          <dd className="num m-0 text-right text-ink">{e.commit ?? '没有写明'}</dd>
+        </dl>
+        <p data-testid="ex-conclusion" className="mb-0 mt-2 text-t4 text-ink">
+          {e.conclusion ?? <span className="text-sub">{e.result_note ?? e.conclusion_note ?? '结果文件里没有结论行'}</span>}
+        </p>
+      </Card>
+      <div data-testid="ex-seg" className="sticky top-0 z-10 mx-gutter mb-2 flex rounded-seg bg-muted p-0.5">
+        {(['pre', 'res'] as Side[]).map((s) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={s === side}
+            data-side={s}
+            onClick={() => setSide(s)}
+            className={`seg-cell min-h-11 flex-1 rounded-inner text-t4 ${s === side ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub'}`}
+          >
+            {s === 'pre' ? '预登记' : '结果'}
+          </button>
+        ))}
+      </div>
+      {side === 'res' && !resShown ? (
+        <Note testId="ex-result-note">{e.result_note}</Note>
+      ) : rows.length === 0 ? (
+        <Group testId="ex-sections">
+          <Row left={<span className="text-sub">没有章节标题</span>} />
+        </Group>
+      ) : (
+        <Group testId="ex-sections">
+          {rows.map((r, i) => {
+            const s = side === 'pre' ? r.pre : r.res
+            const label = r.key ? `${r.key} ` : ''
+            return (
+              <Row
+                key={i}
+                testId="ex-section"
+                left={s ? <span className={s.level === 3 ? 'pl-3' : ''}>{label + s.title}</span> : <span className="text-sub">{label + NO_SECTION}</span>}
+                sub={side === 'pre' && r.pre?.excerpt ? r.pre.excerpt : undefined}
+              />
+            )
+          })}
+        </Group>
+      )}
+      {side === 'res' && resShown ? <Note>结果一边只有章节标题；标题里的数字换成了 #，正文不导出。</Note> : null}
+    </div>
+  )
+}
+
+export function ExperimentsList({ d, onOpen }: { d: ExperimentsData; onOpen: (key: string) => void }) {
+  const [filter, setFilter] = useState<Filter>('all')
+  const shown = filter === 'all' ? d.experiments : d.experiments.filter((e) => e.status === filter)
+  const chips: { id: Filter; text: string }[] = [{ id: 'all', text: `全部 ${d.experiments.length}` }, ...STATUSES.map((s) => ({ id: s as Filter, text: `${s} ${d.counts[s]}` }))]
+  return (
+    <>
+      <div data-testid="ex-filter" className="mx-gutter mb-2 flex flex-wrap gap-1">
+        {chips.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            aria-pressed={c.id === filter}
+            data-filter={c.id}
+            onClick={() => setFilter(c.id)}
+            className={`min-h-11 rounded-seg px-3 text-t5 ${c.id === filter ? 'bg-seg font-medium text-ink shadow-e1' : 'bg-muted text-sub'}`}
+          >
+            {c.text}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <Empty title={filter === 'all' ? '预登记目录里没有实验' : `没有“${filter}”的实验`} testId="ex-empty" />
+      ) : (
+        <Group testId="ex-list">
+          {shown.map((e) => (
+            <RowButton
+              key={e.key}
+              testId="ex-row"
+              onClick={() => onOpen(e.key)}
+              left={
+                <span data-status={e.status}>
+                  {e.id} {e.title}
+                </span>
+              }
+              right={<StatusTag e={e} />}
+              sub={`${e.registered ? `登记 ${e.registered}` : '登记日期没有写明'} · 事后改动 ${e.amendments} 条`}
+            />
+          ))}
+        </Group>
+      )}
+      {d.unreadable > 0 ? <Note testId="ex-unreadable">有 {d.unreadable} 个文件读不出来或文件名不合规，没有列出</Note> : null}
+      <SecTitle>说明</SecTitle>
+      <Note>{d.source_note}。状态只从结果文件的结论行解析，解析不出来的写“进行中”并标“状态未解析”。</Note>
+    </>
+  )
+}
+
+export function Experiments({ bundle, clock, sync, localZone }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string }) {
+  const doc = load<ExperimentsData>(bundle, clock, 'judge', 'experiments.json', vExperiments)
+  const [open, setOpen] = useState<string | null>(null)
+  const cur = open && doc.data ? (doc.data.experiments.find((e) => e.key === open) ?? null) : null
+  return (
+    <div data-testid="experiments" data-view={doc.view.kind}>
+      {cur ? (
+        <Detail e={cur} onBack={() => setOpen(null)} />
+      ) : (
+        <DocView doc={doc} sync={sync} localZone={localZone}>
+          {(d) => <ExperimentsList d={d} onOpen={setOpen} />}
+        </DocView>
+      )}
+    </div>
+  )
+}

@@ -180,6 +180,8 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
       order_note: '按对象名排，不按收益排',
     }),
   )
+  // C15：实验页（ex-1）。编号、标题、章节都是编的（标题带“示例”），六种状态都出现，U16 写未揭盲
+  put('judge', 'experiments.json', env('ok', E, E, gen, exampleExperiments()))
 
   // 对账：最近 20 个交易日，六种格子都出现
   const days = DAYS.filter((d) => d <= E).slice(-20)
@@ -454,4 +456,56 @@ export function exampleActualKnown(asOf: string): KnownItem[] {
     const id = `pv:${EXAMPLE_ACTIONS_DIGEST.slice(0, 16)}:${r.id}`
     return { item_id: id, view_ref: { ref_kind: 'view', ref: EXAMPLE_ACTIONS_DIGEST.slice(0, 16) }, result_visible_at: `${asOf.slice(0, 4)}-12-31T15:00:00+08:00`, act_deadline: `${asOf.slice(0, 4)}-12-31T15:00:00+08:00`, members: [id] }
   })
+}
+
+const exSec = (key: string | null, title: string, level = 2) => ({ key, level, title, excerpt: null })
+const exRes = (key: string | null, title: string, level = 2) => ({ key, level, title })
+const exRow = (o: { [k: string]: J }): J => ({
+  registered: null,
+  commit: null,
+  prereg_before_code: null,
+  status_note: null,
+  conclusion: null,
+  conclusion_note: null,
+  amendments: 0,
+  deviated: null,
+  result: 'visible',
+  result_note: null,
+  prereg_sections: [exSec('1', '问题'), exSec('2', '样本'), exSec('3', '判定规则'), exSec('4', '事后改动规则')],
+  result_sections: [],
+  ...o,
+})
+
+/**
+ * C15：示例的实验列表（ex-1）。形状照后端 mobile_export/build.py 的 experiments_doc；内容是编的。
+ * 六种状态都有：达标、未达标、未检测到、已偏离、未揭盲（U16 写死）、进行中（尚无结果一条、状态未解析一条）。
+ * 结果一边只有章节标题，数字已换成 #（后端的规则）；摘录一律为空（后端预登记事后改动 1）。
+ */
+export function exampleExperiments(): J {
+  const rows: J[] = [
+    exRow({ key: 'X1_example_alpha', id: 'X1', title: '示例实验甲：盘前候选的事后命中', registered: '2026-10-20', commit: 'a1b2c3d', prereg_before_code: true, status: '达标', conclusion: '达标', amendments: 1, deviated: false,
+      result_sections: [exRes('1', '一句话结论'), exRes('2', '样本'), exRes('3', '判定（# 个检验）'), exRes('3.1', '分组', 3), exRes('5', '局限')] }),
+    exRow({ key: 'X2_example_beta', id: 'X2', title: '示例实验乙：否决规则的事件研究', registered: '2026-10-25', prereg_before_code: true, status: '未达标', conclusion: '未达标，提请不改规则', amendments: 2, deviated: false,
+      result_sections: [exRes('1', '一句话结论'), exRes('2', '样本'), exRes('3', '判定'), exRes('4', '各规则')] }),
+    exRow({ key: 'X3_example_gamma', id: 'X3', title: '示例实验丙：风格对照', registered: '2026-11-01', status: '未检测到', conclusion: '未检测到正向差异',
+      result_sections: [exRes('2', '样本'), exRes('3', '判定'), exRes(null, '附：口径说明')] }),
+    exRow({ key: 'X4_example_delta', id: 'X4', title: '示例实验丁：语义审核层', registered: '2026-11-06', prereg_before_code: true, status: '已偏离', conclusion: '已偏离预登记的样本规则', amendments: 3, deviated: true,
+      result_sections: [exRes('1', '运行记录'), exRes('2', '主要指标'), exRes('8', '偏离与改动记录')] }),
+    exRow({ key: 'U16_example', id: 'U16', title: '示例：U16 的预登记', registered: '2026-11-12', prereg_before_code: true, status: '未揭盲', result: 'blinded', result_note: '未揭盲，结果不可见' }),
+    exRow({ key: 'X5_example_epsilon', id: 'X5', title: '示例实验戊：前瞻判定', registered: '2026-11-20', status: '进行中', result: 'none', result_note: '尚无结果' }),
+    exRow({ key: 'X6_example_zeta', id: 'X6', title: '示例实验己：数字声明的绑定校验', status: '进行中', status_note: '状态未解析', amendments: 7,
+      result_sections: [exRes('1', '测试集结果（第 # 轮）'), exRes('2', '误拒（# 条）'), exRes('4', '开发集')] }),
+  ]
+  const statuses = ['进行中', '达标', '未达标', '未检测到', '未揭盲', '已偏离']
+  const counts: { [k: string]: J } = {}
+  for (const st of statuses) counts[st] = rows.filter((r) => (r as { status: string }).status === st).length
+  return {
+    format: 'ex-1',
+    source_note: '只读预登记目录里各文件的文件头和章节标题；结果文件不读正文',
+    statuses,
+    counts,
+    unparsed: 1,
+    unreadable: 0,
+    experiments: rows,
+  }
 }

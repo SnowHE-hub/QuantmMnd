@@ -401,7 +401,7 @@ describe('L1、L3、L4、L8、L9', () => {
       ['judge', '记分'],
       ['me', '我'],
     ])
-    const want: Record<string, string> = { 今日: '待办候选复盘', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌', 我: '系统健康设置' }
+    const want: Record<string, string> = { 今日: '待办候选复盘', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌实验', 我: '系统健康设置' }
     for (const [t, text] of Object.entries(want)) {
       tab(t)
       await settle()

@@ -43,6 +43,7 @@ import { Paper } from './pages/Paper'
 import { Reconcile } from './pages/Reconcile'
 import { Review } from './pages/Review'
 import { Scoreboard } from './pages/Scoreboard'
+import { Experiments } from './pages/Experiments'
 import { StockDetail } from './pages/StockDetail'
 import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
@@ -228,6 +229,8 @@ export function Shell({
   })
   const [todaySub, setTodaySub] = useState<TodaySub>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
+  /** C15：记分标签下的子页：记分牌、实验 */
+  const [judgeSub, setJudgeSub] = useState<'board' | 'experiments'>('board')
   /** 打开着的个股详情（代码）；从候选进入 */
   const [stock, setStock] = useState<string | null>(null)
   // C11：从今日卡片的"证据""反方"进来时落到哪一节
@@ -356,18 +359,22 @@ export function Shell({
       { id: 'log', text: '决策日志', testId: 'sub-log' },
       { id: 'reconcile', text: '对账', testId: 'sub-reconcile' },
     ],
-    judge: [{ id: 'board', text: '记分牌' }],
+    judge: [
+      { id: 'board', text: '记分牌', testId: 'sub-board' },
+      { id: 'experiments', text: '实验', testId: 'sub-experiments' },
+    ],
     me: [
       { id: 'health', text: '系统健康', testId: 'me-health' },
       { id: 'settings', text: '设置', testId: 'me-settings' },
     ],
     probe: [{ id: 'probe', text: '验证' }],
   }
-  const currentSub: Record<Tab, string> = { today: todaySub, ledger: ledgerSub, decisions: decSub, judge: 'board', me: meSub, probe: 'probe' }
+  const currentSub: Record<Tab, string> = { today: todaySub, ledger: ledgerSub, decisions: decSub, judge: judgeSub, me: meSub, probe: 'probe' }
   const selectSub = (id: string) => {
     if (tab === 'today') setTodaySub(id as TodaySub)
     else if (tab === 'ledger') setLedgerSub(id as 'paper' | 'holdings')
     else if (tab === 'decisions') setDecSub(id as 'log' | 'reconcile')
+    else if (tab === 'judge') setJudgeSub(id as 'board' | 'experiments')
     else if (tab === 'me') setMeSub(id as 'health' | 'settings')
   }
   const openStatus = () => setStatusOpen(true)
@@ -388,7 +395,7 @@ export function Shell({
   const mainRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
-  }, [tab, todaySub, ledgerSub, decSub, meSub])
+  }, [tab, todaySub, ledgerSub, decSub, meSub, judgeSub])
   useEffect(() => {
     if (stock !== null && mainRef.current) mainRef.current.scrollTop = 0
   }, [stock])
@@ -472,8 +479,13 @@ export function Shell({
         ) : null}
         {shown === 'judge' ? (
           <ErrorBoundary name="记分">
-            <div className="page-in">
-            {skel ?? <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />}
+            <div key={judgeSub} className="page-in">
+            {skel ??
+              (judgeSub === 'experiments' ? (
+                <Experiments bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+              ) : (
+                <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+              ))}
             </div>
           </ErrorBoundary>
         ) : null}
