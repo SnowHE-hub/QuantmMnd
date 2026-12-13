@@ -397,3 +397,10 @@ def _log_ask(base: Path, rec: dict) -> None:
     base.mkdir(parents=True, exist_ok=True)
     with (base / "asks.jsonl").open("a", encoding="utf-8") as f:
         f.write(canonical(rec) + "\n")
+
+
+def public_deps(system_extra: str = "") -> AskDeps:
+    """只读公开数据的助手依赖（store_fn 恒为 None，不打开本机持仓库；C17 事后改动 1）。"""
+    from quantmind.v2.holdings.refdata import load_refdata
+    extra = {"system_extra": system_extra} if system_extra else {}
+    return AskDeps(cfg=load_cfg(), ref=load_refdata(), store_fn=None, extra=extra)

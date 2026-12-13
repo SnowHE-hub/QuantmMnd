@@ -557,7 +557,7 @@ class Gateway:
         try:
             res = self.cfg.assistant(b["question"], b["code"], b["date"])
         except gwask.AskFailed as e:
-            raise RejectError(e.status, e.reason, e.code) from None
+            raise RejectError(e.status, e.reason, e.code or "unreachable") from None
         return self._ok(gwask.shape(res), now)
 
     def h_revoke(self, req, now, dev, m) -> Response:

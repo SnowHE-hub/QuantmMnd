@@ -402,6 +402,10 @@ def test_c5_no_forwarding_whitelist_only_and_nothing_read_from_disk(env):
         imports = [x for x in p.read_text(encoding="utf-8").splitlines() if x.lstrip().startswith(("import ", "from "))]
         for bad in ("http.client", "urllib", "requests", "httpx", "socket", "pandas", "pyarrow", "numpy", "holdings", "fastapi", "subprocess",
                     "quantmind.v2.api", "quantmind.v2.mobile_export.build", "exits", "assistant"):
+            # C17 事后改动 1：只有 ask.py 允许在函数体内懒加载 quantmind.v2.assistant；其余文件和顶层一律禁止
+            if bad == "assistant" and p.name == "ask.py":
+                assert not [x for x in imports if bad in x and (not x.startswith(" ") or "quantmind.v2.assistant" not in x)], (p.name, bad)
+                continue
             assert not [x for x in imports if bad in x], (p.name, bad)
         assert "create_connection" not in p.read_text(encoding="utf-8")
 
@@ -2096,8 +2100,15 @@ def _refused_codes() -> set:
     return set(re.findall(r'RefusedError\([^)]*?, "([a-z_]+)"\)', text)) | {"refused"}
 
 
+def _ask_failed_codes() -> set:
+    import re
+    text = (REPO / "quantmind/v2/mobile_gw/ask.py").read_text(encoding="utf-8")
+    return set(re.findall(r'AskFailed\(\d+,\s*"([a-z_]+)"', text))
+
+
 def test_b6_the_code_table_in_the_gateway_notes_covers_every_code():
-    codes = {_code_of(c) for c in _reject_calls(REPO / "quantmind/v2/mobile_gw/app.py")} | _refused_codes() | {"http_400", "http_414", "http_431"}
+    codes = ({_code_of(c) for c in _reject_calls(REPO / "quantmind/v2/mobile_gw/app.py")} | _refused_codes() | _ask_failed_codes()
+             | {"http_400", "http_414", "http_431"})
     doc = _doc_codes()
     assert codes - doc == set(), f"说明文件的代号表里少了：{sorted(codes - doc)}"
 

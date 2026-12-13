@@ -115,9 +115,8 @@ def sent_system() -> str:
 
 
 def _real_deps():
-    from quantmind.v2.assistant.engine import AskDeps, load_cfg
-    from quantmind.v2.holdings.refdata import load_refdata
-    return AskDeps(cfg=load_cfg(), ref=load_refdata(), store_fn=None, extra={"system_extra": EVIDENCE_RULE})
+    from quantmind.v2.assistant.engine import public_deps
+    return public_deps(EVIDENCE_RULE)
 
 
 class EngineAsker:
