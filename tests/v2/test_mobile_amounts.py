@@ -859,7 +859,8 @@ def test_c12_push_and_heartbeat_carry_no_amounts():
     from quantmind.v2.mobile_gw import app as gwapp
     names = set(re.findall(r'"(me/[a-z_/]+|owner/[a-z_/]+|sync/[a-z_/]+|pair)", self\.h_', inspect.getsource(gwapp.Gateway.__init__)))
     assert names == {"pair", "sync/latest", "sync/g/index", "sync/g/file", "me/seen", "me/actions", "me/chain/head", "me/holdings_ratio",
-                     "me/holdings_amounts", "me/holdings_actions", "owner/devices/revoke"}      # 没有推送、通知一类的路由（C13 加了持仓行为的只读路由）
+                     "me/holdings_amounts", "me/holdings_actions", "me/review_attribution",
+                     "owner/devices/revoke"}      # 没有推送、通知一类的路由（C13 加了持仓行为、C14 加了复盘归因的只读路由）
     sh = (REPO / "scripts/v2/mobile_export.sh").read_text(encoding="utf-8")
     beats = [x for x in sh.splitlines() if "curl" in x and not x.lstrip().startswith("#")]
     assert beats and all("-o /dev/null" in x for x in beats)
