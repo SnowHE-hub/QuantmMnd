@@ -31,13 +31,14 @@
 | `GET /m/v1/me/holdings_ratio.json` | 站长 | 站长持仓的比例版（APP-B5）。文件在电脑的内存文件系统上，由一次性任务写；网关原样读出。形状见 6.4 节 |
 | `GET /m/v1/me/holdings_amounts.json` | 站长 | 站长持仓的金额版（C12，裁决补充 D3'）。与比例版并存，同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.5 节 |
 | `GET /m/v1/me/holdings_actions.json` | 站长 | 持仓行为（C13）：由持仓库前一交易日到决策日的股数变化推出的买入、卖出。同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.6 节 |
+| `GET /m/v1/me/review_attribution.json` | 站长 | 复盘的持仓盈亏归因比例版（C14）：各组的贡献占比和恒等式通过与否，没有金额。同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.7 节 |
 | `POST /m/v1/owner/devices/<设备>/revoke` | 站长 | 吊销一台设备 |
 
 - **读快照固定在一代上。** 路径里带着代的编号，文件从 `_gen/<数据日>/<代>/` 取，不经过会被替换的数据日链接。手机一次同步先读 `sync/latest`，之后全程用同一个代。重新导出之后，旧的代仍然给出旧的字节，不会半新半旧。
 - **原始字节。** 文件原样发出，不解析、不重新序列化，响应头 `X-QM-Sha256` 是它的哈希。手机要原样保存。
 - **“我的”那棵树没有用户参数。** 路径写的是 `me`，网关换成已验证设备的用户。成员请求 `me/today.json` 拿到的是自己的（现在没有，所以是 404），构造不出“读站长的”请求。
 - `index.json` 只给站长：它列着 `ops/` 和每个用户树的哈希。成员从各棵树的 `manifest.json` 起校验。
-- 持仓只有三条路由：比例版 `me/holdings_ratio.json`（APP-B5）、金额版 `me/holdings_amounts.json`（C12，裁决补充 D3' 取代 D3）和持仓行为 `me/holdings_actions.json`（C13）。`owner/holdings/*` 一条都没有，请求它们仍是 404。
+- 持仓只有四条路由：比例版 `me/holdings_ratio.json`（APP-B5）、金额版 `me/holdings_amounts.json`（C12，裁决补充 D3' 取代 D3）、持仓行为 `me/holdings_actions.json`（C13）和复盘归因 `me/review_attribution.json`（C14）。`owner/holdings/*` 一条都没有，请求它们仍是 404。
 - **能力标记**（C12）：通过了设备签名的每个响应都带响应头 `X-QM-Capabilities: holdings_amounts=ha-1`，意思是“这个网关有金额版这条路由，认得 `ha-1`”。**它不说明现在有没有金额**：有没有看金额版路由的 `status`（6.5 节）。没有通过签名的响应（401、门禁 404、未认证时的路由 404）不带这个头，不让没配对的人认出网关的版本。旧客户端不读这个头，不受影响。新客户端看不到这个头，或金额版路由回答 404 `no_route`，就当作“这个网关没有金额”，只显示比例版。
 
 ### 2.1 被拒的代号（`code`）
@@ -336,6 +337,18 @@ Judge 的 `probe_mem.py` 我没有原样重跑：它的夹具用的是导出里�
   - 这一页的条目不带 `act_type`，或 `act_type` 用在别的条目上，回 422 `actual`。
   - 不带这两个新字段的旧请求，写出的事件与以前逐字节相同。
 - 能力标记 `X-QM-Capabilities` 不变：客户端按这条路由的 404 `no_route` 判断网关有没有持仓行为。
+
+### 6.7 `users/u01/review_attribution.json`（复盘的持仓盈亏归因，只在内存文件系统里；C14）
+
+依据《C13–C17 开发规格与主控裁定 20261212》C14 节；预登记 `docs/v2/prereg/C14_review_page.md` 第 4 节，D1 事后改动 31.3。
+
+- **在哪里**：`<QM_MOBILE_HOLDINGS_DIR>/users/u01/review_attribution.json`，与比例版同一个目录，目录 700、文件 600。只在第五个开关 `QM_MOBILE_HOLDINGS_REVIEW=1` 时由一次性任务写出（《站长持仓的比例版》第 11 节）。
+- **怎么取**：`GET /m/v1/me/review_attribution.json`，要签名，只给站长；成员 403。原始字节、`X-QM-Sha256`、`Cache-Control: no-store`；文件属性的检查与比例版路由相同。没有的时候 200 加 `missing`（没有配置；还没有生成；文件属性不对）。审计日志只记路由名 `me/review_attribution`，不记内容。
+- **形状**：外层与比例版相同（`schema_version, status, reason, as_of, generated_at, source, data`），`status` 是 `ok`、`missing`、`failed`。`data` 是 `page` 和 `notes[]`。
+  - `page` 的键恰好是 `as_of, prev_date, format（ra-1）, groups, identity（通过或未通过）, n_missing, basis`；`groups` 的键恰好是 `by_ticker, by_pillar, by_style, by_board`，每组恰好是 `group, contrib`（−1 到 1，或空）。
+  - **没有金额、股数、本金，也没有各组盈亏的绝对数和恒等式差了多少。** 页面里的数只有占比和缺价只数。
+- 不记录、不写事件。能力标记不变：客户端按 404 `no_route` 判断网关有没有这条路由。
+- 手机这一版没有接这条路由（联网要改冻结的 `session.ts`，列进 C18）。
 
 ## 7. 契约测试的状态
 
