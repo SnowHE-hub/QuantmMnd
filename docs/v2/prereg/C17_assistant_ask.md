@@ -105,3 +105,9 @@
 
 1. **公开代码表加载移入 `assistant/engine.py` 的 `public_deps`**：`mobile_gw/ask.py` 原先在 `_real_deps` 中导入 `quantmind.v2.holdings.refdata.load_refdata`，触发 `test_c5_no_forwarding_whitelist_only_and_nothing_read_from_disk` 禁止 `mobile_gw/*.py` 导入 `holdings` 与 `assistant` 的静态守卫。改为在 `quantmind/v2/assistant/engine.py` 新增 `public_deps(system_extra="")`（只加载配置和公开代码表，`store_fn` 恒为 `None`），`mobile_gw/` 目录下零 `holdings` 导入；`test_c5` 对其他 `mobile_gw/*.py` 保持原有全部禁止项不变，仅允许 `ask.py` 在函数体内懒加载 `quantmind.v2.assistant`（仍禁止 `ask.py` 顶层导入 `assistant` 以及任何 `holdings` 或 HTTP 客户端模块）。
 2. **`app.py` 异常代号兜底与 `mobile_gateway.md` 2.1 节代号表补齐**：`app.py` 捕获 `AskFailed` 时改为 `raise RejectError(e.status, e.reason, e.code or "unreachable") from None`，与 `RefusedError` 写法一致，满足 `test_b6_every_reject_in_the_gateway_source_names_a_code` 的静态枚举；在 `docs/v2/mobile_gateway.md` 第 2.1 节代号表补充 C17 新增的 5 个代号（`bad_input`、`privacy`、`budget`、`assistant_off`、`unreachable`），并在 `test_b6_the_code_table_in_the_gateway_notes_covers_every_code` 中一并核对 `ask.py` 里的 `AskFailed` 代号。
+
+### 事后改动 2（2026-12-14，Judge C13–C17 P3-9 / P3-11 / P3-12）
+
+1. `ask.shape` 的顶层 `evidence_ids` 仅汇总徽章为 `已核实`（`BADGE_OK`）声明的证据编号，不再把 `与证据不符`（`BADGE_BAD`）中被 F7 否定或可能编造的证据编号混入顶层列表。
+2. `ask.bad_input` 的代码格式提示改用通用表述“代码要写成 6 位数字加 .SH/.SZ/.BJ”，不出现具体知名股票代码；`docs/v2/mobile_gateway.md` 第 1、2 节路由与说明同步补全 `POST /m/v1/assistant/ask`。
+3. `tests/v2/test_c17_assistant.py` 补测“第一人称 + 非当前请求的 6 位数触发 422 `privacy`”（杀掉 Judge 变异 J17-1）及顶层 `evidence_ids` 过滤伪造编号。
