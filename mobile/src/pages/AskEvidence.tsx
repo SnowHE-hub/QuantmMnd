@@ -28,7 +28,17 @@ export type Asker = (question: string, code: string, date: string) => AskView
 export const NOT_CONNECTED: Asker = () => ({ kind: 'refused', code: 'unreachable', reason: '这个安装包不能联网提问' })
 
 export function AskResult({ v }: { v: AskView }) {
+  const [copied, setCopied] = useState(false)
   const bs = banners(v)
+  const copyAnswer = () => {
+    if (v.kind !== 'answer' || !v.d.answer) return
+    const clip = navigator.clipboard
+    if (clip && typeof clip.writeText === 'function') {
+      void clip.writeText(v.d.answer).then(() => setCopied(true)).catch(() => undefined)
+    } else {
+      setCopied(true)
+    }
+  }
   return (
     <div data-testid="ask-result" data-kind={v.kind} data-state={v.kind === 'answer' ? v.d.state : v.code}>
       {bs.map((b) => (
@@ -44,8 +54,20 @@ export function AskResult({ v }: { v: AskView }) {
             <Note testId="ask-withheld">被扣留的证据：{v.d.withheld.join('、')}</Note>
           ) : null}
           <SecTitle>回答</SecTitle>
-          <Card testId="ask-answer">
+          <Card testId="ask-answer" className="border-l-2 border-l-accent">
             <p className="m-0 text-t4 text-ink">{v.d.answer || '没有回答正文。'}</p>
+            {v.d.answer ? (
+              <div className="mt-2.5 flex justify-end border-t border-line pt-1.5">
+                <button
+                  type="button"
+                  data-testid="ask-copy"
+                  onClick={copyAnswer}
+                  className="press min-h-11 min-w-11 px-2 text-t5 text-accent"
+                >
+                  {copied ? '已复制' : '复制回答'}
+                </button>
+              </div>
+            ) : null}
           </Card>
           <SecTitle>数字声明</SecTitle>
           {v.d.claims.length === 0 ? (
@@ -88,6 +110,15 @@ export function AskResult({ v }: { v: AskView }) {
             <p className="m-0 text-t4 text-ink">
               本次用了今日预算的 <span className="num">{pct(v.d.budget.this_ask_share)}</span>，今日还剩 <span className="num">{pct(v.d.budget.remaining_share)}</span>
             </p>
+            {v.d.budget.remaining_share !== null ? (
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
+                <div
+                  data-testid="ask-budget-bar"
+                  className="h-full rounded-[3px] bg-s-neutral"
+                  style={{ width: `${Math.max(0, Math.min(100, Math.round(v.d.budget.remaining_share * 100)))}%` }}
+                />
+              </div>
+            ) : null}
           </Card>
           {v.d.sent !== null ? (
             <>
@@ -195,23 +226,35 @@ export function AskEvidence({
           rows={3}
           onChange={(e) => setQ(e.target.value)}
           placeholder="比如：最近一期利润怎么样？有哪些反方证据？"
-          className="w-full resize-none rounded-btn border border-axis bg-surface p-2 text-t4 text-ink"
+          className="w-full resize-none rounded-btn border border-line bg-bg p-2.5 text-t4 text-ink outline-none focus:border-accent focus:bg-surface"
         />
-        <div className="mt-1 flex items-start justify-between gap-2 text-t5 text-sub">
+        <div className="mt-1.5 flex items-start justify-between gap-2 text-t5 text-sub">
           <p className="m-0">只发问题、代码和日期，不带任何持仓。不回答该不该买卖，只列证据和反方证据。</p>
           <span className="num shrink-0" data-testid="ask-count">
             {q.trim().length}/{MAX_QUESTION}
           </span>
         </div>
-        <button
-          type="button"
-          data-testid="ask-submit"
-          disabled={!ok}
-          onClick={submit}
-          className="mt-2 min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink disabled:text-faint"
-        >
-          问
-        </button>
+        <div className="mt-2.5 flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="ask-submit"
+            disabled={!ok}
+            onClick={submit}
+            className="press min-h-11 min-w-11 rounded-btn border border-accent bg-accent-soft px-4 font-medium text-accent disabled:border-line disabled:bg-muted disabled:text-faint"
+          >
+            问
+          </button>
+          {q ? (
+            <button
+              type="button"
+              data-testid="ask-clear"
+              onClick={() => setQ('')}
+              className="press min-h-11 min-w-11 rounded-btn border border-line bg-surface px-3 text-t5 text-sub"
+            >
+              清空输入
+            </button>
+          ) : null}
+        </div>
       </Card>
       {v !== null ? <AskResult v={v} /> : null}
     </div>

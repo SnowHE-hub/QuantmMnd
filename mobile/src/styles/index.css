@@ -162,6 +162,19 @@ details[open] > summary::after { transform: translateY(3px) rotate(225deg); }
   .press:active:not(:disabled) { transform: none; }
 }
 
+/* 细滚动条与宽屏外壳边框：不改动任何颜色令牌，桌面预览与手机一样利落 */
+* { scrollbar-width: thin; scrollbar-color: var(--axis) transparent; }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--axis); border-radius: 9999px; }
+@media (min-width: 520px) {
+  .qm-shell {
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    box-shadow: var(--e2);
+  }
+}
+
 /* 回撤窄带（批次 2.2，规格 5.6-10）：平时是浅色填充；系统开了高对比度时改用 45° 斜线纹理（纹理定义在 components/drawdown.tsx，id 是 qm-dd-hatch） */
 @media (forced-colors: active) {
   [data-dd-area] { fill: url(#qm-dd-hatch); fill-opacity: 1; }

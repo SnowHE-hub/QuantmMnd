@@ -417,7 +417,7 @@ export function Shell({
   return (
     <ShellBanners.Provider value={shellBanners}>
     <BannerReport.Provider value={setPageBanners}>
-    <div className="mx-auto flex h-full max-w-[480px] flex-col bg-bg">
+    <div className="qm-shell mx-auto flex h-full max-w-[480px] flex-col bg-bg">
       {stock === null ? <TopBar titles={titles[tab]} current={currentSub[tab]} onSelect={selectSub} status={sys} onStatus={openStatus} /> : null}
       <PullIndicator state={pull.state} />
       <main ref={mainRef} data-testid="shell-main" className="flex-1 overflow-y-auto overscroll-contain pb-4" {...pull.handlers}>
@@ -529,7 +529,7 @@ export function Shell({
           </ErrorBoundary>
         ) : null}
       </main>
-      <nav className="flex h-16 shrink-0 bg-surface pb-[env(safe-area-inset-bottom)] shadow-e2" style={{ boxSizing: 'content-box' }}>
+      <nav className="flex h-16 shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] shadow-e2" style={{ boxSizing: 'content-box' }}>
         {tabs.map((t) => {
           const on = t.id === tab
           const Icon = TAB_ICON[t.id]
@@ -545,9 +545,11 @@ export function Shell({
                 setStockPersonal(false)
                 setTab(t.id)
               }}
-              className={'flex min-h-12 flex-1 flex-col items-center justify-center gap-[3px] text-micro ' + (on ? 'text-accent' : 'text-faint')}
+              className={'flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 text-micro transition-colors ' + (on ? 'font-medium text-accent' : 'text-faint hover:text-sub')}
             >
-              <Icon size={24} strokeWidth={1.8} />
+              <span className={'inline-flex items-center justify-center rounded-full px-3.5 py-0.5 transition-colors ' + (on ? 'bg-accent-soft' : '')}>
+                <Icon size={22} strokeWidth={on ? 2.1 : 1.8} />
+              </span>
               {t.text}
             </button>
           )

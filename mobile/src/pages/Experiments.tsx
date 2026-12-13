@@ -53,23 +53,31 @@ function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
           <StatusTag e={e} />
           <span className="num text-t5 text-sub">{e.registered ? `登记 ${e.registered}` : '登记日期没有写明'}</span>
         </div>
-        <dl className="m-0 mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-t5">
-          <dt className="text-sub">预登记早于代码</dt>
-          <dd data-testid="ex-before" className="m-0 text-right text-ink">
-            {f.before}
-          </dd>
-          <dt className="text-sub">事后改动</dt>
-          <dd data-testid="ex-amend" className="num m-0 text-right text-ink">
-            {f.amendments}
-          </dd>
-          <dt className="text-sub">偏离</dt>
-          <dd data-testid="ex-deviated" className="m-0 text-right text-ink">
-            {f.deviated}
-          </dd>
-          <dt className="text-sub">提交号</dt>
-          <dd className="num m-0 text-right text-ink">{e.commit ?? '没有写明'}</dd>
-        </dl>
-        <p data-testid="ex-conclusion" className="mb-0 mt-2 text-t4 text-ink">
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="rounded-inner bg-muted px-2.5 py-2">
+            <div className="text-t5 text-faint">预登记早于代码</div>
+            <div data-testid="ex-before" className="mt-0.5 text-t5 font-medium text-ink">
+              {f.before}
+            </div>
+          </div>
+          <div className="rounded-inner bg-muted px-2.5 py-2">
+            <div className="text-t5 text-faint">事后改动</div>
+            <div data-testid="ex-amend" className="num mt-0.5 text-t5 font-medium text-ink">
+              {f.amendments}
+            </div>
+          </div>
+          <div className="rounded-inner bg-muted px-2.5 py-2">
+            <div className="text-t5 text-faint">偏离</div>
+            <div data-testid="ex-deviated" className="mt-0.5 text-t5 font-medium text-ink">
+              {f.deviated}
+            </div>
+          </div>
+        </div>
+        <div className="mt-2.5 flex items-center justify-between border-t border-line pt-2 text-t5">
+          <span className="text-sub">提交号</span>
+          <span className="num text-ink">{e.commit ?? '没有写明'}</span>
+        </div>
+        <p data-testid="ex-conclusion" className="mb-0 mt-2.5 rounded-inner bg-muted px-3 py-2 text-t4 text-ink">
           {e.conclusion ?? <span className="text-sub">{e.result_note ?? e.conclusion_note ?? '结果文件里没有结论行'}</span>}
         </p>
       </Card>
@@ -131,13 +139,37 @@ export function ExperimentsList({
   onFilter?: (f: Filter) => void
 }) {
   const [innerFilter, setInnerFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
   const filter = controlledFilter ?? innerFilter
   const setFilter = onFilter ?? setInnerFilter
-  const shown = filter === 'all' ? d.experiments : d.experiments.filter((e) => e.status === filter)
+  const kw = query.trim().toLowerCase()
+  const byStatus = filter === 'all' ? d.experiments : d.experiments.filter((e) => e.status === filter)
+  const shown = kw ? byStatus.filter((e) => e.id.toLowerCase().includes(kw) || e.title.toLowerCase().includes(kw) || e.key.toLowerCase().includes(kw)) : byStatus
   const chips: { id: Filter; text: string }[] = [{ id: 'all', text: `全部 ${d.experiments.length}` }, ...STATUSES.map((s) => ({ id: s as Filter, text: `${s} ${d.counts[s]}` }))]
   return (
     <>
-      <div data-testid="ex-filter" className="mx-gutter mb-2 flex flex-wrap gap-1">
+      <div className="mx-gutter mb-2 flex items-center gap-2">
+        <input
+          type="search"
+          data-testid="ex-search"
+          aria-label="按编号或标题搜索实验"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="按编号或标题搜索实验"
+          className="min-h-11 w-full rounded-btn border border-line bg-surface px-3 text-t5 text-ink shadow-e1 outline-none focus:border-accent"
+        />
+        {query ? (
+          <button
+            type="button"
+            data-testid="ex-search-clear"
+            onClick={() => setQuery('')}
+            className="press min-h-11 min-w-11 shrink-0 rounded-btn border border-line bg-surface px-3 text-t5 text-sub"
+          >
+            清空
+          </button>
+        ) : null}
+      </div>
+      <div data-testid="ex-filter" className="mx-gutter mb-2.5 flex flex-wrap gap-1.5">
         {chips.map((c) => (
           <button
             key={c.id}
@@ -145,7 +177,7 @@ export function ExperimentsList({
             aria-pressed={c.id === filter}
             data-filter={c.id}
             onClick={() => setFilter(c.id)}
-            className={`min-h-11 rounded-seg px-3 text-t5 ${c.id === filter ? 'bg-seg font-medium text-ink shadow-e1' : 'bg-muted text-sub'}`}
+            className={`press min-h-11 rounded-seg border px-3 text-t5 transition-colors ${c.id === filter ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line bg-surface text-sub hover:bg-muted'}`}
           >
             {c.text}
           </button>

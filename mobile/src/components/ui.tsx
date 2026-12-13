@@ -250,7 +250,7 @@ export const STATUS_LABEL: Record<SysStatus, string> = {
 
 /** 状态按钮里的图形：正常是一个 8px 的强调色圆点；异常换成形状各不相同的图标（不只靠颜色） */
 function StatusGlyph({ status }: { status: SysStatus }) {
-  if (status === 'ok') return <span data-icon="dot" className="h-2 w-2 rounded-full bg-accent" />
+  if (status === 'ok') return <span data-icon="dot" className="h-2.5 w-2.5 rounded-full bg-accent ring-4 ring-accent-soft" />
   if (status === 'failed') return <span data-icon="cross" className="text-err"><IconCross size={20} /></span>
   if (status === 'offline') return <span data-icon="offline" className="text-warn"><IconOffline size={20} /></span>
   if (status === 'stale') return <span data-icon="alert" className="text-warn"><IconAlert size={20} /></span>
@@ -270,7 +270,7 @@ export interface TopTitle {
  */
 export function TopBar({ titles, current, onSelect, status, onStatus, back }: { titles: TopTitle[]; current: string; onSelect?: (id: string) => void; status: SysStatus; onStatus: () => void; back?: { onBack: () => void; title: ReactNode; sub?: ReactNode } }) {
   return (
-    <header data-testid="topbar" className="flex h-14 shrink-0 items-center bg-bg pl-gutter pr-1 pt-[env(safe-area-inset-top)]" style={{ boxSizing: 'content-box' }}>
+    <header data-testid="topbar" className="flex h-14 shrink-0 items-center border-b border-line bg-bg pl-gutter pr-1 pt-[env(safe-area-inset-top)]" style={{ boxSizing: 'content-box' }}>
       {back ? (
         <>
           <IconButton label="返回" data-testid="stock-back" onClick={back.onBack} className="-ml-3 text-ink">
@@ -286,8 +286,9 @@ export function TopBar({ titles, current, onSelect, status, onStatus, back }: { 
         <div className="flex min-w-0 flex-1 items-baseline gap-5">
           {titles.map((t) =>
             t.id === current ? (
-              <h1 key={t.id} data-testid={t.testId} aria-current="page" className="m-0 inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 text-ink">
+              <h1 key={t.id} data-testid={t.testId} aria-current="page" className="relative m-0 inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 text-ink">
                 {t.text}
+                {titles.length > 1 ? <span aria-hidden className="absolute bottom-1 left-0 right-0 mx-auto h-0.5 w-6 rounded-full bg-accent" /> : null}
               </h1>
             ) : (
               <button
@@ -297,14 +298,14 @@ export function TopBar({ titles, current, onSelect, status, onStatus, back }: { 
                 onClick={() => {
                   haptic('light') // 规格 6.3：顶栏子页切换（当前这一页是标题、不是按钮，点不到这里）
                   onSelect?.(t.id)
-                }} className="inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 font-normal text-faint">
+                }} className="inline-flex min-h-11 min-w-11 items-center whitespace-nowrap text-t2 font-normal text-faint transition-colors hover:text-sub">
                 {t.text}
               </button>
             ),
           )}
         </div>
       )}
-      <button type="button" data-testid="status-btn" data-status={status} aria-label={STATUS_LABEL[status]} onClick={onStatus} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center">
+      <button type="button" data-testid="status-btn" data-status={status} aria-label={STATUS_LABEL[status]} onClick={onStatus} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-muted">
         <StatusGlyph status={status} />
       </button>
     </header>

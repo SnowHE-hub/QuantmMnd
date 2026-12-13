@@ -72,31 +72,35 @@ export function StockPricesCard({ block, calendar, width }: { block: StockPrices
   const rows = [...block.dates.map((d, k) => ({ d, v: pctText(block.pct[k]) })), ...extraDays.map((d) => ({ d, v: '—' }))].sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0))
   const idx = new Map(block.dates.map((d, k) => [d, k]))
   return (
-    <div ref={wrap} data-testid="stock-prices" className="mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1">
-      <div className="flex items-center text-t3 font-medium text-ink">
-        <span data-testid="stock-prices-title">涨跌幅（相对 {n} 个交易日前）</span>
-        <ExampleTag />
+    <div ref={wrap} data-testid="stock-prices" className="mx-gutter mb-3 rounded-card border border-line bg-surface p-4 shadow-e1">
+      <div className="flex items-center justify-between gap-2 text-t3 font-medium text-ink">
+        <span className="flex min-w-0 items-center">
+          <span data-testid="stock-prices-title" className="truncate">
+            涨跌幅（相对 {n} 个交易日前）
+          </span>
+          <ExampleTag />
+        </span>
       </div>
-      <div data-testid="stock-prices-readout" className="num mt-1">
-        <div className="flex items-baseline gap-3">
-          <span data-testid="stock-prices-date" className="text-t5 text-sub">
+      <div data-testid="stock-prices-readout" className="num mt-2 flex items-center justify-between gap-3 rounded-inner bg-muted px-3 py-2">
+        <div className="min-w-0">
+          <div data-testid="stock-prices-date" className="text-t5 text-sub">
             {dayText(block.dates[i])}
             {active === null ? (block.complete ? ' · 最新' : ` · 截至 ${md(last)}`) : ''}
-          </span>
-          <span data-testid="stock-prices-value" className="text-t3 font-medium text-ink">
-            {pctText(block.pct[i])}
-          </span>
+          </div>
+          <div data-testid="stock-prices-on" className="min-h-[1.25em] text-t5 text-sub">
+            {today.length ? `当天在名单上：${today.map((s) => SECTION_NAME[s]).join('、')}` : ' '}
+          </div>
         </div>
-        <div data-testid="stock-prices-on" className="min-h-[1.25em] text-t5 text-sub">
-          {today.length ? `当天在名单上：${today.map((s) => SECTION_NAME[s]).join('、')}` : ' '}
-        </div>
+        <span data-testid="stock-prices-value" className="shrink-0 text-t2 text-ink">
+          {pctText(block.pct[i])}
+        </span>
       </div>
       {block.through !== last ? (
-        <p data-testid="stock-prices-through" className="mb-0 mt-1 text-t5 text-sub">
+        <p data-testid="stock-prices-through" className="mb-0 mt-1.5 text-t5 text-sub">
           行情截至 {md(block.through)}
         </p>
       ) : null}
-      <div className="mt-2">
+      <div className="mt-3">
         <LineChart
           dates={block.dates}
           series={series}
@@ -121,12 +125,26 @@ export function StockPricesCard({ block, calendar, width }: { block: StockPrices
           )}
         />
       </div>
+      <div data-testid="stock-prices-summary" className="num mt-3 grid grid-cols-3 gap-2">
+        <div className="rounded-inner bg-muted px-2.5 py-2">
+          <div className="text-t5 text-faint">期间最高</div>
+          <div className="mt-0.5 text-t4 font-medium text-ink">{pctText(hi)}</div>
+        </div>
+        <div className="rounded-inner bg-muted px-2.5 py-2">
+          <div className="text-t5 text-faint">期间最低</div>
+          <div className="mt-0.5 text-t4 font-medium text-ink">{pctText(lo)}</div>
+        </div>
+        <div className="rounded-inner bg-muted px-2.5 py-2">
+          <div className="text-t5 text-faint">入选天数</div>
+          <div className="mt-0.5 text-t4 font-medium text-ink">{drawn.length} 天</div>
+        </div>
+      </div>
       {legend.length ? (
-        <p data-testid="stock-prices-legend" className="mb-0 mt-1 text-t5 text-sub">
+        <p data-testid="stock-prices-legend" className="mb-0 mt-2.5 rounded-inner bg-muted px-2.5 py-1.5 text-t5 text-sub">
           {legend.map((s) => `${SHAPE_GLYPH[s]} ${SECTION_NAME[SHAPE_SECTION[s]]}`).join(' ')}
         </p>
       ) : null}
-      <details data-testid="stock-prices-numbers" className="mt-2">
+      <details data-testid="stock-prices-numbers" className="mt-2 border-t border-line pt-1">
         <summary className="inline-flex min-h-11 min-w-11 cursor-pointer select-none items-center text-t4 text-accent">查看数字</summary>
         <div data-scroll className="mt-1 max-h-[240px] overflow-x-auto overflow-y-auto pr-2 [scrollbar-gutter:stable]">
           <table className="num w-full border-collapse text-t5">

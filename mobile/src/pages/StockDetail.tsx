@@ -100,7 +100,17 @@ function Layer({ title, testId, children }: { title: string; testId: string; chi
   )
 }
 
-function Body({ d, calendar }: { d: StockDoc; calendar: readonly string[] | null }) {
+function Body({
+  d,
+  calendar,
+  onJump,
+  onOpenAsk,
+}: {
+  d: StockDoc
+  calendar: readonly string[] | null
+  onJump: (id: string) => void
+  onOpenAsk?: () => void
+}) {
   const p = d.pillars
   const s = d.wrong_if.stock
   const dims = p ? [...PILLAR_ORDER.filter((k) => k in p.dims), ...Object.keys(p.dims).filter((k) => !PILLAR_ORDER.includes(k))].map((k) => p.dims[k]) : []
@@ -120,15 +130,50 @@ function Body({ d, calendar }: { d: StockDoc; calendar: readonly string[] | null
   ].filter((x): x is string => Boolean(x))
   // 涨跌幅块（2.0 的块校验）：没有或校验不过时整张卡不出现（规格 4.3）
   const prices = stockPricesOf(d).block
+  const jumps: { id: string; text: string }[] = [
+    ...(prices ? [{ id: 'sec-prices', text: '涨跌幅' }] : []),
+    { id: 'sec-why', text: '名单' },
+    { id: 'sec-pillars', text: '评分' },
+    { id: 'sec-wrong', text: '反方' },
+  ]
   return (
     <>
-      {prices ? <StockPricesCard block={prices} calendar={calendar} /> : null}
+      <div data-testid="stock-jumps" className="mx-gutter mb-3 flex gap-1.5 overflow-x-auto pb-0.5">
+        {jumps.map((j) => (
+          <button
+            key={j.id}
+            type="button"
+            data-testid={`jump-${j.id}`}
+            onClick={() => onJump(j.id)}
+            className="press min-h-11 min-w-11 shrink-0 rounded-seg border border-line bg-surface px-3 text-t5 text-sub transition-colors hover:bg-muted hover:text-ink"
+          >
+            {j.text}
+          </button>
+        ))}
+        {onOpenAsk ? (
+          <button
+            type="button"
+            data-testid="jump-ask"
+            onClick={onOpenAsk}
+            className="press min-h-11 min-w-11 shrink-0 rounded-seg border border-accent bg-accent-soft px-3 text-t5 font-medium text-accent"
+          >
+            问证据
+          </button>
+        ) : null}
+      </div>
+      {prices ? (
+        <div data-testid="sec-prices" className="scroll-mt-14">
+          <StockPricesCard block={prices} calendar={calendar} />
+        </div>
+      ) : null}
       <div data-testid="sec-why" className="scroll-mt-14">
         <SecTitle>为什么在名单上</SecTitle>
       </div>
       {d.on_lists.length === 0 ? <Bar tone="fix">这只票今天不在任何一份名单上。</Bar> : d.on_lists.map((x) => <OnList key={x.item_id} x={x} />)}
 
-      <SecTitle>评分拆解</SecTitle>
+      <div data-testid="sec-pillars" className="scroll-mt-14">
+        <SecTitle>评分拆解</SecTitle>
+      </div>
       {p === null ? (
         <Bar tone="amber" testId="pillars-missing">
           这只票今天没有评分拆解。
@@ -242,6 +287,11 @@ export function StockDetail({
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' })
   }, [focus, ticker])
   const name = doc.data?.name ?? stockIndex(bundle).get(ticker)?.name ?? null
+  const openAsk = onAsk ? () => onAsk(doc.env?.as_of ?? new Date(clock.now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10), name) : undefined
+  const jumpTo = (id: string) => {
+    const el = root.current?.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   return (
     <div ref={root} data-testid="stock-detail" data-view={doc.view.kind} data-focus={focus ?? ''} className="slide-in">
       {/* 二级页的顶栏固定在最上面：返回、名称、第二行代码始终可见；从"反方"进来滚到第三节时各节留 56 的偏移 */}
@@ -268,20 +318,25 @@ export function StockDetail({
         />
       </div>
       <DocView doc={doc} sync={sync} localZone={localZone} skipNote={sameAsEqw} head={<FixedStatement />} foot=" · 只读，不是买卖建议">
-        {(d) => <Body d={d} calendar={calendar} />}
+        {(d) => <Body d={d} calendar={calendar} onJump={jumpTo} onOpenAsk={openAsk} />}
       </DocView>
-      {onAsk ? (
-        <div className="mx-gutter mt-4 px-1" data-testid="ask-entry">
-          <button
-            type="button"
-            data-testid="ask-open"
-            onClick={() => onAsk(doc.env?.as_of ?? new Date(clock.now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10), name)}
-            className="min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-3 text-ink"
-          >
-            问证据
-          </button>
-          <p className="mb-0 mt-1 text-t5 text-sub">问这只股票的公开数据：只列证据和反方证据，不给买卖建议。</p>
-        </div>
+      {openAsk ? (
+        <Card testId="ask-entry" className="mt-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-t4 font-medium text-ink">问公开证据</div>
+              <p className="mb-0 mt-0.5 text-t5 text-sub">只列公开证据和反方证据，不给买卖建议。</p>
+            </div>
+            <button
+              type="button"
+              data-testid="ask-open"
+              onClick={openAsk}
+              className="press min-h-11 min-w-11 shrink-0 rounded-btn border border-accent bg-accent-soft px-3.5 text-t4 font-medium text-accent"
+            >
+              问证据
+            </button>
+          </div>
+        </Card>
       ) : null}
     </div>
   )

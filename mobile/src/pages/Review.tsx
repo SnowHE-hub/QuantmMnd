@@ -63,7 +63,7 @@ const asRate = (v: number | null) => (v === null ? null : v / 100)
 
 function Attribution({ doc }: { doc: AttrDoc }) {
   return (
-    <details data-testid="rv-attr" className="mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1">
+    <details data-testid="rv-attr" className="mx-gutter mb-3 rounded-card border border-line bg-surface p-4 shadow-e1">
       <summary className="flex min-h-11 cursor-pointer items-center text-t4 text-ink">四、持仓盈亏归因（只给站长，只有比例）</summary>
       {attrShown(doc) ? (
         <div data-testid="rv-attr-body" className="mt-2">
@@ -175,44 +175,63 @@ export function Review({
             <PartView title="研究角色" part={d.signals.roles} testId="rv-roles" render={(r, i) => countsRow(<span className="num">{r.role}</span>, r, d.signals.min_n, `rv-role-${i}`)} />
 
             <SecTitle>三、市场回顾</SecTitle>
-            <Group testId="rv-market">
-              {d.market.indices.map((x) => (
-                <Row
-                  key={x.code}
-                  left={x.name}
-                  sub={x.close === null ? '缺收盘点位' : `收盘 ${x.close.toFixed(2)}`}
-                  right={
-                    <span className="num">
-                      当日 {signedPct(x.ret_1d)} · 近 {d.market.lookback_td} 日 {signedPct(x.ret_nd)}
-                    </span>
-                  }
-                />
-              ))}
-              <Row
-                testId="rv-breadth"
-                left="广度"
-                right={d.market.breadth.state === 'missing' ? <span className="text-sub">{d.market.breadth.reason}</span> : <span className="num">上涨 {pct(asRate(d.market.breadth.up_pct))}</span>}
-                sub={
-                  d.market.breadth.state === 'ok'
-                    ? `站上 20 日线 ${pct(asRate(d.market.breadth.above_ma20_pct))} · 站上 60 日线 ${pct(asRate(d.market.breadth.above_ma60_pct))} · 20 日新高 ${d.market.breadth.new_high_20d ?? '—'} 只、新低 ${d.market.breadth.new_low_20d ?? '—'} 只`
-                    : undefined
-                }
-              />
-              <Row
-                testId="rv-limits"
-                left="涨跌停"
-                right={
-                  d.market.limits.state === 'missing' ? (
-                    <span className="text-sub">{d.market.limits.reason}</span>
+            <Card testId="rv-market">
+              {d.market.indices.length > 0 ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {d.market.indices.map((x, i) => {
+                    const span = d.market.indices.length % 2 === 1 && i === d.market.indices.length - 1 ? 'col-span-2' : ''
+                    return (
+                      <div key={x.code} className={`rounded-inner bg-muted px-3 py-2.5 ${span}`}>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-t5 font-medium text-ink">{x.name}</span>
+                          <span className="num shrink-0 whitespace-nowrap text-t5 text-faint">{x.close === null ? '缺收盘点位' : x.close.toFixed(2)}</span>
+                        </div>
+                        <div className="num mt-1 text-t4 font-medium text-ink">当日 {signedPct(x.ret_1d)}</div>
+                        <div className="num mt-0.5 text-t5 text-sub">
+                          近 {d.market.lookback_td} 日 {signedPct(x.ret_nd)}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+              <div data-testid="rv-breadth" className="mt-3 border-t border-line pt-3">
+                <div className="flex items-baseline justify-between gap-2 text-t4">
+                  <span className="font-medium text-ink">广度</span>
+                  {d.market.breadth.state === 'missing' ? (
+                    <span className="text-t5 text-sub">{d.market.breadth.reason}</span>
                   ) : (
-                    <span className="num">
-                      涨停 {d.market.limits.limit_up ?? '—'} · 跌停 {d.market.limits.limit_down ?? '—'} · 停牌 {d.market.limits.suspended ?? '—'}
-                    </span>
-                  )
-                }
-              />
-              <Row testId="rv-regime" left="态势" right={regimeText(d.market.regime)} />
-            </Group>
+                    <span className="num font-medium text-ink">上涨 {pct(asRate(d.market.breadth.up_pct))}</span>
+                  )}
+                </div>
+                {d.market.breadth.state === 'ok' ? (
+                  <>
+                    {d.market.breadth.up_pct !== null ? (
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
+                        <div className="h-full rounded-[3px] bg-accent" style={{ width: `${Math.max(0, Math.min(100, Math.round(d.market.breadth.up_pct)))}%` }} />
+                      </div>
+                    ) : null}
+                    <div className="num mt-1.5 text-t5 text-sub">
+                      站上 20 日线 {pct(asRate(d.market.breadth.above_ma20_pct))} · 站上 60 日线 {pct(asRate(d.market.breadth.above_ma60_pct))} · 20 日新高 {d.market.breadth.new_high_20d ?? '—'} 只、新低 {d.market.breadth.new_low_20d ?? '—'} 只
+                    </div>
+                  </>
+                ) : null}
+              </div>
+              <div data-testid="rv-limits" className="mt-3 flex items-baseline justify-between gap-2 border-t border-line pt-3 text-t4">
+                <span className="font-medium text-ink">涨跌停</span>
+                {d.market.limits.state === 'missing' ? (
+                  <span className="text-t5 text-sub">{d.market.limits.reason}</span>
+                ) : (
+                  <span className="num text-t5 text-ink">
+                    涨停 {d.market.limits.limit_up ?? '—'} · 跌停 {d.market.limits.limit_down ?? '—'} · 停牌 {d.market.limits.suspended ?? '—'}
+                  </span>
+                )}
+              </div>
+              <div data-testid="rv-regime" className="mt-3 flex items-baseline justify-between gap-2 border-t border-line pt-3 text-t4">
+                <span className="font-medium text-ink">态势</span>
+                <Tag kind="fill">{regimeText(d.market.regime)}</Tag>
+              </div>
+            </Card>
 
             {showAttr ? <Attribution doc={attr} /> : null}
 

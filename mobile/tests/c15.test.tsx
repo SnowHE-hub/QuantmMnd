@@ -187,6 +187,15 @@ describe('入口和状态', () => {
     expect(rowsShown()).toHaveLength(1)
   })
 
+  it('搜索框按编号或标题过滤实验，清空后恢复', () => {
+    render(<Experiments {...props(OK)} />)
+    expect(rowsShown()).toHaveLength(7)
+    fireEvent.change(screen.getByTestId('ex-search'), { target: { value: 'U16' } })
+    expect(rowsShown()).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('ex-search-clear'))
+    expect(rowsShown()).toHaveLength(7)
+  })
+
   it('快照里没有这份文件：缺失，不拿别的顶替', () => {
     render(<Experiments {...props(withFile(OK, `${P}/judge/experiments.json`, null))} />)
     expect(view()).toBe('missing')

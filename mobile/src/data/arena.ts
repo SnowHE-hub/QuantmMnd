@@ -123,6 +123,22 @@ export function plotMeta(curves: Curve[], h: number, pad = 6): PlotMeta | null {
   return { firstDay: days[0], lastDay: days[days.length - 1], lo, hi, yOne }
 }
 
+/** 对齐到日期并集的各风格序列（保持后端固定顺序，用于交互式周频十字线读数） */
+export interface ArenaAligned {
+  days: string[]
+  byStyle: { style: Curve['style']; values: (number | null)[] }[]
+}
+
+export function arenaAligned(curves: Curve[]): ArenaAligned {
+  const drawn = curves.filter((c) => c.points !== null)
+  const days = [...new Set(drawn.flatMap((c) => c.points!.map((p) => p[0])))].sort()
+  const byStyle = curves.map((c) => {
+    const map = new Map((c.points ?? []).map((p) => [p[0], p[1]]))
+    return { style: c.style, values: days.map((d) => map.get(d) ?? null) }
+  })
+  return { days, byStyle }
+}
+
 /** 曲线的画法：横轴按所有曲线日期的并集排，纵轴取所有点的最小、最大。顺序就是后端的固定顺序，不排序 */
 export function plot(curves: Curve[], w: number, h: number, pad = 6): { style: string; d: string }[] {
   const drawn = curves.filter((c) => c.points !== null)

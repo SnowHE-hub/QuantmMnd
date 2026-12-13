@@ -33,25 +33,25 @@ export function Lead({ children, info, testId = 'page-lead' }: { children: React
   )
 }
 
-/** 卡片：surface 底，圆角 16，e1，内边距 16 */
+/** 卡片：surface 底，细边线，圆角 16，e1，内边距 16 */
 export function Card({ children, className = '', testId, ...rest }: { children: ReactNode; className?: string; testId?: string } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div data-testid={testId} {...rest} className={`mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1 ${className}`}>
+    <div data-testid={testId} {...rest} className={`mx-gutter mb-3 rounded-card border border-line bg-surface p-4 shadow-e1 ${className}`}>
       {children}
     </div>
   )
 }
 
-/** 成组的行：内边距为 0 的卡片，行间 1px 细线 */
+/** 成组的行：内边距为 0 的卡片，细边线，行间 1px 细线 */
 export function Group({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <div data-testid={testId} className="mx-gutter mb-3 overflow-hidden rounded-card bg-surface shadow-e1">
+    <div data-testid={testId} className="mx-gutter mb-3 overflow-hidden rounded-card border border-line bg-surface shadow-e1">
       {children}
     </div>
   )
 }
 
-const ROW = 'flex min-h-14 w-full items-center justify-between gap-3 border-b border-line px-4 py-2 text-left text-t4 text-ink last:border-b-0'
+const ROW = 'flex min-h-14 w-full items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-left text-t4 text-ink last:border-b-0'
 
 /** 列表行：主文字、右侧值、可省的一句灰字说明。不能点的行没有 › */
 export function Row({ left, right, sub, testId }: { left: ReactNode; right?: ReactNode; sub?: ReactNode; testId?: string }) {
@@ -66,10 +66,10 @@ export function Row({ left, right, sub, testId }: { left: ReactNode; right?: Rea
   )
 }
 
-/** 能点的列表行：整行是按钮，右端有 › */
+/** 能点的列表行：整行是按钮，带触控反馈，右端有 › */
 export function RowButton({ left, right, sub, onClick, testId }: { left: ReactNode; right?: ReactNode; sub?: ReactNode; onClick: () => void; testId?: string }) {
   return (
-    <button type="button" data-testid={testId} onClick={onClick} className={ROW}>
+    <button type="button" data-testid={testId} onClick={onClick} className={`${ROW} press transition-colors hover:bg-muted active:bg-muted`}>
       <span className="min-w-0 flex-1">
         {left}
         {sub ? <span className="block text-t5 text-sub">{sub}</span> : null}
@@ -95,9 +95,14 @@ export function RowSheet({ left, right, title, children, testId, raw }: { left: 
   )
 }
 
-/** 区块标题：t5 辅助色 */
+/** 区块标题：t5 中等字重辅助色，带细竖线层次 */
 export function SecTitle({ children }: { children: ReactNode }) {
-  return <div className="mx-gutter mb-2 px-1 pt-1 text-t5 text-sub">{children}</div>
+  return (
+    <div className="mx-gutter mb-2 mt-3 flex items-center gap-2 px-1 pt-0.5 text-t5 font-medium text-sub">
+      <span aria-hidden className="h-3 w-1 shrink-0 rounded-full bg-axis" />
+      <span className="min-w-0 flex items-center gap-1.5">{children}</span>
+    </div>
+  )
 }
 
 /** 卡片外的一段辅助说明 */

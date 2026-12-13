@@ -125,6 +125,20 @@ describe('页面', () => {
     expect(findForbidden(text())).toEqual([])
   })
 
+  it('交互式周频十字线：方向键切换各周读数并保持固定风格顺序，Esc 回到最新', () => {
+    render(<Arena {...props(OK)} />)
+    const svg = screen.getByTestId('ar-chart').querySelector('svg')!
+    expect(screen.getByTestId('ar-readout-date').textContent).toContain('最新')
+    expect(screen.queryByTestId('ar-crosshair')).toBeNull()
+    fireEvent.keyDown(svg, { key: 'ArrowLeft' })
+    expect(screen.getByTestId('ar-crosshair')).toBeTruthy()
+    expect(screen.getByTestId('ar-readout-date').textContent).not.toContain('最新')
+    expect(screen.getByTestId('ar-readout-AGG').textContent).toContain('—')
+    fireEvent.keyDown(svg, { key: 'Escape' })
+    expect(screen.queryByTestId('ar-crosshair')).toBeNull()
+    expect(screen.getByTestId('ar-readout-date').textContent).toContain('最新')
+  })
+
   it('读不出：整份不画', () => {
     render(<Arena {...props(withAr((d) => (d.curves[0].points[0][1] = 2)))} />)
     expect(view()).toBe('failed')
