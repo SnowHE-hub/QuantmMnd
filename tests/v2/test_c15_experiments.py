@@ -140,6 +140,14 @@ def test_2b_conclusion_from_a_heading_and_no_results_file(pre):
     assert d["counts"] == {"进行中": 1, "达标": 0, "未达标": 1, "未检测到": 0, "未揭盲": 0, "已偏离": 0}
 
 
+def test_2c_body_lines_never_count_as_header(pre):
+    """正文里的“结论：”“偏离：”“未揭盲”“日期：”都不算：只认文件头和标题。"""
+    put(pre, "X16_body.md", prereg(head=(), body=("## 1. 问题", "- 日期：2026-01-01", "偏离：有", "本节提到未揭盲的做法")))
+    put(pre, "X16_body_results.md", results(head=(), body=("## 1. 样本", "**结论：达标**", "偏离：有")))
+    r = entry(run(), "X16_body")
+    assert (r["status"], r["status_note"], r["conclusion"], r["deviated"], r["registered"], r["result"]) == ("进行中", "状态未解析", None, None, None, "visible")
+
+
 # ---------------------------------------------------------------------------- 3、4 U16 和未揭盲
 def test_3_u16_results_are_never_opened(pre):
     put(pre, "U16_secret.md", prereg(title="示例 U16"))
