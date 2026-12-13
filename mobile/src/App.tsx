@@ -44,6 +44,7 @@ import { Reconcile } from './pages/Reconcile'
 import { Review } from './pages/Review'
 import { Scoreboard } from './pages/Scoreboard'
 import { Experiments } from './pages/Experiments'
+import { Arena } from './pages/Arena'
 import { StockDetail } from './pages/StockDetail'
 import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
@@ -229,8 +230,8 @@ export function Shell({
   })
   const [todaySub, setTodaySub] = useState<TodaySub>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
-  /** C15：记分标签下的子页：记分牌、实验 */
-  const [judgeSub, setJudgeSub] = useState<'board' | 'experiments'>('board')
+  /** C15：记分标签下的子页：记分牌、实验；C16 加擂台 */
+  const [judgeSub, setJudgeSub] = useState<'board' | 'experiments' | 'arena'>('board')
   /** 打开着的个股详情（代码）；从候选进入 */
   const [stock, setStock] = useState<string | null>(null)
   // C11：从今日卡片的"证据""反方"进来时落到哪一节
@@ -362,6 +363,7 @@ export function Shell({
     judge: [
       { id: 'board', text: '记分牌', testId: 'sub-board' },
       { id: 'experiments', text: '实验', testId: 'sub-experiments' },
+      { id: 'arena', text: '擂台', testId: 'sub-arena' },
     ],
     me: [
       { id: 'health', text: '系统健康', testId: 'me-health' },
@@ -374,7 +376,7 @@ export function Shell({
     if (tab === 'today') setTodaySub(id as TodaySub)
     else if (tab === 'ledger') setLedgerSub(id as 'paper' | 'holdings')
     else if (tab === 'decisions') setDecSub(id as 'log' | 'reconcile')
-    else if (tab === 'judge') setJudgeSub(id as 'board' | 'experiments')
+    else if (tab === 'judge') setJudgeSub(id as 'board' | 'experiments' | 'arena')
     else if (tab === 'me') setMeSub(id as 'health' | 'settings')
   }
   const openStatus = () => setStatusOpen(true)
@@ -483,6 +485,8 @@ export function Shell({
             {skel ??
               (judgeSub === 'experiments' ? (
                 <Experiments bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
+              ) : judgeSub === 'arena' ? (
+                <Arena bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
               ) : (
                 <Scoreboard bundle={bundle} clock={clock} sync={sync} localZone={localZone} />
               ))}

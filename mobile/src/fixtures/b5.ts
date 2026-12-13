@@ -182,6 +182,9 @@ export function addB5(put: (tree: string, name: string, doc: J) => void, D: stri
   )
   // C15：实验页（ex-1）。编号、标题、章节都是编的（标题带“示例”），六种状态都出现，U16 写未揭盲
   put('judge', 'experiments.json', env('ok', E, E, gen, exampleExperiments()))
+  // C16：擂台（ar-1）。结论原文、试验次数、净值都是编的；截止日比应到日早，所以是陈旧（琥珀色日期）
+  const ar = exampleArena(E)
+  put('judge', 'arena.json', env('ok', ar.data_through as string, E, gen, ar))
 
   // 对账：最近 20 个交易日，六种格子都出现
   const days = DAYS.filter((d) => d <= E).slice(-20)
@@ -507,5 +510,38 @@ export function exampleExperiments(): J {
     unparsed: 1,
     unreadable: 0,
     experiments: rows,
+  }
+}
+
+// C16 擂台示例：五种风格以 1 起点、每周五取一点（首日另取）。走势是编的确定性序列，不是任何真实回测。
+// 截止日取应到日往前 30 个交易日，示例里总是陈旧。不标名次，CON 编得最高也照样排最后。
+export function exampleArena(E: string): { [k: string]: J } {
+  const days = DAYS.filter((d) => d <= E)
+  const through = days[Math.max(days.length - 31, 10)]
+  const span = days.filter((d) => d <= through)
+  const fri = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() === 5
+  const pick = span.filter((d, i) => i === 0 || fri(d) || d === through)
+  const drift = [0.0006, -0.0002, 0.0003, 0.0001, 0.0009]
+  const styles = ['ENS', 'DEF', 'BAL', 'AGG', 'CON']
+  const curves = styles.map((style, k) => ({
+    style,
+    points: k === 3 ? null : pick.map((d, i) => [d, i === 0 ? 1 : Math.round((1 + drift[k] * span.indexOf(d) + 0.004 * Math.sin(i + k)) * 10000) / 10000]),
+    note: k === 3 ? '会计核对不通过，不画' : null,
+  }))
+  return {
+    format: 'ar-1',
+    conclusions: [
+      { id: 'C1', tier: '档位 A', status: '未检测到正向差异', text: '未检测到正向差异（档位 A）：区间不包含年化 1pp 以上的正效应（示例）', text_note: null },
+      { id: 'C2', tier: '档位 B', status: '未检测到正向差异', text: '未检测到正向差异（档位 B）：区间仍包含有经济意义的正效应（上沿 ≥ 年化 1pp）（示例）', text_note: null },
+      { id: 'C3', tier: '档位 C', status: '无法进行可靠确认性推断', text: null, text_note: '结论原文没过导出检查，这一版只给结论词' },
+      { id: 'C4', tier: '档位 D', status: '检测到正向差异（暂不作最终结论）', text: '检测到正向差异（档位 D），但执行时点的核对没有完成，暂不作最终结论（示例）', text_note: null },
+    ],
+    trials: { registered: 1272, runs: 1270, confirmatory: 4 },
+    correction_note: '确认性检验只有 C1–C4 四项（ENS + X1 对 ENS + X0），单侧检验，四档 Holm step-down 控制族错误率不超过 5%；其余组合是描述性结果，未校正多重比较，不作结论',
+    fixed_note: '曲线最高的那条不代表更好，见结论',
+    curves,
+    curve_note: '每种风格取同一组固定设置的一次运行：A 块、窗口 L、无退出规则（X0）、每 4 周调仓、相位 0、第一档的主 N（档位不导出）；净值除以首日净值，以 1 为起点，每周取最后一个交易日',
+    order_note: '风格按固定顺序排，不按收益排；没有名次',
+    data_through: through,
   }
 }

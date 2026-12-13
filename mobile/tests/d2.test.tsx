@@ -401,7 +401,7 @@ describe('L1、L3、L4、L8、L9', () => {
       ['judge', '记分'],
       ['me', '我'],
     ])
-    const want: Record<string, string> = { 今日: '待办候选复盘', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌实验', 我: '系统健康设置' }
+    const want: Record<string, string> = { 今日: '待办候选复盘', 持仓: '纸面我的持仓', 记录: '决策日志对账', 记分: '记分牌实验擂台', 我: '系统健康设置' }
     for (const [t, text] of Object.entries(want)) {
       tab(t)
       await settle()
@@ -848,6 +848,7 @@ describe('T6、C12：micro 字号和琥珀的使用范围', () => {
     const users = files.filter((f) => /\b(text|bg|border)-warn(-mark|-soft)?\b/.test(f.code)).map((f) => f.rel)
     expect(users.sort()).toEqual(
       [
+        'pages/Arena.tsx', // C16 规格：数据截止日陈旧时日期用琥珀色
         'components/RecordSheet.tsx', // 离线时"还没提交"的那一句
         'components/TodayCard.tsx', // 陈旧卡左边线；待提交的时钟图标；"不计入主指标"
         'components/status.tsx', // 页面里的警告块、状态点

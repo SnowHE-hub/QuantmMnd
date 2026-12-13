@@ -167,7 +167,7 @@ describe('入口和状态', () => {
     await settle()
     fireEvent.click(within(screen.getByRole('navigation')).getByText('记分'))
     await settle()
-    expect(screen.getByTestId('topbar').textContent).toBe('记分牌实验')
+    expect(screen.getByTestId('topbar').textContent).toBe('记分牌实验擂台')
     fireEvent.click(screen.getByTestId('sub-experiments'))
     await settle()
     expect(view()).toBe('ok')
