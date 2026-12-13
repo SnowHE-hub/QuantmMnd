@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Card, Group, Note, Row, SecTitle } from '../components/layout'
 import { Bar } from '../components/status'
 import { ExampleTag } from '../components/stock'
@@ -27,17 +27,70 @@ export type Asker = (question: string, code: string, date: string) => AskView
 /** 缺省：这个安装包不能联网提问（示例包由 App.tsx 的外壳传入示例回答，示例内容只在那里引用） */
 export const NOT_CONNECTED: Asker = () => ({ kind: 'refused', code: 'unreachable', reason: '这个安装包不能联网提问' })
 
+function copyViaExecCommand(text: string): boolean {
+  if (typeof document === 'undefined' || !document.body || typeof document.execCommand !== 'function') return false
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.position = 'fixed'
+  ta.style.left = '-9999px'
+  document.body.appendChild(ta)
+  try {
+    ta.select()
+    return Boolean(document.execCommand('copy'))
+  } catch {
+    return false
+  } finally {
+    ta.remove()
+  }
+}
+
 export function AskResult({ v }: { v: AskView }) {
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const genRef = useRef(0)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }
+  useEffect(() => {
+    genRef.current += 1
+    setCopyStatus('idle')
+    clearTimer()
+    return () => {
+      genRef.current += 1
+      clearTimer()
+    }
+  }, [v])
   const bs = banners(v)
+  const markCopy = (gen: number, status: 'copied' | 'failed') => {
+    if (genRef.current !== gen) return
+    setCopyStatus(status)
+    clearTimer()
+    timerRef.current = setTimeout(() => {
+      if (genRef.current === gen) setCopyStatus('idle')
+      timerRef.current = null
+    }, 2500)
+  }
   const copyAnswer = () => {
     if (v.kind !== 'answer' || !v.d.answer) return
-    const clip = navigator.clipboard
-    if (clip && typeof clip.writeText === 'function') {
-      void clip.writeText(v.d.answer).then(() => setCopied(true)).catch(() => undefined)
-    } else {
-      setCopied(true)
+    const text = v.d.answer
+    const gen = genRef.current
+    try {
+      const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+      if (clip && typeof clip.writeText === 'function') {
+        void Promise.resolve(clip.writeText(text)).then(
+          () => markCopy(gen, 'copied'),
+          () => markCopy(gen, copyViaExecCommand(text) ? 'copied' : 'failed'),
+        )
+        return
+      }
+    } catch {
+      // 安全上下文受限或同步抛错时退回 execCommand 兜底
     }
+    markCopy(gen, copyViaExecCommand(text) ? 'copied' : 'failed')
   }
   return (
     <div data-testid="ask-result" data-kind={v.kind} data-state={v.kind === 'answer' ? v.d.state : v.code}>
@@ -64,7 +117,7 @@ export function AskResult({ v }: { v: AskView }) {
                   onClick={copyAnswer}
                   className="press min-h-11 min-w-11 px-2 text-t5 text-accent"
                 >
-                  {copied ? '已复制' : '复制回答'}
+                  {copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制回答'}
                 </button>
               </div>
             ) : null}
@@ -110,7 +163,7 @@ export function AskResult({ v }: { v: AskView }) {
             <p className="m-0 text-t4 text-ink">
               本次用了今日预算的 <span className="num">{pct(v.d.budget.this_ask_share)}</span>，今日还剩 <span className="num">{pct(v.d.budget.remaining_share)}</span>
             </p>
-            {v.d.budget.remaining_share !== null ? (
+            {v.d.budget.remaining_share !== null && Number.isFinite(v.d.budget.remaining_share) ? (
               <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
                 <div
                   data-testid="ask-budget-bar"

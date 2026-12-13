@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HOLD_MS } from '../src/components/linechart'
 
 // C16 擂台页（后端预登记 C16_arena_page.md 第 4 节；D1 事后改动 33）。全部是合成的示例数据（结论原文带“示例”，净值是编的序列）。
 import App from '../src/App'
@@ -29,6 +30,21 @@ const withAr = (f: (d: any) => void, asOf?: string): Bundle => {
 }
 const view = () => screen.getByTestId('arena').dataset.view
 const before = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+
+beforeAll(() => {
+  if (!('PointerEvent' in window)) {
+    class PE extends MouseEvent {
+      pointerType: string
+      pointerId: number
+      constructor(type: string, init?: MouseEventInit & { pointerType?: string; pointerId?: number }) {
+        super(type, init)
+        this.pointerType = init?.pointerType ?? ''
+        this.pointerId = init?.pointerId ?? 1
+      }
+    }
+    Object.defineProperty(window, 'PointerEvent', { value: PE, configurable: true })
+  }
+})
 
 beforeEach(() => cleanup())
 
@@ -125,18 +141,67 @@ describe('页面', () => {
     expect(findForbidden(text())).toEqual([])
   })
 
-  it('交互式周频十字线：方向键切换各周读数并保持固定风格顺序，Esc 回到最新', () => {
+  it('交互式周频十字线：方向键、指针滑动、点图外取消、3秒停留复位，且读数严格固定五风格顺序', () => {
     render(<Arena {...props(OK)} />)
     const svg = screen.getByTestId('ar-chart').querySelector('svg')!
+    const readout = screen.getByTestId('ar-readout')
+    expect(Array.from(readout.children).map((el) => el.getAttribute('data-testid'))).toEqual([
+      'ar-readout-ENS',
+      'ar-readout-DEF',
+      'ar-readout-BAL',
+      'ar-readout-AGG',
+      'ar-readout-CON',
+    ])
     expect(screen.getByTestId('ar-readout-date').textContent).toContain('最新')
     expect(screen.queryByTestId('ar-crosshair')).toBeNull()
+
+    // 键盘选点 + 点图外取消
     fireEvent.keyDown(svg, { key: 'ArrowLeft' })
     expect(screen.getByTestId('ar-crosshair')).toBeTruthy()
     expect(screen.getByTestId('ar-readout-date').textContent).not.toContain('最新')
     expect(screen.getByTestId('ar-readout-AGG').textContent).toContain('—')
-    fireEvent.keyDown(svg, { key: 'Escape' })
+    fireEvent.pointerDown(screen.getByTestId('ar-fixed'))
     expect(screen.queryByTestId('ar-crosshair')).toBeNull()
     expect(screen.getByTestId('ar-readout-date').textContent).toContain('最新')
+
+    // 指针选点 + 抬起后 3 秒停留再复位
+    vi.useFakeTimers()
+    try {
+      const plotEl = screen.getByTestId('ar-plot')
+      fireEvent.pointerDown(plotEl, { clientX: 60, clientY: 50, pointerType: 'mouse' })
+      expect(screen.getByTestId('ar-crosshair')).toBeTruthy()
+      expect(screen.getByTestId('ar-readout-date').textContent).not.toContain('最新')
+      fireEvent.pointerUp(plotEl, { clientX: 60, clientY: 50, pointerType: 'mouse' })
+      // 刚松手时仍在停留期内
+      expect(screen.getByTestId('ar-crosshair')).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(HOLD_MS)
+      })
+      expect(screen.queryByTestId('ar-crosshair')).toBeNull()
+      expect(screen.getByTestId('ar-readout-date').textContent).toContain('最新')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('全部五条曲线均无数据时，不画伪纵轴刻度和网格线', () => {
+    render(
+      <Arena
+        {...props(
+          withAr((d) => {
+            for (const c of d.curves) {
+              c.points = null
+              c.note = '无数据'
+            }
+          }),
+        )}
+      />,
+    )
+    expect(view()).toBe('stale')
+    const svg = screen.getByTestId('ar-chart').querySelector('svg')!
+    expect(svg.querySelectorAll('text')).toHaveLength(0)
+    expect(svg.querySelectorAll('line')).toHaveLength(0)
+    expect(screen.queryByTestId('ar-plot')).toBeNull()
   })
 
   it('读不出：整份不画', () => {

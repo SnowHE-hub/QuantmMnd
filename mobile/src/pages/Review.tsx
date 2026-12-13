@@ -195,7 +195,7 @@ export function Review({
                   })}
                 </div>
               ) : null}
-              <div data-testid="rv-breadth" className="mt-3 border-t border-line pt-3">
+              <div data-testid="rv-breadth" className={d.market.indices.length > 0 ? 'mt-3 border-t border-line pt-3' : ''}>
                 <div className="flex items-baseline justify-between gap-2 text-t4">
                   <span className="font-medium text-ink">广度</span>
                   {d.market.breadth.state === 'missing' ? (
@@ -206,7 +206,7 @@ export function Review({
                 </div>
                 {d.market.breadth.state === 'ok' ? (
                   <>
-                    {d.market.breadth.up_pct !== null ? (
+                    {d.market.breadth.up_pct !== null && Number.isFinite(d.market.breadth.up_pct) ? (
                       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
                         <div className="h-full rounded-[3px] bg-accent" style={{ width: `${Math.max(0, Math.min(100, Math.round(d.market.breadth.up_pct)))}%` }} />
                       </div>

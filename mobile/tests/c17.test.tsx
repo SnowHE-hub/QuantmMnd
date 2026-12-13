@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // C17 问证据（后端预登记 C17_assistant_ask.md 第 3、6 节；D1 事后改动 34）。全部是合成的示例数据，示例模式不联网。
 import App from '../src/App'
@@ -78,8 +78,7 @@ describe('回答页', () => {
     expect(screen.getByTestId('ask-tools').textContent).toContain('financials')
     expect(screen.getByTestId('ask-budget').textContent).toBe('本次用了今日预算的 1%，今日还剩 87%')
     expect(screen.getByTestId('ask-budget-bar')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('ask-copy'))
-    expect(screen.getByTestId('ask-copy').textContent).toBe('已复制')
+    expect(screen.getByTestId('ask-copy').textContent).toBe('复制回答')
     expect(pct(0.004)).toBe('0.4%')
     expect(pct(0.0001)).toBe('<0.1%')
     expect(pct(0.01)).toBe('1%')
@@ -120,6 +119,76 @@ describe('回答页', () => {
     expect(findForbidden(text())).toEqual([])
     const own = readFileSync(join(root, 'tests/c17.test.tsx'), 'utf8') + readFileSync(join(root, 'src/fixtures/ask.ts'), 'utf8') + text()
     for (const c of FAMOUS_CODES) expect(own).not.toContain(c)
+  })
+
+  it('预算余量进度条宽度与 remaining_share 一致；空值时不画进度条', () => {
+    const v = ans((d) => {
+      d.budget.remaining_share = 0.64
+    })
+    render(<AskResult v={v} />)
+    expect((screen.getByTestId('ask-budget-bar') as HTMLElement).style.width).toBe('64%')
+    cleanup()
+    const vNull = ans((d) => {
+      d.budget.remaining_share = null
+    })
+    render(<AskResult v={vNull} />)
+    expect(screen.queryByTestId('ask-budget-bar')).toBeNull()
+  })
+
+  it('复制回答：成功显示已复制并在切换回答后复位；无剪贴板、拒绝或同步抛错时绝不假报已复制', async () => {
+    const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const origExec = (document as unknown as { execCommand?: unknown }).execCommand
+    try {
+      // 1) 无剪贴板且无 execCommand：报复制失败，不假报已复制
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: undefined })
+      const v1 = ans((d) => (d.answer = '回答一'))
+      const v2 = ans((d) => (d.answer = '回答二'))
+      const { rerender } = render(<AskResult v={v1} />)
+      fireEvent.click(screen.getByTestId('ask-copy'))
+      expect(screen.getByTestId('ask-copy').textContent).toBe('复制失败')
+
+      // 2) navigator.clipboard getter 同步抛 SecurityError：不崩溃，报复制失败
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        get() {
+          throw new Error('SecurityError')
+        },
+      })
+      rerender(<AskResult v={v2} />)
+      expect(screen.getByTestId('ask-copy').textContent).toBe('复制回答')
+      fireEvent.click(screen.getByTestId('ask-copy'))
+      expect(screen.getByTestId('ask-copy').textContent).toBe('复制失败')
+
+      // 3) writeText 异步拒绝：报复制失败
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      })
+      rerender(<AskResult v={v1} />)
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ask-copy'))
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId('ask-copy').textContent).toBe('复制失败')
+
+      // 4) writeText 成功：显示已复制；切新回答立刻复位
+      const writeOk = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: writeOk } })
+      rerender(<AskResult v={v2} />)
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ask-copy'))
+        await Promise.resolve()
+      })
+      expect(writeOk).toHaveBeenCalledWith('回答二')
+      expect(screen.getByTestId('ask-copy').textContent).toBe('已复制')
+      rerender(<AskResult v={v1} />)
+      expect(screen.getByTestId('ask-copy').textContent).toBe('复制回答')
+    } finally {
+      if (origClip) Object.defineProperty(navigator, 'clipboard', origClip)
+      else delete (navigator as unknown as Record<string, unknown>).clipboard
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: origExec })
+    }
   })
 })
 

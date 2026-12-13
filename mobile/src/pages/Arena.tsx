@@ -1,9 +1,9 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { SyncState } from '../contract/types'
 import { Card, DocView, Group, Note, Row, SecTitle } from '../components/layout'
 import { Tag } from '../components/ui'
 import { ExampleTag } from '../components/stock'
-import { nearestIndex, yScale } from '../components/linechart'
+import { nearestIndex, scrubHandlers, useActiveIndex, yScale, type Gesture } from '../components/linechart'
 import { load, type Bundle, type Clock } from '../data/snapshot'
 import { FIXED_NOTE, arenaAligned, plotMeta, vArena, type ArenaData } from '../data/arena'
 import { md } from '../util/time'
@@ -20,7 +20,8 @@ const PAD_T = 10
 const PAD_B = 22
 
 export function ArenaBody({ d, stale }: { d: ArenaData; stale: boolean }) {
-  const [active, setActive] = useState<number | null>(null)
+  const { active, onActive, onRelease, wrap } = useActiveIndex()
+  const gesture = useRef<Gesture>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const meta = plotMeta(d.curves, H - PAD_B)
   const aligned = arenaAligned(d.curves)
@@ -31,7 +32,7 @@ export function ArenaBody({ d, stale }: { d: ArenaData; stale: boolean }) {
   const top = PAD_T
   const bottom = H - PAD_B
   const allVals = aligned.byStyle.flatMap((s) => s.values)
-  const { y, ticks } = yScale(allVals, top, bottom, [1], 2)
+  const { y, ticks } = n > 0 ? yScale(allVals, top, bottom, [1], 2) : { y: () => bottom, ticks: [] as number[] }
   const x = (i: number) => (n <= 1 ? left : left + ((right - left) * i) / (n - 1))
   const lines = d.curves
     .filter((c) => c.points !== null)
@@ -48,16 +49,15 @@ export function ArenaBody({ d, stale }: { d: ArenaData; stale: boolean }) {
   const pick = (e: ReactPointerEvent<SVGRectElement>) => {
     if (n === 0) return
     const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect || rect.width <= 0) return
-    const px = ((e.clientX - rect.left) / rect.width) * W
-    setActive(nearestIndex(px, n, left, right))
+    const px = rect && rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * W : e.clientX - (rect?.left ?? 0)
+    onActive(nearestIndex(px, n, left, right))
   }
+  const scrub = scrubHandlers(gesture, pick, onActive, onRelease)
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     if (n === 0) return
-    const base = active ?? n - 1
-    if (e.key === 'ArrowLeft') setActive(Math.max(0, base - 1))
-    else if (e.key === 'ArrowRight') setActive(Math.min(n - 1, base + 1))
-    else if (e.key === 'Escape') setActive(null)
+    if (e.key === 'ArrowLeft') onActive(Math.max(0, curIdx - 1))
+    else if (e.key === 'ArrowRight') onActive(Math.min(n - 1, curIdx + 1))
+    else if (e.key === 'Escape') onActive(null)
     else return
     e.preventDefault()
   }
@@ -103,103 +103,104 @@ export function ArenaBody({ d, stale }: { d: ArenaData; stale: boolean }) {
       </p>
       <SecTitle>曲线</SecTitle>
       <Card testId="ar-chart">
-        <div className="flex items-center justify-between gap-2">
-          <p data-testid="ar-through" data-stale={stale ? 'yes' : 'no'} className={`num m-0 text-t5 ${stale ? 'text-warn' : 'text-sub'}`}>
-            数据截止 {d.data_through}
-            {stale ? '（陈旧）' : ''}
-          </p>
-          {curDay ? (
-            <span data-testid="ar-readout-date" className="num text-t5 text-faint">
-              {curDay}
-              {active === null ? ' · 最新' : ''}
-            </span>
-          ) : null}
-        </div>
-        {curDay ? (
-          <div data-testid="ar-readout" className="num mt-2 grid grid-cols-5 gap-1.5 rounded-inner bg-muted px-2.5 py-2 text-center">
-            {aligned.byStyle.map((s) => {
-              const v = s.values[curIdx]
-              return (
-                <div key={s.style} data-testid={`ar-readout-${s.style}`}>
-                  <div className="text-t5 text-faint">{s.style}</div>
-                  <div className="text-t5 font-medium text-ink">{v === null ? '—' : v.toFixed(2)}</div>
-                </div>
-              )
-            })}
+        <div ref={wrap}>
+          <div className="flex items-center justify-between gap-2">
+            <p data-testid="ar-through" data-stale={stale ? 'yes' : 'no'} className={`num m-0 text-t5 ${stale ? 'text-warn' : 'text-sub'}`}>
+              数据截止 {d.data_through}
+              {stale ? '（陈旧）' : ''}
+            </p>
+            {curDay ? (
+              <span data-testid="ar-readout-date" className="num text-t5 text-faint">
+                {curDay}
+                {active === null ? ' · 最新' : ''}
+              </span>
+            ) : null}
           </div>
-        ) : null}
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${W} ${H}`}
-          tabIndex={0}
-          onKeyDown={onKey}
-          className="mt-2.5 w-full touch-pan-y select-none text-sub outline-none focus-visible:outline-accent"
-          role="img"
-          aria-label="各风格的归一化净值，以 1 为起点，按周取样；可左右滑动或方向键查看各周数值"
-        >
-          {ticks.map((tk) => (
-            <g key={tk}>
-              <text x={left - 6} y={y(tk)} textAnchor="end" dominantBaseline="middle" className="num fill-faint text-t5">
-                {tk.toFixed(2)}
+          {curDay ? (
+            <div data-testid="ar-readout" className="num mt-2 grid grid-cols-5 gap-1.5 rounded-inner bg-muted px-2.5 py-2 text-center">
+              {aligned.byStyle.map((s) => {
+                const v = s.values[curIdx]
+                return (
+                  <div key={s.style} data-testid={`ar-readout-${s.style}`}>
+                    <div className="text-t5 text-faint">{s.style}</div>
+                    <div className="text-t5 font-medium text-ink">{v === null ? '—' : v.toFixed(2)}</div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${W} ${H}`}
+            tabIndex={0}
+            onKeyDown={onKey}
+            className="mt-2.5 w-full touch-pan-y select-none text-sub outline-none focus-visible:outline-accent"
+            role="img"
+            aria-label="各风格的归一化净值，以 1 为起点，按周取样；可左右滑动或方向键查看各周数值"
+          >
+            {ticks.map((tk) => (
+              <g key={tk}>
+                <text x={left - 6} y={y(tk)} textAnchor="end" dominantBaseline="middle" className="num fill-faint text-t5">
+                  {tk.toFixed(2)}
+                </text>
+                {Math.abs(tk - 1) > 1e-6 ? <line x1={left} x2={right} y1={y(tk)} y2={y(tk)} className="stroke-line" strokeWidth={1} /> : null}
+              </g>
+            ))}
+            {meta ? (
+              <line
+                data-testid="ar-baseline"
+                x1={left}
+                x2={right}
+                y1={y(1).toFixed(1)}
+                y2={y(1).toFixed(1)}
+                className="stroke-axis"
+                strokeWidth={1}
+                strokeDasharray="3 3"
+              />
+            ) : null}
+            {lines.map((l) => (
+              <path
+                key={l.style}
+                data-testid="ar-line"
+                data-style={l.style}
+                d={l.d}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            ))}
+            {active !== null && active >= 0 && active < n ? (
+              <line data-testid="ar-crosshair" x1={x(active)} x2={x(active)} y1={top} y2={bottom} className="stroke-faint" strokeWidth={1} strokeDasharray="3 3" />
+            ) : null}
+            {xTicks.map((idx, posIdx) => (
+              <text
+                key={idx}
+                x={x(idx)}
+                y={H - 5}
+                textAnchor={posIdx === 0 ? 'start' : posIdx === xTicks.length - 1 ? 'end' : 'middle'}
+                className="num fill-faint text-t5"
+              >
+                {md(days[idx])}
               </text>
-              {Math.abs(tk - 1) > 1e-6 ? <line x1={left} x2={right} y1={y(tk)} y2={y(tk)} className="stroke-line" strokeWidth={1} /> : null}
-            </g>
-          ))}
-          {meta ? (
-            <line
-              data-testid="ar-baseline"
-              x1={left}
-              x2={right}
-              y1={y(1).toFixed(1)}
-              y2={y(1).toFixed(1)}
-              className="stroke-axis"
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-          ) : null}
-          {lines.map((l) => (
-            <path
-              key={l.style}
-              data-testid="ar-line"
-              data-style={l.style}
-              d={l.d}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ))}
-          {active !== null && active >= 0 && active < n ? (
-            <line data-testid="ar-crosshair" x1={x(active)} x2={x(active)} y1={top} y2={bottom} className="stroke-faint" strokeWidth={1} strokeDasharray="3 3" />
-          ) : null}
-          {xTicks.map((idx, posIdx) => (
-            <text
-              key={idx}
-              x={x(idx)}
-              y={H - 5}
-              textAnchor={posIdx === 0 ? 'start' : posIdx === xTicks.length - 1 ? 'end' : 'middle'}
-              className="num fill-faint text-t5"
-            >
-              {md(days[idx])}
-            </text>
-          ))}
-          <rect
-            data-testid="ar-plot"
-            x={left}
-            y={top}
-            width={Math.max(0, right - left)}
-            height={Math.max(0, bottom - top)}
-            fill="transparent"
-            onPointerDown={pick}
-            onPointerMove={(e) => {
-              if (e.buttons > 0 || e.pointerType === 'touch') pick(e)
-            }}
-            onPointerUp={() => setActive(null)}
-            onPointerCancel={() => setActive(null)}
-            onPointerLeave={() => setActive(null)}
-          />
-        </svg>
+            ))}
+            {n > 0 ? (
+              <rect
+                data-testid="ar-plot"
+                x={left}
+                y={top}
+                width={Math.max(0, right - left)}
+                height={Math.max(0, bottom - top)}
+                fill="transparent"
+                onPointerDown={scrub.down}
+                onPointerMove={scrub.move}
+                onPointerUp={scrub.up}
+                onPointerCancel={scrub.cancel}
+              />
+            ) : null}
+          </svg>
+        </div>
         {meta ? (
           <p data-testid="ar-range" className="num mb-0 mt-1 text-t5 text-sub">
             {meta.firstDay} → {meta.lastDay} · 虚线为起点 1.00 · 纵轴 {meta.lo.toFixed(2)}–{meta.hi.toFixed(2)}

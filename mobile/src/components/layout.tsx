@@ -100,7 +100,7 @@ export function SecTitle({ children }: { children: ReactNode }) {
   return (
     <div className="mx-gutter mb-2 mt-3 flex items-center gap-2 px-1 pt-0.5 text-t5 font-medium text-sub">
       <span aria-hidden className="h-3 w-1 shrink-0 rounded-full bg-axis" />
-      <span className="min-w-0 flex items-center gap-1.5">{children}</span>
+      <span className="min-w-0 flex flex-wrap items-center gap-1.5">{children}</span>
     </div>
   )
 }

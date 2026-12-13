@@ -132,16 +132,22 @@ export function ExperimentsList({
   onOpen,
   filter: controlledFilter,
   onFilter,
+  query: controlledQuery,
+  onQuery,
 }: {
   d: ExperimentsData
   onOpen: (key: string) => void
   filter?: Filter
   onFilter?: (f: Filter) => void
+  query?: string
+  onQuery?: (q: string) => void
 }) {
   const [innerFilter, setInnerFilter] = useState<Filter>('all')
-  const [query, setQuery] = useState('')
+  const [innerQuery, setInnerQuery] = useState('')
   const filter = controlledFilter ?? innerFilter
   const setFilter = onFilter ?? setInnerFilter
+  const query = controlledQuery ?? innerQuery
+  const setQuery = onQuery ?? setInnerQuery
   const kw = query.trim().toLowerCase()
   const byStatus = filter === 'all' ? d.experiments : d.experiments.filter((e) => e.status === filter)
   const shown = kw ? byStatus.filter((e) => e.id.toLowerCase().includes(kw) || e.title.toLowerCase().includes(kw) || e.key.toLowerCase().includes(kw)) : byStatus
@@ -184,7 +190,23 @@ export function ExperimentsList({
         ))}
       </div>
       {shown.length === 0 ? (
-        <Empty title={filter === 'all' ? '预登记目录里没有实验' : `没有“${filter}”的实验`} testId="ex-empty" />
+        kw ? (
+          <Empty title="没有匹配的实验" text="换个编号或关键词试试" testId="ex-empty">
+            <button
+              type="button"
+              data-testid="ex-search-reset"
+              onClick={() => {
+                setQuery('')
+                setFilter('all')
+              }}
+              className="press mt-3 min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-4 text-t5 text-ink"
+            >
+              显示全部
+            </button>
+          </Empty>
+        ) : (
+          <Empty title={filter === 'all' ? '预登记目录里没有实验' : `没有“${filter}”的实验`} testId="ex-empty" />
+        )
       ) : (
         <Group testId="ex-list">
           {shown.map((e) => (
@@ -214,6 +236,7 @@ export function Experiments({ bundle, clock, sync, localZone }: { bundle: Bundle
   const doc = load<ExperimentsData>(bundle, clock, 'judge', 'experiments.json', vExperiments)
   const [open, setOpen] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
   const cur = open && doc.data ? (doc.data.experiments.find((e) => e.key === open) ?? null) : null
   return (
     <div data-testid="experiments" data-view={doc.view.kind}>
@@ -221,7 +244,7 @@ export function Experiments({ bundle, clock, sync, localZone }: { bundle: Bundle
         <Detail e={cur} onBack={() => setOpen(null)} />
       ) : (
         <DocView doc={doc} sync={sync} localZone={localZone}>
-          {(d) => <ExperimentsList d={d} filter={filter} onFilter={setFilter} onOpen={setOpen} />}
+          {(d) => <ExperimentsList d={d} filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} onOpen={setOpen} />}
         </DocView>
       )}
     </div>

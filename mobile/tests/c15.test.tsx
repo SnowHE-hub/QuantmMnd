@@ -187,9 +187,26 @@ describe('入口和状态', () => {
     expect(rowsShown()).toHaveLength(1)
   })
 
-  it('搜索框按编号或标题过滤实验，清空后恢复', () => {
+  it('搜索框按编号或标题过滤实验，支持清空、无匹配重置，且进详情返回后保留搜索词', () => {
     render(<Experiments {...props(OK)} />)
     expect(rowsShown()).toHaveLength(7)
+    const input = screen.getByTestId('ex-search') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'u16' } })
+    expect(rowsShown()).toHaveLength(1)
+    open('U16')
+    expect(screen.getByTestId('ex-detail')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('ex-back'))
+    expect((screen.getByTestId('ex-search') as HTMLInputElement).value).toBe('u16')
+    expect(rowsShown()).toHaveLength(1)
+
+    fireEvent.change(screen.getByTestId('ex-search'), { target: { value: '不存在的关键词' } })
+    expect(screen.queryAllByTestId('ex-row')).toHaveLength(0)
+    expect(screen.getByTestId('ex-empty').textContent).toContain('没有匹配的实验')
+    expect(screen.getByTestId('ex-empty').textContent).not.toContain('预登记目录里没有实验')
+    fireEvent.click(screen.getByTestId('ex-search-reset'))
+    expect((screen.getByTestId('ex-search') as HTMLInputElement).value).toBe('')
+    expect(rowsShown()).toHaveLength(7)
+
     fireEvent.change(screen.getByTestId('ex-search'), { target: { value: 'U16' } })
     expect(rowsShown()).toHaveLength(1)
     fireEvent.click(screen.getByTestId('ex-search-clear'))

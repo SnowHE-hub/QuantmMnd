@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { pctText } from '../src/components/stockchart'
+import { stockFileOf } from '../src/data/stocks'
 import { EXAMPLE } from '../src/fixtures'
 import { patchFile } from '../src/fixtures/build'
 import { exCode } from '../src/fixtures/codes'
@@ -7,6 +9,8 @@ import { Candidates } from '../src/pages/Candidates'
 import { StockDetail } from '../src/pages/StockDetail'
 import { Review } from '../src/pages/Review'
 import { NOW_OK, ONLINE, P, ZONE, clockOf } from './helpers'
+
+afterEach(() => cleanup())
 
 function baseProps(bundle = EXAMPLE.OK) {
   return { bundle, clock: clockOf(bundle, NOW_OK), sync: ONLINE, localZone: ZONE }
@@ -55,12 +59,20 @@ describe('候选列表搜索与原位次保留', () => {
 })
 
 describe('个股详情快捷跳转与区间摘要卡', () => {
-  it('渲染顶部快捷跳转栏与三格区间摘要（期间最高/期间最低/入选天数）', () => {
+  it('渲染顶部快捷跳转栏与准确的三格区间摘要（期间最高/期间最低/入选天数）', () => {
     const scrollSpy = vi.fn()
     const orig = Element.prototype.scrollIntoView
     Element.prototype.scrollIntoView = scrollSpy
     try {
-      render(<StockDetail {...baseProps()} ticker={exCode(50)} onBack={() => undefined} onAsk={() => undefined} />)
+      const ticker = exCode(50)
+      const doc = JSON.parse(EXAMPLE.OK.files[`${P}/research/${stockFileOf(ticker)}`]) as {
+        data: { prices: { pct: number[]; marks: unknown[] } }
+      }
+      const hi = Math.max(...doc.data.prices.pct)
+      const lo = Math.min(...doc.data.prices.pct)
+      expect(hi).toBeGreaterThan(lo)
+
+      render(<StockDetail {...baseProps()} ticker={ticker} onBack={() => undefined} onAsk={() => undefined} />)
       const jumps = screen.getByTestId('stock-jumps')
       const btns = within(jumps).getAllByRole('button')
       expect(btns.map((b) => b.textContent)).toEqual(['涨跌幅', '名单', '评分', '反方', '问证据'])
@@ -68,12 +80,31 @@ describe('个股详情快捷跳转与区间摘要卡', () => {
       expect(scrollSpy).toHaveBeenCalled()
 
       const summary = screen.getByTestId('stock-prices-summary')
-      expect(summary.textContent).toContain('期间最高')
-      expect(summary.textContent).toContain('期间最低')
-      expect(summary.textContent).toContain('入选天数')
+      const tiles = Array.from(summary.children)
+      expect(tiles).toHaveLength(3)
+      expect(tiles[0].textContent).toContain('期间最高')
+      expect(tiles[0].textContent).toContain(pctText(hi))
+      expect(tiles[1].textContent).toContain('期间最低')
+      expect(tiles[1].textContent).toContain(pctText(lo))
+      expect(tiles[2].textContent).toContain('入选天数')
+      expect(tiles[2].textContent).toContain(`${doc.data.prices.marks.length} 天`)
     } finally {
       Element.prototype.scrollIntoView = orig
     }
+  })
+
+  it('缺少 prices 或未传入 onAsk 时不渲染对应的无效快捷跳转按钮', () => {
+    const ticker = exCode(50)
+    const noPrices = patchFile(EXAMPLE.OK, `${P}/research/${stockFileOf(ticker)}`, (doc) => {
+      const d = doc as { data: Record<string, unknown> }
+      d.data.prices = null
+      return d
+    })
+    render(<StockDetail {...baseProps(noPrices)} ticker={ticker} onBack={() => undefined} />)
+    const btns = within(screen.getByTestId('stock-jumps')).getAllByRole('button').map((b) => b.textContent)
+    expect(btns).not.toContain('涨跌幅')
+    expect(btns).not.toContain('问证据')
+    expect(btns).toEqual(['名单', '评分', '反方'])
   })
 })
 
@@ -87,5 +118,16 @@ describe('复盘页市场回顾看板', () => {
     expect(market.textContent).toContain('态势')
     const thirdIdx = within(market).getByText('示例指数丙').closest('div.rounded-inner')
     expect(thirdIdx?.className).toContain('col-span-2')
+    expect(screen.getByTestId('rv-breadth').className).toContain('border-t')
+  })
+
+  it('无指数数据时，广度区块不出现多余顶部边框', () => {
+    const noIdx = patchFile(EXAMPLE.OK, `${P}/research/review.json`, (doc) => {
+      const d = doc as { data: { market: { indices: unknown[] } } }
+      d.data.market.indices = []
+      return d
+    })
+    render(<Review {...baseProps(noIdx)} />)
+    expect(screen.getByTestId('rv-breadth').className).not.toContain('border-t')
   })
 })
