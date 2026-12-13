@@ -111,3 +111,8 @@
 1. `ask.shape` 的顶层 `evidence_ids` 仅汇总徽章为 `已核实`（`BADGE_OK`）声明的证据编号，不再把 `与证据不符`（`BADGE_BAD`）中被 F7 否定或可能编造的证据编号混入顶层列表。
 2. `ask.bad_input` 的代码格式提示改用通用表述“代码要写成 6 位数字加 .SH/.SZ/.BJ”，不出现具体知名股票代码；`docs/v2/mobile_gateway.md` 第 1、2 节路由与说明同步补全 `POST /m/v1/assistant/ask`。
 3. `tests/v2/test_c17_assistant.py` 补测“第一人称 + 非当前请求的 6 位数触发 422 `privacy`”（杀掉 Judge 变异 J17-1）及顶层 `evidence_ids` 过滤伪造编号。
+
+### 事后改动 3（2026-12-14，C13–C17 质量与健壮性升级）
+
+1. `ask.bad_input` 增加控制字符 / 行分隔符拒绝（`\x00`、`\u2028`、`\u2029`，与网关 BL-6 一致），并限制原始字符串长度不超过 `MAX_QUESTION * 2`，防止超长空白填充绕过 `strip()` 长度校验。
+2. `ask.shape` 增加防御性清洗：忽略 `claims`/`removed` 中的非字典异常项、剔除空白证据编号，并对 `disclaimer` 追加 `find_violation` 检查（命中则置 `None`），确保任何意外金额样式文本不透出。
