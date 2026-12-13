@@ -32,6 +32,7 @@ from quantmind.v2.decision_ledger.privacy import PrivacyError, assert_user_text
 from quantmind.v2.decision_ledger.timing import Calendar, close_of, iso, parse_ts, utcnow
 from quantmind.v2.memfs import on_memory_fs
 from quantmind.v2.mobile_export.sources import read_chain, read_json
+from quantmind.v2.mobile_gw import ask as gwask
 from quantmind.v2.mobile_gw.chainindex import ChainIndex
 from quantmind.v2.mobile_gw.state import State, _b64d
 
@@ -91,6 +92,7 @@ class Config:
     user_chain: bool = False         # 增补 W15.1：真 = 回执和动作写进按用户的链；假（缺省）= 退路，主链加网关日志
     holdings_dir: Path | None = None  # 站长持仓比例版所在的内存文件系统目录（一次性任务写的）；None = 没有配置
     production_ledger: bool = False  # 账本目录解析到生产数据目录下时，必须显式给这个开关才肯起来（Judge B2 的 BL-3）
+    assistant: Callable | None = None  # C17 问证据：(问题, 代码, 日期) → 引擎结果（ask.EngineAsker）；None = 没接助手，路由回 503
 
 
 PRODUCTION_ROOTS = (Path("/home/lenovo/projects/quantmind/data"),)      # 生产数据根：主链就在它下面
@@ -144,6 +146,7 @@ AMOUNTS_FILE = "holdings_amounts.json"                   # 金额版（C12，裁
 ACTIONS_FILE = "actions.json"                            # 持仓行为（C13，D1 事后改动 30.5）：与比例版同一个目录，同样只在内存文件系统上
 REVIEW_FILE = "review_attribution.json"                  # 复盘归因的比例版（C14，D1 事后改动 31.3）：同上
 CAPABILITIES = "holdings_amounts=ha-1"                   # 能力标记：这个网关有金额版路由。有没有金额看那条路由的 status
+UNLOCKED_WRITES = frozenset({"assistant/ask"})          # 不碰账本的写请求不进写锁：一次提问要等模型几分钟，不能挡住确认动作（C17）
 SIZE_HIDDEN_ROUTES = frozenset({"me/holdings_amounts"})  # 审计日志里不记字节数的路由：金额版的长度随金额的位数变
 core_dumps_off = nodump.is_off                           # 金额路由每次核对本进程不可转储（W23.1 第 1 条）；测试里换成假的
 
@@ -257,6 +260,7 @@ class Gateway:
             ("GET", re.compile(r"^/m/v1/me/holdings_actions\.json$"), "me/holdings_actions", self.h_actions, "me"),
             ("GET", re.compile(r"^/m/v1/me/review_attribution\.json$"), "me/review_attribution", self.h_review, "me"),
             ("POST", re.compile(r"^/m/v1/owner/devices/(?P<device>d[0-9a-f]{12})/revoke$"), "owner/devices/revoke", self.h_revoke, "owner"),
+            ("POST", re.compile(r"^/m/v1/assistant/ask$"), "assistant/ask", self.h_ask, "owner"),       # C17（D1 事后改动 34）：只给站长
         ]
 
     # ------------------------------------------------------------------ 入口
@@ -299,7 +303,7 @@ class Gateway:
             if not self.limiter.allow(f"{'w' if write else 'r'}:{dev['id']}", self.cfg.write_per_min if write else self.cfg.read_per_min, 60, now.timestamp()):
                 raise RejectError(429, "请求太频繁，稍后再试", "rate")
             self._authorize(dev, need, m)
-            if write:
+            if write and name not in UNLOCKED_WRITES:
                 # 写请求从读链到写完整个串行：同一时刻只有一个线程在碰主链，内存峰值不随并发数增长（BL-5）
                 with self.write_lock:
                     return self._tag(fn(req, now, dev, m), name)
@@ -537,6 +541,24 @@ class Gateway:
         if res is None:
             raise RejectError(403, "配对码不对、已用过或已过期", "pair")
         return self._ok(res | {"server_time": iso(now)}, now)
+
+    def h_ask(self, req, now, dev, m) -> Response:
+        """C17 问证据（预登记 C17_assistant_ask.md）：请求体四个键 → 隐私检查 → 引擎（不开持仓库、只有公开工具）→ 整形。
+        请求体和回答都不进审计行；这里也不写任何状态文件。"""
+        if self.cfg.assistant is None:
+            raise RejectError(503, "助手没有开", "assistant_off")
+        b = self._body(req, gwask.ASK_KEYS)
+        bad = gwask.bad_input(b)
+        if bad:
+            raise RejectError(422, bad, "bad_input")
+        why = gwask.screen(b["question"].strip(), b["code"])
+        if why:
+            raise RejectError(422, "；".join(why) + "。按隐私规则这段问题不会发给外部模型，请去掉自己的股数、成本、金额后再问", "privacy")
+        try:
+            res = self.cfg.assistant(b["question"], b["code"], b["date"])
+        except gwask.AskFailed as e:
+            raise RejectError(e.status, e.reason, e.code) from None
+        return self._ok(gwask.shape(res), now)
 
     def h_revoke(self, req, now, dev, m) -> Response:
         if req.body not in (b"", b"{}"):

@@ -38,6 +38,7 @@ from quantmind.v2.mobile_gw.app import (
     check_config,
     check_dir,
 )
+from quantmind.v2.mobile_gw import ask as gwask
 from quantmind.v2.mobile_gw.state import State, StateError
 from quantmind.v2.mobile_gw.transport import ConnectionGuard, Limits
 
@@ -66,7 +67,8 @@ def config_from_env(*, production_ledger: bool = False) -> Config:
     cfg = Config(snapshots=Path(env("QM_MOBILE_EXPORT_ROOT")), ledger_dir=Path(env("QM_DECISION_LEDGER_DIR")), state=state_from_env(), gate=gate,
                  read_per_min=int(env("QM_MOBILE_GW_READ_PER_MIN") or READ_PER_MIN), write_per_min=int(env("QM_MOBILE_GW_WRITE_PER_MIN") or WRITE_PER_MIN),
                  user_chain=us.enabled(), production_ledger=production_ledger,
-                 holdings_dir=Path(env("QM_MOBILE_HOLDINGS_DIR")) if env("QM_MOBILE_HOLDINGS_DIR") else None)
+                 holdings_dir=Path(env("QM_MOBILE_HOLDINGS_DIR")) if env("QM_MOBILE_HOLDINGS_DIR") else None,
+                 assistant=gwask.from_env())          # C17：QM_MOBILE_ASSISTANT=1 才接上助手引擎（D1 事后改动 34）
     check_config(cfg)
     return cfg
 
