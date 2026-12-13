@@ -2326,3 +2326,30 @@ C16 不往账本写任何事件，不加页面名。`views.BATCH_PAGES`、`user_
 ### 33.4 测试
 
 见 `C16_arena_page.md` 第 7 节。
+
+## 事后改动 34：C17 助手“问证据”：网关新路由 `POST /m/v1/assistant/ask`（2026-12-14，纯文档，早于对应代码）
+
+**来由**：《C13–C17 开发规格与主控裁定 20261212》C17 节：不做聊天页，做“问证据”，从个股详情底部进入。设计全文见 `docs/v2/prereg/C17_assistant_ask.md`，与本节同一个提交。本节只写合同和包边界这一侧，**只增不改**。
+
+写本节时代码在 `47e2ed16`（`v2/c16` 的末端）；这一节提交时没有任何 C17 代码。
+
+### 34.1 账本不变
+
+C17 不往账本写任何事件，不加页面名。`views.BATCH_PAGES`、`user_action` 的字段、`verify`、`verify_user` 一个字节都不改。
+
+### 34.2 合同：网关新路由
+
+- 新增 `POST /m/v1/assistant/ask`（路由名 `assistant/ask`），只给站长，请求体只认 `question`、`code`、`date`、`client` 四个键，返回 `data` 格式 `as-1`（`C17_assistant_ask.md` 第 3 节）。只增：现有路由的路径、权限、请求体、返回一个都不变；旧客户端不调用这条路由，不受影响。
+- 网关缺省不接助手（503 `assistant_off`），只有 `QM_MOBILE_ASSISTANT=1` 才接上真实引擎。
+- 外部模型只拿到问题原文、代码、日期和公开数据工具的结果：网关不打开持仓库（引擎的 `store_fn` 是 `None`），请求体不收任何持仓字段，发送前先过 `assistant.privacy`。
+- 返回里没有钱数：预算只给比例；审计行照旧不记请求体和回答。
+- 既有测试 `tests/v2/test_mobile_amounts.py` 的路由集合断言加上 `assistant/ask`（正则同时认 `assistant/` 开头的名字）。
+
+### 34.3 包边界白名单（28.10–28.16）
+
+- C17 不碰 `quantmind/v2/mobile_export/`：**本节不新增任何一项**，`test_28_10_whitelists_are_exactly_what_the_package_uses` 原样通过。
+- 写代码时如果确实要新增表项，先在本节之后追加 34.4，逐项写名字和来自哪个文件、哪一行的用途，单独提交，再改表。
+
+### 34.4 测试
+
+见 `C17_assistant_ask.md` 第 7 节。
