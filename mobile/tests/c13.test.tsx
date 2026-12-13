@@ -174,6 +174,19 @@ describe('三种状态和卡上的那一句', () => {
     expect(screen.getByTestId('actual-refused').textContent).toContain('电脑没有收')
   })
 
+  it('离线时禁用按钮并拦截提交，理由框带字数计数', () => {
+    const on = vi.fn()
+    render(<YesterdayActions view={actionsView(doc())} records={{}} offline={true} onConfirm={on} />)
+    const card = screen.getAllByTestId('actual-card')[0]
+    expect((within(card).getByTestId('actual-yes') as HTMLButtonElement).disabled).toBe(true)
+    expect((within(card).getByTestId('actual-no') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(card).getByTestId('actual-yes'))
+    expect(on).not.toHaveBeenCalled()
+    expect(within(card).getByTestId('actual-note-count').textContent).toBe('0/200')
+    fireEvent.change(within(card).getByTestId('actual-note'), { target: { value: '调仓理由' } })
+    expect(within(card).getByTestId('actual-note-count').textContent).toBe('4/200')
+  })
+
   it('没有买卖：写"昨天没有买卖"；这一版不能记录：没有按钮', () => {
     const v = actionsView(doc())
     if (v.kind !== 'cards') throw new Error('kind')

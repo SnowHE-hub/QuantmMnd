@@ -174,13 +174,17 @@ describe('入口和状态', () => {
     expect(rowsShown()).toHaveLength(7)
   })
 
-  it('系统返回键从实验详情回到实验列表（Judge P3-1）', () => {
+  it('系统返回键从实验详情回到实验列表（Judge P3-1），且保留原有筛选状态并显示对齐摘要', () => {
     render(<Experiments {...props(OK)} />)
+    fireEvent.click(within(screen.getByTestId('ex-filter')).getByText(/^达标/))
+    expect(rowsShown()).toHaveLength(1)
     open('X1')
     expect(screen.getByTestId('ex-detail')).toBeTruthy()
+    expect(screen.getByTestId('ex-align-summary').textContent).toContain('共')
     fireEvent(window, new PopStateEvent('popstate'))
     expect(screen.queryByTestId('ex-detail')).toBeNull()
     expect(screen.getByTestId('ex-list')).toBeTruthy()
+    expect(rowsShown()).toHaveLength(1)
   })
 
   it('快照里没有这份文件：缺失，不拿别的顶替', () => {

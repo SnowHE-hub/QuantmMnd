@@ -109,6 +109,12 @@ export function AskResult({ v }: { v: AskView }) {
   )
 }
 
+/** 快捷公开证据提问模板（不引导买卖建议） */
+const QUICK_PROMPTS = [
+  { label: '支持与反方证据', q: '有哪些支持的公开证据和反方证据？' },
+  { label: '最近财报与公告', q: '最近一期财报和公告有哪些关键变化？' },
+] as const
+
 export function AskEvidence({
   code,
   name,
@@ -168,6 +174,19 @@ export function AskEvidence({
         />
       </div>
       <Card testId="ask-form">
+        <div className="mb-2 flex flex-wrap gap-2" data-testid="ask-quick">
+          {QUICK_PROMPTS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              data-testid="ask-quick-btn"
+              onClick={() => setQ(p.q)}
+              className="min-h-11 min-w-11 rounded-seg bg-muted px-3 text-t5 text-ink"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
         <textarea
           data-testid="ask-input"
           aria-label="问题"
@@ -178,7 +197,12 @@ export function AskEvidence({
           placeholder="比如：最近一期利润怎么样？有哪些反方证据？"
           className="w-full resize-none rounded-btn border border-axis bg-surface p-2 text-t4 text-ink"
         />
-        <p className="mb-0 mt-1 text-t5 text-sub">只发问题、代码和日期，不带任何持仓。不回答该不该买卖，只列证据和反方证据。</p>
+        <div className="mt-1 flex items-start justify-between gap-2 text-t5 text-sub">
+          <p className="m-0">只发问题、代码和日期，不带任何持仓。不回答该不该买卖，只列证据和反方证据。</p>
+          <span className="num shrink-0" data-testid="ask-count">
+            {q.trim().length}/{MAX_QUESTION}
+          </span>
+        </div>
         <button
           type="button"
           data-testid="ask-submit"
@@ -200,7 +224,9 @@ export function AskHistory() {
   return (
     <div data-testid="ask-history">
       <div className="flex items-center justify-between pr-gutter">
-        <SecTitle>问证据的历史（只存在这台手机上）</SecTitle>
+        <SecTitle>
+          问证据的历史（只存在这台手机上{rows.length > 0 ? ` · ${rows.length} 条` : ''}）
+        </SecTitle>
         {rows.length > 0 ? (
           <button
             type="button"

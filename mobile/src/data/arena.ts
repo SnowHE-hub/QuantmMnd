@@ -102,6 +102,27 @@ export const vArena: Check = (x, path) => {
   return v ? `${path} 有金额样式的内容：${v}` : null
 }
 
+export interface PlotMeta {
+  firstDay: string
+  lastDay: string
+  lo: number
+  hi: number
+  yOne: number
+}
+
+/** 曲线的坐标元信息（起止日期、纵轴区间与 1.0 参考线位置） */
+export function plotMeta(curves: Curve[], h: number, pad = 6): PlotMeta | null {
+  const drawn = curves.filter((c) => c.points !== null)
+  const days = [...new Set(drawn.flatMap((c) => c.points!.map((p) => p[0])))].sort()
+  const vals = drawn.flatMap((c) => c.points!.map((p) => p[1]))
+  if (days.length === 0) return null
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  const span = hi - lo || 1
+  const yOne = pad + (h - 2 * pad) * (1 - (1 - lo) / span)
+  return { firstDay: days[0], lastDay: days[days.length - 1], lo, hi, yOne }
+}
+
 /** 曲线的画法：横轴按所有曲线日期的并集排，纵轴取所有点的最小、最大。顺序就是后端的固定顺序，不排序 */
 export function plot(curves: Curve[], w: number, h: number, pad = 6): { style: string; d: string }[] {
   const drawn = curves.filter((c) => c.points !== null)

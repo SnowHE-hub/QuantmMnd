@@ -83,6 +83,10 @@ describe('页面', () => {
     expect(lines[0].getAttribute('stroke')).toBe('currentColor')
     expect(screen.getByTestId('ar-chart').querySelector('svg')!.getAttribute('class')).toContain('text-sub')
     expect(text()).not.toMatch(/第一名|冠军|排名|名次第|榜/)
+    expect(screen.getByTestId('ar-baseline')).toBeTruthy()
+    expect(screen.getByTestId('ar-range').textContent).toContain('起点 1.00')
+    expect(screen.getByTestId('ar-numbers').textContent).toContain('查看数字')
+    expect(screen.getAllByTestId('ar-num-row').map((r) => r.textContent?.slice(0, 3))).toEqual(['ENS', 'DEF', 'BAL', 'CON'])
     expect(screen.getByTestId('ar-undrawn').textContent).toBe('AGG：会计核对不通过，不画')
   })
 

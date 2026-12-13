@@ -34,6 +34,7 @@ function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: A
   const last = entries.length > 0 ? entries[entries.length - 1] : null
   const refused = last && last.state === 'rejected' ? last.reason : null
   const send = (did: ActualDid) => {
+    if (offline) return
     const p = noteProblem(note)
     setWarn(p)
     if (p) return
@@ -56,9 +57,12 @@ function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: A
               <Tag kind="warn">没有记上</Tag> {refused}
             </div>
           ) : null}
-          <label className="mt-2 block text-t5 text-sub" htmlFor={`actual-note-${card.ticker}`}>
-            理由（可不填）
-          </label>
+          <div className="mt-2 flex items-center justify-between text-t5 text-sub">
+            <label htmlFor={`actual-note-${card.ticker}`}>理由（可不填）</label>
+            <span className="num" data-testid="actual-note-count">
+              {note.length}/200
+            </span>
+          </div>
           <input
             id={`actual-note-${card.ticker}`}
             data-testid="actual-note"
@@ -68,7 +72,7 @@ function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: A
               setNote(e.target.value)
               setWarn(null)
             }}
-            className="mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-t5"
+            className="mt-1 w-full rounded-btn border border-line bg-surface px-2.5 py-2 text-t5 text-ink"
           />
           {warn ? (
             <div className="mt-1 text-t5 text-sub" data-testid="actual-note-warn">
@@ -76,10 +80,10 @@ function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: A
             </div>
           ) : null}
           <div className="mt-3 flex gap-2">
-            <Button variant="secondary" data-testid="actual-yes" onClick={() => send('确认')}>
+            <Button variant="secondary" data-testid="actual-yes" disabled={offline} onClick={() => send('确认')}>
               确认
             </Button>
-            <Button variant="secondary" data-testid="actual-no" onClick={() => send('不是我做的')}>
+            <Button variant="secondary" data-testid="actual-no" disabled={offline} onClick={() => send('不是我做的')}>
               不是我做的
             </Button>
           </div>

@@ -70,20 +70,36 @@ function Attribution({ doc }: { doc: AttrDoc }) {
           <p className="m-0 text-t5 text-sub">
             {md(doc.data.page.prev_date)} → {md(doc.data.page.as_of)} · {doc.data.page.basis}
           </p>
-          <p data-testid="rv-attr-identity" className="m-0 mt-1 text-t5 text-ink">
-            恒等式核对：{doc.data.page.identity}
-            {doc.data.page.n_missing > 0 ? ` · ${doc.data.page.n_missing} 只缺收盘价，没算进去` : ''}
+          <p data-testid="rv-attr-identity" className="m-0 mt-1 flex items-center gap-1.5 text-t5 text-ink">
+            <span>恒等式核对：</span>
+            <Tag kind={doc.data.page.identity === '通过' ? 'outline' : 'warn'}>{doc.data.page.identity}</Tag>
+            {doc.data.page.n_missing > 0 ? <span className="text-sub">· {doc.data.page.n_missing} 只缺收盘价，没算进去</span> : null}
           </p>
           {ATTR_GROUPS.map((g) => (
             <div key={g} data-testid={`rv-attr-${g}`} className="mt-3">
               <div className="text-t5 text-sub">{ATTR_GROUP_TITLE[g]}</div>
               {doc.data.page.groups[g].length === 0 ? <div className="text-t5 text-sub">这一项是 0 组</div> : null}
-              {doc.data.page.groups[g].map((x) => (
-                <div key={x.group} className="flex justify-between gap-2 text-t4 text-ink">
-                  <span className="min-w-0">{x.group}</span>
-                  <span className="num">{x.contrib === null ? '—' : signedPct(x.contrib * 100, 1)}</span>
-                </div>
-              ))}
+              {doc.data.page.groups[g].map((x) => {
+                const w = x.contrib === null ? 0 : Math.min(100, Math.round(Math.abs(x.contrib) * 100))
+                return (
+                  <div key={x.group} className="mt-1">
+                    <div className="flex justify-between gap-2 text-t4 text-ink">
+                      <span className="min-w-0">{x.group}</span>
+                      <span className="num">{x.contrib === null ? '—' : signedPct(x.contrib * 100, 1)}</span>
+                    </div>
+                    {x.contrib !== null ? (
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
+                        <div
+                          data-testid="rv-attr-bar"
+                          data-value={x.contrib}
+                          className="h-full rounded-full bg-bar-neutral"
+                          style={{ width: `${w}%` }}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
             </div>
           ))}
           {doc.data.notes.map((n) => (

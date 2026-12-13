@@ -34,6 +34,7 @@ function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
   const f = headFacts(e)
   const rows = align(e.prereg_sections, e.result_sections)
   const resShown = e.result === 'visible'
+  const matched = rows.filter((r) => r.pre !== null && r.res !== null).length
   return (
     <div data-testid="ex-detail" data-key={e.key}>
       <div className="px-gutter pb-2 pt-3">
@@ -86,6 +87,11 @@ function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
           </button>
         ))}
       </div>
+      {resShown && rows.length > 0 ? (
+        <p data-testid="ex-align-summary" className="mx-gutter mb-2 mt-0 text-t5 text-sub">
+          共 <span className="num">{rows.length}</span> 节，两边按节号对齐 <span className="num">{matched}</span> 节
+        </p>
+      ) : null}
       {side === 'res' && !resShown ? (
         <Note testId="ex-result-note">{e.result_note}</Note>
       ) : rows.length === 0 ? (
@@ -113,8 +119,20 @@ function Detail({ e, onBack }: { e: Experiment; onBack: () => void }) {
   )
 }
 
-export function ExperimentsList({ d, onOpen }: { d: ExperimentsData; onOpen: (key: string) => void }) {
-  const [filter, setFilter] = useState<Filter>('all')
+export function ExperimentsList({
+  d,
+  onOpen,
+  filter: controlledFilter,
+  onFilter,
+}: {
+  d: ExperimentsData
+  onOpen: (key: string) => void
+  filter?: Filter
+  onFilter?: (f: Filter) => void
+}) {
+  const [innerFilter, setInnerFilter] = useState<Filter>('all')
+  const filter = controlledFilter ?? innerFilter
+  const setFilter = onFilter ?? setInnerFilter
   const shown = filter === 'all' ? d.experiments : d.experiments.filter((e) => e.status === filter)
   const chips: { id: Filter; text: string }[] = [{ id: 'all', text: `全部 ${d.experiments.length}` }, ...STATUSES.map((s) => ({ id: s as Filter, text: `${s} ${d.counts[s]}` }))]
   return (
@@ -163,6 +181,7 @@ export function ExperimentsList({ d, onOpen }: { d: ExperimentsData; onOpen: (ke
 export function Experiments({ bundle, clock, sync, localZone }: { bundle: Bundle; clock: Clock; sync: SyncState; localZone?: string }) {
   const doc = load<ExperimentsData>(bundle, clock, 'judge', 'experiments.json', vExperiments)
   const [open, setOpen] = useState<string | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
   const cur = open && doc.data ? (doc.data.experiments.find((e) => e.key === open) ?? null) : null
   return (
     <div data-testid="experiments" data-view={doc.view.kind}>
@@ -170,7 +189,7 @@ export function Experiments({ bundle, clock, sync, localZone }: { bundle: Bundle
         <Detail e={cur} onBack={() => setOpen(null)} />
       ) : (
         <DocView doc={doc} sync={sync} localZone={localZone}>
-          {(d) => <ExperimentsList d={d} onOpen={setOpen} />}
+          {(d) => <ExperimentsList d={d} filter={filter} onFilter={setFilter} onOpen={setOpen} />}
         </DocView>
       )}
     </div>
