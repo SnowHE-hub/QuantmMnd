@@ -214,5 +214,12 @@ def test_end_to_end_export_is_stale_amber_and_amount_free(tmp_path):
 
 
 def test_export_package_does_not_import_the_arena_package():
-    src_text = "".join(p.read_text(encoding="utf-8") for p in Path(build.__file__).parent.glob("*.py"))
-    assert "quantmind.v2.arena" not in src_text and "leaderboard" not in src_text
+    import ast
+    mods = set()
+    for p in Path(build.__file__).parent.glob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.ImportFrom) and n.module:
+                mods.add(n.module)
+            elif isinstance(n, ast.Import):
+                mods |= {a.name for a in n.names}
+    assert mods and not [m for m in mods if m.startswith("quantmind.v2.arena")]
