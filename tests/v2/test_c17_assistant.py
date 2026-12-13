@@ -286,3 +286,16 @@ def test_13_upgrade_shape_defensive_sanitization_and_disclaimer_gate(tmp_path):
     assert d["disclaimer"] is None
     assert d["evidence_ids"] == sorted([EV1, EV2])
     assert len(d["claims"]) == 3
+
+
+def test_14_judge_r3_non_string_and_blank_disclaimer_and_bad_ev_ids(tmp_path):
+    """Judge P3-R3-1/2 (杀掉 J17R3-7)：非字符串/纯空白 disclaimer 归 None；裸字符串或非可迭代 evidence_ids 安全返回空。"""
+    for bad_disc in (123, ["a"], "   ", "\t\n"):
+        res = engine_result(disclaimer=bad_disc)
+        assert gwask.shape(res)["disclaimer"] is None
+    assert gwask._ev_ids("EV1") == [] and gwask._ev_ids(123) == []
+    res = engine_result()
+    res["claims"] = [res["claims"][0] | {"evidence_ids": "EV1"}, res["claims"][0] | {"evidence_ids": 123}]
+    e = Env(tmp_path, assistant=FakeAsker(result=res))
+    d = e.call("POST", URL, BODY).json["data"]
+    assert d["evidence_ids"] == [] and all(c["evidence_ids"] == [] for c in d["claims"] if c["badge"] == "已核实")

@@ -83,7 +83,9 @@ def _share(x, daily) -> float | None:
 
 
 def _ev_ids(xs) -> list[str]:
-    return [s for x in (xs or []) if isinstance(x, str) and (s := x.strip())]
+    if not isinstance(xs, (list, tuple)):
+        return []
+    return [s for x in xs if isinstance(x, str) and (s := x.strip())]
 
 
 def shape(res: dict) -> dict:
@@ -104,7 +106,7 @@ def shape(res: dict) -> dict:
     daily = b.get("daily_rmb")
     ev = res.get("evidence_versions") or {}
     disc = res.get("disclaimer")
-    if not isinstance(disc, str) or find_violation({"disclaimer": disc}) is not None:
+    if not isinstance(disc, str) or not disc.strip() or find_violation({"disclaimer": disc}) is not None:
         disc = None
     return {"format": FORMAT, "state": STATE.get(res.get("status"), "failed"), "answer": str(res.get("answer") or ""),
             "claims": claims, "removed_count": len(gone), "removed": gone,
