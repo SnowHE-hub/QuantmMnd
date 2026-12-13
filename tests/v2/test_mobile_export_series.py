@@ -202,7 +202,7 @@ def dd_pct(levels: list[float]) -> list[float]:
 # ---------------------------------------------------------------------------- 纸面净值
 def test_paper_series_is_a_normalised_index_starting_at_one(world):
     res = export(world)
-    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}          # 文件个数和状态与没有序列时一样
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 18, "missing": 2}          # 文件个数和状态与没有序列时一样
     pp = paper(world)
     assert pp["status"] == "ok" and pp["data"]["series_note"] == series.PAPER_NOTE
     s = pp["data"]["series"]
@@ -611,7 +611,7 @@ def test_stock_prices_withheld_per_stock_with_a_reason(world, monkeypatch):
     af = af[~((af["ts_code"] == "600000.SH") & (af["trade_date"] == pd.Timestamp(WINDOW[20])))]         # 缺一天的复权因子
     af.to_parquet(world.lake / "adj_factor.parquet")
     res = export(world)
-    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 18, "missing": 2}
     assert stock(world, "600109.SH")["data"]["prices"]["n_points"] == 60
     for t, why in (("000001.SZ", "这只票最近 60 个交易日里有行情的日子不足两天，走势图暂时不画"), ("600000.SH", "这只票的行情缺复权因子或收盘价，走势图暂时不画")):
         d = stock(world, t)
@@ -622,7 +622,7 @@ def test_stock_prices_withheld_per_stock_with_a_reason(world, monkeypatch):
 def test_no_quote_file_means_no_prices_and_everything_else_is_unchanged(tmp_path):
     paths = make_world(tmp_path)                                     # test_mobile_export 的合成环境：没有行情、没有纸面账本
     res = export(paths)
-    assert res["statuses"] == {"ok": 17, "missing": 2} and res["blocked"] == []
+    assert res["statuses"] == {"ok": 18, "missing": 2} and res["blocked"] == []
     d = stock(paths, "600109.SH")["data"]
     assert d["prices"] is None and d["prices_note"] == "电脑上没有个股行情或复权因子的数据，走势图暂时不画" and d["pillars"] is not None
     pp = paper(paths)
@@ -863,7 +863,7 @@ def test_finished_blocks_are_checked_again_even_when_the_first_check_is_bypassed
     """增补 A1：生成时的范围检查（_nums）被绕过时，写入前的 check_block 还在：整块不给，宿主文件照常。"""
     monkeypatch.setattr(series, "_nums", lambda values, check, digits: [float(v) * 123400.0 for v in values])
     res = export(world)
-    assert res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    assert res["blocked"] == [] and res["statuses"] == {"ok": 18, "missing": 2}
     pp = paper(world)
     assert pp["status"] == "ok" and pp["data"]["series"] is None and pp["data"]["series_note"] == series.OUT_OF_RANGE
     st = stock(world, "600109.SH")
@@ -1063,7 +1063,7 @@ def test_any_error_in_one_block_leaves_the_snapshot_and_the_other_blocks_alone(w
         raise RuntimeError("987654.32 金丝雀账户甲 /home/x")
     monkeypatch.setattr(series, victim, boom)
     res = export(world)
-    assert res["published"] and res["blocked"] == [] and res["statuses"] == {"ok": 17, "missing": 2}
+    assert res["published"] and res["blocked"] == [] and res["statuses"] == {"ok": 18, "missing": 2}
     assert core.verify_snapshot(world.out_root / D)["ok"]
     blob = text_blob(world.out_root)
     assert b"987654" not in blob and "金丝雀账户甲".encode() not in blob and b"/home/x" not in blob
