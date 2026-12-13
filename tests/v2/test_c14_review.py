@@ -576,3 +576,16 @@ def test_12_gateway_route_serves_the_owner_only(tmp_path, shm, db, ref, px, monk
         assert not leaked(c, audit.encode()), c
     (shm / "users/u01/review_attribution.json").chmod(0o644)
     assert e.call("GET", url).json["status"] == "missing"
+
+
+def test_13_judge_j14_2_base_rate_requires_min_n():
+    """Judge P3-11 (J14-2)：base_n 低于 min_n 时即使原始 pr-1 带 base_rate，导出也必须置空。"""
+    from quantmind.v2.mobile_export import build as meb
+    raw = {
+        "decided": "2026-10-16", "horizon_td": 5,
+        "pillars": {"state": "counted", "rows": [{"name": "综合（等权）", "n": 8, "hits": 4, "base_n": 10, "base_rate": 0.55}]},
+        "rules": {"state": "missing", "rows": []},
+        "roles": {"state": "missing", "rows": []},
+    }
+    out = meb._rv_signals(raw, 30)
+    assert out["pillars"]["rows"][0]["base_n"] == 10 and out["pillars"]["rows"][0]["base_rate"] is None

@@ -46,7 +46,7 @@ def bad_input(b: dict) -> str | None:
     if not isinstance(q, str) or not q.strip() or len(q.strip()) > MAX_QUESTION:
         return f"问题要写 1 到 {MAX_QUESTION} 字"
     if not isinstance(b.get("code"), str) or not CODE_RE.fullmatch(b["code"]):
-        return "代码要写成 600519.SH 这样"
+        return "代码要写成 6 位数字加 .SH/.SZ/.BJ"
     d = b.get("date")
     if not isinstance(d, str) or not DATE_RE.fullmatch(d):
         return "日期要写成 YYYY-MM-DD"
@@ -94,7 +94,7 @@ def shape(res: dict) -> dict:
     return {"format": FORMAT, "state": STATE.get(res.get("status"), "failed"), "answer": str(res.get("answer") or ""),
             "claims": claims, "removed_count": len(gone), "removed": gone,
             "tools_used": [str(t) for t in res.get("tools_used") or []],
-            "evidence_ids": sorted({x for c in claims for x in c["evidence_ids"]}),
+            "evidence_ids": sorted({x for c in claims if c["badge"] == BADGE_OK for x in c["evidence_ids"]}),
             "withheld": [str(x["id"]) for x in ev.get("withheld") or [] if isinstance(x, dict) and x.get("id")],
             "budget": {"this_ask_share": _share(res.get("cost_rmb"), daily), "remaining_share": _share(b.get("remaining_rmb"), daily)},
             "sent": res.get("_sent"), "code": (res.get("tickers") or [None])[0], "as_of": res.get("as_of"),

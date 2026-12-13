@@ -247,3 +247,21 @@ def test_9_ask_does_not_hold_the_write_lock(tmp_path):
             return super().__call__(question, code, as_of)
     e = Env(tmp_path, assistant=Probe())
     assert e.call("POST", URL, BODY).status == 200 and seen == [True]
+
+
+def test_10_judge_p3_9_mismatched_evidence_ids_not_in_top_level(tmp_path):
+    """Judge P3-9：与证据不符（BADGE_BAD）声明里可能伪造的证据编号不混入顶层 evidence_ids。"""
+    res = engine_result()
+    res["removed"][0]["evidence_ids"] = ["fake:fabricated:999"]
+    e = Env(tmp_path, assistant=FakeAsker(result=res))
+    d = e.call("POST", URL, BODY).json["data"]
+    assert "fake:fabricated:999" not in d["evidence_ids"]
+    assert d["evidence_ids"] == sorted([EV1, EV2])
+
+
+def test_11_judge_j17_1_other_six_digit_number_with_first_person_refused(env, fake):
+    """Judge P3-11 (J17-1)：问题里含第一人称 + 非当前请求的 6 位数（疑似金额/股数）必须触发 422 privacy；当前代码本身不误拦。"""
+    r = env.call("POST", URL, BODY | {"question": "我的 500000 怎么看"})
+    assert r.status == 422 and r.json["code"] == "privacy" and fake.calls == []
+    r_ok = env.call("POST", URL, BODY | {"question": f"帮我看下 {T[:6]} 最近一期的财务证据"})
+    assert r_ok.status == 200

@@ -13,7 +13,7 @@
 | 唯一的认证边界。身份来自设备密钥，不来自网络 | 不是转发器。进程里没有任何 HTTP 客户端，8780 在不在跑与它无关 |
 | 白名单路由（B2 时 8 条；APP-B5 加了比例版、C12 加了金额版，见第 2 节的表）。不认识的一律 404，这时除了自己的审计日志没有碰任何文件 | 不是静态文件服务。快照目录不能被 nginx 之类直接当目录发出去（见第 9 节） |
 | 标准库的 HTTP 服务加 `cryptography` 验签。实测一个带 TLS 的进程做完 400 多次请求后峰值常驻内存约 35 MB；主链 15 MB 时写一次后约 40 MB，8 路并发写两轮后约 43 MB（第 4.4 节） | 不导入 pandas、pyarrow、numpy、FastAPI、接口模块、持仓库、导出的生成模块 |
-| 只支持 IPv4。缺省只监听本机或 tailnet 地址（`100.64.0.0/10`）；局域网三段（RFC 1918）要显式 `--allow-lan`；`0.0.0.0` 和公网地址什么开关都不放行；不是本机就必须带 TLS，网关自己终止 TLS 1.3（D7，不经 nginx；9.5 节） | 不调用任何模型，不联网，不打开个人目录 |
+| 只支持 IPv4。缺省只监听本机或 tailnet 地址（`100.64.0.0/10`）；局域网三段（RFC 1918）要显式 `--allow-lan`；`0.0.0.0` 和公网地址什么开关都不放行；不是本机就必须带 TLS，网关自己终止 TLS 1.3（D7，不经 nginx；9.5 节） | 缺省不调用任何模型、不联网（仅显式开启 `QM_MOBILE_ASSISTANT=1` 时经 C17 公开数据助手调用外部模型，见第 12 节）；绝不打开个人目录 |
 
 ## 2. 路由
 
@@ -33,6 +33,7 @@
 | `GET /m/v1/me/holdings_actions.json` | 站长 | 持仓行为（C13）：由持仓库前一交易日到决策日的股数变化推出的买入、卖出。同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.6 节 |
 | `GET /m/v1/me/review_attribution.json` | 站长 | 复盘的持仓盈亏归因比例版（C14）：各组的贡献占比和恒等式通过与否，没有金额。同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.7 节 |
 | `POST /m/v1/owner/devices/<设备>/revoke` | 站长 | 吊销一台设备 |
+| `POST /m/v1/assistant/ask` | 站长 | 助手“问证据”（C17）：缺省关闭（503 `assistant_off`），设 `QM_MOBILE_ASSISTANT=1` 时过 `assistant.privacy` 后只用公开数据工具作答，不进写锁、不碰持仓库。见第 12 节 |
 
 - **读快照固定在一代上。** 路径里带着代的编号，文件从 `_gen/<数据日>/<代>/` 取，不经过会被替换的数据日链接。手机一次同步先读 `sync/latest`，之后全程用同一个代。重新导出之后，旧的代仍然给出旧的字节，不会半新半旧。
 - **原始字节。** 文件原样发出，不解析、不重新序列化，响应头 `X-QM-Sha256` 是它的哈希。手机要原样保存。
@@ -515,7 +516,7 @@ tailnet 里的任何设备缺省都能访问这台电脑上所有监听在非回
 
 - **开关**：缺省不接助手，路由回 503 `assistant_off`。`serve` 时设 `QM_MOBILE_ASSISTANT=1` 才接上 `assistant.engine`；引擎的配置、代码表在第一次提问时才读。模型密钥照旧由 `harness.llm` 在运行时读，网关不碰、不打印。
 - **权限和限速**：只给站长，成员 403。走写请求那一档限速（每设备每分钟 10 次）。不进写锁：一次提问要等模型，最长几分钟，不能挡住确认动作。
-- **请求体**：只认 `question`（1–500 字）、`code`（`600519.SH` 这样）、`date`（`YYYY-MM-DD`）、`client`。多一个键 422 `fields`，格式不对 422 `bad_input`。没有任何持仓字段。
+- **请求体**：只认 `question`（1–500 字）、`code`（6 位数字加 `.SH`/`.SZ`/`.BJ`）、`date`（`YYYY-MM-DD`）、`client`。多一个键 422 `fields`，格式不对 422 `bad_input`。没有任何持仓字段。
 - **顺序**：`assistant.privacy.screen_question`（只认本次请求那个 6 位代码是代码）→ 有原因就 422 `privacy`，不碰引擎 → `engine.ask(..., include_holdings=False)`，`store_fn` 恒为 `None`（不打开本机持仓库），只有九个公开数据工具，系统提示追加一条“不答该不该买卖，改列证据和反方证据”→ 整形。
 - **日预算**：沿用引擎现有的每日预算和占额，与桌面助手共用一个日上限。用完 429 `budget`，模型一次都不调用。
 - **回答 `data`（`as-1`）**：`state`（answered / abstain / budget / unreachable / privacy / failed）、`answer`、`claims`（每条 `{text, badge, evidence_ids}`，徽章“已核实”“与证据不符”“已删除”）、`removed_count` 和 `removed`（被删掉的句子）、`tools_used`、`evidence_ids`、`withheld`（被扣留的证据编号）、`budget`（**只有比例**：`this_ask_share`、`remaining_share`，占日上限，没有钱数）、`sent`（实际发给模型的系统消息、用户消息、工具名，供用户核对）、`code`、`as_of`、`disclaimer`。

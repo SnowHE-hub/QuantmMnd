@@ -659,6 +659,7 @@ EX_CONCLUSION_PRIVACY = "结论行没过隐私检查，不导出"
 EX_TITLE_BLOCKED = "（这一节的标题没过隐私检查，不导出）"
 EX_NO_TITLE = "（没有标题）"
 EX_NEVER_READ_RESULTS = frozenset({"u16"})        # 规格 C15：生成器写死 U16 只读预登记，不读任何 U16 结果文件
+EX_MAX_HEAD = 30                                  # 文件头（首个二、三级标题前）最多保留的行数（Judge P3-8）
 EX_MAX, EX_MAX_SECTIONS, EX_TITLE_LEN, EX_CONCLUSION_LEN = 200, 60, 120, 80
 # 状态关键词：按顺序找，第一个命中的定状态；“未达标”一类必须排在“达标”前面（预登记第 3 节）
 EX_WORDS = (("未揭盲", ("未揭盲",)), ("已偏离", ("偏离",)), ("未检测到", ("未检测到",)),
@@ -744,7 +745,7 @@ def _ex_lines(p: Path) -> tuple:
                 continue
             if h is not None:
                 heads.append(h)
-            elif not heads:
+            elif not heads and len(head) < EX_MAX_HEAD:
                 head.append(line)
     return h1, head, heads
 
@@ -780,10 +781,9 @@ def _ex_status(s: str) -> str | None:
 def _ex_entry(ctx: Ctx, key: str, h1: str | None, head: list, secs: list, names: set) -> dict:
     xid = key.split("_")[0]
     title = h1 or key
-    for sep in ("：", ":"):
-        if sep in title:
-            title = title.split(sep, 1)[1]
-            break
+    parts = [title.split(sep, 1) for sep in ("：", ":") if sep in title]
+    if parts:
+        title = sorted(parts, key=lambda kv: len(kv[0]))[0][1]
     title = _ex_title(title)
     if title in (EX_TITLE_BLOCKED, EX_NO_TITLE):
         title = key
@@ -793,7 +793,7 @@ def _ex_entry(ctx: Ctx, key: str, h1: str | None, head: list, secs: list, names:
     dev = _ex_deviation(head)
     status, note, conclusion, cnote, rsecs = "进行中", None, None, None, []
     rname = key + "_results.md"
-    if xid.lower() in EX_NEVER_READ_RESULTS or any("未揭盲" in s for s in head):
+    if xid.lower() in EX_NEVER_READ_RESULTS or any("未揭盲" in s for s in (([h1] if h1 else []) + head)):
         result, rnote, status = "blinded", EX_BLINDED, "未揭盲"       # 不算结果文件的路径、不 stat、不打开
     elif rname not in names:
         result, rnote = "none", EX_NO_RESULT
@@ -951,6 +951,8 @@ def _ar_curve(ctx: Ctx, bdir: Path, style: str) -> dict:
         ctx.export_errors.append("擂台曲线 " + type(ex).__name__)
         return {"style": style, "points": None, "note": AR_BAD_NAV}
     pts = [[first, 1.0]] + [[day, round(v / v0, 4)] for day, v in weeks.values() if day != first]
+    if not all(0 < pt[1] < 1000 for pt in pts):
+        return {"style": style, "points": None, "note": AR_BAD_NAV}
     if len(pts) > AR_MAX_POINTS:
         pts = [pts[0]] + pts[len(pts) - AR_MAX_POINTS + 1:]
     return {"style": style, "points": pts, "note": None}
