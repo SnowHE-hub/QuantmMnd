@@ -503,3 +503,18 @@ tailnet 里的任何设备缺省都能访问这台电脑上所有监听在非回
 9. 用户级单元管不到系统级的 tailscaled：启动顺序靠 `ExecStartPre` 等地址（单次 `ip` 最多 5 秒，整体最多 120 秒）。tailscaled 运行中重启、`tailscale0` 被删掉再建时：Judge 在私有网络命名空间里实验过，接口删掉再建、地址加回之后，同一个监听套接字照常收连接；真实的 tailscaled 重启没有做过，上线当天按 A4 4.6 试一次。
 10. Windows 开机之后 WSL 不会自己起来：`instanceIdleTimeout=-1` 只管“起来之后不空闲关闭”。A4 4.1a 写了一个 Windows 登录时启动 WSL 的计划任务（**可选；站长 2026-11-16 暂不采用**：不做时，重启后要登录并手动打开一次 WSL）；没有登录 Windows（停在登录界面）时手机仍然连不上。
 11. 本分支用缺省的 `handle_error`：处理函数里没接住的异常会把整段回溯打到标准错误。合并 `v2/app-amounts` 之后由它的 `Server.handle_error` 改成一行（9.5 节末尾）。
+
+## 12. C17 助手“问证据”：`POST /m/v1/assistant/ask`
+
+预登记 `docs/v2/prereg/C17_assistant_ask.md`，合同一侧见 `D1_decision_ledger.md` 事后改动 34。代码在 `quantmind/v2/mobile_gw/ask.py`（请求校验、隐私检查、真实引擎的接法、回答整形）和 `app.py` 的 `h_ask`，测试在 `tests/v2/test_c17_assistant.py`。
+
+- **开关**：缺省不接助手，路由回 503 `assistant_off`。`serve` 时设 `QM_MOBILE_ASSISTANT=1` 才接上 `assistant.engine`；引擎的配置、代码表在第一次提问时才读。模型密钥照旧由 `harness.llm` 在运行时读，网关不碰、不打印。
+- **权限和限速**：只给站长，成员 403。走写请求那一档限速（每设备每分钟 10 次）。不进写锁：一次提问要等模型，最长几分钟，不能挡住确认动作。
+- **请求体**：只认 `question`（1–500 字）、`code`（`600519.SH` 这样）、`date`（`YYYY-MM-DD`）、`client`。多一个键 422 `fields`，格式不对 422 `bad_input`。没有任何持仓字段。
+- **顺序**：`assistant.privacy.screen_question`（只认本次请求那个 6 位代码是代码）→ 有原因就 422 `privacy`，不碰引擎 → `engine.ask(..., include_holdings=False)`，`store_fn` 恒为 `None`（不打开本机持仓库），只有九个公开数据工具，系统提示追加一条“不答该不该买卖，改列证据和反方证据”→ 整形。
+- **日预算**：沿用引擎现有的每日预算和占额，与桌面助手共用一个日上限。用完 429 `budget`，模型一次都不调用。
+- **回答 `data`（`as-1`）**：`state`（answered / abstain / budget / unreachable / privacy / failed）、`answer`、`claims`（每条 `{text, badge, evidence_ids}`，徽章“已核实”“与证据不符”“已删除”）、`removed_count` 和 `removed`（被删掉的句子）、`tools_used`、`evidence_ids`、`withheld`（被扣留的证据编号）、`budget`（**只有比例**：`this_ask_share`、`remaining_share`，占日上限，没有钱数）、`sent`（实际发给模型的系统消息、用户消息、工具名，供用户核对）、`code`、`as_of`、`disclaimer`。
+- **错误**：没有密钥 503 `unreachable`；网络错误、模型服务出错 502 `unreachable`；代码不在代码表、日期晚于今天等 422 `bad_input`。错误说明都是固定文字或引擎的拒绝原因，不回显问题原文。
+- **日志**：审计行照旧只有时刻、设备、用户、路由名、方法、状态码、字节数，不记请求体和回答。引擎自己的 `asks.jsonl` 只记问题的哈希，LLM 账本不含消息内容。
+- **变异抽查**（8 个，全部被测试杀掉）：去掉网关隐私检查；不把 `store_fn` 强制成 `None`；权限从 `owner` 放宽到 `me`；转发 `cost_rmb`；不追加系统提示那条；“与证据不符”标成“已核实”；请求体放行多余的键；提问占住写锁。
+- **还没做**：手机联网（C18，问证据页现在只有示例模式；C18 要定手机等多久）；成员预算、附上本机持仓段落；真实 DeepSeek 冒烟（等用户切到非校园网以后和 D3 的 R9 一起跑）。
