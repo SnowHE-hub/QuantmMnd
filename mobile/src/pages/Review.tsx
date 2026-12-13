@@ -88,11 +88,11 @@ function Attribution({ doc }: { doc: AttrDoc }) {
                       <span className="num">{x.contrib === null ? '—' : signedPct(x.contrib * 100, 1)}</span>
                     </div>
                     {x.contrib !== null ? (
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
                         <div
                           data-testid="rv-attr-bar"
                           data-value={x.contrib}
-                          className="h-full rounded-full bg-bar-neutral"
+                          className="h-full rounded-[3px] bg-s-neutral"
                           style={{ width: `${w}%` }}
                         />
                       </div>

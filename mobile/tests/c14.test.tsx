@@ -217,7 +217,10 @@ describe('第四块：持仓盈亏归因（ra-1）', () => {
     expect(within(box).getByTestId('rv-attr-by_ticker').textContent).toContain('示例乙（301297.SZ）−50.0%')
     expect(within(box).getByTestId('rv-attr-by_ticker').textContent).toContain('示例甲（605168.SH）+25.0%')
     expect(within(box).getByTestId('rv-attr-by_style').textContent).toContain('低波动+50.0%')
-    expect(within(box).getAllByTestId('rv-attr-bar').length).toBeGreaterThan(0)
+    const bars = within(box).getAllByTestId('rv-attr-bar')
+    expect(bars.length).toBeGreaterThan(0)
+    expect(bars[0].className).toContain('bg-s-neutral')
+    expect(bars[0].parentElement?.className).toContain('bg-muted')
     expect(findAmounts(text())).toEqual([])
     expect(findForbidden(text())).toEqual([])
     // 顺序：三 → 四 → 五

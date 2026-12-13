@@ -59,10 +59,9 @@ export function ArenaBody({ d, stale }: { d: ArenaData; stale: boolean }) {
               x2={W - 6}
               y1={meta.yOne.toFixed(1)}
               y2={meta.yOne.toFixed(1)}
-              stroke="currentColor"
+              className="stroke-axis"
               strokeWidth={1}
               strokeDasharray="3 3"
-              opacity={0.45}
             />
           ) : null}
           {lines.map((l) => (
