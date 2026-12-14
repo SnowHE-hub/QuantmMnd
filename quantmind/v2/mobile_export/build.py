@@ -563,6 +563,7 @@ NO_RAW_VALUE = "子项的原值没有导出：导出不读子项的单位表，�
 NO_PRICES = "这只票的走势图这次没有生成，暂时不画"
 NO_PRICE_LAYER = "价位层只在持仓诊断里有，公开的个股详情没有"
 NO_EVIDENCE = "证据编号没有导出：卡片的白名单只放条数"
+# B5 到 C13 的原因（复盘恒为缺失）。C14 起 review_doc 改读 postmarket.public 的产物，不再用它；留着给旧测试和文档对照
 NO_REVIEW = "复盘没有导出：复盘是桌面接口收到请求时现算的，磁盘上没有它的产物；导出不导入复盘的计算模块，也不替它算"
 FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}\Z")              # 驱动子项的名字；\Z 和 [0-9] 的理由同 whitelist（事后改动 28.3）
 COVERAGE_N_RE = re.compile(r"^[0-9]{1,3}/[0-9]{1,3}\Z")          # 四维的可用子项数，例如 7/9
@@ -793,8 +794,219 @@ def _stock_doc(ctx: Ctx, t: str, cards: list, pil: dict, system: list) -> tuple[
     return doc, {"ticker": t, "name": data["name"], "file": stock_file(t), "sections": [sec for sec, _c in cards], "has_pillars": block is not None}
 
 
+# ---------------------------------------------------------------------------- C14：复盘（预登记 C14_review_page.md 第 3 节，D1 事后改动 31）
+# 读 postmarket.public 单独生成的产物 pr-1，逐字段核对后写成 rv-1。导出包不导入复盘的任何模块（包边界）。
+# 产物里没有自由文字的原因：原因全是这里的固定句，按状态补。比率只由计数算，样本不到门槛不给比率。
+REVIEW_SUBDIR = "v2/postmarket/review"
+REVIEW_IN, REVIEW_OUT = "pr-1", "rv-1"
+SRC_REVIEW = "盘后复盘的公开部分（夜间单独生成的产物，重算版）"
+REVIEW_NOTE = "重算版，不是当时展示的那一版"            # 方案 5.4：块头固定写，一字不改
+REVIEW_LABEL = "重算版"
+REVIEW_FAILED = "复盘产物的格式不对，这一页暂时不显示，详情见电脑上的导出日志"
+R_PERSONAL = "持仓诊断按你本人的持仓算，不进共享的研究层"
+R_PREMARKET = "那天的盘前候选重算不出来，这一项没有评价"
+R_FORMAL_EMPTY = "正式日报只有少数几天，这一项暂时是 0 条"      # 方案 5.4 的“委托评价为空”：现状
+R_CALENDAR = "交易日历不够，这一期还评价不了"
+R_RULES = "那天没有每日运行，规则命中算不出来"
+R_ROLES = "那天没有研究角色的声明记录"
+R_DAILY = "当天没有每日运行的产物"
+R_WATCH = "和持仓有关的观察（止损距离、解禁、除权、定期报告）只在本机，不进共享的研究层"
+REVIEW_BLOCKS = (("diagnosis", "持仓诊断"), ("premarket", "精选候选"), ("formal", "纸面委托"))
+INDEX_CODE_RE = re.compile(r"^[0-9]{6}\.(SH|SZ|CSI)\Z")
+RULE_RE = re.compile(r"^[a-z0-9_]{1,40}\Z")
+ROLE_RE = re.compile(r"^[A-Z][0-9]{1,2}\Z")
+STATE_RE = re.compile(r"^[a-z_]{1,40}\Z")
+COUNT = wl.integer(0, 100000)
+REVIEW_NAME = wl.text(20)
+PCT = wl.num(0, 100)
+RET = wl.num(-100, 1000)
+MAX_HORIZONS, MAX_ROWS, MAX_INDICES = 4, 40, 20
+
+
+class ReviewShapeError(ValueError):
+    """复盘产物里某一处形状不对：这一份整个 failed，不挑着写。"""
+
+
+def _rv(v, check):
+    """可空的字段：空原样；不空就要过 check，过不了整份作废。"""
+    if v is None:
+        return None
+    r = check(v)
+    if r is wl.DROP:
+        raise ReviewShapeError
+    return r
+
+
+def _rv_need(v, check):
+    if v is None:
+        raise ReviewShapeError
+    return _rv(v, check)
+
+
+def _rv_obj(v) -> dict:
+    if not isinstance(v, dict):
+        raise ReviewShapeError
+    return v
+
+
+def _rv_list(v, cap: int) -> list:
+    if not isinstance(v, list) or len(v) > cap:
+        raise ReviewShapeError
+    return v
+
+
+def _rv_day(v):
+    return _rv(v, lambda x: x if isinstance(x, str) and _DAY_ONLY.match(x) else wl.DROP)
+
+
+def _rv_counts(raw: dict, min_n: int) -> dict:
+    """计数和比率：比率只由计数算，n 不到门槛不给（只给计数）。"""
+    n, hits = _rv_need(raw.get("n"), COUNT), _rv_need(raw.get("hits"), COUNT)
+    if hits > n:
+        raise ReviewShapeError
+    rate = hits / n if n >= min_n and n > 0 else None
+    return {"hits": hits, "n": n, "rate": rate}
+
+
+def _rv_block(key: str, title: str, raw, min_n: int) -> dict:
+    raw = _rv_obj(raw)
+    st = raw.get("state")
+    blank = {"key": key, "title": title, "hits": None, "n": None, "rate": None}
+    if key == "diagnosis":
+        if st != "personal":
+            raise ReviewShapeError
+        return blank | {"state": "personal", "reason": R_PERSONAL}
+    if key == "premarket" and st == "missing":
+        return blank | {"state": "missing", "reason": R_PREMARKET}
+    if key == "formal" and st == "empty":
+        return blank | {"state": "empty", "reason": R_FORMAL_EMPTY}
+    if st != "counted":
+        raise ReviewShapeError
+    c = _rv_counts(raw, min_n)
+    ok = c["rate"] is not None
+    return {"key": key, "title": title, **c, "state": "ok" if ok else "insufficient",
+            "reason": None if ok else f"样本 {c['n']}，门槛 {min_n}，只给计数"}
+
+
+def _rv_suggestions(raw, min_n: int) -> dict:
+    out = []
+    for h in _rv_list(raw, MAX_HORIZONS):
+        h = _rv_obj(h)
+        row = {"horizon_td": _rv_need(h.get("horizon_td"), wl.integer(1, 250)), "decided": _rv_day(h.get("decided"))}
+        if h.get("state") == "missing":
+            out.append(row | {"state": "missing", "reason": R_CALENDAR, "blocks": []})
+            continue
+        if h.get("state") != "ok" or row["decided"] is None:
+            raise ReviewShapeError
+        blocks = _rv_obj(h.get("blocks"))
+        out.append(row | {"state": "ok", "reason": None, "blocks": [_rv_block(k, t, blocks.get(k), min_n) for k, t in REVIEW_BLOCKS]})
+    return {"note": REVIEW_NOTE, "min_n": min_n, "horizons": out}
+
+
+def _rv_rows(raw: dict, min_n: int, key: str, check) -> list:
+    rows = []
+    for r in _rv_list(raw.get("rows"), MAX_ROWS):
+        r = _rv_obj(r)
+        rows.append({key: _rv_need(r.get(key), check), **_rv_counts(r, min_n)})
+    return rows
+
+
+def _rv_signals(raw, min_n: int) -> dict:
+    raw = _rv_obj(raw)
+    decided = _rv_day(raw.get("decided"))
+    p = _rv_obj(raw.get("pillars"))
+    if p.get("state") == "missing":
+        pillars = {"state": "missing", "reason": f"缺失：{decided or '—'} 没有评分文件", "nearest_score_date": _rv_day(p.get("nearest_score_date")),
+                   "rows": []}
+    elif p.get("state") == "counted":
+        rows = []
+        for r in _rv_list(p.get("rows"), MAX_ROWS):
+            r = _rv_obj(r)
+            base_n = _rv(r.get("base_n"), COUNT)
+            base = _rv(r.get("base_rate"), wl.num(0, 1))
+            rows.append({"name": _rv_need(r.get("name"), REVIEW_NAME), **_rv_counts(r, min_n), "base_n": base_n,
+                         "base_rate": base if base_n is not None and base_n >= min_n else None})
+        pillars = {"state": "ok", "reason": None, "nearest_score_date": None, "rows": rows}
+    else:
+        raise ReviewShapeError
+    parts = {}
+    for name, key, check, why in (("rules", "rule", wl.text(40, RULE_RE), R_RULES), ("roles", "role", wl.text(3, ROLE_RE), R_ROLES)):
+        x = _rv_obj(raw.get(name))
+        if x.get("state") == "missing":
+            parts[name] = {"state": "missing", "reason": why, "rows": []}
+        elif x.get("state") == "counted":
+            parts[name] = {"state": "ok", "reason": None, "rows": _rv_rows(x, min_n, key, check)}
+        else:
+            raise ReviewShapeError
+    return {"decided": decided, "horizon_td": _rv(raw.get("horizon_td"), wl.integer(1, 250)), "min_n": min_n, "pillars": pillars, **parts}
+
+
+def _rv_regime(raw) -> dict:
+    raw = _rv_obj(raw)
+    if raw.get("state") == "missing":
+        return {"state": "missing", "code": None, "name": None, "days_in_state": None}
+    if raw.get("state") != "ok":
+        raise ReviewShapeError
+    return {"state": "ok", "code": _rv_need(raw.get("code"), wl.text(40, STATE_RE)), "name": _rv(raw.get("name"), REVIEW_NAME),
+            "days_in_state": _rv(raw.get("days_in_state"), COUNT)}
+
+
+def _rv_market(raw, lookback: int) -> dict:
+    raw = _rv_obj(raw)
+    idx = []
+    for x in _rv_list(raw.get("indices"), MAX_INDICES):
+        x = _rv_obj(x)
+        idx.append({"code": _rv_need(x.get("code"), wl.text(12, INDEX_CODE_RE)), "name": _rv_need(x.get("name"), REVIEW_NAME),
+                    "close": _rv(x.get("close"), wl.num(0, 1000000)), "ret_1d": _rv(x.get("ret_1d"), RET), "ret_nd": _rv(x.get("ret_nd"), RET)})
+    b, lm = _rv_obj(raw.get("breadth")), _rv_obj(raw.get("limits"))
+    if b.get("state") == "ok":
+        breadth = {"state": "ok", "reason": None, "n": _rv(b.get("n"), COUNT), "up_pct": _rv(b.get("up_pct"), PCT),
+                   "above_ma20_pct": _rv(b.get("above_ma20_pct"), PCT), "above_ma60_pct": _rv(b.get("above_ma60_pct"), PCT),
+                   "new_high_20d": _rv(b.get("new_high_20d"), COUNT), "new_low_20d": _rv(b.get("new_low_20d"), COUNT)}
+    elif b.get("state") == "missing":
+        breadth = {"state": "missing", "reason": R_DAILY, "n": None, "up_pct": None, "above_ma20_pct": None, "above_ma60_pct": None,
+                   "new_high_20d": None, "new_low_20d": None}
+    else:
+        raise ReviewShapeError
+    if lm.get("state") == "ok":
+        limits = {"state": "ok", "reason": None, "limit_up": _rv(lm.get("limit_up"), COUNT), "limit_down": _rv(lm.get("limit_down"), COUNT),
+                  "suspended": _rv(lm.get("suspended"), COUNT), "n": _rv(lm.get("n"), COUNT)}
+    elif lm.get("state") == "missing":
+        limits = {"state": "missing", "reason": R_DAILY, "limit_up": None, "limit_down": None, "suspended": None, "n": None}
+    else:
+        raise ReviewShapeError
+    return {"lookback_td": lookback, "indices": idx, "breadth": breadth, "limits": limits, "regime": _rv_regime(raw.get("regime"))}
+
+
+def _rv_watch(raw) -> dict:
+    raw = _rv_obj(raw)
+    return {"next_session": _rv_day(raw.get("next_session")), "window_end": _rv_day(raw.get("window_end")), "regime": _rv_regime(raw.get("regime")),
+            "note": R_WATCH}
+
+
+def review_data(raw, d: str) -> dict:
+    """pr-1 → rv-1 的 data。只按预登记第 1 节点名取；多出来的键一律不出去；任何一处形状不对抛 ReviewShapeError。"""
+    raw = _rv_obj(raw)
+    if raw.get("format") != REVIEW_IN or raw.get("date") != d:
+        raise ReviewShapeError
+    th = _rv_obj(raw.get("thresholds"))
+    min_s, min_h = _rv_need(th.get("suggestions"), wl.integer(1, 1000)), _rv_need(th.get("signals"), wl.integer(1, 1000))
+    lookback = _rv_need(th.get("lookback_td"), wl.integer(1, 250))
+    return {"format": REVIEW_OUT, "date": d, "suggestions": _rv_suggestions(raw.get("suggestions"), min_s),
+            "signals": _rv_signals(raw.get("signals"), min_h), "market": _rv_market(raw.get("market"), lookback), "watch": _rv_watch(raw.get("watch"))}
+
+
 def review_doc(ctx: Ctx) -> dict:
-    return ctx.env("missing", "桌面的复盘接口（没有落盘的产物）", reason=NO_REVIEW)
+    """research/review.json（C14）。当天没有产物就是缺失，不拿更早一天的顶替；产物不对就整份 failed，异常类型名只进导出日志。"""
+    p = ctx.paths.data_root / REVIEW_SUBDIR / f"{ctx.d}.json"
+    if not p.is_file():
+        return ctx.env("missing", SRC_REVIEW, reason=f"没有 {ctx.d} 的复盘产物：盘后复盘的公开部分这一天没有生成")
+    try:
+        data = review_data(src.read_json(p), ctx.d)
+    except Exception as ex:  # noqa: BLE001  产物读坏了只影响这一份；只记类型名，只进导出日志
+        ctx.export_errors.append("复盘 " + type(ex).__name__)
+        return ctx.env("failed", SRC_REVIEW, reason=REVIEW_FAILED)
+    return ctx.env("ok", SRC_REVIEW, data=data, labels=[REVIEW_LABEL])
 
 
 # ---------------------------------------------------------------------------- 汇总

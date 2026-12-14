@@ -1748,7 +1748,7 @@ def test_b5_files_are_in_the_trees_with_names_the_gateway_accepts(world):
     assert res["statuses"] == {"ok": 17, "missing": 2}
     assert sorted(res["not_ok"]) == ["research/brain.json:missing", "research/review.json:missing"]
     rv = doc(world, "research/review.json")
-    assert rv["data"] is None and "现算" in rv["reason"]
+    assert rv["data"] is None and rv["reason"] == f"没有 {D} 的复盘产物：盘后复盘的公开部分这一天没有生成"     # C14：原来是“现算”那一句；合成世界里没有复盘产物
 
 
 def test_stock_detail_pillars_are_whitelisted_and_from_the_day_score_file(world):
