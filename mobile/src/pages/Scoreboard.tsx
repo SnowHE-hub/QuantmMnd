@@ -26,6 +26,8 @@ function RowCard({ r, d, year }: { r: ScoreRow; d: ScoreboardData; year: string 
   const per = r.segment_weeks
   const looks = (r.looks_at_segments ?? []).map((s) => (per !== null ? s * per : s))
   const allEmpty = r.tier === null && r.forward === null && r.trials === null
+  const valCount = (r.tier !== null ? 1 : 0) + (r.forward !== null ? 1 : 0) + (r.trials !== null ? 1 : 0)
+  const valCols = valCount === 1 ? 'grid-cols-1' : valCount === 2 ? 'grid-cols-2' : 'grid-cols-3'
   // 进度块（2.0 的块校验）：不合规只当没有，显示说明
   const progress = rowProgressOf(r)
   return (
@@ -48,7 +50,7 @@ function RowCard({ r, d, year }: { r: ScoreRow; d: ScoreboardData; year: string 
           首个看点之前没有前瞻数。
         </p>
       ) : (
-        <div className="num mt-2 grid grid-cols-3 gap-2 text-t4 text-ink" data-testid="score-values">
+        <div className={`num mt-2 grid ${valCols} gap-2 text-t4 text-ink`} data-testid="score-values">
           {r.tier !== null ? (
             <div className="rounded-inner bg-muted px-2.5 py-1.5">
               <div className="text-t5 text-faint">档位</div>

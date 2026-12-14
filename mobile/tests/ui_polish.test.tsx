@@ -5,6 +5,7 @@ import { stockFileOf } from '../src/data/stocks'
 import { EXAMPLE } from '../src/fixtures'
 import { patchFile } from '../src/fixtures/build'
 import { exCode } from '../src/fixtures/codes'
+import type { RecordEntry, Records } from '../src/data/recorder'
 import { Candidates } from '../src/pages/Candidates'
 import { Decisions } from '../src/pages/Decisions'
 import { Health } from '../src/pages/Health'
@@ -137,30 +138,69 @@ describe('复盘页市场回顾看板', () => {
 })
 
 describe('决策日志筛选、对账与健康度进度条、记分牌摘要', () => {
-  it('决策日志：支持按全部/有记录/结果可见后筛选，空态一键重置', () => {
+  it('决策日志：精确过滤有记录/结果可见后（含会话补记与仅会话日），空态可一键重置', () => {
+    const doc = JSON.parse(EXAMPLE.OK.files[`${P}/me/decisions.json`]) as {
+      data: { days: Array<{ decision_date: string; recorded: number; late: number }> }
+    }
+    const emptyDay = doc.data.days.find((d) => d.recorded === 0)
+    expect(emptyDay).toBeTruthy()
+    const recordedExpected = doc.data.days.filter((d) => d.recorded > 0).length
+    expect(recordedExpected).toBeGreaterThan(0)
+    expect(recordedExpected).toBeLessThan(doc.data.days.length)
+
     render(<Decisions {...baseProps()} secure="ok" records={{}} />)
     const allCount = screen.getAllByTestId('decision-day').length
     const filter = screen.getByTestId('dec-filter')
     expect(within(filter).getByText(`全部 ${allCount}`)).toBeTruthy()
+    expect(within(filter).getByText(`有记录 ${recordedExpected}`)).toBeTruthy()
 
-    const recBtn = filter.querySelector('[data-filter="recorded"]') as HTMLElement
-    fireEvent.click(recBtn)
-    const recShown = screen.getAllByTestId('decision-day').length
-    expect(recShown).toBeGreaterThan(0)
-    expect(recShown).toBeLessThanOrEqual(allCount)
+    // 1) 精确验证“有记录”过滤数量（杀死 M-R5-3）
+    fireEvent.click(filter.querySelector('[data-filter="recorded"]') as HTMLElement)
+    expect(screen.getAllByTestId('decision-day')).toHaveLength(recordedExpected)
 
-    // 把全部天数改成无 late，验证“结果可见后”空态与重置按钮
+    // 2) 给原本无记录的日子补入会话记录（byDate）+ 新增一个非 late 的仅会话日（extra），
+    // 验证 byDate 纳入有记录（杀死 M-R5-1）且非 late 的 extra 在“结果可见后”被滤掉（杀死 M-R5-2）
     cleanup()
-    const noLate = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (doc) => {
-      const d = doc as { data: { days: Array<{ late: number }> } }
+    const makeEntry = (itemId: string, idem: string, timing: '结果可见前' | 'late'): RecordEntry => ({
+      state: 'sent',
+      req: { item_id: itemId, did: '照做', idem, view_ref: { ref_kind: 'sha256', ref: 'a'.repeat(64) }, client: 'test' },
+      receipt: {
+        seq: 9999,
+        hash: 'b'.repeat(64),
+        recorded_at: NOW_OK,
+        timing,
+        seen: true,
+        replay: false,
+        n: 1,
+        items: [{ item_id: itemId, seq: 9999, hash: 'b'.repeat(64) }],
+        receipt_where: '主链',
+      },
+    })
+    const extraId = '2026-11-26:premarket:001950.SZ'
+    const byDateId = `${emptyDay!.decision_date}:premarket:001951.SZ`
+    const recs: Records = {
+      [byDateId]: [makeEntry(byDateId, '1'.repeat(32), '结果可见前')],
+      [extraId]: [makeEntry(extraId, '2'.repeat(32), '结果可见前')],
+    }
+    const noLate = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (raw) => {
+      const d = raw as { data: { days: Array<{ late: number }> } }
       for (const day of d.data.days) day.late = 0
       return d
     })
-    render(<Decisions {...baseProps(noLate)} secure="ok" records={{}} />)
-    fireEvent.click(screen.getByTestId('dec-filter').querySelector('[data-filter="late"]') as HTMLElement)
+    render(<Decisions {...baseProps(noLate)} secure="ok" records={recs} />)
+    const f2 = screen.getByTestId('dec-filter')
+    expect(within(f2).getByText(`全部 ${allCount + 1}`)).toBeTruthy()
+    expect(within(f2).getByText(`有记录 ${recordedExpected + 2}`)).toBeTruthy()
+    expect(within(f2).getByText('结果可见后 0')).toBeTruthy()
+
+    fireEvent.click(f2.querySelector('[data-filter="recorded"]') as HTMLElement)
+    expect(screen.getAllByTestId('decision-day')).toHaveLength(recordedExpected + 2)
+
+    fireEvent.click(f2.querySelector('[data-filter="late"]') as HTMLElement)
+    expect(screen.queryAllByTestId('decision-day')).toHaveLength(0)
     expect(screen.getByTestId('dec-filter-empty').textContent).toContain('没有结果可见后记的记录')
     fireEvent.click(screen.getByTestId('dec-filter-reset'))
-    expect(screen.getAllByTestId('decision-day')).toHaveLength(allCount)
+    expect(screen.getAllByTestId('decision-day')).toHaveLength(allCount + 1)
   })
 
   it('对账页按时率进度条宽度与 on_time/n_days 一致，n_days 为 0 时不渲染', () => {
@@ -181,14 +221,29 @@ describe('决策日志筛选、对账与健康度进度条、记分牌摘要', (
     expect(screen.queryByTestId('reconcile-bar')).toBeNull()
   })
 
-  it('系统健康页健康度进度条宽度与正常环节比例一致，无计入环节时不渲染', () => {
+  it('系统健康页健康度进度条宽度与颜色随正常/异常状态切换，无计入环节时不渲染', () => {
     const doc = JSON.parse(EXAMPLE.OK.files[`${P}/ops/health.json`]) as {
       data: { exempt_not_ok: string[]; steps: Array<{ id: string; status: string }> }
     }
     const counted = doc.data.steps.filter((s) => !doc.data.exempt_not_ok.includes(s.id))
     const nOk = counted.filter((s) => s.status === 'ok').length
     render(<Health {...baseProps()} />)
-    expect((screen.getByTestId('health-bar') as HTMLElement).style.width).toBe(`${Math.round((nOk / counted.length) * 100)}%`)
+    const barOk = screen.getByTestId('health-bar') as HTMLElement
+    expect(barOk.style.width).toBe(`${Math.round((nOk / counted.length) * 100)}%`)
+    expect(barOk.className).toContain('bg-accent')
+
+    // 存在异常环节时改用中性色 bg-s-neutral（杀死 M-R5-5）
+    cleanup()
+    const withBad = patchFile(EXAMPLE.OK, `${P}/ops/health.json`, (raw) => {
+      const d = raw as { data: { exempt_not_ok: string[]; steps: Array<{ id: string; status: string }> } }
+      const firstCounted = d.data.steps.find((s) => !d.data.exempt_not_ok.includes(s.id))
+      if (firstCounted) firstCounted.status = 'failed'
+      return d
+    })
+    render(<Health {...baseProps(withBad)} />)
+    const barBad = screen.getByTestId('health-bar') as HTMLElement
+    expect(barBad.className).toContain('bg-s-neutral')
+    expect(barBad.className).not.toContain('bg-accent')
 
     cleanup()
     const zeroCounted = patchFile(EXAMPLE.OK, `${P}/ops/health.json`, (raw) => {
@@ -200,16 +255,27 @@ describe('决策日志筛选、对账与健康度进度条、记分牌摘要', (
     expect(screen.queryByTestId('health-bar')).toBeNull()
   })
 
-  it('记分牌有前瞻数值时按三格卡片展示档位、前瞻数与试验次数', () => {
-    const withVals = patchFile(EXAMPLE.OK, `${P}/judge/scoreboard.json`, (raw) => {
-      const d = raw as { data: { rows: Array<{ tier: string | null; forward: number | null; trials: number | null }> } }
-      d.data.rows[0].tier = 'A'
-      d.data.rows[0].forward = 0.042
-      d.data.rows[0].trials = 12
-      return d
-    })
-    render(<Scoreboard {...baseProps(withVals)} />)
+  it('记分牌有前瞻数值时按非空项数动态切换 1/2/3 列网格展示', () => {
+    const mk = (tier: string | null, forward: number | null, trials: number | null) =>
+      patchFile(EXAMPLE.OK, `${P}/judge/scoreboard.json`, (raw) => {
+        const d = raw as { data: { rows: Array<{ tier: string | null; forward: number | null; trials: number | null }> } }
+        d.data.rows[0].tier = tier
+        d.data.rows[0].forward = forward
+        d.data.rows[0].trials = trials
+        return d
+      })
+
+    render(<Scoreboard {...baseProps(mk('A', null, null))} />)
+    expect(screen.getByTestId('score-values').className).toContain('grid-cols-1')
+    cleanup()
+
+    render(<Scoreboard {...baseProps(mk('A', 0.042, null))} />)
+    expect(screen.getByTestId('score-values').className).toContain('grid-cols-2')
+    cleanup()
+
+    render(<Scoreboard {...baseProps(mk('A', 0.042, 12))} />)
     const vals = screen.getByTestId('score-values')
+    expect(vals.className).toContain('grid-cols-3')
     expect(vals.textContent).toContain('档位')
     expect(vals.textContent).toContain('A')
     expect(vals.textContent).toContain('前瞻数')
