@@ -158,8 +158,8 @@ def _clean_amounts(d: Path, *, keep_file: bool, name: str = AMOUNTS_FILE) -> str
 
 
 EVENT_KEYS = ("kind", "key", "page", "decision_date", "digest")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+_HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 def check_event(event: dict | None, page: str = PAGE) -> None:

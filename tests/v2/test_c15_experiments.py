@@ -237,3 +237,30 @@ def test_10_build_trees_writes_judge_experiments(tmp_path, monkeypatch):
     x = doc(w, "judge/experiments.json")
     assert x["status"] == "ok" and x["data"]["format"] == "ex-1" and [r["status"] for r in x["data"]["experiments"]] == ["达标"]
     assert "CANARYBODY" not in json.dumps(x)
+
+
+def test_11_judge_p3_8_and_j15_2_boundaries(pre):
+    """Judge P3-8 与 P3-11 (J15-2)：H1 未揭盲、无二三级标题结果文件截断、最早冒号切分、全角数字脱敏。"""
+    # 1) H1 含“未揭盲”且正文无“未揭盲”时仍判未揭盲、绝不打开结果文件
+    put(pre, "X20_h1blind.md", "# X20：某实验（未揭盲）\n- 日期：2026-11-01\n## 1. 目标\n正文\n")
+    put(pre, "X20_h1blind_results.md", "# 结果\n结论：达标\n")
+    # 2) 多冒号 H1 按最早出现的冒号切分（半角 : 在全角 ： 之前）
+    put(pre, "X21_colon.md", "# X21: 实验主标题（注：副说明）\n- 日期：2026-11-02\n## 1. 目标\n")
+    # 3) 全角数字在结果标题和结论行中必须脱敏（杀掉 J15-2）
+    put(pre, "X22_fw.md", "# X22：全角数字测试\n- 日期：2026-11-03\n## 1. 目标\n")
+    put(pre, "X22_fw_results.md", "# X22 结果\n结论：达标，样本１２３条\n## 1. 收益１２.５％\n正文\n")
+    # 4) 无 ##/### 的结果文件超过 30 行的正文不进 rhead
+    put(pre, "X23_nohead.md", "# X23：无二级标题结果\n- 日期：2026-11-04\n## 1. 目标\n")
+    body_lines = ["# X23 结果"] + [f"说明行 {i}" for i in range(40)] + ["结论：达标"]
+    put(pre, "X23_nohead_results.md", "\n".join(body_lines) + "\n")
+
+    d = run()
+    r20 = entry(d, "X20_h1blind")
+    assert r20["result"] == "blinded" and r20["status"] == "未揭盲" and r20["conclusion"] is None
+    r21 = entry(d, "X21_colon")
+    assert r21["title"] == "实验主标题（注：副说明）"
+    r22 = entry(d, "X22_fw")
+    assert r22["status"] == "达标" and r22["conclusion"] is None and r22["conclusion_note"] == build.EX_CONCLUSION_DIGITS
+    assert r22["result_sections"][0]["title"] == "收益#.#％"
+    r23 = entry(d, "X23_nohead")
+    assert r23["status"] == "进行中" and r23["status_note"] == build.EX_UNPARSED

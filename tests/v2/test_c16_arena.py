@@ -223,3 +223,20 @@ def test_export_package_does_not_import_the_arena_package():
             elif isinstance(n, ast.Import):
                 mods |= {a.name for a in n.names}
     assert mods and not [m for m in mods if m.startswith("quantmind.v2.arena")]
+
+
+def test_judge_p3_7_curve_ratio_outside_contract_range_withholds_only_that_curve(tmp_path):
+    """Judge P3-7：单条曲线出现 <=0 或 >=1000 的净值比值时，只扣留该条曲线，不拖垮整份 arena.json。"""
+    import pandas as pd
+    bdir = put_batch(tmp_path, "20261020T090000")
+    for style, bad_val in (("DEF", 0.0), ("AGG", 200000000.0)):
+        pnav = bdir / build._ar_key(style) / "nav.parquet"
+        df = pd.read_parquet(pnav)
+        df.iloc[-1, df.columns.get_loc("equity")] = bad_val
+        df.to_parquet(pnav)
+    got, _ = run(tmp_path)
+    assert got["status"] == "ok"
+    by = {c["style"]: c for c in got["data"]["curves"]}
+    assert by["DEF"]["points"] is None and by["DEF"]["note"] == build.AR_BAD_NAV
+    assert by["AGG"]["points"] is None and by["AGG"]["note"] == build.AR_BAD_NAV
+    assert by["ENS"]["points"] is not None and all(0 < pt[1] < 1000 for pt in by["ENS"]["points"])

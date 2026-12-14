@@ -304,7 +304,8 @@ def _ask_reserved(q, deps, cfg, ref, base, b, ask_cap, tk, d, store, names, incl
     seen_versions: dict[str, list[dict]] = {"superseded": [], "withheld": []}
     for t in tools:                            # 只旁听工具结果里的 superseded / withheld 摘要，工具结果本身原样交给模型
         t.fn = _tap_versions(t.fn, seen_versions)
-    role = RoleSpec(name="assistant", system=SYSTEM, tools=tools, output_model=AssistantOutput,
+    system = SYSTEM + str(deps.extra.get("system_extra") or "")     # C17：手机“问证据”追加一条规则；桌面不给，系统提示不变
+    role = RoleSpec(name="assistant", system=system, tools=tools, output_model=AssistantOutput,
                     max_steps=int(lc["max_steps"]), thinking=lc["thinking"], max_tokens=int(lc["max_tokens"]),
                     max_tool_calls=int(lc["max_tool_calls"]), max_same_call=int(lc["max_same_call"]),
                     wall_clock_s=float(lc["wall_clock_s"]), defaults={"as_of": as_of_s, "tickers": tk},
@@ -396,3 +397,10 @@ def _log_ask(base: Path, rec: dict) -> None:
     base.mkdir(parents=True, exist_ok=True)
     with (base / "asks.jsonl").open("a", encoding="utf-8") as f:
         f.write(canonical(rec) + "\n")
+
+
+def public_deps(system_extra: str = "") -> AskDeps:
+    """只读公开数据的助手依赖（store_fn 恒为 None，不打开本机持仓库；C17 事后改动 1）。"""
+    from quantmind.v2.holdings.refdata import load_refdata
+    extra = {"system_extra": system_extra} if system_extra else {}
+    return AskDeps(cfg=load_cfg(), ref=load_refdata(), store_fn=None, extra=extra)

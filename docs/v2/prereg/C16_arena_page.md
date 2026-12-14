@@ -117,3 +117,7 @@
 ### 事后改动 4：金额正则去掉美元符号（2026-12-14，代码提交之后、全量回归发现）
 
 全量回归里 `test_d9_every_validating_regex_matches_the_whole_string_and_ascii_digits_only`（事后改动 28.2 的规矩：导出包源码里的正则一律不许出现 `$`）失败：第 1 节“货币符号”的写法把 `$` 放进了字符类。改为只拦人民币符号 `¥`、`￥`；`$` 不再单独拦，整份文件写出前的 `gate`（`find_violation`）照旧。其余不变。
+
+### 事后改动 5（2026-12-14，Judge C13–C17 P3-7）
+
+- `_ar_curve` 算出归一化周频净值比值后，校验每个点严格满足 `0 < ratio < 1000`（与手机端 `vArena` 契约一致）；任意一点越界时仅将该条曲线置为 `points: None, note: AR_BAD_NAV`，避免单条异常曲线导致整份 `judge/arena.json` 被手机端拒收。
