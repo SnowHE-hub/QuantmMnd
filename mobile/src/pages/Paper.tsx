@@ -59,10 +59,10 @@ export function Paper({ bundle, clock, sync, localZone, syncing = false }: { bun
           // 画不了图（没有块、点不够、没有认得的档）时，页头下一行显示说明；没有说明、也不是点不够时不显示
           const line = block && !cannot ? null : (chart?.note ?? cannot)
           const row = (label: string, f: (k: string) => string) => (
-            <tr className="border-t border-line" data-row={label}>
-              <td className="py-2.5 text-left text-sub">{label}</td>
+            <tr className="border-t border-line transition-colors hover:bg-muted" data-row={label}>
+              <td className="py-2.5 pl-1 text-left text-sub">{label}</td>
               {names.map((k) => (
-                <td key={k} className="py-2.5 text-right text-ink" data-tier={k}>
+                <td key={k} className="py-2.5 pr-1 text-right text-ink" data-tier={k}>
                   {f(k)}
                 </td>
               ))}

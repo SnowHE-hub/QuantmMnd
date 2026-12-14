@@ -39,7 +39,7 @@ function Cell({ x, label }: { x: ReconcileDay; label: string }) {
         data-testid="cell"
         data-cell={x.cell}
         onClick={() => setOpen(true)}
-        className={`flex min-h-14 flex-col items-center justify-center rounded-inner ${CELL_STYLE[x.cell].box}`}
+        className={`press flex min-h-14 flex-col items-center justify-center rounded-inner transition-colors ${x.cell === '失败' || x.cell === '未知' ? '' : 'border border-transparent hover:border-axis '} ${CELL_STYLE[x.cell].box}`}
       >
         <span aria-hidden className={`text-t4 ${CELL_STYLE[x.cell].cls}`}>
           {CELL_STYLE[x.cell].glyph}
@@ -110,6 +110,15 @@ export function Reconcile({ bundle, clock, sync, localZone }: { bundle: Bundle; 
                   </span>
                   <span className="text-t4 text-sub">天按时</span>
                 </div>
+                {d.n_days > 0 && Number.isFinite(d.on_time) ? (
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
+                    <div
+                      data-testid="reconcile-bar"
+                      className="h-full rounded-[3px] bg-accent"
+                      style={{ width: `${Math.max(0, Math.min(100, Math.round((d.on_time / d.n_days) * 100)))}%` }}
+                    />
+                  </div>
+                ) : null}
                 {/* 图例：形状 + 文字 + 天数 */}
                 <div data-testid="cell-counts" className="num mt-3 grid grid-cols-3 gap-x-2 gap-y-1.5 text-t5 text-ink">
                   {RECONCILE_CELLS.map((c) => (

@@ -48,10 +48,25 @@ function RowCard({ r, d, year }: { r: ScoreRow; d: ScoreboardData; year: string 
           首个看点之前没有前瞻数。
         </p>
       ) : (
-        <div className="num mt-1 text-t4 text-ink" data-testid="score-values">
-          {r.tier !== null ? <span className="mr-3">档位 {r.tier}</span> : null}
-          {r.forward !== null ? <span className="mr-3">前瞻数 {v(r.forward)}</span> : null}
-          {r.trials !== null ? <span>试验次数 {r.trials}</span> : null}
+        <div className="num mt-2 grid grid-cols-3 gap-2 text-t4 text-ink" data-testid="score-values">
+          {r.tier !== null ? (
+            <div className="rounded-inner bg-muted px-2.5 py-1.5">
+              <div className="text-t5 text-faint">档位</div>
+              <div className="mt-0.5 font-medium text-ink">{r.tier}</div>
+            </div>
+          ) : null}
+          {r.forward !== null ? (
+            <div className="rounded-inner bg-muted px-2.5 py-1.5">
+              <div className="text-t5 text-faint">前瞻数</div>
+              <div className="mt-0.5 font-medium text-ink">{v(r.forward)}</div>
+            </div>
+          ) : null}
+          {r.trials !== null ? (
+            <div className="rounded-inner bg-muted px-2.5 py-1.5">
+              <div className="text-t5 text-faint">试验次数</div>
+              <div className="mt-0.5 font-medium text-ink">{r.trials}</div>
+            </div>
+          ) : null}
         </div>
       )}
       {progress.block ? (
@@ -61,9 +76,9 @@ function RowCard({ r, d, year }: { r: ScoreRow; d: ScoreboardData; year: string 
           {progress.note}
         </p>
       ) : null}
-      <details data-testid="score-consts" className="mt-1">
+      <details data-testid="score-consts" className="mt-2 border-t border-line pt-1">
         <summary className="flex min-h-11 cursor-pointer items-center text-t4 text-accent">预登记的常数</summary>
-        <dl className="num m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-t5">
+        <dl className="num m-0 mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-inner bg-muted px-3 py-2.5 text-t5">
           <dt className="text-sub">前瞻起点</dt>
           <dd className="m-0 text-right text-ink">{r.forward_since ?? '—'}</dd>
           <dt className="text-sub">每段</dt>

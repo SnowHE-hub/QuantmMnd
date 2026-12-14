@@ -6,8 +6,12 @@ import { EXAMPLE } from '../src/fixtures'
 import { patchFile } from '../src/fixtures/build'
 import { exCode } from '../src/fixtures/codes'
 import { Candidates } from '../src/pages/Candidates'
-import { StockDetail } from '../src/pages/StockDetail'
+import { Decisions } from '../src/pages/Decisions'
+import { Health } from '../src/pages/Health'
+import { Reconcile } from '../src/pages/Reconcile'
 import { Review } from '../src/pages/Review'
+import { Scoreboard } from '../src/pages/Scoreboard'
+import { StockDetail } from '../src/pages/StockDetail'
 import { NOW_OK, ONLINE, P, ZONE, clockOf } from './helpers'
 
 afterEach(() => cleanup())
@@ -129,5 +133,88 @@ describe('复盘页市场回顾看板', () => {
     })
     render(<Review {...baseProps(noIdx)} />)
     expect(screen.getByTestId('rv-breadth').className).not.toContain('border-t')
+  })
+})
+
+describe('决策日志筛选、对账与健康度进度条、记分牌摘要', () => {
+  it('决策日志：支持按全部/有记录/结果可见后筛选，空态一键重置', () => {
+    render(<Decisions {...baseProps()} secure="ok" records={{}} />)
+    const allCount = screen.getAllByTestId('decision-day').length
+    const filter = screen.getByTestId('dec-filter')
+    expect(within(filter).getByText(`全部 ${allCount}`)).toBeTruthy()
+
+    const recBtn = filter.querySelector('[data-filter="recorded"]') as HTMLElement
+    fireEvent.click(recBtn)
+    const recShown = screen.getAllByTestId('decision-day').length
+    expect(recShown).toBeGreaterThan(0)
+    expect(recShown).toBeLessThanOrEqual(allCount)
+
+    // 把全部天数改成无 late，验证“结果可见后”空态与重置按钮
+    cleanup()
+    const noLate = patchFile(EXAMPLE.OK, `${P}/me/decisions.json`, (doc) => {
+      const d = doc as { data: { days: Array<{ late: number }> } }
+      for (const day of d.data.days) day.late = 0
+      return d
+    })
+    render(<Decisions {...baseProps(noLate)} secure="ok" records={{}} />)
+    fireEvent.click(screen.getByTestId('dec-filter').querySelector('[data-filter="late"]') as HTMLElement)
+    expect(screen.getByTestId('dec-filter-empty').textContent).toContain('没有结果可见后记的记录')
+    fireEvent.click(screen.getByTestId('dec-filter-reset'))
+    expect(screen.getAllByTestId('decision-day')).toHaveLength(allCount)
+  })
+
+  it('对账页按时率进度条宽度与 on_time/n_days 一致，n_days 为 0 时不渲染', () => {
+    const doc = JSON.parse(EXAMPLE.OK.files[`${P}/judge/reconcile_system.json`]) as { data: { on_time: number; n_days: number } }
+    render(<Reconcile {...baseProps()} />)
+    const expected = `${Math.max(0, Math.min(100, Math.round((doc.data.on_time / doc.data.n_days) * 100)))}%`
+    expect((screen.getByTestId('reconcile-bar') as HTMLElement).style.width).toBe(expected)
+
+    cleanup()
+    const zeroDays = patchFile(EXAMPLE.OK, `${P}/judge/reconcile_system.json`, (raw) => {
+      const d = raw as { data: { on_time: number; n_days: number; days: unknown[] } }
+      d.data.on_time = 0
+      d.data.n_days = 0
+      d.data.days = []
+      return d
+    })
+    render(<Reconcile {...baseProps(zeroDays)} />)
+    expect(screen.queryByTestId('reconcile-bar')).toBeNull()
+  })
+
+  it('系统健康页健康度进度条宽度与正常环节比例一致，无计入环节时不渲染', () => {
+    const doc = JSON.parse(EXAMPLE.OK.files[`${P}/ops/health.json`]) as {
+      data: { exempt_not_ok: string[]; steps: Array<{ id: string; status: string }> }
+    }
+    const counted = doc.data.steps.filter((s) => !doc.data.exempt_not_ok.includes(s.id))
+    const nOk = counted.filter((s) => s.status === 'ok').length
+    render(<Health {...baseProps()} />)
+    expect((screen.getByTestId('health-bar') as HTMLElement).style.width).toBe(`${Math.round((nOk / counted.length) * 100)}%`)
+
+    cleanup()
+    const zeroCounted = patchFile(EXAMPLE.OK, `${P}/ops/health.json`, (raw) => {
+      const d = raw as { data: { exempt_not_ok: string[]; steps: Array<{ id: string }> } }
+      d.data.exempt_not_ok = d.data.steps.map((s) => s.id)
+      return d
+    })
+    render(<Health {...baseProps(zeroCounted)} />)
+    expect(screen.queryByTestId('health-bar')).toBeNull()
+  })
+
+  it('记分牌有前瞻数值时按三格卡片展示档位、前瞻数与试验次数', () => {
+    const withVals = patchFile(EXAMPLE.OK, `${P}/judge/scoreboard.json`, (raw) => {
+      const d = raw as { data: { rows: Array<{ tier: string | null; forward: number | null; trials: number | null }> } }
+      d.data.rows[0].tier = 'A'
+      d.data.rows[0].forward = 0.042
+      d.data.rows[0].trials = 12
+      return d
+    })
+    render(<Scoreboard {...baseProps(withVals)} />)
+    const vals = screen.getByTestId('score-values')
+    expect(vals.textContent).toContain('档位')
+    expect(vals.textContent).toContain('A')
+    expect(vals.textContent).toContain('前瞻数')
+    expect(vals.textContent).toContain('0.042')
+    expect(vals.textContent).toContain('试验次数')
+    expect(vals.textContent).toContain('12')
   })
 })

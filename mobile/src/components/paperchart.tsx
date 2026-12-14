@@ -116,7 +116,7 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
 
   const views: View[] = ['all', ...present]
   return (
-    <div data-testid="paper-nav" data-view={v} className={`mx-gutter mb-3 rounded-card bg-surface p-4 shadow-e1${syncing ? ' opacity-50' : ''}`}>
+    <div data-testid="paper-nav" data-view={v} className={`mx-gutter mb-3 rounded-card border border-line bg-surface p-4 shadow-e1${syncing ? ' opacity-50' : ''}`}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="flex items-center text-t3 font-medium text-ink">
           净值
@@ -126,7 +126,7 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
           {rangeText(block)}
         </span>
       </div>
-      <div data-testid="paper-nav-seg" className="mt-2 flex rounded-seg bg-muted p-0.5">
+      <div data-testid="paper-nav-seg" className="mt-2.5 flex rounded-seg bg-muted p-0.5">
         {views.map((w) => (
           <button
             key={w}
@@ -137,7 +137,7 @@ export function PaperNav({ block, calendar, syncing = false }: { block: PaperSer
               if (w !== v) haptic('light') // 规格 6.3：分段控件
               setView(w)
             }}
-            className={`seg-cell min-h-11 min-w-11 flex-1 rounded-inner text-t4 ${w === v ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub'}`}
+            className={`seg-cell min-h-11 min-w-11 flex-1 rounded-inner text-t4 transition-colors ${w === v ? 'bg-seg font-medium text-ink shadow-e1' : 'text-sub hover:text-ink'}`}
           >
             {w === 'all' ? '全部' : TIER_NAME[w]}
           </button>

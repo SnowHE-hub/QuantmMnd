@@ -55,7 +55,7 @@ function StepRow({ s, localZone }: { s: HealthStep; localZone?: string }) {
           data-step={s.id}
           data-status={s.status}
           onClick={() => setOpen(true)}
-          className="flex min-h-11 w-full items-center justify-between gap-3 border-t border-line py-2 text-left text-t4"
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-inner border-t border-line px-1 py-2 text-left text-t4 transition-colors hover:bg-muted active:bg-muted"
         >
           {line}
         </button>
@@ -115,6 +115,15 @@ export function Health({ bundle, clock, sync, localZone }: { bundle: Bundle; clo
                   数据日 {md(d.data_date)} · 应到 {md(d.expected_data_date)}
                   {d.stale_trading_days > 0 ? ` · 落后 ${d.stale_trading_days} 个交易日` : ''}
                 </div>
+                {counted.length > 0 ? (
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-muted" aria-hidden="true">
+                    <div
+                      data-testid="health-bar"
+                      className={`h-full rounded-[3px] ${tone === 'normal' ? 'bg-accent' : 'bg-s-neutral'}`}
+                      style={{ width: `${Math.max(0, Math.min(100, Math.round((nOk / counted.length) * 100)))}%` }}
+                    />
+                  </div>
+                ) : null}
                 {bad.length > 0 ? (
                   <div className="mt-2" data-testid="health-bad">
                     {bad.map((s) => (

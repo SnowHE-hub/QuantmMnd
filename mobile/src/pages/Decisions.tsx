@@ -53,7 +53,7 @@ function Item({ it, nameOf }: { it: DecisionItem; nameOf: (ticker: string) => st
         data-testid="decision-detail"
         aria-label={`详情：${didText(it.did, it.fraction)} ${decisionTitle(it, nameOf)}`}
         onClick={() => setOpen(true)}
-        className="flex min-h-14 w-full items-center gap-2 border-l-2 border-line py-2 pl-3 text-left"
+        className="flex min-h-14 w-full items-center gap-2 rounded-r-inner border-l-2 border-line py-2 pl-3 pr-2 text-left transition-colors hover:bg-muted active:bg-muted"
       >
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
@@ -129,7 +129,7 @@ function SessionRow({ e, nameOf, expectedN }: { e: RecordEntry; nameOf: (ticker:
         data-testid="session-detail"
         aria-label={`详情：${didText(e.req.did, e.req.fraction)} ${title}`}
         onClick={() => setOpen(true)}
-        className="flex min-h-14 w-full items-center gap-2 border-l-2 border-line py-2 pl-3 text-left"
+        className="flex min-h-14 w-full items-center gap-2 rounded-r-inner border-l-2 border-accent py-2 pl-3 pr-2 text-left transition-colors hover:bg-muted active:bg-muted"
       >
         <span className="min-w-0 flex-1 text-t4 text-ink">
           <Tag kind="fill" className="mr-1.5">
@@ -326,6 +326,7 @@ export function Decisions({
   onDismissParked?: (idem: string) => void
   onRetryParked?: (idem: string) => void
 }) {
+  const [dayFilter, setDayFilter] = useState<'all' | 'recorded' | 'late'>('all')
   const doc = load<UsersDecisions>(bundle, clock, 'me', 'decisions.json', vUsersDecisions)
   const names = stockIndex(bundle)
   const nameOf = (t: string) => names.get(t)?.name ?? null
@@ -387,15 +388,54 @@ export function Decisions({
               const known = new Set(d.days.map((x) => x.decision_date))
               const extra = groups.filter(([date]) => date === null || !known.has(date))
               const byDate = new Map(groups.filter(([date]) => date !== null && known.has(date)) as [string, RecordEntry[]][])
+              const recordedDays = d.days.filter((day) => day.recorded > 0 || (byDate.get(day.decision_date)?.length ?? 0) > 0)
+              const lateDays = d.days.filter((day) => day.late > 0 || (byDate.get(day.decision_date)?.some(isLate) ?? false))
+              const lateExtra = extra.filter(([, es]) => es.some(isLate))
+              const shownDays = dayFilter === 'recorded' ? recordedDays : dayFilter === 'late' ? lateDays : d.days
+              const shownExtra = dayFilter === 'late' ? lateExtra : extra
+              const totalCount = d.days.length + extra.length
+              const showFilters = totalCount > 0
+              const filterChips: { id: 'all' | 'recorded' | 'late'; text: string }[] = [
+                { id: 'all', text: `全部 ${totalCount}` },
+                { id: 'recorded', text: `有记录 ${recordedDays.length + extra.length}` },
+                { id: 'late', text: `结果可见后 ${lateDays.length + lateExtra.length}` },
+              ]
               return (
                 <>
-                  {extra.map(([date, es]) => (
+                  {showFilters ? (
+                    <div data-testid="dec-filter" className="mx-gutter mb-2.5 flex flex-wrap gap-1.5">
+                      {filterChips.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          aria-pressed={c.id === dayFilter}
+                          data-filter={c.id}
+                          onClick={() => setDayFilter(c.id)}
+                          className={`press min-h-11 rounded-seg border px-3 text-t5 transition-colors ${c.id === dayFilter ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line bg-surface text-sub hover:bg-muted'}`}
+                        >
+                          {c.text}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {shownExtra.map(([date, es]) => (
                     <SessionDay key={date ?? 'today'} date={date} entries={es} nameOf={nameOf} expected={expected} />
                   ))}
                   {d.days.length === 0 && extra.length === 0 ? (
                     <Empty title="这段时间没有记录" />
+                  ) : shownDays.length === 0 && shownExtra.length === 0 ? (
+                    <Empty title={dayFilter === 'late' ? '没有结果可见后记的记录' : '没有有记录的日子'} testId="dec-filter-empty">
+                      <button
+                        type="button"
+                        data-testid="dec-filter-reset"
+                        onClick={() => setDayFilter('all')}
+                        className="press mt-3 min-h-11 min-w-11 rounded-btn border border-axis bg-surface px-4 text-t5 text-ink"
+                      >
+                        显示全部
+                      </button>
+                    </Empty>
                   ) : (
-                    d.days.map((day) => <DayRow key={day.decision_date} day={day} nameOf={nameOf} session={byDate.get(day.decision_date)} expected={expected} />)
+                    shownDays.map((day) => <DayRow key={day.decision_date} day={day} nameOf={nameOf} session={byDate.get(day.decision_date)} expected={expected} />)
                   )}
                 </>
               )

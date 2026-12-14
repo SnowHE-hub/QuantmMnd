@@ -116,7 +116,7 @@ function HoldingLine({ r, a, color, hidden, flash, onOpen, withAmounts }: { r: H
   )
   const cls = `block min-h-14 w-full border-b border-line px-4 py-3 text-left last:border-b-0 ${flash ? 'bg-accent-soft' : ''}`
   return onOpen ? (
-    <button type="button" data-testid="holding-row" data-ticker={r.ticker} onClick={onOpen} className={cls}>
+    <button type="button" data-testid="holding-row" data-ticker={r.ticker} onClick={onOpen} className={cls + ' transition-colors hover:bg-muted active:bg-muted'}>
       {body}
       <span className="sr-only"> 进入个股详情</span>
     </button>

@@ -43,8 +43,8 @@ function Top({ model, now, sync, stale, localZone, pending }: { model: TodayMode
   const remain = visibleAt ? remainText(visibleAt, now) : null
   return (
     <Card testId="today-top">
-      <div className="text-t5 text-sub">决策日 {dayText(f.decision_date)}</div>
-      <div className="mt-1 flex items-end justify-between gap-3">
+      <div className="border-b border-line pb-2 text-t5 text-sub">决策日 {dayText(f.decision_date)}</div>
+      <div className="mt-2.5 flex items-center justify-between gap-3">
         <div className="min-w-0" data-testid="today-countdown">
           {stale ? (
             <>
@@ -68,8 +68,8 @@ function Top({ model, now, sync, stale, localZone, pending }: { model: TodayMode
             </>
           )}
         </div>
-        <div className="shrink-0 text-right" data-testid="today-pending">
-          <div className="text-t1 text-ink" data-testid="today-pending-n">
+        <div className="shrink-0 rounded-inner bg-muted px-3.5 py-2 text-center" data-testid="today-pending">
+          <div className="num text-t1 text-ink" data-testid="today-pending-n">
             {pending}
           </div>
           <div className="mt-0.5 text-t5 text-sub">项待决定</div>
@@ -93,7 +93,7 @@ export interface TodayAmount {
 /** 总市值一行（主控对 Q1 的裁定：保留，行高 52，不放大）。没有金额数据时整行不出现 */
 function AmountRow({ amount }: { amount: TodayAmount }) {
   return (
-    <div data-testid="today-amount" className="mx-gutter mb-3 flex min-h-[52px] items-center justify-between gap-2 rounded-card bg-surface pl-4 pr-1 shadow-e1">
+    <div data-testid="today-amount" className="mx-gutter mb-3 flex min-h-[52px] items-center justify-between gap-2 rounded-card border border-line bg-surface pl-4 pr-1 shadow-e1">
       <span className="text-t4 text-ink">
         持仓总市值
         <ExampleTag />
