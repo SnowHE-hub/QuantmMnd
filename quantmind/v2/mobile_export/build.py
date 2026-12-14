@@ -642,6 +642,223 @@ def scoreboard(ctx: Ctx) -> dict:
     return ctx.env("ok", SRC_SCOREBOARD, as_of=ctx.e, data=data)
 
 
+# ---------------------------------------------------------------------------- 实验页（C15：judge/experiments.json，ex-1）
+# 只读预登记目录里各文件的文件头和章节标题（docs/v2/prereg/C15_experiments_page.md 第 0 节和事后改动 1）：
+# 预登记和结果文件都逐行读，只留文件头的行和标题行，正文读到就丢，摘录一律为空；
+# U16 和文件头自述“未揭盲”的预登记不打开结果文件；结果标题里的数字换成 #，含数字的结论行不导出原文。不调用 git。
+PREREG_DIR = REPO / "docs/v2/prereg"
+SRC_EXPERIMENTS = "仓库里的预登记目录（只读文件头和章节标题）"
+EX_SOURCE_NOTE = "只读预登记目录里各文件的文件头和章节标题；结果文件不读正文"
+EX_STATUSES = ("进行中", "达标", "未达标", "未检测到", "未揭盲", "已偏离")
+EX_UNPARSED = "状态未解析"
+EX_BLINDED = "未揭盲，结果不可见"
+EX_NO_RESULT = "尚无结果"
+EX_CONCLUSION_DIGITS = "结论行里有数字，这一版只给状态"
+EX_CONCLUSION_PRIVACY = "结论行没过隐私检查，不导出"
+EX_TITLE_BLOCKED = "（这一节的标题没过隐私检查，不导出）"
+EX_NO_TITLE = "（没有标题）"
+EX_NEVER_READ_RESULTS = frozenset({"u16"})        # 规格 C15：生成器写死 U16 只读预登记，不读任何 U16 结果文件
+EX_MAX, EX_MAX_SECTIONS, EX_TITLE_LEN, EX_CONCLUSION_LEN = 200, 60, 120, 80
+# 状态关键词：按顺序找，第一个命中的定状态；“未达标”一类必须排在“达标”前面（预登记第 3 节）
+EX_WORDS = (("未揭盲", ("未揭盲",)), ("已偏离", ("偏离",)), ("未检测到", ("未检测到",)),
+            ("未达标", ("未达标", "不达标", "未通过", "不通过", "不合格", "未达到", "没有达到", "不成立")),
+            ("达标", ("达标", "通过", "合格", "成立")), ("进行中", ("进行中",)))
+EX_AMEND_HEADS = ("事后改动", "追加", "修订", "预登记修订")
+EX_AMEND_BOXES = frozenset({"事后改动", "事后改动记录", "修订记录"})
+EX_BEFORE_WORDS = ("代码", "实现", "计算", "结果", "调用")
+EX_DIGITS = "0123456789０１２３４５６７８９"
+EX_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,79}\Z")
+EX_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-]{0,19}\Z")
+EX_HEAD_RE = re.compile(r"^(#{1,3})[ \t]+(.+?)[ \t#]*\Z")          # 只认一到三级标题；四级以下当正文
+EX_NUM_RE = re.compile(r"^([0-9]{1,3}(?:\.[0-9]{1,3})*)\.?(?:[ \t]+(.*))?\Z")
+EX_DATE_RE = re.compile(r"^.*?(?:登记时间|登记日期|日期)[ \t]*[：:][ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})")
+EX_COMMIT_RE = re.compile(r"^.*?(?:提交号|登记提交|预登记提交)[ \t]*[：:]?[ \t]*`?([0-9a-f]{7,40})(?![0-9a-zA-Z])")
+EX_DEVIATION_RE = re.compile(r"^[-*>\s]*\**[ \t]*偏离[ \t]*\**[ \t]*[：:][ \t]*\**[ \t]*(有|是|无|否|没有)")
+EX_CONCLUSION_RE = re.compile(r"^[-*>#\s]*\**[ \t]*[^：:\n]{0,12}?(?:结论|判定|状态)[ \t]*\**[ \t]*[：:][ \t]*\**[ \t]*(.+?)[ \t*]*\Z")
+
+
+def _ex_mask(s: str) -> str:
+    """数字（半角、全角）每一串换成一个 #"""
+    out, prev = [], False
+    for ch in s:
+        if ch in EX_DIGITS:
+            if not prev:
+                out.append("#")
+            prev = True
+        else:
+            out.append(ch)
+            prev = False
+    return "".join(out)
+
+
+def _ex_clip(s: str, n: int) -> str:
+    s = s.strip()
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _ex_title(s: str) -> str:
+    s = _ex_clip(s, EX_TITLE_LEN)
+    if not s:
+        return EX_NO_TITLE
+    r = wl.text(EX_TITLE_LEN)(s)
+    return EX_TITLE_BLOCKED if r is wl.DROP else r
+
+
+def _ex_heading(line: str):
+    """标题行 → (级别, 节号或 None, 去掉节号的标题, 原标题)；不是一到三级标题返回 None。"""
+    m = EX_HEAD_RE.match(line)
+    if m is None:
+        return None
+    raw = m.group(2).strip()
+    n = EX_NUM_RE.match(raw)
+    return (len(m.group(1)), n.group(1), (n.group(2) or "").strip(), raw) if n else (len(m.group(1)), None, raw, raw)
+
+
+def _ex_first(lines: list, pat) -> str | None:
+    for s in lines:
+        m = pat.match(s)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _ex_deviation(lines: list) -> bool | None:
+    v = _ex_first(lines, EX_DEVIATION_RE)
+    return None if v is None else v in ("有", "是")
+
+
+def _ex_lines(p: Path) -> tuple:
+    """预登记或结果文件：逐行读，只留第一个一级标题、文件头的行（第一个二、三级标题之前）和二、三级标题；
+    正文行读到就丢，不进任何变量（预登记第 0 节第 3 条、事后改动 1）。代码块里的 # 不当标题。"""
+    h1, head, heads, code = None, [], [], False
+    with open(p, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+            if line.startswith("```"):
+                code = not code
+            h = None if code else _ex_heading(line)
+            if h is not None and h[0] == 1:
+                if h1 is None and not heads:
+                    h1 = h[3]
+                continue
+            if h is not None:
+                heads.append(h)
+            elif not heads:
+                head.append(line)
+    return h1, head, heads
+
+
+def _ex_amendments(heads: list) -> list:
+    """每节一个记号：0 普通；1 算一条事后改动；2 在事后改动里面但不算条数（容器标题本身、算过条的那一节下面更深的小节）。"""
+    out, box, inside = [], None, None
+    for lvl, _key, rest, _raw in heads:
+        if box is not None and lvl <= box:
+            box = None
+        if inside is not None and lvl <= inside:
+            inside = None
+        if rest in EX_AMEND_BOXES:
+            box, inside = lvl, None
+            out.append(2)
+        elif inside is not None:
+            out.append(2)
+        elif box is not None or any(rest.startswith(w) for w in EX_AMEND_HEADS):
+            out.append(1)
+            inside = lvl
+        else:
+            out.append(0)
+    return out
+
+
+def _ex_status(s: str) -> str | None:
+    for status, words in EX_WORDS:
+        if any(w in s for w in words):
+            return status
+    return None
+
+
+def _ex_entry(ctx: Ctx, key: str, h1: str | None, head: list, secs: list, names: set) -> dict:
+    xid = key.split("_")[0]
+    title = h1 or key
+    for sep in ("：", ":"):
+        if sep in title:
+            title = title.split(sep, 1)[1]
+            break
+    title = _ex_title(title)
+    if title in (EX_TITLE_BLOCKED, EX_NO_TITLE):
+        title = key
+    marks = _ex_amendments(secs)
+    # 摘录一律为空（C15 预登记事后改动 1）：真实预登记的正文里有路径、异常类型名、测试金丝雀的原文；正文不读进导出
+    pre = [{"key": h[1], "level": h[0], "title": _ex_title(h[2] or h[3]), "excerpt": None} for h in secs]
+    dev = _ex_deviation(head)
+    status, note, conclusion, cnote, rsecs = "进行中", None, None, None, []
+    rname = key + "_results.md"
+    if xid.lower() in EX_NEVER_READ_RESULTS or any("未揭盲" in s for s in head):
+        result, rnote, status = "blinded", EX_BLINDED, "未揭盲"       # 不算结果文件的路径、不 stat、不打开
+    elif rname not in names:
+        result, rnote = "none", EX_NO_RESULT
+    else:
+        try:
+            _h1, rhead, rheads = _ex_lines(PREREG_DIR / rname)
+        except (OSError, ValueError) as ex:
+            ctx.export_errors.append("结果文件 " + type(ex).__name__)
+            result, rnote, note = "none", EX_NO_RESULT, EX_UNPARSED
+        else:
+            result, rnote = "visible", None
+            line = _ex_first(rhead + [h[3] for h in rheads], EX_CONCLUSION_RE)
+            got = _ex_status(line) if line is not None else None
+            if got is None:
+                note = EX_UNPARSED
+            else:
+                status = got
+            if line is not None:
+                c = _ex_clip(line.strip("* \t"), EX_CONCLUSION_LEN)
+                if any(ch in EX_DIGITS for ch in c):
+                    cnote = EX_CONCLUSION_DIGITS
+                elif wl.text(EX_CONCLUSION_LEN)(c) is wl.DROP:
+                    cnote = EX_CONCLUSION_PRIVACY
+                else:
+                    conclusion = c
+            d2 = _ex_deviation(rhead)
+            dev = True if dev is True or d2 is True else (False if dev is False or d2 is False else None)
+            rsecs = [{"key": k, "level": lvl, "title": _ex_title(_ex_mask(rest or raw))} for lvl, k, rest, raw in rheads][:EX_MAX_SECTIONS]
+    if status == "已偏离":
+        dev = True
+    return {"key": key, "id": xid, "title": title, "registered": _ex_first(head, EX_DATE_RE), "commit": _ex_first(head, EX_COMMIT_RE),
+            "prereg_before_code": True if any("之前" in s and ("提交" in s or "登记" in s) and any(w in s for w in EX_BEFORE_WORDS) for s in head) else None,
+            "status": status, "status_note": note, "conclusion": conclusion, "conclusion_note": cnote,
+            "amendments": sum(1 for m in marks if m == 1), "deviated": dev, "result": result, "result_note": rnote,
+            "prereg_sections": pre[:EX_MAX_SECTIONS], "result_sections": rsecs}
+
+
+def experiments_doc(ctx: Ctx) -> dict:
+    """judge/experiments.json（C15，ex-1）：预登记和结果放在一起列，失败的也在。按登记日期排（空的在后），不按状态或结论排。"""
+    if not PREREG_DIR.is_dir():
+        return ctx.env("missing", SRC_EXPERIMENTS, reason="读不到预登记目录")
+    names = {p.name for p in PREREG_DIR.glob("*.md")}
+    rows, unreadable = [], 0
+    for name in sorted(names):
+        if name.endswith("_results.md"):
+            continue
+        key = name[:-3]
+        if EX_KEY_RE.match(key) is None or EX_ID_RE.match(key.split("_")[0]) is None:
+            unreadable += 1
+            continue
+        try:
+            h1, head, secs = _ex_lines(PREREG_DIR / name)
+        except (OSError, ValueError) as ex:
+            unreadable += 1
+            ctx.export_errors.append("预登记 " + type(ex).__name__)
+            continue
+        rows.append(_ex_entry(ctx, key, h1, head, secs, names))
+    rows = sorted(rows, key=lambda r: (r["registered"] is None, r["registered"] or "", r["key"]))[:EX_MAX]
+    counts = {s: 0 for s in EX_STATUSES}
+    for r in rows:
+        counts[r["status"]] += 1
+    data = {"format": "ex-1", "source_note": EX_SOURCE_NOTE, "statuses": list(EX_STATUSES), "counts": counts,
+            "unparsed": sum(1 for r in rows if r["status_note"] == EX_UNPARSED), "unreadable": unreadable, "experiments": rows}
+    return ctx.env("ok", SRC_EXPERIMENTS, as_of=ctx.e, data=data)
+
+
 def stock_file(ticker: str) -> str:
     return "stock_" + ticker.lower().replace(".", "_") + ".json"
 
@@ -1177,7 +1394,8 @@ def build_trees(ctx: Ctx) -> tuple[dict, list[dict]]:
     """返回 ({树: {相对路径: 文件}}, 被隐私闸拦下的清单)。图表序列出错的清单放在 ctx.chart_errors（只给导出日志）。"""
     research = {name: section_doc(ctx, sec) for sec, name in CARD_SECTIONS.items()} | {"veto_summary.json": veto_doc(ctx)}
     raw = {"judge": {"status.json": judge_status(ctx), "calendar.json": judge_calendar(ctx), "regime.json": judge_regime(ctx),
-                     "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx)},
+                     "paper_summary.json": judge_paper(ctx), "scoreboard.json": scoreboard(ctx), "reconcile_system.json": reconcile_system(ctx),
+                     "experiments.json": experiments_doc(ctx)},
            "research": research | stock_docs(ctx, research) | {"review.json": review_doc(ctx)},
            "ops": {"health.json": health(ctx), "ledger.json": ledger_doc(ctx)},          # ledger 在 research 之后生成：要带上白名单丢了什么
            "users/u01": {"today.json": users_today(ctx, research), "decisions.json": users_decisions(ctx)}}

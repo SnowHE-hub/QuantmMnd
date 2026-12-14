@@ -33,6 +33,19 @@ def pytest_sessionstart(session):
     shm_guard.sweep()
 
 
+@pytest.fixture(autouse=True)
+def _c15_empty_prereg_dir(monkeypatch, tmp_path_factory):
+    """C15（预登记 C15_experiments_page.md 事后改动 2）：导出的测试不读仓库里真实的预登记目录。
+    judge/experiments.json 指到一个空的临时目录，内容和条数不随真实预登记变；要测实验页的测试自己再指到造好的假目录。
+    只在导出模块已经加载时改，不替别的测试加载它。"""
+    import sys
+    b = sys.modules.get("quantmind.v2.mobile_export.build")
+    if b is not None:
+        d = tmp_path_factory.getbasetemp() / "c15_empty_prereg"
+        d.mkdir(exist_ok=True)
+        monkeypatch.setattr(b, "PREREG_DIR", d)
+
+
 @pytest.fixture
 def make_ref():
     """返回构造函数（测试里可以传 dividends 造除权事件）。"""
