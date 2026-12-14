@@ -1041,3 +1041,47 @@ python -c "from quantmind.v2.decision_ledger import privacy as p; s='<写法>'; 
   - 没有清理别人留下的 prunable worktree 记录；
   - 没有打开 `~/.local/share/quantmind/personal/`、U16 的结果、summary 和日志、holdout8、`llm_external/ledger`，扫描路径里都显式排除了；
   - 没有打印任何密钥。
+
+---
+
+> 代录说明：以下第五/六轮（R5 + R6 + R6b，2026-12-15）独立 Judge 复审记录原样代录自 `外援产出/QuantMind手机App_Judge_隐私闸29_20261116.md`。
+
+## 第五轮 / 第六轮（R5 + R6 + R6b）：P3-R4-1..6 修复（事后改动 35 / 35.1b / 35.1c / 35.2b / 35.3b）独立 Judge 复审（2026-12-15）
+
+> **最终裁决（R6b，2026-12-15）**：**PASS**（0 P0 / 0 P1 / 0 P2 / 0 P3；全部独立变异 100% 杀死；分支 `v2/privacy-r4-p3` HEAD = `673404ec`）
+
+### 一、提交链与预登记核验
+- **基线**：`v2/integration` `7787fa5a`（已顺序合入 C13–C17，全量回归 5510 passed）
+- **提交链（严格先预登记后代码，0 AI 署名）**：
+  1. `753327fd`：纯文档预登记 `docs/v2/prereg/D1_decision_ledger.md` 事后改动 35（对应 P3-R4-1..6）
+  2. `a12a7d7d`：纯文档预登记 35.1b（补对称 `日圆`/`美圓`）
+  3. `bc011c9a`：实现 P3-R4-1..5、单测与 `docs/v2/privacy_gate.md`（全量 V2 回归 `priv-r4-full`：**5620 passed, 2 skipped, 0 failed**）
+  4. `fe2e5832`：纯文档预登记 35.1c / 35.2b / 35.3b（对应独立 Judge R5 发现 `P2-B1`/`P2-B2`/`P3-B1..B3`）
+  5. `d8d553ef`：修复 R5 全部 P2 与 P3（定向 V2 隐私/网关/导出/助手/复盘回归：**3457 passed, 2 skipped, 0 failed**）
+  6. `673404ec`：补齐 R6 仅余 1 条 P3 断言（`P3-R6-B1`，杀死 `_TRAD` `圓`/`塊` 独立变异；`test_decision_ledger.py` **2453 passed**）
+- **Worktree 清理（P3-R4-6）**：已执行 `git worktree prune`，`git worktree list` 0 条 prunable 残留。
+- **Commit 哈希自检**：`find_violation({'code_version': '673404ec'})` 返回 `None`。
+
+### 二、R5 审计发现与 R6 / R6b 闭环
+- **[P2-B1]（已闭环）**：R5 对抗探针发现 `scrub()` 对 `_codes_before_magnitude`/`_nodot_amounts`/`_prefix_amounts` 仍用命中个数比较，导致 `²600519.SH 万元人民币，300750.Ｓ\u200bＺ 万元人民币`、`²600519.SH 百万元，300750.Ｓ\u200bＺ 百万元`、`²600519SH 万元人民币，300750Ｓ\u200bＺ 万元人民币` 泄露 `300750`。`d8d553ef` 彻底淘汰个数比较，统一核对五类代码-金额匹配在 `normalize` 与 `_norm_glued` 中命中的 6 位代码集合 `protected_codes`，R6 实测三例均输出 `〔已隐去〕` 且 `find_violation` 为 `None`。
+- **[P2-B2] & [P3-B2]（已闭环）**：R5 发现非紧贴后缀与前缀带变音字母（`600519.S\u0301H 元`、`600519.ŚH 元`、`金额 ŚH600519`、`600519.ŚH 万元`、`ŚH600519：万元`、`600519.ŚH1 EUR`）绕过 `big_numbers`/`amount_hit`/`scrub`。`d8d553ef` 在 `big_numbers()` 中接入 NFKD 去变音索引映射 `_norm_glued_with_map()`，R6 实测全部命中且 0 正常金融语料误杀。
+- **[P3-B3]（已闭环）**：按 35.2b 增补 `"仓"` 入 `_UNIT_TAIL_MORE_35_2`（共 30 词），P3-R4-2 列举的 14 个示例词（含 `600519.SH 元仓`/`圓倉`）全部拦截。
+- **[P3-B1] / [P3-R6-B1]（已闭环）**：`673404ec` 在 `test_p35_1c_trad_yuan_kuai_mapping_kills_mutation` 增加 `assert pv.big_numbers(s)` 及带括号繁简混写单位（`600519.SH（万圓）`、`600519.SH（万塊）` 等），R6b 实测 `B-M1a-yuan`、`B-M1a-kuai`、`B-M1a-both` 全部 **KILLED**。
+
+### 三、变异测试总表（R5 + R6 + R6b：全部 12/12 最终杀死）
+
+| 编号 | 变异内容 | 最终结果 |
+|---|---|---|
+| `B-M1a-yuan` | `privacy.py` 从 `_TRAD` 仅删 `圓→圆` | **KILLED**（R6b，5 failed） |
+| `B-M1a-kuai` | `privacy.py` 从 `_TRAD` 仅删 `塊→块` | **KILLED**（R6b，5 failed） |
+| `B-M1a-both` | `privacy.py` 从 `_TRAD` 同删 `圓→圆`、`塊→块` | **KILLED**（R6b，10 failed） |
+| `B-M1b` | `privacy.py` 从 `AMOUNT_RE` 删除 `圓`/`塊` | **KILLED**（R5，6 failed） |
+| `B-M2` | `privacy.py` 移除 `_UNIT_TAIL_MORE_35_2` | **KILLED**（R5，39 failed） |
+| `B-M3a` | `privacy.py` `scrub()` 退回计数比较 | **KILLED**（R5，4 failed） |
+| `B-M3b` | `privacy.py` `_norm_glued` 的 `NFKD` 改为 `NFKC` | **KILLED**（R5，5 failed） |
+| `B-M4` | `privacy.py` 移除 `_prefix_amounts` | **KILLED**（R5，6 failed） |
+| `B-M5` | `privacy.py` 从 `_BARE_SHARE` 移除 `張`（K06） | **KILLED**（R5，3 failed） |
+| `B-M6` | `privacy.py` 移除 `_NODOT` 前界 `./`（K10） | **KILLED**（R5，1 failed） |
+| `B-M-P2B1` | `privacy.py` 退回 `protected_codes` 全集合核对 | **KILLED**（R6，5 failed） |
+| `B-M-P2B2` | `privacy.py` 移除 `big_numbers` 的 `_norm_glued_with_map` 分支 | **KILLED**（R6，9 failed） |
+| `B-M-P3B3` | `privacy.py` 从 `_UNIT_TAIL_MORE_35_2` 移除 `"仓"` | **KILLED**（R6，4 failed） |
