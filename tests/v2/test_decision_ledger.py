@@ -3764,9 +3764,11 @@ def test_p35_k10_nodot_front_boundary_excludes_dot_and_slash():
 @pytest.mark.parametrize("s", [
     "600519.SH 万圓", "600519.SH 万塊", "600519.SH 千圓", "600519.SH 千塊",
     "600519.SH 亿圓", "600519.SH 亿塊",
+    "600519.SH（万圓）", "600519.SH（万塊）", "600519.SH（千圓）", "600519.SH（千塊）",
 ])
 def test_p35_1c_trad_yuan_kuai_mapping_kills_mutation(s):
-    """35.1c（Judge R5 P3-B1）：繁简混写单位必须经 _TRAD 的 圓→圆、塊→块 才能命中 _CN_UNITS。"""
+    """35.1c（Judge R5 P3-B1 / R6 P3-R6-B1）：繁简混写及带括号单位必须经 _TRAD 的 圓→圆、塊→块 才能命中 big_numbers 与 scrub。"""
+    assert pv.big_numbers(s), f"big_numbers missed: {s!r}"
     _blocks(s)
 
 
