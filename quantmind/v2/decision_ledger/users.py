@@ -47,6 +47,12 @@ BATCH_SAME = ("did", "fraction", "falsify", "falsify_code", "confidence", "note"
 VOID_REASON = "incomplete_batch"
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_BATCH = 999                                               # 键里的序号是三位
+# 事后改动 30（C13 持仓行为确认）：holdings_actions 页面的 pv: 条目，动作类型是“实际执行”
+ACTUAL_PAGE = "holdings_actions"
+ACT_TYPE = "实际执行"
+DERIVED = "由持仓变化推出"
+ACTUAL_DID = ("确认", "不是我做的")
+ACTUAL_EMPTY = ("fraction", "falsify", "falsify_code", "confidence")    # 30.3：这四项在“实际执行”的动作里一律为空
 
 
 class RefusedError(ValueError):
@@ -113,7 +119,7 @@ def resolve(main_rows: list[dict], view_rows: list[dict], item_id, ref_kind, ref
         ev = _view_by_ref(view_rows, ref)
         if not m or m.group(1) != ref or ev is None:
             raise RefusedError("账本里没有这张卡的这个版本。先同步，再记录。", "version")
-        return {"decision_date": ev["decision_date"], "items": [{"item_id": item_id}], "card": None, "section": None}
+        return {"decision_date": ev["decision_date"], "items": [{"item_id": item_id}], "card": None, "section": None, "page": ev.get("page")}
     ev = _freeze_by_ref(main_rows, ref)
     if ev is None or ev.get("shown_to_user") is False:        # W18.3：没有给用户看过的冻结事件，不能回执也不能记录
         raise RefusedError("账本里没有这张卡的这个版本。先同步，再记录。", "version")
@@ -188,17 +194,38 @@ def _find_seen(rows: list[dict], ref: str, item_id: str, card: str | None) -> in
     return None
 
 
+def actual_problem(page, act_type, derived, did, empty: dict) -> str | None:
+    """事后改动 30.4：动作和它指认的页面对不对得上。返回问题的固定说明；对得上返回 None。
+
+    页面是 holdings_actions：必须带 act_type、derived，did 只能是确认、不是我做的，四个字段为空。别的页面和冻结项：不许带这两个键，did 照旧。
+    """
+    if page == ACTUAL_PAGE:
+        if act_type != ACT_TYPE or derived != DERIVED:
+            return "持仓行为的条目要带动作类型“实际执行”和“由持仓变化推出”的标记"
+        if did not in ACTUAL_DID:
+            return "持仓行为的条目只能记确认或不是我做的"
+        if any(empty.get(k) is not None for k in ACTUAL_EMPTY):
+            return "持仓行为的条目不记比例、证伪条件和信心"
+        return None
+    if act_type is not None or derived is not None:
+        return "只有持仓行为的条目才有动作类型“实际执行”"
+    if did not in DID:
+        return "did 只能是照做、不照做、部分照做"
+    return None
+
+
 def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref, did, fraction=None, falsify=None, falsify_code=None,
                  confidence=None, note=None, client, main_rows: list[dict], view_rows: list[dict],
-                 clock: Callable[[], datetime] = utcnow) -> tuple[list[dict], bool]:
+                 clock: Callable[[], datetime] = utcnow, act_type=None, derived=None) -> tuple[list[dict], bool]:
     """写一条动作，或把合并卡展开成一批。返回 (写下的事件, 是不是重放)。
 
     view_ref 为 None 只给命令行用（W10）：没有所见版本，没有回执，不能对合并卡操作。
     同一个幂等编号重放：返回第一次写下的事件，不写第二次（W4）。
+    act_type、derived：只给持仓行为的条目（事后改动 30），别的条目不许带；不带时事件里没有这两个键，与以前逐字节相同。
     """
     if not isinstance(idem, str) or not IDEM_RE.match(idem):
         raise RefusedError("幂等编号要是 32 位小写十六进制", "format")
-    if did not in DID:
+    if did not in DID and not (act_type is not None and did in ACTUAL_DID):
         raise RefusedError("did 只能是照做、不照做、部分照做", "format")
     if fraction is not None and (did != "部分照做" or isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction < 1):
         raise RefusedError("fraction 只用于部分照做，取值在 0 和 1 之间", "format")
@@ -221,6 +248,10 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
             raise RefusedError("卡片编号或所见版本的格式不对", "format")
         t = resolve(main_rows, view_rows, item_id, view_ref["ref_kind"], view_ref["ref"])
         ref = view_ref["ref"]
+    bad = actual_problem(t.get("page"), act_type, derived, did,
+                         {"fraction": fraction, "falsify": falsify, "falsify_code": falsify_code, "confidence": confidence})
+    if bad:
+        raise RefusedError(bad, "actual")
     d = t["decision_date"]
     deadline = iso(close_of(next_session_for(d, t.get("next_session"), cal)))
     _prepare(root)
@@ -244,6 +275,8 @@ def write_action(root: Path, uid: str, cal: Calendar, *, idem, item_id, view_ref
               "seen_seq": seen, "confidence": confidence, "client": client, "falsify_code": falsify_code}
         if batch:
             ev["batch"] = {"id": idem, "n": len(items), "i": i}
+        if act_type is not None:                              # 事后改动 30.2：只在持仓行为的动作里有这两个键
+            ev["act_type"], ev["derived"] = act_type, derived
         events.append(ev)
     try:
         return chain.append_many(events), False               # 同一把锁内：要么全写，要么一条不写
@@ -584,7 +617,7 @@ def _resolve_without_ref(main_rows: list[dict], view_rows: list[dict], item_id) 
         ev = _view_by_ref(view_rows, m.group(1))
         if ev is None:
             raise RefusedError("页面旁路链里没有这个编号", "version")
-        return {"decision_date": ev["decision_date"], "items": [{"item_id": item_id}], "card": None, "section": None}
+        return {"decision_date": ev["decision_date"], "items": [{"item_id": item_id}], "card": None, "section": None, "page": ev.get("page")}
     for r in main_rows:
         if r.get("kind") == "freeze" and r.get("status") == "ok":
             hit = [it for it in r.get("items") or [] if it.get("item_id") == item_id]
@@ -631,6 +664,16 @@ def verify_user(root: Path, uid: str, cal: Calendar | None, *, main_rows: list[d
                     errors.append(f"{where}：动作的决策日与所见版本的不一致")
             except RefusedError:
                 errors.append(f"{where}：动作的所见版本在账本里找不到，或条目不属于它")
+        page = None
+        if vr is not None and isinstance(vr, dict) and vr.get("ref_kind") == "view" and isinstance(vr.get("ref"), str):
+            ev = _view_by_ref(view_rows, vr["ref"])
+            page = ev.get("page") if ev is not None else None
+        elif vr is None and isinstance(r.get("item_id"), str) and PV_RE.match(r["item_id"]):
+            ev = _view_by_ref(view_rows, PV_RE.match(r["item_id"]).group(1))
+            page = ev.get("page") if ev is not None else None
+        bad = actual_problem(page, r.get("act_type"), r.get("derived"), r.get("did"), r)      # 事后改动 30.4：校验时按同一条规则复核
+        if bad:
+            errors.append(f"{where}：{bad}")
         ss = r.get("seen_seq")
         if ss is not None:                                    # W5 第 3 条，按 W13.2 放宽到卡片级
             s = by_seq.get(ss)

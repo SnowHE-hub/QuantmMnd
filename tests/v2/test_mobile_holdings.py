@@ -493,7 +493,7 @@ def test_views_summary_counts_batch_events_apart(tmp_path):
     s = vw.summary(c.read(), cal)
     assert s["n_views"] == 4 and s["by_page"] == {"diagnosis": 1, "diagnosis_ratio": 2, "premarket": 1}
     assert (s["before_result_visible"], s["after_result_visible"], s["batch_views"]) == (1, 1, 2)      # 前、后只数接口页面
-    assert vw.BATCH_PAGES == ("diagnosis_ratio",) and "diagnosis_ratio" not in vw.PAGES
+    assert vw.BATCH_PAGES == ("diagnosis_ratio", "holdings_actions") and not set(vw.BATCH_PAGES) & set(vw.PAGES)      # 后者：D1 事后改动 30.1
 
 
 def test_only_the_task_touches_the_holdings_store():

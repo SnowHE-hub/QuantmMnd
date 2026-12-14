@@ -7,6 +7,10 @@
 在比例版之后、写事件之前算好并检查金额版，
 写事件前做事件的结构断言和按数值的边界断言，比例版发布之后再写金额版（补齐到定长）。金额版只写内存文件系统，
 不进账本、不进比例版、不进标准输出和 last_run.json；写失败、开关关掉时连临时文件一起删。
+
+持仓行为（C13，预登记 C13_holdings_actions.md、D1 事后改动 30）：第四个开关打开时，在比例版和金额版都写完之后，
+由持仓库 d-1 → d 的股数变化推出买入、卖出、未动，写 holdings_actions 事件和 actions.json。这一步出任何错，
+actions.json 写成 failed，比例版、金额版不受影响。开关关着时先删掉上一次留下的 actions.json，其余逐字节同以前。
 """
 from __future__ import annotations
 
@@ -24,19 +28,22 @@ from quantmind.v2.decision_ledger import views as vw
 from quantmind.v2.decision_ledger.chain import DuplicateKeyError
 from quantmind.v2.decision_ledger.timing import iso, utcnow
 from quantmind.v2.memfs import on_memory_fs, under_personal
-from quantmind.v2.mobile_holdings import amounts, ratio
+from quantmind.v2.mobile_holdings import actions, amounts, ratio
 
 ENV_SWITCH = "QM_MOBILE_HOLDINGS"
 ENV_OUT = "QM_MOBILE_HOLDINGS_DIR"
 ENV_ACCOUNT = "QM_MOBILE_HOLDINGS_ACCOUNT"
 ENV_AMOUNTS = "QM_MOBILE_HOLDINGS_AMOUNTS"            # 金额版（C12，裁决补充 D3'，预登记 W23）：默认关闭
+ENV_ACTIONS = "QM_MOBILE_HOLDINGS_ACTIONS"            # 持仓行为（C13，D1 事后改动 30）：默认关闭
 OWNER = "u01"
 FILE = "holdings_ratio.json"
 AMOUNTS_FILE = "holdings_amounts.json"
+ACTIONS_FILE = "actions.json"
 PAGE = "diagnosis_ratio"
 SCHEMA_VERSION = 1
 SOURCE = "站长持仓的一次性任务（比例版，字段白名单 " + ratio.WHITELIST + "）"
 AMOUNTS_SOURCE = "站长持仓的一次性任务（金额版，" + amounts.FORMAT + "）"
+ACTIONS_SOURCE = "站长持仓的一次性任务（持仓行为，" + actions.FORMAT + "）"
 NO_DB = "本机持仓库尚未创建，或里面还没有账户"
 AMOUNTS_FAILED = "金额版没有通过检查，这一版不发金额；比例版照常"
 NODUMP_FAILED = "这台电脑没能关掉任务进程的内存转储，这一版不发金额；比例版照常"
@@ -54,6 +61,10 @@ def enabled(env=os.environ) -> bool:
 
 def amounts_enabled(env=os.environ) -> bool:
     return env.get(ENV_AMOUNTS) == "1"
+
+
+def actions_enabled(env=os.environ) -> bool:
+    return env.get(ENV_ACTIONS) == "1"
 
 
 def out_root(env=os.environ) -> Path:
@@ -112,18 +123,19 @@ def _write(d: Path, name: str, data: bytes) -> None:
         raise
 
 
-def _clean_amounts(d: Path, *, keep_file: bool) -> str | None:
+def _clean_amounts(d: Path, *, keep_file: bool, name: str = AMOUNTS_FILE) -> str | None:
     """删掉金额版写到一半留下的临时文件；keep_file 为假（开关没开）时连金额版本身一起删（W23.1 第 2 条）。
+    持仓行为的 actions.json 用同一个做法（name 换成它，C13）。
 
     删不掉（那个名字是目录、没有权限）不抛：返回第一个异常的类型，由调用方记进状态行。
     """
     err = None
     try:
-        names = [p.name for p in d.iterdir() if p.name.startswith(f".{AMOUNTS_FILE}.") and p.name.endswith(".tmp")]
+        names = [p.name for p in d.iterdir() if p.name.startswith(f".{name}.") and p.name.endswith(".tmp")]
     except OSError as e:
         names, err = [], type(e).__name__
     if not keep_file:
-        names.append(AMOUNTS_FILE)
+        names.append(name)
     for n in names:
         try:
             os.unlink(d / n)
@@ -139,14 +151,15 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
-def check_event(event: dict | None) -> None:
-    """将要写进账本的事件的结构断言（W23.1 第 3 条）：键恰好那五个，每个的形状固定，key 由其余字段拼成。事件里没有能放金额的地方。"""
+def check_event(event: dict | None, page: str = PAGE) -> None:
+    """将要写进账本的事件的结构断言（W23.1 第 3 条）：键恰好那五个，每个的形状固定，key 由其余字段拼成。事件里没有能放金额的地方。
+    page：比例版是 diagnosis_ratio，持仓行为是 holdings_actions（D1 事后改动 30.1）。"""
     if event is None:
         return
-    ok = (isinstance(event, dict) and tuple(event) == EVENT_KEYS and event["kind"] == "view" and event["page"] == PAGE
+    ok = (isinstance(event, dict) and tuple(event) == EVENT_KEYS and event["kind"] == "view" and event["page"] == page
           and isinstance(event["decision_date"], str) and _DATE.match(event["decision_date"]) is not None
           and isinstance(event["digest"], str) and _HEX64.match(event["digest"]) is not None
-          and event["key"] == f"view:{PAGE}:{event['decision_date']}:{event['digest']}")
+          and event["key"] == f"view:{page}:{event['decision_date']}:{event['digest']}")
     if not ok:
         raise amounts.AmountsError("将要写进账本的事件形状不对，整次不写")
 
@@ -227,6 +240,54 @@ def build(page: dict, now: datetime, *, with_event: bool, guard: amounts.Secrets
     return doc
 
 
+def build_actions_doc(page: dict, now: datetime, *, with_event: bool, guard: amounts.Secrets | None = None) -> dict:
+    """持仓行为页面 → 要下发的 actions.json 内容（C13）。with_event 为真、并且有买卖条目时写 holdings_actions 事件、给条目加编号。
+
+    写事件之前：事件的结构断言；guard 不为空（金额版开着）时再对事件做按数值的边界断言。页面本身不按数值比：
+    页面里唯一的数是未动的只数，形状由 actions.check_page 钉死（预登记 C13 第 3.3 节）。
+    """
+    actions.check_page(page)
+    body = vw.page_bytes(page)
+    view, items, event = None, [], None
+    if with_event and page["actions"]:
+        salt = vw.load_salt(create=True)
+        digest = vw.page_digest(salt, body)
+        items = [{"ticker": r["ticker"], "decision_item_id": vw.row_id(salt, digest, body, r["ticker"], r["action"])} for r in page["actions"]]
+        event = {"kind": "view", "key": f"view:{actions.PAGE}:{page['as_of']}:{digest}", "page": actions.PAGE, "decision_date": page["as_of"],
+                 "digest": digest}
+        view = {"page": actions.PAGE, "decision_date": page["as_of"], "digest": digest}
+    notes = []
+    if not page["actions"]:
+        notes.append("昨天没有买卖")
+    elif view is None:
+        notes.append("旁路事件的开关没有打开：这一版没有事件，这些条目不能记录")
+    doc = envelope("ok", now, as_of=page["as_of"], source=ACTIONS_SOURCE, data={
+        "page": page, "page_raw": body.decode("utf-8"), "view": view, "items": items, "recordable": view is not None, "notes": notes})
+    check_event(event, actions.PAGE)
+    if guard:
+        amounts.assert_absent(event, guard)                               # 金额不进事件（没有任何豁免）
+    if event is not None:
+        with contextlib.suppress(DuplicateKeyError):                      # 同一版本只记第一次
+            vw.view_chain().append(event)
+    return doc
+
+
+def build_actions(store, account: str | None, d: str | None, now: datetime, guard: amounts.Secrets | None = None) -> tuple[dict, str | None]:
+    """actions.json 的内容和失败时的异常类型。出错不拖累比例版：这一版的持仓行为是 failed（预登记 C13 第 3.3 节）。"""
+    if account is None:
+        return envelope("missing", now, reason=NO_DB, source=ACTIONS_SOURCE), None
+    try:
+        page = actions.build_page(store, account, d)
+    except actions.NoPrevDayError:
+        return envelope("no_prev", now, as_of=d, reason=actions.NO_PREV, source=ACTIONS_SOURCE), None
+    except Exception as e:  # noqa: BLE001  只留类型：消息里可能带持仓内容
+        return envelope("failed", now, as_of=d, reason=actions.FAILED, source=ACTIONS_SOURCE), type(e).__name__
+    try:
+        return build_actions_doc(page, now, with_event=vw.enabled(), guard=guard), None
+    except Exception as e:  # noqa: BLE001
+        return envelope("failed", now, as_of=d, reason=actions.FAILED, source=ACTIONS_SOURCE), type(e).__name__
+
+
 def build_amounts(diag: dict, page: dict, now: datetime) -> tuple[dict, str | None]:
     """金额版的文件内容和失败时的异常类型。金额版出错不拖累比例版：这一版的金额版是 failed，比例版照常（docs 9.5）。"""
     try:
@@ -247,12 +308,14 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
     now = clock()
     with_amounts = amounts_enabled(env)
     cleanup_err = _clean_amounts(d, keep_file=with_amounts)              # 临时文件每次都清；开关关了连金额版一起删（docs 9.1）
+    with_actions = actions_enabled(env)
+    actions_cleanup = _clean_amounts(d, keep_file=with_actions, name=ACTIONS_FILE)      # 持仓行为同样（C13）
     # 是否产出金额在打开持仓库之前就定下（W23.3 第 4 条）：进程不可转储才产出（W23.1 第 1 条）。定为不产出之后，金额版一律 failed
     produce = with_amounts and _harden()
     try:
         store = (open_store or _open_store)()
         acct = pick_account(store, account or env.get(ENV_ACCOUNT)) if store is not None else None
-        adoc, aerr, guard = None, None, None
+        adoc, aerr, guard, as_of = None, None, None, None
         if acct is None:
             doc = envelope("missing", now, reason=NO_DB)
             if produce:
@@ -270,6 +333,7 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
                     adoc, aerr = envelope("failed", now, as_of=page["as_of"], reason=NODUMP_FAILED, source=AMOUNTS_SOURCE), "CoreDumpable"
                 guard = amounts.secrets(adoc["data"], diag)              # 金额版没有产出时，诊断结果里的原值照样要守
             doc = build(page, now, with_event=vw.enabled(), guard=guard)
+            as_of = page["as_of"]
         data = _dump(doc)
         _write(d, FILE, data)
         st = {"status": doc["status"], "published": True, "as_of": doc["as_of"], "sha256": hashlib.sha256(data).hexdigest()}
@@ -283,6 +347,17 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
             st["amounts"] = adoc["status"]
             if aerr:
                 st["amounts_error"] = aerr
+        if with_actions:                                                  # 持仓行为（C13）：比例版、金额版都写完之后才做
+            xdoc, xerr = build_actions(store, acct, as_of, now, guard)
+            try:
+                _write(d, ACTIONS_FILE, _dump(xdoc))
+            except OSError as e:                                          # 写不成就删掉旧的，不留下对不上的一版
+                with contextlib.suppress(OSError):
+                    os.unlink(d / ACTIONS_FILE)
+                xdoc, xerr = {"status": "failed"}, type(e).__name__
+            st["actions"] = xdoc["status"]
+            if xerr:
+                st["actions_error"] = xerr
         rc = RC_OK
     except TaskError as e:
         st, rc = {"status": "refused", "published": False, "reason": str(e)}, RC_CONFIG
@@ -290,6 +365,8 @@ def run(*, env=os.environ, clock: Callable[[], datetime] = utcnow, open_store=No
         st, rc = {"status": "failed", "published": False, "error": type(e).__name__}, RC_FAILED
     if cleanup_err:
         st["amounts_cleanup"] = cleanup_err
+    if actions_cleanup:
+        st["actions_cleanup"] = actions_cleanup
     with contextlib.suppress(OSError):
         _write(d, "last_run.json", _dump({"at": iso(now), "rc": rc, **st}))
     return rc, st

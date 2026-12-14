@@ -53,7 +53,8 @@ CLIENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,20}$")
 DEVICE_RE = re.compile(r"^d[0-9a-f]{12}$")
 CARD_RE = re.compile(r"^card:(\d{4}-\d{2}-\d{2}):([a-z_]+)$")
 G = r"/m/v1/sync/g/(?P<date>\d{4}-\d{2}-\d{2})/(?P<gen>\d{8}T\d{6}Z(?:-\d{1,3})?)"
-ACTION_KEYS = frozenset({"idem", "item_id", "view_ref", "did", "fraction", "falsify_code", "falsify", "confidence", "note", "client"})
+ACTION_KEYS = frozenset({"idem", "item_id", "view_ref", "did", "fraction", "falsify_code", "falsify", "confidence", "note", "client",
+                         "act_type", "derived"})                 # 后两项：C13 持仓行为确认（D1 事后改动 30.5），只在用户链模式下收
 SEEN_KEYS = frozenset({"ref_kind", "ref", "item_id", "client"})
 USER_CHAIN_BROKEN = "你的记录链现在读不了，没有写入。要在电脑上处理之后再记。"
 TEXT_REFUSED = "备注或证伪条件里有金额、股数或资金规模样式的内容，账本不存这些；没有写入。"
@@ -140,6 +141,7 @@ def check_dir(name: str, d) -> None:
 PERSONAL_PREFIX = str(Path.home() / ".local/share/quantmind")
 HOLDINGS_FILE = "holdings_ratio.json"
 AMOUNTS_FILE = "holdings_amounts.json"                   # 金额版（C12，裁决补充 D3'）：与比例版同一个目录，同样只在内存文件系统上
+ACTIONS_FILE = "actions.json"                            # 持仓行为（C13，D1 事后改动 30.5）：与比例版同一个目录，同样只在内存文件系统上
 CAPABILITIES = "holdings_amounts=ha-1"                   # 能力标记：这个网关有金额版路由。有没有金额看那条路由的 status
 SIZE_HIDDEN_ROUTES = frozenset({"me/holdings_amounts"})  # 审计日志里不记字节数的路由：金额版的长度随金额的位数变
 core_dumps_off = nodump.is_off                           # 金额路由每次核对本进程不可转储（W23.1 第 1 条）；测试里换成假的
@@ -251,6 +253,7 @@ class Gateway:
             ("GET", re.compile(r"^/m/v1/me/chain/head$"), "me/chain/head", self.h_head, "me"),
             ("GET", re.compile(r"^/m/v1/me/holdings_ratio\.json$"), "me/holdings_ratio", self.h_holdings, "me"),
             ("GET", re.compile(r"^/m/v1/me/holdings_amounts\.json$"), "me/holdings_amounts", self.h_amounts, "me"),
+            ("GET", re.compile(r"^/m/v1/me/holdings_actions\.json$"), "me/holdings_actions", self.h_actions, "me"),
             ("POST", re.compile(r"^/m/v1/owner/devices/(?P<device>d[0-9a-f]{12})/revoke$"), "owner/devices/revoke", self.h_revoke, "owner"),
         ]
 
@@ -439,6 +442,12 @@ class Gateway:
         return self._memfs_file(dev, now, AMOUNTS_FILE, "持仓金额版", "这台电脑没有配置持仓目录",
                                 "持仓金额版还没有生成：金额版的开关没开、任务没有跑成，或电脑重启后还没有重新生成", need_nodump=True)
 
+    def h_actions(self, req, now, dev, m) -> Response:
+        """站长的持仓行为（C13，D1 事后改动 30.5）：由持仓库 d-1 → d 的股数变化推出的买入、卖出。与比例版同一个目录、同样的规矩：
+        原样读出，不算、不改、不缓存；只给站长。文件里没有股数、金额、成本和变化幅度。"""
+        return self._memfs_file(dev, now, ACTIONS_FILE, "持仓行为", "这台电脑没有配置持仓目录",
+                                "持仓行为还没有生成：持仓行为的开关没开、任务没有跑成，或电脑重启后还没有重新生成")
+
     def _memfs_file(self, dev: dict, now: datetime, name: str, what: str, unconfigured: str, absent: str, *, need_nodump: bool = False) -> Response:
         """内存文件系统上的一个文件，原样发出。不满足任何一条规矩就是 200 加 missing，不发内容。
 
@@ -620,6 +629,9 @@ class Gateway:
             return self._action_w(b, now, dev)
         if dev["role"] != "owner":
             raise RejectError(403, "成员的记录要等按用户分链启用之后才开放", "forbidden")
+        if b.get("act_type") is not None or b.get("derived") is not None:
+            # 退路模式本来就不收个人持仓的行；持仓行为确认在检查 did 之前就拒绝（D1 事后改动 30.5）
+            raise RejectError(422, "持仓行为确认要等按用户分链启用之后才能在手机上记录", "not_yet")
         idem, did, frac = b.get("idem"), b.get("did"), b.get("fraction")
         if not isinstance(idem, str) or not IDEM_RE.match(idem):
             raise RejectError(422, "幂等编号要是 32 位小写十六进制", "idem_format")
@@ -736,7 +748,8 @@ class Gateway:
                 recs, replay = us.write_action(
                     self.cfg.ledger_dir, dev["uid"], cal, idem=b.get("idem"), item_id=b.get("item_id"), view_ref=b.get("view_ref"), did=b.get("did"),
                     fraction=b.get("fraction"), falsify=b.get("falsify"), falsify_code=b.get("falsify_code"), confidence=b.get("confidence"),
-                    note=b.get("note"), client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock)
+                    note=b.get("note"), client=b.get("client"), main_rows=main, view_rows=views, clock=self.cfg.clock,
+                    act_type=b.get("act_type"), derived=b.get("derived"))
         except PrivacyError as e:
             raise RejectError(422, TEXT_REFUSED, "text") from e
         except us.RefusedError as e:

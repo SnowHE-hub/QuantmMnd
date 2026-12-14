@@ -30,13 +30,14 @@
 | `GET /m/v1/me/chain/head` | 站长、成员 | 主链链头，给手机做链外锚 |
 | `GET /m/v1/me/holdings_ratio.json` | 站长 | 站长持仓的比例版（APP-B5）。文件在电脑的内存文件系统上，由一次性任务写；网关原样读出。形状见 6.4 节 |
 | `GET /m/v1/me/holdings_amounts.json` | 站长 | 站长持仓的金额版（C12，裁决补充 D3'）。与比例版并存，同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.5 节 |
+| `GET /m/v1/me/holdings_actions.json` | 站长 | 持仓行为（C13）：由持仓库前一交易日到决策日的股数变化推出的买入、卖出。同样在内存文件系统上、由同一个任务写、网关原样读出。见 6.6 节 |
 | `POST /m/v1/owner/devices/<设备>/revoke` | 站长 | 吊销一台设备 |
 
 - **读快照固定在一代上。** 路径里带着代的编号，文件从 `_gen/<数据日>/<代>/` 取，不经过会被替换的数据日链接。手机一次同步先读 `sync/latest`，之后全程用同一个代。重新导出之后，旧的代仍然给出旧的字节，不会半新半旧。
 - **原始字节。** 文件原样发出，不解析、不重新序列化，响应头 `X-QM-Sha256` 是它的哈希。手机要原样保存。
 - **“我的”那棵树没有用户参数。** 路径写的是 `me`，网关换成已验证设备的用户。成员请求 `me/today.json` 拿到的是自己的（现在没有，所以是 404），构造不出“读站长的”请求。
 - `index.json` 只给站长：它列着 `ops/` 和每个用户树的哈希。成员从各棵树的 `manifest.json` 起校验。
-- 持仓只有两条路由：比例版 `me/holdings_ratio.json`（APP-B5）和金额版 `me/holdings_amounts.json`（C12，裁决补充 D3' 取代 D3）。`owner/holdings/*` 一条都没有，请求它们仍是 404。
+- 持仓只有三条路由：比例版 `me/holdings_ratio.json`（APP-B5）、金额版 `me/holdings_amounts.json`（C12，裁决补充 D3' 取代 D3）和持仓行为 `me/holdings_actions.json`（C13）。`owner/holdings/*` 一条都没有，请求它们仍是 404。
 - **能力标记**（C12）：通过了设备签名的每个响应都带响应头 `X-QM-Capabilities: holdings_amounts=ha-1`，意思是“这个网关有金额版这条路由，认得 `ha-1`”。**它不说明现在有没有金额**：有没有看金额版路由的 `status`（6.5 节）。没有通过签名的响应（401、门禁 404、未认证时的路由 404）不带这个头，不让没配对的人认出网关的版本。旧客户端不读这个头，不受影响。新客户端看不到这个头，或金额版路由回答 404 `no_route`，就当作“这个网关没有金额”，只显示比例版。
 
 ### 2.1 被拒的代号（`code`）
@@ -74,7 +75,8 @@
 | `version` | 422 | 账本里没有这张卡的这个版本（先同步再记）；条目不属于那条冻结事件；没有给用户看过的冻结事件 |
 | `card` | 422 | 这一段没有合并卡 |
 | `empty_card` | 422 | 合并卡没有条目，不可记录 |
-| `not_yet` | 422 | 个人持仓的行本阶段还不能在手机上记录 |
+| `not_yet` | 422 | 个人持仓的行本阶段还不能在手机上记录；退路模式下带 `act_type` 的持仓行为确认（C13）同样回这个 |
+| `actual` | 422 | 用户链模式：持仓行为的条目没带“实际执行”和“由持仓变化推出”，`did` 不是确认、不是我做的，或带了比例、证伪、信心；别的条目带了 `act_type`（D1 事后改动 30.4） |
 | `idem` | 409 | 同一个幂等编号对应了不同的内容 |
 | `incomplete_batch` | 409 | 用户链上这个编号的批没有写完（W18.2），不能用原编号重放；换新编号 |
 | `voided` | 409 | 这个编号的批已经作废（W18.2）；换新编号 |
@@ -319,6 +321,21 @@ Judge 的 `probe_mem.py` 我没有原样重跑：它的夹具用的是导出里�
 - **隐私边界**（逐条对应的测试见《站长持仓的比例版》9.7 节）：金额不进账本、比例版、快照、推送、网关的审计日志（这条路由的 `bytes` 记为空）、4xx 和 5xx 的 body、HTTP 服务的错误输出、任务的标准输出和 `last_run.json`、磁盘上的任何文件。
 - **定长**：任务把文件补空格到 `1024 + 192 × 行数` 字节，响应长度只反映行数，不反映金额的位数（《站长持仓的比例版》9.3 节）。
 - **已知限制**：内存文件系统的页可能被换出到本机交换文件。
+
+### 6.6 `users/u01/actions.json`（持仓行为，只在内存文件系统里；C13）
+
+依据《C13–C17 开发规格与主控裁定 20261212》C13 节、《主控裁决补充》D13；设计和测试清单见预登记 `docs/v2/prereg/C13_holdings_actions.md`，账本一侧见 D1 事后改动 30。
+
+- **在哪里**：`<QM_MOBILE_HOLDINGS_DIR>/users/u01/actions.json`，与比例版同一个目录，目录 700、文件 600。只在第四个开关 `QM_MOBILE_HOLDINGS_ACTIONS=1` 时由一次性任务写出（《站长持仓的比例版》第 10 节）。
+- **怎么取**：`GET /m/v1/me/holdings_actions.json`，要签名，只给站长；成员 403。原始字节、`X-QM-Sha256`、`Cache-Control: no-store`；文件属性的要求、逐段不跟符号链接、按文件描述符核对，都与比例版路由相同。没有的时候 200，`{"status": "missing", "reason": "…", "data": null}`（没有配置；还没有生成：开关没开、任务没跑成、电脑重启后还没重新生成；文件属性不对）。
+- **形状**：外层与比例版相同（`schema_version, status, reason, as_of, generated_at, source, data`），`status` 是 `ok`、`no_prev`（持仓库没有前一交易日的数据，`reason` 是“还没有前一天的持仓，明天开始自动推出”）、`missing`（持仓库还没有建或没有账户）、`failed`（推出或检查出错，比例版照常）。`data` 是 `page`、`page_raw`、`view`、`items[]`、`recordable`、`notes[]`，含义与 6.4 节相同；`view.page` 是 `holdings_actions`。
+  - `page` 的键恰好是 `as_of, prev_date, format（act-1）, actions[], unchanged`；`actions[]` 每条恰好是 `ticker, name, action（买入或卖出）, decision_date（等于 as_of）, basis（“持仓库 <prev_date> → <as_of> 的股数变化方向”）`；未动的不出条目，只在 `unchanged` 里计只数。
+  - **没有股数、金额、成本、价格、变化幅度，也不分新建、加仓、清仓、减仓。** 页面里唯一的数是未动的只数。
+- **记录**：动作请求的 `item_id` 是 `decision_item_id`，`view_ref` 是 `{"ref_kind": "view", "ref": "<digest 的前 16 位>"}`，`did` 是 `确认` 或 `不是我做的`，另带 `act_type: "实际执行"`、`derived: "由持仓变化推出"`，`note` 可选（一句理由，过隐私闸：有金额、股数、资金规模样式的回 422 `text`）。`fraction`、`falsify_code`、`falsify`、`confidence` 不带。
+  - 只在用户链模式（`QM_DECISION_USER_CHAIN=1`）下写入用户自己的链；退路模式下带 `act_type` 的请求回 422 `not_yet`。
+  - 这一页的条目不带 `act_type`，或 `act_type` 用在别的条目上，回 422 `actual`。
+  - 不带这两个新字段的旧请求，写出的事件与以前逐字节相同。
+- 能力标记 `X-QM-Capabilities` 不变：客户端按这条路由的 404 `no_route` 判断网关有没有持仓行为。
 
 ## 7. 契约测试的状态
 
