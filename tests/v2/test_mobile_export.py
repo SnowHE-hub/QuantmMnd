@@ -304,8 +304,8 @@ def test_three_trees_and_hashes_recompute_independently(world):
             n += 1
         assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == man["tree_sha256"] == index["trees"][t]["tree_sha256"]
         assert {f["path"] for f in man["files"]} == {p.name for p in (root / t).iterdir()} - {"manifest.json"}
-    assert n == res["n_files"] == 20          # C15 起 judge/ 多一份 experiments.json
-    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 20, "data_date": D, "content_key": index["content_key"]}
+    assert n == res["n_files"] == 21          # C15 起 judge/ 多一份 experiments.json；C16 再多一份 arena.json
+    assert core.verify_snapshot(root) == {"ok": True, "errors": [], "n_files": 21, "data_date": D, "content_key": index["content_key"]}
 
 
 def test_verify_catches_tamper_missing_and_extra_files(world, tmp_path):
@@ -331,7 +331,7 @@ def test_same_clock_same_bytes(world, tmp_path):
     other = src.Paths(**{**world.__dict__, "out_root": tmp_path / "second/snapshots"})
     export(other)
     a, b = all_bytes((world.out_root / D).resolve()), all_bytes((other.out_root / D).resolve())
-    assert a == b and len(a) == 25          # C15：+ judge/experiments.json
+    assert a == b and len(a) == 26          # C15：+ judge/experiments.json；C16：+ judge/arena.json
 
 
 # ---------------------------------------------------------------------------- 通用状态字段
@@ -354,7 +354,7 @@ def test_every_file_has_the_contract_envelope(world):
 
 def test_fresh_day_contents(world):
     res = export(world)
-    assert res["statuses"] == {"ok": 18, "missing": 2} and res["not_ok"] == ["research/brain.json:missing", "research/review.json:missing"]
+    assert res["statuses"] == {"ok": 18, "missing": 3} and res["not_ok"] == ["judge/arena.json:missing", "research/brain.json:missing", "research/review.json:missing"]
     st = doc(world, "judge/status.json")["data"]
     assert st["data_through"] == D and st["updated"] is True and st["next_session"] == NEXT
     assert st["result_visible_at"] == "2026-11-09T09:25:00.000000+08:00" and st["act_deadline"] == "2026-11-09T15:00:00.000000+08:00"
@@ -470,7 +470,7 @@ def test_nothing_frozen_yet(tmp_path):
     assert td["status"] == "ok" and td["data"]["items"] == {} and td["data"]["empty_reasons"]
     s = steps(w)
     assert s["ledger_freeze"]["status"] == "missing" and s["ledger_chain"]["status"] == "missing"
-    assert res["statuses"]["missing"] == 7 and doc(w, "judge/status.json")["status"] == "ok"
+    assert res["statuses"]["missing"] == 8 and doc(w, "judge/status.json")["status"] == "ok"          # C16：+ judge/arena.json（合成世界里没有 arena 目录）
 
 
 def test_ledger_frozen_for_an_older_day_only(world):
@@ -593,7 +593,7 @@ def test_data_date_defaults_to_last_done_not_last_line(world):
 def test_stale_when_data_date_is_behind(world):
     res = export(world, now=LATER)
     assert res["data_date"] == D and res["expected_data_date"] == "2026-11-10"
-    assert res["statuses"] == {"stale": 14, "ok": 4, "missing": 2}          # C15：experiments.json 同记分牌，as_of 写应到日
+    assert res["statuses"] == {"stale": 14, "ok": 4, "missing": 3}          # C15：experiments.json 同记分牌，as_of 写应到日
     cal = doc(world, "judge/calendar.json")                 # 日历没有陈旧这回事（Judge A20）
     assert cal["status"] == "ok" and cal["as_of"] == "2026-11-10" and cal["labels"] == []
     for rel in ("judge/status.json", "judge/regime.json", "judge/paper_summary.json", "research/candidates.json",
@@ -741,7 +741,7 @@ def test_canary_appears_zero_times_in_any_exported_file(world, tmp_path):
     shutil.rmtree(world.data_root / "v2/paper_control" / D)
     export(world, now=datetime(2026, 11, 6, 19, 0, tzinfo=UTC))
     files = all_bytes(world.out_root)
-    assert len(files) == 3 * 25 + 1          # C15：每代多一份 judge/experiments.json
+    assert len(files) == 3 * 26 + 1          # C15、C16：每代多一份 judge/experiments.json、judge/arena.json
     for name, b in files.items():
         for c in CANARY:
             assert c.encode() not in b, f"{name} 里出现了金丝雀 {c}"
@@ -1520,7 +1520,7 @@ def test_permissions_are_700_and_600(world):
     for d_ in dirs:
         assert d_.stat().st_mode & 0o777 == 0o700, d_
     files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
-    assert len(files) == 26          # C15：+ judge/experiments.json
+    assert len(files) == 27          # C15：+ judge/experiments.json；C16：+ judge/arena.json
     for f in files:
         assert f.stat().st_mode & 0o777 == 0o600, f
 
@@ -1745,8 +1745,8 @@ def test_b5_files_are_in_the_trees_with_names_the_gateway_accepts(world):
     for t in ("judge", "research"):
         for p in (root / t).glob("*.json"):
             assert re.fullmatch(r"manifest|[a-z0-9_]{1,40}", p.stem), p.name        # 网关的文件名规则（mobile_gw/app.py 的 sync/g/file）
-    assert res["statuses"] == {"ok": 18, "missing": 2}
-    assert sorted(res["not_ok"]) == ["research/brain.json:missing", "research/review.json:missing"]
+    assert res["statuses"] == {"ok": 18, "missing": 3}
+    assert sorted(res["not_ok"]) == ["judge/arena.json:missing", "research/brain.json:missing", "research/review.json:missing"]
     rv = doc(world, "research/review.json")
     assert rv["data"] is None and rv["reason"] == f"没有 {D} 的复盘产物：盘后复盘的公开部分这一天没有生成"     # C14：原来是“现算”那一句；合成世界里没有复盘产物
 

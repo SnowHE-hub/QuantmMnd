@@ -2299,3 +2299,30 @@ C15 不往账本写任何事件，不加页面名。`views.BATCH_PAGES`、`user_
 ### 32.4 测试
 
 见 `C15_experiments_page.md` 第 8 节。
+
+## 事后改动 33：C16 擂台页：新文件 `judge/arena.json`（2026-12-14，纯文档，早于对应代码）
+
+**来由**：《C13–C17 开发规格与主控裁定 20261212》C16 节：先给结论和试验次数，再给曲线，不做排行榜。设计全文见 `docs/v2/prereg/C16_arena_page.md`，与本节同一个提交。本节只写合同和包边界这一侧，**只增不改**。
+
+写本节时代码在 `df46c110`（`v2/c15` 的末端）；这一节提交时没有任何 C16 代码。
+
+### 33.1 账本不变
+
+C16 不往账本写任何事件，不加页面名。`views.BATCH_PAGES`、`user_action` 的字段、`verify`、`verify_user` 一个字节都不改。
+
+### 33.2 合同：新文件 `judge/arena.json`
+
+- `judge/` 树新增一份文件，格式 `ar-1`（`C16_arena_page.md` 第 1 节）。只增：现有文件的名字、结构、状态集合都不变；旧客户端不认识这份文件，不读它，不受影响。
+- 来源：`<data_root>/v2/arena/matrix/` 下最新一个有报告的批次：报告目录里的 `confirmatory.json`、`report_meta.json`，加上五次固定运行的 `summary.json`、`nav.parquet`（只读 `equity` 一列，只导出除以首日后的比值）。`leaderboard.json`、`report.md` 不打开。
+- 没有金额、股数、本金：资金档标签换成“档位 A–D”，`aum`、`equity` 原值不导出；换完仍有金额样式的结论原文只给结论词。整份文件写出前照旧过 `gate`。
+- 信封的 `as_of` 是数据截止日；早于应到日时由现有的 `with_staleness` 标 `stale`，手机据此显示琥珀色日期。
+
+### 33.3 包边界白名单（28.10–28.16）
+
+- `mobile_export/build.py` 新增 `arena_doc`。用到的导入、内置名、模块属性、全局属性名预计全在现有表里：**本节不新增任何一项**，`test_28_10_whitelists_are_exactly_what_the_package_uses` 原样通过。
+- 导出包不导入 `quantmind.v2.arena` 的任何模块；arena 的格式和常数照抄进 `build.py`，注释写来历。
+- 写代码时如果确实要新增表项，先在本节之后追加 33.4，逐项写名字和来自哪个文件、哪一行的用途，单独提交，再改表。
+
+### 33.4 测试
+
+见 `C16_arena_page.md` 第 7 节。
