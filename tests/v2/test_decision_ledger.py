@@ -3542,9 +3542,9 @@ def test_p29_r3_amount_word_table():
     more_35_2 = {
         "头寸", "敞口", "补仓", "调仓", "申购", "赎回", "认购", "定投", "持股", "底仓", "重仓", "满仓",
         "分红", "佣金", "出资", "入金", "货值", "总值", "投资", "营收", "净利", "损失", "费用", "总计",
-        "累计", "持有", "本息", "市场价值", "流水",
+        "累计", "持有", "本息", "市场价值", "流水", "仓",
     }
-    assert len(more_35_2) == 29
+    assert len(more_35_2) == 30
     want = set(nine) | set(money) | {"资产", "总额", "合计", "收益", "利润", "成交额"} | {"购入", "建仓", "加仓", "减仓", "价值", "面值", "总市值", "之", "计"} | more_35_2
     assert set(pv._UNIT_TAIL_AMOUNT) == want and len(pv._UNIT_TAIL_AMOUNT) == len(want)
     assert not set(pv._UNIT_TAIL_AMOUNT) & set(pv._SHARE_TAIL)
@@ -3761,4 +3761,46 @@ def test_p35_k10_nodot_front_boundary_excludes_dot_and_slash():
     _passes("x.600519SH 元")
     _passes("a/600519SH 元")
     assert pv.scrub("v1.600519SH 万元") == f"v1.600519SH {pv.MASK}"
+@pytest.mark.parametrize("s", [
+    "600519.SH 万圓", "600519.SH 万塊", "600519.SH 千圓", "600519.SH 千塊",
+    "600519.SH 亿圓", "600519.SH 亿塊",
+])
+def test_p35_1c_trad_yuan_kuai_mapping_kills_mutation(s):
+    """35.1c（Judge R5 P3-B1）：繁简混写单位必须经 _TRAD 的 圓→圆、塊→块 才能命中 _CN_UNITS。"""
+    _blocks(s)
 
+
+@pytest.mark.parametrize("s", [
+    "600519.SH 元仓", "600519.SH 圓倉", "600519.SH 块仓",
+])
+def test_p35_2b_unit_tail_cang_blocks(s):
+    """35.2b（Judge R5 P3-B3）：代码 + 单位后接单字仓/倉一并拦截。"""
+    _blocks(s)
+
+
+@pytest.mark.parametrize("s", [
+    "²600519.SH 万元人民币，300750.Ｓ​Ｚ 万元人民币",
+    "²600519.SH 百万元，300750.Ｓ​Ｚ 百万元",
+    "²600519SH 万元人民币，300750Ｓ​Ｚ 万元人民币",
+])
+def test_p35_3b_scrub_no_count_cancellation_on_magnitude_or_nodot(s):
+    """35.3b（Judge R5 P2-B1）：多段上标/全角计数抵消不再绕过 scrub 兜底，300750 不得残留。"""
+    assert pv.amount_hit(s) is True
+    out = pv.scrub(s)
+    assert "300750" not in out
+    assert "600519" not in out
+    assert pv.find_violation({"x": out}) is None
+
+
+@pytest.mark.parametrize("s", [
+    "600519.ŚH 元", "600519.ŚH 元", "600519.ŠH 元",
+    "金额 ŚH600519", "600519.ŚH 万元", "ŚH600519：万元",
+    "600519.ŚH1 EUR",
+])
+def test_p35_3b_diacritics_in_suffix_and_prefix_blocked_and_in_big_numbers(s):
+    """35.3b（Judge R5 P2-B2 / P3-B2）：非紧贴后缀与前缀代码带组合/预组合变音字母时，big_numbers、amount_hit 与 scrub 全部命中且不残留代码。"""
+    assert pv.big_numbers(s), f"big_numbers missed: {s!r}"
+    assert pv.amount_hit(s) is True
+    out = pv.scrub(s)
+    assert "600519" not in out
+    assert pv.find_violation({"x": out}) is None

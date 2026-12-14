@@ -124,7 +124,7 @@ _UNIT_TAIL_VERBS = ("购入", "建仓", "加仓", "减仓", "价值", "面值", 
 _UNIT_TAIL_MORE_35_2 = (
     "头寸", "敞口", "补仓", "调仓", "申购", "赎回", "认购", "定投", "持股", "底仓", "重仓", "满仓",
     "分红", "佣金", "出资", "入金", "货值", "总值", "投资", "营收", "净利", "损失", "费用", "总计",
-    "累计", "持有", "本息", "市场价值", "流水",
+    "累计", "持有", "本息", "市场价值", "流水", "仓",
 )
 _UNIT_TAIL_AMOUNT = tuple(sorted(
     set(_UNIT_TAIL_AMOUNT_29_9 + tuple(_MONEY_BEFORE.pattern.split("|")) + _LABEL_MORE_CN + _UNIT_TAIL_VERBS + _UNIT_TAIL_MORE_35_2),
@@ -329,8 +329,20 @@ def _prefix_amounts(t: str) -> list[tuple[int, int]]:
             if _amount_label_before_code(t, m.start(), m.end()) or _currency_unit_after_code(t, m.end())]
 
 
+def _norm_glued_with_map(text: str) -> tuple[str, list[int]]:
+    """事后改动 35.3b：NFKD 分解并剥离不可见字符与组合变音记号，同时返回每个输出字符在原文中的索引。"""
+    chars: list[str] = []
+    pos: list[int] = []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKD", ch):
+            if not _invisible(c):
+                chars.append(c)
+                pos.append(i)
+    return "".join(chars), pos
+
+
 def _norm_glued(text: str) -> str:
-    """事后改动 35.3：NFKD 分解并剥离不可见字符与组合变音记号，将 Ś/Š/Ś 等还原为 ASCII，专用于紧贴后缀兜底检查。"""
+    """事后改动 35.3/35.3b：NFKD 分解并剥离不可见字符与组合变音记号，将 Ś/Š/Ś 等还原为 ASCII。"""
     t = unicodedata.normalize("NFKD", text)
     return "".join(c for c in t if not _invisible(c))
 
@@ -441,13 +453,23 @@ def big_numbers(t: str) -> list[tuple[int, int]]:
     extra = _nodot_amounts(t) + _prefix_amounts(t)               # 不带点的 600519SH（29.10.3）与前缀 SH600519/sh.600519（35.4）
     starts = {s for s, _ in out} | {s for s, _ in extra}
     extra += [x for x in _codes_glued_to_amount(t) if x[0] not in starts]   # 后缀紧贴金额也进总检查（29.10.7 第 2 条）
+    ng, pos = _norm_glued_with_map(t)
+    if ng != t:
+        starts = {s for s, _ in out} | {s for s, _ in extra}
+        for fn in (suffixed_amounts, _codes_glued_to_amount, _nodot_amounts, _prefix_amounts):
+            for s, e in fn(ng):
+                if s < e and e - 1 < len(pos):
+                    ms, me = pos[s], pos[e - 1] + 1
+                    if ms not in starts:
+                        starts.add(ms)
+                        extra.append((ms, me))
     return sorted(out + extra) if extra else out
 
 
 def amount_hit(text: str) -> bool:
-    """总检查：原有规则，加上加固的规则，都在归一化之后的文字上查；紧贴后缀同时过 NFKD 去变音归一化（35.3）。"""
+    """总检查：原有规则，加上加固的规则，都在归一化之后的文字上查（big_numbers 内部已覆盖 NFKD 去变音，35.3b）。"""
     n = normalize(text)
-    return bool(AMOUNT_RE.search(n) or EXTRA_RE.search(n) or big_numbers(n) or _codes_glued_to_amount(_norm_glued(text)))
+    return bool(AMOUNT_RE.search(n) or EXTRA_RE.search(n) or big_numbers(n))
 
 
 # 用户自由文本（--note、--falsify）更严：是账本里唯一由人手写的入口，宁可拒绝
@@ -522,7 +544,6 @@ def scrub(text):
         return text
     t = _drop_invisible_next_to_digits(text)
     before_magnitude = _codes_before_magnitude(t)                # 600519.SH 百万元、万元人民币：数字和后面的量级一起遮（29.7.1）
-    seen = len(before_magnitude)
     glued = _codes_glued_to_amount(t)
     nodot = _nodot_amounts(t)
     prefix = _prefix_amounts(t)
@@ -535,18 +556,15 @@ def scrub(text):
     n = normalize(text)
     ng = _norm_glued(text)
     nt = _norm_glued(t)
-    if (seen < len(_codes_before_magnitude(n))
-            or len(nodot) < len(_nodot_amounts(n))
-            or len(prefix) < len(_prefix_amounts(n))):
-        return MASK                                              # 归一化之后才看得出来的（全角、中间夹着不可见字符）：整段换掉（29.7.13 第 2 条；35.4）
-    # 35.3：不再仅比命中个数；只要归一化或去变音归一化中任一紧贴金额的 6 位数仍残留在输出中，整段换掉
-    glued_codes = {
-        src[s:s + 6]
-        for src in (n, ng)
-        for s, _ in _codes_glued_to_amount(src)
-        if len(src[s:s + 6]) == 6 and src[s:s + 6].isdigit()
-    }
-    if any(code in nt for code in glued_codes):
+    # 35.3/35.3b：淘汰个数比较；统一核对全部代码-金额匹配（含后缀、量级前、紧贴、无点、前缀）在 n 与 ng 中命中的 6 位代码是否残留于输出
+    protected_codes: set[str] = set()
+    for src in (n, ng):
+        for fn in (suffixed_amounts, _codes_before_magnitude, _codes_glued_to_amount, _nodot_amounts, _prefix_amounts):
+            for s, e in fn(src):
+                m6 = re.search(r"(?<!\d)\d{6}(?!\d)", src[s:e])
+                if m6:
+                    protected_codes.add(m6.group(0))
+    if any(code in nt for code in protected_codes):
         return MASK
     return MASK if amount_hit(t) else t
 
