@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { findViolation } from '../contract/privacy'
 import { Card, Group, Note, Row, SecTitle } from '../components/layout'
 import { Bar } from '../components/status'
 import { ExampleTag } from '../components/stock'
@@ -240,7 +241,7 @@ export function AskEvidence({
       at: new Date().toISOString(),
       code,
       date,
-      question: isPrivacyStopped(r) ? PRIVACY_HISTORY_REDACTED : trimmed,
+      question: isPrivacyStopped(r) || findViolation({ question: trimmed }) !== null ? PRIVACY_HISTORY_REDACTED : trimmed,
       outcome: outcomeOf(r),
     })
   }
@@ -259,9 +260,17 @@ export function AskEvidence({
           setBusy(false)
           applyResult(r, trimmed)
         },
-        () => {
+        (err: unknown) => {
           if (!aliveRef.current || reqSeqRef.current !== seq) return
           setBusy(false)
+          // 401 revoked：设备已吊销清空，严禁再把提问写回本机历史（Judge R5 P2-A1）
+          const rev =
+            typeof err === 'object' &&
+            err !== null &&
+            (err as { httpStatus?: unknown }).httpStatus === 401 &&
+            (err as { code?: unknown }).code === 'revoked' &&
+            (err as { fromGateway?: unknown }).fromGateway === true
+          if (rev) return
           applyResult({ kind: 'refused', code: 'unreachable', reason: '联系不上家里的电脑，没有拿到回答' }, trimmed)
         },
       )

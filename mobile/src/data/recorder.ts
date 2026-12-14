@@ -619,6 +619,12 @@ export interface ActualSentRecord {
   receipt: ActionReceipt
 }
 
+export interface ActualRejectedRecord {
+  req: ActualActionRequest
+  reason: string
+  at: string
+}
+
 export interface ActualRecorderOptions {
   /** 网关回 401 且代号是 revoked 时调用：上层要清空本地缓存和密钥 */
   onRevoked?: () => void
@@ -628,8 +634,12 @@ export interface ActualRecorderOptions {
   persist?: ListStore<ActualQueueItem>
   /** 发成功回执的加密落地 */
   sentStore?: ListStore<ActualSentRecord>
+  /** 明确拒绝/连续失败移出队列的记录落地（Judge R5 P3-A2） */
+  rejectedStore?: ListStore<ActualRejectedRecord>
   /** 快照决策日志里已经出现的记录（序号:哈希前 8 位） */
   knownSeqs?: ReadonlySet<string>
+  /** 每次同步成功后变一次的值：因为 503 calendar 暂停时等同步后再重发 */
+  syncKey?: string | null
   retryDelaysMs?: number[]
   saveRetryMs?: number
   now?: () => Date
@@ -670,24 +680,33 @@ export function isActualSent(x: unknown): x is ActualSentRecord {
   )
 }
 
-type ActualArea = 'queue' | 'sent'
+export function isActualRejected(x: unknown): x is ActualRejectedRecord {
+  const r = x as ActualRejectedRecord
+  return typeof x === 'object' && x !== null && isActualReq(r.req) && typeof r.reason === 'string' && typeof r.at === 'string'
+}
+
+type ActualArea = 'queue' | 'sent' | 'rejected'
 
 /**
  * C18（主控裁定）：C13 持仓行为确认走加密发件箱，不丢记录、不换幂等号；
- * 可重试失败保留原 idem 标 queued 并在联网后自动重发；显式 4xx 拒绝标 rejected 供修改重提；
- * 401 revoked 立刻清空并通知上层。
+ * 可重试失败保留原 idem 标 queued 并在联网后自动重发；连续 STUCK_AFTER 次无结果或显式 4xx 拒绝移出队列标 rejected 并持久化，不阻塞后续队列；
+ * 401 revoked 立刻清空并通知上层；卸载后不再种下定时器。
  */
 export function useActualRecorder(gateway: Gateway, online: boolean, opts: ActualRecorderOptions = {}) {
   const [records, setRecords] = useState<ActualRecords>({})
   const [queued, setQueued] = useState(0)
+  const [rejectedCount, setRejectedCount] = useState(0)
   const [saveFailed, setSaveFailed] = useState(false)
-  const hasStores = opts.persist !== undefined || opts.sentStore !== undefined
+  const hasStores = opts.persist !== undefined || opts.sentStore !== undefined || opts.rejectedStore !== undefined
   const [loaded, setLoaded] = useState(!hasStores)
   const queue = useRef<ActualQueueItem[]>([])
   const sentRef = useRef<ActualSentRecord[]>([])
+  const rejectedRef = useRef<ActualRejectedRecord[]>([])
   const revoked = useRef(false)
   const attempts = useRef(0)
+  const tries = useRef(new Map<string, number>())
   const waiting = useRef(false)
+  const held = useRef(false)
   const timer = useRef<number | undefined>(undefined)
   const onlineRef = useRef(online)
   onlineRef.current = online
@@ -719,6 +738,7 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
       const jobs: [ActualArea, (() => Promise<void>) | undefined][] = [
         ['queue', o.persist ? () => o.persist!.save([...queue.current]) : undefined],
         ['sent', o.sentStore ? () => o.sentStore!.save([...sentRef.current]) : undefined],
+        ['rejected', o.rejectedStore ? () => o.rejectedStore!.save([...rejectedRef.current]) : undefined],
       ]
       const failed = new Set<ActualArea>()
       for (let round = 0; round < 20; round++) {
@@ -758,18 +778,42 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
     touch('queue')
   }, [touch])
 
+  const recordRejected = useCallback(
+    (req: ActualActionRequest, reason: string) => {
+      const at = (optsRef.current.now ? optsRef.current.now() : new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z')
+      rejectedRef.current = [...rejectedRef.current.filter((x) => x.req.item_id !== req.item_id), { req, reason, at }]
+      setRejectedCount(rejectedRef.current.length)
+      put(req.item_id, req.idem, { state: 'rejected', req, reason })
+      touch('rejected')
+    },
+    [put, touch],
+  )
+
+  const clearRejectedFor = useCallback(
+    (itemId: string) => {
+      const next = rejectedRef.current.filter((x) => x.req.item_id !== itemId)
+      if (next.length === rejectedRef.current.length) return
+      rejectedRef.current = next
+      setRejectedCount(next.length)
+      touch('rejected')
+    },
+    [touch],
+  )
+
   const handleRevoked = useCallback((e: unknown): boolean => {
     if (!(e instanceof GatewayError) || e.httpStatus !== 401 || e.code !== 'revoked' || !e.fromGateway) return false
     if (!revoked.current) {
       revoked.current = true
       queue.current = []
       sentRef.current = []
+      rejectedRef.current = []
       dirty.current.clear()
       window.clearTimeout(timer.current)
       window.clearTimeout(saveTimer.current)
       setRecords({})
       setSaveFailed(false)
       setQueued(0)
+      setRejectedCount(0)
       optsRef.current.onRevoked?.()
     }
     return true
@@ -781,10 +825,16 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
     waiting.current = false
     window.clearTimeout(timer.current)
     let again = false
-    while (onlineRef.current && !revoked.current && queue.current.length > 0) {
+    const strike = (key: string): boolean => {
+      const n = (tries.current.get(key) ?? 0) + 1
+      tries.current.set(key, n)
+      return n >= STUCK_AFTER
+    }
+    while (onlineRef.current && !revoked.current && !held.current && alive.current && queue.current.length > 0) {
       const item = queue.current[0]
+      const key = item.req.idem
       if (!gatewayRef.current.actActual) {
-        put(item.req.item_id, item.req.idem, { state: 'rejected', req: item.req, reason: '这一版手机还不能把持仓行为记进账本' })
+        recordRejected(item.req, '这一版手机还不能把持仓行为记进账本')
         queue.current.shift()
         changed()
         continue
@@ -792,35 +842,57 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
       try {
         put(item.req.item_id, item.req.idem, { state: 'sending', req: item.req })
         const res = await gatewayRef.current.actActual(item.req)
+        if (!alive.current || revoked.current) break
         if (res.status !== 'ok' || res.data === null) throw new GatewayError(200, res.reason ?? '电脑的答复里没有记录结果')
         put(item.req.item_id, item.req.idem, { state: 'sent', req: item.req, receipt: res.data })
         sentRef.current = [...sentRef.current.filter((s) => s.req.idem !== item.req.idem), { req: item.req, receipt: res.data }]
+        clearRejectedFor(item.req.item_id)
         touch('sent')
         attempts.current = 0
+        tries.current.delete(key)
       } catch (e) {
         if (handleRevoked(e)) break
+        if (!alive.current) break
         if (e instanceof GatewayError) optsRef.current.onRejected?.(e)
-        if (isRetryable(e)) {
+        if (isCalendarHold(e)) {
+          if (strike(key)) {
+            recordRejected(item.req, `服务器连续 ${STUCK_AFTER} 次无法确定截止时间，没有写入。已移出待发队列，稍后可重提`)
+            tries.current.delete(key)
+          } else {
+            held.current = true
+            for (const q of queue.current) put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: CALENDAR_REASON })
+            break
+          }
+        } else if ((isUnreadable(e) || isCodeless4xx(e) || isAuth401(e)) && strike(key)) {
+          const why = isUnreadable(e)
+            ? `电脑连续 ${STUCK_AFTER} 次的答复都读不懂，已移出待发队列，请确认后重试`
+            : isAuth401(e)
+              ? `电脑连续 ${STUCK_AFTER} 次没有认出这台设备的请求（${(e as GatewayError).code}），已移出待发队列`
+              : `电脑连续 ${STUCK_AFTER} 次回了没有错误代号的答复（${(e as GatewayError).httpStatus}），已移出待发队列`
+          recordRejected(item.req, why)
+          tries.current.delete(key)
+        } else if (isRetryable(e)) {
           const why = retryText(e)
           for (const q of queue.current) put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: why })
           again = true
           break
         } else {
           const why = e instanceof GatewayError ? e.message : '没有记录'
-          put(item.req.item_id, item.req.idem, { state: 'rejected', req: item.req, reason: why })
+          recordRejected(item.req, why)
+          tries.current.delete(key)
         }
       }
-      if (revoked.current) break
+      if (revoked.current || !alive.current) break
       queue.current.shift()
       changed()
     }
-    if (again && !revoked.current) {
+    if (again && !revoked.current && alive.current) {
       waiting.current = true
       const d = delays[Math.min(attempts.current, delays.length - 1)]
       attempts.current += 1
       timer.current = window.setTimeout(() => void flushRef.current(), d)
     }
-  }, [changed, delays, handleRevoked, put, touch])
+  }, [changed, clearRejectedFor, delays, handleRevoked, put, recordRejected, touch])
 
   const running = useRef(false)
   const rerun = useRef(false)
@@ -836,7 +908,7 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
         do {
           rerun.current = false
           await run()
-        } while (rerun.current && !waiting.current)
+        } while (rerun.current && !waiting.current && !held.current && alive.current)
       } catch {
         // 意料之外的错：这一轮到此为止，下次有人叫再发
       } finally {
@@ -863,17 +935,18 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
         put(card.item_id, req.idem, { state: 'rejected', req, reason: '这台设备已被吊销，没有记录' })
         return
       }
+      clearRejectedFor(card.item_id)
       queue.current.push({ req })
-      put(req.item_id, req.idem, { state: 'queued', req })
+      put(req.item_id, req.idem, held.current ? { state: 'queued', req, retry: CALENDAR_REASON } : { state: 'queued', req })
       changed()
       await flush()
     },
-    [changed, flush, put],
+    [changed, clearRejectedFor, flush, put],
   )
 
   useEffect(() => {
     const o = optsRef.current
-    if (!o.persist && !o.sentStore) return
+    if (!o.persist && !o.sentStore && !o.rejectedStore) return
     let on = true
     const safe = async <T,>(s: ListStore<T> | undefined, ok: (x: unknown) => x is T): Promise<T[]> => {
       if (!s) return []
@@ -884,10 +957,13 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
         return []
       }
     }
-    void Promise.all([safe(o.persist, isActualQueueItem), safe(o.sentStore, isActualSent)]).then(([items, sentItems]) => {
+    void Promise.all([safe(o.persist, isActualQueueItem), safe(o.sentStore, isActualSent), safe(o.rejectedStore, isActualRejected)]).then(([items, sentItems, rejectedItems]) => {
       if (!on) return
       queue.current = [...items, ...queue.current]
       for (const it of items) put(it.req.item_id, it.req.idem, { state: 'queued', req: it.req })
+      rejectedRef.current = [...rejectedItems, ...rejectedRef.current]
+      for (const rj of rejectedItems) put(rj.req.item_id, rj.req.idem, { state: 'rejected', req: rj.req, reason: rj.reason })
+      setRejectedCount(rejectedRef.current.length)
       const nowMs = (optsRef.current.now ? optsRef.current.now() : new Date()).getTime()
       const known = optsRef.current.knownSeqs
       const keep = sentItems.filter((s) => !(known && known.has(receiptKey(s.receipt.seq, s.receipt.hash))) && nowMs - new Date(s.receipt.recorded_at).getTime() < SENT_KEEP_MS)
@@ -915,6 +991,16 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
     if (online && loaded) void flush()
   }, [online, loaded, flush])
 
+  const syncKey = opts.syncKey
+  const lastSyncKey = useRef(syncKey)
+  useEffect(() => {
+    if (lastSyncKey.current === syncKey) return
+    lastSyncKey.current = syncKey
+    if (!held.current) return
+    held.current = false
+    void flush()
+  }, [syncKey, flush])
+
   useEffect(() => {
     alive.current = true
     return () => {
@@ -924,5 +1010,5 @@ export function useActualRecorder(gateway: Gateway, online: boolean, opts: Actua
     }
   }, [])
 
-  return { records, commit, flush, queued, saveFailed }
+  return { records, commit, flush, queued, rejectedCount, saveFailed }
 }

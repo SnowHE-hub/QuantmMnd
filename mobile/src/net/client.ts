@@ -127,7 +127,10 @@ export class GwClient {
 
 /** 真网关上的写接口与助手接口（C18 接通 C13/C17） */
 export class HttpGateway implements Gateway {
-  constructor(private readonly client: GwClient) {}
+  constructor(
+    private readonly client: GwClient,
+    private readonly onRejected?: (e: GatewayError) => void,
+  ) {}
 
   seen(req: SeenRequest): Promise<GwResponse<SeenReceipt>> {
     return this.client.json<SeenReceipt>('POST', '/m/v1/me/seen', req, vSeenReceipt)
@@ -150,6 +153,9 @@ export class HttpGateway implements Gateway {
       return { kind: 'answer', d: res.data }
     } catch (e) {
       if (e instanceof GatewayError) {
+        // 401 revoked 向上抛出：由调用方停止渲染与写历史（Session.revoke 已触发清空）
+        if (e.httpStatus === 401 && e.code === 'revoked' && e.fromGateway) throw e
+        if (e.fromGateway) this.onRejected?.(e)
         const code: RefuseCode = e.fromGateway && e.code && (REFUSE_CODES as readonly string[]).includes(e.code) ? (e.code as RefuseCode) : 'unreachable'
         return { kind: 'refused', code, reason: e.message }
       }

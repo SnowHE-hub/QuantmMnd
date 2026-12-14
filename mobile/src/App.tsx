@@ -271,9 +271,9 @@ export function Shell({
   const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [recorder, sync, knownSeqs, usageClock])
   const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed, pendingQueue } = useRecorder(gateway, sync.online, recorderOpts)
   // C18：C13 持仓行为确认经加密发件箱持久化、重试与吊销清理
-  const actualRecorderOpts = useMemo<ActualRecorderOptions>(() => ({ ...actualRecorder, knownSeqs, now: usageClock }), [actualRecorder, knownSeqs, usageClock])
-  const { records: actualRecs, commit: commitActual, queued: actualQueued, saveFailed: actualSaveFailed } = useActualRecorder(gateway, sync.online, actualRecorderOpts)
-  const actual: TodayActual | undefined = actualView === undefined ? undefined : { view: actualView, records: actualRecs, onConfirm: (c, did, note) => void commitActual(c, did, note) }
+  const actualRecorderOpts = useMemo<ActualRecorderOptions>(() => ({ ...actualRecorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [actualRecorder, sync, knownSeqs, usageClock])
+  const { records: actualRecs, commit: commitActual, queued: actualQueued, rejectedCount: actualRejectedCount, saveFailed: actualSaveFailed } = useActualRecorder(gateway, sync.online, actualRecorderOpts)
+  const actual: TodayActual | undefined = actualView === undefined ? undefined : { view: actualView, records: actualRecs, queueOffline: true, onConfirm: (c, did, note) => void commitActual(c, did, note) }
   // C18：C17 问证据的联网提问函数（四键白名单在 HttpGateway.ask 内强制）
   const liveAsk = useMemo<Asker | undefined>(
     () => (gateway.ask ? (question, code, date) => gateway.ask!({ question, code, date, client: APP_VERSION }) : undefined),
@@ -309,8 +309,9 @@ export function Shell({
   // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；藏着就不是。D16 起缺省是藏着，所以打开今日页不用先确认本人
   // D19：今日页只看屏幕上有没有个人内容（个人持仓卡、显示着的总市值）；我的持仓始终是个人内容，那里的眼睛不进这里的任何输入
   // 个股详情叠在标签上时，算不算个人内容只看从哪里进来的（持仓行、个人持仓卡：算；候选、公开卡片：不算），不看底下被盖住的那一页
-  // C18：复盘子页存在未过期的站长归因数据时同样进入个人层（禁止截图 + 解锁门）；isSensitive 函数体本身保持不变
-  const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewAttr !== null), decSub)
+  // C18：复盘子页存在未过期的站长归因明细（data !== null）时同样进入个人层（禁止截图 + 解锁门）；isSensitive 函数体本身保持不变
+  const reviewHasPersonal = reviewAttr !== null && reviewAttr.data !== null
+  const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewHasPersonal), decSub)
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
@@ -519,7 +520,7 @@ export function Shell({
                 usage,
                 dates: () => dueLocalDates(bundle, now),
                 followups: () => followUpLocalDates(bundle, now),
-                unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length },
+                unfinished: { queued: pendingActs, stuck: parked.filter((p) => p.kind === 'stuck').length, rejected: parked.filter((p) => p.kind === 'rejected').length + actualRejectedCount },
               })
             )}
             </div>
@@ -837,7 +838,7 @@ export function LiveApp({
     [session],
   )
   const actualRecorder = useMemo<ActualRecorderOptions>(
-    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.actualQueue, sentStore: session.actualReceipts }),
+    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.actualQueue, sentStore: session.actualReceipts, rejectedStore: session.actualRejected }),
     [session],
   )
 

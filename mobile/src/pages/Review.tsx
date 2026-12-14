@@ -137,7 +137,7 @@ export function Review({
   const days = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCalendar)?.env.data?.days ?? null
   const head = nonTradingHead(days, clock.now, doc.data?.date ?? null)
   const hasAttr = attr !== undefined && attr !== null
-  const showAttr = hasAttr && secure === 'ok'
+  const showAttr = hasAttr && (attr.data === null || secure === 'ok')
   return (
     <div data-testid="review" data-view={doc.view.kind}>
       <PageHead title="复盘" sub="昨日建议的事后对错、信号命中、市场回顾、明日观察" />

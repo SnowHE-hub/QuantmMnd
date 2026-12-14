@@ -1,4 +1,6 @@
-// C17 助手“问证据”（后端预登记 docs/v2/prereg/C17_assistant_ask.md；D1 事后改动 34）：网关 POST /m/v1/assistant/ask 的回答 as-1。
+import { findViolation } from '../contract/privacy'
+
+// C17/C18 助手“问证据”（后端预登记 docs/v2/prereg/C17_assistant_ask.md；D1 事后改动 34）：网关 POST /m/v1/assistant/ask 的回答 as-1。
 // 从个股详情底部进入，自动带上代码和日期；请求体只有问题、代码、日期，不带任何持仓。
 // 这一版只有示例模式：联网要改 S1、S2 冻结的 session、recorder、net，归 C18。
 // 回答严格解析：多一个键、少一个键、徽章或状态不认识，整份拒收。预算只有占日上限的比例，没有钱数。
@@ -9,7 +11,7 @@ export type AskState = (typeof ASK_STATES)[number]
 export const BADGES = ['已核实', '与证据不符', '已删除'] as const
 export type Badge = (typeof BADGES)[number]
 /** 网关拒收时的代号（4xx / 5xx 的 code） */
-export const REFUSE_CODES = ['privacy', 'budget', 'unreachable', 'bad_input', 'assistant_off'] as const
+export const REFUSE_CODES = ['privacy', 'budget', 'unreachable', 'bad_input', 'assistant_off', 'clock'] as const
 export type RefuseCode = (typeof REFUSE_CODES)[number]
 export const MAX_QUESTION = 500
 
@@ -87,7 +89,7 @@ export function vAsk(x: unknown): string | null {
 }
 
 /** 方案 5.10 的状态表：每种情况一个标题、一句话 */
-export const STATE_TEXT: Record<'abstain' | 'budget' | 'privacy' | 'unreachable' | 'withheld' | 'failed' | 'bad_input' | 'assistant_off', { title: string; text: string }> = {
+export const STATE_TEXT: Record<'abstain' | 'budget' | 'privacy' | 'unreachable' | 'withheld' | 'failed' | 'bad_input' | 'assistant_off' | 'clock', { title: string; text: string }> = {
   abstain: { title: '弃答', text: '现有的公开证据不够，模型没有作答。' },
   budget: { title: '预算用完', text: '今天的助手预算已经用完，明天再问。' },
   privacy: { title: '隐私拦下', text: '问题里像是有自己的股数、成本或金额，没有发出去。去掉以后再问。' },
@@ -96,6 +98,7 @@ export const STATE_TEXT: Record<'abstain' | 'budget' | 'privacy' | 'unreachable'
   failed: { title: '没有答完', text: '这次的工具循环没有正常结束，回答不完整。' },
   bad_input: { title: '问题没有发出', text: '代码、日期或问题的写法不对。' },
   assistant_off: { title: '助手没有开', text: '家里电脑上的助手没有打开。' },
+  clock: { title: '手机时间不准', text: '手机时间与家里电脑相差过大，电脑拒绝了请求。打开“自动设置时间”后再试。' },
 }
 
 /** 回答或拒收 → 页面顶部要显示的状态（answered 且没有扣留的证据时没有） */
@@ -142,10 +145,11 @@ export function readHistory(): AskRecord[] {
   }
 }
 
-/** 记一条（新的在前，最多 MAX_HISTORY 条）。存不下就算了：历史只是给自己看的 */
+/** 记一条（新的在前，最多 MAX_HISTORY 条）。存盘前先过一遍本地隐私检查：命中金额/股数/持仓样式一律脱敏（Judge R5 P2-A1） */
 export function addHistory(r: AskRecord): void {
   try {
-    window.localStorage.setItem(HISTORY_KEY, JSON.stringify([r, ...readHistory()].slice(0, MAX_HISTORY)))
+    const safe: AskRecord = findViolation({ question: r.question }) !== null ? { ...r, question: PRIVACY_HISTORY_REDACTED } : r
+    window.localStorage.setItem(HISTORY_KEY, JSON.stringify([safe, ...readHistory()].slice(0, MAX_HISTORY)))
   } catch {
     /* 存不下不影响提问 */
   }

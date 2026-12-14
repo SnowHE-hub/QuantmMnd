@@ -536,7 +536,7 @@ describe('S2：isSensitive 的函数体与基线逐字相同', () => {
     // C18（预登记 docs/c18_live_wiring_prereg.md）：isSensitive 函数体逐字不变，仅在 Shell 调用点把复盘页存在站长归因时纳入 todayHasPersonal
     const nowLf = now.replace(/\r\n/g, '\n')
     expect(nowLf).toContain(
-      "const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewAttr !== null), decSub)",
+      "const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewHasPersonal), decSub)",
     )
     for (const line of [
       'const secure = useSecureScreen(sensitive)',

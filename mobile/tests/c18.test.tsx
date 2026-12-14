@@ -13,15 +13,16 @@ vi.mock('../src/native/privacyScreen', () => ({
 import { LiveApp } from '../src/App'
 import { CACHE_TTL_MS, CLOCK_BACK_MS, Session } from '../src/app/session'
 import type { ActualActionRequest } from '../src/contract/types'
-import { HISTORY_KEY, PRIVACY_HISTORY_REDACTED, readHistory, type AskView } from '../src/data/assistant'
-import { GatewayError, type Gateway } from '../src/data/gateway'
-import { actionsView, parseActions } from '../src/data/holdingsActions'
-import { isActualQueueItem, isActualSent, useActualRecorder, type ActualQueueItem, type ActualSentRecord, type ListStore } from '../src/data/recorder'
+import { HISTORY_KEY, PRIVACY_HISTORY_REDACTED, addHistory, readHistory, type AskView } from '../src/data/assistant'
+import { GatewayError, type AskRequest, type Gateway } from '../src/data/gateway'
+import { actionsView, parseActions, type ActualRecords } from '../src/data/holdingsActions'
+import { STUCK_AFTER, isActualQueueItem, isActualRejected, isActualSent, useActualRecorder, type ActualQueueItem, type ActualRejectedRecord, type ActualSentRecord, type ListStore } from '../src/data/recorder'
 import { EXAMPLE } from '../src/fixtures'
 import { exampleAnswer } from '../src/fixtures/ask'
 import { exampleActions, exampleActualKnown, exampleAttribution } from '../src/fixtures/b5'
-import type { HttpRequest, HttpResponse, Transport } from '../src/net/client'
+import { GwClient, HttpGateway, memoryDeviceStore, type HttpRequest, type HttpResponse, type Transport } from '../src/net/client'
 import { sha256Hex } from '../src/net/sign'
+import { YesterdayActions } from '../src/components/YesterdayActions'
 import { AskEvidence } from '../src/pages/AskEvidence'
 import { memoryPlatform } from '../src/platform/memory'
 import type { UnlockResult, Unlocker } from '../src/platform/types'
@@ -598,7 +599,9 @@ describe('C18 LiveApp 端到端联网接通（C13/C14/C15/C16/C17）', () => {
     expect(u2.calls).toBe(0)
   })
 
-  it('C17 问证据遇到 401 revoked：触发设备吊销清空并退回配对页', { timeout: APP_TIMEOUT }, async () => {
+  it('C17 问证据遇到 401 revoked：触发设备吊销清空并退回配对页，且绝不把私密提问写入 localStorage（Judge R5 P2-A1）', { timeout: APP_TIMEOUT }, async () => {
+    addHistory({ at: NOW_OK, code: '001950.SZ', date: P, question: '历史公开问题', outcome: '已回答' })
+    expect(readHistory()).toHaveLength(1)
     const clock = () => new Date(NOW_OK)
     const c18 = await c18Gateway(clock, {
       actionsRaw: null,
@@ -616,9 +619,225 @@ describe('C18 LiveApp 端到端联网接通（C13/C14/C15/C16/C17）', () => {
     fireEvent.click(screen.getAllByTestId('candidate')[0])
     await waitFor(() => expect(screen.getByTestId('ask-open')).toBeTruthy())
     fireEvent.click(screen.getByTestId('ask-open'))
-    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '公开证据？' } })
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '我成本 50 元买了 2000 股怎么办' } })
     fireEvent.click(screen.getByTestId('ask-submit'))
     await waitFor(() => expect(screen.getByTestId('pair-code')).toBeTruthy())
     expect(document.body.textContent).toContain('吊销')
+    // 吊销后既有历史已清，且本次敏感提问绝不回写到 localStorage
+    expect(readHistory()).toEqual([])
+    expect(window.localStorage.getItem(HISTORY_KEY)).toBeNull()
+  })
+})
+
+// ============================================================================ 5. Judge R5 专项回归（P2-A1/A2、P3-A1..A5）
+describe('C18 Judge R5 专项回归：杀死 M1a、防私密落盘、queued 不折叠、发件箱逃生与卸载安全、401 clock 与归因 failed 门控', () => {
+  it('P3-A1（杀 M1a）：直接调用 HttpGateway.ask 传入多余持仓/金额字段，发出的 JSON 严格仅含 4 个白名单键', async () => {
+    const sent: Record<string, unknown>[] = []
+    const store = memoryDeviceStore()
+    store.set({ deviceId: 'd000000000001', sign: async () => new Uint8Array(64) })
+    const transport: Transport = async (req) => {
+      sent.push(JSON.parse(DEC.decode(req.body ?? new Uint8Array(0))) as Record<string, unknown>)
+      return replyJson(200, { status: 'ok', reason: null, generated_at: NOW_OK, data: exampleAnswer('公开证据？', '001950.SZ', P) })
+    }
+    const gw = new HttpGateway(new GwClient({ base: '', transport, store, clock: () => new Date(NOW_OK) }))
+    const dirtyReq = {
+      question: '公开证据？',
+      code: '001950.SZ',
+      date: P,
+      client: 'a1.0.0',
+      holdings: [{ ticker: '001950.SZ', shares: 3000 }],
+      total_market_value: '88888.88',
+    } as unknown as AskRequest
+    const res = await gw.ask(dirtyReq)
+    expect(res.kind).toBe('answer')
+    expect(sent).toHaveLength(1)
+    expect(Object.keys(sent[0]).sort()).toEqual(['client', 'code', 'date', 'question'])
+    expect(sent[0]).not.toHaveProperty('holdings')
+    expect(sent[0]).not.toHaveProperty('total_market_value')
+  })
+
+  it('P2-A1：forget() 清空本机历史；addHistory 本地隐私检查拦截非 privacy 失败路径的私密原文', async () => {
+    const clock = () => new Date(NOW_OK)
+    const c18 = await c18Gateway(clock)
+    const plat = memoryPlatform(c18.transport, () => clock().getTime())
+    const s = new Session(plat, { base: '', clock })
+    await s.boot()
+    await s.pairWith(c18.gw.code, '站长')
+    addHistory({ at: NOW_OK, code: '001950.SZ', date: P, question: '我成本 50 元买了 2000 股', outcome: '模型不可达' })
+    expect(readHistory()[0].question).toBe(PRIVACY_HISTORY_REDACTED)
+    expect(window.localStorage.getItem(HISTORY_KEY)).not.toContain('2000 股')
+    await s.forget()
+    expect(readHistory()).toEqual([])
+  })
+
+  it('P2-A2 + P3-A3：全部卡片处于 queued 时绝不折叠成“已记 N 条”且展示重试原因；接入发件箱时离线可点击排队', () => {
+    const p = parseActions(exampleActions(P, NOW_OK))
+    if (!p.ok) throw new Error(p.reason)
+    const v = actionsView(p.doc)
+    if (v.kind !== 'cards') throw new Error('kind')
+    const queuedRecs: ActualRecords = Object.fromEntries(
+      v.cards.map((c, i) => [
+        c.item_id,
+        [
+          {
+            state: 'queued' as const,
+            req: {
+              idem: String(i + 1).repeat(32),
+              item_id: c.item_id,
+              view_ref: c.view_ref,
+              did: '确认' as const,
+              act_type: '实际执行' as const,
+              derived: '由持仓变化推出' as const,
+              client: 'a1.0.0',
+            },
+            retry: '家里的电脑出了错，稍后重发',
+          },
+        ],
+      ]),
+    )
+    render(<YesterdayActions view={v} records={queuedRecs} offline={false} canQueueOffline={true} onConfirm={() => undefined} />)
+    expect(screen.queryByTestId('yesterday-done')).toBeNull()
+    expect(document.body.textContent).not.toContain('已记 2 条')
+    const dones = screen.getAllByTestId('actual-done-one')
+    expect(dones).toHaveLength(2)
+    expect(dones[0].textContent).toContain('已保存，待提交')
+    expect(dones[0].textContent).toContain('家里的电脑出了错')
+
+    // P3-A3：canQueueOffline=true 时离线仍可点击提交进入加密发件箱
+    cleanup()
+    const onConfirm = vi.fn()
+    render(<YesterdayActions view={v} records={{}} offline={true} canQueueOffline={true} onConfirm={onConfirm} />)
+    const card = screen.getAllByTestId('actual-card')[0]
+    expect((within(card).getByTestId('actual-yes') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(within(card).getByTestId('actual-yes'))
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it('P3-A2：useActualRecorder 卸载后不种下定时器、队头连续无代号 4xx 逃生不阻塞后一条、rejected 持久化', async () => {
+    const p = parseActions(exampleActions(P, NOW_OK))
+    if (!p.ok) throw new Error(p.reason)
+    const v = actionsView(p.doc)
+    if (v.kind !== 'cards') throw new Error('kind')
+    const [card1, card2] = v.cards
+
+    // 1) 卸载安全：请求在途时 unmount，随后请求失败，绝不触发重试定时器
+    let rejectPending!: (e: unknown) => void
+    const gwPending: Gateway = {
+      seen: vi.fn(),
+      act: vi.fn(),
+      actActual: vi.fn<NonNullable<Gateway['actActual']>>(() => new Promise((_, rej) => { rejectPending = rej })),
+    }
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout')
+    function UnmountHarness() {
+      const rec = useActualRecorder(gwPending, true, { retryDelaysMs: [10], now: () => new Date(NOW_OK) })
+      return <button type="button" data-testid="go" onClick={() => void rec.commit(card1, '确认', null)}>go</button>
+    }
+    const { unmount } = render(<UnmountHarness />)
+    fireEvent.click(screen.getByTestId('go'))
+    await waitFor(() => expect(gwPending.actActual).toHaveBeenCalledTimes(1))
+    const callsBeforeUnmount = setTimeoutSpy.mock.calls.length
+    unmount()
+    await act(async () => {
+      rejectPending(new GatewayError(500, 'err', null, true))
+      await Promise.resolve()
+    })
+    expect(setTimeoutSpy.mock.calls.length).toBe(callsBeforeUnmount)
+    setTimeoutSpy.mockRestore()
+
+    // 2) 队头连续 STUCK_AFTER 次无代号 422 → 移出队列并落 rejectedStore，后续 card2 正常发送成功
+    const persist = memListStore<ActualQueueItem>()
+    const rejectedStore = memListStore<ActualRejectedRecord>()
+    const sentStore = memListStore<ActualSentRecord>()
+    const gwEscape: Gateway = {
+      seen: vi.fn(),
+      act: vi.fn(),
+      actActual: vi.fn(async (req) => {
+        if (req.item_id === card1.item_id) throw new GatewayError(422, '无代号错误', null, true)
+        return {
+          status: 'ok' as const,
+          reason: null,
+          generated_at: NOW_OK,
+          data: { seq: 12, recorded_at: NOW_OK, hash: 'cafebabe12345678', timing: '结果可见前' as const, seen: true, n: 1, items: [{ item_id: req.item_id, seq: 12, hash: 'cafebabe12345678' }], replay: false, receipt_where: 'user_chain' },
+        }
+      }),
+    }
+    function EscapeHarness() {
+      const rec = useActualRecorder(gwEscape, true, { persist, sentStore, rejectedStore, retryDelaysMs: [10], now: () => new Date(NOW_OK) })
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="enqueue-two"
+            onClick={() => {
+              void rec.commit(card1, '确认', null)
+              void rec.commit(card2, '确认', null)
+            }}
+          >
+            two
+          </button>
+          <div data-testid="c1-state">{rec.records[card1.item_id]?.slice(-1)[0]?.state ?? 'none'}</div>
+          <div data-testid="c2-state">{rec.records[card2.item_id]?.slice(-1)[0]?.state ?? 'none'}</div>
+          <div data-testid="rej-cnt">{rec.rejectedCount}</div>
+        </div>
+      )
+    }
+    render(<EscapeHarness />)
+    fireEvent.click(screen.getByTestId('enqueue-two'))
+    await waitFor(() => expect(screen.getByTestId('c2-state').textContent).toBe('sent'))
+    expect(screen.getByTestId('c1-state').textContent).toBe('rejected')
+    expect(screen.getByTestId('rej-cnt').textContent).toBe('1')
+    expect(gwEscape.actActual).toHaveBeenCalledTimes(STUCK_AFTER + 1)
+    expect(rejectedStore.items).toHaveLength(1)
+    expect(isActualRejected(rejectedStore.items[0])).toBe(true)
+
+    // 重开后从 rejectedStore 读回 rejected 记录
+    cleanup()
+    render(<EscapeHarness />)
+    await waitFor(() => expect(screen.getByTestId('c1-state').textContent).toBe('rejected'))
+  })
+
+  it('P3-A4 + P3-A5：问证据遇 401 clock 显“手机时间不准”并通知全局；归因 failed(data=null) 不触发解锁门', { timeout: APP_TIMEOUT }, async () => {
+    const clock = () => new Date(NOW_OK)
+    const failedAttr = JSON.stringify({
+      schema_version: 1,
+      status: 'failed',
+      reason: '持仓盈亏归因没有算出来，这一版不发；比例版照常',
+      as_of: P,
+      generated_at: NOW_OK,
+      source: '站长持仓的一次性任务（复盘归因，ra-1）',
+      data: null,
+    })
+    const c18 = await c18Gateway(clock, {
+      actionsRaw: null,
+      reviewRaw: failedAttr,
+      askHandler: () => failJson(401, '请求时刻与服务器相差太多', 'clock'),
+    })
+    const plat = memoryPlatform(c18.transport, () => clock().getTime())
+    const unlocker = makeUnlocker({ ok: false, reason: 'cancelled' })
+    plat.unlocker = unlocker
+
+    render(<LiveApp platform={plat} base="" clock={clock} syncRetryMs={[]} tickMs={600000} />)
+    await waitFor(() => expect(screen.getByTestId('pair-code')).toBeTruthy())
+    fireEvent.change(screen.getByTestId('pair-code'), { target: { value: c18.gw.code } })
+    fireEvent.click(screen.getByTestId('pair-submit'))
+    await waitFor(() => expect(screen.getByTestId('sub-review')).toBeTruthy())
+
+    // P3-A5：归因 status=failed 且 data=null → 不弹 gate-bar、不触发禁截图，直接可读失败说明
+    fireEvent.click(screen.getByTestId('sub-review'))
+    await waitFor(() => expect(screen.getByTestId('rv-attr-reason')).toBeTruthy())
+    expect(screen.queryByTestId('gate-bar')).toBeNull()
+    expect(secureMock.calls[secureMock.calls.length - 1]).toBe(false)
+    expect(unlocker.calls).toBe(0)
+
+    // P3-A4：问证据遇 401 clock → 显示 ask-state-clock（“手机时间不准”）而非“模型不可达”
+    fireEvent.click(screen.getByTestId('sub-candidates'))
+    await waitFor(() => expect(screen.getAllByTestId('candidate').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByTestId('candidate')[0])
+    await waitFor(() => expect(screen.getByTestId('ask-open')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('ask-open'))
+    fireEvent.change(screen.getByTestId('ask-input'), { target: { value: '有哪些公开证据？' } })
+    fireEvent.click(screen.getByTestId('ask-submit'))
+    await waitFor(() => expect(screen.getByTestId('ask-state-clock')).toBeTruthy())
+    expect(screen.queryByTestId('ask-state-unreachable')).toBeNull()
   })
 })

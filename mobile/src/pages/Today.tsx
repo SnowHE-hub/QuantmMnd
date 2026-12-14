@@ -125,6 +125,8 @@ export interface TodayActual {
   view: YesterdayView
   /** 这次打开之后对这些条目记过什么 */
   records: ActualRecords
+  /** C18：是否接入了加密发件箱，支持离线点击先保存后补发 */
+  queueOffline?: boolean
   onConfirm: (card: ActualCard, did: ActualDid, note: string | null) => void
 }
 
@@ -290,7 +292,7 @@ export function Today({
         </>
       )}
 
-      {actual && !actualHidden ? <YesterdayActions view={actual.view} records={actual.records} offline={offline} onConfirm={actual.onConfirm} /> : null}
+      {actual && !actualHidden ? <YesterdayActions view={actual.view} records={actual.records} offline={offline} canQueueOffline={actual.queueOffline} onConfirm={actual.onConfirm} /> : null}
 
       {model.sectionRows.map((s) => (
         <SectionStateRow key={s.name} name={s.name} status={s.status} reason={s.reason} unfrozen={s.unfrozen} />

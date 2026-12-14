@@ -4,7 +4,8 @@ import { parseHoldings, type HoldingsCache } from '../data/holdings'
 import { hasAmountsCapability, parseAmounts, type AmountsCache } from '../data/amounts'
 import { parseActions, type ActionsCache } from '../data/holdingsActions'
 import { parseAttribution, type AttrCache } from '../data/review'
-import type { ActualQueueItem, ActualSentRecord, ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
+import { clearHistory } from '../data/assistant'
+import type { ActualQueueItem, ActualRejectedRecord, ActualSentRecord, ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
 import { EMPTY_BUNDLE, readLatest, type Bundle } from '../data/snapshot'
 import { GwClient, HttpGateway, memoryDeviceStore, pair, type DeviceStore } from '../net/client'
 import { sha256Hex } from '../net/sign'
@@ -95,6 +96,7 @@ export class Session {
   readonly receipts: ListStore<SentRecord>
   readonly actualQueue: ListStore<ActualQueueItem>
   readonly actualReceipts: ListStore<ActualSentRecord>
+  readonly actualRejected: ListStore<ActualRejectedRecord>
   readonly usage: UsageStore
   /** 每次吊销或本机清空加一。跨过 await 的操作回来时发现它变了，就不能再往存储里写东西 */
   private epoch = 0
@@ -112,12 +114,13 @@ export class Session {
     },
   ) {
     this.client = new GwClient({ base: o.base, transport: p.transport, store: this.devices, clock: o.clock, onRevoked: () => void this.revoke() })
-    this.gateway = new HttpGateway(this.client)
+    this.gateway = new HttpGateway(this.client, (e) => this.noteRejected(e))
     this.queue = this.listStore<QueueItem>('queue')
     this.parked = this.listStore<Parked>('parked')
     this.receipts = this.listStore<SentRecord>('receipts')
     this.actualQueue = this.listStore<ActualQueueItem>('actual_queue')
     this.actualReceipts = this.listStore<ActualSentRecord>('actual_receipts')
+    this.actualRejected = this.listStore<ActualRejectedRecord>('actual_rejected')
     this.usage = this.initUsage()
   }
 
@@ -728,6 +731,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
+    clearHistory()
     this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null, actions: null, actionsNote: null, reviewAttr: null, reviewAttrNote: null })
     try {
       await this.p.wipe()
@@ -741,6 +745,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
+    clearHistory()
     this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null, actions: null, actionsNote: null, reviewAttr: null, reviewAttrNote: null })
     try {
       await this.p.wipe()
