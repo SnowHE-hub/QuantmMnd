@@ -1,9 +1,8 @@
-import { useContext, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import type { SyncState, TradingCalendar } from '../contract/types'
 import { vCalendar } from '../contract/validate'
 import { Card, DocView, Group, Note, PageHead, Row, SecTitle } from '../components/layout'
 import { Tag } from '../components/ui'
-import { ExampleMode } from '../components/stock'
 import { load, readDoc, type Bundle, type Clock } from '../data/snapshot'
 import {
   ATTR_GROUPS,
@@ -24,9 +23,7 @@ import { md } from '../util/time'
 
 // 复盘（方案 5.4；后端 C14：research/review.json 的 rv-1，站长的归因比例版 ra-1）。
 // 顺序照 5.4 的表：一 昨日建议的事后对错 → 二 信号命中 → 三 市场回顾 → 四 持仓盈亏归因（只给站长，默认折叠）→ 五 明日观察。
-// 第四块是个人内容：只有手上有归因文件时才画；门没过（禁截图没打开、没解锁）时不画。联网模式取不到这份文件（C18），整块不画。
-// 外壳里决定禁截图和解锁门的那一行是 S2 冻结的，复盘子页进不了门；所以这一版第四块只在示例模式里画（合成数据），
-// 不是示例模式时哪怕给了归因文件也不画：真实的归因要等 C18 取到、主控裁定怎么进门之后。
+// 第四块是个人内容：只有手上有归因文件时才画；门没过（禁截图没打开、没解锁）时不画，并展示外壳给的解锁块（C18 联网接通）。
 
 /** "算对 x / n"，加上比率或"—" */
 function hitLine(c: { hits: number | null; n: number | null; rate: number | null }): string {
@@ -124,20 +121,23 @@ export function Review({
   localZone,
   attr,
   secure = 'ok',
+  gate,
 }: {
   bundle: Bundle
   clock: Clock
   sync: SyncState
   localZone?: string
-  /** 站长的归因比例版。不给（undefined）就不画第四块：示例里别的场景，以及联网模式（取它要改 session.ts，列进 C18） */
+  /** 站长的归因比例版。不给（undefined）或 null 就不画第四块 */
   attr?: AttrDoc | null
   secure?: SecureState
+  /** 门没过时的"需要解锁"块，由外壳传入 */
+  gate?: ReactNode
 }) {
   const doc = load<ReviewData>(bundle, clock, 'research', 'review.json', vReview)
   const days = readDoc<TradingCalendar>(bundle, 'judge', 'calendar.json', vCalendar)?.env.data?.days ?? null
   const head = nonTradingHead(days, clock.now, doc.data?.date ?? null)
-  const example = useContext(ExampleMode)
-  const showAttr = example && attr !== undefined && attr !== null && secure === 'ok'
+  const hasAttr = attr !== undefined && attr !== null
+  const showAttr = hasAttr && secure === 'ok'
   return (
     <div data-testid="review" data-view={doc.view.kind}>
       <PageHead title="复盘" sub="昨日建议的事后对错、信号命中、市场回顾、明日观察" />
@@ -233,7 +233,7 @@ export function Review({
               </div>
             </Card>
 
-            {showAttr ? <Attribution doc={attr} /> : null}
+            {showAttr ? <Attribution doc={attr} /> : hasAttr ? gate ?? null : null}
 
             <SecTitle>五、明日观察</SecTitle>
             <Group testId="rv-watch">

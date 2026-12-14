@@ -2,7 +2,9 @@ import type { SyncState } from '../contract/types'
 import { GatewayError, type Gateway } from '../data/gateway'
 import { parseHoldings, type HoldingsCache } from '../data/holdings'
 import { hasAmountsCapability, parseAmounts, type AmountsCache } from '../data/amounts'
-import type { ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
+import { parseActions, type ActionsCache } from '../data/holdingsActions'
+import { parseAttribution, type AttrCache } from '../data/review'
+import type { ActualQueueItem, ActualSentRecord, ListStore, Parked, QueueItem, QueuePersist, SentRecord } from '../data/recorder'
 import { EMPTY_BUNDLE, readLatest, type Bundle } from '../data/snapshot'
 import { GwClient, HttpGateway, memoryDeviceStore, pair, type DeviceStore } from '../net/client'
 import { sha256Hex } from '../net/sign'
@@ -57,10 +59,20 @@ export interface SessionState {
   amounts?: AmountsCache | null
   /** C12：金额版没有换上的说明。网关没有金额版这条路由时也写一句 */
   amountsNote?: string | null
+  /** C18：C13 持仓行为的缓存（加密落地，24 小时）；没有取到、拒收、过期都是 null */
+  actions?: ActionsCache | null
+  /** C18：持仓行为没有换上的说明 */
+  actionsNote?: string | null
+  /** C18：C14 持仓盈亏归因比例版的缓存（加密落地，24 小时）；没有取到、拒收、过期都是 null */
+  reviewAttr?: AttrCache | null
+  /** C18：持仓盈亏归因没有换上的说明 */
+  reviewAttrNote?: string | null
 }
 
 const HOLDINGS_PATH = '/m/v1/me/holdings_ratio.json'
 const AMOUNTS_PATH = '/m/v1/me/holdings_amounts.json'
+const ACTIONS_PATH = '/m/v1/me/holdings_actions.json'
+const REVIEW_ATTR_PATH = '/m/v1/me/review_attribution.json'
 /** C12：网关没有金额版时写的那一句 */
 export const NO_AMOUNTS_NOTE = '家里电脑的网关这一版没有金额，只显示占比'
 const DEC = new TextDecoder('utf-8', { fatal: true })
@@ -72,7 +84,7 @@ interface CacheFile {
 }
 
 export class Session {
-  state: SessionState = { phase: 'boot', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, syncing: false, notice: null, holdings: null, holdingsNote: null, amounts: null, amountsNote: null }
+  state: SessionState = { phase: 'boot', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, syncing: false, notice: null, holdings: null, holdingsNote: null, amounts: null, amountsNote: null, actions: null, actionsNote: null, reviewAttr: null, reviewAttrNote: null }
   /** C12：最近一次通过签名的持仓响应里，能力标记有没有金额版 ha-1 */
   private amountsCapable = false
   private readonly devices: DeviceStore = memoryDeviceStore()
@@ -81,6 +93,8 @@ export class Session {
   readonly queue: QueuePersist
   readonly parked: ListStore<Parked>
   readonly receipts: ListStore<SentRecord>
+  readonly actualQueue: ListStore<ActualQueueItem>
+  readonly actualReceipts: ListStore<ActualSentRecord>
   readonly usage: UsageStore
   /** 每次吊销或本机清空加一。跨过 await 的操作回来时发现它变了，就不能再往存储里写东西 */
   private epoch = 0
@@ -102,6 +116,8 @@ export class Session {
     this.queue = this.listStore<QueueItem>('queue')
     this.parked = this.listStore<Parked>('parked')
     this.receipts = this.listStore<SentRecord>('receipts')
+    this.actualQueue = this.listStore<ActualQueueItem>('actual_queue')
+    this.actualReceipts = this.listStore<ActualSentRecord>('actual_receipts')
     this.usage = this.initUsage()
   }
 
@@ -174,6 +190,10 @@ export class Session {
     if (holdings !== null) this.set({ holdings })
     const amounts = await this.loadAmounts()
     if (amounts !== null) this.set({ amounts })
+    const actions = await this.loadActions()
+    if (actions !== null) this.set({ actions })
+    const reviewAttr = await this.loadReviewAttr()
+    if (reviewAttr !== null) this.set({ reviewAttr })
     const snap = await this.p.store.get('snapshot', CACHE_TTL_MS)
     if (snap.kind === 'found') {
       try {
@@ -248,7 +268,41 @@ export class Session {
     return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
   }
 
+  /** C18：持仓行为的缓存此刻是不是已经过了 24 小时（或手机时间被往回拨了） */
+  actionsOverAge(): boolean {
+    const a = this.state.actions
+    if (this.state.phase !== 'ready' || !a) return false
+    const at = parseTs(a.fetched_at)
+    const age = at === null ? Number.POSITIVE_INFINITY : this.now().getTime() - at.getTime()
+    return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
+  }
+
+  /** C18：持仓盈亏归因的缓存此刻是不是已经过了 24 小时（或手机时间被往回拨了） */
+  reviewAttrOverAge(): boolean {
+    const r = this.state.reviewAttr
+    if (this.state.phase !== 'ready' || !r) return false
+    const at = parseTs(r.fetched_at)
+    const age = at === null ? Number.POSITIVE_INFINITY : this.now().getTime() - at.getTime()
+    return !(age < CACHE_TTL_MS && age > -CLOCK_BACK_MS)
+  }
+
   async checkCache(): Promise<boolean> {
+    if (this.actionsOverAge()) {
+      this.set({ actions: null })
+      try {
+        await this.p.store.remove('actions')
+      } catch {
+        // 删不掉：内存里已经清了，下次冷启动时原生存储会按期限再删一次
+      }
+    }
+    if (this.reviewAttrOverAge()) {
+      this.set({ reviewAttr: null })
+      try {
+        await this.p.store.remove('review_attr')
+      } catch {
+        // 删不掉：内存里已经清了，下次冷启动时原生存储会按期限再删一次
+      }
+    }
     if (this.amountsOverAge()) {
       this.set({ amounts: null })
       try {
@@ -337,6 +391,18 @@ export class Session {
         await this.syncAmounts(ep)
       } catch {
         if (ep === this.epoch && this.state.phase === 'ready') this.set({ amountsNote: '处理持仓金额版时出了错，没有保存；比例版不受影响' })
+      }
+      // C18：C13 持仓行为另走一条路由、另存一份；它出了任何错都不影响快照、比例版和金额版
+      try {
+        await this.syncActions(ep)
+      } catch {
+        if (ep === this.epoch && this.state.phase === 'ready') this.set({ actionsNote: '处理持仓行为时出了错，没有保存；快照不受影响' })
+      }
+      // C18：C14 持仓盈亏归因另走一条路由、另存一份；它出了任何错都不影响快照和其他数据
+      try {
+        await this.syncReviewAttr(ep)
+      } catch {
+        if (ep === this.epoch && this.state.phase === 'ready') this.set({ reviewAttrNote: '处理持仓盈亏归因时出了错，没有保存；复盘其他部分不受影响' })
       }
     } catch (e) {
       if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
@@ -509,6 +575,146 @@ export class Session {
     this.set({ amounts: cache, amountsNote: note })
   }
 
+  /** C18：冷启动时读回持仓行为的缓存（原生存储按 24 小时的期限删）。读不懂、核对不过的直接删掉 */
+  private async loadActions(): Promise<ActionsCache | null> {
+    const r = await this.p.store.get('actions', CACHE_TTL_MS)
+    if (r.kind !== 'found') return null
+    try {
+      const c = JSON.parse(r.data) as ActionsCache
+      if (c.v === 1 && typeof c.fetched_at === 'string' && typeof c.raw === 'string' && parseActions(c.raw).ok) return c
+    } catch {
+      // 读不懂：当作没有
+    }
+    await this.p.store.remove('actions').catch(() => undefined)
+    return null
+  }
+
+  private async dropActions(note: string | null): Promise<void> {
+    this.set({ actions: null, actionsNote: note })
+    await this.p.store.remove('actions').catch(() => undefined)
+  }
+
+  /** C18：取一次 C13 持仓行为（mobile_gateway.md 6.6）。校验哈希与严格白名单；仅站长可取；加密落地 24 小时 */
+  async syncActions(ep = this.epoch): Promise<void> {
+    if (this.state.phase !== 'ready') return
+    let raw: string
+    let want: string | undefined
+    try {
+      const r = await this.client.request('GET', ACTIONS_PATH)
+      want = r.headers['x-qm-sha256']
+      if (want !== undefined && want !== (await sha256Hex(r.bytes))) throw new Error('hash')
+      raw = DEC.decode(r.bytes)
+    } catch (e) {
+      if (ep !== this.epoch || this.state.phase !== 'ready') return
+      if (e instanceof GatewayError && e.httpStatus === 404 && e.fromGateway) {
+        await this.dropActions(null)
+        return
+      }
+      if (e instanceof Error && e.message === 'hash') {
+        await this.dropActions('持仓行为的哈希和响应头对不上，没有保存')
+        return
+      }
+      if (e instanceof GatewayError && e.httpStatus === 403 && e.fromGateway) {
+        await this.dropActions('持仓行为只给站长，这台设备取不到')
+        return
+      }
+      this.set({ actionsNote: '这次没有取到持仓行为，手机上原来那份（如果有）没有动' })
+      return
+    }
+    const parsed = parseActions(raw)
+    if (!parsed.ok) {
+      if (ep === this.epoch && this.state.phase === 'ready') await this.dropActions(parsed.reason)
+      return
+    }
+    if (want === undefined && !(parsed.doc.data === null && (parsed.doc.status === 'missing' || parsed.doc.status === 'failed'))) {
+      if (ep === this.epoch && this.state.phase === 'ready') await this.dropActions('持仓行为的响应没有带哈希头，没有保存')
+      return
+    }
+    if (ep !== this.epoch || this.state.phase !== 'ready') return
+    const cache: ActionsCache = { v: 1, fetched_at: this.now().toISOString().replace(/\.\d{3}Z$/, 'Z'), raw }
+    let note: string | null = null
+    try {
+      await this.p.store.put('actions', JSON.stringify(cache))
+    } catch {
+      note = '持仓行为没能保存到手机上；这次运行里照样显示'
+    }
+    if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
+      await this.p.store.remove('actions').catch(() => undefined)
+      return
+    }
+    this.set({ actions: cache, actionsNote: note })
+  }
+
+  /** C18：冷启动时读回持仓盈亏归因的缓存（原生存储按 24 小时的期限删）。读不懂、核对不过的直接删掉 */
+  private async loadReviewAttr(): Promise<AttrCache | null> {
+    const r = await this.p.store.get('review_attr', CACHE_TTL_MS)
+    if (r.kind !== 'found') return null
+    try {
+      const c = JSON.parse(r.data) as AttrCache
+      if (c.v === 1 && typeof c.fetched_at === 'string' && typeof c.raw === 'string' && parseAttribution(c.raw).ok) return c
+    } catch {
+      // 读不懂：当作没有
+    }
+    await this.p.store.remove('review_attr').catch(() => undefined)
+    return null
+  }
+
+  private async dropReviewAttr(note: string | null): Promise<void> {
+    this.set({ reviewAttr: null, reviewAttrNote: note })
+    await this.p.store.remove('review_attr').catch(() => undefined)
+  }
+
+  /** C18：取一次 C14 持仓盈亏归因比例版（mobile_gateway.md 6.7）。校验哈希与严格白名单；仅站长可取；加密落地 24 小时 */
+  async syncReviewAttr(ep = this.epoch): Promise<void> {
+    if (this.state.phase !== 'ready') return
+    let raw: string
+    let want: string | undefined
+    try {
+      const r = await this.client.request('GET', REVIEW_ATTR_PATH)
+      want = r.headers['x-qm-sha256']
+      if (want !== undefined && want !== (await sha256Hex(r.bytes))) throw new Error('hash')
+      raw = DEC.decode(r.bytes)
+    } catch (e) {
+      if (ep !== this.epoch || this.state.phase !== 'ready') return
+      if (e instanceof GatewayError && e.httpStatus === 404 && e.fromGateway) {
+        await this.dropReviewAttr(null)
+        return
+      }
+      if (e instanceof Error && e.message === 'hash') {
+        await this.dropReviewAttr('持仓盈亏归因的哈希和响应头对不上，没有保存')
+        return
+      }
+      if (e instanceof GatewayError && e.httpStatus === 403 && e.fromGateway) {
+        await this.dropReviewAttr('持仓盈亏归因只给站长，这台设备取不到')
+        return
+      }
+      this.set({ reviewAttrNote: '这次没有取到持仓盈亏归因，手机上原来那份（如果有）没有动' })
+      return
+    }
+    const parsed = parseAttribution(raw)
+    if (!parsed.ok) {
+      if (ep === this.epoch && this.state.phase === 'ready') await this.dropReviewAttr(parsed.reason)
+      return
+    }
+    if (want === undefined && !(parsed.doc.data === null && (parsed.doc.status === 'missing' || parsed.doc.status === 'failed'))) {
+      if (ep === this.epoch && this.state.phase === 'ready') await this.dropReviewAttr('持仓盈亏归因的响应没有带哈希头，没有保存')
+      return
+    }
+    if (ep !== this.epoch || this.state.phase !== 'ready') return
+    const cache: AttrCache = { v: 1, fetched_at: this.now().toISOString().replace(/\.\d{3}Z$/, 'Z'), raw }
+    let note: string | null = null
+    try {
+      await this.p.store.put('review_attr', JSON.stringify(cache))
+    } catch {
+      note = '持仓盈亏归因没能保存到手机上；这次运行里照样显示'
+    }
+    if (ep !== this.epoch || (this.state.phase as string) !== 'ready') {
+      await this.p.store.remove('review_attr').catch(() => undefined)
+      return
+    }
+    this.set({ reviewAttr: cache, reviewAttrNote: note })
+  }
+
   /** 写接口被网关拒绝时由记录器转告 */
   noteRejected(e: GatewayError): void {
     if (e.code === 'clock' && e.fromGateway) this.set({ notice: { kind: 'clock' } })
@@ -522,7 +728,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
-    this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null })
+    this.set({ phase: 'unpaired', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null, actions: null, actionsNote: null, reviewAttr: null, reviewAttrNote: null })
     try {
       await this.p.wipe()
     } catch {
@@ -535,7 +741,7 @@ export class Session {
     this.epoch += 1
     this.clearRetry()
     this.devices.clear()
-    this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null })
+    this.set({ phase: 'revoked', deviceId: null, bundle: EMPTY_BUNDLE, sync: { online: false, last_sync_at: null }, notice: null, syncing: false, holdings: null, holdingsNote: null, amounts: null, amountsNote: null, actions: null, actionsNote: null, reviewAttr: null, reviewAttrNote: null })
     try {
       await this.p.wipe()
     } catch {

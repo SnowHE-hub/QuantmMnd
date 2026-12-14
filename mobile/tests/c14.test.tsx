@@ -229,16 +229,17 @@ describe('第四块：持仓盈亏归因（ra-1）', () => {
     expect(signedPct(0)).toBe('0.00%')
   })
 
-  it('不是示例模式、门没过、没有文件：都不画第四块', () => {
-    render(<Review {...props(OK)} attr={attrDoc()} />)
-    expect(screen.queryByTestId('rv-attr')).toBeNull()
+  it('C18 联网模式门过了才画第四块；门没过、没有文件：都不画第四块（门没过时展示解锁块）', () => {
+    render(<Review {...props(OK)} attr={attrDoc()} secure="ok" />)
+    expect(screen.getByTestId('rv-attr')).toBeTruthy()
     cleanup()
-    render(
-      <ExampleMode.Provider value={true}>
-        <Review {...props(OK)} attr={attrDoc()} secure="failed" />
-      </ExampleMode.Provider>,
-    )
+    render(<Review {...props(OK)} attr={attrDoc()} secure="failed" gate={<div data-testid="rv-gate">需要解锁</div>} />)
     expect(screen.queryByTestId('rv-attr')).toBeNull()
+    expect(screen.getByTestId('rv-gate')).toBeTruthy()
+    cleanup()
+    render(<Review {...props(OK)} attr={attrDoc()} secure="pending" gate={<div data-testid="rv-gate">确认中</div>} />)
+    expect(screen.queryByTestId('rv-attr')).toBeNull()
+    expect(screen.getByTestId('rv-gate')).toBeTruthy()
     cleanup()
     render(
       <ExampleMode.Provider value={true}>

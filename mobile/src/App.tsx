@@ -15,16 +15,15 @@ import { offlineSpec } from './components/status'
 import { ExampleMode } from './components/stock'
 import { IconDecisions, IconJudge, IconLedger, IconMe, IconProbe, IconToday } from './components/icons'
 import type { HoldingsRatioDoc, SyncState } from './contract/types'
-import { GatewayError, MockGateway, knownFromBundle, newIdem, type Gateway } from './data/gateway'
+import { MockGateway, knownFromBundle, type Gateway } from './data/gateway'
 import { holdingsView, parseHoldings } from './data/holdings'
 import { pairAmounts, parseAmounts, type AmountsDoc } from './data/amounts'
 import { readHidden, readTodayShown, writeHidden, writeTodayShown } from './components/money'
 import type { AmountsView } from './pages/Holdings'
 import { actualHasPersonal, type GoTo, type TodayActual, type TodayAmount } from './pages/Today'
-import { actionsView, parseActions, type ActionsDoc, type ActualRecords, type ActualEntry } from './data/holdingsActions'
-import type { ActualActionRequest } from './contract/types'
+import { actionsView, parseActions, type ActionsDoc } from './data/holdingsActions'
 import { APP_VERSION } from './copy/words'
-import { receiptKey, useRecorder, type RecorderOptions } from './data/recorder'
+import { receiptKey, useActualRecorder, useRecorder, type ActualRecorderOptions, type RecorderOptions } from './data/recorder'
 import { EMPTY_BUNDLE, makeClock, readDoc, readLatest, type Bundle } from './data/snapshot'
 import type { UsersDecisions } from './contract/types'
 import { vUsersDecisions } from './contract/validate'
@@ -47,7 +46,7 @@ import { Scoreboard } from './pages/Scoreboard'
 import { Experiments } from './pages/Experiments'
 import { Arena } from './pages/Arena'
 import { StockDetail } from './pages/StockDetail'
-import { AskEvidence, AskHistory } from './pages/AskEvidence'
+import { AskEvidence, AskHistory, type Asker } from './pages/AskEvidence'
 import { Settings, type Unfinished } from './pages/Settings'
 import { Probe, probeAvailable } from './pages/Probe'
 import { Today } from './pages/Today'
@@ -87,16 +86,14 @@ export interface HoldingsInput {
   amountsNote?: string | null
   /** C12：金额版是不是已经过了 24 小时 */
   amountsOverAge?: boolean
-  /**
-   * C13：持仓行为（已经过白名单核对）。不给（undefined）就不画"昨天你做了什么"这一节：
-   * 示例里别的场景，以及联网模式（取这份文件要改 session.ts，设计分支不改，列为后续项）
-   */
+  /** C13/C18：持仓行为（已经过白名单核对）。不给（undefined）就不画"昨天你做了什么"这一节 */
   actions?: ActionsDoc | null
-  /**
-   * C14：站长的持仓盈亏归因比例版（已经过白名单核对）。不给（undefined）就不画复盘页的第四块：
-   * 示例里别的场景，以及联网模式（取这份文件要经网关新路由，要改 session.ts，设计分支不改，列进 C18）
-   */
+  /** C18：持仓行为是不是已经过了 24 小时 */
+  actionsOverAge?: boolean
+  /** C14/C18：站长的持仓盈亏归因比例版（已经过白名单核对）。不给（undefined）或 null 就不画复盘页的第四块 */
   review?: AttrDoc | null
+  /** C18：持仓盈亏归因是不是已经过了 24 小时 */
+  reviewOverAge?: boolean
 }
 
 /**
@@ -143,6 +140,8 @@ export function Shell({
   now,
   gateway,
   recorder,
+  actualRecorder,
+  ask: askHandler,
   unlocker,
   notices = NO_NOTICES,
   mePanel,
@@ -168,6 +167,10 @@ export function Shell({
   now: Date
   gateway: Gateway
   recorder?: RecorderOptions
+  /** C18：C13 持仓行为确认的加密发件箱选项 */
+  actualRecorder?: ActualRecorderOptions
+  /** C18：C17 问证据的提问函数（示例模式传 demoAsk；联网模式走 gateway.ask） */
+  ask?: Asker
   unlocker: Unlocker
   /** 外面给的横幅候选（同步的提示、设备被吊销）。和页面自己的并在一起，一页只画最重的一条 */
   notices?: BannerSpec[]
@@ -203,6 +206,9 @@ export function Shell({
   const holdDoc = hold.overAge ? null : hold.doc
   // C12：金额版。过了 24 小时这一次不画（外面会清掉）；和比例版对不上就不显示金额，写明原因
   const amountsDoc = hold.amountsOverAge ? null : (hold.amounts ?? null)
+  // C18：C13 持仓行为与 C14 复盘归因同样每次显示前查 24 小时期限
+  const actionsDoc = hold.actionsOverAge ? undefined : hold.actions
+  const reviewAttr = hold.reviewOverAge ? null : (hold.review ?? null)
   const amountsView: AmountsView = useMemo(() => {
     if (amountsDoc === null) return { kind: 'none', note: hold.amountsNote ?? null }
     const p = pairAmounts(holdDoc, amountsDoc)
@@ -228,7 +234,7 @@ export function Shell({
   const todayAmount: TodayAmount | undefined = amountsView.kind === 'ok' ? { total: amountsView.paired.total, hidden: !todayShown, onToggle: toggleToday } : undefined
   const todayAmountShown = todayAmount !== undefined && todayShown
   useEffect(() => {
-    if (overAge || hold.overAge || hold.amountsOverAge) onOverAge?.()
+    if (overAge || hold.overAge || hold.amountsOverAge || hold.actionsOverAge || hold.reviewOverAge) onOverAge?.()
   })
   const [todaySub, setTodaySub] = useState<TodaySub>('todo')
   const [decSub, setDecSub] = useState<'log' | 'reconcile'>('log')
@@ -251,9 +257,8 @@ export function Shell({
   const [ledgerSub, setLedgerSub] = useState<'paper' | 'holdings'>('paper')
   const [meSub, setMeSub] = useState<'health' | 'settings'>('health')
   const clock = useMemo(() => makeClock(bundle, now), [bundle, now])
-  // C13：昨天你做了什么。有推断出的买卖卡时，今日页就算显示着个人持仓的内容（model.hasPersonal 的本义），禁止截图、要解锁
-  const actualView = useMemo(() => (hold.actions === undefined ? undefined : actionsView(hold.actions)), [hold.actions])
-  const [actualRecs, setActualRecs] = useState<ActualRecords>({})
+  // C13/C18：昨天你做了什么。有推断出的买卖卡时，今日页就算显示着个人持仓的内容（model.hasPersonal 的本义），禁止截图、要解锁
+  const actualView = useMemo(() => (actionsDoc === undefined ? undefined : actionsView(actionsDoc)), [actionsDoc])
   const model = useMemo(() => {
     const m = buildToday(bundle, clock)
     return actualView !== undefined && actualHasPersonal({ view: actualView, records: {}, onConfirm: () => undefined }) ? { ...m, hasPersonal: true } : m
@@ -265,37 +270,30 @@ export function Shell({
   }, [bundle])
   const recorderOpts = useMemo<RecorderOptions>(() => ({ ...recorder, syncKey: syncKeyOf(sync), knownSeqs, now: usageClock }), [recorder, sync, knownSeqs, usageClock])
   const { records, markSeen, commit, queued, parked, dismissParked, retryParked, saveFailed, pendingQueue } = useRecorder(gateway, sync.online, recorderOpts)
-  // C13：持仓行为确认直接发一次（不进发件箱，见 data/holdingsActions.ts 的 ActualEntry）。没记上的写明原因，可以再点
-  const sendActual = useCallback(
-    async (card: { item_id: string; view_ref: { ref_kind: string; ref: string } }, did: ActualActionRequest['did'], note: string | null) => {
-      const req: ActualActionRequest = { idem: newIdem(), item_id: card.item_id, view_ref: card.view_ref, did, act_type: '实际执行', derived: '由持仓变化推出', ...(note ? { note } : {}), client: APP_VERSION }
-      const put = (e: ActualEntry) => setActualRecs((r) => ({ ...r, [card.item_id]: [...(r[card.item_id] ?? []).filter((x) => x.req.idem !== req.idem), e] }))
-      if (!gateway.actActual) return put({ state: 'rejected', req, reason: '这一版手机还不能把持仓行为记进账本' })
-      if (!sync.online) return put({ state: 'rejected', req, reason: '现在离线，没有发出去。联网之后再点一次' })
-      put({ state: 'sending', req })
-      try {
-        const r = await gateway.actActual(req)
-        put(r.data ? { state: 'sent', req, receipt: r.data } : { state: 'rejected', req, reason: '电脑的答复读不懂，不确定记没记上。稍后再点一次' })
-      } catch (e) {
-        put({ state: 'rejected', req, reason: e instanceof GatewayError ? e.message : '没有发出去。稍后再点一次' })
-      }
-    },
-    [gateway, sync.online],
+  // C18：C13 持仓行为确认经加密发件箱持久化、重试与吊销清理
+  const actualRecorderOpts = useMemo<ActualRecorderOptions>(() => ({ ...actualRecorder, knownSeqs, now: usageClock }), [actualRecorder, knownSeqs, usageClock])
+  const { records: actualRecs, commit: commitActual, queued: actualQueued, saveFailed: actualSaveFailed } = useActualRecorder(gateway, sync.online, actualRecorderOpts)
+  const actual: TodayActual | undefined = actualView === undefined ? undefined : { view: actualView, records: actualRecs, onConfirm: (c, did, note) => void commitActual(c, did, note) }
+  // C18：C17 问证据的联网提问函数（四键白名单在 HttpGateway.ask 内强制）
+  const liveAsk = useMemo<Asker | undefined>(
+    () => (gateway.ask ? (question, code, date) => gateway.ask!({ question, code, date, client: APP_VERSION }) : undefined),
+    [gateway],
   )
-  const actual: TodayActual | undefined = actualView === undefined ? undefined : { view: actualView, records: actualRecs, onConfirm: (c, did, note) => void sendActual(c, did, note) }
+  const totalQueued = queued + actualQueued
   // 待发队列里的动作条数（显示回执不算一条记录）
-  const pendingActs = pendingQueue.current.filter((q) => q.kind === 'act').length
+  const pendingActs = pendingQueue.current.filter((q) => q.kind === 'act').length + actualQueued
   // 合并卡应有的条数：决策日志页判断回执是不是只写进了一部分时要用
   const expected = useMemo(() => Object.fromEntries(model.cards.filter((c) => c.merged).map((c) => [c.item_id, c.n_items])), [model])
   // 外壳一级的横幅候选：写盘失败、没记上的记录，加上外面给的（同步的提示、设备被吊销）。这些事不能只藏在某一页里；
   // 一页只画最重的一条，其余在"系统状态"弹层里列出。
+  const anySaveFailed = saveFailed || actualSaveFailed
   const shellBanners = useMemo<BannerSpec[]>(() => {
     const list: BannerSpec[] = []
-    if (saveFailed) list.push({ id: 'save-failed', kind: 'err', rank: RANK.error, title: '记录没能保存到手机上', text: '待发的记录未能保存到手机上，请勿关闭应用。正在重试保存；这时关掉应用，没发出去的记录会丢。' })
+    if (anySaveFailed) list.push({ id: 'save-failed', kind: 'err', rank: RANK.error, title: '记录没能保存到手机上', text: '待发的记录未能保存到手机上，请勿关闭应用。正在重试保存；这时关掉应用，没发出去的记录会丢。' })
     list.push(...notices)
     if (parked.length > 0) list.push({ id: 'parked-bar', kind: 'err', rank: RANK.error, title: `有 ${parked.length} 条没记上`, text: '账本里没有它们。到"记录"页最上面看原因。' })
     return list
-  }, [saveFailed, parked.length, notices])
+  }, [anySaveFailed, parked.length, notices])
   // C11：今天还要决定几条。这次打开之后在手机上记下的（正在发、待发、已记录）不算；被拒、需处理的仍算
   const pending = useMemo(
     () => pendingCount(model, (id) => (records[id] ?? []).some((e) => e.state === 'sending' || e.state === 'queued' || e.state === 'sent')),
@@ -311,7 +309,8 @@ export function Shell({
   // C12：今日页显示着总市值时也是个人内容（禁止截图、要解锁）；藏着就不是。D16 起缺省是藏着，所以打开今日页不用先确认本人
   // D19：今日页只看屏幕上有没有个人内容（个人持仓卡、显示着的总市值）；我的持仓始终是个人内容，那里的眼睛不进这里的任何输入
   // 个股详情叠在标签上时，算不算个人内容只看从哪里进来的（持仓行、个人持仓卡：算；候选、公开卡片：不算），不看底下被盖住的那一页
-  const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)
+  // C18：复盘子页存在未过期的站长归因数据时同样进入个人层（禁止截图 + 解锁门）；isSensitive 函数体本身保持不变
+  const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewAttr !== null), decSub)
   const secure = useSecureScreen(sensitive)
   const { unlock, retry } = useUnlock(sensitive, unlocker)
   const gate: SecureState = secure !== 'ok' ? secure : unlock.state
@@ -428,7 +427,7 @@ export function Shell({
         ) : null}
         {stock !== null && ask !== null ? (
           <ErrorBoundary name="问证据">
-            <AskEvidence code={stock} name={ask.name} date={ask.date} onBack={() => setAsk(null)} status={sys} onStatus={openStatus} ask={__QM_EXAMPLE__ ? demoAsk : undefined} />
+            <AskEvidence code={stock} name={ask.name} date={ask.date} onBack={() => setAsk(null)} status={sys} onStatus={openStatus} ask={askHandler ?? liveAsk} />
           </ErrorBoundary>
         ) : null}
         {shown === 'today' ? (
@@ -437,9 +436,7 @@ export function Shell({
             {skel ?? (todaySub === 'todo' ? (
               <Today model={model} sync={sync} now={now} localZone={localZone} records={records} secure={gate} gate={gateBar} onCommit={(card, draft) => void commit(card, draft)} onSeen={markSeen} onOpenStock={openStock} onGo={go} amount={todayAmount} actual={actual} />
             ) : todaySub === 'review' ? (
-              // C14：上面那一行（sensitive）是 S2 冻结的，复盘子页不进禁截图和解锁门。所以第四块（站长的归因）只在示例模式里画（Review 自己判断），
-              // 真实的归因要等 C18 联网取到、主控裁定怎么进门之后才画
-              <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} attr={hold.review} secure={gate} />
+              <Review bundle={bundle} clock={clock} sync={sync} localZone={localZone} attr={reviewAttr} secure={gate} gate={gateBar} />
             ) : (
               <Candidates bundle={bundle} clock={clock} sync={sync} localZone={localZone} onOpen={(t) => openStock(t)} />
             ))}
@@ -513,12 +510,12 @@ export function Shell({
             {meSub === 'health' ? (
               <>
                 {skel ?? <Health bundle={bundle} clock={clock} sync={sync} localZone={localZone} />}
-                <div data-testid="me">{mePanel({ queued })}</div>
+                <div data-testid="me">{mePanel({ queued: totalQueued })}</div>
                 <AskHistory />
               </>
             ) : (
               settings({
-                queued,
+                queued: totalQueued,
                 usage,
                 dates: () => dueLocalDates(bundle, now),
                 followups: () => followUpLocalDates(bundle, now),
@@ -632,6 +629,7 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
     return gw
   }, [sc])
   const recorder = useMemo<RecorderOptions>(() => ({ onRevoked: () => setRevoked(true) }), [])
+  const actualRecorder = useMemo<ActualRecorderOptions>(() => ({ onRevoked: () => setRevoked(true) }), [])
   // 示例的持仓比例版：编的三行，只有白名单的五个字段
   const holdings = useMemo(() => {
     const d = readLatest(sc.bundle)?.data_date
@@ -673,6 +671,8 @@ function FixtureShell({ scenarioId, onScenario, hasProbe, initialTab }: { scenar
       now={now}
       gateway={gateway}
       recorder={recorder}
+      actualRecorder={actualRecorder}
+      ask={demoAsk}
       unlocker={alwaysUnlocked}
       notices={notices}
       hasProbe={hasProbe}
@@ -836,6 +836,10 @@ export function LiveApp({
     () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.queue, parkedStore: session.parked, sentStore: session.receipts }),
     [session],
   )
+  const actualRecorder = useMemo<ActualRecorderOptions>(
+    () => ({ onRevoked: () => void session.revoke(), onRejected: (e) => session.noteRejected(e), persist: session.actualQueue, sentStore: session.actualReceipts }),
+    [session],
+  )
 
   // 本地提醒：每同步成功一次，把"应有数据的日子"交给原生薄层；拿到的是当天应有的数据，就告诉它今天不用再提醒。
   const nSynced = state?.sync.n_synced ?? 0
@@ -898,9 +902,33 @@ export function LiveApp({
     return p.ok ? p.doc : null
   }, [amountsRaw])
   const amountsNote = state?.amountsNote ?? null
+  // C18：持仓行为（C13）与复盘归因（C14）同样落地前已过白名单校验；期限每次显示前查
+  const actionsRaw = state?.actions?.raw ?? null
+  const actionsDoc = useMemo(() => {
+    if (actionsRaw === null) return null
+    const p = parseActions(actionsRaw)
+    return p.ok ? p.doc : null
+  }, [actionsRaw])
+  const reviewRaw = state?.reviewAttr?.raw ?? null
+  const reviewDoc = useMemo(() => {
+    if (reviewRaw === null) return null
+    const p = parseAttribution(reviewRaw)
+    if (!p.ok) return null
+    if (p.doc.status === 'missing' && p.doc.data === null) return null
+    return p.doc
+  }, [reviewRaw])
   const holdings = useCallback(
-    (): HoldingsInput => ({ doc: holdDoc, note: holdNote, overAge: session.holdingsOverAge(), amounts: amountsDoc, amountsNote, amountsOverAge: session.amountsOverAge() }),
-    [holdDoc, holdNote, session, amountsDoc, amountsNote],
+    (): HoldingsInput => ({
+      doc: holdDoc,
+      note: holdNote,
+      overAge: session.holdingsOverAge(),
+      amounts: amountsDoc,
+      amountsNote,
+      amountsOverAge: session.amountsOverAge(),
+      ...(actionsDoc !== null ? { actions: actionsDoc, actionsOverAge: session.actionsOverAge() } : {}),
+      ...(reviewDoc !== null ? { review: reviewDoc, reviewOverAge: session.reviewAttrOverAge() } : {}),
+    }),
+    [holdDoc, holdNote, session, amountsDoc, amountsNote, actionsDoc, reviewDoc],
   )
 
   const notice = state?.notice ?? null
@@ -959,6 +987,7 @@ export function LiveApp({
       now={now}
       gateway={session.gateway}
       recorder={recorder}
+      actualRecorder={actualRecorder}
       unlocker={platform.unlocker}
       localZone={localZone}
       usageStore={session.usage}

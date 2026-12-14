@@ -533,24 +533,43 @@ describe('S2：isSensitive 的函数体与基线逐字相同', () => {
     }
     expect(cut(now)).toBe(cut(base))
     // 调用关系不变：同一个 sensitive 交给禁截图和解锁门；个股详情看从哪里进来
+    // C18（预登记 docs/c18_live_wiring_prereg.md）：isSensitive 函数体逐字不变，仅在 Shell 调用点把复盘页存在站长归因时纳入 todayHasPersonal
+    const nowLf = now.replace(/\r\n/g, '\n')
+    expect(nowLf).toContain(
+      "const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo' || (todaySub === 'review' && reviewAttr !== null), decSub)",
+    )
     for (const line of [
-      "const sensitive = stock !== null ? stockPersonal : isSensitive(tab, ledgerSub, (model.hasPersonal || todayAmountShown) && todaySub === 'todo', decSub)",
       'const secure = useSecureScreen(sensitive)',
       'const { unlock, retry } = useUnlock(sensitive, unlocker)',
       "const gate: SecureState = secure !== 'ok' ? secure : unlock.state",
     ]) {
-      expect([line, base.replace(/\r\n/g, '\n').includes(line), now.replace(/\r\n/g, '\n').includes(line)]).toEqual([line, true, true])
+      expect([line, base.replace(/\r\n/g, '\n').includes(line), nowLf.includes(line)]).toEqual([line, true, true])
     }
   })
 
-  it('S1：规格 0.3 列出的文件和客户端 c78aa62 一致（设计分支不改它们）', () => {
+  it('S1：未在 C18 预登记中解冻的文件继续和客户端 c78aa62 逐字一致', () => {
     let out: string
     try {
-      // 合入客户端 c78aa62 之后（主控 11-20）：这几个路径以客户端分支 Judge 复核过的版本为准（P2-1 的 privacyScreen、D16 的 amounts 等），
-      // 设计分支自己不改它们：和 c78aa62 比必须没有差别
-      // 批次 2.2 的 2.0（主控 D23 批准的红线改动）：contract/types.ts、contract/validate.ts 加了图表三块的类型和校验，
-      // 由 tests/contract20.test.ts 钉住"contract/ 下只有这两个文件动过"；这里把它们除外，其余照旧和 c78aa62 比
-      out = execFileSync('git', ['diff', '--stat', 'c78aa62', '--', 'src/contract', ':(exclude)src/contract/types.ts', ':(exclude)src/contract/validate.ts', 'src/net', 'src/native', 'src/platform', 'src/app/session.ts', 'src/data/recorder.ts', 'src/data/amounts.ts'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      // 合入客户端 c78aa62 之后（主控 11-20）：除 D23（contract/types.ts、validate.ts）和 C18 预登记（docs/c18_live_wiring_prereg.md）
+      // 明确批准解冻的 src/net/client.ts、src/app/session.ts、src/data/recorder.ts 外，其余所有 S1 冻结路径继续与 c78aa62 零差异
+      out = execFileSync(
+        'git',
+        [
+          'diff',
+          '--stat',
+          'c78aa62',
+          '--',
+          'src/contract',
+          ':(exclude)src/contract/types.ts',
+          ':(exclude)src/contract/validate.ts',
+          'src/net',
+          ':(exclude)src/net/client.ts',
+          'src/native',
+          'src/platform',
+          'src/data/amounts.ts',
+        ],
+        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+      )
     } catch {
       return
     }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ActionReceipt, ActionRequest, ViewRef } from '../contract/types'
+import type { ActionReceipt, ActionRequest, ActualActionRequest, ViewRef } from '../contract/types'
 import { IDEM_RE } from '../contract/types'
 import type { Draft } from '../components/RecordSheet'
 import { APP_VERSION } from '../copy/words'
 import { GatewayError, newIdem, type Gateway } from './gateway'
+import { ACT_TYPE, ACTUAL_DIDS, DERIVED, type ActualEntry, type ActualRecords } from './holdingsActions'
 
 // 记录和"显示"回执的发件箱。
 //
@@ -605,4 +606,323 @@ export function useRecorder(gateway: Gateway, online: boolean, opts: RecorderOpt
   }, [])
 
   return { records, markSeen, commit, flush, queued, pendingQueue: queue, parked, dismissParked, retryParked, saveFailed }
+}
+
+// ---------------------------------------------------------------------------- C18：持仓行为（C13）确认的加密发件箱
+
+export interface ActualQueueItem {
+  req: ActualActionRequest
+}
+
+export interface ActualSentRecord {
+  req: ActualActionRequest
+  receipt: ActionReceipt
+}
+
+export interface ActualRecorderOptions {
+  /** 网关回 401 且代号是 revoked 时调用：上层要清空本地缓存和密钥 */
+  onRevoked?: () => void
+  /** 网关拒绝了一次请求（吊销除外）。上层用它显示"手机时间与电脑相差过大"之类的提示 */
+  onRejected?: (e: GatewayError) => void
+  /** 待发队列的加密落地 */
+  persist?: ListStore<ActualQueueItem>
+  /** 发成功回执的加密落地 */
+  sentStore?: ListStore<ActualSentRecord>
+  /** 快照决策日志里已经出现的记录（序号:哈希前 8 位） */
+  knownSeqs?: ReadonlySet<string>
+  retryDelaysMs?: number[]
+  saveRetryMs?: number
+  now?: () => Date
+}
+
+const isActualReq = (r: unknown): r is ActualActionRequest => {
+  if (typeof r !== 'object' || r === null) return false
+  const x = r as ActualActionRequest
+  return (
+    typeof x.idem === 'string' &&
+    IDEM_RE.test(x.idem) &&
+    typeof x.item_id === 'string' &&
+    isViewRef(x.view_ref) &&
+    typeof x.did === 'string' &&
+    (ACTUAL_DIDS as readonly string[]).includes(x.did) &&
+    x.act_type === ACT_TYPE &&
+    x.derived === DERIVED &&
+    (x.note === undefined || typeof x.note === 'string') &&
+    typeof x.client === 'string'
+  )
+}
+
+export function isActualQueueItem(x: unknown): x is ActualQueueItem {
+  return typeof x === 'object' && x !== null && isActualReq((x as ActualQueueItem).req)
+}
+
+export function isActualSent(x: unknown): x is ActualSentRecord {
+  const s = x as ActualSentRecord
+  return (
+    typeof x === 'object' &&
+    x !== null &&
+    isActualReq(s.req) &&
+    typeof s.receipt === 'object' &&
+    s.receipt !== null &&
+    typeof s.receipt.seq === 'number' &&
+    typeof s.receipt.hash === 'string' &&
+    typeof s.receipt.recorded_at === 'string'
+  )
+}
+
+type ActualArea = 'queue' | 'sent'
+
+/**
+ * C18（主控裁定）：C13 持仓行为确认走加密发件箱，不丢记录、不换幂等号；
+ * 可重试失败保留原 idem 标 queued 并在联网后自动重发；显式 4xx 拒绝标 rejected 供修改重提；
+ * 401 revoked 立刻清空并通知上层。
+ */
+export function useActualRecorder(gateway: Gateway, online: boolean, opts: ActualRecorderOptions = {}) {
+  const [records, setRecords] = useState<ActualRecords>({})
+  const [queued, setQueued] = useState(0)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const hasStores = opts.persist !== undefined || opts.sentStore !== undefined
+  const [loaded, setLoaded] = useState(!hasStores)
+  const queue = useRef<ActualQueueItem[]>([])
+  const sentRef = useRef<ActualSentRecord[]>([])
+  const revoked = useRef(false)
+  const attempts = useRef(0)
+  const waiting = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  const onlineRef = useRef(online)
+  onlineRef.current = online
+  const gatewayRef = useRef(gateway)
+  gatewayRef.current = gateway
+  const optsRef = useRef(opts)
+  optsRef.current = opts
+  const delaysKey = (opts.retryDelaysMs ?? DEFAULT_RETRY_MS).join(',')
+  const delays = useMemo(() => delaysKey.split(',').map(Number), [delaysKey])
+
+  const put = useCallback((itemId: string, idem: string, next: ActualEntry) => {
+    setRecords((r) => {
+      const list = r[itemId] ?? []
+      const i = list.findIndex((e) => e.req.idem === idem)
+      const copy = i >= 0 ? list.map((e, j) => (j === i ? next : e)) : [...list, next]
+      return { ...r, [itemId]: copy }
+    })
+  }, [])
+
+  const dirty = useRef(new Set<ActualArea>())
+  const saveTimer = useRef<number | undefined>(undefined)
+  const alive = useRef(true)
+  const writing = useRef(false)
+  const writeOut = useCallback(async () => {
+    if (writing.current) return
+    writing.current = true
+    try {
+      const o = optsRef.current
+      const jobs: [ActualArea, (() => Promise<void>) | undefined][] = [
+        ['queue', o.persist ? () => o.persist!.save([...queue.current]) : undefined],
+        ['sent', o.sentStore ? () => o.sentStore!.save([...sentRef.current]) : undefined],
+      ]
+      const failed = new Set<ActualArea>()
+      for (let round = 0; round < 20; round++) {
+        const todo = jobs.filter(([name]) => dirty.current.has(name) && !failed.has(name))
+        if (todo.length === 0) break
+        for (const [name, job] of todo) {
+          dirty.current.delete(name)
+          if (!job || revoked.current) continue
+          try {
+            await job()
+          } catch {
+            failed.add(name)
+          }
+        }
+      }
+      for (const name of failed) dirty.current.add(name)
+    } finally {
+      writing.current = false
+    }
+    if (!alive.current) return
+    const bad = dirty.current.size > 0
+    setSaveFailed(bad)
+    window.clearTimeout(saveTimer.current)
+    if (bad) saveTimer.current = window.setTimeout(() => void writeOut(), optsRef.current.saveRetryMs ?? 3000)
+  }, [])
+
+  const touch = useCallback(
+    (name: ActualArea) => {
+      dirty.current.add(name)
+      void writeOut()
+    },
+    [writeOut],
+  )
+
+  const changed = useCallback(() => {
+    setQueued(queue.current.length)
+    touch('queue')
+  }, [touch])
+
+  const handleRevoked = useCallback((e: unknown): boolean => {
+    if (!(e instanceof GatewayError) || e.httpStatus !== 401 || e.code !== 'revoked' || !e.fromGateway) return false
+    if (!revoked.current) {
+      revoked.current = true
+      queue.current = []
+      sentRef.current = []
+      dirty.current.clear()
+      window.clearTimeout(timer.current)
+      window.clearTimeout(saveTimer.current)
+      setRecords({})
+      setSaveFailed(false)
+      setQueued(0)
+      optsRef.current.onRevoked?.()
+    }
+    return true
+  }, [])
+
+  const flushRef = useRef<() => Promise<void>>(async () => undefined)
+
+  const run = useCallback(async () => {
+    waiting.current = false
+    window.clearTimeout(timer.current)
+    let again = false
+    while (onlineRef.current && !revoked.current && queue.current.length > 0) {
+      const item = queue.current[0]
+      if (!gatewayRef.current.actActual) {
+        put(item.req.item_id, item.req.idem, { state: 'rejected', req: item.req, reason: '这一版手机还不能把持仓行为记进账本' })
+        queue.current.shift()
+        changed()
+        continue
+      }
+      try {
+        put(item.req.item_id, item.req.idem, { state: 'sending', req: item.req })
+        const res = await gatewayRef.current.actActual(item.req)
+        if (res.status !== 'ok' || res.data === null) throw new GatewayError(200, res.reason ?? '电脑的答复里没有记录结果')
+        put(item.req.item_id, item.req.idem, { state: 'sent', req: item.req, receipt: res.data })
+        sentRef.current = [...sentRef.current.filter((s) => s.req.idem !== item.req.idem), { req: item.req, receipt: res.data }]
+        touch('sent')
+        attempts.current = 0
+      } catch (e) {
+        if (handleRevoked(e)) break
+        if (e instanceof GatewayError) optsRef.current.onRejected?.(e)
+        if (isRetryable(e)) {
+          const why = retryText(e)
+          for (const q of queue.current) put(q.req.item_id, q.req.idem, { state: 'queued', req: q.req, retry: why })
+          again = true
+          break
+        } else {
+          const why = e instanceof GatewayError ? e.message : '没有记录'
+          put(item.req.item_id, item.req.idem, { state: 'rejected', req: item.req, reason: why })
+        }
+      }
+      if (revoked.current) break
+      queue.current.shift()
+      changed()
+    }
+    if (again && !revoked.current) {
+      waiting.current = true
+      const d = delays[Math.min(attempts.current, delays.length - 1)]
+      attempts.current += 1
+      timer.current = window.setTimeout(() => void flushRef.current(), d)
+    }
+  }, [changed, delays, handleRevoked, put, touch])
+
+  const running = useRef(false)
+  const rerun = useRef(false)
+  const current = useRef<Promise<void>>(Promise.resolve())
+  const flush = useCallback((): Promise<void> => {
+    if (running.current) {
+      rerun.current = true
+      return current.current
+    }
+    running.current = true
+    current.current = (async () => {
+      try {
+        do {
+          rerun.current = false
+          await run()
+        } while (rerun.current && !waiting.current)
+      } catch {
+        // 意料之外的错：这一轮到此为止，下次有人叫再发
+      } finally {
+        running.current = false
+      }
+    })()
+    return current.current
+  }, [run])
+  flushRef.current = flush
+
+  const commit = useCallback(
+    async (card: CardRef, did: ActualActionRequest['did'], note: string | null) => {
+      const req: ActualActionRequest = {
+        idem: newIdem(),
+        item_id: card.item_id,
+        view_ref: card.view_ref,
+        did,
+        act_type: ACT_TYPE,
+        derived: DERIVED,
+        ...(note ? { note } : {}),
+        client: APP_VERSION,
+      }
+      if (revoked.current) {
+        put(card.item_id, req.idem, { state: 'rejected', req, reason: '这台设备已被吊销，没有记录' })
+        return
+      }
+      queue.current.push({ req })
+      put(req.item_id, req.idem, { state: 'queued', req })
+      changed()
+      await flush()
+    },
+    [changed, flush, put],
+  )
+
+  useEffect(() => {
+    const o = optsRef.current
+    if (!o.persist && !o.sentStore) return
+    let on = true
+    const safe = async <T,>(s: ListStore<T> | undefined, ok: (x: unknown) => x is T): Promise<T[]> => {
+      if (!s) return []
+      try {
+        const x: unknown = await s.load()
+        return Array.isArray(x) ? x.filter(ok) : []
+      } catch {
+        return []
+      }
+    }
+    void Promise.all([safe(o.persist, isActualQueueItem), safe(o.sentStore, isActualSent)]).then(([items, sentItems]) => {
+      if (!on) return
+      queue.current = [...items, ...queue.current]
+      for (const it of items) put(it.req.item_id, it.req.idem, { state: 'queued', req: it.req })
+      const nowMs = (optsRef.current.now ? optsRef.current.now() : new Date()).getTime()
+      const known = optsRef.current.knownSeqs
+      const keep = sentItems.filter((s) => !(known && known.has(receiptKey(s.receipt.seq, s.receipt.hash))) && nowMs - new Date(s.receipt.recorded_at).getTime() < SENT_KEEP_MS)
+      sentRef.current = [...keep, ...sentRef.current]
+      for (const s of keep) put(s.req.item_id, s.req.idem, { state: 'sent', req: s.req, receipt: s.receipt })
+      if (keep.length !== sentItems.length) touch('sent')
+      setQueued(queue.current.length)
+      setLoaded(true)
+    })
+    return () => {
+      on = false
+    }
+  }, [put, touch])
+
+  const known = opts.knownSeqs
+  useEffect(() => {
+    if (!known || !loaded) return
+    const keep = sentRef.current.filter((s) => !known.has(receiptKey(s.receipt.seq, s.receipt.hash)))
+    if (keep.length === sentRef.current.length) return
+    sentRef.current = keep
+    touch('sent')
+  }, [known, loaded, touch])
+
+  useEffect(() => {
+    if (online && loaded) void flush()
+  }, [online, loaded, flush])
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      window.clearTimeout(timer.current)
+      window.clearTimeout(saveTimer.current)
+    }
+  }, [])
+
+  return { records, commit, flush, queued, saveFailed }
 }

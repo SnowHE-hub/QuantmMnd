@@ -230,11 +230,11 @@ export function actualLine(c: { action: ActualAction; name: string; ticker: stri
 }
 
 /**
- * 手机上对一条推断记过什么（这次打开之后）。不进发件箱：发件箱（recorder.ts）属于设计分支不改的文件，
- * 持仓行为确认先直接发一次，没记上就写明原因，用户可以再点（后续项：并进发件箱，落地、自动重发）
+ * C13/C18：手机上对一条推断记过什么。联网模式下经加密发件箱持久化与重试（recorder.ts 的 useActualRecorder）。
  */
 export type ActualEntry =
   | { state: 'sending'; req: ActualActionRequest }
+  | { state: 'queued'; req: ActualActionRequest; retry?: string }
   | { state: 'sent'; req: ActualActionRequest; receipt: ActionReceipt }
   | { state: 'rejected'; req: ActualActionRequest; reason: string }
 export type ActualRecords = Record<string, ActualEntry[]>

@@ -1,20 +1,28 @@
 import type { ActionReceipt, ActionRequest, ActualActionRequest, GwResponse, SectionDoc, SeenReceipt, SeenRequest, Timing, ViewRef } from '../contract/types'
 import { FALSIFY_CODES, IDEM_RE } from '../contract/types'
 import { vSectionDoc } from '../contract/validate'
+import type { AskView } from './assistant'
 import { readDoc, type Bundle } from './snapshot'
 
 // 写接口的客户端一侧。两种实现：
 //   MockGateway   本地模拟，规则照后端网关（docs/v2/mobile_gateway.md 第 4 节）写；
-//   HttpGateway   真网关，见 src/net/httpGateway.ts。
+//   HttpGateway   真网关，见 src/net/client.ts。
+
+/** C17/C18：POST /m/v1/assistant/ask 的四键白名单请求体（绝不带任何持仓） */
+export interface AskRequest {
+  question: string
+  code: string
+  date: string
+  client: string
+}
 
 export interface Gateway {
   seen(req: SeenRequest): Promise<GwResponse<SeenReceipt>>
   act(req: ActionRequest): Promise<GwResponse<ActionReceipt>>
-  /**
-   * C13：持仓行为确认（D1 事后改动 30）。同一个接口 POST /m/v1/me/actions，请求多 act_type、derived。
-   * 可选：联网的实现（src/net，设计分支不改）还没有它，这时今日页那一节只读、不能记
-   */
+  /** C13/C18：持仓行为确认（D1 事后改动 30）。同一个接口 POST /m/v1/me/actions，请求多 act_type、derived */
   actActual?(req: ActualActionRequest): Promise<GwResponse<ActionReceipt>>
+  /** C17/C18：助手“问证据”（POST /m/v1/assistant/ask，仅四键公开参数） */
+  ask?(req: AskRequest): Promise<AskView>
 }
 
 export class GatewayError extends Error {

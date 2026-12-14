@@ -1,6 +1,7 @@
-import type { ActionReceipt, ActionRequest, GwResponse, SeenReceipt, SeenRequest } from '../contract/types'
+import type { ActionReceipt, ActionRequest, ActualActionRequest, GwResponse, SeenReceipt, SeenRequest } from '../contract/types'
 import { vActionReceipt, vGwResponse, vSeenReceipt, type Check } from '../contract/validate'
-import { GatewayError, type Gateway } from '../data/gateway'
+import { REFUSE_CODES, vAsk, type AskData, type AskView, type RefuseCode } from '../data/assistant'
+import { GatewayError, type AskRequest, type Gateway } from '../data/gateway'
 import type { DeviceKey } from '../platform/types'
 import { signedHeaders, type DeviceIdentity } from './sign'
 
@@ -124,7 +125,7 @@ export class GwClient {
   }
 }
 
-/** 真网关上的写接口 */
+/** 真网关上的写接口与助手接口（C18 接通 C13/C17） */
 export class HttpGateway implements Gateway {
   constructor(private readonly client: GwClient) {}
 
@@ -134,6 +135,26 @@ export class HttpGateway implements Gateway {
 
   act(req: ActionRequest): Promise<GwResponse<ActionReceipt>> {
     return this.client.json<ActionReceipt>('POST', '/m/v1/me/actions', req, vActionReceipt)
+  }
+
+  actActual(req: ActualActionRequest): Promise<GwResponse<ActionReceipt>> {
+    return this.client.json<ActionReceipt>('POST', '/m/v1/me/actions', req, vActionReceipt)
+  }
+
+  async ask(req: AskRequest): Promise<AskView> {
+    // 严格四键白名单：只发问题、代码、日期、客户端版本，绝不附带任何持仓
+    const payload = { question: req.question, code: req.code, date: req.date, client: req.client }
+    try {
+      const res = await this.client.json<AskData>('POST', '/m/v1/assistant/ask', payload, (x) => vAsk(x))
+      if (res.status !== 'ok' || res.data === null) return { kind: 'refused', code: 'unreachable', reason: res.reason ?? '网关没有返回回答内容' }
+      return { kind: 'answer', d: res.data }
+    } catch (e) {
+      if (e instanceof GatewayError) {
+        const code: RefuseCode = e.fromGateway && e.code && (REFUSE_CODES as readonly string[]).includes(e.code) ? (e.code as RefuseCode) : 'unreachable'
+        return { kind: 'refused', code, reason: e.message }
+      }
+      return { kind: 'refused', code: 'unreachable', reason: '联系不上家里的电脑，没有拿到回答' }
+    }
   }
 }
 

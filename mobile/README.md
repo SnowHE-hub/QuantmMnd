@@ -440,6 +440,7 @@ JAVA_HOME="/c/Program Files/Java/jdk-17" ./gradlew.bat :app:assembleClientReleas
 - **整体框架**：卡片与分组容器增加细边框层次、顶栏与底栏加入指示态与轻反馈、标题带结构竖标，宽屏预览带手机边框阴影与细滚动条。
 - **图表升级**：个股涨跌幅卡新增顶部焦点读数面板与三格区间摘要（期间最高、期间最低、入选天数）；竞技场曲线升级为可触摸/拖动/键盘（左右键、Esc）的周频交互式图表，带横纵刻度、1.00 虚线基准线与固定五风格中性实时读数（不排序、不设排行榜）。
 - **高频交互**：候选名单与实验记录页新增实时搜索与一键清空/重置（保持原定稿次序）；个股详情新增章节快捷跳转条；复盘页“三、市场回顾”改为指数 KPI 网格 + 涨跌宽度条 + 状态标签；问证据页新增预算余量进度条、清空输入与一键复制回答。
+- **C18 联网接通**（先立预登记 `docs/c18_live_wiring_prereg.md`）：仅解冻 `src/net/client.ts`、`src/app/session.ts`、`src/data/recorder.ts` 与 `src/App.tsx` 调用点（`isSensitive` 函数体逐字保持基线，其余 S1 文件继续与 `c78aa62` 零差异）。接通 C13 `GET /m/v1/me/holdings_actions.json`（加密 24h 缓存）与 `POST /m/v1/me/actions` 加密发件箱持久化/原编号重试、C14 `GET /m/v1/me/review_attribution.json`（加密 24h 缓存 + 禁截图与解锁门控）、C15/C16 联网同步验真、以及 C17 `POST /m/v1/assistant/ask` 严格四键白名单异步提问与竞态丢弃。
 
 ### 今日页的字段从哪来
 

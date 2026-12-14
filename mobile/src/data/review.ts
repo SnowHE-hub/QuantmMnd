@@ -279,6 +279,13 @@ export interface AttrDoc {
   data: { page: AttrPage; notes: string[] } | null
 }
 
+/** C18：归因比例版的加密缓存（24 小时） */
+export interface AttrCache {
+  v: 1
+  fetched_at: string
+  raw: string
+}
+
 const TOP = ['as_of', 'data', 'generated_at', 'reason', 'schema_version', 'source', 'status']
 
 function checkAttrPage(p: unknown): void {

@@ -18,11 +18,10 @@ import {
   type AskView,
 } from '../data/assistant'
 
-// C17 问证据（规格 C17、方案 5.10；后端 POST /m/v1/assistant/ask 的 as-1）。不做聊天页：从个股详情底部进来，带上代码和日期。
+// C17/C18 问证据（规格 C17、方案 5.10；后端 POST /m/v1/assistant/ask 的 as-1）。不做聊天页：从个股详情底部进来，带上代码和日期。
 // 回答页按顺序：状态、回答正文、每条数字声明的徽章、删掉的句子、工具和证据编号、费用（只有比例）、实际发出的请求。
-// 这一版只有示例模式；联网提问要改冻结的 session、recorder、net，归 C18。
 
-export type Asker = (question: string, code: string, date: string) => AskView
+export type Asker = (question: string, code: string, date: string) => AskView | Promise<AskView>
 
 /** 缺省：这个安装包不能联网提问（示例包由 App.tsx 的外壳传入示例回答，示例内容只在那里引用） */
 export const NOT_CONNECTED: Asker = () => ({ kind: 'refused', code: 'unreachable', reason: '这个安装包不能联网提问' })
@@ -219,18 +218,58 @@ export function AskEvidence({
   useBackLayer(onBack)
   const [q, setQ] = useState('')
   const [v, setV] = useState<AskView | null>(null)
-  const ok = q.trim().length > 0 && q.trim().length <= MAX_QUESTION
-  const submit = () => {
-    if (!ok) return
-    const r = ask(q, code, date)
+  const [busy, setBusy] = useState(false)
+  const aliveRef = useRef(true)
+  const reqSeqRef = useRef(0)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      reqSeqRef.current += 1
+    }
+  }, [])
+  useEffect(() => {
+    reqSeqRef.current += 1
+    setBusy(false)
+    setV(null)
+  }, [code, date])
+  const ok = !busy && q.trim().length > 0 && q.trim().length <= MAX_QUESTION
+  const applyResult = (r: AskView, trimmed: string) => {
     setV(r)
     addHistory({
       at: new Date().toISOString(),
       code,
       date,
-      question: isPrivacyStopped(r) ? PRIVACY_HISTORY_REDACTED : q.trim(),
+      question: isPrivacyStopped(r) ? PRIVACY_HISTORY_REDACTED : trimmed,
       outcome: outcomeOf(r),
     })
+  }
+  const submit = () => {
+    if (!ok) return
+    const trimmed = q.trim()
+    const ret = ask(q, code, date)
+    const isAsync = (x: AskView | Promise<AskView>): x is Promise<AskView> =>
+      typeof x === 'object' && x !== null && 'then' in x && typeof (x as PromiseLike<AskView>).then === 'function'
+    if (isAsync(ret)) {
+      const seq = ++reqSeqRef.current
+      setBusy(true)
+      void Promise.resolve(ret).then(
+        (r) => {
+          if (!aliveRef.current || reqSeqRef.current !== seq) return
+          setBusy(false)
+          applyResult(r, trimmed)
+        },
+        () => {
+          if (!aliveRef.current || reqSeqRef.current !== seq) return
+          setBusy(false)
+          applyResult({ kind: 'refused', code: 'unreachable', reason: '联系不上家里的电脑，没有拿到回答' }, trimmed)
+        },
+      )
+    } else {
+      reqSeqRef.current += 1
+      setBusy(false)
+      applyResult(ret, trimmed)
+    }
   }
   return (
     <div data-testid="ask-page" className="slide-in">
@@ -295,7 +334,7 @@ export function AskEvidence({
             onClick={submit}
             className="press min-h-11 min-w-11 rounded-btn border border-accent bg-accent-soft px-4 font-medium text-accent disabled:border-line disabled:bg-muted disabled:text-faint"
           >
-            问
+            {busy ? '提问中…' : '问'}
           </button>
           {q ? (
             <button

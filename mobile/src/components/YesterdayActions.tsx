@@ -12,9 +12,9 @@ import { Button, Tag } from './ui'
 // 卡片是个人内容：禁止截图跟着走（D19），两道门没过时不画，由今日页算进"有 n 项个人内容没显示"。
 // 卡上只有一句话：文件里的依据（"持仓库 d-1 → d 的股数变化方向"）不上屏，屏幕上不出现"股数"这类词。
 
-/** 这一条正在发或已经记上：算记过 */
+/** 这一条正在发、待提交或已经记上：算记过 */
 export function actualRecorded(entries: ActualEntry[] | undefined): ActualEntry | null {
-  const e = [...(entries ?? [])].reverse().find((x) => x.state === 'sending' || x.state === 'sent')
+  const e = [...(entries ?? [])].reverse().find((x) => x.state === 'sending' || x.state === 'queued' || x.state === 'sent')
   return e ?? null
 }
 
@@ -25,7 +25,7 @@ export function noteProblem(note: string): string | null {
   return findViolation({ note: t }) ? '理由里不要写金额、股数或资金规模，改一下再记' : null
 }
 
-const STATE_TEXT: Record<'sending' | 'sent', string> = { sending: '正在记', sent: '已记录' }
+const STATE_TEXT: Record<'sending' | 'queued' | 'sent', string> = { sending: '正在记', queued: '已保存，待提交', sent: '已记录' }
 
 function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: ActualCard; entries: ActualEntry[]; recordable: boolean; offline: boolean; onConfirm: (card: ActualCard, did: ActualDid, note: string | null) => void }) {
   const [note, setNote] = useState('')
@@ -48,7 +48,8 @@ function ActualItem({ card, entries, recordable, offline, onConfirm }: { card: A
       </div>
       {done ? (
         <div className="mt-2 text-t5 text-sub" data-testid="actual-done-one">
-          你记的：{done.req.did}。{STATE_TEXT[done.state as 'sending' | 'sent']}
+          你记的：{done.req.did}。{STATE_TEXT[done.state as 'sending' | 'queued' | 'sent']}
+          {done.state === 'queued' && done.retry ? `（${done.retry}）` : ''}
         </div>
       ) : recordable ? (
         <>
