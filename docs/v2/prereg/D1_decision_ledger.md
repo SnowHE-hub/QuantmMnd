@@ -2403,3 +2403,10 @@ C17 不往账本写任何事件，不加页面名。`views.BATCH_PAGES`、`user_
 ### 35.1b 补记：`_CNCUR` 繁简对称项（2026-12-15，纯文档，早于代码提交）
 
 - 因 35.1 将 `圓→圆` 加入 `_TRAD`，既有 `_CNCUR` 中的 `日圓` 在单位窗口繁转简后会变成 `日圆`，同步在 `_CNCUR` 补入简体对称项 `日圆` 与繁体对称项 `美圓`（共 36 项），`test_b8_every_symbol_and_code_has_a_small_sample` 同步核对 `len(_CNCUR_ALL) == 36`。
+#### 35.2b、35.3b 复核增补（独立 Judge R5 P2-B1/P2-B2/P3-B1..B3，纯文档，早于对应代码）
+
+- **35.2b 补收 `仓`（对应 P3-B3）**：在 `_UNIT_TAIL_MORE_35_2` 中增补 `仓`（仅在带交易所后缀的 6 位代码 + 中文货币单位之后触发边界，如 `600519.SH 元仓`、`600519.SH 圓倉`，不进入通用资金词窗口，不影响不含代码+单位前缀的正常散文），使 P3-R4-2 列举的 14 个示例词全部拦截。
+- **35.3b `big_numbers` 接入 NFKD 索引映射去变音与 `scrub` 全集合代码残留核对（对应 P2-B1、P2-B2、P3-B2）**：
+  1. 在 `big_numbers(t)` 中对 `_norm_glued_with_map(t)`（NFKD 分解并剔除不可见字符/组合变音记号，同时保留原文字符索引映射）运行 `suffixed_amounts`、`_codes_glued_to_amount`、`_nodot_amounts`、`_prefix_amounts`，将命中的跨度准确映回原文坐标，封堵 `600519.S\u0301H 元`、`600519.ŚH 元`、`金额 ŚH600519`、`600519.ŚH 万元`、`ŚH600519：万元` 等非紧贴/前缀变音绕过，并使 `big_numbers("600519.ŚH1 EUR")` 直接命中。
+  2. 在 `scrub(text)` 中彻底移除 `_codes_before_magnitude`、`_nodot_amounts`、`_prefix_amounts` 的命中个数比较，改为统一收集 `normalize(text)` 与 `_norm_glued(text)` 在 `suffixed_amounts`、`_codes_before_magnitude`、`_codes_glued_to_amount`、`_nodot_amounts`、`_prefix_amounts` 中命中的所有 6 位代码集合 `protected_codes`，只要任意一个代码仍残留在 `_norm_glued(t)` 中即整段返回 `MASK`（封堵 `²600519.SH 万元人民币，300750.Ｓ\u200bＺ 万元人民币` 等多段上标/全角计数抵消绕过）。
+- **35.1c 补齐 `_TRAD` 杀变异用例（对应 P3-B1）**：新增依赖 `_TRAD` 转换的繁简混写单位测试（如 `600519.SH 万圓`、`600519.SH 万塊`、`600519.SH 千圓`、`600519.SH 千塊`），确保从 `_TRAD` 移除 `圓` 或 `塊` 均被单测稳定杀死。
