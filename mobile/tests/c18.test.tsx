@@ -839,5 +839,8 @@ describe('C18 Judge R5 专项回归：杀死 M1a、防私密落盘、queued 不�
     fireEvent.click(screen.getByTestId('ask-submit'))
     await waitFor(() => expect(screen.getByTestId('ask-state-clock')).toBeTruthy())
     expect(screen.queryByTestId('ask-state-unreachable')).toBeNull()
+    // 退回主壳层验证 Session.noteRejected 已触发全局 notice-clock 横幅（杀 M-P3A4）
+    fireEvent.click(within(screen.getByRole('navigation')).getByText('今日'))
+    await waitFor(() => expect(document.body.textContent).toContain('打开"自动设置时间"后再同步'))
   })
 })
