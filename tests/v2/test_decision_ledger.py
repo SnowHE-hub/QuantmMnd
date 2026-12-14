@@ -2442,7 +2442,7 @@ B8_C8_PASS = ["RSI 70", "Grand Canyon", "grand total", "5x10^3", "10^5 次", "MA
 
 
 def test_b8_every_symbol_and_code_has_a_small_sample():
-    assert len(_SYMS) == 25 and len(_CODES_ALL) == 31 and len(_CNCUR_ALL) == 26
+    assert len(_SYMS) == 25 and len(_CODES_ALL) == 31 and len(_CNCUR_ALL) == 36
 
 
 @pytest.mark.parametrize("text", B8_SMALL + B8_C8_BLOCK)
@@ -3533,13 +3533,19 @@ def test_p29_r3_names_and_other_words_after_a_unit_still_pass(text):
 
 
 def test_p29_r3_amount_word_table():
-    """表在测试里抄一份：改表要同时改这里（预登记 29.9.1；29.10.2 扩大）。"""
+    """表在测试里抄一份：改表要同时改这里（预登记 29.9.1；29.10.2 扩大；35.2 再扩 29 词）。"""
     nine = ("的", "买", "卖", "等值", "计价", "现金", "仓位", "资金", "市值")
     assert tuple(pv._UNIT_TAIL_AMOUNT_29_9) == nine
     money = ["市值", "本金", "资金", "余额", "净值", "名义", "账户", "户头", "持仓", "仓位", "成本", "规模", "总资产", "净资产", "金额", "现金", "保证金",
              "市价", "估值", "盈亏", "浮盈", "浮亏", "盈利", "亏损", "年薪", "月薪", "工资", "存款", "贷款", "负债", "融资", "投入", "本钱"]
     assert len(money) == 33
-    want = set(nine) | set(money) | {"资产", "总额", "合计", "收益", "利润", "成交额"} | {"购入", "建仓", "加仓", "减仓", "价值", "面值", "总市值", "之", "计"}
+    more_35_2 = {
+        "头寸", "敞口", "补仓", "调仓", "申购", "赎回", "认购", "定投", "持股", "底仓", "重仓", "满仓",
+        "分红", "佣金", "出资", "入金", "货值", "总值", "投资", "营收", "净利", "损失", "费用", "总计",
+        "累计", "持有", "本息", "市场价值", "流水", "仓",
+    }
+    assert len(more_35_2) == 30
+    want = set(nine) | set(money) | {"资产", "总额", "合计", "收益", "利润", "成交额"} | {"购入", "建仓", "加仓", "减仓", "价值", "面值", "总市值", "之", "计"} | more_35_2
     assert set(pv._UNIT_TAIL_AMOUNT) == want and len(pv._UNIT_TAIL_AMOUNT) == len(want)
     assert not set(pv._UNIT_TAIL_AMOUNT) & set(pv._SHARE_TAIL)
 
@@ -3665,3 +3671,138 @@ def test_p29_r4_glued_amounts_found_by_the_hardened_rules_take_the_code(text):
     """N09：后面的金额由 EXTRA_RE（加固规则）命中时，也连代码一起遮。"""
     _blocks(text)
     _blocks_code(text)
+
+
+# ============================================================================ 事后改动 35：隐私闸第四轮 Judge 遗留项 P3-R4-1..5
+# ---------------------------------------------------------------------------- 35.1（P3-R4-1）：繁体单位 圓/塊 与 臺幣/港圓/澳門幣/澳門元
+@pytest.mark.parametrize("text", [
+    "金額 3000 圓", "賬戶 2000 塊", "8000 塊錢", "500 圓", "600519.SH 圓",
+    "600519.SH 萬塊", "600519.SH1 圓", "100 新臺幣", "100 臺幣", "100 港圓", "100 澳門幣", "100 澳門元",
+    "600519.SH 新臺幣", "600519.SH 澳門幣", "600519.SH 港圓", "600519.SH 日圓",
+])
+def test_p35_traditional_yuan_kuai_and_currencies_block(text):
+    _blocks(text)
+    out = pv.scrub(text)
+    assert pv.MASK in out and pv.find_violation({"x": out}) is None
+
+
+def test_p35_code_plus_space_plus_traditional_yuan_keeps_code():
+    assert pv.find_violation({"x": "600519.SH 3000 圓"}) is not None
+    assert pv.scrub("600519.SH 3000 圓") == f"600519.SH {pv.MASK}"
+
+
+@pytest.mark.parametrize("text", ["600519.SH 圓通速遞", "000002.SZ 萬科A", "600519.SH 美元債"])
+def test_p35_traditional_names_still_pass(text):
+    _passes(text)
+
+
+# ---------------------------------------------------------------------------- 35.2（P3-R4-2）：金额用语表扩展（含对应繁体）
+@pytest.mark.parametrize("text", [
+    "600519.SH 元头寸", "600519.SH 元敞口", "600519.SH 元补仓", "600519.SH 元调仓", "600519.SH 元申购",
+    "600519.SH 元赎回", "600519.SH 元认购", "600519.SH 元定投", "600519.SH 元持股", "600519.SH 元底仓",
+    "600519.SH 元重仓", "600519.SH 元满仓", "600519.SH 元分红", "600519.SH 元佣金", "600519.SH 元出资",
+    "600519.SH 元入金", "600519.SH 元货值", "600519.SH 元总值", "600519.SH 元投资", "600519.SH 元营收",
+    "600519.SH 元净利", "600519.SH 元损失", "600519.SH 元费用", "600519.SH 元总计", "600519.SH 元累计",
+    "600519.SH 元持有", "600519.SH 元本息", "600519.SH 元市场价值", "600519.SH 元流水",
+    "600519.SH 元調倉", "600519.SH 元贖回", "600519.SH 元分紅", "600519.SH 元傭金", "600519.SH 元貨值",
+    "600519.SH 元營收", "600519.SH 元費用", "600519.SH 元補倉", "600519.SH 元滿倉",
+])
+def test_p35_extended_amount_words_after_unit_block(text):
+    _blocks(text)
+    _blocks_code(text)
+
+
+# ---------------------------------------------------------------------------- 35.3（P3-R4-3）：紧贴后缀去变音归一化 + 代码残留兜底
+@pytest.mark.parametrize("text", [
+    "600519.S\u0301H1元",
+    "600519.ŚH1元",
+    "600519.ŠH1元",
+    "600519.S\u0301H1 EUR",
+    "600519.ŚH1 EUR",
+    "²600519.SH1元，300750.Ｓ\u200bZ1元",
+])
+def test_p35_glued_diacritics_and_count_bypass_leave_no_code(text):
+    assert pv.find_violation({"x": text}) is not None, text
+    out = pv.scrub(text)
+    assert out == pv.MASK, (text, out)
+    assert "600519" not in out and "300750" not in out
+
+
+def test_p35_glued_diacritics_without_amount_passes():
+    _passes("600519.ŚH12 点")
+
+
+# ---------------------------------------------------------------------------- 35.4（P3-R4-4）：前缀代码 SH600519 / sh.600519
+@pytest.mark.parametrize("text", [
+    "金额 SH600519", "市值：sz300750", "cash:SH600519", "SH600519（元）",
+    "金额 sh.600519", "sh.600519（元）", "SH600519：万元", "SH600519 万元人民币",
+    "ＳＨ600519：万元", "S\u200bH600519：万元", "bj430047 股", "sz.300750 元持仓",
+])
+def test_p35_prefix_code_with_amount_blocks_and_leaves_no_code(text):
+    _no_six_digits_left(text)
+
+
+@pytest.mark.parametrize("text", [
+    "SH600519", "SH600519 贵州茅台", "sh.600519", "sh.600519 走势",
+    "holding:SH600519:2026-11-13", "holding:sh.600519:2026-11-13",
+    "金额 xSH600519", "金额 a.sh600519", "SH6005190 贵州茅台",
+])
+def test_p35_prefix_code_without_amount_passes(text):
+    _passes(text)
+
+
+# ---------------------------------------------------------------------------- 35.5（P3-R4-5）：杀死变异 K06 与 K10
+@pytest.mark.parametrize("text", ["600519 張", "600519 張。", "300750 張左右"])
+def test_p35_k06_traditional_zhang_after_bare_number_blocks(text):
+    _blocks(text)
+
+
+def test_p35_k10_nodot_front_boundary_excludes_dot_and_slash():
+    _passes("x.600519SH 元")
+    _passes("a/600519SH 元")
+    assert pv.scrub("v1.600519SH 万元") == f"v1.600519SH {pv.MASK}"
+@pytest.mark.parametrize("s", [
+    "600519.SH 万圓", "600519.SH 万塊", "600519.SH 千圓", "600519.SH 千塊",
+    "600519.SH 亿圓", "600519.SH 亿塊",
+    "600519.SH（万圓）", "600519.SH（万塊）", "600519.SH（千圓）", "600519.SH（千塊）",
+])
+def test_p35_1c_trad_yuan_kuai_mapping_kills_mutation(s):
+    """35.1c（Judge R5 P3-B1 / R6 P3-R6-B1）：繁简混写及带括号单位必须经 _TRAD 的 圓→圆、塊→块 才能命中 big_numbers 与 scrub。"""
+    assert pv.big_numbers(s), f"big_numbers missed: {s!r}"
+    _blocks(s)
+
+
+@pytest.mark.parametrize("s", [
+    "600519.SH 元仓", "600519.SH 圓倉", "600519.SH 块仓",
+])
+def test_p35_2b_unit_tail_cang_blocks(s):
+    """35.2b（Judge R5 P3-B3）：代码 + 单位后接单字仓/倉一并拦截。"""
+    _blocks(s)
+
+
+@pytest.mark.parametrize("s", [
+    "²600519.SH 万元人民币，300750.Ｓ​Ｚ 万元人民币",
+    "²600519.SH 百万元，300750.Ｓ​Ｚ 百万元",
+    "²600519SH 万元人民币，300750Ｓ​Ｚ 万元人民币",
+])
+def test_p35_3b_scrub_no_count_cancellation_on_magnitude_or_nodot(s):
+    """35.3b（Judge R5 P2-B1）：多段上标/全角计数抵消不再绕过 scrub 兜底，300750 不得残留。"""
+    assert pv.amount_hit(s) is True
+    out = pv.scrub(s)
+    assert "300750" not in out
+    assert "600519" not in out
+    assert pv.find_violation({"x": out}) is None
+
+
+@pytest.mark.parametrize("s", [
+    "600519.ŚH 元", "600519.ŚH 元", "600519.ŠH 元",
+    "金额 ŚH600519", "600519.ŚH 万元", "ŚH600519：万元",
+    "600519.ŚH1 EUR",
+])
+def test_p35_3b_diacritics_in_suffix_and_prefix_blocked_and_in_big_numbers(s):
+    """35.3b（Judge R5 P2-B2 / P3-B2）：非紧贴后缀与前缀代码带组合/预组合变音字母时，big_numbers、amount_hit 与 scrub 全部命中且不残留代码。"""
+    assert pv.big_numbers(s), f"big_numbers missed: {s!r}"
+    assert pv.amount_hit(s) is True
+    out = pv.scrub(s)
+    assert "600519" not in out
+    assert pv.find_violation({"x": out}) is None
