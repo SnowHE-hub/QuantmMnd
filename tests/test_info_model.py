@@ -340,14 +340,49 @@ def test_cohort_permutation_swaps_only_stocks_listed_together():
     assert sorted(new) == list(range(60)) and (new[:30] < 30).all() and (new[30:] >= 30).all() and (new != np.arange(60)).sum() > 50
 
 
-@pytest.mark.parametrize(("v2", "null", "nav2", "want"), [
-    ([0.001, 0.002], [-0.001, 0.001], 0.09, (True, True, True, True)), ([0.001, -0.001], [-0.001, -0.001], 0.09, (True, False, True, False)),
-    ([0.001, 0.002], [0.001, 0.001], 0.09, (False, True, True, False)), ([0.001, 0.002], [-0.001, -0.001], 0.07, (True, True, False, False))])
-def test_verdict(tmp_path, v2, null, nav2, want):
+def test_permutation_test_separates_signal_from_a_persistent_random_trait(monkeypatch):
+    x, p = planted()
+    rows = np.arange(40, len(DAYS), 2)
+    y, uni = p.forward_return(20)[rows], p.top(60)[rows]
+    monkeypatch.setattr(md, "Config", lambda seeds=(0,): CFG)
+    v1 = np.random.default_rng(1).random(uni.shape).astype("float32")
+    trait = np.tile(np.random.default_rng(4).normal(size=60).astype("float32"), (len(rows), 1))           # 与收益无关、但长期跟着股票走的特征
+    good = ri.permutation_test({"x": x[rows].astype("float32")}, y, uni, uni, v1, p, rows, range(2015, 2017), 2, draws=9)
+    bad = ri.permutation_test({"trait": trait}, y, uni, uni, v1, p, rows, range(2015, 2017), 2, draws=9)
+    assert good["p_value"] == 0.1 and good["real"] > 5 * max(np.abs(good["null"])) and len(good["null"]) == 9
+    assert bad["p_value"] > 0.1
+
+
+def test_training_and_permutations_resume_from_disk(tmp_path, monkeypatch):
+    calls = []
+
+    def make():
+        calls.append(1)
+        return np.array([[1.0, np.nan]], "float32"), pd.DataFrame({2021: [0.4, 0.6]}, index=["a", "b"])
+
+    a, b = (ri.cached(tmp_path / "c/m.npz", make) for _ in range(2))
+    assert len(calls) == 1 and np.array_equal(a[0], b[0], equal_nan=True) and b[1].loc["b", 2021] == 0.6
+
+    x, p = planted()
+    rows = np.arange(40, len(DAYS), 2)
+    y, uni = p.forward_return(20)[rows], p.top(60)[rows]
+    monkeypatch.setattr(md, "Config", lambda seeds=(0,): CFG)
+    v1, f = np.random.default_rng(1).random(uni.shape).astype("float32"), {"x": x[rows].astype("float32")}
+    whole = ri.permutation_test(f, y, uni, uni, v1, p, rows, range(2016, 2017), 2, draws=3)
+    save = tmp_path / "perm.json"
+    ri.permutation_test(f, y, uni, uni, v1, p, rows, range(2016, 2017), 2, draws=1, save=save)            # 只做完一次就"断开"
+    assert ri.permutation_test(f, y, uni, uni, v1, p, rows, range(2016, 2017), 2, draws=3, save=save) == whole
+
+
+@pytest.mark.parametrize(("v2", "null", "p", "nav2", "want"), [
+    ([0.001, 0.002], [-0.001, 0.001], 0.05, 0.09, (True, True, True, True, True)), ([0.001, -0.001], [-0.001, -0.001], 0.05, 0.09, (True, False, True, True, False)),
+    ([0.001, 0.002], [0.001, 0.001], 0.05, 0.09, (False, True, True, True, False)), ([0.001, 0.002], [-0.001, -0.001], 0.10, 0.09, (True, True, False, True, False)),
+    ([0.001, 0.002], [-0.001, -0.001], 0.05, 0.07, (True, True, True, False, False))])
+def test_verdict(tmp_path, v2, null, p, nav2, want):
     def ci(x):
         return {"ci95_block20": [x[0], 1], "ci95_block60": [x[1], 1]}
 
-    (tmp_path / "ic.json").write_text(json.dumps({"segments": {"2021_2025H1": {"ic_minus_v1": {"v2": ci(v2), "v1+null": ci(null)}}}}))
+    (tmp_path / "ic.json").write_text(json.dumps({"permutation_test": {"p_value": p}, "segments": {"2021_2025H1": {"ic_minus_v1": {"v2": ci(v2), "v1+null": ci(null)}}}}))
     (tmp_path / "nav.json").write_text(json.dumps({"variants": {k: {"composite": {"ann_net_excess": x}} for k, x in (("v1", 0.08), ("v2", nav2))}}))
     assert tuple(ri.verdict(tmp_path).values()) == want
 

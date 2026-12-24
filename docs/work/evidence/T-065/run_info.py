@@ -16,9 +16,11 @@ from __future__ import annotations
 import argparse
 import json
 import resource
+import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -114,6 +116,47 @@ def permuted(d: pd.DataFrame, p: Panel, new: np.ndarray) -> pd.DataFrame:
     return d.assign(code=p.codes[new[j]])
 
 
+def cached(path: Path, make: Callable[[], tuple[np.ndarray, pd.DataFrame]]) -> tuple[np.ndarray, pd.DataFrame]:
+    """训练结果逐个存盘：Colab 中途断开后，重跑时已完成的模型直接读回。"""
+    if path.exists():
+        z = np.load(path, allow_pickle=False)
+        return z["score"], pd.DataFrame(z["gain"], index=z["feature"], columns=z["year"])
+    score, imp = make()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez_compressed(tmp, score=score, gain=imp.to_numpy(float), feature=np.array(imp.index, str), year=np.array(imp.columns, int))
+    tmp.replace(path)
+    return score, imp
+
+
+def permutation_test(feats: dict[str, np.ndarray], y: np.ndarray, uni: np.ndarray, pool: np.ndarray, v1: np.ndarray, p: Panel, rows: np.ndarray,
+                     years: range, threads: int, draws: int = 19, save: Path | None = None) -> dict:
+    """信息特征整列换给同龄股票、重新训练，看真实增量排在第几。
+
+    按时间分块的自助法只管时间上的波动；有些信息长期跟着股票走（如研报多寡），随机的长期差异也会碰巧和收益相关，要靠置换来衡量。
+    真实值和每次置换都只用 1 个种子、同样的年份，两边可比。返回 p 值 = (1 + 不低于真实值的次数) / (1 + 置换次数)。``save``：每完成一次就存盘，可续跑。"""
+    year = (p.dates[rows] // 10000).astype(int)
+    k = (year >= years[0]) & (year <= years[-1])
+    base = model.rank_ic(v1, y, pool)[k]
+
+    def gain(x: dict[str, np.ndarray]) -> float:
+        s, _ = model.walk_forward(x, y, uni, p, rows, years, model.Config(seeds=(0,)), threads)
+        return float(np.nanmean(model.rank_ic(model.fuse(v1, s, pool, CFG.w_info), y, pool)[k] - base))
+
+    done = json.loads(save.read_text()) if save and save.exists() else []
+    for d in range(len(done), draws + 1):                                     # 第 0 个是真实值，其后是置换
+        if d == 0:
+            done.append(gain(feats))
+        else:
+            back = np.argsort(cohort_permutation(p, seed=d))                  # 第 j 只股票拿到的是第 back[j] 只的信息
+            done.append(gain({n: v[:, back] for n, v in feats.items()}))
+        if save:
+            save.parent.mkdir(parents=True, exist_ok=True)
+            save.write_text(json.dumps(done))
+    real, null = done[0], done[1:]
+    return {"real": real, "null": null, "p_value": (1 + sum(x >= real for x in null)) / (1 + draws)}
+
+
 def in_universe(d: pd.DataFrame, p: Panel) -> pd.DataFrame:
     """只留可用日当天在训练股票池（成交额前 3000）里的文本：池外的既不训练也不用于选股。"""
     a, s = p.next_row(d["date"].to_numpy()), p.cols(d["code"].to_numpy())
@@ -168,18 +211,29 @@ def train(a: argparse.Namespace) -> None:
     cov = coverage(feats, pool, year)
     everything = {k: v for g in feats.values() for k, v in g.items()}
     one_seed = model.Config(seeds=(0,))
-    info, imp = model.walk_forward(everything, y, uni, p, rows, TEST_YEARS, CFG, a.threads)
+    tmp = a.out / "cache"
+
+    def fit(name: str, x: dict[str, np.ndarray], cfg: model.Config) -> tuple[np.ndarray, pd.DataFrame]:
+        return cached(tmp / f"{name}.npz", lambda: model.walk_forward(x, y, uni, p, rows, TEST_YEARS, cfg, a.threads))
+
+    info, imp = fit("info", everything, CFG)
     log("主模型（全部信息）训练完")
-    part = {k: model.walk_forward(v, y, uni, p, rows, TEST_YEARS, one_seed, a.threads)[0] for k, v in feats.items()}
+    part = {k: fit(k, v, one_seed)[0] for k, v in feats.items()}
     log("消融：" + "、".join(part) + " 各自单独训练完")
-    del feats, everything
-    null = {k: v for g in build_features(a.out / "compact", p, rows, new[new] if a.placebo else new).values() for k, v in g.items()}
-    part["null"] = model.walk_forward(null, y, uni, p, rows, TEST_YEARS, one_seed, a.threads)[0]
-    log("负对照（信息换给别的股票）训练完")
     v1 = np.random.default_rng(1).random(pool.shape).astype("float32") if a.placebo else load_v1(a.v1, p, rows)
+    perm = permutation_test(everything, y, uni, pool, v1, p, rows, range(2021, 2026), a.threads, save=tmp / "permutation.json")
+    log(f"置换检验：真实增量 {perm['real']:+.4f}，{len(perm['null'])} 次置换 {min(perm['null']):+.4f} ~ {max(perm['null']):+.4f}，p = {perm['p_value']:.2f}")
+    del feats, everything
+
+    def null_model() -> tuple[np.ndarray, pd.DataFrame]:
+        x = {k: v for g in build_features(a.out / "compact", p, rows, new[new] if a.placebo else new).values() for k, v in g.items()}
+        return model.walk_forward(x, y, uni, p, rows, TEST_YEARS, one_seed, a.threads)
+
+    part["null"] = cached(tmp / "null.npz", null_model)[0]
+    log("负对照（信息换给别的股票）训练完")
     fused = {"v2": model.fuse(v1, info, pool, CFG.w_info)} | {f"v1+{k}": model.fuse(v1, s, pool, CFG.w_info) for k, s in part.items()}
 
-    res = {"placebo": a.placebo, "config": {**CFG.__dict__, "params": dict(CFG.params)}, "coverage_in_pool": cov, "segments": {}}
+    res = {"placebo": a.placebo, "config": {**CFG.__dict__, "params": dict(CFG.params)}, "coverage_in_pool": cov, "permutation_test": perm, "segments": {}}
     ic = {k: model.rank_ic(s, y, pool) for k, s in {"v1": v1, "info": info, **part, **fused}.items()}
     top = {k: model.top_excess(np.where(pool, s, np.nan), y, pool) for k, s in {"v1": v1, **fused}.items()}
     for seg, (lo, hi) in SEGMENTS.items():
@@ -196,6 +250,7 @@ def train(a: argparse.Namespace) -> None:
     pd.DataFrame({"code": p.codes[s], "date": p.dates[rows][g].astype("int32"), "v1": v1[g, s].astype("float32"),
                   "v2": fused["v2"][g, s].astype("float32")}).to_parquet(a.out / "scores_v2.parquet", index=False)
     (a.out / "ic.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    shutil.rmtree(tmp, ignore_errors=True)                    # 结果已写出，中间文件不再需要
     d = res["segments"]["2021_2025H1"]
     log("2021–2025H1，20 日 RankIC：" + "  ".join(f"{n} {x['mean']:+.4f}" for n, x in d["rank_ic_20d"].items()))
     for n, x in d["ic_minus_v1"].items():
@@ -238,14 +293,14 @@ def nav(a: argparse.Namespace) -> None:
 
 
 def verdict(out: Path) -> dict:
-    """预登记第 5 节。负对照本身有增量 → 流程有问题，不判读；否则看 IC 配对差和引擎净超额两条。"""
-    d = json.loads((out / "ic.json").read_text(encoding="utf-8"))["segments"]["2021_2025H1"]["ic_minus_v1"]
+    """预登记第 5 节。负对照本身有增量 → 流程有问题，不判读；否则 IC 配对差、置换检验、引擎净超额三条都要满足。"""
+    r = json.loads((out / "ic.json").read_text(encoding="utf-8"))
+    d = r["segments"]["2021_2025H1"]["ic_minus_v1"]
     v = json.loads((out / "nav.json").read_text(encoding="utf-8"))["variants"]
-    low = {k: [d[k][f"ci95_block{b}"][0] for b in (20, 60)] for k in ("v2", "v1+null")}
-    control = min(low["v1+null"]) <= 0
-    ic_ok = min(low["v2"]) > 0
-    nav_ok = v["v2"]["composite"]["ann_net_excess"] >= v["v1"]["composite"]["ann_net_excess"]
-    return {"negative_control_clean": bool(control), "ic_gain": bool(ic_ok), "nav_not_worse": bool(nav_ok), "gain_detected": bool(control and ic_ok and nav_ok)}
+    low = {k: min(d[k][f"ci95_block{b}"][0] for b in (20, 60)) for k in ("v2", "v1+null")}
+    c = {"negative_control_clean": low["v1+null"] <= 0, "ic_gain": low["v2"] > 0, "permutation_p05": r["permutation_test"]["p_value"] <= 0.05,
+         "nav_not_worse": v["v2"]["composite"]["ann_net_excess"] >= v["v1"]["composite"]["ann_net_excess"]}
+    return {**{k: bool(x) for k, x in c.items()}, "gain_detected": bool(all(c.values()))}
 
 
 def main() -> None:
