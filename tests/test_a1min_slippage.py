@@ -75,6 +75,15 @@ def write_tar(path, days: dict[int, pd.DataFrame]) -> None:
             tar.addfile(info, buf)
 
 
+def test_iter_days_filters_and_stops_early(tmp_path):
+    days = {d: pd.concat([bars(d, c, np.full(240, 10.0)) for c in ("600000", "000001")]) for d in (20240102, 20240103, 20240104)}
+    write_tar(tmp_path / "2024.tar", days)
+    raw = (tmp_path / "2024.tar").read_bytes()
+    (tmp_path / "2024.tar").write_bytes(raw[: raw.index(b"2024/20240104")] + b"x" * 512)                # 之后的内容损坏也不影响
+    got = list(sl.iter_days(tmp_path, 2024, {20240103: {"000001"}}))
+    assert [d for d, _ in got] == [20240103] and set(got[0][1]["code"]) == {"000001"}
+
+
 def test_command_line_end_to_end(tmp_path, monkeypatch):
     p = np.linspace(10, 10.4, 240)
     days = {d: pd.concat([bars(d, c, p * k) for c, k in (("600000", 1.0), ("000001", 2.0), ("300001", 3.0))]) for d in (20240102, 20240103, 20240104)}

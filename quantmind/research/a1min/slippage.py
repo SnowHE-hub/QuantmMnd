@@ -90,9 +90,12 @@ def match(orders: pd.DataFrame, day: pd.DataFrame) -> pd.DataFrame:
 
 
 def iter_days(folder: Path, year: int, wanted: dict[int, set[str]]) -> Iterator[tuple[int, pd.DataFrame]]:
-    """按顺序流式读一个年度 tar，只取有订单的日子和股票。"""
+    """按顺序流式读一个年度 tar，只取有订单的日子和股票；要的日子都读到就停。"""
+    left = set(wanted)
     with tarfile.open(folder / f"{year}.tar", "r|") as tar:
         for f in tar:
+            if not left:
+                break
             stem = Path(f.name).name.split(".")[0]
             if not (f.isfile() and f.name.endswith(".parquet") and stem.isdigit() and int(stem) in wanted):
                 continue
@@ -101,6 +104,7 @@ def iter_days(folder: Path, year: int, wanted: dict[int, set[str]]) -> Iterator[
             t = t.set_column(0, "code", code).filter(pc.is_in(code, value_set=pa.array(sorted(wanted[int(stem)]))))
             d = t.to_pandas()
             d["stime"] = d["stime"].astype("int64")
+            left.discard(int(stem))
             yield int(stem), d
 
 
