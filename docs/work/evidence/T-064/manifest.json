@@ -1,0 +1,38 @@
+{
+ "git_head": "a41ae8197bc1632d61f16582c4a1dfffad050781",
+ "placebo": false,
+ "price_file": "prices_public_201906_202506.parquet",
+ "price_sha256": "3b2eb54d893794912d33a93bff3cac25d81ce3316a2a6cc3917f6822ace4c250",
+ "csi300_sha256": "e21925e05c81167716e9064b647a0825b2b2bb173dba68ebd59ff80de68d76a6",
+ "score_sha256": {
+  "v1/v1_scores_2016_2019.parquet": "fefe59854061d3f7cd1c92ea971a14e1a36e8446d9b2ab13d709035dc1ad6ae8",
+  "v1/v1_scores_2020_2022.parquet": "b8152afbdcbfff2e2afccfb38ecfcc2f48b8af531edbde102a0e050f2b80fcf7",
+  "v1/v1_scores_2023_2025H1.parquet": "cc9eb92db6ef38cc6f818ade29174eb7d4040b457f943afaa3e811672d593d23",
+  "lstm/pred_2020.parquet": "2f1cee6b4c57ec7574257e7b4db33612bd67bc1f47a77ecc5cf7cb0848c77158",
+  "lstm/pred_2021.parquet": "70c98d579934694bc8a9d92b69bc73f9fd9cad032d21fee310f0dd931c74c747",
+  "lstm/pred_2022.parquet": "0211ffecf4094f5ae781cd68bf009dc225c1ea4f914a6e803e8a154c5210cebb",
+  "lstm/pred_2023.parquet": "beac38656bee46229c02ba4ad81430065c07b0f139db36c09b8d39d78e347d25",
+  "lstm/pred_2024.parquet": "9660b8af5d4fad83ed498e18d4d587e51b74340b2bba664d7db59ee25df762b8",
+  "lstm/pred_2025.parquet": "d95259669c641cf51e64f8a8cce321ef548258f928a57db7cd73d3f1a2d4b7f8",
+  "transformer/pred_2020.parquet": "ef171cf887ff08b512a9aa915267cd8bdcf72c879378fa4f544d0d826515d5a2",
+  "transformer/pred_2021.parquet": "53216f82c3e442f322a4e8952eea94b2ff6410c7a239594a13445a6a17718059",
+  "transformer/pred_2022.parquet": "c8f8593a123256df7e365891269fb5edd614121aad565a75db00748b1bd2d8bb",
+  "transformer/pred_2023.parquet": "097bf46abbdc4ca411e3bca12d26ad25960a2be8142b0928b4c9ec83da8e5b72",
+  "transformer/pred_2024.parquet": "a2331cd1c7ee15fc2c6be51c29d2bb35bb5a70011c188450bf9f6c139d904401",
+  "transformer/pred_2025.parquet": "9725c6a38b76bbf8150fb0b062c34169e8fc393f84e2a1335d5f681ea2d093ac"
+ },
+ "decision_dates": 553,
+ "offsets": [
+  0,
+  2,
+  4,
+  6,
+  8,
+  10,
+  12,
+  14,
+  16,
+  18
+ ],
+ "seconds": 539
+}
