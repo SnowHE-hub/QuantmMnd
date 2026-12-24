@@ -65,6 +65,10 @@ net_excess = annualize(port) − annualize(bench)   # 每期几何累乘后年�
 | 2.6 | **真实换手** | = Σ\|真实持仓权重变化\| / 2（单边），**基于真实 holdings 期间变化**，非 label 排名。不可成交的目标调整会**降低**真实换手（封板买不进则维持原仓）。 |
 | 2.7 | **NAV 推进** | 组合 NAV(t) = Σ 持仓市值(真实成交价建仓 × 当日复权价) + 现金；逐日 mark-to-market。超额 = 组合 NAV 曲线 − 基准(等权可投票池 or 指数) NAV 曲线。 |
 
+> **勘误（T-066，2026-12-24）**：2.1 的规则没有变，但 `nav_engine.PriceStore` 的实现有缺陷：价格存成 float32 后再与两位小数的涨跌停价比较，
+> 漏掉四成以上触板日，净值偏高。修正版在 `quantmind/execution/nav_exact.py`（`ExactNavEngine` 等三个类，参数相同），新的评估和闸门一律用它。
+> `nav_engine.py` 因登记在参考契约里、M1 前瞻判定正在使用而保持冻结，只用于契约、M1 和复现旧报告。
+
 ---
 
 ## 3. 12d / 63d 共用同一 NAV 框架

@@ -130,6 +130,8 @@ def write_gate_reports(out_dir: Path, model_id: str, gate_result: dict,
               f" ｜ 累计成本 {summary['costs']['total_cost_nav_units']:.4f}（NAV 单位）",
               f"- 拒单事件 {summary['execution']['n_rejection_events']}："
               f"{summary['execution']['rejection_reason_counts']}",
+              "- 涨跌停判断：" + ("按分精确（nav_exact，T-066）" if summary.get("limit_check") == "exact"
+                               else "冻结版 float32 比较，漏判四成以上触板日，净值偏高（T-066）"),
               "", "## 设计缺口（保守实现，见 nav_engine 模块 docstring）", "",
               "- Top-N/基准取研究层同口径（top-quintile of PIT top-1500 / 同池等权）；",
               "- 换手阈值设计未定 → 仅报告不阻断；",

@@ -5,7 +5,8 @@ train_end=2024-12-31）给 2019–2026 全部截面打分，其中 24 次调仓�
 本脚本对每个测试截面 t 只用 t 之前、且标签窗口在 t 之前结束的截面训练，再评估：
 
   legacy      run_nav_backtest 的口径：Top-N、扁平单边 13bp、无成交约束（与 0.996 同口径）
-  executable  ExecutableNavEngine：T+1 开盘成交、涨跌停/停牌拒单、分层滑点、时变印花税、PIT adv20 选股池
+  executable  ExactNavEngine：T+1 开盘成交、涨跌停/停牌拒单、分层滑点、时变印花税、PIT adv20 选股池
+              （涨跌停判断修正版，T-066；--engine frozen 用冻结的原版复现旧结果）
 
 切分（每个测试截面 t = dates[i]）：
   val   = dates[i-gap-n_val : i-gap]
@@ -136,8 +137,9 @@ def legacy_nav(panel: pd.DataFrame, scores: pd.DataFrame, top: int, weight: str,
     return {"metrics": m, "nav": nav}
 
 
-def executable_nav(scores: pd.DataFrame, top: int, universe_size: int, data_root: Path) -> dict:
+def executable_nav(scores: pd.DataFrame, top: int, universe_size: int, data_root: Path, engine: str = "exact") -> dict:
     from quantmind.execution.nav_engine import ExecutableNavEngine, NavConfig
+    from quantmind.execution.nav_exact import ExactNavEngine
 
     prices = pd.read_parquet(data_root / V6_PRICES_REL, columns=["ts_code", "trade_date", "open", "high", "low",
                                                  "close", "pre_close", "adj_factor", "amount"])
@@ -157,8 +159,7 @@ def executable_nav(scores: pd.DataFrame, top: int, universe_size: int, data_root
         parts.append(cs)
     amihud_q = pd.concat(parts) if parts else None
     cfg = NavConfig(horizon_td=LABEL_TD, rebalance_step=1, top_n=top, universe_size=universe_size)
-    result = ExecutableNavEngine(p, prices, cfg, amihud=amihud_q).run()
-    return result
+    return {"exact": ExactNavEngine, "frozen": ExecutableNavEngine}[engine](p, prices, cfg, amihud=amihud_q).run()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cost-bps", type=float, default=13.0)
     ap.add_argument("--n-jobs", type=int, default=4)
     ap.add_argument("--skip-executable", action="store_true")
+    ap.add_argument("--engine", choices=("exact", "frozen"), default="exact",
+                    help="executable 口径的引擎：exact（默认）= 涨跌停判断修正版；frozen = 冻结的原版，只用于复现旧结果")
     ap.add_argument("--v4-prices", default=V4_PRICES_REL,
                     help="旧口径 NAV 与交易日历用的价格表（相对 data-root 或绝对路径）")
     ap.add_argument("--v6-prices", default=V6_PRICES_REL, help="真实成交 NAV 用的价格表")
@@ -223,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         "inputs": {"panel": str(a.panel), "model_meta": str(a.model_meta), "label": label,
                    "n_features": len(features), "gap": a.gap, "n_val": a.n_val,
                    "min_train": a.min_train, "params": params,
-                   "v4_prices": V4_PRICES_REL, "v6_prices": V6_PRICES_REL},
+                   "v4_prices": V4_PRICES_REL, "v6_prices": V6_PRICES_REL, "engine": a.engine},
         "folds": fold_log,
         "rank_ic": {"n": int(len(ics)), "mean": float(ics.mean()), "std": float(ics.std()),
                     "icir": float(ics.mean() / ics.std()) if ics.std() > 0 else None,
@@ -236,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  legacy {w}: ann={r['metrics']['ann_return']:+.2%} sharpe={r['metrics']['sharpe_ratio']:.3f} "
               f"mdd={r['metrics']['max_drawdown']:.2%}")
     if not a.skip_executable:
-        res = executable_nav(scores, a.top, a.universe_size, root)
+        res = executable_nav(scores, a.top, a.universe_size, root, a.engine)
         res["nav_daily"].to_csv(out / "executable_nav_daily.csv", index=False)
         for name in ("trades", "rejected_trades", "filtered", "turnover"):
             df = res[name]
