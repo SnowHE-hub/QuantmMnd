@@ -1,0 +1,98 @@
+{
+ "orders": 268101,
+ "used": 268091,
+ "no_minute_data": 0,
+ "windows": [
+  5,
+  15,
+  30,
+  60
+ ],
+ "seconds": 607,
+ "round_trip": [
+  {
+   "tier_bp": 5.0,
+   "minutes": 5,
+   "measured_oneway_bp": 2.536,
+   "se_bp": 0.966,
+   "n_days": 594
+  },
+  {
+   "tier_bp": 5.0,
+   "minutes": 15,
+   "measured_oneway_bp": 2.643,
+   "se_bp": 1.333,
+   "n_days": 594
+  },
+  {
+   "tier_bp": 5.0,
+   "minutes": 30,
+   "measured_oneway_bp": 2.63,
+   "se_bp": 1.604,
+   "n_days": 594
+  },
+  {
+   "tier_bp": 5.0,
+   "minutes": 60,
+   "measured_oneway_bp": 2.135,
+   "se_bp": 1.822,
+   "n_days": 594
+  },
+  {
+   "tier_bp": 15.0,
+   "minutes": 5,
+   "measured_oneway_bp": 1.026,
+   "se_bp": 1.328,
+   "n_days": 623
+  },
+  {
+   "tier_bp": 15.0,
+   "minutes": 15,
+   "measured_oneway_bp": 0.817,
+   "se_bp": 1.707,
+   "n_days": 623
+  },
+  {
+   "tier_bp": 15.0,
+   "minutes": 30,
+   "measured_oneway_bp": 1.169,
+   "se_bp": 1.934,
+   "n_days": 623
+  },
+  {
+   "tier_bp": 15.0,
+   "minutes": 60,
+   "measured_oneway_bp": 0.775,
+   "se_bp": 2.154,
+   "n_days": 623
+  },
+  {
+   "tier_bp": 30.0,
+   "minutes": 5,
+   "measured_oneway_bp": -1.951,
+   "se_bp": 1.485,
+   "n_days": 655
+  },
+  {
+   "tier_bp": 30.0,
+   "minutes": 15,
+   "measured_oneway_bp": -3.898,
+   "se_bp": 1.84,
+   "n_days": 655
+  },
+  {
+   "tier_bp": 30.0,
+   "minutes": 30,
+   "measured_oneway_bp": -5.941,
+   "se_bp": 2.149,
+   "n_days": 655
+  },
+  {
+   "tier_bp": 30.0,
+   "minutes": 60,
+   "measured_oneway_bp": -7.156,
+   "se_bp": 2.34,
+   "n_days": 655
+  }
+ ]
+}

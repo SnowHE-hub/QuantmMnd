@@ -1,0 +1,676 @@
+{
+ "placebo": false,
+ "window": [
+  "2021-01-04",
+  "2025-06-30"
+ ],
+ "exact": {
+  "variants": {
+   "v1": {
+    "composite": {
+     "n_days": 1086,
+     "ann_net": 0.023150355640088716,
+     "ann_bench": -0.06233905672625517,
+     "ann_net_excess": 0.08548941236634389,
+     "information_ratio": 1.0282362426849216,
+     "max_relative_wealth_drawdown": 0.08189514222246763,
+     "yearly_net_excess": {
+      "2021": 0.10396254973684793,
+      "2022": 0.11326348738726733,
+      "2023": 0.015587304096602583,
+      "2024": 0.12663419374936824,
+      "2025": 0.035740637292953625
+     },
+     "beta": 0.8348130856279457,
+     "gate_v2_checks": {
+      "ann_net_excess": true,
+      "max_relative_wealth_drawdown": true,
+      "information_ratio": true,
+      "every_year_positive": true
+     },
+     "research_gate_v2_pass": true,
+     "capital_gate_status": "NOT_APPROVED"
+    },
+    "excess": {
+     "ann_mean": 0.07992267036020874,
+     "ci95_block20": [
+      -0.0047923092216859585,
+      0.15832379159302204
+     ],
+     "ci95_block60": [
+      0.0027526051097935887,
+      0.15193721766935717
+     ]
+    },
+    "single_starts": [
+     {
+      "offset": 0,
+      "first_decision": "2020-12-04",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.309232722433725,
+      "cost_drag_ann": 0.03933846968538646,
+      "n_writeoffs": 2,
+      "min_candidates": 1485,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 155,
+       "insufficient_cash": 80,
+       "limit_down_locked": 57,
+       "expired_unfilled": 38,
+       "suspended_no_bar": 18,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.06220918747167958,
+      "information_ratio": 0.6404882367442912,
+      "max_relative_wealth_drawdown": 0.13709161189731822,
+      "yearly_net_excess": {
+       "2021": 0.10951078475920384,
+       "2022": 0.12465892621790164,
+       "2023": -0.014704925318989592,
+       "2024": 0.02809034952813061,
+       "2025": 0.04395417138590729
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 2,
+      "first_decision": "2020-12-08",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.467784949659336,
+      "cost_drag_ann": 0.04042072673477404,
+      "n_writeoffs": 4,
+      "min_candidates": 1493,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 167,
+       "insufficient_cash": 94,
+       "limit_down_locked": 58,
+       "expired_unfilled": 28,
+       "suspended_no_bar": 24,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.0634746304579048,
+      "information_ratio": 0.6358242590521399,
+      "max_relative_wealth_drawdown": 0.17323243524395604,
+      "yearly_net_excess": {
+       "2021": 0.11548699628267145,
+       "2022": 0.1267915458895652,
+       "2023": 0.03870067943984434,
+       "2024": 0.019538041963033992,
+       "2025": -0.004242862330667618
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 4,
+      "first_decision": "2020-12-10",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.393250651930861,
+      "cost_drag_ann": 0.039557665264657205,
+      "n_writeoffs": 1,
+      "min_candidates": 1489,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 193,
+       "insufficient_cash": 50,
+       "limit_down_locked": 45,
+       "suspended_no_bar": 21,
+       "expired_unfilled": 19,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.06772665970294489,
+      "information_ratio": 0.6733720499938505,
+      "max_relative_wealth_drawdown": 0.15055560891996866,
+      "yearly_net_excess": {
+       "2021": 0.1500537576957104,
+       "2022": 0.1190272823140135,
+       "2023": -0.023614486397596446,
+       "2024": 0.056313165970251156,
+       "2025": 0.016483140164109455
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 6,
+      "first_decision": "2020-12-14",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.293569548205816,
+      "cost_drag_ann": 0.03946852629678532,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 225,
+       "insufficient_cash": 67,
+       "limit_down_locked": 38,
+       "expired_unfilled": 27,
+       "suspended_no_bar": 19,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.05215142516165583,
+      "information_ratio": 0.5284685860372238,
+      "max_relative_wealth_drawdown": 0.10027940204164298,
+      "yearly_net_excess": {
+       "2021": 0.10960904903221325,
+       "2022": 0.07891994064747387,
+       "2023": 0.015232663815693437,
+       "2024": 0.09160107420833374,
+       "2025": -0.050025312233603514
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 8,
+      "first_decision": "2020-12-16",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.347002444225014,
+      "cost_drag_ann": 0.03786904413074166,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "insufficient_cash": 232,
+       "limit_down_locked": 228,
+       "limit_up_locked": 164,
+       "expired_unfilled": 40,
+       "suspended_no_bar": 21,
+       "one_line_board": 10
+      },
+      "ann_net_excess": 0.07403071735767341,
+      "information_ratio": 0.8209370072720826,
+      "max_relative_wealth_drawdown": 0.08940888394535529,
+      "yearly_net_excess": {
+       "2021": 0.13568330462409461,
+       "2022": 0.06597911246535171,
+       "2023": 0.020038494484994507,
+       "2024": 0.14470466285703476,
+       "2025": -0.02182949938172296
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 10,
+      "first_decision": "2020-12-18",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.26499300176293,
+      "cost_drag_ann": 0.03665389313694445,
+      "n_writeoffs": 2,
+      "min_candidates": 1495,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 149,
+       "insufficient_cash": 146,
+       "limit_down_locked": 108,
+       "expired_unfilled": 38,
+       "suspended_no_bar": 22,
+       "one_line_board": 7
+      },
+      "ann_net_excess": 0.07642129994025137,
+      "information_ratio": 0.8233608696593135,
+      "max_relative_wealth_drawdown": 0.08413430820435142,
+      "yearly_net_excess": {
+       "2021": 0.06979341062626876,
+       "2022": 0.13712963430371672,
+       "2023": 0.003456142536624629,
+       "2024": 0.03800879196151952,
+       "2025": 0.10454918599477137
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 12,
+      "first_decision": "2020-12-22",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.255358460362041,
+      "cost_drag_ann": 0.03534131793001283,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 122,
+       "insufficient_cash": 63,
+       "limit_down_locked": 59,
+       "expired_unfilled": 22,
+       "suspended_no_bar": 15,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.10439033539316966,
+      "information_ratio": 1.0688891912192306,
+      "max_relative_wealth_drawdown": 0.08955023106368276,
+      "yearly_net_excess": {
+       "2021": 0.0828502214163096,
+       "2022": 0.0938736047393931,
+       "2023": -0.004943472691526729,
+       "2024": 0.26073097344353924,
+       "2025": 0.062083935576498384
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 14,
+      "first_decision": "2020-12-24",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.354999109620724,
+      "cost_drag_ann": 0.0353618198415222,
+      "n_writeoffs": 5,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 214,
+       "insufficient_cash": 97,
+       "limit_down_locked": 69,
+       "expired_unfilled": 28,
+       "suspended_no_bar": 23,
+       "one_line_board": 6
+      },
+      "ann_net_excess": 0.10040896191695026,
+      "information_ratio": 1.0460946251898633,
+      "max_relative_wealth_drawdown": 0.09728829171486297,
+      "yearly_net_excess": {
+       "2021": 0.027625995733193243,
+       "2022": 0.09943442943079717,
+       "2023": 0.028090803539759346,
+       "2024": 0.2664392670318625,
+       "2025": 0.055760636451784196
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 16,
+      "first_decision": "2020-12-28",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.399860820982028,
+      "cost_drag_ann": 0.034957700082499876,
+      "n_writeoffs": 5,
+      "min_candidates": 1493,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 197,
+       "insufficient_cash": 66,
+       "limit_down_locked": 40,
+       "expired_unfilled": 26,
+       "suspended_no_bar": 20,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.14182373899342093,
+      "information_ratio": 1.4793704873837,
+      "max_relative_wealth_drawdown": 0.08528358193962815,
+      "yearly_net_excess": {
+       "2021": 0.12468571669361816,
+       "2022": 0.15943835873812295,
+       "2023": 0.06402155477453575,
+       "2024": 0.19541588993322612,
+       "2025": 0.11441440763230482
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 18,
+      "first_decision": "2020-12-30",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.471530253217399,
+      "cost_drag_ann": 0.03746635769138895,
+      "n_writeoffs": 4,
+      "min_candidates": 1490,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 195,
+       "insufficient_cash": 79,
+       "limit_down_locked": 57,
+       "suspended_no_bar": 28,
+       "expired_unfilled": 23,
+       "one_line_board": 8
+      },
+      "ann_net_excess": 0.10514975324746323,
+      "information_ratio": 1.1730265613650364,
+      "max_relative_wealth_drawdown": 0.10184029750585577,
+      "yearly_net_excess": {
+       "2021": 0.11325634599050427,
+       "2022": 0.12529953520283854,
+       "2023": 0.029476542009174267,
+       "2024": 0.1799869150517388,
+       "2025": 0.04240250972596549
+      },
+      "research_gate_v2_pass": true
+     }
+    ],
+    "n_single_starts_pass": 3,
+    "annualized_oneway_turnover": 8.355758196239988,
+    "cost_drag_ann": 0.0376435520794713
+   },
+   "v1_measured": {
+    "composite": {
+     "n_days": 1086,
+     "ann_net": 0.04069056519386294,
+     "ann_bench": -0.06233905672625517,
+     "ann_net_excess": 0.10302962192011811,
+     "information_ratio": 1.2487182509546462,
+     "max_relative_wealth_drawdown": 0.0798000011318668,
+     "yearly_net_excess": {
+      "2021": 0.12125612178496259,
+      "2022": 0.13128524056171198,
+      "2023": 0.031218418152139993,
+      "2024": 0.14680454918443586,
+      "2025": 0.04472041574947183
+     },
+     "beta": 0.8352516641569481,
+     "gate_v2_checks": {
+      "ann_net_excess": true,
+      "max_relative_wealth_drawdown": true,
+      "information_ratio": true,
+      "every_year_positive": true
+     },
+     "research_gate_v2_pass": true,
+     "capital_gate_status": "NOT_APPROVED"
+    },
+    "excess": {
+     "ann_mean": 0.09694113997344853,
+     "ci95_block20": [
+      0.012329312072339976,
+      0.1752329738378321
+     ],
+     "ci95_block60": [
+      0.01989384800238029,
+      0.1686263846611782
+     ]
+    },
+    "single_starts": [
+     {
+      "offset": 0,
+      "first_decision": "2020-12-04",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.318888550933204,
+      "cost_drag_ann": 0.02337062367510878,
+      "n_writeoffs": 2,
+      "min_candidates": 1485,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 155,
+       "insufficient_cash": 71,
+       "limit_down_locked": 58,
+       "expired_unfilled": 29,
+       "suspended_no_bar": 17,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.07971466202025546,
+      "information_ratio": 0.8342201372089435,
+      "max_relative_wealth_drawdown": 0.12055381600801507,
+      "yearly_net_excess": {
+       "2021": 0.12904879439730865,
+       "2022": 0.14254747423440417,
+       "2023": 0.00021794184672074834,
+       "2024": 0.04618051444044147,
+       "2025": 0.05361125714107717
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 2,
+      "first_decision": "2020-12-08",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.474734058681767,
+      "cost_drag_ann": 0.02404890572144791,
+      "n_writeoffs": 4,
+      "min_candidates": 1493,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 167,
+       "insufficient_cash": 84,
+       "limit_down_locked": 57,
+       "suspended_no_bar": 24,
+       "expired_unfilled": 18,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.08078667210964241,
+      "information_ratio": 0.8263262768840263,
+      "max_relative_wealth_drawdown": 0.1594766033222773,
+      "yearly_net_excess": {
+       "2021": 0.1314725212941088,
+       "2022": 0.14689282922263214,
+       "2023": 0.055294328566748874,
+       "2024": 0.03779306224140444,
+       "2025": 0.003996648646682255
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 4,
+      "first_decision": "2020-12-10",
+      "n_rebalances": 56,
+      "annualized_oneway_turnover": 8.40092974998351,
+      "cost_drag_ann": 0.023431338842055505,
+      "n_writeoffs": 1,
+      "min_candidates": 1489,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 193,
+       "limit_down_locked": 46,
+       "insufficient_cash": 43,
+       "suspended_no_bar": 21,
+       "expired_unfilled": 14,
+       "one_line_board": 3
+      },
+      "ann_net_excess": 0.0853588288557865,
+      "information_ratio": 0.8666757210243254,
+      "max_relative_wealth_drawdown": 0.1438484426253882,
+      "yearly_net_excess": {
+       "2021": 0.16792935052682423,
+       "2022": 0.1373415122724948,
+       "2023": -0.007179521157864355,
+       "2024": 0.0747909670170186,
+       "2025": 0.025656371097644515
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 6,
+      "first_decision": "2020-12-14",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.301621387845477,
+      "cost_drag_ann": 0.023468108836285806,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 225,
+       "insufficient_cash": 53,
+       "limit_down_locked": 38,
+       "suspended_no_bar": 19,
+       "expired_unfilled": 18,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.06938043881394951,
+      "information_ratio": 0.7268465255048775,
+      "max_relative_wealth_drawdown": 0.0873043506204021,
+      "yearly_net_excess": {
+       "2021": 0.12585385963252582,
+       "2022": 0.09764920117432108,
+       "2023": 0.031656071135047315,
+       "2024": 0.11214259256299641,
+       "2025": -0.04300415835359994
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 8,
+      "first_decision": "2020-12-16",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.354453944169203,
+      "cost_drag_ann": 0.02247989234927683,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_down_locked": 229,
+       "insufficient_cash": 222,
+       "limit_up_locked": 164,
+       "expired_unfilled": 32,
+       "suspended_no_bar": 20,
+       "one_line_board": 10
+      },
+      "ann_net_excess": 0.09175982704323837,
+      "information_ratio": 1.0263304753490652,
+      "max_relative_wealth_drawdown": 0.08779948316935193,
+      "yearly_net_excess": {
+       "2021": 0.15373663292946516,
+       "2022": 0.08293624555315926,
+       "2023": 0.03567087204038666,
+       "2024": 0.16552959916961596,
+       "2025": -0.012665867080038695
+      },
+      "research_gate_v2_pass": false
+     },
+     {
+      "offset": 10,
+      "first_decision": "2020-12-18",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.27279679598524,
+      "cost_drag_ann": 0.021727902495231932,
+      "n_writeoffs": 2,
+      "min_candidates": 1495,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 147,
+       "insufficient_cash": 141,
+       "limit_down_locked": 109,
+       "expired_unfilled": 33,
+       "suspended_no_bar": 22,
+       "one_line_board": 7
+      },
+      "ann_net_excess": 0.09376478694469581,
+      "information_ratio": 1.0230142519812289,
+      "max_relative_wealth_drawdown": 0.08295969643690337,
+      "yearly_net_excess": {
+       "2021": 0.08579686592078706,
+       "2022": 0.1552190495883432,
+       "2023": 0.018181237769129943,
+       "2024": 0.057119853310265034,
+       "2025": 0.11490348288938979
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 12,
+      "first_decision": "2020-12-22",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.262721032887045,
+      "cost_drag_ann": 0.020897382929541353,
+      "n_writeoffs": 3,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 122,
+       "limit_down_locked": 59,
+       "insufficient_cash": 56,
+       "expired_unfilled": 17,
+       "suspended_no_bar": 15,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.12197155661961112,
+      "information_ratio": 1.2548960235586548,
+      "max_relative_wealth_drawdown": 0.08838881396100451,
+      "yearly_net_excess": {
+       "2021": 0.10032460208335015,
+       "2022": 0.11116381924271534,
+       "2023": 0.010688269580784393,
+       "2024": 0.2815615636327673,
+       "2025": 0.07130317851043877
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 14,
+      "first_decision": "2020-12-24",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.361984471174145,
+      "cost_drag_ann": 0.020863424706380584,
+      "n_writeoffs": 5,
+      "min_candidates": 1494,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 214,
+       "insufficient_cash": 89,
+       "limit_down_locked": 69,
+       "suspended_no_bar": 23,
+       "expired_unfilled": 23,
+       "one_line_board": 6
+      },
+      "ann_net_excess": 0.11810709259732433,
+      "information_ratio": 1.239129441879789,
+      "max_relative_wealth_drawdown": 0.0946537251008438,
+      "yearly_net_excess": {
+       "2021": 0.04355219357804385,
+       "2022": 0.11688507028672168,
+       "2023": 0.04395521792317458,
+       "2024": 0.29014082702916255,
+       "2025": 0.0644063843934819
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 16,
+      "first_decision": "2020-12-28",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.40562326660166,
+      "cost_drag_ann": 0.020691705411972627,
+      "n_writeoffs": 5,
+      "min_candidates": 1493,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 197,
+       "insufficient_cash": 57,
+       "limit_down_locked": 40,
+       "expired_unfilled": 21,
+       "suspended_no_bar": 20,
+       "one_line_board": 5
+      },
+      "ann_net_excess": 0.1600844591267141,
+      "information_ratio": 1.671208423204328,
+      "max_relative_wealth_drawdown": 0.0802907394745731,
+      "yearly_net_excess": {
+       "2021": 0.14292166038446918,
+       "2022": 0.17832560390692764,
+       "2023": 0.07976056888265348,
+       "2024": 0.21667977852427178,
+       "2025": 0.1239687338735711
+      },
+      "research_gate_v2_pass": true
+     },
+     {
+      "offset": 18,
+      "first_decision": "2020-12-30",
+      "n_rebalances": 55,
+      "annualized_oneway_turnover": 8.48036813707017,
+      "cost_drag_ann": 0.022232483438884287,
+      "n_writeoffs": 4,
+      "min_candidates": 1490,
+      "min_target": 300,
+      "rejected_orders": {
+       "limit_up_locked": 195,
+       "insufficient_cash": 66,
+       "limit_down_locked": 57,
+       "suspended_no_bar": 28,
+       "expired_unfilled": 15,
+       "one_line_board": 8
+      },
+      "ann_net_excess": 0.12256831267361701,
+      "information_ratio": 1.3783006029158293,
+      "max_relative_wealth_drawdown": 0.09246165905169512,
+      "yearly_net_excess": {
+       "2021": 0.13127262755497449,
+       "2022": 0.14220265487510142,
+       "2023": 0.044115988366225434,
+       "2024": 0.20148268425151938,
+       "2025": 0.05156098858677893
+      },
+      "research_gate_v2_pass": true
+     }
+    ],
+    "n_single_starts_pass": 5,
+    "annualized_oneway_turnover": 8.363412139533143,
+    "cost_drag_ann": 0.022321176840618562
+   }
+  },
+  "paired": {}
+ }
+}
