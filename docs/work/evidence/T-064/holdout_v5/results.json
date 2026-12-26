@@ -1,0 +1,154 @@
+{
+ "mode": "--signed",
+ "window": [
+  "2025-07-01",
+  "2026-06-12"
+ ],
+ "first_decision": "2025-06-03",
+ "metrics": {
+  "v5_beta": {
+   "n_days": 231,
+   "ann_net": 0.17286183461157134,
+   "ann_bench": 0.27926086622691493,
+   "ann_net_excess": -0.10639903161534359,
+   "information_ratio": -1.3146229060819474,
+   "max_relative_wealth_drawdown": 0.09773668245556433,
+   "yearly_net_excess": {
+    "2025": -0.013933818970780054,
+    "2026": -0.06346424172813103
+   },
+   "beta": 0.8009808797228436,
+   "gate_v2_checks": {
+    "ann_net_excess": false,
+    "max_relative_wealth_drawdown": true,
+    "information_ratio": false,
+    "every_year_positive": false
+   },
+   "research_gate_v2_pass": false,
+   "capital_gate_status": "NOT_APPROVED"
+  },
+  "naive4": {
+   "n_days": 231,
+   "ann_net": 0.12137688200426533,
+   "ann_bench": 0.27926086622691493,
+   "ann_net_excess": -0.1578839842226496,
+   "information_ratio": -1.6294222368330435,
+   "max_relative_wealth_drawdown": 0.14176027654639078,
+   "yearly_net_excess": {
+    "2025": -0.025774431140593967,
+    "2026": -0.09029568781005903
+   },
+   "beta": 0.7429164896242381,
+   "gate_v2_checks": {
+    "ann_net_excess": false,
+    "max_relative_wealth_drawdown": false,
+    "information_ratio": false,
+    "every_year_positive": false
+   },
+   "research_gate_v2_pass": false,
+   "capital_gate_status": "NOT_APPROVED"
+  },
+  "naive4_beta": {
+   "n_days": 231,
+   "ann_net": 0.1339289281445737,
+   "ann_bench": 0.27926086622691493,
+   "ann_net_excess": -0.14533193808234124,
+   "information_ratio": -1.8907160088546713,
+   "max_relative_wealth_drawdown": 0.12781827874310392,
+   "yearly_net_excess": {
+    "2025": -0.025129605472760663,
+    "2026": -0.08157376992053678
+   },
+   "beta": 0.8318085794582811,
+   "gate_v2_checks": {
+    "ann_net_excess": false,
+    "max_relative_wealth_drawdown": false,
+    "information_ratio": false,
+    "every_year_positive": false
+   },
+   "research_gate_v2_pass": false,
+   "capital_gate_status": "NOT_APPROVED"
+  }
+ },
+ "segments": {
+  "2025H2": -0.013933818970780054,
+  "2026": -0.06346424172813103
+ },
+ "checks": {
+  "年化净超额>=5%": false,
+  "IR>=1": false,
+  "相对回撤<=12%": true,
+  "每段净超额>0": false
+ },
+ "verdict": "留出期否决",
+ "paired": {
+  "v5_beta-naive4_beta": {
+   "ann_mean_diff": 0.032503938850059685,
+   "ci95_block20": [
+    -0.04513351125480456,
+    0.0940867624229103
+   ],
+   "ci95_block60": [
+    -0.04323485703241035,
+    0.07994395998334031
+   ],
+   "yearly_diff": {
+    "2025": 0.021877494170877435,
+    "2026": 0.04525567246507838
+   }
+  },
+  "v5_beta-naive4": {
+   "ann_mean_diff": 0.04674792083185233,
+   "ci95_block20": [
+    -0.006709439722240312,
+    0.11295946491817038
+   ],
+   "ci95_block60": [
+    -0.002067091426743478,
+    0.07233508654781381
+   ],
+   "yearly_diff": {
+    "2025": 0.025534710456422256,
+    "2026": 0.07220377328236842
+   }
+  }
+ },
+ "single_starts": {
+  "v5_beta": [
+   -0.09821576920200403,
+   -0.1128817648196021,
+   -0.1090652705207602,
+   -0.13492890402718904,
+   -0.10625157208502989,
+   -0.15421578437607786,
+   -0.09713558578967274,
+   -0.10157859584284457,
+   -0.09201917558059125,
+   -0.0584469701837107
+  ],
+  "naive4": [
+   -0.20386526466298371,
+   -0.2011587185565309,
+   -0.1389448004998226,
+   -0.15752948906410524,
+   -0.1873735225657911,
+   -0.19912012914824362,
+   -0.1424626410807721,
+   -0.09602445301984242,
+   -0.15830848819375554,
+   -0.09698176131174341
+  ],
+  "naive4_beta": [
+   -0.15857896379091696,
+   -0.14961748728544277,
+   -0.09007787366487596,
+   -0.13176917346024997,
+   -0.15906087332504582,
+   -0.1875523538791446,
+   -0.13579866924377915,
+   -0.12482255820548982,
+   -0.1953764192180294,
+   -0.12380908180014849
+  ]
+ }
+}
