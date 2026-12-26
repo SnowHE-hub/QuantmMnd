@@ -5,8 +5,8 @@ model_id: v5
 variant: beta60
 window_start: 2025-07-01
 window_end: 2026-06-12
-price_sha256:
-score_sha256: {}
+price_sha256: 'adb3cb03497d222fdf140281bc0cd90d0bdc9a5412c5e2f637e31ceff997ca78'
+score_sha256: {cand.parquet: 'f5a9913a5a5d91e81bf7c21b7ce14f881cc46278ebeba893fed1909b58746f4b'}
 ---
 
 # T-064 留出期登记 · v5 分层版（已签字）
